@@ -104,6 +104,9 @@ activity_seen_at = 1766000000                   # time the user last opened the 
 
 [gui.columns]
 api = ["backlog", "todo", "doing"]              # visible columns of project `api`, in order
+
+[agent_prompts]                                 # prompt per agent for "Send to agent" (G-46)
+pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 ```
 
 - `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the Dock badge, the notifications and the "Waiting for me" view use this list. The Settings window changes the list.
@@ -113,6 +116,7 @@ api = ["backlog", "todo", "doing"]              # visible columns of project `ap
 - `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, size and last view (G-39). The GUI writes them at quit. It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
 - `sounds` turns the system sounds on or off (G-42). The default is `false`. The Settings window changes it.
 - `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread.
+- `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses `Work on {ref} in Kartaro. Read the task with get_task first.`. The Settings window changes the prompts.
 
 - No file: the default values.
 - A bad file: the GUI shows an error toast and uses the default values. It writes the file again only when the user changes a setting.

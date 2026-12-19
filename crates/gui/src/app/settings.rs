@@ -7,7 +7,7 @@ use gpui::{AnyElement, ClipboardItem, Context, Window, div, px};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::Input;
+use gpui_component::input::{Input, InputState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use kartaro_core::config::ThemeChoice;
@@ -308,6 +308,37 @@ impl KartaroApp {
                 )
             },
         );
+        let mut agents = agents;
+        if !self.prompt_inputs.is_empty() {
+            agents = agents.child(
+                div().text_xs().text_color(cx.theme().muted_foreground).child(
+                    "Prompt for \"Send to agent\" in the task dialog. {ref} becomes the task reference. An empty field uses the default.",
+                ),
+            );
+            for (i, (agent, input)) in self.prompt_inputs.iter().enumerate() {
+                let name = agent.clone();
+                agents = agents.child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(96.))
+                                .flex_none()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(agent.clone()),
+                        )
+                        .child(div().flex_1().min_w_0().child(Input::new(input)))
+                        .child(Button::new(("save-agent-prompt", i)).label("Save").outline().small().on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let name = name.clone();
+                                this.save_agent_prompt(i, &name, cx);
+                            }),
+                        )),
+                );
+            }
+        }
         let appearance =
             v_flex()
                 .gap_3()
@@ -405,6 +436,35 @@ impl KartaroApp {
             body = body.child(agents);
         }
         body.children(project).children(columns).children(archived_section).into_any_element()
+    }
+
+    /// Loads one prompt field per agent of the board (G-46).
+    pub(super) fn refresh_prompt_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let agents = self.svc.agents().unwrap_or_default();
+        self.prompt_inputs = agents
+            .into_iter()
+            .map(|agent| {
+                let text = self.config.prompt_for(&agent);
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Prompt for {ref}"));
+                input.update(cx, |s, cx| s.set_value(text, window, cx));
+                (agent, input)
+            })
+            .collect();
+    }
+
+    /// Saves the prompt of the agent at `index` in `config.toml` (G-46).
+    pub(super) fn save_agent_prompt(&mut self, index: usize, agent: &str, cx: &mut Context<Self>) {
+        let Some((_, input)) = self.prompt_inputs.get(index) else { return };
+        let text = input.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            self.config.agent_prompts.remove(agent);
+        } else {
+            self.config.agent_prompts.insert(agent.to_string(), text);
+        }
+        if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
+        }
+        cx.notify();
     }
 
     /// Turns the system sounds on or off and saves `config.toml` (G-42).

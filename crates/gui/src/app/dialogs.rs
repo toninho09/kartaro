@@ -327,6 +327,7 @@ impl KartaroApp {
         self.detail_baseline = None;
         self.discard = None;
         self.refresh_agents(cx);
+        self.refresh_prompt_inputs(window, cx);
         if let Some(name) = self.project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }

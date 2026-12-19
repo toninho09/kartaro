@@ -280,3 +280,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: With no projects, the board shows "No projects yet" and three numbered steps. Step 1 "Create a project" has a button that opens the New project dialog. Step 2 "Link a repository" shows the path `Settings → Project → "Link repository folder…"` and has no button: the step needs a project. Step 3 "Connect an agent" has a button that opens Settings with the Agents section first. `settings_agents_first` moves the Agents section before Appearance; the regular Settings entry keeps the standard order.
 - **Reason**: A new user sees the three steps in order. The first and the third work at once; the second needs a project, so the GUI shows where it is.
+
+## G-46 — Send to agent: ready prompt per agent
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `Service::agents()` gives the agent names of the board: task owners and the authors of comments, task changes and work log lines with agent kind, without repetition and without `human`. `config.toml` has `[agent_prompts]`, one text per agent. `Config::prompt_for(agent)` gives the saved text, or `Work on {ref} in Kartaro. Read the task with get_task first.` when the text is missing or empty. `fill_prompt` replaces `{ref}` with the task reference. Settings → Agents has one prompt field per agent of the board, filled with the saved text or the default; "Save" writes `config.toml`. The "…" menu of the task dialog has the submenu "Send to agent" with one item per agent; a click copies the prompt with `{ref}` replaced and shows "Prompt copied for <agent>".
+- **Reason**: A prompt for an agent is ready in one click. The user changes the wording of the prompt per agent without a new build.

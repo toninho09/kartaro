@@ -10,6 +10,7 @@ use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::config;
 use kartaro_core::{Actor, CommentKind, Status, Step, TaskUpdate, age, now};
 
 use super::dialogs::PendingDiscard;
@@ -41,9 +42,20 @@ impl KartaroApp {
         let project = t.project.clone();
         let weak = cx.entity().downgrade();
         let weak_markdown = weak.clone();
+        let weak_send = weak.clone();
         let copy_reference = reference.clone();
+        let prompts: Vec<(String, String)> = self
+            .svc
+            .agents()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|agent| {
+                let text = config::fill_prompt(&self.config.prompt_for(&agent), &reference);
+                (agent, text)
+            })
+            .collect();
         let more = Button::new("detail-more").icon(IconName::Ellipsis).ghost().xsmall().tooltip("More").dropdown_menu(
-            move |mut menu, _, _| {
+            move |mut menu, window, cx| {
                 let weak_ref = weak.clone();
                 let weak_md = weak_markdown.clone();
                 let copy_ref = copy_reference.clone();
@@ -55,6 +67,24 @@ impl KartaroApp {
                     .item(PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
                         let _ = weak_md.update(cx, |this, cx| this.copy_markdown(cx));
                     }));
+                // One item per agent of the board: copies the prompt with `{ref}` replaced (G-46).
+                if !prompts.is_empty() {
+                    let prompts = prompts.clone();
+                    let weak_send = weak_send.clone();
+                    menu = menu.submenu("Send to agent", window, cx, move |mut menu, _, _| {
+                        for (agent, text) in prompts.clone() {
+                            let weak = weak_send.clone();
+                            let agent_click = agent.clone();
+                            let text = text.clone();
+                            menu = menu.item(PopupMenuItem::new(agent).on_click(move |_, _, cx| {
+                                let agent = agent_click.clone();
+                                let text = text.clone();
+                                let _ = weak.update(cx, |this, cx| this.copy_agent_prompt(&agent, &text, cx));
+                            }));
+                        }
+                        menu
+                    });
+                }
                 menu
             },
         );
@@ -80,6 +110,12 @@ impl KartaroApp {
         let Some(d) = self.detail.clone() else { return };
         let text = copy::task_markdown(&d);
         self.copy_text(&text, cx);
+    }
+
+    /// Copies the ready prompt of `agent` for the open task (G-46).
+    fn copy_agent_prompt(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+        self.error(format!("Prompt copied for {agent}"), cx);
     }
 
     pub(super) fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

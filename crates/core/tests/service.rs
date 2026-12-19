@@ -731,3 +731,18 @@ fn activity_lists_agent_changes_and_comments_newest_first() {
     assert_eq!(moved.new_value, "doing");
     assert_eq!(s.activity(1).unwrap().len(), 1);
 }
+
+#[test]
+fn agents_lists_agents_without_repetition_or_human() {
+    let mut s = setup();
+    let p = pid(&s);
+    let a = add(&mut s, "a", |_| {});
+    add(&mut s, "b", |_| {});
+    assert!(s.agents().unwrap().is_empty());
+    s.next_task("claude", p, "").unwrap();
+    s.update_task(&agent("pi"), &a.reference, TaskUpdate { comment: Some("hi".into()), ..Default::default() }).unwrap();
+    s.update_task(&agent("claude"), &a.reference, TaskUpdate { title: Some("x".into()), ..Default::default() })
+        .unwrap();
+    s.add_log(&Actor::Human, &a.reference, "human line").unwrap();
+    assert_eq!(s.agents().unwrap(), vec!["claude".to_string(), "pi".to_string()]);
+}

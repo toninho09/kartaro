@@ -145,6 +145,29 @@ impl GuiConfig {
 pub struct Config {
     #[serde(default)]
     pub gui: GuiConfig,
+    /// The prompt per agent for "Send to agent". `{ref}` becomes the task reference (G-46).
+    #[serde(default)]
+    pub agent_prompts: HashMap<String, String>,
+}
+
+/// The prompt of "Send to agent" when the agent has no text (G-46).
+pub const DEFAULT_AGENT_PROMPT: &str = "Work on {ref} in Kartaro. Read the task with get_task first.";
+
+impl Config {
+    /// The prompt template for `agent`: the saved text, or the default when it is missing or empty.
+    pub fn prompt_for(&self, agent: &str) -> String {
+        self.agent_prompts
+            .get(agent)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_AGENT_PROMPT)
+            .to_string()
+    }
+}
+
+/// Replaces `{ref}` with the task reference in a prompt (G-46).
+pub fn fill_prompt(template: &str, reference: &str) -> String {
+    template.replace("{ref}", reference)
 }
 
 /// Returns the path of `config.toml` in `dir`.
@@ -169,4 +192,30 @@ pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
     std::fs::create_dir_all(dir)
         .and_then(|_| std::fs::write(&file, text))
         .map_err(|e| Error::Invalid(format!("{}: {e}", file.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_prompts_with_and_without_section() {
+        let cfg: Config = toml::from_str("").unwrap();
+        assert!(cfg.agent_prompts.is_empty());
+        let cfg: Config = toml::from_str("[gui]\ntheme = \"dark\"\n").unwrap();
+        assert!(cfg.agent_prompts.is_empty());
+        let cfg: Config = toml::from_str("[agent_prompts]\npi = \"Start {ref}\"\n").unwrap();
+        assert_eq!(cfg.agent_prompts.get("pi").map(String::as_str), Some("Start {ref}"));
+    }
+
+    #[test]
+    fn prompt_uses_the_default_when_empty() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.prompt_for("pi"), DEFAULT_AGENT_PROMPT);
+        cfg.agent_prompts.insert("pi".into(), "  ".into());
+        assert_eq!(cfg.prompt_for("pi"), DEFAULT_AGENT_PROMPT);
+        cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
+        assert_eq!(cfg.prompt_for("pi"), "Do {ref}");
+        assert_eq!(fill_prompt("Do {ref} now", "api#1"), "Do api#1 now");
+    }
 }

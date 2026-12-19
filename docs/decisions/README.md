@@ -108,6 +108,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-43 | 2026-12-19 | Accepted | Unread accent dot on cards with agent changes or comments; `seen_at` and `mark_seen` clear it on open. |
 | G-44 | 2026-12-19 | Accepted | Activity bell in the header: last 100 agent changes and comments, All/Needs action filter, unread count with `activity_seen_at`. |
 | G-45 | 2026-12-19 | Accepted | Empty state with three steps: create a project, link a repository (text path), connect an agent (Settings → Agents first). |
+| G-46 | 2026-12-19 | Accepted | Prompt per agent in `[agent_prompts]`; Settings → Agents fields; "…" → "Send to agent" copies the prompt with `{ref}` replaced. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

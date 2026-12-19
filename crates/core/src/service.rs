@@ -387,7 +387,25 @@ impl Service {
              ORDER BY t.owner",
         )?;
         let rows = stmt.query_map([project_id], |r| r.get(0))?;
-        Ok(rows.collect::<Result<Vec<String>, _>>()?)
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// The agent names of the board: owners and authors with kind `agent`, without repetition
+    /// and without the human (G-46).
+    pub fn agents(&self) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT name FROM (
+               SELECT DISTINCT owner AS name FROM tasks WHERE owner IS NOT NULL AND owner <> 'human'
+               UNION
+               SELECT DISTINCT author AS name FROM comments WHERE author_kind = 'agent' AND author <> 'human'
+               UNION
+               SELECT DISTINCT actor_name AS name FROM task_changes WHERE actor_kind = 'agent' AND actor_name <> 'human'
+               UNION
+               SELECT DISTINCT author AS name FROM work_log WHERE author_kind = 'agent' AND author <> 'human'
+             ) ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn project(&self, key: &str) -> Result<Project, Error> {
