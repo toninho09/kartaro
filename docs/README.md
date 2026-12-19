@@ -7,7 +7,7 @@
 | [business-rules.md](business-rules.md) | Claim, questions, permissions, dependencies. |
 | [mcp.md](mcp.md) | MCP server: tools, arguments, replies, errors. |
 | [search.md](search.md) | Search syntax for the GUI, MCP and CLI. |
-| [gui.md](gui.md) | Board layout, keyboard, drag and drop, notifications. |
+| [gui.md](gui.md) | Board layout, keyboard, drag and drop, notifications, menu bar and Dock. |
 | [cli.md](cli.md) | Commands of the `kartaro` binary. |
 | [development.md](development.md) | Toolchain, build, checks, tests, performance runs. |
 | [decisions/](decisions/README.md) | Decisions with dates, grouped by area. |

@@ -38,9 +38,10 @@ Items marked **Decision** need an answer from the project owner before work star
 | 17 | Frame rate | 120 fps with 5,000 cards. | Not measured. | Scroll a column with 5,000 cards. Use GPUI frame stats or Instruments. |
 | 18 | Agent → GUI latency | < 250 ms. | Not measured. Poll interval is 100 ms. | Run `kartaro mcp` with `next_task` and record the time until the card moves on screen. |
 | 19 | GUI by hand | Layout, drag and drop, keyboard, palette, dialogs, answer buttons. | Screenshots (`make docs-shots`) show the board, the task dialog and Settings. Clicks, drag and drop and the keyboard are not tested. | Plan "Verification" step 3. |
-| 20 | macOS notification | Shows for `awaiting_human` and `review`. | The code runs. Not seen on screen. | Run an agent `ask_human` while the GUI is open. |
+| 20 | macOS notification | Shows for each status in `[gui] waiting_statuses` (default `awaiting_human`, `review`). | The code runs. Not seen on screen. | Run an agent `ask_human` while the GUI is open. |
 | 21 | `kartaro connect` | Registers the server in Claude Code, Codex, Gemini CLI. | Never run. | Run it, then check `claude mcp list`. |
 | 22 | End-to-end with a real agent | Plan "Verification" step 3 (items 1–6). | Only the in-process `rmcp` test and a stdio smoke test. | Open Claude Code in a linked repo and follow the steps. |
+| 23 | Menu bar item, Dock badge, hide on close | The item shows the count and a menu with the cards. The Dock icon shows the badge. The close button hides the window. | The code runs. The app starts with the item and no error. Not seen on screen. | Run `make seed run`. Check the item and the badge. Click a card line. Close the window, then click the Dock icon. |
 
 ## Done (for reference)
 
@@ -48,6 +49,7 @@ Items marked **Decision** need an answer from the project owner before work star
 - MCP: 8 tools, text replies, agent name from `clientInfo.name`, project from the git remote. Integration test with a real `rmcp` client.
 - CLI: `mcp`, `add`, `project add|link|list|agents-can-finish`, `connect`, `export --json|--md`, `dev seed`.
 - GUI: sidebar, "Waiting for me", 7 virtual columns, dialogs (task, new card, settings, new project), answers, drag and drop, keyboard, palette, notifications, sync by `data_version`.
+- Menu bar item with the count and the cards that wait for the user, Dock badge, close button hides the window (G-15). Statuses that wait for the user in `[gui] waiting_statuses`, with buttons in Settings (G-16).
 - License files (MIT, Apache-2.0), `README.md`, this `docs/` folder, `AGENTS.md`, `docs/decisions/`.
 - Local CI: `make check` (format, clippy, tests).
 - All work with the mouse (G-08): new project, link a repository folder, edit `waits_on`, delete a task (P-10).

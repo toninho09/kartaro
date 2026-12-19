@@ -28,7 +28,7 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 - **Title bar**: integrated (G-10). The macOS window buttons sit on the sidebar. The header row moves the window.
 - **Header**: the view icon and name, the search box, "New card" and "⌘K".
 - **Sidebar** (220 px): "Waiting for me" with a count, the projects (colored square with the first letter, open task count), "New project", and "Settings" at the bottom.
-- **Waiting for me**: tasks in one of the statuses of `[gui] waiting_statuses` (default: `awaiting_human` and `review`) of all projects.
+- **Waiting for me**: tasks of all projects with a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`).
 - The board is always visible. All work on an item happens in a dialog over the board (see [Dialogs](#dialogs)).
 - **Column header**: status dot, name, count and a "+" button. "+" opens the New card dialog with the status of that column.
 - **Columns**: the 7 fixed statuses, minimum 250 px wide. The board scrolls to the side. Each column is a `uniform_list` (virtual list, row height 86 px). Only visible cards render.
@@ -56,7 +56,7 @@ The task, "New card", "Settings" and "New project" open as modal dialogs over th
 Sidebar "Settings" or the palette command "Settings" opens it.
 
 - **Appearance**: Light / Dark / System.
-- **Waiting for me**: one button for each status (G-16). The selected statuses wait for you. Kartaro saves the list in `config.toml` (`[gui] waiting_statuses`). The menu bar count, the Dock badge, the notifications and the "Waiting for me" view use this list.
+- **Waiting for me**: one button for each status (G-16). The selected statuses are the statuses that wait for you. Kartaro saves the list in `config.toml` (`[gui] waiting_statuses`). The menu bar count, the Dock badge, the notifications and the "Waiting for me" view use this list.
 - **Project** (when a project board shows): the "Agents can finish" switch, the linked repositories and "Link repository folder…".
 
 ![Settings](images/settings-light.png)
@@ -157,7 +157,7 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 
 ## Notifications
 
-When the event feed shows a task that moved to one of the statuses of `[gui] waiting_statuses` (default: `awaiting_human` and `review`), the GUI sends a macOS notification. For `awaiting_human` the text is "<id> asks you" and the first open question. For `review` the text is "<id> is ready for review" and the title. For each other status the text is "<id> is <status>" and the title.
+When the event feed shows a task that moved to a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`), the GUI sends a macOS notification. For `awaiting_human`, the title is "<id> asks you" and the text is the first open question. For `review`, the title is "<id> is ready for review" and the text is the title of the task. For each other status, the title is "<id> is <status>" and the text is the title of the task.
 The GUI does not notify about changes that the user made in the same window.
 
 ## Menu bar and Dock
@@ -169,7 +169,7 @@ The menu of the item shows the cards that wait for you, up to 20. Each line has 
 - **Show Kartaro**: shows the window.
 - **Quit Kartaro**: quits the app (the same as ⌘Q).
 
-The close button of the window does not quit the app. It hides the window; the item in the menu bar stays. A click on the Dock icon or on **Show Kartaro** shows the window again. When the list `waiting_statuses` is empty, the item shows only the symbol and the view "Waiting for me" is empty.
+The close button hides the window. It does not quit the app. The item in the menu bar stays. A click on the Dock icon or on **Show Kartaro** shows the window again. When the list `waiting_statuses` is empty, the item shows only the symbol and the view "Waiting for me" is empty.
 
 ## Sync with agents
 

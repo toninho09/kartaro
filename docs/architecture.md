@@ -90,7 +90,7 @@ theme = "system"                                # light, dark or system
 waiting_statuses = ["awaiting_human", "review"]  # the statuses that wait for the user
 ```
 
-- `waiting_statuses` sets the cards that the menu bar item, the Dock badge, the notifications and the "Waiting for me" view count. The Settings window changes the list.
+- `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the Dock badge, the notifications and the "Waiting for me" view use this list. The Settings window changes the list.
 
 - No file: the default values.
 - A bad file: the GUI shows an error toast and uses the default values. It writes the file again only when the user changes a setting.
