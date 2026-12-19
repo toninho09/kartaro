@@ -1,4 +1,4 @@
-//! The body of the "Settings" dialog: appearance and the settings of the current project.
+//! The body of the "Settings" dialog: appearance, the waiting statuses and the settings of the current project.
 
 use gpui::FontWeight;
 use gpui::prelude::*;
@@ -6,6 +6,7 @@ use gpui::{AnyElement, Context, div};
 use gpui_component::button::{Button, ButtonGroup};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
+use kartaro_core::Status;
 use kartaro_core::config::ThemeChoice;
 
 use super::{KartaroApp, section_label};
@@ -28,6 +29,17 @@ impl KartaroApp {
                 this.set_theme(*choice, window, cx);
             }
         }));
+
+        let mut waiting = ButtonGroup::new("waiting-statuses").outline().small().multiple(true);
+        for (i, status) in Status::ALL.into_iter().enumerate() {
+            waiting = waiting.child(
+                Button::new(("waiting", i))
+                    .label(status.label())
+                    .selected(self.config.gui.waiting_statuses.contains(&status)),
+            );
+        }
+        let waiting =
+            waiting.on_click(cx.listener(|this, clicked: &Vec<usize>, _, cx| this.set_waiting_statuses(clicked, cx)));
 
         let project = self.project().map(|p| {
             let key = p.key.clone();
@@ -88,6 +100,16 @@ impl KartaroApp {
                     .child(section_label("Appearance", cx))
                     .child(div().text_sm().child("Theme"))
                     .child(group),
+            )
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(section_label("Waiting for me", cx))
+                    .child(div().text_sm().child("Statuses that wait for you"))
+                    .child(waiting)
+                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                        "The menu bar count, the Dock badge, the notifications and \"Waiting for me\" use this list.",
+                    )),
             )
             .children(project)
             .into_any_element()

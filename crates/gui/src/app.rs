@@ -593,6 +593,21 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Sets the statuses that wait for the user, saves the config and reloads the board.
+    fn set_waiting_statuses(&mut self, clicked: &[usize], cx: &mut Context<Self>) {
+        self.config.gui.waiting_statuses = Status::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| clicked.contains(i))
+            .map(|(_, status)| status)
+            .collect();
+        if let Err(e) = config::save(&db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
+        }
+        self.reload(cx);
+        cx.notify();
+    }
+
     fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = (col, row);
         self.scrolls[col].scroll_to_item(row, ScrollStrategy::Nearest);

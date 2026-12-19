@@ -100,4 +100,4 @@
 - **Date**: 2026-12-19 · **Status**: Accepted (changes G-03 and G-04)
 - **Decision**: The list `[gui] waiting_statuses` in `config.toml` gives the statuses that wait for the user. The default is `["awaiting_human", "review"]`. The view "Waiting for me", the count in the sidebar, the count in the menu bar and the Dock badge, and the notifications use this list. An empty list gives an empty view, no count and no notification.
 - **Reason**: The user asked for a list that the user can change, for example `doing` with a question.
-- **Consequence**: The Settings window has a group "Waiting for me" with one status button for each status.
+- **Consequence**: The Settings window has a group "Waiting for me" with one status button for each status. Code: `crates/gui/src/app/settings.rs` and `KartaroApp::set_waiting_statuses` in `crates/gui/src/app.rs`.
