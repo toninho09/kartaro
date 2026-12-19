@@ -13,10 +13,15 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | `owner:claude` | Owner name. |
 | `project:api` | Project key. |
 | `created:>2026-01-01`, `updated:<2026-02-01` | Date compare (`>`, `>=`, `<`, `<=`, `=`). |
+| `title:login`, `description:old` | The title or the description contains the text. `%` and `_` are literal. |
+| `comment:blocked` | A comment contains the text. |
+| `id:12`, `id:api#12` | The task number `12` in the project of the filter, or the full reference. |
+| `comments:2`, `comments:>2` | Comment count compare (`>`, `>=`, `<`, `<=`, `=`). No operator means equal. |
 | `is:waiting` | A `waits_on` task is not finished. |
 | `is:human` | Human-only tasks. |
 | `is:open` / `is:finished` | Not in / in `done`, `closed`. |
-| `has:deps` / `has:owner` / `has:priority` | The field has a value. |
+| `has:deps` / `has:owner` / `has:priority` / `has:tags` / `has:description` | The field has a value. A description with only spaces is empty. |
+| `no:deps`, `no:owner`, `no:priority`, `no:tags`, `no:description` | Same as `-has:<value>`. |
 | other text | Title or description contains the text. |
 
 - Put `-` before a term to negate it: `-is:human`, `-status:done`.

@@ -62,6 +62,8 @@ api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
 
 `tag:auth` `status:todo,doing` `priority:<=P1` `owner:claude` `project:api`
 `is:waiting` `is:human` `is:open` `is:finished` `has:deps` `has:owner`
+`title:login` `description:old` `comment:blocked` `id:12` `id:api#12` `comments:>2`
+`has:tags` `has:description` `no:tags`
 `created:>2026-01-01` `updated:<2026-02-01`, free text, and `-` to negate (`-is:human`).
 
 ## Mouse and keyboard

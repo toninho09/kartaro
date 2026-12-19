@@ -6,7 +6,7 @@
 use rusqlite::types::Value;
 
 use crate::Error;
-use crate::model::{Status, parse_date, parse_priority};
+use crate::model::{Status, parse_date, parse_priority, parse_reference};
 
 /// SQL that blocks a task while a task it waits on is not finished.
 pub const WAITING_SQL: &str = "EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
@@ -74,14 +74,61 @@ fn push(params: &mut Vec<Value>, v: Value) -> String {
     format!("?{}", params.len())
 }
 
+/// The LIKE pattern for "contains `v`". Escapes `%` and `_`.
+fn like(value: &str) -> String {
+    format!("%{}%", value.replace('%', "\\%").replace('_', "\\_"))
+}
+
+/// The condition for `has:<value>` and `no:<value>`.
+fn has_cond(value: &str) -> Option<&'static str> {
+    Some(match value {
+        "deps" => "EXISTS (SELECT 1 FROM task_deps d WHERE d.task_id = t.id)",
+        "owner" => "t.owner IS NOT NULL",
+        "priority" => "t.priority IS NOT NULL",
+        "tags" => "EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id)",
+        "description" => "trim(t.description) != ''",
+        _ => return None,
+    })
+}
+
 fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
     let Some((key, value)) = token.split_once(':') else {
-        let like = format!("%{}%", token.replace('%', "\\%").replace('_', "\\_"));
-        let p = push(params, Value::Text(like));
+        let p = push(params, Value::Text(like(token)));
         return Ok(format!("(t.title LIKE {p} ESCAPE '\\' OR t.description LIKE {p} ESCAPE '\\')"));
     };
     let bad = |what: &str| Error::Invalid(format!("bad filter '{token}': {what}"));
     Ok(match key {
+        "title" => {
+            let p = push(params, Value::Text(like(value)));
+            format!("t.title LIKE {p} ESCAPE '\\'")
+        }
+        "description" => {
+            let p = push(params, Value::Text(like(value)));
+            format!("t.description LIKE {p} ESCAPE '\\'")
+        }
+        "comment" => {
+            let p = push(params, Value::Text(like(value)));
+            format!("EXISTS (SELECT 1 FROM comments c WHERE c.task_id = t.id AND c.body LIKE {p} ESCAPE '\\')")
+        }
+        "id" => match value.split_once('#') {
+            Some(_) => {
+                let (key, num) = parse_reference(value).map_err(|_| bad("use id:12 or id:api#12"))?;
+                let pn = push(params, Value::Integer(num));
+                let pk = push(params, Value::Text(key.to_string()));
+                format!("(t.number = {pn} AND t.project_id = (SELECT id FROM projects WHERE key = {pk}))")
+            }
+            None => {
+                let num: i64 = value.parse().map_err(|_| bad("use id:12 or id:api#12"))?;
+                let p = push(params, Value::Integer(num));
+                format!("t.number = {p}")
+            }
+        },
+        "comments" => {
+            let (op, v) = split_op(value);
+            let num: i64 = v.parse().map_err(|_| bad("use a number, for example comments:>2"))?;
+            let p = push(params, Value::Integer(num));
+            format!("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) {op} {p}")
+        }
         "tag" => {
             let p = push(params, Value::Text(value.to_string()));
             format!("EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = {p})")
@@ -128,12 +175,13 @@ fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
             "finished" => "t.status IN ('done', 'closed')".to_string(),
             _ => return Err(bad("use is:waiting, is:human, is:open, is:finished or is:mine")),
         },
-        "has" => match value {
-            "deps" => "EXISTS (SELECT 1 FROM task_deps d WHERE d.task_id = t.id)".to_string(),
-            "owner" => "t.owner IS NOT NULL".to_string(),
-            "priority" => "t.priority IS NOT NULL".to_string(),
-            _ => return Err(bad("use has:deps, has:owner or has:priority")),
-        },
+        "has" => has_cond(value)
+            .ok_or_else(|| bad("use has:deps, has:owner, has:priority, has:tags or has:description"))?
+            .to_string(),
+        "no" => format!(
+            "NOT ({})",
+            has_cond(value).ok_or_else(|| bad("use no:deps, no:owner, no:priority, no:tags or no:description"))?
+        ),
         _ => return Err(bad("unknown qualifier")),
     })
 }
@@ -164,5 +212,46 @@ mod tests {
         assert!(Filter::parse("foo:bar").is_err());
         assert!(Filter::parse("status:nope").is_err());
         assert!(Filter::parse("created:yesterday").is_err());
+    }
+
+    #[test]
+    fn text_and_id_qualifiers() {
+        let f = Filter::parse(r#"title:login description:"old page" comment:blocked id:12"#).unwrap();
+        assert!(f.sql.contains("t.title LIKE ?1 ESCAPE '\\'"));
+        assert!(f.sql.contains("t.description LIKE ?2 ESCAPE '\\'"));
+        assert!(f.sql.contains("c.body LIKE ?3 ESCAPE '\\'"));
+        assert!(f.sql.contains("t.number = ?4"));
+        assert_eq!(
+            f.params,
+            vec![
+                Value::Text("%login%".into()),
+                Value::Text("%old page%".into()),
+                Value::Text("%blocked%".into()),
+                Value::Integer(12)
+            ]
+        );
+
+        let f = Filter::parse("id:api#12").unwrap();
+        assert!(f.sql.contains("t.number = ?1"));
+        assert!(f.sql.contains("projects WHERE key = ?2"));
+        assert_eq!(f.params, vec![Value::Integer(12), Value::Text("api".into())]);
+        assert!(Filter::parse("id:api#x").is_err());
+        assert!(Filter::parse("id:abc").is_err());
+    }
+
+    #[test]
+    fn comments_and_has_qualifiers() {
+        let f = Filter::parse("comments:>2 comments:0").unwrap();
+        assert!(f.sql.contains("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) > ?1"));
+        assert!(f.sql.contains("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) = ?2"));
+        assert_eq!(f.params, vec![Value::Integer(2), Value::Integer(0)]);
+        assert!(Filter::parse("comments:x").is_err());
+
+        let f = Filter::parse("has:tags -has:description no:deps no:owner").unwrap();
+        assert!(f.sql.contains("EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id)"));
+        assert!(f.sql.contains("NOT (trim(t.description) != '')"));
+        assert!(f.sql.contains("NOT (EXISTS (SELECT 1 FROM task_deps d WHERE d.task_id = t.id))"));
+        assert!(f.sql.contains("NOT (t.owner IS NOT NULL)"));
+        assert!(Filter::parse("no:nope").is_err());
     }
 }

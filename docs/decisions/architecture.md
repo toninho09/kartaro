@@ -47,3 +47,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: Migration 3 adds `tasks.status_at` and sets it to `updated_at` for old tasks. A new task sets `status_at = created_at`. A status change sets `status_at = now()`. Other writes do not change it. The GUI card shows the age in the column for all cards, in the footer with the tags and the owner. The MCP `task_detail` adds the line `in <status> for <age>`. The `task_line` reply does not change.
 - **Reason**: `updated_at` changes on every write (comments, tags), so it cannot give the time in the column. The age in the column shows an agent that stopped. The short `task_line` stays small.
+
+## A-09 — More search qualifiers
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The search parser adds `title:`, `description:`, `comment:`, `id:`, `comments:`, `has:tags`, `has:description` and `no:`. `id:12` matches the task number in the project of the filter; `id:api#12` matches the full reference. `comments:2` without an operator means exactly 2 comments. `no:<value>` is the same as `-has:<value>` for all values of `has:`.
+- **Reason**: The qualifiers follow the kanzo syntax. `title:` and `description:` limit the text search to one field. `id:` finds one task. `no:` is easier to read than `-has:`.
