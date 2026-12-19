@@ -26,10 +26,14 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
         JOIN projects wp ON wp.id = w.project_id WHERE d.task_id = t.id), \
      (SELECT count(*) FROM comments c WHERE c.task_id = t.id)";
 
+/// The SQL that gives the board order: status, then position.
+const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
+     WHEN 'awaiting_human' THEN 3 WHEN 'review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END, t.position";
+
 fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
     let key: String = r.get(1)?;
     let number: i64 = r.get(3)?;
-    let status: String = r.get(6)?;
+    let status = r.get_ref(6)?.as_str()?;
     let split = |v: Option<String>| -> Vec<String> {
         v.map(|s| s.split(' ').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default()
     };
@@ -41,7 +45,7 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         number,
         title: r.get(4)?,
         description: r.get(5)?,
-        status: Status::parse(&status).unwrap_or(Status::Todo),
+        status: Status::parse(status).unwrap_or(Status::Todo),
         position: r.get(7)?,
         priority: r.get::<_, Option<i64>>(8)?.map(|p| p as u8),
         human: r.get(9)?,
@@ -323,18 +327,37 @@ impl Service {
     }
 
     /// Lists tasks that match `query`. `project_id = None` means all projects.
-    /// The order is board order: status, then position.
-    pub fn list_tasks(&self, project_id: Option<i64>, query: &str) -> Result<Vec<Task>, Error> {
+    /// The order is board order: status, then position. `limit` is the maximum number of tasks.
+    pub fn list_tasks(&self, project_id: Option<i64>, query: &str, limit: Option<usize>) -> Result<Vec<Task>, Error> {
+        let filter = self.task_filter(project_id, query)?;
+        // SQLite sorts only when it must cut the list. Its sort buffer costs more than a sort here.
+        let sql_order = if limit.is_some() { BOARD_ORDER } else { "" };
+        let limit = limit.map(|n| format!(" LIMIT {n}")).unwrap_or_default();
+        let mut stmt = self.conn.prepare(&format!("{}{limit}", select_tasks(&filter.sql, sql_order)))?;
+        let rows = stmt.query_map(params_from_iter(filter.params.iter()), task_row)?;
+        let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
+        if sql_order.is_empty() {
+            tasks.sort_by(|a, b| a.status.index().cmp(&b.status.index()).then(a.position.total_cmp(&b.position)));
+        }
+        Ok(tasks)
+    }
+
+    /// Returns the number of tasks that match `query`. `project_id = None` means all projects.
+    pub fn count_tasks(&self, project_id: Option<i64>, query: &str) -> Result<usize, Error> {
+        let filter = self.task_filter(project_id, query)?;
+        let sql = format!("SELECT count(*) FROM tasks t JOIN projects p ON p.id = t.project_id WHERE {}", filter.sql);
+        let count: i64 = self.conn.query_row(&sql, params_from_iter(filter.params.iter()), |r| r.get(0))?;
+        Ok(count as usize)
+    }
+
+    /// The filter of a task list: the tasks that match `query`, in one project when `project_id` is set.
+    fn task_filter(&self, project_id: Option<i64>, query: &str) -> Result<Filter, Error> {
         let mut filter = Filter::parse(query)?;
         if let Some(pid) = project_id {
             filter.params.push(pid.into());
             filter.sql = format!("t.project_id = ?{} AND ({})", filter.params.len(), filter.sql);
         }
-        let order = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
-                     WHEN 'awaiting_human' THEN 3 WHEN 'review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END, t.position";
-        let mut stmt = self.conn.prepare(&select_tasks(&filter.sql, order))?;
-        let rows = stmt.query_map(params_from_iter(filter.params.iter()), task_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Ok(filter)
     }
 
     // ------------------------------------------------------------------ writes

@@ -5,7 +5,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: First frame < 100 ms. 120 fps with 5,000 cards. An agent change shows in the GUI in < 250 ms. Idle RAM < 60 MB.
 - **Reason**: Performance is a product requirement. The numbers come from kanzo-like use.
-- **Note**: Not verified yet. See `docs/pending.md`.
+- **Note**: Measured on 2026-12-19 with `scripts/perf.py` (release, 5,000 cards): first frame 170–200 ms (target not met); agent change visible in 43–51 ms (met); idle 96 MB RSS (target not met); 60 fps on a 60 Hz display (120 Hz not tested). See `docs/pending.md`.
 
 ## T-02 — Toolchain `beta` (Rust 1.101)
 

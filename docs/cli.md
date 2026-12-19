@@ -6,6 +6,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 |---|---|
 | `kartaro` | Open the GUI. |
 | `kartaro --timing` | Open the GUI and print the time to the first frame. |
+| `kartaro --timing --bench-scroll` `--bench-poll` | Also print the frame intervals of a scroll and the time of each reload. `scripts/perf.py` uses these flags. |
 | `kartaro --project <key>` | Open the GUI on the board of this project. |
 | `kartaro --theme light\|dark\|system` | Use this theme for this run only. The saved choice in `config.toml` does not change. |
 | `kartaro --screenshot <path> [--open <id>]` | Save a PNG of the window, then quit. `--open` opens first a dialog: a task (`api#3`), `new-card`, `settings` or `new-project`. Only in builds with the `screenshot` feature. |

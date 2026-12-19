@@ -29,6 +29,12 @@ struct Cli {
     /// Use this theme for this run only: light, dark or system. The saved choice does not change.
     #[arg(long, value_name = "THEME", value_parser = parse_theme)]
     theme: Option<ThemeChoice>,
+    /// Scroll the first column for 3 s after the first frame, then print the frame intervals (performance tests).
+    #[arg(long, hide = true)]
+    bench_scroll: bool,
+    /// Print the time of each change of the database and of the reload that follows (performance tests).
+    #[arg(long, hide = true)]
+    bench_poll: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -126,6 +132,8 @@ fn main() -> Result<()> {
                 started: cli.timing.then_some(started),
                 project: cli.project,
                 theme: cli.theme,
+                bench_scroll: cli.bench_scroll,
+                bench_poll: cli.bench_poll,
                 ..Default::default()
             };
             #[cfg(feature = "screenshot")]
@@ -133,7 +141,9 @@ fn main() -> Result<()> {
                 opts.screenshot = cli.screenshot;
                 opts.open = cli.open;
             }
-            kartaro_gui::run(Service::open(&path)?, opts)
+            let svc = Service::open(&path)?;
+            kartaro_gui::mark("db open");
+            kartaro_gui::run(svc, opts)
         }
         Some(Cmd::Mcp) => kartaro_mcp::serve_stdio(path)?,
         Some(cmd) => run(cmd, &mut Service::open(&path)?)?,
@@ -218,14 +228,14 @@ fn export(svc: &Service, md: bool) -> Result<()> {
     if !md {
         let mut out = Vec::new();
         for p in &projects {
-            out.push(serde_json::json!({ "project": p, "tasks": svc.list_tasks(Some(p.id), "")? }));
+            out.push(serde_json::json!({ "project": p, "tasks": svc.list_tasks(Some(p.id), "", None)? }));
         }
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
     for p in &projects {
         println!("# {} ({})\n", p.name, p.key);
-        let tasks = svc.list_tasks(Some(p.id), "")?;
+        let tasks = svc.list_tasks(Some(p.id), "", None)?;
         for s in Status::ALL {
             let col: Vec<_> = tasks.iter().filter(|t| t.status == s).collect();
             if col.is_empty() {

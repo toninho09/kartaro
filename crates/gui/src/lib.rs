@@ -6,6 +6,7 @@ mod notify;
 mod theme;
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use gpui::{App, Bounds, WindowBounds, WindowId, WindowOptions, prelude::*, px, size};
@@ -26,16 +27,36 @@ pub struct RunOptions {
     pub project: Option<String>,
     /// Use this theme for this run only. The GUI does not save it.
     pub theme: Option<ThemeChoice>,
+    /// Scroll the first column for 3 s after the first frame, then print the frame intervals.
+    pub bench_scroll: bool,
+    /// Print the time of each change of the database and of the reload that follows.
+    pub bench_poll: bool,
+}
+
+/// The start of the process, when `--timing` is on.
+static START: OnceLock<Instant> = OnceLock::new();
+
+/// Prints the time from the start of the process. It prints only when `--timing` is on.
+pub fn mark(label: &str) {
+    if let Some(started) = START.get() {
+        eprintln!("kartaro: {label} after {} ms", started.elapsed().as_millis());
+    }
 }
 
 /// Opens the board window and runs until the user quits.
 pub fn run(svc: Service, opts: RunOptions) {
+    if let Some(started) = opts.started {
+        let _ = START.set(started);
+    }
     let application = gpui_platform::application().with_assets(theme::Assets);
+    mark("application");
     // A click on the Dock icon shows the window again (G-15).
     application.on_reopen(menubar::show);
     application.run(move |cx: &mut App| {
         gpui_component::init(cx);
+        mark("gpui_component::init");
         theme::init(cx);
+        mark("theme::init");
         cx.bind_keys(app::bindings());
         let bounds = Bounds::centered(None, size(px(1400.), px(860.)), cx);
         let options = WindowOptions {
@@ -54,6 +75,7 @@ pub fn run(svc: Service, opts: RunOptions) {
             cx.new(|cx| Root::new(view, window, cx))
         })
         .detach();
+        mark("open_window");
         // The app quits when the board window closes. The small window closes alone (G-17).
         cx.on_window_closed(|cx, id: WindowId| {
             if !cx.has_global::<menubar::MenuBar>() {

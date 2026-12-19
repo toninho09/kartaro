@@ -42,6 +42,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-04 | 2026-12-19 | Accepted | Change detection with `PRAGMA data_version`. |
 | A-05 | 2026-12-19 | Changed | Migrations with `user_version`, not `rusqlite_migration`. |
 | A-06 | 2026-12-19 | Accepted | `config.toml` holds the GUI theme. |
+| A-07 | 2026-12-19 | Accepted | `list_tasks` sorts in Rust, not in SQLite. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -56,6 +57,11 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-12 | 2026-12-19 | Accepted | Errors as toasts that close after 6 s. |
 | G-13 | 2026-12-19 | Accepted | Settings and New project as modal dialogs. |
 | G-14 | 2026-12-19 | Accepted | Board always visible. Task and New card as dialogs, one dialog at a time. |
+| G-15 | 2026-12-19 | Changed | Menu bar item with the count and a menu, Dock badge, close button hides the board window. |
+| G-16 | 2026-12-19 | Accepted | The statuses that wait for the user are in `[gui] waiting_statuses`. |
+| G-17 | 2026-12-19 | Accepted | Small answer window from the menu bar item. |
+| G-18 | 2026-12-19 | Accepted | The GUI checks `data_version` every 50 ms. |
+| G-19 | 2026-12-19 | Accepted | The menu bar reads 20 cards and a count. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

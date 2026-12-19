@@ -35,3 +35,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `config.toml` in the data folder holds the GUI theme: `[gui]` `theme = "light" | "dark" | "system"`. The default is `system`. Code: `crates/core/src/config.rs`.
 - **Reason**: The theme choice must stay after a restart. The database is for board data, not for settings of one user.
+
+## A-07 — `list_tasks` sorts in Rust
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `Service::list_tasks` with no limit reads the rows with no SQL `ORDER BY`, then sorts them in Rust: status (board order), then position. With a limit, SQLite sorts and cuts the list.
+- **Reason**: The sort buffer of SQLite allocates memory for each row. For 5,000 cards it costs 2.5 ms more than the sort in Rust. The result has the same order.

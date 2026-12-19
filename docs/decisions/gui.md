@@ -28,7 +28,7 @@
 
 ## G-05 — Watcher on the foreground executor
 
-- **Date**: 2026-12-19 · **Status**: Changed (the plan said a background thread)
+- **Date**: 2026-12-19 · **Status**: Changed (the plan said a background thread; G-18 changes the interval)
 - **Decision**: A GPUI timer on the foreground executor checks `data_version` every 100 ms.
 - **Reason**: The check costs microseconds. A thread adds code and gives no gain.
 
@@ -90,7 +90,7 @@
 
 ## G-15 — Menu bar item and Dock badge
 
-- **Date**: 2026-12-19 · **Status**: Accepted
+- **Date**: 2026-12-19 · **Status**: Changed (G-16, G-17, G-19)
 - **Decision**: Kartaro shows an item in the macOS menu bar with the number of cards that wait for the user and a menu with these cards. The Dock icon shows the same number as a badge. Code: `crates/gui/src/menubar.rs` (`NSStatusItem`, `NSDockTile`).
 - **Reason**: The user asked for the status in the menu bar, so the user sees a card that asks for interaction without the Kartaro window.
 - **Consequence**: The app needs the `objc2-app-kit` crate. The close button of the window hides the window, it does not quit the app. A click on the Dock icon shows the window again. The count is the number of cards in the statuses of G-16.
@@ -107,3 +107,17 @@
 - **Decision**: A click on a card with the status `awaiting_human` in the menu of the item opens a small window under the item. The window has the reference, the project, the title and the answer form of the first open question, the same form as the task dialog. "Send answer" writes the answer and closes the window. `Esc` or a click outside of the window closes it. "Open in Kartaro" closes the window and opens the board with the "Waiting for me" view and the task dialog. A click on a card of another status opens the board with the task dialog. Code: `crates/gui/src/app/answer_window.rs`.
 - **Reason**: The user asked for a way to answer a question from the menu bar item, without the board window. The board window can stay hidden.
 - **Consequence**: The close button of the board window hides only that window (AppKit `orderOut`), not the full app. The app stays active. The app quits when the board window closes for real (⌘Q or "Quit Kartaro"); the small window closes alone. GPUI has no API to hide one window, so `crates/gui/src/menubar.rs` finds the AppKit window by its class name `GPUIWindow`. When the window is not found, the close button hides the full app, as before.
+
+## G-18 — The GUI checks every 50 ms
+
+- **Date**: 2026-12-19 · **Status**: Accepted (changes G-05)
+- **Decision**: The timer of the GUI checks `data_version` every 50 ms (`POLL` in `crates/gui/src/app.rs`).
+- **Reason**: An agent change then shows in 43–51 ms on average (p95 52–66 ms), against 73–86 ms with 100 ms. The idle CPU of the GUI stays at 0.4–0.5 %.
+- **Consequence**: The target "agent change visible < 250 ms" is met (T-01). The MCP server keeps its interval of 100 ms for `wait_for_decision`.
+
+## G-19 — The menu bar reads 20 cards and a count
+
+- **Date**: 2026-12-19 · **Status**: Accepted (completes G-15)
+- **Decision**: The menu of the item shows the first 20 cards that wait for you, in board order. Kartaro reads only these 20 cards and the count (`Service::list_tasks` with a limit, and `Service::count_tasks`). Kartaro makes the item after the first frame of the board window.
+- **Reason**: With 1,000 cards that wait, the read of all the cards cost 4 ms on each reload. The item at the start delayed the first frame by 11 ms.
+- **Consequence**: `MAX_CARDS` is in `crates/gui/src/menubar.rs`. The "Waiting for me" view still reads all the cards.

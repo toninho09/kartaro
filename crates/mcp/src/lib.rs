@@ -245,7 +245,7 @@ impl KartaroMcp {
                 key => Some(self.project(svc, key)?.id),
             };
             let query = args.query.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or("is:open");
-            let tasks = svc.list_tasks(pid, query)?;
+            let tasks = svc.list_tasks(pid, query, None)?;
             if tasks.is_empty() {
                 return Ok("no tasks".into());
             }

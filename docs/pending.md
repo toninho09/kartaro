@@ -1,6 +1,6 @@
 # Pending work (v1 plan)
 
-Status on 2026-12-19. The source is the v1 plan from the grill-me session.
+Status on 2026-12-19. Agent → GUI latency: met (G-18). The source is the v1 plan from the grill-me session.
 Each item has a state: **missing** (not built), **partial** (built in part), **changed** (built in a different way), or **not verified**.
 
 Items marked **Decision** need an answer from the project owner before work starts.
@@ -33,10 +33,9 @@ Items marked **Decision** need an answer from the project owner before work star
 
 | # | Item | Target | Measured | How to verify |
 |---|---|---|---|---|
-| 15 | Start time | < 100 ms to the first frame. | 310–660 ms, debug build, 5,000 cards, with `runtime_shaders`. | Release build, then `kartaro --timing`. Test also without `runtime_shaders` (needs Xcode). |
-| 16 | Idle memory | < 60 MB. | 147 MB, debug build. | Release build, then `ps -o rss= -p <pid>`. |
-| 17 | Frame rate | 120 fps with 5,000 cards. | Not measured. | Scroll a column with 5,000 cards. Use GPUI frame stats or Instruments. |
-| 18 | Agent → GUI latency | < 250 ms. | Not measured. Poll interval is 100 ms. | Run `kartaro mcp` with `next_task` and record the time until the card moves on screen. |
+| 15 | Start time | < 100 ms to the first frame. | 170–200 ms, release build, 5,000 cards (`scripts/perf.py`). A GPUI window with no content takes 150–190 ms to its first frame on this machine. | Run `scripts/perf.py`. Test also without `runtime_shaders` (needs Xcode). |
+| 16 | Idle memory | < 60 MB. | 96 MB RSS, release build, 5,000 cards. 44 MB of this is GPUI with an empty window. | Release build, then `ps -o rss= -p <pid>`. |
+| 17 | Frame rate | 120 fps with 5,000 cards. | 60 Hz display: 2–4 frames over 16.7 ms in a scroll of 3 s; the draw of Kartaro is 0.1 ms per frame. A 120 Hz display is not tested. | `scripts/perf.py` scrolls for 3 s. Test on a 120 Hz display. |
 | 19 | GUI by hand | Layout, drag and drop, keyboard, palette, dialogs, answer buttons. | Screenshots (`make docs-shots`) show the board, the task dialog and Settings. Clicks, drag and drop and the keyboard are not tested. | Plan "Verification" step 3. |
 | 20 | macOS notification | Shows for each status in `[gui] waiting_statuses` (default `awaiting_human`, `review`). | The code runs. Not seen on screen. | Run an agent `ask_human` while the GUI is open. |
 | 21 | `kartaro connect` | Registers the server in Claude Code, Codex, Gemini CLI. | Never run. | Run it, then check `claude mcp list`. |

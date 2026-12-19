@@ -16,7 +16,7 @@ use crate::app::palette::Cmd;
 use crate::app::{answer_window, question};
 
 /// The maximum number of cards in the menu.
-const MAX_CARDS: usize = 20;
+pub(crate) const MAX_CARDS: usize = 20;
 /// The SF Symbol of the item.
 const ICON: &str = "checklist";
 /// The tag of the "Show Kartaro" item.

@@ -10,13 +10,13 @@ mod settings;
 mod sidebar;
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
     Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, Window, actions, div, px,
+    UniformListScrollHandle, Window, actions, div, point, px,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
@@ -34,10 +34,84 @@ actions!(
     [Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, Quit, Screenshot]
 );
 
-const POLL: Duration = Duration::from_millis(100);
+const POLL: Duration = Duration::from_millis(50);
 /// The time a toast stays on the screen.
 const TOAST: Duration = Duration::from_secs(6);
 const SIDEBAR_W: f32 = 220.;
+/// The scroll bench (`--bench-scroll`): the duration and the pixels of each frame.
+const BENCH_DURATION: Duration = Duration::from_secs(3);
+const BENCH_STEP: f32 = 240.;
+
+/// The state of the scroll bench. It measures the time between two frames and the time of each render.
+struct Bench {
+    started: Instant,
+    last: Option<Instant>,
+    intervals: Vec<f32>,
+    renders: Vec<f32>,
+    offset: f32,
+}
+
+impl Bench {
+    /// Records one frame. Returns `false` when the bench is done.
+    fn frame(&mut self) -> bool {
+        let now = Instant::now();
+        if let Some(last) = self.last {
+            self.intervals.push(ms(now - last));
+        }
+        self.last = Some(now);
+        self.offset += BENCH_STEP;
+        now.duration_since(self.started) < BENCH_DURATION
+    }
+
+    /// Prints the result: the intervals between two frames and the time of the renders.
+    fn print(self, refresh: Option<Duration>) {
+        let budget = refresh.map(|r| ms(r) * 1.5).unwrap_or(25.);
+        let over = self.intervals.iter().filter(|i| **i > budget).count();
+        let hz = refresh.map(|r| format!("{:.0} Hz", 1000. / ms(r))).unwrap_or_else(|| "?".into());
+        eprintln!(
+            "kartaro: scroll bench: {} frames, display {hz}, interval avg {:.1} ms, p95 {:.1} ms, max {:.1} ms, \
+             over budget {over}, render avg {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+            self.renders.len(),
+            avg(&self.intervals),
+            p95(&self.intervals),
+            max(&self.intervals),
+            avg(&self.renders),
+            p95(&self.renders),
+            max(&self.renders)
+        );
+    }
+}
+
+fn lap(label: &str, t: &mut Instant, on: bool) {
+    let n = Instant::now();
+    if on {
+        eprintln!("kartaro:   reload {label} {:.2} ms", ms(n - *t));
+    }
+    *t = n;
+}
+
+fn ms(d: Duration) -> f32 {
+    d.as_secs_f32() * 1000.
+}
+
+fn avg(v: &[f32]) -> f32 {
+    v.iter().sum::<f32>() / v.len().max(1) as f32
+}
+
+fn p95(v: &[f32]) -> f32 {
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    s[s.len().saturating_sub(1) * 95 / 100]
+}
+
+fn max(v: &[f32]) -> f32 {
+    v.iter().cloned().fold(0., f32::max)
+}
+
+/// The time of the system clock, in microseconds. The latency test compares it with the write.
+fn unix_us() -> u128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_micros()).unwrap_or(0)
+}
 
 pub fn bindings() -> Vec<KeyBinding> {
     let board = Some("Board");
@@ -122,15 +196,22 @@ pub struct KartaroApp {
     /// The first click on "Delete" sets this flag. The second click deletes.
     confirm_delete: bool,
     inbox_count: usize,
+    /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
+    menu_cards: Vec<crate::menubar::WaitingCard>,
     config: Config,
     theme: ThemeChoice,
     started: Option<Instant>,
+    bench_scroll: bool,
+    bench_poll: bool,
+    bench: Option<Bench>,
     _subs: Vec<Subscription>,
 }
 
 impl KartaroApp {
     pub fn new(svc: Service, opts: RunOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let started = opts.started;
+        let bench_scroll = opts.bench_scroll;
+        let bench_poll = opts.bench_poll;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
@@ -162,6 +243,7 @@ impl KartaroApp {
                 }
             }));
         }
+        crate::mark("inputs");
 
         let (config, config_error) = match config::load(&db::home_dir()) {
             Ok(c) => (c, None),
@@ -169,6 +251,7 @@ impl KartaroApp {
         };
         let theme = opts.theme.unwrap_or(config.gui.theme);
         theme::apply(theme, Some(window), cx);
+        crate::mark("theme");
 
         let mut app = KartaroApp {
             svc,
@@ -200,9 +283,13 @@ impl KartaroApp {
             project_subs: Vec::new(),
             confirm_delete: false,
             inbox_count: 0,
+            menu_cards: Vec::new(),
             config,
             theme,
             started,
+            bench_scroll,
+            bench_poll,
+            bench: None,
             _subs: subs,
         };
         if let Some(e) = config_error {
@@ -215,9 +302,8 @@ impl KartaroApp {
             app.scope = app.projects_by_key(key, cx);
         }
         app.reload(cx);
+        crate::mark("reload");
         app.board_focus.focus(window, cx);
-        crate::menubar::init(cx.entity().downgrade(), window.window_handle(), cx);
-        crate::menubar::update(&[], cx);
         if let Some(target) = opts.open {
             // The dialogs need the window root, so open them after the first frame.
             cx.defer_in(window, move |this, window, cx| match target.as_str() {
@@ -282,6 +368,9 @@ impl KartaroApp {
             return;
         }
         self.data_version = dv;
+        if self.bench_poll {
+            eprintln!("kartaro: change seen at {} us", unix_us());
+        }
         match self.svc.events_since(self.cursor_seq) {
             Ok(Some(events)) => {
                 for ev in &events {
@@ -304,7 +393,11 @@ impl KartaroApp {
             Ok(None) => self.cursor_seq = self.svc.last_seq().unwrap_or(self.cursor_seq),
             Err(e) => self.error(e.to_string(), cx),
         }
+        let reload = Instant::now();
         self.reload(cx);
+        if self.bench_poll {
+            eprintln!("kartaro: reload {:.2} ms", ms(reload.elapsed()));
+        }
     }
 
     /// The header and text of the first open question of a task, or `fallback`.
@@ -329,20 +422,33 @@ impl KartaroApp {
 
     /// Reloads projects, the visible columns and the open task.
     fn reload(&mut self, cx: &mut Context<Self>) {
+        let on = self.bench_poll;
+        let mut t = Instant::now();
         match self.svc.list_projects() {
             Ok(p) => self.projects = p,
             Err(e) => self.error(e.to_string(), cx),
         }
+        lap("projects", &mut t, on);
         let scope = match self.scope {
             Some(Scope::Project(id)) if self.projects.iter().any(|p| p.id == id) => Some(Scope::Project(id)),
             Some(Scope::Inbox) => Some(Scope::Inbox),
             _ => self.projects.first().map(|p| Scope::Project(p.id)),
         };
         self.scope = scope;
+        // The menu needs only the first cards. The count needs no row.
         let waiting_query = self.config.gui.waiting_query();
-        let waiting = waiting_query.as_deref().and_then(|q| self.svc.list_tasks(None, q).ok()).unwrap_or_default();
-        self.inbox_count = waiting.len();
-        let menu = waiting
+        let (waiting, count) = waiting_query
+            .as_deref()
+            .and_then(|q| {
+                Some((
+                    self.svc.list_tasks(None, q, Some(crate::menubar::MAX_CARDS)).ok()?,
+                    self.svc.count_tasks(None, q).ok()?,
+                ))
+            })
+            .unwrap_or_default();
+        self.inbox_count = count;
+        lap("waiting", &mut t, on);
+        self.menu_cards = waiting
             .iter()
             .map(|t| crate::menubar::WaitingCard {
                 text: format!("{} · {}", self.waiting_text(t), t.title),
@@ -350,16 +456,18 @@ impl KartaroApp {
                 asks: t.status == Status::AwaitingHuman,
             })
             .collect::<Vec<_>>();
-        crate::menubar::update(&menu, cx);
+        crate::menubar::update(&self.menu_cards, cx);
+        lap("menu", &mut t, on);
         let query = self.search.read(cx).value().to_string();
         let tasks = match scope {
             None => Ok(Vec::new()),
-            Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query),
+            Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
             Some(Scope::Inbox) => match waiting_query {
-                Some(q) => self.svc.list_tasks(None, &format!("{q} {query}")),
+                Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
                 None => Ok(Vec::new()),
             },
         };
+        lap("tasks", &mut t, on);
         for col in &mut self.columns {
             col.clear();
         }
@@ -376,6 +484,7 @@ impl KartaroApp {
         if let Some(d) = &self.detail {
             self.detail = self.svc.task_detail(&d.task.reference).ok();
         }
+        lap("rest", &mut t, on);
         cx.notify();
     }
 
@@ -744,12 +853,55 @@ impl KartaroApp {
                 ))),
         )
     }
+    /// The scroll bench: runs after each frame. It moves the scroll of the first column and asks for a new frame.
+    fn bench_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut bench) = self.bench.take() else { return };
+        self.scrolls[0].0.borrow().base_handle.set_offset(point(px(0.), px(bench.offset)));
+        if !bench.frame() {
+            bench.print(window.refresh_interval(cx));
+            return;
+        }
+        self.bench = Some(bench);
+        cx.notify();
+        let this = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| {
+            if let Some(this) = this.upgrade() {
+                this.update(cx, |this, cx| this.bench_step(window, cx));
+            }
+        });
+    }
 }
 
 impl Render for KartaroApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_started = Instant::now();
         if let Some(started) = self.started.take() {
             eprintln!("kartaro: first frame after {:?}", started.elapsed());
+            _window.on_next_frame(move |_, _| {
+                eprintln!("kartaro: first frame drawn after {} ms", started.elapsed().as_millis())
+            });
+            // The menu bar is made after the first frame, so that it does not delay the first frame.
+            let this = cx.entity().downgrade();
+            _window.on_next_frame(move |window, cx| {
+                crate::menubar::init(this.clone(), window.window_handle(), cx);
+                let cards = this.update(cx, |this, _| this.menu_cards.clone()).unwrap_or_default();
+                crate::menubar::update(&cards, cx);
+            });
+            if self.bench_scroll {
+                self.bench = Some(Bench {
+                    started: render_started,
+                    last: None,
+                    intervals: Vec::new(),
+                    renders: Vec::new(),
+                    offset: 0.,
+                });
+                let this = cx.entity().downgrade();
+                _window.on_next_frame(move |window, cx| {
+                    if let Some(this) = this.upgrade() {
+                        this.update(cx, |this, cx| this.bench_step(window, cx));
+                    }
+                });
+            }
         }
         let sidebar = self.render_sidebar(cx);
         let header = self.render_header(cx);
@@ -758,7 +910,7 @@ impl Render for KartaroApp {
         let toast = self.message.clone().map(|m| self.render_toast(m, cx));
         let theme = cx.theme();
 
-        h_flex()
+        let root = h_flex()
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
@@ -771,7 +923,11 @@ impl Render for KartaroApp {
             .child(sidebar)
             .child(v_flex().flex_1().h_full().min_w_0().child(header).child(h_flex().flex_1().min_h_0().child(board)))
             .children(palette)
-            .children(toast)
+            .children(toast);
+        if let Some(bench) = &mut self.bench {
+            bench.renders.push(ms(render_started.elapsed()));
+        }
+        root
     }
 }
 

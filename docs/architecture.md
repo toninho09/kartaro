@@ -69,7 +69,7 @@ A future share mode can serve this feed over HTTP. No other change is necessary 
 
 SQLite changes `PRAGMA data_version` when another connection commits. The check costs microseconds.
 
-- **GUI**: a timer on the GPUI foreground executor checks `data_version` every 100 ms.
+- **GUI**: a timer on the GPUI foreground executor checks `data_version` every 50 ms.
   When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.
   After its own writes, the GUI moves its cursor to `last_seq()`. So it does not notify the user about the user's own actions.
 - **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and check `data_version` every 100 ms until the answer comes or the timeout ends. Other tools of the same server keep working.

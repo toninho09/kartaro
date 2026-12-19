@@ -162,7 +162,7 @@ The GUI does not notify about changes that the user made in the same window.
 
 ## Menu bar and Dock
 
-Kartaro has an item in the macOS menu bar (G-15): the `checklist` symbol and the number of cards that wait for you (the statuses of `[gui] waiting_statuses`). The same number is the badge of the Dock icon.
+Kartaro has an item in the macOS menu bar (G-15): the `checklist` symbol and the number of cards that wait for you (the statuses of `[gui] waiting_statuses`). The same number is the badge of the Dock icon. Kartaro makes the item after the first frame of the board window.
 
 The menu of the item shows the cards that wait for you, up to 20. Each line has the reference, the reason ("asks you", "is ready for review") and the title. A click on a card with the status `awaiting_human` opens a small window under the item (G-17). A click on a card of another status opens the "Waiting for me" view and the task dialog of that card.
 
@@ -175,7 +175,7 @@ The close button hides the board window. It does not quit the app and the app st
 
 ## Sync with agents
 
-See [architecture.md](architecture.md#change-detection). The GUI checks every 100 ms and reloads the projects, the visible columns, and the open task.
+See [architecture.md](architecture.md#change-detection). The GUI checks every 50 ms and reloads the projects, the menu bar item, the visible columns, and the open task.
 
 ## Screenshots
 
