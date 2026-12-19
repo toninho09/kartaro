@@ -2,6 +2,7 @@
 
 pub(crate) mod answer_window;
 mod board;
+mod copy;
 mod detail;
 mod dialogs;
 pub(crate) mod palette;

@@ -67,5 +67,6 @@ No missing items.
 - Filter autocomplete (G-35): suggestions under the filter box for the 9 prefixes, `↑`/`↓`, `Tab`/`Enter`, `Esc`; `Service::tags` and `Service::owners`.
 - Filter chips, count and empty result (G-36): one chip per term with `×`, `<filtered> de <total> cards`, `No card matches the filter` + `Clear filter`; `--filter` screenshot flag (`make shot FILTER=...`).
 - Unsaved changes guard (G-37): "Discard changes?" layer in the task and New card dialogs for Esc, close button, click outside, Cancel and `j`/`k`.
+- Copy reference and Copy as Markdown in the task dialog (G-38): `app/copy.rs::task_markdown`, "…" menu, "Copied" toast.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

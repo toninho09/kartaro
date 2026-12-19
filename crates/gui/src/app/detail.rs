@@ -2,7 +2,7 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, KeyDownEvent, SharedString, WeakEntity, Window, div, px};
+use gpui::{AnyElement, App, ClipboardItem, Context, KeyDownEvent, SharedString, WeakEntity, Window, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, Textarea};
@@ -13,7 +13,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Actor, CommentKind, Status, Step, TaskUpdate, age, now};
 
 use super::dialogs::PendingDiscard;
-use super::{KartaroApp, dot, owner_chip, question, section_label};
+use super::{KartaroApp, copy, dot, owner_chip, question, section_label};
 use crate::theme;
 
 const LABEL_W: f32 = 92.;
@@ -36,13 +36,50 @@ impl KartaroApp {
 
     pub(super) fn render_detail_title(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(t) = self.detail.as_ref().map(|d| &d.task) else { return div().into_any_element() };
+        let reference = t.reference.clone();
+        let status = t.status;
+        let project = t.project.clone();
+        let weak = cx.entity().downgrade();
+        let weak_markdown = weak.clone();
+        let copy_reference = reference.clone();
+        let more = Button::new("detail-more").icon(IconName::Ellipsis).ghost().xsmall().tooltip("More").dropdown_menu(
+            move |mut menu, _, _| {
+                let weak_ref = weak.clone();
+                let weak_md = weak_markdown.clone();
+                let copy_ref = copy_reference.clone();
+                menu = menu
+                    .item(PopupMenuItem::new("Copy reference").on_click(move |_, _, cx| {
+                        let copy_ref = copy_ref.clone();
+                        let _ = weak_ref.update(cx, |this, cx| this.copy_text(&copy_ref, cx));
+                    }))
+                    .item(PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
+                        let _ = weak_md.update(cx, |this, cx| this.copy_markdown(cx));
+                    }));
+                menu
+            },
+        );
         h_flex()
             .gap_2()
             .text_sm()
-            .child(dot(theme::status_color(t.status, cx), 8.))
-            .child(div().font_weight(FontWeight::MEDIUM).child(t.reference.clone()))
-            .child(div().text_color(cx.theme().muted_foreground).child(t.project.clone()))
+            .child(dot(theme::status_color(status, cx), 8.))
+            .child(div().font_weight(FontWeight::MEDIUM).child(reference))
+            .child(div().text_color(cx.theme().muted_foreground).child(project))
+            .child(div().flex_1())
+            .child(more)
             .into_any_element()
+    }
+
+    /// Copies the text `text` to the clipboard and shows the "Copied" toast (G-38).
+    fn copy_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+        self.error("Copied", cx);
+    }
+
+    /// Copies the open task as Markdown (G-38).
+    fn copy_markdown(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.detail.clone() else { return };
+        let text = copy::task_markdown(&d);
+        self.copy_text(&text, cx);
     }
 
     pub(super) fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
