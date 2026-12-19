@@ -502,7 +502,8 @@ impl KartaroApp {
         self.svc.task_detail(reference).ok()
     }
 
-    /// Selects the task with this visible ID and opens its dialog.
+    /// Selects the task with this visible ID and opens its dialog. A task that is not on this board
+    /// opens directly.
     pub(super) fn open_reference(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let found = self
             .columns
@@ -514,7 +515,13 @@ impl KartaroApp {
                 self.select(c, r, window, cx);
                 self.open_task(window, cx);
             }
-            None => self.error(format!("task {reference} is not on this board"), cx),
+            None => match self.svc.task_detail(reference) {
+                Ok(d) => {
+                    self.fill_detail(d, window, cx);
+                    self.open_detail_dialog(window, cx);
+                }
+                Err(e) => self.error(e.to_string(), cx),
+            },
         }
     }
 
@@ -673,18 +680,7 @@ impl KartaroApp {
         let Some(reference) = self.selected().map(|t| t.reference.clone()) else { return false };
         let ok = match self.svc.task_detail(&reference) {
             Ok(d) => {
-                let tags = d.task.tags.join(", ");
-                self.title_input.update(cx, |s, cx| s.set_value(d.task.title.clone(), window, cx));
-                self.tags_input.update(cx, |s, cx| s.set_value(tags, window, cx));
-                let waits = d.task.waits_on.join(", ");
-                self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
-                self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
-                self.reply.update(cx, |s, cx| s.set_value("", window, cx));
-                // The next render makes a new form with empty fields.
-                self.answer_form = None;
-                self.detail = Some(d);
-                self.new_card = None;
-                self.confirm_delete = false;
+                self.fill_detail(d, window, cx);
                 true
             }
             Err(e) => {
@@ -694,6 +690,22 @@ impl KartaroApp {
         };
         cx.notify();
         ok
+    }
+
+    /// Puts the task and its activity in the task dialog fields.
+    fn fill_detail(&mut self, d: TaskDetail, window: &mut Window, cx: &mut Context<Self>) {
+        let tags = d.task.tags.join(", ");
+        self.title_input.update(cx, |s, cx| s.set_value(d.task.title.clone(), window, cx));
+        self.tags_input.update(cx, |s, cx| s.set_value(tags, window, cx));
+        let waits = d.task.waits_on.join(", ");
+        self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
+        self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
+        self.reply.update(cx, |s, cx| s.set_value("", window, cx));
+        // The next render makes a new form with empty fields.
+        self.answer_form = None;
+        self.detail = Some(d);
+        self.new_card = None;
+        self.confirm_delete = false;
     }
 
     /// Applies a theme and saves it in `config.toml`.

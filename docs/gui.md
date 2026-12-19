@@ -103,7 +103,7 @@ Open it with `Enter` or a click on a card.
 
 - Title: status dot, ID and project.
 - Title and description fields. The description shows as plain text.
-- **Properties**: Status (menu), Priority (menu: None, P0–P3), Owner with "Release", Human only (switch), Tags, Waits on (`api#3, api#7`). Status, priority, "Release" and "Human only" save at once.
+- **Properties**: Status (menu), Priority (menu: None, P0–P3), Owner with "Release", Human only (switch), Tags, Waits on (`api#3, api#7`), Blocks (only when tasks wait on this one). Status, priority, "Release" and "Human only" save at once. The IDs under Waits on and in Blocks are links. A click opens the dialog of that task, also when that task is not on the board.
 - "Save" saves title, tags, waits on and description. `Enter` in a one-line field also saves.
 - "Delete" needs two clicks. Then the dialog closes.
 - **Activity**: who created the task, then the comments, oldest first, with a `Bot` or `User` icon and the age. A question has an orange mark.

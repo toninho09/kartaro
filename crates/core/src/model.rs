@@ -323,6 +323,15 @@ pub struct TaskDetail {
     pub task: Task,
     #[serde(rename = "comment_list")]
     pub comment_list: Vec<Comment>,
+    /// The tasks that wait on this task, in board order.
+    pub blocks: Vec<Blocked>,
+}
+
+/// A task that waits on another task: its visible ID and its status.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Blocked {
+    pub reference: String,
+    pub status: Status,
 }
 
 /// A change record. The GUI and `wait_for_decision` follow this feed.

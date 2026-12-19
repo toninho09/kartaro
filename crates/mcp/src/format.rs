@@ -35,6 +35,10 @@ pub fn task_detail(d: &TaskDetail) -> String {
     let now = now();
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
+    if !d.blocks.is_empty() {
+        let list: Vec<String> = d.blocks.iter().map(|b| format!("{} ({})", b.reference, b.status)).collect();
+        let _ = write!(s, "\nblocks: {}", list.join(", "));
+    }
     if !d.task.description.trim().is_empty() {
         let _ = write!(s, "\n\n{}", d.task.description.trim());
     }

@@ -236,3 +236,13 @@ fn resolves_project_by_path() {
     let p = s.resolve_project(&dir).unwrap();
     assert_eq!(p.map(|p| p.key), Some("api".into()));
 }
+
+#[test]
+fn task_detail_lists_blocks() {
+    let mut s = setup();
+    let a = add(&mut s, "a", |_| {});
+    let b = add(&mut s, "b", |n| n.waits_on = vec![a.reference.clone()]);
+    let detail = s.task_detail(&a.reference).unwrap();
+    assert_eq!(detail.blocks, vec![Blocked { reference: b.reference.clone(), status: Status::Todo }]);
+    assert!(s.task_detail(&b.reference).unwrap().blocks.is_empty());
+}

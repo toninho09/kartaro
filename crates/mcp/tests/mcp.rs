@@ -117,5 +117,17 @@ async fn ask_and_wait_roundtrip() {
     let (_, out) = call(&client, "list_tasks", json!({"project": "api", "query": "tag:docs"})).await;
     assert_eq!(out, "api#2 [todo] P1 Write docs  tags:docs");
 
+    // The full task shows the tasks that wait on it, with their status.
+    svc.create_task(
+        &Actor::Human,
+        "api",
+        NewTask { title: "Deploy".into(), waits_on: vec!["api#2".into()], ..Default::default() },
+    )
+    .unwrap();
+    let (_, out) = call(&client, "get_task", json!({"id": "api#2"})).await;
+    assert!(out.contains("\nblocks: api#3 (todo)"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#3"})).await;
+    assert!(!out.contains("blocks:"), "{out}");
+
     client.cancel().await.unwrap();
 }

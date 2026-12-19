@@ -121,3 +121,10 @@
 - **Decision**: The menu of the item shows the first 20 cards that wait for you, in board order. Kartaro reads only these 20 cards and the count (`Service::list_tasks` with a limit, and `Service::count_tasks`). Kartaro makes the item after the first frame of the board window.
 - **Reason**: With 1,000 cards that wait, the read of all the cards cost 4 ms on each reload. The item at the start delayed the first frame by 11 ms.
 - **Consequence**: `MAX_CARDS` is in `crates/gui/src/menubar.rs`. The "Waiting for me" view still reads all the cards.
+
+## G-20 — The task dialog shows "Blocks" and the dependency IDs are links
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The task dialog shows a "Blocks" property when tasks wait on the task. Each ID shows its status. The IDs under "Waits on" and in "Blocks" are links. A click opens the dialog of that task, also when that task is not on the board.
+- **Reason**: The dialog showed only what a task waits on. The user could not see which tasks wait for the task that is open, and could not open a dependency with one click.
+- **Consequence**: `Service::task_detail` reads `blocks` (`Blocked` in `crates/core/src/model.rs`). The MCP `get_task` reply has a line `blocks: …`. The task line does not change.

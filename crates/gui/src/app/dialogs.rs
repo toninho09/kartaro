@@ -116,6 +116,11 @@ impl KartaroApp {
         if !self.load_detail(window, cx) {
             return;
         }
+        self.open_detail_dialog(window, cx);
+    }
+
+    /// Opens the task dialog with the task in `self.detail`.
+    pub(super) fn open_detail_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let spec = DialogSpec {
             width: TASK_W,
             title: |app, _, cx| app.render_detail_title(cx),

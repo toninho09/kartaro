@@ -75,7 +75,7 @@ api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
 
 Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(ready)`), `comments:3`.
 
-Full task (`get_task`, `next_task`): the task line, the creator and age, the description, then one line per comment.
+Full task (`get_task`, `next_task`): the task line, the creator and age, a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, the description, then one line per comment.
 
 Project line:
 

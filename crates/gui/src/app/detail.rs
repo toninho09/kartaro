@@ -82,14 +82,18 @@ impl KartaroApp {
         let human = Switch::new("human").checked(t.human).small().on_click(cx.listener(|this, value: &bool, _, cx| {
             this.update_selected(TaskUpdate { human: Some(*value), ..Default::default() }, cx);
         }));
-        let properties = v_flex()
+        let mut properties = v_flex()
             .gap_1()
             .child(property("Status", status, cx))
             .child(property("Priority", priority, cx))
             .child(property("Owner", owner, cx))
             .child(property("Human only", human.into_any_element(), cx))
             .child(property("Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
-            .child(property("Waits on", self.waits_field(t.waiting, cx), cx));
+            .child(property("Waits on", self.waits_field(&t.waits_on, t.waiting, cx), cx));
+        if !d.blocks.is_empty() {
+            let links = ref_links(d.blocks.iter().map(|b| (b.reference.as_str(), Some(b.status))), cx);
+            properties = properties.child(property("Blocks", links, cx));
+        }
 
         let mut activity = v_flex().gap_3();
         let now = now();
@@ -263,7 +267,7 @@ impl KartaroApp {
             .child(property("Priority", priority, cx))
             .child(property("Human only", human.into_any_element(), cx))
             .child(property("Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
-            .child(property("Waits on", self.waits_field(false, cx), cx));
+            .child(property("Waits on", self.waits_field(&[], false, cx), cx));
         v_flex()
             .gap_4()
             .pb_2()
@@ -307,12 +311,13 @@ impl KartaroApp {
             .child(Textarea::new(&self.description).appearance(false))
     }
 
-    /// The "Waits on" field. With `waiting`, a warning shows under it.
-    fn waits_field(&self, waiting: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The "Waits on" field. The IDs are links to the tasks. With `waiting`, a warning shows under it.
+    fn waits_field(&self, refs: &[String], waiting: bool, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .w_full()
             .gap_1()
             .child(Input::new(&self.waits_input).small())
+            .when(!refs.is_empty(), |d| d.child(ref_links(refs.iter().map(|r| (r.as_str(), None)), cx)))
             .when(waiting, |d| {
                 d.child(
                     h_flex()
@@ -325,6 +330,37 @@ impl KartaroApp {
             })
             .into_any_element()
     }
+}
+
+/// The visible IDs as links. A click opens the task dialog of that task. A status shows as a dot.
+fn ref_links<'a>(
+    refs: impl IntoIterator<Item = (&'a str, Option<Status>)>,
+    cx: &mut Context<KartaroApp>,
+) -> AnyElement {
+    let hover_bg = cx.theme().accent;
+    let mut row = h_flex().flex_wrap().gap_1();
+    for (reference, status) in refs {
+        let reference = reference.to_string();
+        let mark = match status {
+            Some(s) => dot(theme::status_color(s, cx), 8.).into_any_element(),
+            None => Icon::new(gpui_kit_assets::IconName::Link).xsmall().into_any_element(),
+        };
+        let target = reference.clone();
+        row = row.child(
+            div()
+                .id(reference.clone())
+                .px_1p5()
+                .py_0p5()
+                .rounded_sm()
+                .text_sm()
+                .text_color(cx.theme().primary)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(cx.listener(move |this, _, window, cx| this.open_reference(&target, window, cx)))
+                .child(h_flex().gap_1().child(mark).child(reference.clone())),
+        );
+    }
+    row.into_any_element()
 }
 
 /// A menu button for the status. `on_pick` runs with the selected status.

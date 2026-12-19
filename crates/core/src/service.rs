@@ -142,6 +142,19 @@ fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     .ok_or_else(|| Error::NotFound(format!("no task {reference}")))
 }
 
+/// The tasks that wait on `task_id`, in board order.
+fn load_blocks(conn: &Connection, task_id: i64) -> Result<Vec<Blocked>, Error> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT p.key || '#' || t.number, t.status FROM task_deps d JOIN tasks t ON t.id = d.task_id \
+         JOIN projects p ON p.id = t.project_id WHERE d.waits_on_id = ?1 {BOARD_ORDER}"
+    ))?;
+    let rows = stmt.query_map([task_id], |r| {
+        let status: String = r.get(1)?;
+        Ok(Blocked { reference: r.get(0)?, status: Status::parse(&status).unwrap_or(Status::Todo) })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 fn load_task(conn: &Connection, id: i64) -> Result<Task, Error> {
     let mut stmt = conn.prepare_cached(&select_tasks("t.id = ?1", ""))?;
     Ok(stmt.query_row([id], task_row)?)
@@ -323,7 +336,8 @@ impl Service {
     pub fn task_detail(&self, reference: &str) -> Result<TaskDetail, Error> {
         let task = self.task(reference)?;
         let comment_list = load_comments(&self.conn, task.id)?;
-        Ok(TaskDetail { task, comment_list })
+        let blocks = load_blocks(&self.conn, task.id)?;
+        Ok(TaskDetail { task, comment_list, blocks })
     }
 
     /// Lists tasks that match `query`. `project_id = None` means all projects.
