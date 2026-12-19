@@ -178,7 +178,7 @@ impl KartaroApp {
 }
 
 /// The last question of the task when it has no answer. `None` when the task does not ask.
-pub(super) fn open_question(d: &TaskDetail) -> Option<&Comment> {
+pub(crate) fn open_question(d: &TaskDetail) -> Option<&Comment> {
     if d.task.status != Status::AwaitingHuman {
         return None;
     }

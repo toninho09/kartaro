@@ -1,17 +1,19 @@
 //! The macOS menu bar item and the Dock badge. Both show how many cards wait for the user.
+//! A card that asks the user opens a small window under the item (`answer_window.rs`).
 
-use gpui::{App, AsyncApp, Global, WeakEntity};
+use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, DisplayId, Global, Pixels, Size, WeakEntity, point, px, size};
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSCellImagePosition, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusBarButton, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSApplication, NSCellImagePosition, NSImage, NSMenu, NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton,
+    NSStatusItem, NSVariableStatusItemLength, NSWindow,
 };
 use objc2_foundation::NSString;
 
 use crate::app::KartaroApp;
 use crate::app::palette::Cmd;
+use crate::app::{answer_window, question};
 
 /// The maximum number of cards in the menu.
 const MAX_CARDS: usize = 20;
@@ -21,6 +23,19 @@ const ICON: &str = "checklist";
 const TAG_SHOW: isize = -1;
 /// The tag of the "Quit Kartaro" item.
 const TAG_QUIT: isize = -2;
+/// The class name that GPUI gives to a normal window on macOS.
+const GPUI_WINDOW: &[u8] = b"GPUIWindow";
+
+/// A card of the menu.
+#[derive(Clone)]
+pub struct WaitingCard {
+    /// The text of the item: the reference, the reason and the title.
+    pub text: String,
+    /// The reference of the task.
+    pub reference: String,
+    /// The card asks the user, so a click opens the small answer window.
+    pub asks: bool,
+}
 
 /// A command of the menu. A card item has the index of the card in `MenuBar::cmds`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,14 +91,22 @@ pub struct MenuBar {
     button: Retained<NSStatusBarButton>,
     menu: Retained<NSMenu>,
     target: Retained<Target>,
-    /// The reference of the task of each card item, in the order of the items.
-    cmds: Vec<String>,
+    /// The cards of the menu, in the order of the items.
+    cmds: Vec<WaitingCard>,
+    /// The board window.
+    pub main: AnyWindowHandle,
+    /// The AppKit window of the board. GPUI has no API to hide one window, so the close
+    /// button hides this one. `None` when the window is not found: then the close button
+    /// hides the full app.
+    main_window: Option<Retained<NSWindow>>,
+    /// The small answer window, when it is open.
+    pub popup: Option<AnyWindowHandle>,
 }
 
 impl Global for MenuBar {}
 
-/// Creates the menu bar item.
-pub fn init(app: WeakEntity<KartaroApp>, cx: &mut App) {
+/// Creates the menu bar item. `main` is the handle of the board window.
+pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -103,13 +126,26 @@ pub fn init(app: WeakEntity<KartaroApp>, cx: &mut App) {
         button.setImagePosition(NSCellImagePosition::ImageLeft);
     }
 
+    let main_window =
+        NSApplication::sharedApplication(mtm).windows().iter().find(|w| w.class().name().to_bytes() == GPUI_WINDOW);
     let target = Target::new(mtm, cx.to_async(), app);
-    cx.set_global(MenuBar { _item: item, button, menu, target, cmds: Vec::new() });
+    cx.set_global(MenuBar { _item: item, button, menu, target, cmds: Vec::new(), main, main_window, popup: None });
 }
 
-/// Sets the count and makes the menu. `waiting` has the text of each card and the
-/// reference of the task.
-pub fn update(waiting: &[(String, String)], cx: &mut App) {
+/// Hides the board window. The item in the menu bar stays (G-15).
+pub fn hide_main(cx: &mut App) {
+    if !cx.has_global::<MenuBar>() {
+        return;
+    }
+    let window = cx.global_mut::<MenuBar>().main_window.clone();
+    match window {
+        Some(window) => window.orderOut(None),
+        None => cx.hide(),
+    }
+}
+
+/// Sets the count and makes the menu.
+pub fn update(waiting: &[WaitingCard], cx: &mut App) {
     if !cx.has_global::<MenuBar>() {
         return;
     }
@@ -126,9 +162,9 @@ pub fn update(waiting: &[(String, String)], cx: &mut App) {
 
     bar.menu.removeAllItems();
     bar.cmds.clear();
-    for (i, (text, reference)) in waiting.iter().take(MAX_CARDS).enumerate() {
-        add_item(&bar.menu, &bar.target, text, i as isize, mtm);
-        bar.cmds.push(reference.clone());
+    for (i, card) in waiting.iter().take(MAX_CARDS).enumerate() {
+        add_item(&bar.menu, &bar.target, &card.text, i as isize, mtm);
+        bar.cmds.push(card.clone());
     }
     if count == 0 {
         add_disabled(&bar.menu, "No cards wait for you", mtm);
@@ -180,34 +216,111 @@ fn dispatch(cmd: MenuCmd, app: WeakEntity<KartaroApp>, cx: &mut App) {
         cx.quit();
         return;
     }
-    show(cx);
     let MenuCmd::Card(i) = cmd else {
+        return show(cx);
+    };
+    let Some(card) = cx.global::<MenuBar>().cmds.get(i).cloned() else {
         return;
     };
+    if card.asks && open_answer(&app, &card.reference, cx) {
+        return;
+    }
+    open_in_app(app, Some(card.reference), cx);
+}
+
+/// Opens the small answer window for the open question of the task `reference`.
+/// Returns `false` when the task has no open question or when the window cannot open.
+fn open_answer(app: &WeakEntity<KartaroApp>, reference: &str, cx: &mut App) -> bool {
+    let Some(app) = app.upgrade() else {
+        return false;
+    };
+    let Some(d) = app.read_with(cx, |app, _| app.detail_of(reference)) else {
+        return false;
+    };
+    let Some(c) = question::open_question(&d) else {
+        return false;
+    };
+    answer_window::open(&app, &d, c, cx).is_ok()
+}
+
+/// Closes the small answer window, when it is open.
+pub fn close_popup(cx: &mut App) {
+    if !cx.has_global::<MenuBar>() {
+        return;
+    }
+    let popup = cx.global_mut::<MenuBar>().popup.take();
+    if let Some(popup) = popup {
+        let _ = popup.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// Shows the app and opens the dialog of the task `reference`. The small answer window closes.
+pub fn open_in_app(app: WeakEntity<KartaroApp>, reference: Option<String>, cx: &mut App) {
+    show(cx);
+    close_popup(cx);
     let Some(app) = app.upgrade() else {
         return;
     };
-    let Some(window) = cx.windows().into_iter().next() else {
+    if !cx.has_global::<MenuBar>() {
         return;
-    };
-    let reference = cx.global::<MenuBar>().cmds.get(i).cloned();
-    let _ = window.update(cx, |_, window, cx| {
+    }
+    let main = cx.global::<MenuBar>().main;
+    let _ = main.update(cx, |_, window, cx| {
         app.update(cx, |app, cx| {
             app.run_cmd(Cmd::Inbox, window, cx);
-            if let Some(reference) = reference {
-                app.open_reference(&reference, window, cx);
+            if let Some(reference) = &reference {
+                app.open_reference(reference, window, cx);
             }
-        });
+        })
     });
 }
 
-/// Shows the app: the hidden window comes back and gets the focus.
+/// Shows the app: a hidden window comes back and gets the focus.
 pub fn show(cx: &mut App) {
     if let Some(mtm) = MainThreadMarker::new() {
         NSApplication::sharedApplication(mtm).unhide(None);
     }
     cx.activate(true);
+    // The small answer window keeps its state: only the board window gets the focus.
+    let popup = cx.try_global::<MenuBar>().and_then(|bar| bar.popup);
     for window in cx.windows() {
-        let _ = window.update(cx, |_, window, _| window.activate_window());
+        if Some(window) != popup {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        }
+    }
+}
+
+impl MenuBar {
+    /// The bounds of the small answer window of this size: under the item, on the screen of
+    /// the item, with the display of that screen. The origin is from the top left corner of
+    /// the screen, as GPUI wants it. Returns `None` without the window of the item or a screen.
+    pub fn popup_bounds(&self, wanted: Size<Pixels>, cx: &App) -> Option<(Option<DisplayId>, Bounds<Pixels>)> {
+        let mtm = MainThreadMarker::new()?;
+        let item = self.button.window()?.frame();
+        let screens = NSScreen::screens(mtm);
+        let middle = objc2_foundation::NSPoint { x: item.origin.x + item.size.width / 2., y: item.origin.y };
+        // The point is in the frame when it is between the two edges on each axis.
+        let screen = screens
+            .iter()
+            .map(|s| s.frame())
+            .find(|f| {
+                middle.x >= f.origin.x
+                    && middle.x < f.origin.x + f.size.width
+                    && middle.y >= f.origin.y
+                    && middle.y < f.origin.y + f.size.height
+            })
+            .or_else(|| NSScreen::mainScreen(mtm).map(|s| s.frame()))?;
+        // AppKit has the origin at the bottom left corner of the screen. GPUI wants the top left.
+        let width = f64::from(wanted.width);
+        let max_x = (screen.size.width - width).max(0.);
+        let x = (middle.x - screen.origin.x - width / 2.).clamp(0., max_x);
+        let y = screen.size.height - (item.origin.y - screen.origin.y);
+        let bounds = Bounds { origin: point(px(x as f32), px(y as f32)), size: wanted };
+        let display = cx
+            .displays()
+            .into_iter()
+            .find(|d| d.bounds().size == size(px(screen.size.width as f32), px(screen.size.height as f32)))
+            .map(|d| d.id());
+        Some((display, bounds))
     }
 }

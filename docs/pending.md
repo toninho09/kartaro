@@ -41,7 +41,7 @@ Items marked **Decision** need an answer from the project owner before work star
 | 20 | macOS notification | Shows for each status in `[gui] waiting_statuses` (default `awaiting_human`, `review`). | The code runs. Not seen on screen. | Run an agent `ask_human` while the GUI is open. |
 | 21 | `kartaro connect` | Registers the server in Claude Code, Codex, Gemini CLI. | Never run. | Run it, then check `claude mcp list`. |
 | 22 | End-to-end with a real agent | Plan "Verification" step 3 (items 1–6). | Only the in-process `rmcp` test and a stdio smoke test. | Open Claude Code in a linked repo and follow the steps. |
-| 23 | Menu bar item, Dock badge, hide on close | The item shows the count and a menu with the cards. The Dock icon shows the badge. The close button hides the window. | The code runs. The app starts with the item and no error. Not seen on screen. | Run `make seed run`. Check the item and the badge. Click a card line. Close the window, then click the Dock icon. |
+| 23 | Menu bar item, Dock badge, hide on close | The item shows the count and a menu with the cards. The Dock icon shows the badge. The close button hides the window. A card that asks you opens a small answer window (G-17). | The code runs. `make shot` shows the board. A screenshot of the small answer window shows the correct layout. The item, the badge, the close button and the clicks are not seen on screen. | Run `make seed run`. Check the item and the badge. Click a card that asks you: check the small window, send an answer, press `Esc`, click outside. Close the board window: check that the app stays active and that the small window opens without the board. Click the Dock icon. |
 
 ## Done (for reference)
 
@@ -49,7 +49,7 @@ Items marked **Decision** need an answer from the project owner before work star
 - MCP: 8 tools, text replies, agent name from `clientInfo.name`, project from the git remote. Integration test with a real `rmcp` client.
 - CLI: `mcp`, `add`, `project add|link|list|agents-can-finish`, `connect`, `export --json|--md`, `dev seed`.
 - GUI: sidebar, "Waiting for me", 7 virtual columns, dialogs (task, new card, settings, new project), answers, drag and drop, keyboard, palette, notifications, sync by `data_version`.
-- Menu bar item with the count and the cards that wait for the user, Dock badge, close button hides the window (G-15). Statuses that wait for the user in `[gui] waiting_statuses`, with buttons in Settings (G-16).
+- Menu bar item with the count and the cards that wait for the user, Dock badge, close button hides the board window (G-15). Statuses that wait for the user in `[gui] waiting_statuses`, with buttons in Settings (G-16). Small answer window from the menu bar item (G-17).
 - License files (MIT, Apache-2.0), `README.md`, this `docs/` folder, `AGENTS.md`, `docs/decisions/`.
 - Local CI: `make check` (format, clippy, tests).
 - All work with the mouse (G-08): new project, link a repository folder, edit `waits_on`, delete a task (P-10).

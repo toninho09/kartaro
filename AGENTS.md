@@ -30,7 +30,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
 | `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies. |
 | `crates/gui/src/app.rs` | GUI state, data and actions, header, toast. |
-| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`. |
+| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `answer_window` (small window of the menu bar item). |
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
 | `crates/core/src/config.rs` | `config.toml` (the theme). |
 | `crates/cli/src/main.rs` | CLI commands. |

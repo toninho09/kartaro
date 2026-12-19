@@ -5,7 +5,7 @@
 Code:
 - `crates/gui/src/lib.rs`: window start, assets, themes.
 - `crates/gui/src/app.rs`: state, data, actions, header and toast.
-- `crates/gui/src/app/`: views. `sidebar.rs`, `board.rs` (columns and cards), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`.
+- `crates/gui/src/app/`: views. `sidebar.rs`, `board.rs` (columns and cards), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`, `answer_window.rs` (the small answer window of the menu bar item).
 - `crates/gui/src/theme.rs`: themes, status and priority colors, extra icons. Colors: `crates/gui/themes/kartaro.json`.
 - `crates/gui/src/menubar.rs`: the menu bar item and the Dock badge.
 - `crates/gui/src/notify.rs`: notifications.
@@ -164,12 +164,14 @@ The GUI does not notify about changes that the user made in the same window.
 
 Kartaro has an item in the macOS menu bar (G-15): the `checklist` symbol and the number of cards that wait for you (the statuses of `[gui] waiting_statuses`). The same number is the badge of the Dock icon.
 
-The menu of the item shows the cards that wait for you, up to 20. Each line has the reference, the reason ("asks you", "is ready for review") and the title. A click on a line opens the "Waiting for me" view and the task dialog of that card.
+The menu of the item shows the cards that wait for you, up to 20. Each line has the reference, the reason ("asks you", "is ready for review") and the title. A click on a card with the status `awaiting_human` opens a small window under the item (G-17). A click on a card of another status opens the "Waiting for me" view and the task dialog of that card.
 
 - **Show Kartaro**: shows the window.
 - **Quit Kartaro**: quits the app (the same as ⌘Q).
 
-The close button hides the window. It does not quit the app. The item in the menu bar stays. A click on the Dock icon or on **Show Kartaro** shows the window again. When the list `waiting_statuses` is empty, the item shows only the symbol and the view "Waiting for me" is empty.
+The small answer window has the reference, the project, the title and the answer form of the first open question of the card, the same form as the task dialog. **Send answer** writes the answer and closes the window. `Esc` or a click outside of the window closes it. **Open in Kartaro** closes the window and opens the "Waiting for me" view with the task dialog. The window does not need the board window: the board window can stay hidden.
+
+The close button hides the board window. It does not quit the app and the app stays active. The item in the menu bar stays. A click on the Dock icon or on **Show Kartaro** shows the window again. When the list `waiting_statuses` is empty, the item shows only the symbol and the view "Waiting for me" is empty.
 
 ## Sync with agents
 

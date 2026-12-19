@@ -1,10 +1,11 @@
 //! The board window: state, data and actions. The views are in the submodules.
 
+pub(crate) mod answer_window;
 mod board;
 mod detail;
 mod dialogs;
 pub(crate) mod palette;
-mod question;
+pub(crate) mod question;
 mod settings;
 mod sidebar;
 
@@ -215,7 +216,7 @@ impl KartaroApp {
         }
         app.reload(cx);
         app.board_focus.focus(window, cx);
-        crate::menubar::init(cx.entity().downgrade(), cx);
+        crate::menubar::init(cx.entity().downgrade(), window.window_handle(), cx);
         crate::menubar::update(&[], cx);
         if let Some(target) = opts.open {
             // The dialogs need the window root, so open them after the first frame.
@@ -343,7 +344,11 @@ impl KartaroApp {
         self.inbox_count = waiting.len();
         let menu = waiting
             .iter()
-            .map(|t| (format!("{} · {}", self.waiting_text(t), t.title), t.reference.clone()))
+            .map(|t| crate::menubar::WaitingCard {
+                text: format!("{} · {}", self.waiting_text(t), t.title),
+                reference: t.reference.clone(),
+                asks: t.status == Status::AwaitingHuman,
+            })
             .collect::<Vec<_>>();
         crate::menubar::update(&menu, cx);
         let query = self.search.read(cx).value().to_string();
@@ -381,6 +386,11 @@ impl KartaroApp {
             self.error(format!("no project with key {key}"), cx);
         }
         found.or(self.scope)
+    }
+
+    /// The detail of the task. The windows that are not the board use it.
+    pub(super) fn detail_of(&self, reference: &str) -> Option<TaskDetail> {
+        self.svc.task_detail(reference).ok()
     }
 
     /// Selects the task with this visible ID and opens its dialog.

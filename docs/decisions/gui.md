@@ -101,3 +101,9 @@
 - **Decision**: The list `[gui] waiting_statuses` in `config.toml` gives the statuses that wait for the user. The default is `["awaiting_human", "review"]`. The view "Waiting for me", the count in the sidebar, the count in the menu bar and the Dock badge, and the notifications use this list. An empty list gives an empty view, no count and no notification.
 - **Reason**: The user asked for a list that the user can change, for example `doing` with a question.
 - **Consequence**: The Settings window has a group "Waiting for me" with one status button for each status. Code: `crates/gui/src/app/settings.rs` and `KartaroApp::set_waiting_statuses` in `crates/gui/src/app.rs`.
+## G-17 — Answer from the menu bar item
+
+- **Date**: 2026-12-19 · **Status**: Accepted (changes G-15)
+- **Decision**: A click on a card with the status `awaiting_human` in the menu of the item opens a small window under the item. The window has the reference, the project, the title and the answer form of the first open question, the same form as the task dialog. "Send answer" writes the answer and closes the window. `Esc` or a click outside of the window closes it. "Open in Kartaro" closes the window and opens the board with the "Waiting for me" view and the task dialog. A click on a card of another status opens the board with the task dialog. Code: `crates/gui/src/app/answer_window.rs`.
+- **Reason**: The user asked for a way to answer a question from the menu bar item, without the board window. The board window can stay hidden.
+- **Consequence**: The close button of the board window hides only that window (AppKit `orderOut`), not the full app. The app stays active. The app quits when the board window closes for real (⌘Q or "Quit Kartaro"); the small window closes alone. GPUI has no API to hide one window, so `crates/gui/src/menubar.rs` finds the AppKit window by its class name `GPUIWindow`. When the window is not found, the close button hides the full app, as before.

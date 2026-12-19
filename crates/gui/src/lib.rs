@@ -8,7 +8,7 @@ mod theme;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, WindowBounds, WindowId, WindowOptions, prelude::*, px, size};
 use gpui_component::{Root, TitleBar};
 use kartaro_core::Service;
 use kartaro_core::config::ThemeChoice;
@@ -45,16 +45,30 @@ pub fn run(svc: Service, opts: RunOptions) {
         };
         cx.open_window(options, move |window, cx| {
             let view = cx.new(|cx| app::KartaroApp::new(svc, opts, window, cx));
-            // The close button hides the app. The item in the menu bar stays, so the
-            // user opens the window again (G-15).
+            // The close button hides the board window. The app stays active and the item in
+            // the menu bar stays, so the user opens the window again (G-15).
             window.on_window_should_close(cx, |_, cx| {
-                cx.defer(|cx| cx.hide());
+                cx.defer(menubar::hide_main);
                 false
             });
             cx.new(|cx| Root::new(view, window, cx))
         })
         .detach();
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        // The app quits when the board window closes. The small window closes alone (G-17).
+        cx.on_window_closed(|cx, id: WindowId| {
+            if !cx.has_global::<menubar::MenuBar>() {
+                return cx.quit();
+            }
+            let bar = cx.global_mut::<menubar::MenuBar>();
+            if bar.popup.is_some_and(|p| p.window_id() == id) {
+                bar.popup = None;
+            }
+            let quit = bar.main.window_id() == id;
+            if quit {
+                cx.quit();
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }
