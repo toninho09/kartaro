@@ -335,7 +335,23 @@ impl KartaroApp {
                     .gap_3()
                     .child(section_label("Appearance", cx))
                     .child(div().text_sm().child("Theme"))
-                    .child(group),
+                    .child(group)
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(
+                                v_flex().flex_1().child(div().text_sm().child("Sounds")).child(
+                                    div().text_xs().text_color(cx.theme().muted_foreground).child(
+                                        "Play a sound when an agent asks you, sends a card to review or a lease expires.",
+                                    ),
+                                ),
+                            )
+                            .child(
+                                Switch::new("sounds").checked(self.config.gui.sounds).on_click(
+                                    cx.listener(move |this, value: &bool, _, cx| this.set_sounds(*value, cx)),
+                                ),
+                            ),
+                    ),
             )
             .child(
                 v_flex()
@@ -391,6 +407,15 @@ impl KartaroApp {
             .children(columns)
             .children(archived_section)
             .into_any_element()
+    }
+
+    /// Turns the system sounds on or off and saves `config.toml` (G-42).
+    pub(super) fn set_sounds(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.gui.sounds = on;
+        if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn save_wip_limit(&mut self, key: &str, cx: &mut Context<Self>) {

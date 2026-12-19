@@ -71,7 +71,7 @@ The task, "New card", "Settings" and "New project" open as modal dialogs over th
 
 Sidebar "Settings" or the palette command "Settings" opens it.
 
-- **Appearance**: Light / Dark / System.
+- **Appearance**: Light / Dark / System. The "Sounds" switch turns the system sounds on or off (default off, G-42). Kartaro saves it in `config.toml` (`[gui] sounds`).
 - **Waiting for me**: one button for each status (G-16). The selected statuses are the statuses that wait for you. Kartaro saves the list in `config.toml` (`[gui] waiting_statuses`). The menu bar count, the Dock badge, the notifications and the "Waiting for me" view use this list.
 - **My tasks**: the query field and "Save". Kartaro saves the query in `config.toml` (`[gui] my_tasks_query`). The view "My tasks" uses this query. The query uses the [search syntax](search.md).
 - **Quick add**: the global shortcut field and "Save" (G-28). Kartaro saves the shortcut in `config.toml` (`[gui] quick_add_shortcut`). Write a modifier and a key, for example `cmd-shift-k`, `ctrl-alt-space` or `cmd-f2`. The modifiers are `cmd`, `ctrl`, `alt`/`option` and `shift`; at least one of `cmd`, `ctrl` or `alt` is necessary. An empty field turns the shortcut off. A bad shortcut shows an error and does not save.
@@ -243,6 +243,12 @@ The default project is the project of the current board. The selector changes it
 When the event feed shows a task that moved to a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`), the GUI sends a macOS notification. For `awaiting_human`, the title is "<id> asks you" and the text is the first open question. For `review`, the title is "<id> is ready for review" and the text is the title of the task. For each other status, the title is "<id> is <status>" and the text is the title of the task.
 The GUI does not notify about changes that the user made in the same window.
 A click on the notification does not open the task (G-26). The binary has no app bundle; `UNUserNotificationCenter` needs a bundle identifier and aborts without one. Use the menu bar item to open a task.
+
+## Sounds and celebration
+
+The sounds are off by default. Settings → Appearance → "Sounds" turns them on (`[gui] sounds`, G-42). The GUI plays macOS system sounds: "Pop" when an agent moves a task to `awaiting_human`, "Glass" when an agent moves a task to `review`, and "Blow" when the lease of a task expires. A change keeps the owner: a move with no agent owner and a move that the user makes in the GUI do not play a sound. A lease expiry plays one sound. The GUI tests the lease expiry on each poll tick, without a change of the database.
+
+When a move of the user empties the `review` column of the board, the window shows 1.5 s of confetti. The confetti is drawn with a GPUI `canvas`; there is no image file and no new dependency.
 
 ## Menu bar and Dock
 

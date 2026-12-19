@@ -76,6 +76,9 @@ pub struct GuiConfig {
     /// The view of the last run: `project:<key>`, `waiting` or `my-tasks` (G-39).
     #[serde(default)]
     pub last_view: Option<String>,
+    /// Play a system sound when an agent asks a question, sends a card to review or a lease expires (G-42).
+    #[serde(default)]
+    pub sounds: bool,
 }
 
 impl Default for GuiConfig {
@@ -91,6 +94,7 @@ impl Default for GuiConfig {
             window_width: None,
             window_height: None,
             last_view: None,
+            sounds: false,
         }
     }
 }

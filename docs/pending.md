@@ -75,5 +75,6 @@ No missing items.
 - Lease of the claim (P-15): `tasks.lease_at` (migration 9), `LEASE_SECS` = 7200, renews on owner writes and `heartbeat`, event `task.heartbeat`, MCP `heartbeat` tool + `get_task` no-signal line, GUI card clock icon, core and MCP tests.
 - Work log (P-16): `work_log` table (migration 10), `Service::add_log`/`logs` + event `task.log`, MCP `log` tool + `get_task` Log block, CLI `kartaro log`, GUI Log section in the task dialog, core and MCP tests.
 - WIP limit for doing (P-17): `projects.wip_limit` (migration 11), `Service::set_wip_limit` + event `project.wip_limit`, MCP `next_task` reply at the limit, Settings number, amber `doing` header, core and MCP tests.
+- Sounds and celebration (G-42): `[gui] sounds` off by default, Settings switch, `sound::sound_events` pure comparison, Pop/Glass/Blow system sounds, 1.5 s confetti canvas when a move empties review.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

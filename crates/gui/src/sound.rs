@@ -1,0 +1,127 @@
+//! Sounds: the comparison of two board states and the macOS system sounds (G-42).
+
+use std::collections::HashMap;
+
+use kartaro_core::{LEASE_SECS, Status};
+
+/// A sound that the board plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundEvent {
+    /// An agent asked a question: the task moved to `awaiting_human`.
+    Question,
+    /// An agent finished a task: the task moved to `review`.
+    Review,
+    /// The lease of a task expired (2 h without a signal from the owner agent).
+    Lease,
+}
+
+impl SoundEvent {
+    /// The name of the macOS system sound.
+    pub fn sound_name(self) -> &'static str {
+        match self {
+            SoundEvent::Question => "Pop",
+            SoundEvent::Review => "Glass",
+            SoundEvent::Lease => "Blow",
+        }
+    }
+}
+
+/// The part of a task that the comparison of two board states uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskState {
+    pub reference: String,
+    pub status: Status,
+    pub owner: Option<String>,
+    pub lease_at: Option<i64>,
+}
+
+fn is_agent(owner: &str) -> bool {
+    owner != "human"
+}
+
+/// The sounds for the change from the state `old` at `old_now` to the state `new` at `now`.
+/// It does not sound for a move to `awaiting_human` or `review` that an agent did not do.
+pub fn sound_events(old: &[TaskState], new: &[TaskState], old_now: i64, now: i64) -> Vec<SoundEvent> {
+    let old_by: HashMap<&str, &TaskState> = old.iter().map(|t| (t.reference.as_str(), t)).collect();
+    let mut events = Vec::new();
+    for t in new {
+        let old_task = old_by.get(t.reference.as_str()).copied();
+        if let Some(o) = old_task
+            && o.status != t.status
+            && t.owner.as_deref().is_some_and(is_agent)
+        {
+            match t.status {
+                Status::AwaitingHuman => events.push(SoundEvent::Question),
+                Status::Review => events.push(SoundEvent::Review),
+                _ => {}
+            }
+        }
+        if let (Some(owner), Some(lease)) = (t.owner.as_deref(), t.lease_at)
+            && is_agent(owner)
+            && now - lease > LEASE_SECS
+            && !old_task.is_some_and(|o| o.lease_at == Some(lease) && old_now - lease > LEASE_SECS)
+        {
+            events.push(SoundEvent::Lease);
+        }
+    }
+    events
+}
+
+/// Plays a macOS system sound. Other systems do nothing.
+pub fn play(event: SoundEvent) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSSound;
+        use objc2_foundation::NSString;
+        let name = NSString::from_str(event.sound_name());
+        if let Some(sound) = NSSound::soundNamed(&name) {
+            sound.play();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = event;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(reference: &str, status: Status, owner: Option<&str>, lease_at: Option<i64>) -> TaskState {
+        TaskState { reference: reference.into(), status, owner: owner.map(String::from), lease_at }
+    }
+
+    #[test]
+    fn question_and_review_from_an_agent() {
+        let old = vec![state("api#1", Status::Doing, Some("claude"), None)];
+        let new = vec![state("api#1", Status::AwaitingHuman, Some("claude"), None)];
+        assert_eq!(sound_events(&old, &new, 0, 0), vec![SoundEvent::Question]);
+        let new = vec![state("api#1", Status::Review, Some("claude"), None)];
+        assert_eq!(sound_events(&old, &new, 0, 0), vec![SoundEvent::Review]);
+    }
+
+    #[test]
+    fn no_sound_for_a_human_or_without_a_change() {
+        let old = vec![state("api#1", Status::Doing, None, None)];
+        let new = vec![state("api#1", Status::Review, None, None)];
+        assert!(sound_events(&old, &new, 0, 0).is_empty());
+        let old = vec![state("api#1", Status::Doing, Some("human"), None)];
+        let new = vec![state("api#1", Status::AwaitingHuman, Some("human"), None)];
+        assert!(sound_events(&old, &new, 0, 0).is_empty());
+        let same = vec![state("api#1", Status::Review, Some("claude"), None)];
+        assert!(sound_events(&same, &same, 0, 0).is_empty());
+        let gone = vec![state("api#1", Status::Review, Some("claude"), None)];
+        assert!(sound_events(&gone, &[], 0, 0).is_empty());
+    }
+
+    #[test]
+    fn lease_sounds_when_it_expires_only_once() {
+        let lease = 1000;
+        let old = vec![state("api#1", Status::Doing, Some("claude"), Some(lease))];
+        assert!(sound_events(&old, &old, lease + 100, lease + LEASE_SECS + 1).contains(&SoundEvent::Lease));
+        assert!(sound_events(&old, &old, lease + LEASE_SECS + 1, lease + LEASE_SECS + 2).is_empty());
+        let renewed = vec![state("api#1", Status::Doing, Some("claude"), Some(lease + 500))];
+        assert!(sound_events(&old, &renewed, lease + LEASE_SECS + 1, lease + LEASE_SECS + 2).is_empty());
+        let human = vec![state("api#1", Status::Doing, Some("human"), Some(lease))];
+        assert!(sound_events(&human, &human, lease + 100, lease + LEASE_SECS + 1).is_empty());
+    }
+}

@@ -256,3 +256,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A tooltip uses the gpui-component tooltip (`Tooltip::new(text)`) through the GPUI `tooltip` builder on the hovered element; a card of the virtual list builds its tooltip only on hover. The texts: bot icon `Agent: <name>`, user icon `Human`, link icon of a waiting card `Waits on <refs>`, age `<age> in <status>`, `+` and "New card" `New card`, `⌘K` `Command palette`, tag chip `Filter by tag:<tag>`, priority `Priority P<n>`. The card title shows its full text only when the line is cut: `on_prepaint` compares the text width with the title box and the tooltip builder returns an empty view when the text fits.
 - **Reason**: An icon or a cut title does not show its meaning. A tooltip explains it without a click. Only the hovered card builds its tooltip, so the scroll keeps its speed.
+
+## G-42 — Sounds and celebration
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `[gui] sounds` is `false` by default. Settings → Appearance has a "Sounds" switch that saves the file. With sounds on, the GUI plays macOS system sounds with `NSSound::soundNamed` (`objc2-app-kit`): "Pop" for a task that an agent moves to `awaiting_human`, "Glass" for a task that an agent moves to `review`, "Blow" for a lease expiry. The pure function `sound::sound_events(old, new, old_now, now)` in `crates/gui/src/sound.rs` compares the open tasks at two points and returns the events. It ignores a move to `awaiting_human` or `review` that has no agent owner and sounds a lease expiry one time. The GUI checks after each poll change and on each poll tick for lease expiry; a human write resets the snapshot without a sound. When a human move empties the `review` column, the board shows 1.5 s of confetti drawn with a GPUI `canvas` and `paint_quad`; no asset and no new dependency.
+- **Reason**: The user hears an agent in another window without watching the board. The celebration marks the last card of the review.

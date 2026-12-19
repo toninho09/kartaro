@@ -4,6 +4,7 @@ mod app;
 mod menubar;
 mod notify;
 mod socket;
+mod sound;
 mod theme;
 
 use std::path::PathBuf;

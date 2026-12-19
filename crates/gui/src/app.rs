@@ -30,7 +30,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_f
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::{Actor, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, db, now, repo};
 
-use crate::{RunOptions, notify, theme};
+use crate::{RunOptions, notify, sound, theme};
 use palette::PaletteState;
 use question::AnswerForm;
 
@@ -308,6 +308,10 @@ pub struct KartaroApp {
     agents: Vec<settings::AgentRow>,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
     menu_cards: Vec<crate::menubar::WaitingCard>,
+    /// The open tasks at the last sound check and the time of the check (G-42).
+    sound_state: Option<(Vec<sound::TaskState>, i64)>,
+    /// The start of the confetti after a move that empties the review column (G-42).
+    celebration_start: Option<Instant>,
     config: Config,
     theme: ThemeChoice,
     started: Option<Instant>,
@@ -467,6 +471,8 @@ impl KartaroApp {
             filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),
+            sound_state: None,
+            celebration_start: None,
             config,
             theme,
             started,
@@ -503,6 +509,7 @@ impl KartaroApp {
             };
         }
         crate::mark("reload");
+        app.reset_sound_state();
         app.board_focus.focus(window, cx);
         let restore =
             (opts.project.is_none() && opts.open.is_none()).then(|| app.config.gui.last_view.clone()).flatten();
@@ -604,6 +611,7 @@ impl KartaroApp {
     fn poll(&mut self, cx: &mut Context<Self>) {
         let Ok(dv) = self.svc.data_version() else { return };
         if dv == self.data_version {
+            self.poll_lease_sound();
             return;
         }
         self.data_version = dv;
@@ -634,9 +642,126 @@ impl KartaroApp {
         }
         let reload = Instant::now();
         self.reload(cx);
+        self.check_sounds();
         if self.bench_poll {
             eprintln!("kartaro: reload {:.2} ms", ms(reload.elapsed()));
         }
+    }
+
+    /// The open tasks as the sound comparison sees them (G-42).
+    fn sound_snapshot(&self) -> Vec<sound::TaskState> {
+        self.svc
+            .list_tasks(None, "is:open", None)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| sound::TaskState {
+                reference: t.reference,
+                status: t.status,
+                owner: t.owner,
+                lease_at: t.lease_at,
+            })
+            .collect()
+    }
+
+    /// Sets the sound snapshot without a sound. Human writes call this, so they never sound.
+    fn reset_sound_state(&mut self) {
+        self.sound_state = Some((self.sound_snapshot(), now()));
+    }
+
+    /// Plays the system sounds of the events of the last sound check (G-42).
+    fn play_sounds(&self, events: Vec<sound::SoundEvent>) {
+        if !self.config.gui.sounds {
+            return;
+        }
+        for event in events {
+            sound::play(event);
+        }
+    }
+
+    /// Compares the sound snapshot with the open tasks after a change of the database.
+    fn check_sounds(&mut self) {
+        let at = now();
+        let new = self.sound_snapshot();
+        let events = match &self.sound_state {
+            Some((old, old_at)) => sound::sound_events(old, &new, *old_at, at),
+            None => Vec::new(),
+        };
+        self.sound_state = Some((new, at));
+        self.play_sounds(events);
+    }
+
+    /// Checks lease expiry between changes of the database (G-42).
+    fn poll_lease_sound(&mut self) {
+        let at = now();
+        let Some((snapshot, old_at)) = &self.sound_state else { return };
+        if *old_at == at {
+            return;
+        }
+        let events = sound::sound_events(snapshot, snapshot, *old_at, at);
+        let snapshot = snapshot.clone();
+        self.sound_state = Some((snapshot, at));
+        self.play_sounds(events);
+    }
+
+    /// Starts the 1.5 s confetti after a human move that empties the review column (G-42).
+    fn celebrate(&mut self, cx: &mut Context<Self>) {
+        let start = Instant::now();
+        self.celebration_start = Some(start);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1600)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.celebration_start == Some(start) {
+                    this.celebration_start = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The confetti overlay of the celebration (G-42).
+    fn render_celebration(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(start) = self.celebration_start else { return div().into_any_element() };
+        let accent = theme::hex(theme::ACCENT);
+        let colors = [accent, theme::hex(0x4cb782), theme::hex(0xeb5757), cx.theme().warning];
+        div()
+            .absolute()
+            .inset_0()
+            .child(gpui::canvas(
+                move |bounds, _, _| bounds,
+                move |_, bounds, window, _| {
+                    let t = Instant::now().saturating_duration_since(start).as_secs_f32() / 1.5;
+                    if t >= 1.0 {
+                        return;
+                    }
+                    let w = bounds.size.width.as_f32();
+                    let h = bounds.size.height.as_f32();
+                    let ox = bounds.origin.x.as_f32();
+                    let oy = bounds.origin.y.as_f32();
+                    for i in 0..56u32 {
+                        let seed = i.wrapping_mul(2_654_435_761);
+                        let rx = (seed % 1000) as f32 / 1000.;
+                        let delay = ((seed / 7) % 100) as f32 / 1000. * 0.25;
+                        let progress = ((t - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+                        if progress <= 0.0 || progress >= 1.0 {
+                            continue;
+                        }
+                        let sway = ((progress * std::f32::consts::TAU * 1.5) + i as f32).sin() * 24.0;
+                        let x = ox + rx * w + sway;
+                        let y = oy - 16.0 + progress * (h + 32.0);
+                        let color = colors[i as usize % colors.len()];
+                        window.paint_quad(gpui::fill(
+                            Bounds::new(point(px(x), px(y)), gpui::size(px(6.0), px(10.0))),
+                            color.opacity(1.0 - progress * 0.4),
+                        ));
+                    }
+                    if t < 1.0 {
+                        window.request_animation_frame();
+                    }
+                },
+            ))
+            .into_any_element()
     }
 
     /// The header and text of the first open question of a task, or `fallback`.
@@ -814,6 +939,7 @@ impl KartaroApp {
         let res = f(&mut self.svc);
         self.cursor_seq = self.svc.last_seq().unwrap_or(self.cursor_seq);
         self.reload(cx);
+        self.reset_sound_state();
         res
     }
 
@@ -1027,6 +1153,7 @@ impl KartaroApp {
         let up = TaskUpdate { status: Some(status), position, ..Default::default() };
         let r = reference.to_string();
         let previous = self.svc.task(reference).ok();
+        let from_review = previous.as_ref().is_some_and(|b| b.status == Status::Review);
         let ok = self.write(cx, |svc| svc.update_task(&Actor::Human, &r, up));
         if ok
             && let (Some(before), Ok(after)) = (previous, self.svc.task(reference))
@@ -1043,6 +1170,9 @@ impl KartaroApp {
                 verb: "moved",
                 status: Some(before.status.label()),
             });
+        }
+        if ok && from_review && status != Status::Review && self.columns[Status::Review.index()].is_empty() {
+            self.celebrate(cx);
         }
         ok
     }
@@ -1690,9 +1820,11 @@ impl Render for KartaroApp {
         let board = self.render_board(cx);
         let palette = self.palette.as_ref().map(|p| self.render_palette(p, cx));
         let toast = self.message.clone().map(|m| self.render_toast(m, cx));
+        let celebration = self.celebration_start.map(|_| self.render_celebration(cx));
         let theme = cx.theme();
 
         let root = h_flex()
+            .relative()
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
@@ -1713,7 +1845,8 @@ impl Render for KartaroApp {
                     .child(h_flex().flex_1().min_h_0().child(board)),
             )
             .children(palette)
-            .children(toast);
+            .children(toast)
+            .children(celebration);
         if let Some(bench) = &mut self.bench {
             bench.renders.push(ms(render_started.elapsed()));
         }

@@ -99,6 +99,7 @@ window_y = 80.0
 window_width = 1400.0
 window_height = 860.0
 last_view = "project:api"                       # project:<key>, waiting or my-tasks
+sounds = false                                  # system sounds for agent events (G-42)
 
 [gui.columns]
 api = ["backlog", "todo", "doing"]              # visible columns of project `api`, in order
@@ -109,6 +110,7 @@ api = ["backlog", "todo", "doing"]              # visible columns of project `ap
 - `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.
 - `[gui.columns]` gives the visible columns and their order for each project key (G-30). A column that is not in the list is hidden. A project without a key uses all 7 columns in the default order. The Settings window and the hidden-column strip change the list.
 - `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, size and last view (G-39). The GUI writes them at quit. It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
+- `sounds` turns the system sounds on or off (G-42). The default is `false`. The Settings window changes it.
 
 - No file: the default values.
 - A bad file: the GUI shows an error toast and uses the default values. It writes the file again only when the user changes a setting.
