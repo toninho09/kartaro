@@ -89,6 +89,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-29 | 2026-12-19 | Accepted | Swimlanes in each column: group by Priority, Owner or Tag from the header menu; not saved. |
 | G-30 | 2026-12-19 | Accepted | Hide and order columns per project in `[gui.columns]`; a hidden column is a thin strip; click to show it. |
 | G-31 | 2026-12-19 | Accepted | Approve (done) and Request changes (todo + comment focus) in review, in the dialog and on the card. |
+| G-32 | 2026-12-19 | Accepted | Agent name chip with a fixed color from `theme::agent_color`; `human` keeps the `User` icon in accent. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

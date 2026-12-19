@@ -13,7 +13,7 @@ use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Actor, CommentKind, Status, Step, TaskUpdate, age, now};
 
-use super::{KartaroApp, dot, question, section_label};
+use super::{KartaroApp, dot, owner_chip, question, section_label};
 use crate::theme;
 
 const LABEL_W: f32 = 92.;
@@ -58,27 +58,24 @@ impl KartaroApp {
             cx,
         );
         let owner = match &t.owner {
-            Some(o) => {
-                let icon = if o == "human" { IconName::User } else { IconName::Bot };
-                h_flex()
-                    .gap_2()
-                    .child(Icon::new(icon).small())
-                    .child(div().text_sm().child(o.clone()))
-                    .child(
-                        Button::new("release")
-                            .icon(IconName::Undo2)
-                            .label("Release")
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Release to Todo")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(r) = this.detail.as_ref().map(|d| d.task.reference.clone()) {
-                                    this.move_task(&r, Status::Todo, None, cx);
-                                }
-                            })),
-                    )
-                    .into_any_element()
-            }
+            Some(o) => h_flex()
+                .gap_2()
+                .items_center()
+                .child(owner_chip(o))
+                .child(
+                    Button::new("release")
+                        .icon(IconName::Undo2)
+                        .label("Release")
+                        .ghost()
+                        .xsmall()
+                        .tooltip("Release to Todo")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(r) = this.detail.as_ref().map(|d| d.task.reference.clone()) {
+                                this.move_task(&r, Status::Todo, None, cx);
+                            }
+                        })),
+                )
+                .into_any_element(),
             None => muted("Nobody", cx),
         };
         let human = Switch::new("human").checked(t.human).small().on_click(cx.listener(|this, value: &bool, _, cx| {
@@ -137,7 +134,7 @@ impl KartaroApp {
             let mut header = h_flex()
                 .gap_1()
                 .text_xs()
-                .child(div().font_weight(FontWeight::MEDIUM).child(c.author.clone()))
+                .child(owner_chip(&c.author))
                 .children(kind.map(|k| div().text_color(cx.theme().muted_foreground).child(k)))
                 .child(div().text_color(cx.theme().muted_foreground).child(format!("· {} ago", age(c.created_at, now))))
                 .when(c.edited_at.is_some(), |d| {

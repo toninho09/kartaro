@@ -18,8 +18,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, Window, actions, div, point, px,
+    AnyElement, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, Window, actions, div, point, px,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
@@ -1409,6 +1409,31 @@ fn section_label(text: &'static str, cx: &gpui::App) -> impl IntoElement + use<>
 /// A round dot in `color`, for statuses.
 fn dot(color: gpui::Hsla, size: f32) -> impl IntoElement {
     div().size(px(size)).flex_none().rounded_full().bg(color)
+}
+
+/// The owner of a task or the author of a comment as a chip (G-32).
+/// An agent name has a fixed color from `theme::agent_color`. The human shows the `User` icon in
+/// the accent color.
+pub(super) fn owner_chip(owner: &str) -> AnyElement {
+    let accent = theme::hex(theme::ACCENT);
+    if owner == "human" {
+        return h_flex()
+            .flex_none()
+            .gap_1()
+            .items_center()
+            .child(Icon::new(IconName::User).xsmall().text_color(accent))
+            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(accent).child("human"))
+            .into_any_element();
+    }
+    let color = theme::agent_color(owner);
+    h_flex()
+        .flex_none()
+        .px_1p5()
+        .py_0p5()
+        .rounded(px(4.))
+        .bg(color.opacity(0.16))
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(color).truncate().child(owner.to_string()))
+        .into_any_element()
 }
 
 #[cfg(test)]

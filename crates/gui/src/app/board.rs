@@ -13,6 +13,7 @@ use kartaro_core::{Status, Task, age, now};
 use super::palette::Cmd;
 use super::{
     GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Search, SelectCard, Undo, dot,
+    owner_chip,
 };
 use crate::theme;
 
@@ -366,16 +367,7 @@ fn card(
     for tag in t.tags.iter().take(CARD_TAGS) {
         meta = meta.child(pill(tag.clone().into(), cx));
     }
-    let owner = t.owner.clone().map(|o| {
-        let icon = if o == "human" { IconName::User } else { IconName::Bot };
-        h_flex()
-            .flex_none()
-            .gap_1()
-            .text_xs()
-            .text_color(muted)
-            .child(Icon::new(icon).xsmall())
-            .child(div().max_w(px(90.)).truncate().child(o))
-    });
+    let owner = t.owner.clone().map(|o| div().flex_none().max_w(px(120.)).overflow_hidden().child(owner_chip(&o)));
     let priority = t.priority.map(|p| {
         div()
             .flex_none()

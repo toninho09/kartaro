@@ -78,6 +78,18 @@ pub fn hex(color: u32) -> Hsla {
     rgb(color).into()
 }
 
+/// The eight colors of agent names. They read on the light and the dark theme (G-32).
+const AGENT_COLORS: [u32; 8] = [0x3b82f6, 0x8b5cf6, 0xec4899, 0xef4444, 0xf97316, 0xd97706, 0x22c55e, 0x14b8a6];
+
+/// A fixed color for an agent name. The same name always gives the same color (G-32).
+pub fn agent_color(name: &str) -> Hsla {
+    let mut hash: u32 = 0;
+    for byte in name.bytes() {
+        hash = u32::from(byte).wrapping_add(hash << 6).wrapping_add(hash << 16).wrapping_sub(hash);
+    }
+    hex(AGENT_COLORS[hash as usize % AGENT_COLORS.len()])
+}
+
 /// The color of the status dot of a column, a card or the task dialog.
 pub fn status_color(status: Status, cx: &App) -> Hsla {
     match status {
@@ -110,4 +122,22 @@ pub fn project_color(key: &str) -> Hsla {
     const COLORS: [u32; 8] = [0x5e6ad2, 0x4cb782, 0xf2994a, 0xeb5757, 0x26b5ce, 0xbb87fc, 0xf2c94c, 0x95a2b3];
     let sum = key.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     hex(COLORS[sum % COLORS.len()])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_color_is_stable_and_distinct() {
+        let names = ["pi", "codex", "claude", "gemini", "commandcode"];
+        for name in names {
+            assert_eq!(agent_color(name), agent_color(name));
+        }
+        for (i, a) in names.iter().enumerate() {
+            for b in &names[i + 1..] {
+                assert_ne!(agent_color(a), agent_color(b), "{a} and {b} have the same color");
+            }
+        }
+    }
 }

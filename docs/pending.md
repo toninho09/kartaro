@@ -61,5 +61,6 @@ No missing items.
 - Swimlanes (G-29): Group menu (None, Priority, Owner, Tag); lanes with name and count in each column.
 - Hide and order columns per project (G-30): `[gui.columns]`, Settings → Columns, hidden columns as thin strips.
 - Approve and Request changes in review (G-31): in the task dialog and on the card; Request changes focuses the comment box.
+- Agent name chip with a fixed color (G-32): `theme::agent_color`, chip in the card, Owner field and comment authors.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

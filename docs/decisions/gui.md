@@ -196,3 +196,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A task in `review` has "Approve" and "Request changes" next to "Save" in the task dialog and as icon buttons on the card (on hover or when the card is selected). "Approve" moves the task to `done`. From the dialog it closes the dialog; from the card it does not open the dialog. "Request changes" moves the task to `todo` (the rule clears the owner) and focuses the comment box: the dialog stays open from the dialog, and from the card the dialog opens with the comment box focused. The agent reads the reason in `get_task`. Both actions use `Service::update_task` with `Actor::Human`, so the rule records `task.moved`. Drag and drop and the keyboard do not change.
 - **Reason**: The review decision is one click. The reason for the change goes in a comment of the task.
+
+## G-32 — Agent name chip with a fixed color
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `theme::agent_color(name)` picks one of 8 fixed colors with a hash of the name. The same name always gives the same color in all views. There is no setting. In the card, in the "Owner" field and as the author of a comment, an agent (a name different from `human`) shows as a chip with its name and its color. The owner `human` keeps the `User` icon in the accent color. `kartaro#27` (swimlanes) and `kartaro#39` (activity center) will use the same function.
+- **Reason**: With more than one agent, the color shows who has the card at a glance. A hash needs no configuration and is stable between sessions.
