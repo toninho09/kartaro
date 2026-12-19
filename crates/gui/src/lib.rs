@@ -1,6 +1,7 @@
 //! kartaro-gui: the native board window (GPUI).
 
 mod app;
+mod menubar;
 mod notify;
 mod theme;
 

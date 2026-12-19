@@ -7,9 +7,10 @@ Code:
 - `crates/gui/src/app.rs`: state, data, actions, header and toast.
 - `crates/gui/src/app/`: views. `sidebar.rs`, `board.rs` (columns and cards), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`.
 - `crates/gui/src/theme.rs`: themes, status and priority colors, extra icons. Colors: `crates/gui/themes/kartaro.json`.
+- `crates/gui/src/menubar.rs`: the menu bar item and the Dock badge.
 - `crates/gui/src/notify.rs`: notifications.
 
-Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime_shaders`), `gpui-component` 1.0.0 (inputs, buttons, menus, theme), `gpui-kit-assets` 1.0.0 (Lucide icons).
+Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime_shaders`), `gpui-component` 1.0.0 (inputs, buttons, menus, theme), `gpui-kit-assets` 1.0.0 (Lucide icons), `objc2-app-kit` 0.3.2 (menu bar item, Dock badge).
 
 ## Layout
 
@@ -157,6 +158,15 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 
 When the event feed shows a task that moved to `awaiting_human` ("<id> asks you") or `review` ("<id> is ready for review"), the GUI sends a macOS notification.
 The GUI does not notify about changes that the user made in the same window.
+
+## Menu bar and Dock
+
+Kartaro has an item in the macOS menu bar (G-15): the `checklist` symbol and the number of cards that wait for you. The same number is the badge of the Dock icon.
+
+The menu of the item shows the cards that wait for you, up to 20. Each line has the reference, the reason ("asks you", "is ready for review") and the title. A click on a line opens the "Waiting for me" view and the task dialog of that card.
+
+- **Show Kartaro**: shows the window.
+- **Quit Kartaro**: quits the app (the same as ⌘Q).
 
 ## Sync with agents
 

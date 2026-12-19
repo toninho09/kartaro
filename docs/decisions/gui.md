@@ -85,3 +85,10 @@
 - **Decision**: The board is always visible. The task details and "New card" open as modal dialogs, like Settings and New project (G-13). Only one dialog shows at a time: a new dialog closes the open one. "New card" has all the task fields. In the task dialog, `j`/`k` and the arrows show the next or the previous card of the column.
 - **Reason**: The user asked for it.
 - **Consequence**: Esc or a click outside closes a dialog without a save.
+
+## G-15 — Menu bar item and Dock badge
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Kartaro shows an item in the macOS menu bar with the number of cards that wait for the user and a menu with these cards. The Dock icon shows the same number as a badge. Code: `crates/gui/src/menubar.rs` (`NSStatusItem`, `NSDockTile`).
+- **Reason**: The user asked for the status in the menu bar, so the user sees a card that asks for interaction without the Kartaro window.
+- **Consequence**: The app needs the `objc2-app-kit` crate. The count is the number of cards in `awaiting_human` or `review`.

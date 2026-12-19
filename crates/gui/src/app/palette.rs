@@ -12,7 +12,7 @@ use super::{KartaroApp, Scope};
 use crate::theme;
 
 #[derive(Clone)]
-pub(super) enum Cmd {
+pub(crate) enum Cmd {
     Move(Status),
     Project(i64),
     Inbox,
@@ -60,7 +60,7 @@ pub(super) struct PaletteState {
 }
 
 impl KartaroApp {
-    pub(super) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
         self.board_focus.focus(window, cx);
         let selected = self.selected().map(|t| (t.reference.clone(), t.human));

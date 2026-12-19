@@ -11,7 +11,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 |---|---|---|---|
 | `kartaro-core` | `crates/core` | Model, SQLite, business rules, events, search, repo identity. | `rusqlite` (bundled), `serde` |
 | `kartaro-mcp` | `crates/mcp` | MCP server over stdio (`rmcp`), text replies. | core |
-| `kartaro-gui` | `crates/gui` | GPUI app, macOS notifications. | core, `gpui`, `gpui-component` |
+| `kartaro-gui` | `crates/gui` | GPUI app, macOS notifications, menu bar item, Dock badge. | core, `gpui`, `gpui-component`, `objc2-app-kit` |
 | `kartaro` | `crates/cli` | The binary. `clap` commands. | core, mcp, gui |
 
 `kartaro-core` has no GPUI dependency. The core and MCP tests compile without the GUI.

@@ -3,7 +3,7 @@
 mod board;
 mod detail;
 mod dialogs;
-mod palette;
+pub(crate) mod palette;
 mod question;
 mod settings;
 mod sidebar;
@@ -222,6 +222,8 @@ impl KartaroApp {
         }
         app.reload(cx);
         app.board_focus.focus(window, cx);
+        crate::menubar::init(cx.entity().downgrade(), cx);
+        crate::menubar::update(&[], cx);
         if let Some(target) = opts.open {
             // The dialogs need the window root, so open them after the first frame.
             cx.defer_in(window, move |this, window, cx| match target.as_str() {
@@ -369,7 +371,7 @@ impl KartaroApp {
     }
 
     /// Selects the task with this visible ID and opens its dialog.
-    fn open_reference(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_reference(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let found = self
             .columns
             .iter()
