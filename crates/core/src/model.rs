@@ -6,7 +6,7 @@ use std::fmt;
 use crate::Error;
 
 /// The fixed columns of a board, in display order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Backlog,

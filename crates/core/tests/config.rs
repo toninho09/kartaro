@@ -1,4 +1,5 @@
-use kartaro_core::config::{self, Config, ThemeChoice};
+use kartaro_core::Status;
+use kartaro_core::config::{self, Config, GuiConfig, ThemeChoice};
 use std::path::PathBuf;
 
 /// A new empty folder for one test.
@@ -12,6 +13,38 @@ fn dir(name: &str) -> PathBuf {
 fn missing_file_gives_default() {
     let cfg = config::load(&dir("missing")).unwrap();
     assert_eq!(cfg.gui.theme, ThemeChoice::System);
+    assert_eq!(cfg.gui.waiting_statuses, vec![Status::AwaitingHuman, Status::Review]);
+}
+
+#[test]
+fn waiting_query_is_none_when_no_status_waits() {
+    let cfg = GuiConfig { waiting_statuses: vec![], ..GuiConfig::default() };
+    assert_eq!(cfg.waiting_query(), None);
+}
+
+#[test]
+fn waiting_query_follows_the_board_order() {
+    let cfg = GuiConfig { waiting_statuses: vec![Status::Review, Status::Backlog], ..GuiConfig::default() };
+    assert_eq!(cfg.waiting_query().as_deref(), Some("status:backlog,review"));
+}
+
+#[test]
+fn waiting_statuses_load_from_the_file() {
+    let d = dir("waiting");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(config::path(&d), "[gui]\nwaiting_statuses = [\"todo\"]\n").unwrap();
+    let cfg = config::load(&d).unwrap();
+    assert_eq!(cfg.gui.waiting_statuses, vec![Status::Todo]);
+    assert_eq!(cfg.gui.theme, ThemeChoice::System);
+}
+
+#[test]
+fn unknown_waiting_status_is_an_error() {
+    let d = dir("waiting-bad");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(config::path(&d), "[gui]\nwaiting_statuses = [\"later\"]\n").unwrap();
+    assert!(config::load(&d).is_err());
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]
@@ -21,7 +54,12 @@ fn save_then_load() {
     cfg.gui.theme = ThemeChoice::Dark;
     config::save(&d, &cfg).unwrap();
     let text = std::fs::read_to_string(config::path(&d)).unwrap();
-    assert!(text.contains("[gui]") && text.contains("theme = \"dark\""), "{text}");
+    assert!(
+        text.contains("[gui]")
+            && text.contains("theme = \"dark\"")
+            && text.contains("waiting_statuses = [\"awaiting_human\", \"review\"]"),
+        "{text}"
+    );
     assert_eq!(config::load(&d).unwrap(), cfg);
     std::fs::remove_dir_all(&d).unwrap();
 }

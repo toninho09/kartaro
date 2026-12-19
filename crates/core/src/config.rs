@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, Status};
 
 const FILE: &str = "config.toml";
 
@@ -35,10 +35,35 @@ impl ThemeChoice {
     }
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+fn default_waiting_statuses() -> Vec<Status> {
+    vec![Status::AwaitingHuman, Status::Review]
+}
+
+/// The `[gui]` section: the theme and the statuses that wait for the user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GuiConfig {
     #[serde(default)]
     pub theme: ThemeChoice,
+    /// The statuses that wait for the user. The menu bar, the Dock badge,
+    /// the notifications and the "Waiting for me" view use this list.
+    #[serde(default = "default_waiting_statuses")]
+    pub waiting_statuses: Vec<Status>,
+}
+
+impl Default for GuiConfig {
+    fn default() -> Self {
+        Self { theme: ThemeChoice::default(), waiting_statuses: default_waiting_statuses() }
+    }
+}
+
+impl GuiConfig {
+    /// The search query that finds the cards that wait for the user, or
+    /// `None` when no status waits.
+    pub fn waiting_query(&self) -> Option<String> {
+        let names: Vec<&str> =
+            Status::ALL.into_iter().filter(|s| self.waiting_statuses.contains(s)).map(Status::as_str).collect();
+        (!names.is_empty()).then(|| format!("status:{}", names.join(",")))
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
