@@ -94,11 +94,15 @@ theme = "system"                                # light, dark or system
 waiting_statuses = ["awaiting_human", "review"]  # the statuses that wait for the user
 my_tasks_query = "is:human is:open"             # the query of the "My tasks" view
 quick_add_shortcut = "cmd-shift-k"              # global Quick add shortcut; absent = off
+
+[gui.columns]
+api = ["backlog", "todo", "doing"]              # visible columns of project `api`, in order
 ```
 
 - `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the Dock badge, the notifications and the "Waiting for me" view use this list. The Settings window changes the list.
 - `my_tasks_query` gives the query of the "My tasks" view. The search syntax applies. An empty query hides the view. The Settings window changes the query.
 - `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.
+- `[gui.columns]` gives the visible columns and their order for each project key (G-30). A column that is not in the list is hidden. A project without a key uses all 7 columns in the default order. The Settings window and the hidden-column strip change the list.
 
 - No file: the default values.
 - A bad file: the GUI shows an error toast and uses the default values. It writes the file again only when the user changes a setting.

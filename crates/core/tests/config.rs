@@ -17,6 +17,26 @@ fn missing_file_gives_default() {
     assert_eq!(cfg.gui.my_tasks_query, "is:human is:open");
     assert_eq!(cfg.gui.quick_add_shortcut, None);
     assert_eq!(cfg.gui.quick_add_shortcut(), None);
+    assert!(cfg.gui.columns.is_empty());
+    assert_eq!(cfg.gui.columns_for("api"), Status::ALL.to_vec());
+}
+
+#[test]
+fn columns_load_per_project() {
+    let d = dir("columns");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(config::path(&d), "[gui.columns]\napi = [\"todo\", \"doing\", \"backlog\"]\n").unwrap();
+    let cfg = config::load(&d).unwrap();
+    assert_eq!(cfg.gui.columns.get("api"), Some(&vec![Status::Todo, Status::Doing, Status::Backlog]));
+    assert_eq!(cfg.gui.columns_for("api"), vec![Status::Todo, Status::Doing, Status::Backlog]);
+    // A project without a key uses all 7 columns in the default order.
+    assert_eq!(cfg.gui.columns_for("web"), Status::ALL.to_vec());
+    let cfg = GuiConfig {
+        columns: std::collections::HashMap::from([("api".to_string(), Vec::new())]),
+        ..GuiConfig::default()
+    };
+    assert!(cfg.columns_for("api").is_empty());
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]
@@ -80,13 +100,16 @@ fn save_then_load() {
     let mut cfg = Config::default();
     cfg.gui.theme = ThemeChoice::Dark;
     cfg.gui.quick_add_shortcut = Some("cmd-shift-k".into());
+    cfg.gui.columns.insert("api".into(), vec![Status::Todo, Status::Doing]);
     config::save(&d, &cfg).unwrap();
     let text = std::fs::read_to_string(config::path(&d)).unwrap();
     assert!(
         text.contains("[gui]")
             && text.contains("theme = \"dark\"")
             && text.contains("waiting_statuses = [\"awaiting_human\", \"review\"]")
-            && text.contains("quick_add_shortcut = \"cmd-shift-k\""),
+            && text.contains("quick_add_shortcut = \"cmd-shift-k\"")
+            && text.contains("[gui.columns]")
+            && text.contains("api = [\"todo\", \"doing\"]"),
         "{text}"
     );
     assert_eq!(config::load(&d).unwrap(), cfg);

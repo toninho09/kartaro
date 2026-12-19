@@ -1013,6 +1013,39 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Shows the hidden column `status` of the current project and saves `config.toml` (G-30).
+    pub(super) fn show_column(&mut self, status: Status, cx: &mut Context<Self>) {
+        let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        let mut list = self.config.gui.columns_for(&key);
+        if list.contains(&status) {
+            return;
+        }
+        let pos = list.iter().position(|s| s.index() > status.index()).unwrap_or(list.len());
+        list.insert(pos, status);
+        self.save_columns(&key, list, cx);
+    }
+
+    /// Saves the visible columns of the project `key` in `config.toml`.
+    /// The full default list removes the key, so the project uses the defaults.
+    pub(super) fn save_columns(&mut self, key: &str, list: Vec<Status>, cx: &mut Context<Self>) {
+        if list.as_slice() == Status::ALL.as_slice() {
+            self.config.gui.columns.remove(key);
+        } else {
+            self.config.gui.columns.insert(key.to_string(), list);
+        }
+        if let Err(e) = config::save(&db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
+        }
+        let (visible, _) = self.board_columns();
+        if !visible.iter().any(|s| s.index() == self.cursor.0)
+            && let Some(status) = visible.first()
+        {
+            self.cursor.0 = status.index();
+            self.cursor.1 = self.cursor.1.min(self.columns[self.cursor.0].len().saturating_sub(1));
+        }
+        cx.notify();
+    }
+
     /// Saves the global Quick add shortcut in `config.toml` and registers it.
     pub(super) fn save_quick_add(&mut self, cx: &mut Context<Self>) {
         let text = self.quick_add_input.read(cx).value().trim().to_string();
@@ -1079,8 +1112,13 @@ impl KartaroApp {
     }
 
     fn on_side(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let n = Status::ALL.len() as isize;
-        let c = (self.cursor.0 as isize + step).clamp(0, n - 1) as usize;
+        let (visible, _) = self.board_columns();
+        if visible.is_empty() {
+            return;
+        }
+        let current = visible.iter().position(|s| s.index() == self.cursor.0).unwrap_or(0) as isize;
+        let next = (current + step).clamp(0, visible.len() as isize - 1) as usize;
+        let c = visible[next].index();
         let r = self.cursor.1.min(self.columns[c].len().saturating_sub(1));
         self.select(c, r, window, cx);
     }

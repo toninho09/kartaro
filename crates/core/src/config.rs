@@ -1,5 +1,6 @@
 //! User settings in `config.toml`, in the data directory (`db::home_dir()`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,10 @@ pub struct GuiConfig {
     /// The global shortcut of the Quick add window, for example `cmd-shift-k`. `None` = off.
     #[serde(default)]
     pub quick_add_shortcut: Option<String>,
+    /// The visible columns of each project, in order, by project key (G-30).
+    /// A column that is not in the list is hidden. A project without a key uses `Status::ALL`.
+    #[serde(default)]
+    pub columns: HashMap<String, Vec<Status>>,
 }
 
 impl Default for GuiConfig {
@@ -68,6 +73,7 @@ impl Default for GuiConfig {
             waiting_statuses: default_waiting_statuses(),
             my_tasks_query: default_my_tasks_query(),
             quick_add_shortcut: None,
+            columns: HashMap::new(),
         }
     }
 }
@@ -91,6 +97,22 @@ impl GuiConfig {
     pub fn quick_add_shortcut(&self) -> Option<String> {
         let s = self.quick_add_shortcut.as_deref()?.trim();
         (!s.is_empty()).then(|| s.to_string())
+    }
+
+    /// The visible columns of the project `key`, in order. `None` gives `Status::ALL`.
+    pub fn columns_for(&self, key: &str) -> Vec<Status> {
+        match self.columns.get(key) {
+            None => Status::ALL.to_vec(),
+            Some(list) => {
+                let mut columns = Vec::new();
+                for status in list {
+                    if !columns.contains(status) {
+                        columns.push(*status);
+                    }
+                }
+                columns
+            }
+        }
     }
 }
 

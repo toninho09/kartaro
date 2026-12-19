@@ -54,8 +54,15 @@ impl Render for DragPreview {
 impl KartaroApp {
     pub(super) fn render_board(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let empty = self.projects.is_empty();
-        let columns: Vec<_> =
-            if empty { Vec::new() } else { (0..Status::ALL.len()).map(|c| self.render_column(c, cx)).collect() };
+        let columns: Vec<AnyElement> = if empty {
+            Vec::new()
+        } else {
+            let (visible, hidden) = self.board_columns();
+            let mut columns: Vec<AnyElement> =
+                visible.into_iter().map(|status| self.render_column(status.index(), cx).into_any_element()).collect();
+            columns.extend(hidden.into_iter().map(|status| self.render_hidden_column(status, cx).into_any_element()));
+            columns
+        };
         h_flex()
             .id("board")
             .key_context("Board")
@@ -83,6 +90,45 @@ impl KartaroApp {
             }))
             .when(empty, |d| d.child(self.render_empty(cx)))
             .children(columns)
+    }
+
+    /// The visible and the hidden columns of the current view, in the order of the board (G-30).
+    /// The "Waiting for me" and "My tasks" views use all 7 columns in the default order.
+    pub(super) fn board_columns(&self) -> (Vec<Status>, Vec<Status>) {
+        let Some(project) = self.project() else {
+            return (Status::ALL.to_vec(), Vec::new());
+        };
+        let visible = self.config.gui.columns_for(&project.key);
+        let hidden = Status::ALL.into_iter().filter(|s| !visible.contains(s)).collect();
+        (visible, hidden)
+    }
+
+    /// A thin strip for a hidden column: status dot, count and the name in a column of letters.
+    /// A click shows the column again and saves `config.toml`.
+    fn render_hidden_column(&self, status: Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let count = self.columns[status.index()].len();
+        let letters: Vec<String> = status.label().chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect();
+        v_flex()
+            .id(("hidden-column", status.index()))
+            .flex_none()
+            .w(px(40.))
+            .h_full()
+            .items_center()
+            .gap_2()
+            .pt_2()
+            .rounded(theme.radius_lg)
+            .bg(theme.muted.opacity(0.6))
+            .hover(|d| d.bg(theme.accent))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.show_column(status, cx)))
+            .child(dot(theme::status_color(status, cx), 9.))
+            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(count.to_string()))
+            .child(
+                v_flex().items_center().children(
+                    letters.into_iter().map(|ch| div().text_xs().text_color(theme.muted_foreground).child(ch)),
+                ),
+            )
     }
 
     fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -4,9 +4,10 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::Input;
 use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::{Actor, Status};
 
@@ -142,6 +143,82 @@ impl KartaroApp {
                     ),
                 )
         });
+        let columns = self.project().map(|p| {
+            let key = p.key.clone();
+            let list = self.config.gui.columns_for(&key);
+            let mut section = v_flex().gap_2().child(section_label("Columns", cx)).child(
+                div().text_xs().text_color(cx.theme().muted_foreground).child(
+                    "The visible columns in their order. A hidden column shows as a thin strip on the board; a click on the strip shows it again.",
+                ),
+            );
+            for status in Status::ALL {
+                let position = list.iter().position(|s| *s == status);
+                let mut row = h_flex().gap_2().items_center().child(
+                    Checkbox::new(("column", status.index()))
+                        .checked(position.is_some())
+                        .label(status.label())
+                        .on_click(cx.listener({
+                            let key = key.clone();
+                            let list = list.clone();
+                            move |this, value: &bool, _, cx| {
+                                let mut next = list.clone();
+                                if *value {
+                                    if !next.contains(&status) {
+                                        let pos =
+                                            next.iter().position(|s| s.index() > status.index()).unwrap_or(next.len());
+                                        next.insert(pos, status);
+                                    }
+                                } else {
+                                    next.retain(|s| *s != status);
+                                }
+                                this.save_columns(&key, next, cx);
+                            }
+                        })),
+                );
+                row = row.child(div().flex_1());
+                if let Some(pos) = position {
+                    row = row
+                        .child(
+                            Button::new(("column-up", status.index()))
+                                .icon(IconName::ArrowUp)
+                                .ghost()
+                                .xsmall()
+                                .disabled(pos == 0)
+                                .on_click(cx.listener({
+                                    let key = key.clone();
+                                    let list = list.clone();
+                                    move |this, _, _, cx| {
+                                        if pos > 0 {
+                                            let mut next = list.clone();
+                                            next.swap(pos, pos - 1);
+                                            this.save_columns(&key, next, cx);
+                                        }
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new(("column-down", status.index()))
+                                .icon(IconName::ArrowDown)
+                                .ghost()
+                                .xsmall()
+                                .disabled(pos + 1 == list.len())
+                                .on_click(cx.listener({
+                                    let key = key.clone();
+                                    let list = list.clone();
+                                    move |this, _, _, cx| {
+                                        if pos + 1 < list.len() {
+                                            let mut next = list.clone();
+                                            next.swap(pos, pos + 1);
+                                            this.save_columns(&key, next, cx);
+                                        }
+                                    }
+                                })),
+                        );
+                }
+                section = section.child(row);
+            }
+            section.into_any_element()
+        });
         let archived_projects = self.svc.list_archived_projects().unwrap_or_default();
         let archived_section = (!archived_projects.is_empty()).then(|| {
             v_flex().gap_2().child(section_label("Archived projects", cx)).children(archived_projects.into_iter().map(
@@ -220,6 +297,7 @@ impl KartaroApp {
                     )),
             )
             .children(project)
+            .children(columns)
             .children(archived_section)
             .into_any_element()
     }

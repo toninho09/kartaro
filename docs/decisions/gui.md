@@ -184,3 +184,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The board header has a "Group" menu: None (default), Priority, Owner or Tag. Each column groups its cards into lanes before it renders them. Priority order: P0, P1, P2, P3, No priority. Owner order: You (`human`), then the agents in alphabetical order, then Unassigned. Tag order: each tag of the visible cards in alphabetical order, then No tag. A card with two tags shows in the two lanes. Empty lanes do not show. A lane header shows the name and the count of the cards. Cards keep the order of the column. The choice is not saved.
 - **Reason**: A large column is easier to scan when a property of the cards splits it. The grouping is a view preference that changes during the work.
+
+## G-30 — Hide and order columns per project
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `[gui.columns]` in `config.toml` maps a project key to the list of its visible statuses, in order. A column that is not in the list is hidden. A project without a key uses all 7 columns in the default order. Settings → "Columns" (for the current project) has a checkbox for each column and up/down arrows for the visible columns; each change saves the file. The full default order removes the key; an empty list hides all columns. On a project board, the visible columns show in the list order; each hidden column shows after them as a thin strip with the dot, the count and the name in a vertical stack of letters. A click on the strip shows the column again at its default position and saves the file. The "Waiting for me" and "My tasks" views show all 7 columns. Hidden columns are skipped by the left/right cursor keys.
+- **Reason**: A project does not need all 7 columns. The user sets the order one time and keeps it.
