@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kartaro_core::{Actor, Answer, NewTask, Service};
+use kartaro_core::{Actor, Answer, NewTask, Service, TaskUpdate};
 use kartaro_mcp::KartaroMcp;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -41,7 +41,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 10);
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
@@ -186,6 +186,47 @@ async fn next_task_with_query() {
     // An invalid query is an error and does not claim.
     let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "foo:bar"})).await;
     assert!(e && out.contains("unknown qualifier"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_edit_and_delete_tools() {
+    let db = temp_db("comments");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+    let up = TaskUpdate { comment: Some("from human".into()), ..Default::default() };
+    svc.update_task(&Actor::Human, "api#1", up).unwrap();
+    let human_id = svc.task_detail("api#1").unwrap().comment_list[0].id;
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "comment": "draft"})).await;
+    assert!(!e, "{out}");
+    let draft_id = svc.task_detail("api#1").unwrap().comment_list.last().unwrap().id;
+
+    // An agent cannot change a note comment of a human.
+    let args = json!({"id": "api#1", "comment_id": human_id, "body": "no"});
+    let (e, out) = call(&client, "update_comment", args).await;
+    assert!(e && out.contains("belongs to human"), "{out}");
+
+    let args = json!({"id": "api#1", "comment_id": draft_id, "body": "final"});
+    let (e, out) = call(&client, "update_comment", args).await;
+    assert!(!e && out == format!("api#1 comment #{draft_id} updated"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains(&format!("#{draft_id} claude")) && out.contains("(edited): final"), "{out}");
+
+    let (e, out) = call(&client, "delete_comment", json!({"id": "api#1", "comment_id": draft_id})).await;
+    assert!(!e && out == format!("api#1 comment #{draft_id} deleted"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("draft") && !out.contains("final"), "{out}");
 
     client.cancel().await.unwrap();
 }

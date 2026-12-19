@@ -51,6 +51,8 @@ To register by hand, add a stdio MCP server with the command `kartaro mcp`.
 | `update_task` | Status, comment, title, description, tags, priority, `waits_on`, in one atomic call. |
 | `ask_human` | Ask 1–4 questions; the task goes to `awaiting_human`. Blocks up to 300 s for the answers. |
 | `wait_for_decision` | After an `ask_human` timeout: block up to 300 s for the answers. |
+| `update_comment` | Edit one of your note comments (by comment ID). |
+| `delete_comment` | Delete one of your note comments (by comment ID). |
 
 The project comes from the git remote of the agent's directory. Replies are compact text:
 

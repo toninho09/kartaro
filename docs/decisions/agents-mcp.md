@@ -53,3 +53,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `next_task` takes an optional `query` with the search syntax. The Service applies the filter before the claim rules. An invalid query gives an error and claims nothing. The no-task reply names the query: `no task ready in <key> for <query>`. `is:mine` and `owner:me` work in the query as in `list_tasks`.
 - **Reason**: An agent claims only the work it can do, for example a tag or a priority.
+
+## M-10 — MCP `update_comment` and `delete_comment`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The MCP server has `update_comment(id, comment_id, body)` and `delete_comment(id, comment_id)`. Each returns `<id> comment #<n> updated` or `deleted`. An agent changes only its own `note` comments. The comment lines of `get_task` start with `#<comment id>` and show `(edited)` after an edit.
+- **Reason**: An agent corrects its progress notes without a new note. The comment ID is the target of the two tools.

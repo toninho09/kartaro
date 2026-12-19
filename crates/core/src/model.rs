@@ -206,6 +206,8 @@ pub struct Comment {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<Answer>,
     pub created_at: i64,
+    /// The time the comment was edited. `None` when the comment is not edited.
+    pub edited_at: Option<i64>,
 }
 
 /// Maximum questions in one `ask_human` call.

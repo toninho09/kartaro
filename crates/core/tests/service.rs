@@ -394,3 +394,48 @@ fn reorder_projects() {
     assert_eq!(keys(&s), ["api", "two"]);
     assert!(s.reorder_project("three", None).is_err());
 }
+
+#[test]
+fn comment_edit_and_delete() {
+    let mut s = setup();
+    let p = pid(&s);
+    let t = add(&mut s, "x", |_| {});
+    let up = TaskUpdate { comment: Some("first".into()), ..Default::default() };
+    s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    let id = s.task_detail(&t.reference).unwrap().comment_list[0].id;
+    assert_eq!(s.task_detail(&t.reference).unwrap().comment_list[0].edited_at, None);
+
+    // An agent cannot change a comment of a human.
+    assert!(matches!(s.update_comment(&agent("claude"), &t.reference, id, "no"), Err(Error::Forbidden(_))));
+    assert!(matches!(s.delete_comment(&agent("claude"), &t.reference, id), Err(Error::Forbidden(_))));
+    assert!(matches!(s.update_comment(&Actor::Human, &t.reference, 9999, "x"), Err(Error::NotFound(_))));
+
+    // The human changes any note comment.
+    let before = s.last_seq().unwrap();
+    let c = s.update_comment(&Actor::Human, &t.reference, id, "second").unwrap();
+    assert_eq!(c.body, "second");
+    assert!(c.edited_at.is_some());
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events[0].kind, "comment.updated");
+    assert!(s.update_comment(&Actor::Human, &t.reference, id, "  ").is_err());
+
+    // An agent changes and deletes only its own note comments.
+    let claimed = s.next_task("claude", p, "").unwrap().unwrap();
+    let up = TaskUpdate { comment: Some("mine".into()), ..Default::default() };
+    s.update_task(&agent("claude"), &claimed.reference, up).unwrap();
+    let id2 = s.task_detail(&claimed.reference).unwrap().comment_list.last().unwrap().id;
+    assert!(matches!(s.update_comment(&agent("codex"), &claimed.reference, id2, "no"), Err(Error::Forbidden(_))));
+    assert_eq!(s.update_comment(&agent("claude"), &claimed.reference, id2, "mine 2").unwrap().body, "mine 2");
+    let before = s.last_seq().unwrap();
+    s.delete_comment(&agent("claude"), &claimed.reference, id2).unwrap();
+    assert_eq!(s.task_detail(&claimed.reference).unwrap().comment_list.len(), 1);
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events[0].kind, "comment.deleted");
+
+    // A question comment does not change, also for the human.
+    let qs = vec![question("Why?", &[], false)];
+    s.ask_human("claude", &claimed.reference, &qs).unwrap();
+    let qid = s.task_detail(&claimed.reference).unwrap().comment_list.last().unwrap().id;
+    assert!(matches!(s.update_comment(&Actor::Human, &claimed.reference, qid, "x"), Err(Error::Invalid(_))));
+    assert!(matches!(s.delete_comment(&Actor::Human, &claimed.reference, qid), Err(Error::Invalid(_))));
+}

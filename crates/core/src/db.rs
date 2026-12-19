@@ -95,6 +95,10 @@ UPDATE tasks SET status_at = updated_at;
     r#"
 ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 5: the time a comment was edited. NULL when the comment is not edited.
+    r#"
+ALTER TABLE comments ADD COLUMN edited_at INTEGER;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -204,5 +208,22 @@ mod tests {
         migrate(&mut conn).unwrap();
         let status_at: i64 = conn.query_row("SELECT status_at FROM tasks WHERE id = 1", [], |r| r.get(0)).unwrap();
         assert_eq!(status_at, 123);
+    }
+
+    #[test]
+    fn migration_5_adds_edited_at() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..4].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO comments (task_id, author_kind, author, kind, body, created_at)
+               VALUES (1, 'human', 'human', 'note', 'hi', 0);"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let edited_at: Option<i64> =
+            conn.query_row("SELECT edited_at FROM comments WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(edited_at, None);
     }
 }

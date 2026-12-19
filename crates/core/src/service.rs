@@ -199,7 +199,8 @@ fn find_task(conn: &Connection, reference: &str) -> Result<Task, Error> {
 
 fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, author, author_kind, kind, body, data, created_at FROM comments WHERE task_id = ?1 ORDER BY id",
+        "SELECT id, author, author_kind, kind, body, data, created_at, edited_at FROM comments
+         WHERE task_id = ?1 ORDER BY id",
     )?;
     let rows = stmt.query_map([task_id], |r| {
         let kind = CommentKind::parse(&r.get::<_, String>(3)?);
@@ -219,9 +220,29 @@ fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error>
             questions,
             answers,
             created_at: r.get(6)?,
+            edited_at: r.get(7)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn find_comment(conn: &Connection, task_id: i64, comment_id: i64) -> Result<Comment, Error> {
+    load_comments(conn, task_id)?
+        .into_iter()
+        .find(|c| c.id == comment_id)
+        .ok_or_else(|| Error::NotFound(format!("no comment {comment_id}")))
+}
+
+/// A human changes any `note` comment. An agent changes only its own `note` comments.
+fn check_comment_change(actor: &Actor, c: &Comment) -> Result<(), Error> {
+    if c.kind != CommentKind::Note {
+        return Err(Error::Invalid("question and answer comments cannot be changed".into()));
+    }
+    match actor {
+        Actor::Human => Ok(()),
+        Actor::Agent(name) if c.author_kind == "agent" && c.author == *name => Ok(()),
+        Actor::Agent(_) => Err(Error::Forbidden(format!("comment {} belongs to {}", c.id, c.author))),
+    }
 }
 
 fn next_position(conn: &Connection, project_id: i64, status: Status) -> Result<f64, Error> {
@@ -774,6 +795,40 @@ impl Service {
         };
         let answer = comments[q + 1..].iter().find(|c| c.kind == CommentKind::Answer).cloned();
         Ok(answer.map(|a| (comments[q].clone(), a)))
+    }
+
+    /// Changes the text of a `note` comment and sets `edited_at`.
+    /// A human changes any note comment. An agent changes only its own note comments.
+    pub fn update_comment(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        comment_id: i64,
+        body: &str,
+    ) -> Result<Comment, Error> {
+        check_comment(body)?;
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let comment = find_comment(&tx, task.id, comment_id)?;
+        check_comment_change(actor, &comment)?;
+        tx.execute("UPDATE comments SET body = ?1, edited_at = ?2 WHERE id = ?3", params![body, now(), comment.id])?;
+        record(&tx, "comment.updated", task.project_id, Some(task.id))?;
+        let updated = find_comment(&tx, task.id, comment.id)?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
+    /// Deletes a `note` comment.
+    /// A human deletes any note comment. An agent deletes only its own note comments.
+    pub fn delete_comment(&mut self, actor: &Actor, reference: &str, comment_id: i64) -> Result<(), Error> {
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let comment = find_comment(&tx, task.id, comment_id)?;
+        check_comment_change(actor, &comment)?;
+        tx.execute("DELETE FROM comments WHERE id = ?1", [comment.id])?;
+        record(&tx, "comment.deleted", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn delete_task(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {

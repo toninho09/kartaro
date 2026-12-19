@@ -40,6 +40,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-07 | 2026-12-19 | Accepted | Structured questions (1–4, options, multi-select, other); `ask_human` blocks with a timeout. |
 | M-08 | 2026-12-19 | Accepted | `is:mine` and `owner:me` in MCP `list_tasks`. |
 | M-09 | 2026-12-19 | Accepted | `next_task` takes an optional query; a bad query is an error. |
+| M-10 | 2026-12-19 | Accepted | MCP `update_comment` and `delete_comment`; comment IDs and `(edited)` in `get_task`. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -52,6 +53,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-10 | 2026-12-19 | Accepted | CLI commands `list`, `move`, `comment`, `done`. |
 | A-11 | 2026-12-19 | Accepted | CLI `watch`: one event per line, `--json`, `-p`, `--kind`, `--task`. |
 | A-12 | 2026-12-19 | Accepted | `sort:` orders search results; the board keeps the position order. |
+| A-13 | 2026-12-19 | Accepted | Edit and delete `note` comments; `edited_at`; events `comment.updated` and `comment.deleted`. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

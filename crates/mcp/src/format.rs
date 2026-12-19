@@ -51,11 +51,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
                 CommentKind::Question => " QUESTION",
                 CommentKind::Answer => " ANSWER",
             };
+            let edited = if c.edited_at.is_some() { " (edited)" } else { "" };
             if c.questions.is_empty() {
                 let body = c.body.trim().replace('\n', "\n  ");
-                let _ = write!(s, "\n- {} {} ago{kind}: {body}", c.author, age(c.created_at, now));
+                let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}: {body}", c.id, c.author, age(c.created_at, now));
             } else {
-                let _ = write!(s, "\n- {} {} ago{kind}:", c.author, age(c.created_at, now));
+                let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}:", c.id, c.author, age(c.created_at, now));
                 for (i, q) in c.questions.iter().enumerate() {
                     let _ = write!(s, "\n  {}. {}", i + 1, question_line(q));
                     if !q.options.is_empty() {
@@ -68,6 +69,11 @@ pub fn task_detail(d: &TaskDetail) -> String {
         }
     }
     s
+}
+
+/// `api#3 comment #12 updated` (or another verb).
+pub fn comment_changed(reference: &str, comment_id: i64, verb: &str) -> String {
+    format!("{reference} comment #{comment_id} {verb}")
 }
 
 /// `[Header] question`, or only the question when it has no header.

@@ -21,7 +21,7 @@ Add new migrations at the end. Do not edit old entries.
 | `tasks` | `id`, `project_id`, `number`, `title`, `description`, `status`, `position` REAL, `priority` NULL, `human_only`, `owner` NULL, `created_by`, `created_at`, `updated_at`, `status_at` | UNIQUE (`project_id`, `number`). `status_at` is the time the task entered the current status. |
 | `task_tags` | `task_id`, `tag` | Lowercase. No `#`. |
 | `task_deps` | `task_id`, `waits_on_id` | `task_id` waits on `waits_on_id`. |
-| `comments` | `id`, `task_id`, `author_kind`, `author`, `kind`, `body`, `data` JSON NULL, `created_at` | `kind`: `note`, `question`, `answer`. Body limit: 16 KiB. `data`: the questions of a `question` comment, the answers of an `answer` comment. Migration 2 renamed `options` to `data` and converted old options. |
+| `comments` | `id`, `task_id`, `author_kind`, `author`, `kind`, `body`, `data` JSON NULL, `created_at`, `edited_at` NULL | `kind`: `note`, `question`, `answer`. Body limit: 16 KiB. `data`: the questions of a `question` comment, the answers of an `answer` comment. `edited_at` is NULL until the comment is edited. Migration 2 renamed `options` to `data` and converted old options. Migration 5 added `edited_at`. |
 | `events` | `seq` AUTOINCREMENT, `kind`, `project_id`, `task_id`, `created_at` | See [architecture.md](architecture.md#event-feed). |
 
 Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `comments(task_id, id)`.

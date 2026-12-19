@@ -71,3 +71,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The search parser has `sort:updated`, `sort:created`, `sort:priority` and `sort:id`. `sort:` gives an order (`Filter::order`) and adds no SQL condition. The default is descending for `updated`, `created` and `id`; `sort:priority` puts P0 first. A leading `-` in the value reverses the order. An invalid key gives an error. `list_tasks`, the MCP `list_tasks`, the CLI `list` and the "Waiting for me" view use the order. The project board ignores `sort:` and keeps the position order. `next_task` also ignores `sort:`.
 - **Reason**: Agents and scripts sort the result without a second tool. The board stays a kanban: the position of a card in its column does not change.
+
+## A-13 — Edit and delete comments
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `Service::update_comment` and `delete_comment` change only `note` comments. `question` and `answer` comments do not change. A human changes any note comment, also a note of an agent. An agent changes only its own note comments. There is no time limit. An edit sets `comments.edited_at` (migration 5). Each edit and delete records an event (`comment.updated`, `comment.deleted`).
+- **Reason**: A note is not a decision record. The author corrects a note without a new note. A human can also correct a note of an agent.

@@ -62,6 +62,14 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - A new task in an archived project gives: `project '<key>' is archived`.
 - `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`. Agents cannot delete projects: `agents cannot delete projects`. Delete removes the repositories and the tasks (`ON DELETE CASCADE`).
 
+## 9. Comments
+
+- Only `note` comments can be edited or deleted. `question` and `answer` comments do not change: `question and answer comments cannot be changed`.
+- A human can edit or delete any `note` comment, also a note of an agent. An agent can edit or delete only its own `note` comments: `comment <id> belongs to <author>`.
+- There is no time limit.
+- An edit sets `comments.edited_at` to the time of the edit. A delete removes the row. Each edit and delete records an event (`comment.updated`, `comment.deleted`).
+- The comment text cannot be empty and has the limit of 16 KiB.
+
 ## Other rules
 
 | Rule | Error text |

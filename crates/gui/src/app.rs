@@ -192,6 +192,8 @@ pub struct KartaroApp {
     waits_input: Entity<InputState>,
     description: Entity<TextareaState>,
     reply: Entity<TextareaState>,
+    /// The text of the comment that is in edit mode.
+    comment_edit: Entity<TextareaState>,
     /// The answer form for the open question of the task dialog.
     answer_form: Option<Entity<AnswerForm>>,
     palette: Option<PaletteState>,
@@ -207,6 +209,10 @@ pub struct KartaroApp {
     confirm_delete: bool,
     /// The first click on "Delete project" sets this flag. The second click deletes.
     confirm_delete_project: bool,
+    /// The ID of the comment that is in edit mode.
+    editing_comment: Option<i64>,
+    /// The comment ID whose Delete button was clicked once. The next click deletes.
+    confirm_delete_comment: Option<i64>,
     inbox_count: usize,
     my_tasks_count: usize,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
@@ -234,6 +240,7 @@ impl KartaroApp {
         let description =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14).placeholder("Add a description…"));
         let reply = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a comment…"));
+        let comment_edit = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Edit comment…"));
 
         let mut subs = vec![
             cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
@@ -303,6 +310,7 @@ impl KartaroApp {
             waits_input,
             description,
             reply,
+            comment_edit,
             answer_form: None,
             palette: None,
             project_form: None,
@@ -311,6 +319,8 @@ impl KartaroApp {
             project_subs: Vec::new(),
             confirm_delete: false,
             confirm_delete_project: false,
+            editing_comment: None,
+            confirm_delete_comment: None,
             inbox_count: 0,
             my_tasks_count: 0,
             menu_cards: Vec::new(),
@@ -759,6 +769,8 @@ impl KartaroApp {
         self.detail = Some(d);
         self.new_card = None;
         self.confirm_delete = false;
+        self.editing_comment = None;
+        self.confirm_delete_comment = None;
     }
 
     /// Applies a theme and saves it in `config.toml`.

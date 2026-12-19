@@ -146,6 +146,24 @@ pub struct WaitArgs {
     pub timeout_s: Option<u64>,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct UpdateCommentArgs {
+    /// Task ID, for example `api#12`.
+    pub id: String,
+    /// Comment ID from `get_task`, for example `3`.
+    pub comment_id: i64,
+    /// New text. Max 16 KiB.
+    pub body: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct CommentIdArgs {
+    /// Task ID, for example `api#12`.
+    pub id: String,
+    /// Comment ID from `get_task`, for example `3`.
+    pub comment_id: i64,
+}
+
 fn err(e: Error) -> String {
     format!("error: {e}")
 }
@@ -362,6 +380,32 @@ impl KartaroMcp {
     )]
     async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult {
         self.wait(args.id, args.timeout_s).await
+    }
+
+    #[tool(
+        description = "Edit one of your note comments on a task. Use the comment id from get_task. Question and answer comments do not change."
+    )]
+    async fn update_comment(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<UpdateCommentArgs>,
+    ) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer));
+        self.with(|svc| {
+            let c = svc.update_comment(&actor, &args.id, args.comment_id, &args.body)?;
+            Ok(format::comment_changed(&args.id, c.id, "updated"))
+        })
+    }
+
+    #[tool(
+        description = "Delete one of your note comments on a task. Use the comment id from get_task. Question and answer comments do not change."
+    )]
+    async fn delete_comment(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CommentIdArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer));
+        self.with(|svc| {
+            svc.delete_comment(&actor, &args.id, args.comment_id)?;
+            Ok(format::comment_changed(&args.id, args.comment_id, "deleted"))
+        })
     }
 }
 

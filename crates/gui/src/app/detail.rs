@@ -9,7 +9,7 @@ use gpui_component::input::{Input, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{CommentKind, Status, TaskUpdate, age, now};
+use kartaro_core::{Actor, CommentKind, Status, TaskUpdate, age, now};
 
 use super::{KartaroApp, dot, question, section_label};
 use crate::theme;
@@ -106,32 +106,82 @@ impl KartaroApp {
                 CommentKind::Answer => Some("answered"),
                 CommentKind::Note => None,
             };
-            let mut body = v_flex().flex_1().min_w_0().gap_1().child(
-                h_flex()
-                    .gap_1()
-                    .text_xs()
-                    .child(div().font_weight(FontWeight::MEDIUM).child(c.author.clone()))
-                    .children(kind.map(|k| div().text_color(cx.theme().muted_foreground).child(k)))
-                    .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("· {} ago", age(c.created_at, now))),
-                    ),
-            );
+            let editing = self.editing_comment == Some(c.id);
+            let group = SharedString::from(format!("comment-{}", c.id));
+            let mut header = h_flex()
+                .gap_1()
+                .text_xs()
+                .child(div().font_weight(FontWeight::MEDIUM).child(c.author.clone()))
+                .children(kind.map(|k| div().text_color(cx.theme().muted_foreground).child(k)))
+                .child(div().text_color(cx.theme().muted_foreground).child(format!("· {} ago", age(c.created_at, now))))
+                .when(c.edited_at.is_some(), |d| {
+                    d.child(div().text_color(cx.theme().muted_foreground).child("(edited)"))
+                });
+            if c.kind == CommentKind::Note && !editing {
+                let edit_id = c.id;
+                let edit_body = c.body.clone();
+                let delete_id = c.id;
+                let confirmed = self.confirm_delete_comment == Some(c.id);
+                header = header.child(div().flex_1()).child(
+                    h_flex()
+                        .gap_1()
+                        .opacity(0.)
+                        .group_hover(group.clone(), |s| s.opacity(1.))
+                        .child(Button::new(("edit-comment", c.id as u64)).label("Edit").ghost().xsmall().on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.start_edit_comment(edit_id, &edit_body, window, cx)
+                            }),
+                        ))
+                        .child(
+                            Button::new(("delete-comment", c.id as u64))
+                                .label(if confirmed { "Click again to delete" } else { "Delete" })
+                                .danger()
+                                .when(!confirmed, |b| b.ghost())
+                                .xsmall()
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.delete_comment_clicked(delete_id, cx)),
+                                ),
+                        ),
+                );
+            }
+            let mut body = v_flex().flex_1().min_w_0().gap_1().child(header);
             let open = open_id == Some(c.id);
-            body = if open {
-                body.children(self.answer_form.clone().map(IntoElement::into_any_element))
+            if editing {
+                let id = c.id;
+                body = body.child(
+                    v_flex().gap_2().child(Textarea::new(&self.comment_edit)).child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("save-comment")
+                                    .label("Save")
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(move |this, _, _, cx| this.save_edit_comment(id, cx))),
+                            )
+                            .child(
+                                Button::new("cancel-comment")
+                                    .label("Cancel")
+                                    .ghost()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| this.cancel_edit_comment(cx))),
+                            ),
+                    ),
+                );
+            } else if open {
+                body = body.children(self.answer_form.clone().map(IntoElement::into_any_element));
             } else if question && !c.questions.is_empty() {
                 let answer = d.comment_list[i + 1..].iter().find(|a| a.kind == CommentKind::Answer);
-                body.child(question::render_answered(c, answer, cx))
+                body = body.child(question::render_answered(c, answer, cx));
             } else if c.kind == CommentKind::Answer && !c.answers.is_empty() {
                 // The question above shows the selected options.
-                body.child(muted("Sent the answer", cx))
+                body = body.child(muted("Sent the answer", cx));
             } else {
-                body.child(div().text_sm().child(c.body.clone()))
-            };
+                body = body.child(div().text_sm().child(c.body.clone()));
+            }
             activity = activity.child(
                 h_flex()
+                    .group(group)
                     .items_start()
                     .gap_2()
                     .child(
@@ -294,6 +344,41 @@ impl KartaroApp {
                     .on_click(cx.listener(|this, _, window, cx| this.create_card(window, cx))),
             )
             .into_any_element()
+    }
+
+    // -------------------------------------------------------- comment editing
+
+    fn start_edit_comment(&mut self, id: i64, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing_comment = Some(id);
+        self.confirm_delete_comment = None;
+        self.comment_edit.update(cx, |s, cx| s.set_value(body.to_string(), window, cx));
+        cx.notify();
+    }
+
+    fn cancel_edit_comment(&mut self, cx: &mut Context<Self>) {
+        self.editing_comment = None;
+        cx.notify();
+    }
+
+    fn save_edit_comment(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
+        let body = self.comment_edit.read(cx).value().trim().to_string();
+        if self.write(cx, |svc| svc.update_comment(&Actor::Human, &reference, id, &body)) {
+            self.editing_comment = None;
+            cx.notify();
+        }
+    }
+
+    fn delete_comment_clicked(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.confirm_delete_comment != Some(id) {
+            self.confirm_delete_comment = Some(id);
+            return cx.notify();
+        }
+        self.confirm_delete_comment = None;
+        let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
+        if self.write(cx, |svc| svc.delete_comment(&Actor::Human, &reference, id)) && self.editing_comment == Some(id) {
+            self.editing_comment = None;
+        }
     }
 
     // ----------------------------------------------------------------- shared

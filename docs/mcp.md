@@ -33,8 +33,12 @@ The handshake sends these instructions to the agent:
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?` | The task line. All changes run in one transaction. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 1–300) | Blocks. The answers, or `no answer after <n>s; ...`. See [Questions](#questions). |
 | `wait_for_decision` | `id`, `timeout_s?` (default 120, range 1–300) | The answers, or `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. |
+| `update_comment` | `id`, `comment_id`, `body` | Edits one of your `note` comments. Reply: `<id> comment #<n> updated`. |
+| `delete_comment` | `id`, `comment_id` | Deletes one of your `note` comments. Reply: `<id> comment #<n> deleted`. |
 
 `tags` and `waits_on` replace the full list. `waits_on` takes visible IDs (`api#3`).
+
+`update_comment` and `delete_comment` change only `note` comments. Question and answer comments do not change. An agent changes only its own comments. The comment ID comes from `get_task`.
 
 In `list_tasks` and `next_task`, the MCP server replaces the token `is:mine` (and `owner:me`) with `owner:<agent name>`, the `clientInfo.name` of the handshake. It replaces the token only, not a substring. `-is:mine` negates the owner. `get_task` and `update_task` do not use these terms.
 
@@ -83,6 +87,8 @@ Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(rea
 
 Full task (`get_task`, `next_task`): the task line, the creator and age, a line `in <status> for <age>` for the time in the current column, a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, the description, then one line per comment.
 
+Each comment line starts with `#<comment id>`: `- #12 claude 3h ago: note text`. An edited comment shows `(edited)` after the age: `- #12 claude 3h ago (edited): note text`. A question or answer comment has `QUESTION` or `ANSWER` after the age.
+
 Project line:
 
 ```
@@ -105,4 +111,4 @@ The text tells the agent what to do, for example `use status review`.
 ## Tests
 
 `crates/mcp/tests/mcp.rs` runs a real `rmcp` client against the server in the same process (duplex stream).
-It covers: `next_task` → `done` refused → `ask_human` with 2 questions (blocks, human answers) → bad questions refused → `ask_human` timeout → `wait_for_decision` → `review` → `create_task` → `list_tasks`.
+It covers: `next_task` → `done` refused → `ask_human` with 2 questions (blocks, human answers) → bad questions refused → `ask_human` timeout → `wait_for_decision` → `review` → `create_task` → `list_tasks`, then `next_task` with a query and the comment tools `update_comment` and `delete_comment`.
