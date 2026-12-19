@@ -94,6 +94,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-34 | 2026-12-19 | Accepted | An empty column is 120 px wide and expands to 250 px while a card is dragged over it. |
 | G-35 | 2026-12-19 | Accepted | Autocomplete list under the filter box for `tag:`, `owner:`, `project:`, `status:`, `priority:`, `is:`, `has:`, `no:`, `sort:`. |
 | G-36 | 2026-12-19 | Accepted | Filter term chips under the header, `N de M cards` count next to the box, and `No card matches the filter` + `Clear filter` empty state. |
+| G-37 | 2026-12-19 | Accepted | Ask "Discard changes?" before a dialog or `j`/`k` drops edited fields. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

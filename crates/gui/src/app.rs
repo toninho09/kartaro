@@ -287,6 +287,12 @@ pub struct KartaroApp {
     step_input: Entity<InputState>,
     /// The checklist of the open task, saved with "Save".
     steps: Vec<Step>,
+    /// The values loaded into the task dialog fields. The close guard compares the fields with these.
+    detail_baseline: Option<detail::DetailBaseline>,
+    /// The pending close or card switch while the "Discard changes?" layer shows.
+    discard: Option<dialogs::PendingDiscard>,
+    /// The focus of the "Discard changes?" layer.
+    discard_focus: FocusHandle,
     inbox_count: usize,
     my_tasks_count: usize,
     /// The number of cards of the current view without the search filter (G-36).
@@ -403,6 +409,9 @@ impl KartaroApp {
             new_card: None,
             dialog_seq: 0,
             task_focus: cx.focus_handle(),
+            detail_baseline: None,
+            discard: None,
+            discard_focus: cx.focus_handle(),
             message: None,
             message_id: 0,
             data_version: 0,
@@ -894,7 +903,11 @@ impl KartaroApp {
             steps: Some(self.steps.clone()),
             ..Default::default()
         };
-        self.update_selected(up, cx)
+        if !self.update_selected(up, cx) {
+            return false;
+        }
+        self.detail_baseline = Some(self.baseline_from_fields(cx));
+        true
     }
 
     fn delete_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1028,10 +1041,17 @@ impl KartaroApp {
     /// Puts the task and its activity in the task dialog fields.
     fn fill_detail(&mut self, d: TaskDetail, window: &mut Window, cx: &mut Context<Self>) {
         let tags = d.task.tags.join(", ");
+        let waits = d.task.waits_on.join(", ");
+        let baseline = detail::DetailBaseline {
+            title: d.task.title.clone(),
+            description: d.task.description.clone(),
+            tags: tags.clone(),
+            waits: waits.clone(),
+            steps: d.task.steps.clone(),
+        };
         let desc_preview = !d.task.description.trim().is_empty();
         self.title_input.update(cx, |s, cx| s.set_value(d.task.title.clone(), window, cx));
         self.tags_input.update(cx, |s, cx| s.set_value(tags, window, cx));
-        let waits = d.task.waits_on.join(", ");
         self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
         self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
         self.reply.update(cx, |s, cx| s.set_value("", window, cx));
@@ -1040,6 +1060,8 @@ impl KartaroApp {
         // The next render makes a new form with empty fields.
         self.answer_form = None;
         self.detail = Some(d);
+        self.detail_baseline = Some(baseline);
+        self.discard = None;
         self.new_card = None;
         self.confirm_delete = false;
         self.editing_comment = None;

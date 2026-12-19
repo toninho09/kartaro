@@ -3,7 +3,6 @@
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, KeyDownEvent, SharedString, WeakEntity, Window, div, px};
-use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, Textarea};
@@ -13,6 +12,7 @@ use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Actor, CommentKind, Status, Step, TaskUpdate, age, now};
 
+use super::dialogs::PendingDiscard;
 use super::{KartaroApp, dot, owner_chip, question, section_label};
 use crate::theme;
 
@@ -20,6 +20,16 @@ const LABEL_W: f32 = 92.;
 
 /// Runs when the user selects a value in a property menu.
 type OnPick<T> = fn(&mut KartaroApp, T, &mut Context<KartaroApp>);
+
+/// The values loaded into the task dialog fields. The close guard compares the fields with these.
+#[derive(Clone, PartialEq)]
+pub(super) struct DetailBaseline {
+    pub(super) title: String,
+    pub(super) description: String,
+    pub(super) tags: String,
+    pub(super) waits: String,
+    pub(super) steps: Vec<Step>,
+}
 
 impl KartaroApp {
     // ------------------------------------------------------------ task dialog
@@ -36,6 +46,9 @@ impl KartaroApp {
     }
 
     pub(super) fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let Some(d) = self.detail.clone() else {
             return muted("This task does not exist anymore.", cx);
         };
@@ -300,6 +313,9 @@ impl KartaroApp {
 
     /// The reply box under the task dialog body. It adds a comment. Answers use the form in Activity.
     pub(super) fn render_detail_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return div().into_any_element();
+        }
         v_flex()
             .w_full()
             .gap_2()
@@ -329,12 +345,53 @@ impl KartaroApp {
             _ => return,
         };
         cx.stop_propagation();
-        self.select(c, row, window, cx);
+        if row == r {
+            return;
+        }
+        if self.has_unsaved_changes(cx) {
+            self.open_discard(PendingDiscard::Switch(c, row), window, cx);
+        } else {
+            self.select(c, row, window, cx);
+        }
+    }
+
+    /// `true` when a field of the open dialog differs from the value it was loaded with.
+    pub(super) fn has_unsaved_changes(&self, cx: &Context<Self>) -> bool {
+        if let Some(base) = &self.detail_baseline {
+            let title = self.title_input.read(cx).value();
+            let description = self.description.read(cx).value();
+            let tags = self.tags_input.read(cx).value();
+            let waits = self.waits_input.read(cx).value();
+            return base.title.as_str() != &*title
+                || base.description.as_str() != &*description
+                || base.tags.as_str() != &*tags
+                || base.waits.as_str() != &*waits
+                || base.steps != self.steps;
+        }
+        if self.new_card.is_some() {
+            return !self.title_input.read(cx).value().trim().is_empty()
+                || !self.description.read(cx).value().trim().is_empty();
+        }
+        false
+    }
+
+    /// The baseline of the open task dialog fields.
+    pub(super) fn baseline_from_fields(&self, cx: &Context<Self>) -> DetailBaseline {
+        DetailBaseline {
+            title: self.title_input.read(cx).value().to_string(),
+            description: self.description.read(cx).value().to_string(),
+            tags: self.tags_input.read(cx).value().to_string(),
+            waits: self.waits_input.read(cx).value().to_string(),
+            steps: self.steps.clone(),
+        }
     }
 
     // --------------------------------------------------------- new card dialog
 
     pub(super) fn render_new_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let Some(n) = &self.new_card else { return div().into_any_element() };
         let status = status_menu(
             n.status,
@@ -380,13 +437,20 @@ impl KartaroApp {
     }
 
     pub(super) fn render_new_card_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return div().into_any_element();
+        }
         h_flex()
             .w_full()
             .gap_2()
             .justify_end()
-            .child(Button::new("card-cancel").label("Cancel").ghost().small().on_click(|_, window, cx| {
-                window.close_dialog(cx);
-            }))
+            .child(
+                Button::new("card-cancel")
+                    .label("Cancel")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.try_close_dialog(window, cx))),
+            )
             .child(
                 Button::new("card-create")
                     .icon(IconName::Plus)

@@ -61,7 +61,10 @@ A lane that has no card does not show. The lane header has the name and the coun
 The task, "New card", "Settings" and "New project" open as modal dialogs over the board (G-13, G-14).
 
 - Only one dialog shows at a time. A new dialog closes the open dialog first. The palette does not open while a dialog shows.
-- `Esc`, the close button or a click outside closes a dialog. A closed dialog does not save its fields: click "Save" first.
+- `Esc`, the close button or a click outside closes a dialog. A closed dialog does not save its fields; click "Save" first to keep the changes. When a field is edited, the dialog asks first (G-37).
+- When a field differs from its loaded value, the dialog does not close at once (G-37). The task dialog fields are title, description, tags, `waits_on` and steps. The "New card" dialog shows the question only when the title or the description has text. A field edit is a difference from the loaded value; the immediate property changes (status, priority, owner, human only) are not fields here.
+- The question is a "Discard changes?" layer inside the same dialog, with "Discard" and "Keep editing". "Keep editing" is the default button and `Enter` keeps editing. `Esc` closes the layer and keeps editing. "Discard" closes the dialog and drops the fields. The `Cancel` button of the "New card" dialog uses the same rule.
+- With edited fields, `j`/`k` or the up/down arrows show the same layer before they show another card of the column. "Discard" shows the other card at the new selection.
 
 ### Settings
 

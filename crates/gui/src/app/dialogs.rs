@@ -1,7 +1,9 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, Keystroke, SharedString, Subscription, Window, div, px};
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div, px,
+};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -113,6 +115,15 @@ pub(super) struct DialogSpec {
     pub footer: Option<PartFn>,
 }
 
+/// The action that waits for the answer of the "Discard changes?" layer.
+#[derive(Clone, Copy)]
+pub(super) enum PendingDiscard {
+    /// Close the dialog.
+    Close,
+    /// Show another card of the board (column and row).
+    Switch(usize, usize),
+}
+
 impl KartaroApp {
     /// Opens a dialog. It first closes the open dialog: a dialog never opens on top of another one.
     /// When the dialog closes (any way), `dialog_closed` clears the dialog state.
@@ -139,12 +150,16 @@ impl KartaroApp {
             .detach();
         });
         let width = spec.width;
+        let cancel_app = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, _| {
             let dialog = dialog.title(title.clone()).w(px(width)).child(body.clone());
-            match &footer {
+            let dialog = match &footer {
                 Some(f) => dialog.footer(f.clone()),
                 None => dialog,
-            }
+            };
+            let app = cancel_app.clone();
+            dialog
+                .on_cancel(move |_, window, cx| app.update(cx, |app, cx| app.dialog_cancel(window, cx)).unwrap_or(true))
         });
     }
 
@@ -154,6 +169,8 @@ impl KartaroApp {
             return;
         }
         self.detail = None;
+        self.detail_baseline = None;
+        self.discard = None;
         self.answer_form = None;
         self.new_card = None;
         self.project_form = None;
@@ -163,6 +180,100 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Called when the dialog asks to close (Esc, the close button, a click outside).
+    /// It shows the "Discard changes?" layer when a field is edited and vetoes the close.
+    pub(super) fn dialog_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.discard.is_some() {
+            self.keep_editing(window, cx);
+            return false;
+        }
+        if self.has_unsaved_changes(cx) {
+            self.open_discard(PendingDiscard::Close, window, cx);
+            return false;
+        }
+        true
+    }
+
+    /// Closes the dialog through the "Discard changes?" guard.
+    pub(super) fn try_close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog_cancel(window, cx) {
+            window.close_dialog(cx);
+        }
+    }
+
+    /// Shows the "Discard changes?" layer for the action `pending`.
+    pub(super) fn open_discard(&mut self, pending: PendingDiscard, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard = Some(pending);
+        self.discard_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Hides the "Discard changes?" layer and puts the focus back in the dialog.
+    pub(super) fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard = None;
+        if self.detail.is_some() {
+            self.task_focus.focus(window, cx);
+        } else if self.new_card.is_some() {
+            self.title_input.update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Closes the dialog or shows the other card after the user discards the fields.
+    pub(super) fn discard_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.discard.take() else { return };
+        match pending {
+            PendingDiscard::Close => window.close_dialog(cx),
+            PendingDiscard::Switch(col, row) => {
+                self.select(col, row, window, cx);
+                self.task_focus.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The "Discard changes?" layer. "Keep editing" is the default button; `Enter` keeps editing.
+    pub(super) fn render_discard(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .id("discard")
+            .track_focus(&self.discard_focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "enter" && !ev.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    this.keep_editing(window, cx);
+                }
+            }))
+            .gap_4()
+            .py_2()
+            .child(div().text_base().font_weight(FontWeight::MEDIUM).child("Discard changes?"))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("The fields of this dialog have changes that are not saved."),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("discard-changes")
+                            .label("Discard")
+                            .danger()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.discard_changes(window, cx))),
+                    )
+                    .child(
+                        Button::new("keep-editing")
+                            .label("Keep editing")
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.keep_editing(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// Static dialog title.
     fn title_part(text: &'static str) -> AnyElement {
         div().child(text).into_any_element()
@@ -170,6 +281,8 @@ impl KartaroApp {
 
     /// Opens the keyboard shortcuts dialog.
     pub(super) fn open_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.detail_baseline = None;
+        self.discard = None;
         let spec = DialogSpec {
             width: HELP_W,
             title: |_, _, _| Self::title_part("Keyboard shortcuts"),
@@ -200,6 +313,8 @@ impl KartaroApp {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.detail_baseline = None;
+        self.discard = None;
         if let Some(name) = self.project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
@@ -259,6 +374,8 @@ impl KartaroApp {
         self.open_dialog(spec, window, cx);
         // Set the state after `open_dialog`, which can close an old dialog.
         self.detail = None;
+        self.detail_baseline = None;
+        self.discard = None;
         self.new_card = Some(NewCardForm { status, priority: None, human: false, error: None });
         self.title_input.update(cx, |s, cx| s.focus(window, cx));
     }
@@ -297,6 +414,8 @@ impl KartaroApp {
         // Set the state after `open_dialog`, which can close an old dialog.
         self.project_subs = subs;
         self.project_form = Some((name.clone(), key));
+        self.detail_baseline = None;
+        self.discard = None;
         self.key_suggestion.clear();
         self.project_error = None;
         // `open_dialog` focuses the dialog. Focus the name input after it.
