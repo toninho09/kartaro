@@ -439,3 +439,49 @@ fn comment_edit_and_delete() {
     assert!(matches!(s.update_comment(&Actor::Human, &claimed.reference, qid, "x"), Err(Error::Invalid(_))));
     assert!(matches!(s.delete_comment(&Actor::Human, &claimed.reference, qid), Err(Error::Invalid(_))));
 }
+
+#[test]
+fn task_change_history() {
+    let mut s = setup();
+    let t = add(&mut s, "Old", |n| n.tags = vec!["api".into()]);
+    assert!(s.task_detail(&t.reference).unwrap().changes.is_empty());
+
+    // A comment and a description change are not in the history.
+    let up = TaskUpdate { comment: Some("note".into()), description: Some("new text".into()), ..Default::default() };
+    s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    assert!(s.task_detail(&t.reference).unwrap().changes.is_empty());
+
+    // Status and priority make two rows, newest first.
+    let up = TaskUpdate { status: Some(Status::Doing), priority: Some(Some(1)), ..Default::default() };
+    s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    let changes = s.task_detail(&t.reference).unwrap().changes;
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].field, "priority");
+    assert_eq!((changes[0].old_value.as_str(), changes[0].new_value.as_str()), ("none", "P1"));
+    assert_eq!(changes[1].field, "status");
+    assert_eq!((changes[1].old_value.as_str(), changes[1].new_value.as_str()), ("todo", "doing"));
+    assert_eq!((changes[1].actor_kind.as_str(), changes[1].actor_name.as_str()), ("human", "human"));
+
+    // An agent changes the title and the tags of its claimed task.
+    let p = pid(&s);
+    add(&mut s, "second", |_| {});
+    let claimed = s.next_task("claude", p, "").unwrap().unwrap();
+    let up = TaskUpdate { title: Some(" New ".into()), tags: Some(vec!["UI".into()]), ..Default::default() };
+    s.update_task(&agent("claude"), &claimed.reference, up).unwrap();
+    let changes = s.task_detail(&claimed.reference).unwrap().changes;
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].field, "title");
+    assert_eq!((changes[0].old_value.as_str(), changes[0].new_value.as_str()), ("second", "New"));
+    assert_eq!(changes[1].field, "tags");
+    assert_eq!((changes[1].old_value.as_str(), changes[1].new_value.as_str()), ("none", "ui"));
+    assert_eq!((changes[1].actor_kind.as_str(), changes[1].actor_name.as_str()), ("agent", "claude"));
+
+    // A move to todo clears the owner (claude): status and owner rows.
+    let up = TaskUpdate { status: Some(Status::Todo), ..Default::default() };
+    s.update_task(&Actor::Human, &claimed.reference, up).unwrap();
+    let changes = s.task_detail(&claimed.reference).unwrap().changes;
+    assert_eq!(changes[0].field, "owner");
+    assert_eq!((changes[0].old_value.as_str(), changes[0].new_value.as_str()), ("claude", "none"));
+    assert_eq!(changes[1].field, "status");
+    assert_eq!((changes[1].old_value.as_str(), changes[1].new_value.as_str()), ("doing", "todo"));
+}

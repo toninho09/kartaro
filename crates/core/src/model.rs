@@ -331,6 +331,33 @@ pub struct TaskDetail {
     pub comment_list: Vec<Comment>,
     /// The tasks that wait on this task, in board order.
     pub blocks: Vec<Blocked>,
+    /// The changes from `update_task`, newest first.
+    pub changes: Vec<TaskChange>,
+}
+
+/// One change of a task from `update_task`: status, priority, tags, owner or title.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TaskChange {
+    pub field: String,
+    pub old_value: String,
+    pub new_value: String,
+    pub actor_kind: String,
+    pub actor_name: String,
+    pub created_at: i64,
+}
+
+impl TaskChange {
+    /// One line, for example `status todo→doing by claude · 2h ago`.
+    pub fn line(&self, now: i64) -> String {
+        format!(
+            "{} {}→{} by {} · {} ago",
+            self.field,
+            self.old_value,
+            self.new_value,
+            self.actor_name,
+            age(self.created_at, now)
+        )
+    }
 }
 
 /// A task that waits on another task: its visible ID and its status.

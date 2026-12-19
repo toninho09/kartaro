@@ -77,3 +77,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `Service::update_comment` and `delete_comment` change only `note` comments. `question` and `answer` comments do not change. A human changes any note comment, also a note of an agent. An agent changes only its own note comments. There is no time limit. An edit sets `comments.edited_at` (migration 5). Each edit and delete records an event (`comment.updated`, `comment.deleted`).
 - **Reason**: A note is not a decision record. The author corrects a note without a new note. A human can also correct a note of an agent.
+
+## A-14 — Task change history
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The table `task_changes` (migration 6) holds the history of a task. `update_task` writes one row for each changed field: `status`, `priority`, `tags`, `owner`, `title`. Description and `waits_on` do not write a row. `create_task` does not write a row. The rows are in the same transaction as the event (A-03). The values are text for display (`todo`, `P1` or `none`, `api, ui` or `none`, owner name or `none`). The history is not read from `events`, because `events` is pruned (5,000 rows) and has no actor. `task_detail` returns the changes newest first. `get_task` shows the 5 most recent; the task dialog shows all.
+- **Reason**: The human and the agent see who changed what and when, for example `status todo→doing by claude · 2h ago`.

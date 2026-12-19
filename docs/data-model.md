@@ -23,8 +23,9 @@ Add new migrations at the end. Do not edit old entries.
 | `task_deps` | `task_id`, `waits_on_id` | `task_id` waits on `waits_on_id`. |
 | `comments` | `id`, `task_id`, `author_kind`, `author`, `kind`, `body`, `data` JSON NULL, `created_at`, `edited_at` NULL | `kind`: `note`, `question`, `answer`. Body limit: 16 KiB. `data`: the questions of a `question` comment, the answers of an `answer` comment. `edited_at` is NULL until the comment is edited. Migration 2 renamed `options` to `data` and converted old options. Migration 5 added `edited_at`. |
 | `events` | `seq` AUTOINCREMENT, `kind`, `project_id`, `task_id`, `created_at` | See [architecture.md](architecture.md#event-feed). |
+| `task_changes` | `id`, `task_id`, `field`, `old_value`, `new_value`, `actor_kind`, `actor_name`, `created_at` | The history of a task from `update_task` (A-14). `field`: `status`, `priority`, `tags`, `owner`, `title`. Values are text for display. Migration 6 added this table. |
 
-Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `comments(task_id, id)`.
+Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `comments(task_id, id)`, `task_changes(task_id, id)`.
 
 Times are Unix seconds.
 

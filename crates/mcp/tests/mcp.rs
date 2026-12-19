@@ -230,3 +230,32 @@ async fn comment_edit_and_delete_tools() {
 
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_task_shows_five_changes() {
+    let db = temp_db("changes");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "t0".into(), ..Default::default() }).unwrap();
+    for i in 1..=6 {
+        let up = TaskUpdate { title: Some(format!("t{i}")), ..Default::default() };
+        svc.update_task(&Actor::Human, "api#1", up).unwrap();
+    }
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    let start = lines.iter().position(|l| *l == "changes:").unwrap();
+    let list: Vec<&&str> = lines[start + 1..].iter().take_while(|l| l.starts_with("- ")).collect();
+    assert_eq!(list.len(), 5);
+    assert!(list[0].contains("title t5→t6 by human"), "{out}");
+    assert!(list[4].contains("title t1→t2 by human"), "{out}");
+    assert!(!out.contains("t0→t1"), "{out}");
+
+    client.cancel().await.unwrap();
+}

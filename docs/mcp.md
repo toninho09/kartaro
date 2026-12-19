@@ -85,7 +85,7 @@ api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
 
 Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(ready)`), `comments:3`.
 
-Full task (`get_task`, `next_task`): the task line, the creator and age, a line `in <status> for <age>` for the time in the current column, a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, the description, then one line per comment.
+Full task (`get_task`, `next_task`): the task line, the creator and age, a line `in <status> for <age>` for the time in the current column, a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`), the description, then one line per comment. The `changes:` block is absent when the task has no changes.
 
 Each comment line starts with `#<comment id>`: `- #12 claude 3h ago: note text`. An edited comment shows `(edited)` after the age: `- #12 claude 3h ago (edited): note text`. A question or answer comment has `QUESTION` or `ANSWER` after the age.
 

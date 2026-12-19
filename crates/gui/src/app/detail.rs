@@ -98,6 +98,29 @@ impl KartaroApp {
 
         let mut activity = v_flex().gap_3();
         let now = now();
+        for change in &d.changes {
+            activity = activity.child(
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(px(24.))
+                            .flex_none()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(cx.theme().muted)
+                            .child(
+                                Icon::new(if change.actor_kind == "human" { IconName::User } else { IconName::Bot })
+                                    .xsmall()
+                                    .text_color(cx.theme().muted_foreground),
+                            ),
+                    )
+                    .child(div().flex_1().min_w_0().text_sm().child(change.line(now))),
+            );
+        }
         let open_id = question::open_question(&d).map(|q| q.id);
         for (i, c) in d.comment_list.iter().enumerate() {
             let question = c.kind == CommentKind::Question;
@@ -205,7 +228,7 @@ impl KartaroApp {
                     .child(body),
             );
         }
-        if d.comment_list.is_empty() {
+        if d.changes.is_empty() && d.comment_list.is_empty() {
             activity = activity.child(muted("No activity yet", cx));
         }
 

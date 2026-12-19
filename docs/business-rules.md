@@ -70,6 +70,14 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - An edit sets `comments.edited_at` to the time of the edit. A delete removes the row. Each edit and delete records an event (`comment.updated`, `comment.deleted`).
 - The comment text cannot be empty and has the limit of 16 KiB.
 
+## 10. Task history
+
+- `update_task` records one row in `task_changes` for each changed field: `status`, `priority`, `tags`, `owner` and `title`. Description and `waits_on` are not recorded.
+- `create_task` does not record a row.
+- The rows are in the same transaction as the event (rule 7).
+- The values are text for display: status as `todo`, priority as `P1` or `none`, tags as `api, ui` or `none`, owner as the name or `none`.
+- `task_detail` returns the changes, newest first. `get_task` shows the 5 most recent changes. The task dialog shows all changes.
+
 ## Other rules
 
 | Rule | Error text |

@@ -111,6 +111,18 @@ fn record(tx: &Transaction, kind: &str, project_id: i64, task_id: Option<i64>) -
     Ok(())
 }
 
+fn priority_text(priority: Option<u8>) -> String {
+    priority.map_or_else(|| "none".to_string(), |p| format!("P{p}"))
+}
+
+fn owner_text(owner: Option<&str>) -> String {
+    owner.unwrap_or("none").to_string()
+}
+
+fn tags_text(tags: &[String]) -> String {
+    if tags.is_empty() { "none".to_string() } else { tags.join(", ") }
+}
+
 fn clean_tags(tags: &[String]) -> Vec<String> {
     let mut out: Vec<String> = tags
         .iter()
@@ -195,6 +207,25 @@ fn load_task(conn: &Connection, id: i64) -> Result<Task, Error> {
 
 fn find_task(conn: &Connection, reference: &str) -> Result<Task, Error> {
     load_task(conn, find_task_id(conn, reference)?)
+}
+
+/// The changes of `task_id` from `update_task`, newest first.
+fn load_changes(conn: &Connection, task_id: i64) -> Result<Vec<TaskChange>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT field, old_value, new_value, actor_kind, actor_name, created_at FROM task_changes
+         WHERE task_id = ?1 ORDER BY id DESC",
+    )?;
+    let rows = stmt.query_map([task_id], |r| {
+        Ok(TaskChange {
+            field: r.get(0)?,
+            old_value: r.get(1)?,
+            new_value: r.get(2)?,
+            actor_kind: r.get(3)?,
+            actor_name: r.get(4)?,
+            created_at: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
@@ -481,7 +512,8 @@ impl Service {
         let task = self.task(reference)?;
         let comment_list = load_comments(&self.conn, task.id)?;
         let blocks = load_blocks(&self.conn, task.id)?;
-        Ok(TaskDetail { task, comment_list, blocks })
+        let changes = load_changes(&self.conn, task.id)?;
+        Ok(TaskDetail { task, comment_list, blocks, changes })
     }
 
     /// Lists tasks that match `query`. `project_id = None` means all projects.
@@ -641,6 +673,8 @@ impl Service {
         }
 
         let ts = now();
+        let new_title = up.title.as_deref().map(str::trim).unwrap_or(&task.title).to_string();
+        let new_tags = up.tags.as_deref().map(clean_tags);
         let position = match up.position {
             Some(p) => p,
             None if status != task.status => next_position(&tx, task.project_id, status)?,
@@ -651,7 +685,7 @@ impl Service {
             "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
                               human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9 WHERE id = ?10",
             params![
-                up.title.as_deref().map(str::trim).unwrap_or(&task.title),
+                new_title,
                 up.description.as_deref().unwrap_or(&task.description),
                 status.as_str(),
                 position,
@@ -663,9 +697,9 @@ impl Service {
                 task.id
             ],
         )?;
-        if let Some(tags) = &up.tags {
+        if let Some(tags) = &new_tags {
             tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;
-            for tag in clean_tags(tags) {
+            for tag in tags {
                 tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![task.id, tag])?;
             }
         }
@@ -681,6 +715,37 @@ impl Service {
         if let Some(body) = &up.comment {
             insert_comment(&tx, task.id, actor, CommentKind::Note, body, None, ts)?;
             record(&tx, "comment.added", task.project_id, Some(task.id))?;
+        }
+        let (actor_kind, actor_name) = match actor {
+            Actor::Human => ("human", "human"),
+            Actor::Agent(name) => ("agent", name.as_str()),
+        };
+        let mut changes: Vec<(&str, String, String)> = Vec::new();
+        if status != task.status {
+            changes.push(("status", task.status.as_str().to_string(), status.as_str().to_string()));
+        }
+        if let Some(p) = up.priority
+            && p != task.priority
+        {
+            changes.push(("priority", priority_text(task.priority), priority_text(p)));
+        }
+        if let Some(tags) = &new_tags
+            && tags.as_slice() != task.tags.as_slice()
+        {
+            changes.push(("tags", tags_text(&task.tags), tags_text(tags)));
+        }
+        if owner != task.owner {
+            changes.push(("owner", owner_text(task.owner.as_deref()), owner_text(owner.as_deref())));
+        }
+        if new_title != task.title {
+            changes.push(("title", task.title.clone(), new_title));
+        }
+        for (field, old_value, new_value) in &changes {
+            tx.execute(
+                "INSERT INTO task_changes (task_id, field, old_value, new_value, actor_kind, actor_name, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![task.id, field, old_value, new_value, actor_kind, actor_name, ts],
+            )?;
         }
         let kind = if status != task.status { "task.moved" } else { "task.updated" };
         record(&tx, kind, task.project_id, Some(task.id))?;

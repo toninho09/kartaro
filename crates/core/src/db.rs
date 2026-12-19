@@ -99,6 +99,20 @@ ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
     r#"
 ALTER TABLE comments ADD COLUMN edited_at INTEGER;
 "#,
+    // 6: the history of the changes of each task.
+    r#"
+CREATE TABLE task_changes (
+    id         INTEGER PRIMARY KEY,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    field      TEXT NOT NULL,
+    old_value  TEXT NOT NULL,
+    new_value  TEXT NOT NULL,
+    actor_kind TEXT NOT NULL,
+    actor_name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX task_changes_task ON task_changes(task_id, id);
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

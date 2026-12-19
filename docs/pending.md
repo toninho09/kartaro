@@ -52,5 +52,6 @@ No missing items.
 - Local CI: `make check` (format, clippy, tests).
 - All work with the mouse (G-08): new project, link a repository folder, edit `waits_on`, delete a task (P-10).
 - Markdown (G-07): Edit/Preview for the description, Markdown in comments, clickable links.
+- Task change history (A-14): `task_changes`, the `changes:` line in `get_task` (5 changes) and the list in the task dialog Activity (all changes).
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

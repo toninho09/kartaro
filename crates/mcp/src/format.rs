@@ -40,6 +40,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
         let list: Vec<String> = d.blocks.iter().map(|b| format!("{} ({})", b.reference, b.status)).collect();
         let _ = write!(s, "\nblocks: {}", list.join(", "));
     }
+    if !d.changes.is_empty() {
+        s.push_str("\nchanges:");
+        for c in d.changes.iter().take(5) {
+            let _ = write!(s, "\n- {}", c.line(now));
+        }
+    }
     if !d.task.description.trim().is_empty() {
         let _ = write!(s, "\n\n{}", d.task.description.trim());
     }
