@@ -153,3 +153,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `cmd-z` on the board and "Undo last change" in the palette revert the last human change of a card. The stack has all changes of the session, newest last. The changes are moves (status and position) and field edits (title, description, tags, priority, waits on, human-only). Each undo is `Service::update_task` with `Actor::Human` and records an event. The undo runs only when the card still has the values that the change set. When an agent changed them since, the undo does nothing and shows "<id> moved since; nothing to undo" (or "changed since"). Toasts: "Moved back <id> to <status>" and "Restored <id>".
 - **Reason**: A bad move or edit is easy to make with drag and drop. An undo does not hide the change of an agent.
+
+## G-25 — Batch selection of cards
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Cmd-click toggles a card in the selection; Shift-click selects the column range from the cursor; `x` toggles the focused card; `Esc` or the bar "×" clears the selection. Selected cards show a check mark and the accent border. The header selection bar has Move to, Tag (dialog: add or remove one tag), Priority and Delete (two clicks). Dragging a card of the selection moves all selected cards as one block in board order. A batch action makes one `Service` call per card (one transaction and one event per card). `--screenshot --select <ids>` selects cards for a screenshot.
+- **Reason**: Moving, tagging, prioritizing and deleting many cards takes one action. No new `Service` method is needed.

@@ -83,11 +83,13 @@ All work is possible with the mouse: buttons, fields and drag and drop. See [doc
 | `i` | "Waiting for me" (all projects) |
 | `u` | "My tasks" (all projects) |
 | `cmd-z` | Undo the last move or field edit of a card |
+| `x` | Select or unselect the focused card |
 | `cmd-k` | Command palette |
 | `?` / `cmd-/` | Keyboard shortcuts |
-| `Esc` | Close the dialog or palette |
+| `Esc` | Close the dialog or palette, or clear the selection |
 
 You can also drag cards between and inside columns.
+Cmd-click or Shift-click cards to select several. The header bar moves, tags, sets the priority or deletes the selected cards; drag a selected card to move the group.
 You get a macOS notification when an agent asks a question or sends a task to review.
 
 ## CLI

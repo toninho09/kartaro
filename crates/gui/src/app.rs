@@ -6,6 +6,7 @@ mod detail;
 mod dialogs;
 pub(crate) mod palette;
 pub(crate) mod question;
+mod selection;
 mod settings;
 mod sidebar;
 
@@ -34,7 +35,7 @@ actions!(
     kartaro,
     [
         Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, MyTasks, Quit, Screenshot,
-        Help, Undo
+        Help, Undo, SelectCard
     ]
 );
 
@@ -148,6 +149,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("i", Inbox, board),
         KeyBinding::new("u", MyTasks, board),
         KeyBinding::new("cmd-z", Undo, board),
+        KeyBinding::new("x", SelectCard, board),
         KeyBinding::new("?", Help, board),
         KeyBinding::new("cmd-/", Help, None),
         KeyBinding::new("up", Up, Some("Palette")),
@@ -232,6 +234,12 @@ pub struct KartaroApp {
     desc_preview: bool,
     /// The human changes (moves and field edits) that Undo can revert, newest last.
     undo_stack: VecDeque<UndoEntry>,
+    /// The IDs of the cards in the batch selection. Empty = no batch selection.
+    selection: Vec<i64>,
+    /// The first click on the batch "Delete" button. The second click deletes the cards.
+    confirm_delete_selection: bool,
+    /// The tag input of the batch "Tag" dialog.
+    selection_tag_input: Entity<InputState>,
     inbox_count: usize,
     my_tasks_count: usize,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
@@ -260,6 +268,7 @@ impl KartaroApp {
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14).placeholder("Add a description…"));
         let reply = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a comment…"));
         let comment_edit = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Edit comment…"));
+        let selection_tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example backend"));
 
         let mut subs = vec![
             cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
@@ -342,6 +351,9 @@ impl KartaroApp {
             confirm_delete_comment: None,
             desc_preview: false,
             undo_stack: VecDeque::new(),
+            selection: Vec::new(),
+            confirm_delete_selection: false,
+            selection_tag_input,
             inbox_count: 0,
             my_tasks_count: 0,
             menu_cards: Vec::new(),
@@ -363,6 +375,11 @@ impl KartaroApp {
             app.scope = app.projects_by_key(key, cx);
         }
         app.reload(cx);
+        for reference in &opts.select {
+            if let Some(t) = app.columns.iter().flatten().find(|t| t.reference == *reference) {
+                app.selection.push(t.id);
+            }
+        }
         crate::mark("reload");
         app.board_focus.focus(window, cx);
         if let Some(target) = opts.open {
@@ -560,6 +577,11 @@ impl KartaroApp {
         }
         let (c, r) = self.cursor;
         self.cursor = (c, r.min(self.columns[c].len().saturating_sub(1)));
+        let present: Vec<i64> = self.columns.iter().flatten().map(|t| t.id).collect();
+        self.selection.retain(|id| present.contains(id));
+        if self.selection.is_empty() {
+            self.confirm_delete_selection = false;
+        }
         if let Some(d) = &self.detail {
             self.detail = self.svc.task_detail(&d.task.reference).ok();
         }
@@ -797,33 +819,36 @@ impl KartaroApp {
                 (None, None) => 0.,
             }
         });
+        if self.move_task_to(reference, status, position, cx)
+            && let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == reference)
+        {
+            self.cursor = (status.index(), row);
+        }
+    }
+
+    /// Moves a task to `status` at `position` (the end of the column when `None`) and records Undo.
+    fn move_task_to(&mut self, reference: &str, status: Status, position: Option<f64>, cx: &mut Context<Self>) -> bool {
         let up = TaskUpdate { status: Some(status), position, ..Default::default() };
         let r = reference.to_string();
         let previous = self.svc.task(reference).ok();
-        if self.write(cx, |svc| svc.update_task(&Actor::Human, &r, up)) {
-            if let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == r) {
-                self.cursor = (status.index(), row);
-            }
-            if let (Some(before), Ok(after)) = (previous, self.svc.task(reference))
-                && (before.status != after.status || before.position != after.position)
-            {
-                self.undo_stack.push_back(UndoEntry {
-                    reference: r.clone(),
-                    revert: TaskUpdate {
-                        status: Some(before.status),
-                        position: Some(before.position),
-                        ..Default::default()
-                    },
-                    after: TaskUpdate {
-                        status: Some(after.status),
-                        position: Some(after.position),
-                        ..Default::default()
-                    },
-                    verb: "moved",
-                    status: Some(before.status.label()),
-                });
-            }
+        let ok = self.write(cx, |svc| svc.update_task(&Actor::Human, &r, up));
+        if ok
+            && let (Some(before), Ok(after)) = (previous, self.svc.task(reference))
+            && (before.status != after.status || before.position != after.position)
+        {
+            self.undo_stack.push_back(UndoEntry {
+                reference: r,
+                revert: TaskUpdate {
+                    status: Some(before.status),
+                    position: Some(before.position),
+                    ..Default::default()
+                },
+                after: TaskUpdate { status: Some(after.status), position: Some(after.position), ..Default::default() },
+                verb: "moved",
+                status: Some(before.status.label()),
+            });
         }
+        ok
     }
 
     /// Loads the selected task into the task fields. Returns `false` when no task is selected or on an error.
@@ -954,9 +979,14 @@ impl KartaroApp {
         self.select(c, r, window, cx);
     }
 
-    /// Esc closes the palette. The dialogs close themselves on Esc.
+    /// Esc closes the palette or clears the batch selection. The dialogs close themselves on Esc.
     fn on_close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette = None;
+        if self.palette.is_some() {
+            self.palette = None;
+        } else if !self.selection.is_empty() {
+            self.selection.clear();
+            self.confirm_delete_selection = false;
+        }
         self.board_focus.focus(window, cx);
         cx.notify();
     }
@@ -973,6 +1003,7 @@ impl KartaroApp {
             ),
         };
         let can_add = self.project().is_some();
+        let selecting = !self.selection.is_empty();
         let theme = cx.theme();
         TitleBar::new().pl(px(16.)).pr(px(10.)).child(
             h_flex()
@@ -981,20 +1012,25 @@ impl KartaroApp {
                 .child(icon.small().text_color(theme.muted_foreground))
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                 .child(div().flex_1())
-                .child(div().w(px(300.)).child(
-                    Input::new(&self.search).small().prefix(Icon::new(IconName::Search).xsmall()).cleanable(true),
-                ))
-                .when(can_add, |d| {
-                    d.child(
-                        Button::new("new-card")
-                            .icon(IconName::Plus)
-                            .label("New card")
-                            .primary()
-                            .small()
-                            .tooltip("New card (N)")
-                            .on_click(cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, window, cx))),
-                    )
+                .when(!selecting, |d| {
+                    d.child(div().w(px(300.)).child(
+                        Input::new(&self.search).small().prefix(Icon::new(IconName::Search).xsmall()).cleanable(true),
+                    ))
+                    .when(can_add, |d| {
+                        d.child(
+                            Button::new("new-card")
+                                .icon(IconName::Plus)
+                                .label("New card")
+                                .primary()
+                                .small()
+                                .tooltip("New card (N)")
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, window, cx)),
+                                ),
+                        )
+                    })
                 })
+                .when(selecting, |d| d.child(self.render_selection_bar(cx)))
                 .child(
                     Button::new("commands")
                         .label("⌘K")

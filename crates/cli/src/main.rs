@@ -24,6 +24,10 @@ struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
     open: Option<String>,
+    /// With --screenshot: select these tasks first, for example api#1,api#2.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_delimiter = ',', value_name = "IDS")]
+    select: Vec<String>,
     /// Show the board of this project key.
     #[arg(long, value_name = "KEY")]
     project: Option<String>,
@@ -197,6 +201,7 @@ fn main() -> Result<()> {
             {
                 opts.screenshot = cli.screenshot;
                 opts.open = cli.open;
+                opts.select = cli.select;
             }
             let svc = Service::open(&path)?;
             kartaro_gui::mark("db open");

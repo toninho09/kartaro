@@ -23,6 +23,8 @@ pub struct RunOptions {
     pub screenshot: Option<PathBuf>,
     /// Open the panel of this task (for example `api#3`) before the screenshot.
     pub open: Option<String>,
+    /// Select these task IDs before the screenshot (for example `api#1,api#2`).
+    pub select: Vec<String>,
     /// Show the board of this project key.
     pub project: Option<String>,
     /// Use this theme for this run only. The GUI does not save it.

@@ -85,7 +85,9 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Show the views | Sidebar "Waiting for me" or "My tasks"; the palette has "Go to Waiting for me" and "Go to My tasks". |
 | Change the "My tasks" query | Settings → "My tasks" query field, then "Save". |
 | Add a card | "+" on a column or "New card": the New card dialog. |
-| Open a task | Click the card. |
+| Open a task | Click the card (a plain click also clears the selection). |
+| Select several cards | Cmd-click a card to add or remove it. Shift-click a card selects the range in the column from the cursor. Press `x` to add or remove the focused card. `Esc` or "×" in the selection bar clears the selection. |
+| Batch actions | Header selection bar: "Move to", "Tag", "Priority", "Delete" (two clicks), "×" to clear. Drag a selected card to move all selected cards. |
 | Move a task | Drag the card, or the Status menu in the task dialog. |
 | Release a task | "Release" next to the owner in the task dialog. |
 | Edit a task | Task dialog fields, then "Save". |
@@ -95,6 +97,18 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Comment | The text area at the bottom, then "Comment". |
 | Close a dialog | "×" at the top, `Esc` or a click outside. |
 | Close an error | "×" on the toast. |
+
+### Selection
+
+Cmd-click a card to add or remove it from the batch selection. Shift-click a card selects the range in that column from the cursor to the clicked card. The key `x` adds or removes the focused card. `Esc` or the "×" button of the selection bar clears the selection. A plain click clears the selection and opens the task.
+
+A selected card has a blue border and a check mark. While there is a selection, the header shows the selection bar: "N selected", "Move to" (status menu), "Tag", "Priority" (None, P0–P3), "Delete" and "×". The search box and "New card" hide while the selection is active.
+
+- **Move to** moves all selected cards to the end of the column of the status. A drag of a selected card moves all selected cards as one block to the drop place, in board order. The drop clears the selection.
+- **Tag** opens a dialog with one tag field and "Add tag" / "Remove tag". It adds the tag to or removes the tag from all selected cards. The input stays plain text.
+- **Priority** sets the priority of all selected cards.
+- **Delete** needs two clicks ("Click again to delete N"). Then it deletes the selected cards.
+- Each card of a batch is one `Service::update_task` or `delete_task` call with `Actor::Human`: one transaction and one event per card (A-03). A batch action is not atomic as a whole. Each card writes one Undo entry; `cmd-z` undoes them one by one.
 
 ## Empty state
 
@@ -137,9 +151,10 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 | `i` | Show "Waiting for me". |
 | `u` | Show "My tasks". |
 | `cmd-z` | Undo the last human change of a card (move or field edit). |
+| `x` | Add or remove the focused card from the batch selection. |
 | `cmd-k` | Command palette. |
 | `?` or `cmd-/` | Keyboard shortcuts dialog. |
-| `Esc` | Close the palette or the dialog. |
+| `Esc` | Close the palette or the dialog, or clear the batch selection. |
 | `cmd-q` | Quit. |
 
 `?` or `cmd-/` opens the "Keyboard shortcuts" dialog. It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card), Palette (`up`/`down` and `Enter`) and General. The palette also has the item "Keyboard shortcuts". `Esc` closes the dialog.

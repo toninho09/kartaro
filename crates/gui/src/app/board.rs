@@ -10,7 +10,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Status, Task, age, now};
 
 use super::palette::Cmd;
-use super::{Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Search, Undo, dot};
+use super::{Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Search, SelectCard, Undo, dot};
 use crate::theme;
 
 /// The height of one card row, with the gap below the card. `uniform_list` needs a fixed height.
@@ -24,7 +24,9 @@ const CARD_TAGS: usize = 3;
 #[derive(Clone)]
 struct DraggedCard {
     reference: SharedString,
-    title: SharedString,
+    preview: SharedString,
+    /// `true` when the card is in the batch selection: the drop moves the selection.
+    group: bool,
 }
 
 struct DragPreview(SharedString);
@@ -72,6 +74,10 @@ impl KartaroApp {
             .on_action(cx.listener(|this, _: &MyTasks, w, cx| this.run_cmd(Cmd::MyTasks, w, cx)))
             .on_action(cx.listener(|this, _: &Help, w, cx| this.open_help(w, cx)))
             .on_action(cx.listener(|this, _: &Undo, w, cx| this.undo(w, cx)))
+            .on_action(cx.listener(|this, _: &SelectCard, w, cx| {
+                this.board_focus.focus(w, cx);
+                this.toggle_focused_select(cx);
+            }))
             .when(empty, |d| d.child(self.render_empty(cx)))
             .children(columns)
     }
@@ -144,7 +150,11 @@ impl KartaroApp {
             .rounded(cx.theme().radius_lg)
             .bg(cx.theme().muted.opacity(0.6))
             .drag_over::<DraggedCard>(|s, _, _, cx| s.bg(cx.theme().drop_target))
-            .on_drop(cx.listener(move |this, d: &DraggedCard, _, cx| this.move_task(&d.reference, status, None, cx)))
+            .on_drop(
+                cx.listener(move |this, d: &DraggedCard, _, cx| {
+                    this.drop_cards(&d.reference, d.group, status, None, cx)
+                }),
+            )
             .child(header)
             .child(
                 uniform_list(
@@ -169,22 +179,40 @@ impl KartaroApp {
             .filter_map(|row| self.columns[col].get(row).map(|t| (row, t)))
             .map(|(row, t)| {
                 let selected = col == sel_col && row == sel_row;
-                let drag = DraggedCard { reference: t.reference.clone().into(), title: t.title.clone().into() };
+                let in_selection = self.is_selected(t.id);
+                let id = t.id;
+                let preview = if in_selection && self.selection.len() > 1 {
+                    SharedString::from(format!("{} cards", self.selection.len()))
+                } else {
+                    t.title.clone().into()
+                };
+                let drag = DraggedCard { reference: t.reference.clone().into(), preview, group: in_selection };
                 let target = (Status::ALL[col], row);
                 div()
                     .id(("card", t.id as u64))
                     .h(px(CARD_H))
                     .pb(px(CARD_GAP))
-                    .child(card(t, selected, cx))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    .child(card(t, selected, in_selection, cx))
+                    .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                         this.board_focus.focus(window, cx);
-                        this.select(col, row, window, cx);
-                        this.open_task(window, cx);
+                        let mods = e.modifiers();
+                        if mods.shift {
+                            let anchor = if this.cursor.0 == col { this.cursor.1 } else { row };
+                            this.select(col, row, window, cx);
+                            this.select_range(col, anchor, row, cx);
+                        } else if mods.secondary(cx) {
+                            this.select(col, row, window, cx);
+                            this.toggle_select(id, cx);
+                        } else {
+                            this.clear_selection(cx);
+                            this.select(col, row, window, cx);
+                            this.open_task(window, cx);
+                        }
                     }))
-                    .on_drag(drag, |d: &DraggedCard, _, _, cx| cx.new(|_| DragPreview(d.title.clone())))
+                    .on_drag(drag, |d: &DraggedCard, _, _, cx| cx.new(|_| DragPreview(d.preview.clone())))
                     .drag_over::<DraggedCard>(|s, _, _, cx| s.border_t_2().border_color(cx.theme().drag_border))
                     .on_drop(cx.listener(move |this, d: &DraggedCard, _, cx| {
-                        this.move_task(&d.reference, target.0, Some(target.1), cx);
+                        this.drop_cards(&d.reference, d.group, target.0, Some(target.1), cx);
                     }))
             })
             .collect()
@@ -192,7 +220,7 @@ impl KartaroApp {
 }
 
 /// One card: ID and priority, the title, then tags and the owner.
-fn card(t: &Task, selected: bool, cx: &Context<KartaroApp>) -> impl IntoElement + use<> {
+fn card(t: &Task, selected: bool, in_selection: bool, cx: &Context<KartaroApp>) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let mut meta = h_flex().gap_1().min_w_0().overflow_hidden();
@@ -227,8 +255,14 @@ fn card(t: &Task, selected: bool, cx: &Context<KartaroApp>) -> impl IntoElement 
         .size_full()
         .rounded(theme.radius)
         .border_1()
-        .border_color(if selected { theme.ring } else { theme.border })
-        .bg(theme.popover)
+        .border_color(if selected {
+            theme.ring
+        } else if in_selection {
+            crate::theme::hex(crate::theme::ACCENT)
+        } else {
+            theme.border
+        })
+        .bg(if in_selection { theme.accent } else { theme.popover })
         .hover(|d| d.bg(theme.accent))
         .cursor_pointer()
         .overflow_hidden()
@@ -247,6 +281,11 @@ fn card(t: &Task, selected: bool, cx: &Context<KartaroApp>) -> impl IntoElement 
                         .gap_2()
                         .text_xs()
                         .text_color(muted)
+                        .when(in_selection, |d| {
+                            d.child(
+                                Icon::new(IconName::Check).xsmall().text_color(crate::theme::hex(crate::theme::ACCENT)),
+                            )
+                        })
                         .when(t.waiting, |d| d.child(Icon::new(gpui_kit_assets::IconName::Link).xsmall()))
                         .child(div().flex_1().truncate().child(t.reference.clone()))
                         .children(priority),

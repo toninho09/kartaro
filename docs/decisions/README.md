@@ -78,6 +78,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-22 | 2026-12-19 | Accepted | Keyboard shortcuts dialog with `?` and `cmd-/`. |
 | G-23 | 2026-12-19 | Accepted | "My tasks" view with `[gui] my_tasks_query`, key `u` and Settings field. |
 | G-24 | 2026-12-19 | Accepted | Undo stack with `cmd-z` for moves and field edits; no undo when an agent changed the card since. |
+| G-25 | 2026-12-19 | Accepted | Batch selection (cmd-click, Shift-click, `x`) with Move to, Tag, Priority, Delete and group drag. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
