@@ -308,6 +308,74 @@ impl KartaroApp {
                 )
             },
         );
+        let appearance =
+            v_flex()
+                .gap_3()
+                .child(section_label("Appearance", cx))
+                .child(div().text_sm().child("Theme"))
+                .child(group)
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(v_flex().flex_1().child(div().text_sm().child("Sounds")).child(
+                            div().text_xs().text_color(cx.theme().muted_foreground).child(
+                                "Play a sound when an agent asks you, sends a card to review or a lease expires.",
+                            ),
+                        ))
+                        .child(
+                            Switch::new("sounds")
+                                .checked(self.config.gui.sounds)
+                                .on_click(cx.listener(move |this, value: &bool, _, cx| this.set_sounds(*value, cx))),
+                        ),
+                )
+                .into_any_element();
+        let waiting_section =
+            v_flex()
+                .gap_3()
+                .child(section_label("Waiting for me", cx))
+                .child(div().text_sm().child("Statuses that wait for you"))
+                .child(waiting)
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                    "The menu bar count, the Dock badge, the notifications and \"Waiting for me\" use this list.",
+                ))
+                .into_any_element();
+        let my_tasks_section = v_flex()
+            .gap_3()
+            .child(section_label("My tasks", cx))
+            .child(div().text_sm().child("Query for \"My tasks\""))
+            .child(
+                h_flex().gap_2().child(div().flex_1().child(Input::new(&self.my_tasks_input))).child(
+                    Button::new("save-my-tasks")
+                        .label("Save")
+                        .primary()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.save_my_tasks_query(cx))),
+                ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Uses the search syntax. An empty query hides the view."),
+            )
+            .into_any_element();
+        let quick_add_section = v_flex()
+            .gap_3()
+            .child(section_label("Quick add", cx))
+            .child(div().text_sm().child("Global shortcut"))
+            .child(
+                h_flex().gap_2().child(div().flex_1().child(Input::new(&self.quick_add_input))).child(
+                    Button::new("save-quick-add")
+                        .label("Save")
+                        .primary()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.save_quick_add(cx))),
+                ),
+            )
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                "Opens a small window that adds a card to Backlog. Use a modifier and a key, for example cmd-shift-k. Empty turns it off.",
+            ))
+            .into_any_element();
         let agents = agents.into_any_element();
         let archived_projects = self.svc.list_archived_projects().unwrap_or_default();
         let archived_section = (!archived_projects.is_empty()).then(|| {
@@ -327,86 +395,16 @@ impl KartaroApp {
                 },
             ))
         });
-        v_flex()
-            .gap_6()
-            .pb_2()
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(section_label("Appearance", cx))
-                    .child(div().text_sm().child("Theme"))
-                    .child(group)
-                    .child(
-                        h_flex()
-                            .gap_3()
-                            .child(
-                                v_flex().flex_1().child(div().text_sm().child("Sounds")).child(
-                                    div().text_xs().text_color(cx.theme().muted_foreground).child(
-                                        "Play a sound when an agent asks you, sends a card to review or a lease expires.",
-                                    ),
-                                ),
-                            )
-                            .child(
-                                Switch::new("sounds").checked(self.config.gui.sounds).on_click(
-                                    cx.listener(move |this, value: &bool, _, cx| this.set_sounds(*value, cx)),
-                                ),
-                            ),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(section_label("Waiting for me", cx))
-                    .child(div().text_sm().child("Statuses that wait for you"))
-                    .child(waiting)
-                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                        "The menu bar count, the Dock badge, the notifications and \"Waiting for me\" use this list.",
-                    )),
-            )
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(section_label("My tasks", cx))
-                    .child(div().text_sm().child("Query for \"My tasks\""))
-                    .child(
-                        h_flex().gap_2().child(div().flex_1().child(Input::new(&self.my_tasks_input))).child(
-                            Button::new("save-my-tasks")
-                                .label("Save")
-                                .primary()
-                                .small()
-                                .on_click(cx.listener(|this, _, _, cx| this.save_my_tasks_query(cx))),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("Uses the search syntax. An empty query hides the view."),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(section_label("Quick add", cx))
-                    .child(div().text_sm().child("Global shortcut"))
-                    .child(
-                        h_flex().gap_2().child(div().flex_1().child(Input::new(&self.quick_add_input))).child(
-                            Button::new("save-quick-add")
-                                .label("Save")
-                                .primary()
-                                .small()
-                                .on_click(cx.listener(|this, _, _, cx| this.save_quick_add(cx))),
-                        ),
-                    )
-                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                        "Opens a small window that adds a card to Backlog. Use a modifier and a key, for example cmd-shift-k. Empty turns it off.",
-                    )),
-            )
-            .child(agents)
-            .children(project)
-            .children(columns)
-            .children(archived_section)
-            .into_any_element()
+        let mut agents = Some(agents);
+        let mut body = v_flex().gap_6().pb_2();
+        if self.settings_agents_first {
+            body = body.children(agents.take());
+        }
+        body = body.child(appearance).child(waiting_section).child(my_tasks_section).child(quick_add_section);
+        if let Some(agents) = agents.take() {
+            body = body.child(agents);
+        }
+        body.children(project).children(columns).children(archived_section).into_any_element()
     }
 
     /// Turns the system sounds on or off and saves `config.toml` (G-42).

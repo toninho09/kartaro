@@ -274,3 +274,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `Service::activity(limit)` reads the union of `task_changes` rows with `actor_kind = 'agent'` and comments with `author_kind = 'agent'`, newest first, with the reference, the project, the task title and the current status. A status change is `moved`, another field change is `changed`, and a comment kind gives `comment`, `question` or `answer`. The header has a bell to the right of `⌘K` with the count of items newer than `[gui] activity_seen_at`. Opening the bell sets `activity_seen_at` to the current time and saves `config.toml`; the filter starts at "All". The panel under the bell shows the last 100 items with the "All" and "Needs action" filters; "Needs action" keeps tasks in `awaiting_human` or `review`. A click on an item opens the task through `open_reference`. The `--activity` screenshot flag opens the panel.
 - **Reason**: The work of the agents is visible without the macOS notification. The user sees what the agents did in all projects.
+
+## G-45 — Three steps in the empty state
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: With no projects, the board shows "No projects yet" and three numbered steps. Step 1 "Create a project" has a button that opens the New project dialog. Step 2 "Link a repository" shows the path `Settings → Project → "Link repository folder…"` and has no button: the step needs a project. Step 3 "Connect an agent" has a button that opens Settings with the Agents section first. `settings_agents_first` moves the Agents section before Appearance; the regular Settings entry keeps the standard order.
+- **Reason**: A new user sees the three steps in order. The first and the third work at once; the second needs a project, so the GUI shows where it is.

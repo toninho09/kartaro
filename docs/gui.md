@@ -151,7 +151,7 @@ A selected card has a blue border and a check mark. While there is a selection, 
 
 ## Empty state
 
-With no projects, the board shows "No projects yet" and a "New project" button.
+With no projects, the board shows "No projects yet" and three steps (G-45): (1) "Create a project" with a button that opens the New project dialog; (2) "Link a repository" with the path `Settings → Project → "Link repository folder…"` and no button, because the step needs a project; (3) "Connect an agent" with a button that opens Settings with the "Agents" section first.
 
 With a filter that matches no card, the board shows "No card matches the filter" and a "Clear filter" button in the center. "Clear filter" empties the search box (G-36).
 

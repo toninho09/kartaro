@@ -78,5 +78,6 @@ No missing items.
 - Sounds and celebration (G-42): `[gui] sounds` off by default, Settings switch, `sound::sound_events` pure comparison, Pop/Glass/Blow system sounds, 1.5 s confetti canvas when a move empties review.
 - Unread dot on cards (G-43): `tasks.seen_at` (migration 12), `Service::unread`/`mark_seen` + event `seen`, accent dot on the card, cleared when the task dialog opens.
 - Activity center (G-44): `Service::activity(limit)`, bell right of `⌘K` with unread count, panel with All/Needs action filter and last 100 items, `[gui] activity_seen_at`, `--activity` screenshot flag.
+- Empty state steps (G-45): three numbered steps on "No projects yet": Create a project, Link a repository (text path), Connect an agent (Settings opens with Agents first).
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

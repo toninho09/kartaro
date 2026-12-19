@@ -313,6 +313,17 @@ impl KartaroApp {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_agents_first = false;
+        self.open_settings_dialog(window, cx);
+    }
+
+    /// Opens Settings with the Agents section first (G-45).
+    pub(super) fn open_settings_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_agents_first = true;
+        self.open_settings_dialog(window, cx);
+    }
+
+    fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.detail_baseline = None;
         self.discard = None;
         self.refresh_agents(cx);

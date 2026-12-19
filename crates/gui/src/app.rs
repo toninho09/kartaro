@@ -311,6 +311,8 @@ pub struct KartaroApp {
     activity: Vec<ActivityItem>,
     activity_open: bool,
     activity_filter: activity::ActivityFilter,
+    /// Show the Agents section first when Settings opens from the empty state (G-45).
+    settings_agents_first: bool,
     /// The number of cards of the current view without the search filter (G-36).
     filter_total: usize,
     /// The agent CLI rows of Settings → Agents (G-40).
@@ -481,6 +483,7 @@ impl KartaroApp {
             activity: Vec::new(),
             activity_open: false,
             activity_filter: activity::ActivityFilter::All,
+            settings_agents_first: false,
             filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),

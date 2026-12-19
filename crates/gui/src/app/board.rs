@@ -159,17 +159,69 @@ impl KartaroApp {
             )
             .child(div().text_base().font_weight(FontWeight::MEDIUM).child("No projects yet"))
             .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("Create a project, then link it to a git repository."),
-            )
-            .child(
-                Button::new("empty-new-project")
-                    .icon(IconName::Plus)
-                    .label("New project")
-                    .primary()
-                    .on_click(cx.listener(|this, _, window, cx| this.show_project_form(window, cx))),
+                v_flex()
+                    .w(px(470.))
+                    .gap_4()
+                    .mt_4()
+                    .child(
+                        h_flex().items_start().gap_3().child(step_badge(1, cx)).child(
+                            v_flex()
+                                .flex_1()
+                                .gap_1()
+                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Create a project"))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child("A project has its own board and task IDs."),
+                                )
+                                .child(
+                                    Button::new("empty-new-project")
+                                        .icon(IconName::Plus)
+                                        .label("Create a project")
+                                        .primary()
+                                        .small()
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| this.show_project_form(window, cx)),
+                                        ),
+                                ),
+                        ),
+                    )
+                    .child(
+                        h_flex().items_start().gap_3().child(step_badge(2, cx)).child(
+                            v_flex()
+                                .flex_1()
+                                .gap_1()
+                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Link a repository"))
+                                .child(div().text_xs().text_color(theme.muted_foreground).child(
+                                    "After the first project: Settings → Project → \"Link repository folder…\".",
+                                )),
+                        ),
+                    )
+                    .child(
+                        h_flex().items_start().gap_3().child(step_badge(3, cx)).child(
+                            v_flex()
+                                .flex_1()
+                                .gap_1()
+                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Connect an agent"))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child("Register the agent CLIs on this Mac."),
+                                )
+                                .child(
+                                    Button::new("empty-connect-agent")
+                                        .icon(IconName::Bot)
+                                        .label("Connect an agent")
+                                        .outline()
+                                        .small()
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| this.open_settings_agents(window, cx)),
+                                        ),
+                                ),
+                        ),
+                    ),
             )
     }
 
@@ -397,6 +449,22 @@ impl KartaroApp {
             }))
             .into_any_element()
     }
+}
+
+/// The number of a step of the empty state (G-45).
+fn step_badge(n: u32, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    div()
+        .size(px(24.))
+        .flex_none()
+        .rounded_full()
+        .bg(theme.muted)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .child(n.to_string())
 }
 
 /// One card: ID and priority, the title, then tags and the owner.
