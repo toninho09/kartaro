@@ -1,0 +1,87 @@
+# GUI decisions
+
+## G-01 — GPUI and gpui-component
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `gpui` 0.3.0 and `gpui_platform` 0.3.0 from crates.io, pinned with `=`. `gpui-component` 1.0.0 for text inputs and the theme.
+- **Reason**: GPUI renders on the GPU and is fast. gpui-component gives text inputs, so we do not write our own.
+
+## G-02 — Keyboard first, palette, drag and drop
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `h/j/k/l` and arrows move, `n` new card, `/` search, `m` move, `Enter` panel, `cmd-k` palette. Cards can also be dragged between and inside columns.
+- **Reason**: Fast work for people who use the keyboard. Drag and drop for people who use the mouse.
+
+## G-03 — macOS notifications
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A notification shows when a task moves to `awaiting_human` or `review`. Not for the user's own changes.
+- **Reason**: The human must know when an agent waits.
+
+## G-04 — Sidebar and "Waiting for me"
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The sidebar lists the projects and a "Waiting for me" view: `awaiting_human` and `review` tasks of all projects.
+- **Reason**: One place to see all the work that waits for the human.
+
+## G-05 — Watcher on the foreground executor
+
+- **Date**: 2026-12-19 · **Status**: Changed (the plan said a background thread)
+- **Decision**: A GPUI timer on the foreground executor checks `data_version` every 100 ms.
+- **Reason**: The check costs microseconds. A thread adds code and gives no gain.
+
+## G-06 — View files
+
+- **Date**: 2026-12-19 · **Status**: Changed (first one `app.rs` file, then split)
+- **Decision**: `crates/gui/src/app.rs` holds the state, the data and the actions. The views are child modules in `crates/gui/src/app/`: `sidebar.rs`, `board.rs`, `detail.rs`, `settings.rs`, `palette.rs`. They are `impl KartaroApp` blocks, not new entities.
+- **Reason**: `app.rs` had 1,260 lines, and the new look changed each view.
+
+## G-07 — Markdown description
+
+- **Date**: 2026-12-19 · **Status**: Open
+- **Question**: The description is plain text now. Render markdown in v1, or keep plain text?
+
+## G-08 — All work with the mouse
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Each action has a button or a field in the GUI: new project, link a repository folder (macOS dialog), "Agents can finish" switch, "+" on each column, status and priority buttons, "Human only" switch, "Release to Todo", "Save", "Delete", "×" to close the panel and the error bar. The keyboard and the palette stay as shortcuts.
+- **Reason**: The user asked that a user can do all work with buttons and the mouse.
+- **Consequence**: The task panel edits `waits_on`. One "Save" button saves title, tags, waits on and description.
+
+## G-09 — Linear style, light and dark themes
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The look follows Linear: dense, thin borders, small icons, a colored dot for each status. Two themes, "Kartaro Light" and "Kartaro Dark", in `crates/gui/themes/kartaro.json`. The user selects Light, Dark or System in Settings or in the palette. System follows the macOS appearance and changes with it.
+- **Colors**: accent `#5e6ad2`. Status: Backlog and Closed gray, Todo light gray, Doing `#f2c94c`, Awaiting human `#f2994a`, Review `#5e6ad2`, Done `#4cb782`. Priority: P0 red, P1 orange, P2 yellow, P3 gray. Code: `crates/gui/src/theme.rs`.
+- **Reason**: The user asked for a modern look, a theme choice, and a look close to similar products.
+
+## G-10 — Integrated title bar
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The window has a transparent title bar (`TitleBar::window_options()`). The macOS window buttons sit on the sidebar. The header row (view name, search, "New card", "⌘K") moves the window.
+- **Reason**: The user chose this, like Linear and Zed.
+
+## G-11 — Lucide icons from `gpui-kit-assets`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The icons come from `gpui-kit-assets` 1.0.0 (the Lucide icons of gpui-component). The binary embeds only the gpui-component icon set and the extra icons that `theme.rs` names.
+- **Reason**: The same icon set as the components. A small binary.
+
+## G-12 — Errors as toasts
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: An error shows as a toast at the bottom right, with a close button. It closes after 6 s. It replaces the red bar across the board.
+- **Reason**: The bar moved the board down and stayed until the user closed it.
+
+## G-13 — Settings and New project as modal dialogs
+
+- **Date**: 2026-12-19 · **Status**: Accepted (changes the Settings panel of G-09 and the sidebar form of G-08)
+- **Decision**: "Settings" and "New project" open as modal dialogs (gpui-component `Dialog`). The right side is only for the task panel. Code: `crates/gui/src/app/dialogs.rs`.
+- **Reason**: The user asked for it.
+
+## G-14 — The board is always visible; one dialog at a time
+
+- **Date**: 2026-12-19 · **Status**: Accepted (changes the task panel of G-09 and the inline "new card" input)
+- **Decision**: The board is always visible. The task details and "New card" open as modal dialogs, like Settings and New project (G-13). Only one dialog shows at a time: a new dialog closes the open one. "New card" has all the task fields. In the task dialog, `j`/`k` and the arrows show the next or the previous card of the column.
+- **Reason**: The user asked for it.
+- **Consequence**: Esc or a click outside closes a dialog without a save.

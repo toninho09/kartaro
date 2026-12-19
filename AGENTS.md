@@ -1,0 +1,64 @@
+# AGENTS.md
+
+Kartaro is a native kanban board (Rust, GPUI, macOS) that humans and AI agents share.
+Humans use the GUI. Agents use MCP (`kartaro mcp`, stdio). Both open one SQLite file.
+
+## Commands
+
+Use `make`, not raw `cargo`. The targets print one line on success and only the errors on failure.
+
+| Task | Command |
+|---|---|
+| All checks (run before you finish) | `make check` |
+| Format | `make fmt` |
+| Fast tests while you work on core or MCP | `make test-core`, `make test-mcp` |
+| Build the binary | `make build` |
+| Open the GUI with test data | `make seed run` |
+| See the GUI (PNG you can read) | `make shot` (`OPEN=api#1` opens a task dialog) |
+| Update the doc screenshots | `make docs-shots` |
+| List all targets | `make` |
+
+`make test-core` and `make test-mcp` do not build GPUI. Use them first. Run `make check` at the end.
+
+## Map
+
+| Path | Content |
+|---|---|
+| `crates/core/src/service.rs` | All reads, writes and business rules. Start here. |
+| `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. |
+| `crates/core/src/db.rs` | Schema and migrations. |
+| `crates/core/src/filter.rs` | Search syntax → SQL. |
+| `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies. |
+| `crates/gui/src/app.rs` | GUI state, data and actions, header, toast. |
+| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`. |
+| `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
+| `crates/core/src/config.rs` | `config.toml` (the theme). |
+| `crates/cli/src/main.rs` | CLI commands. |
+| `docs/` | Documentation. `docs/pending.md` lists open work. |
+| `docs/decisions/` | Decisions with dates, by group. |
+
+Read the doc for the area before you change it: `docs/business-rules.md`, `docs/mcp.md`, `docs/gui.md`, `docs/data-model.md`.
+
+## Rules
+
+1. Put business rules only in `Service` (`crates/core/src/service.rs`). The GUI, MCP and CLI only call `Service`.
+2. Each write is one `IMMEDIATE` transaction and records an event (`record(...)`).
+3. Do not edit old entries in `MIGRATIONS`. Add a new entry at the end.
+4. Keep MCP replies short text. Use `crates/mcp/src/format.rs`. Do not return JSON.
+5. Do not decide a business rule yourself. If a task needs a rule that `docs/` does not give, ask the human.
+6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
+7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
+8. When you make a decision, add it to `docs/decisions/` with the date. When you finish or add open work, update `docs/pending.md`.
+9. When you change behaviour, update the doc for that area in `docs/` in the same change.
+10. Do not use git worktrees.
+
+## Traps
+
+- The toolchain is `beta` (Rust 1.101). GPUI 0.3.0 needs it. Do not change `rust-toolchain.toml` to `stable` before Rust 1.101 is released.
+- For manual runs, set `KARTARO_HOME` (the Makefile uses `/tmp/kartaro-dev`). Without it, you change the user's real board in `~/.kartaro`.
+- A GPUI build uses about 5 GB of disk. Check free space before `make release`.
+- `gpui_platform` needs the `font-kit` feature. Without it GPUI uses `NoopTextSystem` and the window shows no text.
+- In GPUI, a scroll list in a flex column needs `.min_h_0()`. Without it, the list renders all rows (start time went from 0.3 s to 4 s).
+- After a GUI change, run `make shot` and look at the PNG. A build that passes can still show a wrong layout.
+- `cx.theme()` borrows `cx`. Call the `render_*` helpers before you take the theme.
+- The `#[tool_handler]` `instructions` value must be a string literal.

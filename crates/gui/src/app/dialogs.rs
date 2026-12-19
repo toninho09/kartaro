@@ -1,0 +1,255 @@
+//! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui_component::WindowExt;
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
+
+use kartaro_core::{Status, key_from_name};
+
+use super::{KartaroApp, NewCardForm, Scope};
+
+const SETTINGS_W: f32 = 480.;
+const PROJECT_W: f32 = 400.;
+pub(super) const TASK_W: f32 = 640.;
+
+/// Renders one part of a dialog (title, body or footer) from the app state.
+pub(super) type PartFn = fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>) -> AnyElement;
+
+/// One part of a dialog. It renders again when the app changes.
+struct DialogPart {
+    app: Entity<KartaroApp>,
+    part: PartFn,
+    _sub: Subscription,
+}
+
+impl DialogPart {
+    fn new(app: Entity<KartaroApp>, part: PartFn, cx: &mut Context<Self>) -> Self {
+        let sub = cx.observe(&app, |_, _, cx| cx.notify());
+        DialogPart { app, part, _sub: sub }
+    }
+}
+
+impl Render for DialogPart {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let part = self.part;
+        self.app.update(cx, |app, cx| part(app, window, cx))
+    }
+}
+
+/// The parts of a dialog.
+pub(super) struct DialogSpec {
+    pub width: f32,
+    pub title: PartFn,
+    pub body: PartFn,
+    pub footer: Option<PartFn>,
+}
+
+impl KartaroApp {
+    /// Opens a dialog. It first closes the open dialog: a dialog never opens on top of another one.
+    /// When the dialog closes (any way), `dialog_closed` clears the dialog state.
+    pub(super) fn open_dialog(&mut self, spec: DialogSpec, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            window.close_all_dialogs(cx);
+        }
+        self.palette = None;
+        self.dialog_seq += 1;
+        let seq = self.dialog_seq;
+        let app = cx.entity();
+        let part = |f: PartFn, cx: &mut Context<Self>| {
+            let app = app.clone();
+            cx.new(|cx| DialogPart::new(app, f, cx))
+        };
+        let title = part(spec.title, cx);
+        let body = part(spec.body, cx);
+        let footer = spec.footer.map(|f| part(f, cx));
+        let weak = cx.entity().downgrade();
+        body.update(cx, |_, cx| {
+            cx.on_release(move |_, cx| {
+                let _ = weak.update(cx, |this, cx| this.dialog_closed(seq, cx));
+            })
+            .detach();
+        });
+        let width = spec.width;
+        window.open_dialog(cx, move |dialog, _, _| {
+            let dialog = dialog.title(title.clone()).w(px(width)).child(body.clone());
+            match &footer {
+                Some(f) => dialog.footer(f.clone()),
+                None => dialog,
+            }
+        });
+    }
+
+    /// Clears the state of the dialog `seq` after it closes. A newer dialog keeps its state.
+    fn dialog_closed(&mut self, seq: u64, cx: &mut Context<Self>) {
+        if seq != self.dialog_seq {
+            return;
+        }
+        self.detail = None;
+        self.new_card = None;
+        self.project_form = None;
+        self.project_subs.clear();
+        self.confirm_delete = false;
+        cx.notify();
+    }
+
+    /// Static dialog title.
+    fn title_part(text: &'static str) -> AnyElement {
+        div().child(text).into_any_element()
+    }
+
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let spec = DialogSpec {
+            width: SETTINGS_W,
+            title: |_, _, _| Self::title_part("Settings"),
+            body: |app, _, cx| app.render_settings(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+    }
+
+    /// Opens the task dialog of the selected card.
+    pub(super) fn open_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.load_detail(window, cx) {
+            return;
+        }
+        let spec = DialogSpec {
+            width: TASK_W,
+            title: |app, _, cx| app.render_detail_title(cx),
+            body: |app, _, cx| app.render_detail(cx),
+            footer: Some(|app, _, cx| app.render_detail_footer(cx)),
+        };
+        self.open_dialog(spec, window, cx);
+        // Focus the dialog body, not a field, so the arrow keys select other cards.
+        self.task_focus.focus(window, cx);
+    }
+
+    /// Opens the "New card" dialog. The status is the column of the card.
+    pub(super) fn open_new_card(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project().is_none() {
+            return self.error("select a project first", cx);
+        }
+        for input in [&self.title_input, &self.tags_input, &self.waits_input] {
+            input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.description.update(cx, |s, cx| s.set_value("", window, cx));
+        let spec = DialogSpec {
+            width: TASK_W,
+            title: |app, _, _| {
+                let name = app.project().map(|p| p.name.clone()).unwrap_or_default();
+                div().child(SharedString::from(format!("New card in {name}"))).into_any_element()
+            },
+            body: |app, _, cx| app.render_new_card(cx),
+            footer: Some(|app, _, cx| app.render_new_card_footer(cx)),
+        };
+        self.open_dialog(spec, window, cx);
+        // Set the state after `open_dialog`, which can close an old dialog.
+        self.detail = None;
+        self.new_card = Some(NewCardForm { status, priority: None, human: false, error: None });
+        self.title_input.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    pub(super) fn show_project_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("For example Public API"));
+        let key = cx.new(|cx| InputState::new(window, cx).placeholder("For example public-api"));
+        let mut subs: Vec<Subscription> = Vec::new();
+        // The key follows the name until the user types a different key.
+        subs.push(cx.subscribe_in(&name, window, |this, input, ev: &InputEvent, window, cx| {
+            if !matches!(ev, InputEvent::Change) {
+                return;
+            }
+            let Some((_, key)) = &this.project_form else { return };
+            let suggestion = key_from_name(&input.read(cx).value());
+            let current = key.read(cx).value().to_string();
+            if current.is_empty() || current == this.key_suggestion {
+                key.update(cx, |s, cx| s.set_value(suggestion.clone(), window, cx));
+            }
+            this.key_suggestion = suggestion;
+        }));
+        for input in [&name, &key] {
+            subs.push(cx.subscribe_in(input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.create_project(window, cx);
+                }
+            }));
+        }
+        let spec = DialogSpec {
+            width: PROJECT_W,
+            title: |_, _, _| Self::title_part("New project"),
+            body: |app, _, cx| app.render_project_form(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+        // Set the state after `open_dialog`, which can close an old dialog.
+        self.project_subs = subs;
+        self.project_form = Some((name.clone(), key));
+        self.key_suggestion.clear();
+        self.project_error = None;
+        // `open_dialog` focuses the dialog. Focus the name input after it.
+        name.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    fn create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((name, key)) = &self.project_form else { return };
+        let name = name.read(cx).value().trim().to_string();
+        let key = key.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.project_error = Some("Enter a name.".into());
+            return cx.notify();
+        }
+        match self.try_write(cx, |svc| svc.create_project(&key, &name)) {
+            Ok(p) => {
+                self.scope = Some(Scope::Project(p.id));
+                self.reload(cx);
+                window.close_dialog(cx);
+            }
+            Err(e) => {
+                self.project_error = Some(e.to_string().into());
+                cx.notify();
+            }
+        }
+    }
+
+    fn render_project_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some((name, key)) = &self.project_form else { return div().into_any_element() };
+        let theme = cx.theme();
+        let field = |label: &'static str, help: &'static str, input: &Entity<InputState>| {
+            v_flex()
+                .gap_1()
+                .child(div().text_sm().child(label))
+                .child(Input::new(input))
+                .child(div().text_xs().text_color(theme.muted_foreground).child(help))
+        };
+        v_flex()
+            .gap_4()
+            .child(field("Name", "The name in the sidebar.", name))
+            .child(field(
+                "Key",
+                "Made from the name. You can change it. Task IDs use it, for example public-api#12.",
+                key,
+            ))
+            .children(self.project_error.clone().map(|e| div().text_sm().text_color(theme.danger).child(e)))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("project-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("project-create")
+                            .label("Create project")
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.create_project(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+}

@@ -1,0 +1,68 @@
+# Product and workflow decisions
+
+## P-01 — Kanban for humans and agents, with a native GUI
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Make a kanban board like [kanzo](https://github.com/emanuele-em/kanzo). Use a native GPUI GUI, not a web UI. The board is the interface between AI agents and humans.
+- **Reason**: Performance is a requirement. MCP is part of the core from the start.
+
+## P-02 — macOS only in v1
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: v1 supports only macOS.
+- **Reason**: Smaller scope. Notifications and the GPUI platform code are tested on one OS.
+- **Consequence**: `mac-notification-sys` and `gpui_platform` macOS code. No Linux or Windows build.
+
+## P-03 — Seven fixed columns
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The columns are fixed: `backlog`, `todo`, `doing`, `awaiting_human`, `review`, `done`, `closed`. Users cannot add columns.
+- **Reason**: Agents need a stable workflow. `awaiting_human` shows the tasks where an agent waits for a person.
+
+## P-04 — The answer returns the task to the same agent
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: When an agent asks a question, the task goes to `awaiting_human` and keeps its owner. When the human answers, the task goes back to `doing` with the same owner.
+- **Reason**: The agent that asked has the context to continue.
+
+## P-05 — `agents_can_finish` per project
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Each project has the flag `agents_can_finish`, default `false`. With `false`, only a human moves tasks to `done` or `closed`. Agents stop at `review`.
+- **Reason**: A human approves the work by default. Trusted projects can allow agents to finish.
+
+## P-06 — Agents create tasks in `backlog` or `todo`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Agents can create tasks, but only in `backlog` or `todo`. The task records its creator.
+- **Reason**: Agents can split work, but they cannot skip the queue.
+
+## P-07 — v1 scope
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: v1 has the task core, dependencies (`waits_on`), GitHub-style search and a CLI.
+- **Reason**: These are necessary for an agent work loop. Other kanzo features wait.
+
+## P-08 — Share mode not in v1
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: No share mode (kanzo `share on`/`join`) in v1. All writes record events with a cursor, so a later HTTP transport can serve the same feed.
+- **Reason**: Keep v1 small, but do not block the feature.
+
+## P-09 — License
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: MIT OR Apache-2.0.
+
+## P-10 — Delete a task
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The task panel has a "Delete" button. It needs two clicks. Only humans delete (`Service::delete_task`). No CLI command.
+- **Reason**: The user asked that all work is possible in the GUI with the mouse.
+
+## P-11 — Project key from the name in the GUI
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The "New project" dialog asks for the name first. The name is required in the GUI. The GUI suggests the key as a slug of the full name: lowercase ASCII words joined with `-`, accents removed ("Public API Gateway" → `public-api-gateway`). The user can change the key.
+- **Reason**: The user asked for it and chose the full slug and a required name.
+- **Consequence**: The CLI does not change: `kartaro project add <key> [--name]` still takes the key, and the name is optional there.

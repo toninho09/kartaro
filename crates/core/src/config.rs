@@ -1,0 +1,72 @@
+//! User settings in `config.toml`, in the data directory (`db::home_dir()`).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::Error;
+
+const FILE: &str = "config.toml";
+
+/// The theme the GUI uses.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    /// Follow the macOS appearance.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeChoice {
+    pub const ALL: [ThemeChoice; 3] = [ThemeChoice::Light, ThemeChoice::Dark, ThemeChoice::System];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ThemeChoice::System => "system",
+            ThemeChoice::Light => "light",
+            ThemeChoice::Dark => "dark",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.as_str() == s)
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuiConfig {
+    #[serde(default)]
+    pub theme: ThemeChoice,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default)]
+    pub gui: GuiConfig,
+}
+
+/// Returns the path of `config.toml` in `dir`.
+pub fn path(dir: &Path) -> PathBuf {
+    dir.join(FILE)
+}
+
+/// Reads `config.toml` from `dir`. A missing file gives the default config.
+pub fn load(dir: &Path) -> Result<Config, Error> {
+    let file = path(dir);
+    match std::fs::read_to_string(&file) {
+        Ok(text) => toml::from_str(&text).map_err(|e| Error::Invalid(format!("{}: {e}", file.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(Error::Invalid(format!("{}: {e}", file.display()))),
+    }
+}
+
+/// Writes `config.toml` to `dir`. Creates `dir` if it does not exist.
+pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
+    let file = path(dir);
+    let text = toml::to_string(cfg).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::create_dir_all(dir)
+        .and_then(|_| std::fs::write(&file, text))
+        .map_err(|e| Error::Invalid(format!("{}: {e}", file.display())))
+}

@@ -1,0 +1,113 @@
+//! Kartaro Light and Kartaro Dark themes, status colors and icons.
+
+use std::borrow::Cow;
+
+use gpui::{App, AssetSource, Hsla, SharedString, Window, rgb};
+use gpui_component::{ActiveTheme, Theme, ThemeMode, ThemeRegistry};
+use kartaro_core::Status;
+use kartaro_core::config::ThemeChoice;
+
+const THEMES: &str = include_str!("../themes/kartaro.json");
+const LIGHT: &str = "Kartaro Light";
+const DARK: &str = "Kartaro Dark";
+
+/// The accent color of both themes.
+pub const ACCENT: u32 = 0x5e6ad2;
+const AMBER: u32 = 0xf2c94c;
+const ORANGE: u32 = 0xf2994a;
+const GREEN: u32 = 0x4cb782;
+const RED: u32 = 0xeb5757;
+
+// Lucide icons that the default bundle of `gpui-kit-assets` does not have.
+gpui_kit_assets::icon_assets!(ExtraIcons, [Monitor, Tag, MessageSquare, Kanban, Link, CircleDot]);
+
+/// The assets of the app: the default icon bundle of gpui-component and `ExtraIcons`.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        match ExtraIcons.load(path)? {
+            Some(data) => Ok(Some(data)),
+            None => gpui_kit_assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        let mut all = ExtraIcons.list(path)?;
+        all.extend(gpui_kit_assets::Assets.list(path)?);
+        Ok(all)
+    }
+}
+
+/// Registers the Kartaro themes. Call this once, after `gpui_component::init`.
+pub fn init(cx: &mut App) {
+    let registry = ThemeRegistry::global_mut(cx);
+    if let Err(e) = registry.load_themes_from_str(THEMES) {
+        eprintln!("kartaro: cannot load themes: {e}");
+        return;
+    }
+    let light = registry.themes().get(LIGHT).cloned();
+    let dark = registry.themes().get(DARK).cloned();
+    let theme = Theme::global_mut(cx);
+    if let Some(light) = light {
+        theme.light_theme = light;
+    }
+    if let Some(dark) = dark {
+        theme.dark_theme = dark;
+    }
+}
+
+/// Applies a theme choice. `System` follows the appearance of the window.
+pub fn apply(choice: ThemeChoice, window: Option<&mut Window>, cx: &mut App) {
+    match choice {
+        ThemeChoice::System => Theme::sync_system_appearance(window, cx),
+        ThemeChoice::Light => Theme::change(ThemeMode::Light, window, cx),
+        ThemeChoice::Dark => Theme::change(ThemeMode::Dark, window, cx),
+    }
+}
+
+pub fn label(choice: ThemeChoice) -> &'static str {
+    match choice {
+        ThemeChoice::System => "System",
+        ThemeChoice::Light => "Light",
+        ThemeChoice::Dark => "Dark",
+    }
+}
+
+pub fn hex(color: u32) -> Hsla {
+    rgb(color).into()
+}
+
+/// The color of the status dot of a column, a card or the task dialog.
+pub fn status_color(status: Status, cx: &App) -> Hsla {
+    match status {
+        Status::Backlog | Status::Closed => cx.theme().muted_foreground.opacity(0.6),
+        Status::Todo => cx.theme().muted_foreground,
+        Status::Doing => hex(AMBER),
+        Status::AwaitingHuman => hex(ORANGE),
+        Status::Review => hex(ACCENT),
+        Status::Done => hex(GREEN),
+    }
+}
+
+/// The color of a priority mark. `None` is for a task without a priority.
+pub fn priority_color(priority: Option<u8>, cx: &App) -> Hsla {
+    match priority {
+        Some(0) => hex(RED),
+        Some(1) => hex(ORANGE),
+        Some(2) => hex(AMBER),
+        _ => cx.theme().muted_foreground,
+    }
+}
+
+/// The color of the orange mark for questions to the human.
+pub fn question_color() -> Hsla {
+    hex(ORANGE)
+}
+
+/// A stable color for the square of a project in the sidebar.
+pub fn project_color(key: &str) -> Hsla {
+    const COLORS: [u32; 8] = [0x5e6ad2, 0x4cb782, 0xf2994a, 0xeb5757, 0x26b5ce, 0xbb87fc, 0xf2c94c, 0x95a2b3];
+    let sum = key.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    hex(COLORS[sum % COLORS.len()])
+}

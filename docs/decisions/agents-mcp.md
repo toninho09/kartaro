@@ -1,0 +1,43 @@
+# Agents and MCP decisions
+
+## M-01 — MCP over stdio, from the same binary
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `kartaro mcp` runs the MCP server on stdio. Each agent CLI starts its own process. No HTTP MCP endpoint in v1.
+- **Reason**: All agent CLIs support stdio. No server process to keep alive.
+
+## M-02 — Atomic claim, no expiry
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `next_task` claims a task in one `IMMEDIATE` transaction. The claim does not expire. Only a human releases a task of an agent that stopped (move to `todo`).
+- **Reason**: Two agents never get the same task. A timer could give the task to a second agent while the first one still works.
+
+## M-03 — `wait_for_decision` blocks
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `wait_for_decision(id, timeout_s)` blocks until the answer or the timeout. Default 120 s, range 1–300 s. It uses its own connection and checks `PRAGMA data_version` every 100 ms.
+- **Reason**: The agent does not spend tokens on polling. The limit keeps the call under client timeouts.
+
+## M-04 — Compact text replies
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Tools return short text, for example `api#12 [doing] P1 Fix login  tags:auth  owner:claude-code`. Not JSON.
+- **Reason**: Fewer tokens for agents.
+
+## M-05 — Project from the git remote
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The server finds the project from the normalized git remote of its working directory. Fallback: `path:<repo root>`. A project can link many repos. Tools take an optional `project` argument.
+- **Reason**: The agent does not need to know the project key. Clones in different folders map to the same project.
+
+## M-06 — Agent name from `clientInfo.name`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The owner name of a claimed task is the `clientInfo.name` of the MCP handshake (for example `claude-code`).
+- **Reason**: No extra configuration for each agent.
+
+## M-07 — Structured questions; `ask_human` blocks
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `ask_human` takes 1–4 questions like the question tool of agent harnesses: optional header, text, 0–4 options with label and description, `multi_select`. The human can always type another answer. The call blocks until the answer, with a timeout (default 120 s, max 300 s). After a timeout the agent calls `wait_for_decision`. It replaces the old one-question format. Only the owner asks, in `doing`.
+- **Reason**: Agents already know this question format. One call asks all questions and gets the answers, so the agent spends fewer tokens and round trips.

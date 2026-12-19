@@ -1,0 +1,339 @@
+//! kartaro-mcp: the MCP server for agents.
+//!
+//! The server talks stdio. It opens the same SQLite file as the GUI.
+//! Replies are compact text to keep the token cost low.
+
+mod format;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use kartaro_core::{
+    Actor, Error, NewTask, Project, Question, QuestionOption, Service, Status, TaskUpdate, parse_priority,
+};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
+use serde::Deserialize;
+
+pub use format::{task_detail, task_line};
+
+/// Maximum wait for one `ask_human` or `wait_for_decision` call.
+const MAX_WAIT_S: u64 = 300;
+/// Default wait for one `ask_human` or `wait_for_decision` call.
+const DEFAULT_WAIT_S: u64 = 120;
+
+type ToolResult = Result<String, String>;
+
+#[derive(Clone)]
+pub struct KartaroMcp {
+    db_path: PathBuf,
+    cwd: PathBuf,
+    svc: Arc<Mutex<Service>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ProjectArg {
+    /// Project key. Leave empty to use the project of the current repo.
+    pub project: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ListArgs {
+    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `owner:claude`, free text. Empty = open tasks.
+    pub query: Option<String>,
+    /// Project key. Leave empty for the current repo. Use `*` for all projects.
+    pub project: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct IdArg {
+    /// Task ID, for example `api#12`.
+    pub id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct CreateArgs {
+    pub title: String,
+    /// Markdown.
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    /// P0 (highest) to P3. Empty counts as P2.
+    pub priority: Option<String>,
+    /// `todo` (default) or `backlog`.
+    pub status: Option<String>,
+    /// Task IDs this task waits on, for example `["api#3"]`.
+    pub waits_on: Option<Vec<String>>,
+    /// Project key. Leave empty for the current repo.
+    pub project: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct UpdateArgs {
+    /// Task ID, for example `api#12`.
+    pub id: String,
+    /// backlog, todo, doing, review, done, closed. `todo` gives the task back.
+    pub status: Option<String>,
+    /// Comment added in the same change. Max 16 KiB.
+    pub comment: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    /// Replaces all tags.
+    pub tags: Option<Vec<String>>,
+    /// P0..P3, or `none`.
+    pub priority: Option<String>,
+    /// Replaces all dependencies.
+    pub waits_on: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct AskArgs {
+    /// Task ID. You must own it (status doing).
+    pub id: String,
+    /// 1 to 4 questions. The human answers all of them at once.
+    pub questions: Vec<QuestionArg>,
+    /// Seconds to wait for the answer, 1 to 300. Default 120.
+    pub timeout_s: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct QuestionArg {
+    /// Very short label, max 12 characters, for example "Auth" or "Approach".
+    pub header: Option<String>,
+    /// The complete question. Give the context needed to decide. End it with a question mark.
+    pub question: String,
+    /// 2 to 4 choices when there are clear choices; at most 4. Put your recommended choice first.
+    /// The human can always type another answer, so do not add an "Other" choice.
+    pub options: Option<Vec<OptionArg>>,
+    /// The human can select more than one option. Needs 2 or more options.
+    pub multi_select: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct OptionArg {
+    /// 1 to 5 words.
+    pub label: String,
+    /// What this choice means, or its trade-offs.
+    pub description: Option<String>,
+}
+
+impl From<QuestionArg> for Question {
+    fn from(q: QuestionArg) -> Question {
+        Question {
+            header: q.header.unwrap_or_default().trim().to_string(),
+            question: q.question,
+            options: q
+                .options
+                .unwrap_or_default()
+                .into_iter()
+                .map(|o| QuestionOption {
+                    label: o.label.trim().to_string(),
+                    description: o.description.unwrap_or_default(),
+                })
+                .collect(),
+            multi_select: q.multi_select.unwrap_or(false),
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct WaitArgs {
+    /// Task ID.
+    pub id: String,
+    /// Seconds to wait, 1 to 300. Default 120.
+    pub timeout_s: Option<u64>,
+}
+
+fn err(e: Error) -> String {
+    format!("error: {e}")
+}
+
+fn agent_name(peer: &Peer<RoleServer>) -> String {
+    peer.peer_info()
+        .map(|info| info.client_info.name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "agent".into())
+}
+
+fn parse_status(s: Option<&str>) -> Result<Option<Status>, String> {
+    s.map(Status::parse).transpose().map_err(err)
+}
+
+impl KartaroMcp {
+    pub fn new(db_path: PathBuf, cwd: PathBuf) -> Result<KartaroMcp, Error> {
+        let svc = Service::open(&db_path)?;
+        Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)) })
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Service) -> Result<T, Error>) -> Result<T, String> {
+        let mut svc = self.svc.lock().unwrap_or_else(|p| p.into_inner());
+        f(&mut svc).map_err(err)
+    }
+
+    /// Waits for the human answer on a separate connection, so the wait does not block other tools.
+    async fn wait(&self, id: String, timeout_s: Option<u64>) -> ToolResult {
+        let secs = timeout_s.unwrap_or(DEFAULT_WAIT_S).clamp(1, MAX_WAIT_S);
+        let path = self.db_path.clone();
+        let reference = id.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            Service::open(&path)?.wait_for_decision(&reference, Duration::from_secs(secs))
+        })
+        .await
+        .map_err(|e| format!("error: {e}"))?
+        .map_err(err)?;
+        Ok(match res {
+            Some((question, answer)) => format::decision(&id, &question, &answer),
+            None => format!("no answer after {secs}s; {id} waits in awaiting_human; call wait_for_decision"),
+        })
+    }
+
+    fn project(&self, svc: &Service, key: Option<&str>) -> Result<Project, Error> {
+        match key.map(str::trim).filter(|k| !k.is_empty()) {
+            Some(k) => svc.project(k),
+            None => svc.resolve_project(&self.cwd)?.ok_or_else(|| {
+                Error::NotFound(format!(
+                    "no project is linked to {}. Pass project, or ask the human to run `kartaro project link <key>` in this repo",
+                    self.cwd.display()
+                ))
+            }),
+        }
+    }
+}
+
+#[tool_router]
+impl KartaroMcp {
+    #[tool(
+        description = "List projects: key, open task count, linked repos. `*` marks the project of the current repo."
+    )]
+    async fn list_projects(&self) -> ToolResult {
+        self.with(|svc| {
+            let current = svc.resolve_project(&self.cwd)?.map(|p| p.id);
+            let projects = svc.list_projects()?;
+            if projects.is_empty() {
+                return Ok("no projects".into());
+            }
+            Ok(projects
+                .iter()
+                .map(|p| {
+                    let mark = if Some(p.id) == current { "*" } else { " " };
+                    format!("{mark}{} \"{}\" open:{} repos:{}", p.key, p.name, p.open_tasks, p.repos.join(","))
+                })
+                .collect::<Vec<_>>()
+                .join("\n"))
+        })
+    }
+
+    #[tool(
+        description = "Claim the next task and move it to doing. Order: priority, then board order. Skips human-only and waiting tasks. Returns the full task."
+    )]
+    async fn next_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ProjectArg>) -> ToolResult {
+        let agent = agent_name(&peer);
+        self.with(|svc| {
+            let p = self.project(svc, args.project.as_deref())?;
+            match svc.next_task(&agent, p.id)? {
+                Some(t) => Ok(format::task_detail(&svc.task_detail(&t.reference)?)),
+                None => Ok(format!("no task ready in {}", p.key)),
+            }
+        })
+    }
+
+    #[tool(description = "List tasks, one line each. Uses the board search syntax.")]
+    async fn list_tasks(&self, Parameters(args): Parameters<ListArgs>) -> ToolResult {
+        self.with(|svc| {
+            let pid = match args.project.as_deref() {
+                Some("*") => None,
+                key => Some(self.project(svc, key)?.id),
+            };
+            let query = args.query.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or("is:open");
+            let tasks = svc.list_tasks(pid, query)?;
+            if tasks.is_empty() {
+                return Ok("no tasks".into());
+            }
+            Ok(tasks.iter().map(format::task_line).collect::<Vec<_>>().join("\n"))
+        })
+    }
+
+    #[tool(description = "Get one task with description and comments.")]
+    async fn get_task(&self, Parameters(args): Parameters<IdArg>) -> ToolResult {
+        self.with(|svc| Ok(format::task_detail(&svc.task_detail(&args.id)?)))
+    }
+
+    #[tool(description = "Create a task in todo or backlog.")]
+    async fn create_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CreateArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer));
+        let status = parse_status(args.status.as_deref())?;
+        let priority = args.priority.as_deref().map(parse_priority).transpose().map_err(err)?;
+        self.with(|svc| {
+            let p = self.project(svc, args.project.as_deref())?;
+            let new = NewTask {
+                title: args.title,
+                description: args.description.unwrap_or_default(),
+                tags: args.tags.unwrap_or_default(),
+                priority,
+                status,
+                waits_on: args.waits_on.unwrap_or_default(),
+                human: false,
+            };
+            Ok(format!("created {}", format::task_line(&svc.create_task(&actor, &p.key, new)?)))
+        })
+    }
+
+    #[tool(
+        description = "Change a task and add a comment in one atomic call. Use status review when your work is done. Use status todo to give the task back."
+    )]
+    async fn update_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<UpdateArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer));
+        let priority = match args.priority.as_deref() {
+            None => None,
+            Some("none") | Some("") => Some(None),
+            Some(p) => Some(Some(parse_priority(p).map_err(err)?)),
+        };
+        let up = TaskUpdate {
+            status: parse_status(args.status.as_deref())?,
+            comment: args.comment,
+            title: args.title,
+            description: args.description,
+            tags: args.tags,
+            priority,
+            waits_on: args.waits_on,
+            human: None,
+            position: None,
+        };
+        self.with(|svc| Ok(format::task_line(&svc.update_task(&actor, &args.id, up)?)))
+    }
+
+    #[tool(
+        description = "Ask the human 1 to 4 questions about a task you own (status doing), like a question tool of your harness. The task moves to awaiting_human and the human answers in the Kartaro board. Blocks until the answer or timeout_s; then the task is back in doing. On timeout, call wait_for_decision."
+    )]
+    async fn ask_human(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<AskArgs>) -> ToolResult {
+        let agent = agent_name(&peer);
+        let questions: Vec<Question> = args.questions.into_iter().map(Question::from).collect();
+        let reference = self.with(|svc| Ok(svc.ask_human(&agent, &args.id, &questions)?.reference))?;
+        self.wait(reference, args.timeout_s).await
+    }
+
+    #[tool(
+        description = "Wait for the human answer to your last ask_human. Blocks up to timeout_s. When the answer comes, the task is back in doing."
+    )]
+    async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult {
+        self.wait(args.id, args.timeout_s).await
+    }
+}
+
+#[tool_handler(
+    name = "kartaro",
+    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve). Never take tasks marked human. The project comes from the current git repo; pass project only to override."
+)]
+impl rmcp::ServerHandler for KartaroMcp {}
+
+/// Runs the MCP server on stdin/stdout until the client closes it.
+pub fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {
+    let cwd = std::env::current_dir()?;
+    let server = KartaroMcp::new(db_path, cwd)?;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    rt.block_on(async move {
+        let running = server.serve(rmcp::transport::stdio()).await?;
+        running.waiting().await?;
+        Ok(())
+    })
+}

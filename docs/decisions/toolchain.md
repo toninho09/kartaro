@@ -1,0 +1,46 @@
+# Toolchain and build decisions
+
+## T-01 — Performance targets
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: First frame < 100 ms. 120 fps with 5,000 cards. An agent change shows in the GUI in < 250 ms. Idle RAM < 60 MB.
+- **Reason**: Performance is a product requirement. The numbers come from kanzo-like use.
+- **Note**: Not verified yet. See `docs/pending.md`.
+
+## T-02 — Toolchain `beta` (Rust 1.101)
+
+- **Date**: 2026-12-19 · **Status**: Changed (the plan said Rust 1.100 stable)
+- **Decision**: `rust-toolchain.toml` uses `beta`.
+- **Reason**: GPUI 0.3.0 uses `str::trim_prefix` and `mem::DropGuard`, which are stable from Rust 1.101. A vendored patch of `gpui-macros` fixed only one of the two. So it was removed.
+- **Follow-up**: Change to `stable` when Rust 1.101 is released.
+
+## T-03 — `runtime_shaders`
+
+- **Date**: 2026-12-19 · **Status**: Changed (the plan compiled shaders at build time)
+- **Decision**: Enable the `runtime_shaders` feature of `gpui_platform`.
+- **Reason**: The machine has no Xcode `metal` tool (`xcrun: error: unable to find utility "metal"`).
+- **Cost**: Shaders compile at start. This adds time to the first frame.
+
+## T-04 — Small debug info in the dev profile
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `profile.dev`: `debug = "line-tables-only"`. Dependencies: `debug = false`, `opt-level = 2`.
+- **Reason**: The disk filled during the first full build. Dependencies with `opt-level = 2` keep the debug GUI usable.
+
+## T-05 — `make` targets for agents
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A `Makefile` wraps the cargo commands. Each target prints one line on success and only the errors on failure. `make check` runs format, clippy and tests. `test-core` and `test-mcp` do not build GPUI.
+- **Reason**: Fewer tokens for agents and the same commands for everyone. This is the local CI of the plan.
+
+## T-06 — `font-kit` feature
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Enable the `font-kit` feature of `gpui_platform`.
+- **Reason**: Without it, `gpui_platform_macos` uses `gpui::NoopTextSystem`. The window showed no text at all.
+
+## T-07 — Screenshots with `render_to_image`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: An optional cargo feature `screenshot` adds `kartaro --screenshot <path>`, `--open <id>` and `cmd-shift-s`. It uses GPUI `Window::render_to_image`. `make shot` and `make docs-shots` use it.
+- **Reason**: The user asked for screenshots for docs and development. `render_to_image` needs no macOS screen recording permission, so agents can use it too. The API is only in `gpui/test-support`, so the feature is off by default.

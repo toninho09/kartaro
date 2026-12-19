@@ -1,0 +1,18 @@
+[package]
+name = "kartaro-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kartaro-core.workspace = true
+rmcp = { version = "3.16", default-features = false, features = ["macros", "server", "transport-io", "schemars"] }
+tokio = { version = "1", features = ["rt", "macros", "io-std", "sync", "time"] }
+serde.workspace = true
+schemars = "1"
+serde_json.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+rmcp = { version = "3.16", default-features = false, features = ["client", "macros", "server"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util"] }

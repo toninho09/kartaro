@@ -1,0 +1,121 @@
+//! End-to-end MCP test: a real rmcp client talks to the server over an in-memory pipe.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use kartaro_core::{Actor, Answer, NewTask, Service};
+use kartaro_mcp::KartaroMcp;
+use rmcp::ServiceExt;
+use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
+use serde_json::{Value, json};
+
+fn temp_db(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kartaro-mcp-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("kartaro.db")
+}
+
+async fn call(
+    client: &rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>,
+    tool: &'static str,
+    args: Value,
+) -> (bool, String) {
+    let Value::Object(map) = args else { panic!("args must be an object") };
+    let res = client.call_tool(CallToolRequestParams::new(tool).with_arguments(map)).await.unwrap();
+    let text = res.content.iter().filter_map(|c| c.as_text()).map(|t| t.text.clone()).collect::<String>();
+    (res.is_error.unwrap_or(false), text)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ask_and_wait_roundtrip() {
+    let db = temp_db("roundtrip");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let tools = client.list_all_tools().await.unwrap();
+    assert_eq!(tools.len(), 8);
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e, "{out}");
+    assert!(out.starts_with("api#1 [doing] Fix login  owner:test-agent"), "{out}");
+
+    // Without the flag, an agent cannot finish a task.
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "done"})).await;
+    assert!(e && out.contains("review"), "{out}");
+
+    // ask_human blocks. The human answers from another connection while the agent waits.
+    let answer_db = db.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let answers = [
+            Answer { selected: vec!["Yes".into()], other: None },
+            Answer { selected: vec!["API".into(), "Web".into()], other: Some("also mobile".into()) },
+        ];
+        Service::open(&answer_db).unwrap().answer("api#1", &answers).unwrap();
+    });
+    let questions = json!([
+        {"header": "Compat", "question": "Keep the old API?", "options": [
+            {"label": "Yes", "description": "Keep v1 routes"}, {"label": "No"}]},
+        {"question": "What to change?", "multi_select": true, "options": [{"label": "API"}, {"label": "Web"}]}
+    ]);
+    let (e, out) = call(&client, "ask_human", json!({"id": "api#1", "questions": questions, "timeout_s": 10})).await;
+    assert!(!e, "{out}");
+    assert_eq!(
+        out,
+        "api#1 answered by human:\n1. [Compat] Keep the old API? → Yes\n2. What to change? → API, Web; other: also mobile"
+    );
+
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.starts_with("api#1 [doing]"), "{out}");
+    assert!(out.contains("1. [Compat] Keep the old API? [options: Yes | No]"), "{out}");
+    assert!(out.contains("2. What to change? [options (multi): API | Web]"), "{out}");
+    assert!(out.contains("ANSWER:"), "{out}");
+
+    // Bad questions are refused before the task moves.
+    let (e, out) = call(&client, "ask_human", json!({"id": "api#1", "questions": []})).await;
+    assert!(e, "{out}");
+
+    // Timeout: the task stays in awaiting_human; wait_for_decision gets the answer later.
+    let (e, out) =
+        call(&client, "ask_human", json!({"id": "api#1", "questions": [{"question": "Ship now?"}], "timeout_s": 1}))
+            .await;
+    assert!(!e, "{out}");
+    assert_eq!(out, "no answer after 1s; api#1 waits in awaiting_human; call wait_for_decision");
+    let answer_db = db.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let answers = [Answer { selected: vec![], other: Some("yes".into()) }];
+        Service::open(&answer_db).unwrap().answer("api#1", &answers).unwrap();
+    });
+    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 10})).await;
+    assert!(!e, "{out}");
+    assert_eq!(out, "api#1 answered by human:\n1. Ship now? → other: yes");
+
+    let (e, out) =
+        call(&client, "update_task", json!({"id": "api#1", "status": "review", "comment": "done, see PR"})).await;
+    assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+
+    let (_, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert_eq!(out, "no task ready in api");
+
+    let (e, out) = call(
+        &client,
+        "create_task",
+        json!({"project": "api", "title": "Write docs", "tags": ["docs"], "priority": "P1"}),
+    )
+    .await;
+    assert!(!e && out == "created api#2 [todo] P1 Write docs  tags:docs", "{out}");
+
+    let (_, out) = call(&client, "list_tasks", json!({"project": "api", "query": "tag:docs"})).await;
+    assert_eq!(out, "api#2 [todo] P1 Write docs  tags:docs");
+
+    client.cancel().await.unwrap();
+}

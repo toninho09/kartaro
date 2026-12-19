@@ -1,0 +1,65 @@
+# Decisions
+
+Each decision has an ID, a date, a status and a group file. Add new decisions at the end of the group file and to this table.
+
+Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (waits for an answer).
+
+## Groups
+
+| Group | File | Prefix |
+|---|---|---|
+| Product and workflow | [product.md](product.md) | `P` |
+| Agents and MCP | [agents-mcp.md](agents-mcp.md) | `M` |
+| Architecture and data | [architecture.md](architecture.md) | `A` |
+| GUI | [gui.md](gui.md) | `G` |
+| Toolchain and build | [toolchain.md](toolchain.md) | `T` |
+
+## Index
+
+| ID | Date | Status | Decision |
+|---|---|---|---|
+| P-01 | 2026-12-19 | Accepted | Kanban for humans and agents, like kanzo, with a native GPUI GUI. |
+| P-02 | 2026-12-19 | Accepted | macOS only in v1. |
+| P-03 | 2026-12-19 | Accepted | Seven fixed columns, with `awaiting_human`. |
+| P-04 | 2026-12-19 | Accepted | After the human answers, the task goes back to `doing` with the same agent. |
+| P-05 | 2026-12-19 | Accepted | `agents_can_finish` per project, default `false`. |
+| P-06 | 2026-12-19 | Accepted | Agents create tasks only in `backlog` or `todo`. |
+| P-07 | 2026-12-19 | Accepted | v1 scope: task core, dependencies, search, CLI. |
+| P-08 | 2026-12-19 | Accepted | Share mode not in v1. The architecture is ready for it. |
+| P-09 | 2026-12-19 | Accepted | License MIT OR Apache-2.0. |
+| P-10 | 2026-12-19 | Accepted | Delete a task in the task panel (two clicks). |
+| P-11 | 2026-12-19 | Accepted | GUI: name first and required, key suggested as a slug of the name. |
+| M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
+| M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
+| M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
+| M-04 | 2026-12-19 | Accepted | Compact text replies, not JSON. |
+| M-05 | 2026-12-19 | Accepted | Project from the git remote of the agent directory. |
+| M-06 | 2026-12-19 | Accepted | Agent name from MCP `clientInfo.name`. |
+| M-07 | 2026-12-19 | Accepted | Structured questions (1–4, options, multi-select, other); `ask_human` blocks with a timeout. |
+| A-01 | 2026-12-19 | Accepted | One binary. No server process. |
+| A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
+| A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
+| A-04 | 2026-12-19 | Accepted | Change detection with `PRAGMA data_version`. |
+| A-05 | 2026-12-19 | Changed | Migrations with `user_version`, not `rusqlite_migration`. |
+| A-06 | 2026-12-19 | Accepted | `config.toml` holds the GUI theme. |
+| G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
+| G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
+| G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
+| G-04 | 2026-12-19 | Accepted | Sidebar with projects and "Waiting for me". |
+| G-05 | 2026-12-19 | Changed | Watcher on the GPUI foreground executor, not a thread. |
+| G-06 | 2026-12-19 | Changed | `app.rs` for state and actions, views in `app/*.rs`. |
+| G-07 | 2026-12-19 | Open | Description: render markdown, or keep plain text. |
+| G-08 | 2026-12-19 | Accepted | All work with the mouse: buttons and fields for each action. |
+| G-09 | 2026-12-19 | Accepted | Linear style. Light, Dark and System themes. Status and priority colors. |
+| G-10 | 2026-12-19 | Accepted | Integrated title bar. |
+| G-11 | 2026-12-19 | Accepted | Lucide icons from `gpui-kit-assets`. |
+| G-12 | 2026-12-19 | Accepted | Errors as toasts that close after 6 s. |
+| G-13 | 2026-12-19 | Accepted | Settings and New project as modal dialogs. |
+| G-14 | 2026-12-19 | Accepted | Board always visible. Task and New card as dialogs, one dialog at a time. |
+| T-01 | 2026-12-19 | Accepted | Performance targets. |
+| T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
+| T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
+| T-04 | 2026-12-19 | Accepted | Small debug info in the dev profile. |
+| T-05 | 2026-12-19 | Accepted | `make` targets with short output for agents. |
+| T-06 | 2026-12-19 | Accepted | `font-kit` feature: GPUI draws no text without it. |
+| T-07 | 2026-12-19 | Accepted | `screenshot` feature with `render_to_image`. |

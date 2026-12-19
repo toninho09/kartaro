@@ -1,0 +1,92 @@
+# Development
+
+## Toolchain
+
+- `rust-toolchain.toml` uses the `beta` channel (Rust 1.101).
+  GPUI 0.3.0 uses `str::trim_prefix` and `mem::DropGuard`. These are stable only from Rust 1.101.
+  Change the channel to `stable` when Rust 1.101 is released.
+- The GUI uses the `runtime_shaders` feature of `gpui_platform`. The Metal shaders compile when the app starts, so the build does not need Xcode.
+  With Xcode installed (the `metal` tool), you can remove the feature. Then the start is faster.
+- macOS only.
+
+## Build profiles (`Cargo.toml`)
+
+| Profile | Settings |
+|---|---|
+| `dev` | `debug = "line-tables-only"`. Dependencies: `opt-level = 2`, `debug = false`. This keeps the GUI usable in debug and the `target` folder small. |
+| `release` | `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`. |
+
+A full debug build needs about 5 GB of disk. A release build needs more.
+
+## Checks
+
+Run `make check` before a commit. It runs these three commands with short output:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+`make` with no target lists all targets (`test-core`, `test-mcp`, `build`, `run`, `seed`, `perf`, ...).
+Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your real board.
+
+`rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
+
+## Tests
+
+| File | Covers |
+|---|---|
+| `crates/core/tests/service.rs` | Rules 1–7, concurrent claim (8 threads, one winner), owner rules, dependencies, events, `task_by_id`. |
+| `crates/core/src/filter.rs` (unit) | Search parser. |
+| `crates/core/src/repo.rs` (unit) | Remote normalization. |
+| `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |
+
+## Manual runs without touching your data
+
+```sh
+export KARTARO_HOME=/tmp/kartaro-test
+kartaro project add api
+kartaro add "Fix login" --priority P1
+kartaro                 # GUI
+```
+
+## Screenshots
+
+Use screenshots to check the GUI and to update the docs. Agents can read the PNG files.
+
+```sh
+make shot                          # PNG of the GUI with the data in KHOME → screenshots/kartaro.png
+make shot OPEN=api#1 OUT=/tmp/a.png  # open a task dialog first
+make docs-shots                    # sample data → docs/images/{board,task,settings}-{light,dark}.png
+```
+
+- The `screenshot` cargo feature (`crates/gui`, `crates/cli`) enables `gpui/test-support`, because `Window::render_to_image` is only in that feature. Do not use it for releases.
+- The first build with the feature compiles GPUI again (about 2 minutes). Cargo keeps both builds, so later builds are fast.
+- `scripts/docs-shots.sh` holds the sample data. Change it when the docs need other states.
+- `screenshots/` is in `.gitignore`. `docs/images/` is not.
+
+## Performance runs
+
+```sh
+cargo build --release
+KARTARO_HOME=/tmp/kperf target/release/kartaro dev seed 5000
+KARTARO_HOME=/tmp/kperf target/release/kartaro --timing
+ps -o rss= -p <pid>      # memory, in KB
+```
+
+Targets (from the v1 plan): first frame < 100 ms, 120 fps with 5,000 cards, agent change visible < 250 ms, idle RAM < 60 MB.
+See [pending.md](pending.md) for the current numbers.
+
+## Add a migration
+
+1. Append a SQL string to `MIGRATIONS` in `crates/core/src/db.rs`.
+2. Do not edit the old strings.
+3. Add a test that opens a database and uses the new schema.
+
+## Add an MCP tool
+
+1. Add the method to `Service` in `crates/core/src/service.rs`, with the rules and an event.
+2. Add a test in `crates/core/tests/service.rs`.
+3. Add the tool in `crates/mcp/src/lib.rs` with `#[tool(description = "...")]`. Keep the reply short text (use `format.rs`).
+4. Add the tool to [mcp.md](mcp.md).

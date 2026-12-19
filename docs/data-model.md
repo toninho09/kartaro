@@ -1,0 +1,74 @@
+# Data model
+
+The database is `~/.kartaro/kartaro.db` (or `$KARTARO_HOME/kartaro.db`).
+
+## PRAGMAs
+
+`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, `foreign_keys=ON`.
+
+## Migrations
+
+`crates/core/src/db.rs` has the list `MIGRATIONS`. Entry `n` sets `PRAGMA user_version = n + 1`.
+At open, the code runs the entries after the current `user_version`.
+Add new migrations at the end. Do not edit old entries.
+
+## Tables
+
+| Table | Columns | Notes |
+|---|---|---|
+| `projects` | `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number` | `next_number` gives the task numbers. |
+| `project_repos` | `project_id`, `remote` UNIQUE | One project can have many repo identities. |
+| `tasks` | `id`, `project_id`, `number`, `title`, `description`, `status`, `position` REAL, `priority` NULL, `human_only`, `owner` NULL, `created_by`, `created_at`, `updated_at` | UNIQUE (`project_id`, `number`). |
+| `task_tags` | `task_id`, `tag` | Lowercase. No `#`. |
+| `task_deps` | `task_id`, `waits_on_id` | `task_id` waits on `waits_on_id`. |
+| `comments` | `id`, `task_id`, `author_kind`, `author`, `kind`, `body`, `data` JSON NULL, `created_at` | `kind`: `note`, `question`, `answer`. Body limit: 16 KiB. `data`: the questions of a `question` comment, the answers of an `answer` comment. Migration 2 renamed `options` to `data` and converted old options. |
+| `events` | `seq` AUTOINCREMENT, `kind`, `project_id`, `task_id`, `created_at` | See [architecture.md](architecture.md#event-feed). |
+
+Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `comments(task_id, id)`.
+
+Times are Unix seconds.
+
+## Task ID
+
+The visible ID is `<project key>#<number>`, for example `api#12`.
+`parse_reference` in `crates/core/src/model.rs` reads it.
+
+## Statuses
+
+| Status | Label | Finished |
+|---|---|---|
+| `backlog` | Backlog | no |
+| `todo` | Todo | no |
+| `doing` | Doing | no |
+| `awaiting_human` | Awaiting human | no |
+| `review` | Review | no |
+| `done` | Done | yes |
+| `closed` | Closed | yes |
+
+The columns are fixed. The order above is the board order.
+
+## Priority
+
+`P0` (highest) to `P3`. A task without a priority sorts as `P2` (`DEFAULT_PRIORITY`).
+
+## Position
+
+`position` is a REAL. It orders the tasks inside one column.
+
+- A new task or a moved task goes to the end of the column: `MAX(position) + 1`.
+- Drag and drop in the GUI sets the middle value between the two neighbours.
+
+## Tags
+
+`clean_tags` splits on commas and spaces, removes `#`, makes the text lowercase, sorts, and removes duplicates.
+`"Auth, ui"` becomes `["auth", "ui"]`.
+
+## Repo identity
+
+`crates/core/src/repo.rs` gives the identities of a directory, best match first:
+
+1. Each git remote (`origin` first), normalized: no scheme, no user, no port, no `.git`, lowercase.
+   `git@github.com:Acme/API.git` and `https://github.com/acme/api` both become `github.com/acme/api`.
+2. `path:<repo root>` (or `path:<directory>` when it is not a git repo).
+
+`Service::resolve_project(dir)` returns the project linked to the first identity that matches.

@@ -1,0 +1,150 @@
+//! The sidebar: "Waiting for me", the projects, "New project" and "Settings".
+
+use gpui::FontWeight;
+use gpui::prelude::*;
+use gpui::{AnyElement, ClickEvent, Context, ElementId, div, px};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
+
+use super::palette::Cmd;
+use super::{KartaroApp, SIDEBAR_W, Scope};
+use crate::theme;
+
+impl KartaroApp {
+    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mut projects = v_flex().gap_px();
+        for p in &self.projects {
+            let letter = p.key.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+            let mark = div()
+                .size(px(18.))
+                .flex_none()
+                .rounded(px(5.))
+                .bg(theme::project_color(&p.key))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(gpui::white())
+                .child(letter);
+            projects = projects.child(nav_item(
+                ("project", p.id as u64).into(),
+                mark.into_any_element(),
+                p.name.clone(),
+                Some(p.open_tasks.to_string()),
+                self.scope == Some(Scope::Project(p.id)),
+                Cmd::Project(p.id),
+                cx,
+            ));
+        }
+        let new_project = plain_item("project-new", IconName::Plus.into(), "New project", cx)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_project_form(window, cx)));
+        let theme = cx.theme();
+        let inbox_icon = Icon::new(IconName::Inbox).small().text_color(theme.muted_foreground).into_any_element();
+        let inbox_count = (self.inbox_count > 0).then(|| self.inbox_count.to_string());
+
+        v_flex()
+            .w(px(SIDEBAR_W))
+            .flex_none()
+            .h_full()
+            .bg(theme.sidebar)
+            .text_color(theme.sidebar_foreground)
+            .border_r_1()
+            .border_color(theme.sidebar_border)
+            // The empty title bar keeps space for the macOS window buttons and moves the window.
+            .child(TitleBar::new().bg(theme.sidebar).border_color(theme.sidebar))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .px_2()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .px_2()
+                            .pb_3()
+                            .child(
+                                div()
+                                    .size(px(22.))
+                                    .rounded(px(6.))
+                                    .bg(theme::hex(theme::ACCENT))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        Icon::new(gpui_kit_assets::IconName::Kanban).xsmall().text_color(gpui::white()),
+                                    ),
+                            )
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Kartaro")),
+                    )
+                    .child(nav_item(
+                        "inbox".into(),
+                        inbox_icon,
+                        "Waiting for me".into(),
+                        inbox_count,
+                        self.scope == Some(Scope::Inbox),
+                        Cmd::Inbox,
+                        cx,
+                    ))
+                    .child(div().px_2().pt_4().pb_1().child(super::section_label("Projects", cx)))
+                    .child(projects)
+                    .child(div().pt_0p5().child(new_project))
+                    .child(div().flex_1())
+                    .child(
+                        div().pb_2().child(
+                            plain_item("settings", IconName::Settings2.into(), "Settings", cx).on_click(
+                                cx.listener(|this, _: &ClickEvent, window, cx| this.open_settings(window, cx)),
+                            ),
+                        ),
+                    ),
+            )
+    }
+}
+
+/// A sidebar row: icon and label. The caller adds the click handler.
+fn plain_item(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: &'static str,
+    cx: &Context<KartaroApp>,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    h_flex()
+        .id(id)
+        .h(px(28.))
+        .px_2()
+        .gap_2()
+        .rounded(theme.radius)
+        .text_sm()
+        .cursor_pointer()
+        .hover(|d| d.bg(theme.sidebar_accent))
+        .child(icon.small().text_color(theme.muted_foreground))
+        .child(label)
+}
+
+/// A sidebar row that runs a command: mark, label and an optional count on the right.
+fn nav_item(
+    id: ElementId,
+    mark: AnyElement,
+    label: String,
+    count: Option<String>,
+    active: bool,
+    cmd: Cmd,
+    cx: &mut Context<KartaroApp>,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    h_flex()
+        .id(id)
+        .h(px(28.))
+        .px_2()
+        .gap_2()
+        .rounded(theme.radius)
+        .text_sm()
+        .cursor_pointer()
+        .when(active, |d| d.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
+        .hover(|d| d.bg(theme.sidebar_accent))
+        .child(mark)
+        .child(div().flex_1().truncate().child(label))
+        .children(count.map(|c| div().text_xs().text_color(theme.muted_foreground).child(c)))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.run_cmd(cmd.clone(), window, cx)))
+}

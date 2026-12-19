@@ -1,0 +1,56 @@
+# Pending work (v1 plan)
+
+Status on 2026-12-19. The source is the v1 plan from the grill-me session.
+Each item has a state: **missing** (not built), **partial** (built in part), **changed** (built in a different way), or **not verified**.
+
+Items marked **Decision** need an answer from the project owner before work starts.
+
+## Missing
+
+| # | Item | Plan | Now | Next step |
+|---|---|---|---|---|
+| 3 | Markdown description | Task dialog shows the description as markdown. | Plain text area. | **Decision** (G-07): render markdown in v1, or keep plain text. |
+| 6 | First commit | Plan step 1: `git init`. | The repository exists, with no commit. | Commit the current tree. |
+
+## Partial
+
+| # | Item | Plan | Now | Next step |
+|---|---|---|---|---|
+| 7 | Reload only the changed cards | The GUI reads `events_since` and reloads only the tasks in the events. | The GUI reads the events (for notifications), then reloads all visible data. | Use the `task_id` of each event: load that task with `task_by_id` and replace it in its column. Reload all only when the cursor is too old (`None`). |
+| 8 | Event pruning | Keep the last 5,000 events. | Only the GUI prunes, at start. If only agents use the database, `events` grows with no limit. | Call `prune_events` also when `kartaro mcp` starts. |
+| 9 | Release build | `profile.release` with LTO. | Configured, never built (the disk was full). | Free about 10 GB, then run `cargo build --release`. |
+
+## Changed
+
+| # | Item | Plan | Now | Reason |
+|---|---|---|---|---|
+| 10 | Migrations | `rusqlite_migration`. | Own list with `PRAGMA user_version` (`crates/core/src/db.rs`). | Same result, one dependency less. |
+| 11 | GUI watcher | A background thread. | A timer on the GPUI foreground executor. | The `data_version` check costs microseconds. A thread gives no gain. |
+| 12 | GUI files | `app.rs`, `board.rs`, `card.rs`, `task_detail.rs`, `sidebar.rs`, `palette.rs`, `notify.rs`. | `app.rs` (state, actions) and `app/` with `sidebar.rs`, `board.rs` (with the cards), `detail.rs`, `settings.rs`, `palette.rs`. | The card is a function in `board.rs`. See G-06. |
+| 13 | Toolchain | Rust 1.100 stable. | `beta` (1.101). | GPUI 0.3.0 needs Rust 1.101 APIs. Go back to `stable` when 1.101 is released. |
+| 14 | Shaders | Compiled at build time. | `runtime_shaders` (compiled at start). | This machine has no Xcode `metal` tool. This adds time to the start. |
+
+## Not verified
+
+| # | Item | Target | Measured | How to verify |
+|---|---|---|---|---|
+| 15 | Start time | < 100 ms to the first frame. | 310–660 ms, debug build, 5,000 cards, with `runtime_shaders`. | Release build, then `kartaro --timing`. Test also without `runtime_shaders` (needs Xcode). |
+| 16 | Idle memory | < 60 MB. | 147 MB, debug build. | Release build, then `ps -o rss= -p <pid>`. |
+| 17 | Frame rate | 120 fps with 5,000 cards. | Not measured. | Scroll a column with 5,000 cards. Use GPUI frame stats or Instruments. |
+| 18 | Agent → GUI latency | < 250 ms. | Not measured. Poll interval is 100 ms. | Run `kartaro mcp` with `next_task` and record the time until the card moves on screen. |
+| 19 | GUI by hand | Layout, drag and drop, keyboard, palette, dialogs, answer buttons. | Screenshots (`make docs-shots`) show the board, the task dialog and Settings. Clicks, drag and drop and the keyboard are not tested. | Plan "Verification" step 3. |
+| 20 | macOS notification | Shows for `awaiting_human` and `review`. | The code runs. Not seen on screen. | Run an agent `ask_human` while the GUI is open. |
+| 21 | `kartaro connect` | Registers the server in Claude Code, Codex, Gemini CLI. | Never run. | Run it, then check `claude mcp list`. |
+| 22 | End-to-end with a real agent | Plan "Verification" step 3 (items 1–6). | Only the in-process `rmcp` test and a stdio smoke test. | Open Claude Code in a linked repo and follow the steps. |
+
+## Done (for reference)
+
+- Core: model, schema, rules 1–7, events, search parser, repo identity. 12 tests, with the concurrent claim test.
+- MCP: 8 tools, text replies, agent name from `clientInfo.name`, project from the git remote. Integration test with a real `rmcp` client.
+- CLI: `mcp`, `add`, `project add|link|list|agents-can-finish`, `connect`, `export --json|--md`, `dev seed`.
+- GUI: sidebar, "Waiting for me", 7 virtual columns, dialogs (task, new card, settings, new project), answers, drag and drop, keyboard, palette, notifications, sync by `data_version`.
+- License files (MIT, Apache-2.0), `README.md`, this `docs/` folder, `AGENTS.md`, `docs/decisions/`.
+- Local CI: `make check` (format, clippy, tests).
+- All work with the mouse (G-08): new project, link a repository folder, edit `waits_on`, delete a task (P-10).
+- Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
+- `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

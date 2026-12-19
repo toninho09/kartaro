@@ -1,0 +1,680 @@
+//! The service layer. All reads and writes go through `Service`.
+//!
+//! Rules:
+//! - Each write is one transaction.
+//! - Each write records an event in the same transaction.
+//! - The business rules live here, not in the GUI, MCP or CLI.
+
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter};
+use std::path::Path;
+
+use crate::filter::{Filter, WAITING_SQL};
+use crate::model::*;
+use crate::{Error, db, repo};
+
+/// Number of events to keep.
+const EVENT_RETENTION: i64 = 5_000;
+
+pub struct Service {
+    conn: Connection,
+}
+
+const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.description, t.status, t.position, \
+     t.priority, t.human_only, t.owner, t.created_by, t.created_at, t.updated_at, \
+     (SELECT group_concat(tag, ' ') FROM (SELECT tag FROM task_tags WHERE task_id = t.id ORDER BY tag)), \
+     (SELECT group_concat(wp.key || '#' || w.number, ' ') FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
+        JOIN projects wp ON wp.id = w.project_id WHERE d.task_id = t.id), \
+     (SELECT count(*) FROM comments c WHERE c.task_id = t.id)";
+
+fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
+    let key: String = r.get(1)?;
+    let number: i64 = r.get(3)?;
+    let status: String = r.get(6)?;
+    let split = |v: Option<String>| -> Vec<String> {
+        v.map(|s| s.split(' ').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default()
+    };
+    Ok(Task {
+        id: r.get(0)?,
+        reference: format!("{key}#{number}"),
+        project: key,
+        project_id: r.get(2)?,
+        number,
+        title: r.get(4)?,
+        description: r.get(5)?,
+        status: Status::parse(&status).unwrap_or(Status::Todo),
+        position: r.get(7)?,
+        priority: r.get::<_, Option<i64>>(8)?.map(|p| p as u8),
+        human: r.get(9)?,
+        owner: r.get(10)?,
+        created_by: r.get(11)?,
+        created_at: r.get(12)?,
+        updated_at: r.get(13)?,
+        tags: split(r.get(14)?),
+        waits_on: split(r.get(15)?),
+        waiting: false,
+        comments: r.get(16)?,
+    })
+}
+
+/// The waiting flag uses one extra column so the main column list stays simple.
+fn select_tasks(where_sql: &str, order: &str) -> String {
+    format!(
+        "SELECT {TASK_COLUMNS}, {WAITING_SQL} FROM tasks t JOIN projects p ON p.id = t.project_id \
+         WHERE {where_sql} {order}"
+    )
+}
+
+fn task_row(r: &Row) -> rusqlite::Result<Task> {
+    let mut t = task_from_row(r)?;
+    t.waiting = r.get(17)?;
+    Ok(t)
+}
+
+fn record(tx: &Transaction, kind: &str, project_id: i64, task_id: Option<i64>) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO events (kind, project_id, task_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![kind, project_id, task_id, now()],
+    )?;
+    Ok(())
+}
+
+fn clean_tags(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = tags
+        .iter()
+        .flat_map(|t| t.split([',', ' ']))
+        .map(|t| t.trim().trim_start_matches('#').to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn check_comment(body: &str) -> Result<(), Error> {
+    if body.trim().is_empty() {
+        return Err(Error::Invalid("comment cannot be empty".into()));
+    }
+    if body.len() > MAX_COMMENT_BYTES {
+        return Err(Error::Invalid("comment is longer than 16 KiB".into()));
+    }
+    Ok(())
+}
+
+fn find_project(conn: &Connection, key: &str) -> Result<Project, Error> {
+    list_projects(conn)?
+        .into_iter()
+        .find(|p| p.key == key)
+        .ok_or_else(|| Error::NotFound(format!("no project '{key}'")))
+}
+
+fn list_projects(conn: &Connection) -> Result<Vec<Project>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT p.id, p.key, p.name, p.agents_can_finish,
+                (SELECT group_concat(remote, ' ') FROM project_repos WHERE project_id = p.id),
+                (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed'))
+         FROM projects p ORDER BY p.position, p.id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Project {
+            id: r.get(0)?,
+            key: r.get(1)?,
+            name: r.get(2)?,
+            agents_can_finish: r.get(3)?,
+            repos: r.get::<_, Option<String>>(4)?.map(|s| s.split(' ').map(String::from).collect()).unwrap_or_default(),
+            open_tasks: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
+    let (key, number) = parse_reference(reference)?;
+    conn.query_row(
+        "SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.key = ?1 AND t.number = ?2",
+        params![key, number],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| Error::NotFound(format!("no task {reference}")))
+}
+
+fn load_task(conn: &Connection, id: i64) -> Result<Task, Error> {
+    let mut stmt = conn.prepare_cached(&select_tasks("t.id = ?1", ""))?;
+    Ok(stmt.query_row([id], task_row)?)
+}
+
+fn find_task(conn: &Connection, reference: &str) -> Result<Task, Error> {
+    load_task(conn, find_task_id(conn, reference)?)
+}
+
+fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, author, author_kind, kind, body, data, created_at FROM comments WHERE task_id = ?1 ORDER BY id",
+    )?;
+    let rows = stmt.query_map([task_id], |r| {
+        let kind = CommentKind::parse(&r.get::<_, String>(3)?);
+        let data: Option<String> = r.get(5)?;
+        let data = data.as_deref().unwrap_or("[]");
+        let (questions, answers) = match kind {
+            CommentKind::Question => (serde_json::from_str(data).unwrap_or_default(), Vec::new()),
+            CommentKind::Answer => (Vec::new(), serde_json::from_str(data).unwrap_or_default()),
+            CommentKind::Note => (Vec::new(), Vec::new()),
+        };
+        Ok(Comment {
+            id: r.get(0)?,
+            author: r.get(1)?,
+            author_kind: r.get(2)?,
+            kind,
+            body: r.get(4)?,
+            questions,
+            answers,
+            created_at: r.get(6)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn next_position(conn: &Connection, project_id: i64, status: Status) -> Result<f64, Error> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE project_id = ?1 AND status = ?2",
+        params![project_id, status.as_str()],
+        |r| r.get(0),
+    )?)
+}
+
+fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Result<(), Error> {
+    if let Some(owner) = &task.owner
+        && owner != me
+    {
+        return Err(Error::Forbidden(format!("{} belongs to {owner}", task.reference)));
+    }
+    match to {
+        Status::AwaitingHuman => Err(Error::Invalid("use ask_human to wait for a human decision".into())),
+        Status::Done | Status::Closed => {
+            let p = find_project(conn, &task.project)?;
+            if p.agents_can_finish {
+                Ok(())
+            } else {
+                Err(Error::Forbidden(format!("agents cannot finish tasks in project '{}'; use status review", p.key)))
+            }
+        }
+        Status::Doing if task.human => Err(Error::Forbidden(format!("{} is for humans only", task.reference))),
+        Status::Doing if task.waiting => {
+            Err(Error::Forbidden(format!("{} waits on {}", task.reference, task.waits_on.join(", "))))
+        }
+        _ => Ok(()),
+    }
+}
+
+impl Service {
+    /// Starts a write transaction. `IMMEDIATE` takes the write lock first, so
+    /// the checks inside the transaction see the same data as the writes.
+    fn write(&mut self) -> Result<Transaction<'_>, Error> {
+        Ok(self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+
+    /// Opens the default database (`~/.kartaro/kartaro.db`).
+    pub fn open_default() -> Result<Service, Error> {
+        Service::open(&db::default_db_path())
+    }
+
+    pub fn open(path: &Path) -> Result<Service, Error> {
+        Ok(Service { conn: db::open(path)? })
+    }
+
+    pub fn open_in_memory() -> Result<Service, Error> {
+        Ok(Service { conn: db::open_in_memory()? })
+    }
+
+    // ---------------------------------------------------------------- projects
+
+    pub fn list_projects(&self) -> Result<Vec<Project>, Error> {
+        list_projects(&self.conn)
+    }
+
+    pub fn project(&self, key: &str) -> Result<Project, Error> {
+        find_project(&self.conn, key)
+    }
+
+    /// Creates a project. The key is short and used in task IDs (`api#12`).
+    pub fn create_project(&mut self, key: &str, name: &str) -> Result<Project, Error> {
+        let key = key.trim().to_lowercase();
+        if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err(Error::Invalid("project key must use only a-z, 0-9, '-' and '_'".into()));
+        }
+        let name = if name.trim().is_empty() { key.as_str() } else { name.trim() };
+        let tx = self.write()?;
+        let pos: f64 = tx.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM projects", [], |r| r.get(0))?;
+        tx.execute("INSERT INTO projects (key, name, position) VALUES (?1, ?2, ?3)", params![key, name, pos]).map_err(
+            |e| match e {
+                rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
+                    Error::Invalid(format!("project '{key}' exists"))
+                }
+                e => e.into(),
+            },
+        )?;
+        let id = tx.last_insert_rowid();
+        record(&tx, "project.created", id, None)?;
+        tx.commit()?;
+        self.project(&key)
+    }
+
+    pub fn set_agents_can_finish(&mut self, key: &str, value: bool) -> Result<(), Error> {
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET agents_can_finish = ?1 WHERE id = ?2", params![value, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Links a repository identity (git remote URL or `path:/dir`) to a project.
+    pub fn link_repo(&mut self, key: &str, remote: &str) -> Result<String, Error> {
+        let id = repo::normalize_remote(remote);
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute(
+            "INSERT INTO project_repos (project_id, remote) VALUES (?1, ?2)
+             ON CONFLICT(remote) DO UPDATE SET project_id = excluded.project_id",
+            params![p.id, id],
+        )?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Finds the project of a directory by its git remotes, then by its path.
+    pub fn resolve_project(&self, dir: &Path) -> Result<Option<Project>, Error> {
+        for id in repo::identities(dir) {
+            let key: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT p.key FROM project_repos r JOIN projects p ON p.id = r.project_id WHERE r.remote = ?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(key) = key {
+                return self.project(&key).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    // ------------------------------------------------------------------- reads
+
+    pub fn task(&self, reference: &str) -> Result<Task, Error> {
+        find_task(&self.conn, reference)
+    }
+
+    /// Loads a task by its row ID, for example from an event.
+    pub fn task_by_id(&self, id: i64) -> Result<Option<Task>, Error> {
+        match load_task(&self.conn, id) {
+            Ok(t) => Ok(Some(t)),
+            Err(Error::Db(rusqlite::Error::QueryReturnedNoRows)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn task_detail(&self, reference: &str) -> Result<TaskDetail, Error> {
+        let task = self.task(reference)?;
+        let comment_list = load_comments(&self.conn, task.id)?;
+        Ok(TaskDetail { task, comment_list })
+    }
+
+    /// Lists tasks that match `query`. `project_id = None` means all projects.
+    /// The order is board order: status, then position.
+    pub fn list_tasks(&self, project_id: Option<i64>, query: &str) -> Result<Vec<Task>, Error> {
+        let mut filter = Filter::parse(query)?;
+        if let Some(pid) = project_id {
+            filter.params.push(pid.into());
+            filter.sql = format!("t.project_id = ?{} AND ({})", filter.params.len(), filter.sql);
+        }
+        let order = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
+                     WHEN 'awaiting_human' THEN 3 WHEN 'review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END, t.position";
+        let mut stmt = self.conn.prepare(&select_tasks(&filter.sql, order))?;
+        let rows = stmt.query_map(params_from_iter(filter.params.iter()), task_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // ------------------------------------------------------------------ writes
+
+    pub fn create_task(&mut self, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
+        let title = new.title.trim();
+        if title.is_empty() {
+            return Err(Error::Invalid("title cannot be empty".into()));
+        }
+        let status = new.status.unwrap_or(Status::Todo);
+        if matches!(actor, Actor::Agent(_)) && !matches!(status, Status::Backlog | Status::Todo) {
+            return Err(Error::Forbidden("agents create tasks only in backlog or todo".into()));
+        }
+        let tags = clean_tags(&new.tags);
+        let ts = now();
+
+        let tx = self.write()?;
+        let project = find_project(&tx, project_key)?;
+        let dep_ids = new.waits_on.iter().map(|r| find_task_id(&tx, r)).collect::<Result<Vec<_>, _>>()?;
+        let number: i64 = tx.query_row(
+            "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
+            [project.id],
+            |r| r.get(0),
+        )?;
+        let position = next_position(&tx, project.id, status)?;
+        tx.execute(
+            "INSERT INTO tasks (project_id, number, title, description, status, position, priority, human_only,
+                                created_by, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+            params![
+                project.id,
+                number,
+                title,
+                new.description,
+                status.as_str(),
+                position,
+                new.priority,
+                new.human,
+                actor.name(),
+                ts
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        for tag in &tags {
+            tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![id, tag])?;
+        }
+        for dep in dep_ids {
+            tx.execute("INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)", params![id, dep])?;
+        }
+        record(&tx, "task.created", project.id, Some(id))?;
+        let task = load_task(&tx, id)?;
+        tx.commit()?;
+        Ok(task)
+    }
+
+    /// Changes a task and adds an optional comment in one transaction.
+    pub fn update_task(&mut self, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
+        if up.is_empty() {
+            return Err(Error::Invalid("nothing to change".into()));
+        }
+        if let Some(c) = &up.comment {
+            check_comment(c)?;
+        }
+        if let Some(title) = &up.title
+            && title.trim().is_empty()
+        {
+            return Err(Error::Invalid("title cannot be empty".into()));
+        }
+
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let dep_ids = match &up.waits_on {
+            Some(refs) => {
+                let ids = refs.iter().map(|r| find_task_id(&tx, r)).collect::<Result<Vec<_>, _>>()?;
+                if ids.contains(&task.id) {
+                    return Err(Error::Invalid("a task cannot wait on itself".into()));
+                }
+                Some(ids)
+            }
+            None => None,
+        };
+
+        // Status rules and the new owner.
+        let status = up.status.unwrap_or(task.status);
+        let mut owner = task.owner.clone();
+        if status != task.status {
+            if let Actor::Agent(me) = actor {
+                check_agent_move(&tx, &task, me, status)?;
+            }
+            match status {
+                Status::Todo | Status::Backlog => owner = None,
+                Status::Doing => {
+                    if let Actor::Agent(me) = actor {
+                        owner = Some(me.clone());
+                    }
+                }
+                _ => {}
+            }
+        } else if let (Actor::Agent(me), Some(o)) = (actor, &task.owner)
+            && o != me
+            && up.comment.is_none()
+        {
+            // Other agents may comment, but not edit a claimed task.
+            return Err(Error::Forbidden(format!("{} belongs to {o}", task.reference)));
+        }
+
+        let ts = now();
+        let position = match up.position {
+            Some(p) => p,
+            None if status != task.status => next_position(&tx, task.project_id, status)?,
+            None => task.position,
+        };
+        tx.execute(
+            "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
+                              human_only = ?6, owner = ?7, updated_at = ?8 WHERE id = ?9",
+            params![
+                up.title.as_deref().map(str::trim).unwrap_or(&task.title),
+                up.description.as_deref().unwrap_or(&task.description),
+                status.as_str(),
+                position,
+                up.priority.unwrap_or(task.priority),
+                up.human.unwrap_or(task.human),
+                owner,
+                ts,
+                task.id
+            ],
+        )?;
+        if let Some(tags) = &up.tags {
+            tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;
+            for tag in clean_tags(tags) {
+                tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![task.id, tag])?;
+            }
+        }
+        if let Some(ids) = dep_ids {
+            tx.execute("DELETE FROM task_deps WHERE task_id = ?1", [task.id])?;
+            for dep in ids {
+                tx.execute(
+                    "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
+                    params![task.id, dep],
+                )?;
+            }
+        }
+        if let Some(body) = &up.comment {
+            insert_comment(&tx, task.id, actor, CommentKind::Note, body, None, ts)?;
+            record(&tx, "comment.added", task.project_id, Some(task.id))?;
+        }
+        let kind = if status != task.status { "task.moved" } else { "task.updated" };
+        record(&tx, kind, task.project_id, Some(task.id))?;
+        let task = load_task(&tx, task.id)?;
+        tx.commit()?;
+        Ok(task)
+    }
+
+    /// Claims the next task for an agent and moves it to `doing`.
+    ///
+    /// Order: priority (none = P2), then board position. Human-only and waiting
+    /// tasks are skipped. The claim is atomic: two agents never get the same task.
+    pub fn next_task(&mut self, agent: &str, project_id: i64) -> Result<Option<Task>, Error> {
+        let tx = self.write()?;
+        let id: Option<i64> = tx
+            .query_row(
+                &format!(
+                    "SELECT t.id FROM tasks t WHERE t.project_id = ?1 AND t.status = 'todo' AND t.owner IS NULL
+                     AND t.human_only = 0 AND NOT {WAITING_SQL}
+                     ORDER BY COALESCE(t.priority, 2), t.position LIMIT 1"
+                ),
+                [project_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let pos = next_position(&tx, project_id, Status::Doing)?;
+        tx.execute(
+            "UPDATE tasks SET status = 'doing', owner = ?1, position = ?2, updated_at = ?3 WHERE id = ?4",
+            params![agent, pos, now(), id],
+        )?;
+        record(&tx, "task.moved", project_id, Some(id))?;
+        let task = load_task(&tx, id)?;
+        tx.commit()?;
+        Ok(Some(task))
+    }
+
+    /// The owner agent asks a question. The task moves to `awaiting_human`.
+    pub fn ask_human(&mut self, agent: &str, reference: &str, questions: &[Question]) -> Result<Task, Error> {
+        check_questions(questions)?;
+        let body = questions.iter().map(|q| q.question.trim()).collect::<Vec<_>>().join("\n");
+        check_comment(&body)?;
+        let data = serde_json::to_string(questions).map_err(|e| Error::Invalid(e.to_string()))?;
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        if task.owner.as_deref() != Some(agent) {
+            return Err(Error::Forbidden(format!(
+                "only the owner can ask about {}; claim it first (status doing)",
+                task.reference
+            )));
+        }
+        if task.status != Status::Doing {
+            return Err(Error::Invalid(format!("{} is {}, not doing", task.reference, task.status)));
+        }
+        let ts = now();
+        insert_comment(&tx, task.id, &Actor::Agent(agent.into()), CommentKind::Question, &body, Some(data), ts)?;
+        tx.execute("UPDATE tasks SET status = 'awaiting_human', updated_at = ?1 WHERE id = ?2", params![ts, task.id])?;
+        record(&tx, "comment.added", task.project_id, Some(task.id))?;
+        record(&tx, "task.moved", task.project_id, Some(task.id))?;
+        let task = load_task(&tx, task.id)?;
+        tx.commit()?;
+        Ok(task)
+    }
+
+    /// The human answers the last question: one answer for each question.
+    /// The task goes back to `doing` with the same owner.
+    pub fn answer(&mut self, reference: &str, answers: &[Answer]) -> Result<Task, Error> {
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        if task.status != Status::AwaitingHuman {
+            return Err(Error::Invalid(format!("{} does not wait for a decision", task.reference)));
+        }
+        let comments = load_comments(&tx, task.id)?;
+        let Some(question) = comments.iter().rev().find(|c| c.kind == CommentKind::Question) else {
+            return Err(Error::Invalid(format!("{} has no question", task.reference)));
+        };
+        let answers = check_answers(&question.questions, answers)?;
+        let body = answer_text(&question.questions, &answers);
+        check_comment(&body)?;
+        let data = serde_json::to_string(&answers).map_err(|e| Error::Invalid(e.to_string()))?;
+        let ts = now();
+        insert_comment(&tx, task.id, &Actor::Human, CommentKind::Answer, &body, Some(data), ts)?;
+        let pos = next_position(&tx, task.project_id, Status::Doing)?;
+        tx.execute(
+            "UPDATE tasks SET status = 'doing', position = ?1, updated_at = ?2 WHERE id = ?3",
+            params![pos, ts, task.id],
+        )?;
+        record(&tx, "comment.added", task.project_id, Some(task.id))?;
+        record(&tx, "task.moved", task.project_id, Some(task.id))?;
+        let task = load_task(&tx, task.id)?;
+        tx.commit()?;
+        Ok(task)
+    }
+
+    /// Returns the last question and its human answer, if there is one.
+    pub fn decision(&self, reference: &str) -> Result<Option<(Comment, Comment)>, Error> {
+        let task = self.task(reference)?;
+        let comments = load_comments(&self.conn, task.id)?;
+        let Some(q) = comments.iter().rposition(|c| c.kind == CommentKind::Question) else {
+            return Err(Error::Invalid(format!("{} has no question", task.reference)));
+        };
+        let answer = comments[q + 1..].iter().find(|c| c.kind == CommentKind::Answer).cloned();
+        Ok(answer.map(|a| (comments[q].clone(), a)))
+    }
+
+    pub fn delete_task(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot delete tasks; use status closed or review".into()));
+        }
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        tx.execute("DELETE FROM tasks WHERE id = ?1", [task.id])?;
+        record(&tx, "task.deleted", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Blocks until the human answers the last question or `timeout` ends.
+    /// It checks `PRAGMA data_version` every 100 ms, so it costs almost nothing.
+    pub fn wait_for_decision(
+        &self,
+        reference: &str,
+        timeout: std::time::Duration,
+    ) -> Result<Option<(Comment, Comment)>, Error> {
+        let end = std::time::Instant::now() + timeout;
+        let mut version = -1;
+        loop {
+            let v = self.data_version()?;
+            if v != version {
+                version = v;
+                if let Some(answer) = self.decision(reference)? {
+                    return Ok(Some(answer));
+                }
+            }
+            if std::time::Instant::now() >= end {
+                return Ok(None);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    // ------------------------------------------------------------------ events
+
+    /// SQLite changes this value when another connection commits.
+    pub fn data_version(&self) -> Result<i64, Error> {
+        Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
+
+    pub fn last_seq(&self) -> Result<i64, Error> {
+        Ok(self.conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |r| r.get(0))?)
+    }
+
+    /// Returns events after `seq`. `None` means the cursor is too old: read everything again.
+    pub fn events_since(&self, seq: i64) -> Result<Option<Vec<Event>>, Error> {
+        let oldest: i64 = self.conn.query_row("SELECT COALESCE(MIN(seq), 0) FROM events", [], |r| r.get(0))?;
+        if seq > 0 && oldest > seq + 1 {
+            return Ok(None);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT seq, kind, project_id, task_id, created_at FROM events WHERE seq > ?1 ORDER BY seq",
+        )?;
+        let rows = stmt.query_map([seq], |r| {
+            Ok(Event {
+                seq: r.get(0)?,
+                kind: r.get(1)?,
+                project_id: r.get(2)?,
+                task_id: r.get(3)?,
+                created_at: r.get(4)?,
+            })
+        })?;
+        Ok(Some(rows.collect::<Result<_, _>>()?))
+    }
+
+    /// Deletes old events. The GUI calls this at start.
+    pub fn prune_events(&mut self) -> Result<(), Error> {
+        self.conn.execute("DELETE FROM events WHERE seq <= (SELECT MAX(seq) FROM events) - ?1", [EVENT_RETENTION])?;
+        Ok(())
+    }
+}
+
+fn insert_comment(
+    tx: &Transaction,
+    task_id: i64,
+    actor: &Actor,
+    kind: CommentKind,
+    body: &str,
+    data: Option<String>,
+    ts: i64,
+) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO comments (task_id, author_kind, author, kind, body, data, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![task_id, actor.kind(), actor.name(), kind.as_str(), body, data, ts],
+    )?;
+    Ok(())
+}

@@ -1,0 +1,776 @@
+//! The board window: state, data and actions. The views are in the submodules.
+
+mod board;
+mod detail;
+mod dialogs;
+mod palette;
+mod question;
+mod settings;
+mod sidebar;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use gpui::FontWeight;
+use gpui::prelude::*;
+use gpui::{
+    Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, actions, div, px,
+};
+use gpui_component::WindowExt;
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
+use kartaro_core::config::{self, Config, ThemeChoice};
+use kartaro_core::{Actor, NewTask, Project, Service, Status, Task, TaskDetail, TaskUpdate, db, now, repo};
+
+use crate::{RunOptions, notify, theme};
+use palette::PaletteState;
+use question::AnswerForm;
+
+actions!(
+    kartaro,
+    [Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, Quit, Screenshot]
+);
+
+const INBOX_QUERY: &str = "status:awaiting_human,review";
+const POLL: Duration = Duration::from_millis(100);
+/// The time a toast stays on the screen.
+const TOAST: Duration = Duration::from_secs(6);
+const SIDEBAR_W: f32 = 220.;
+
+pub fn bindings() -> Vec<KeyBinding> {
+    let board = Some("Board");
+    vec![
+        KeyBinding::new("k", Up, board),
+        KeyBinding::new("j", Down, board),
+        KeyBinding::new("h", Left, board),
+        KeyBinding::new("l", Right, board),
+        KeyBinding::new("up", Up, board),
+        KeyBinding::new("down", Down, board),
+        KeyBinding::new("left", Left, board),
+        KeyBinding::new("right", Right, board),
+        KeyBinding::new("n", NewCard, board),
+        KeyBinding::new("/", Search, board),
+        KeyBinding::new("m", MoveCard, board),
+        KeyBinding::new("enter", OpenDetail, board),
+        KeyBinding::new("i", Inbox, board),
+        KeyBinding::new("up", Up, Some("Palette")),
+        KeyBinding::new("down", Down, Some("Palette")),
+        KeyBinding::new("escape", Close, None),
+        KeyBinding::new("cmd-k", Palette, None),
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-shift-s", Screenshot, None),
+    ]
+}
+
+/// The state of the "New card" dialog. The text fields are the task fields of `KartaroApp`.
+struct NewCardForm {
+    status: Status,
+    priority: Option<u8>,
+    human: bool,
+    error: Option<SharedString>,
+}
+
+/// What the board shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    Project(i64),
+    /// "Waiting for me": awaiting_human and review in all projects.
+    Inbox,
+}
+
+pub struct KartaroApp {
+    svc: Service,
+    projects: Vec<Project>,
+    scope: Option<Scope>,
+    columns: Vec<Vec<Task>>,
+    cursor: (usize, usize),
+    /// The task of the task dialog.
+    detail: Option<TaskDetail>,
+    /// `Some` while the "New card" dialog is open.
+    new_card: Option<NewCardForm>,
+    /// Counts the opened dialogs, so a closed dialog does not clear the state of a newer one.
+    dialog_seq: u64,
+    /// The focus of the task dialog body. With this focus, the arrow keys select other cards.
+    task_focus: FocusHandle,
+    /// The text of the toast. `None` hides it.
+    message: Option<SharedString>,
+    /// Counts the toasts, so an old timer does not close a new toast.
+    message_id: u64,
+    data_version: i64,
+    cursor_seq: i64,
+    board_focus: FocusHandle,
+    scrolls: Vec<UniformListScrollHandle>,
+    search: Entity<InputState>,
+    title_input: Entity<InputState>,
+    tags_input: Entity<InputState>,
+    waits_input: Entity<InputState>,
+    description: Entity<TextareaState>,
+    reply: Entity<TextareaState>,
+    /// The "Other" field of each question in the answer form.
+    answer_others: Vec<Entity<InputState>>,
+    /// The selections of the answer form for the open question.
+    answer_form: Option<AnswerForm>,
+    palette: Option<PaletteState>,
+    /// `Some` while the "New project" dialog is open: name and key inputs.
+    project_form: Option<(Entity<InputState>, Entity<InputState>)>,
+    /// The last error of the "New project" dialog.
+    project_error: Option<SharedString>,
+    /// The key made from the name. The key input follows the name while it shows this value.
+    key_suggestion: String,
+    /// The Enter subscriptions of the "New project" inputs.
+    project_subs: Vec<Subscription>,
+    /// The first click on "Delete" sets this flag. The second click deletes.
+    confirm_delete: bool,
+    inbox_count: usize,
+    config: Config,
+    theme: ThemeChoice,
+    started: Option<Instant>,
+    _subs: Vec<Subscription>,
+}
+
+impl KartaroApp {
+    pub fn new(svc: Service, opts: RunOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let started = opts.started;
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
+        let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
+        let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
+        let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
+        let description =
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14).placeholder("Add a description…"));
+        let reply = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a comment…"));
+        let answer_others = (0..kartaro_core::MAX_QUESTIONS)
+            .map(|_| cx.new(|cx| InputState::new(window, cx).placeholder("Other answer…")))
+            .collect();
+
+        let mut subs = vec![
+            cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.reload(cx);
+                }
+            }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                if this.theme == ThemeChoice::System {
+                    theme::apply(ThemeChoice::System, Some(window), cx);
+                }
+            }),
+        ];
+        for input in [&title_input, &tags_input, &waits_input] {
+            subs.push(cx.subscribe_in(input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    if this.new_card.is_some() {
+                        this.create_card(window, cx);
+                    } else {
+                        this.save_detail(cx);
+                    }
+                }
+            }));
+        }
+
+        let (config, config_error) = match config::load(&db::home_dir()) {
+            Ok(c) => (c, None),
+            Err(e) => (Config::default(), Some(e.to_string())),
+        };
+        let theme = opts.theme.unwrap_or(config.gui.theme);
+        theme::apply(theme, Some(window), cx);
+
+        let mut app = KartaroApp {
+            svc,
+            projects: Vec::new(),
+            scope: None,
+            columns: vec![Vec::new(); Status::ALL.len()],
+            cursor: (1, 0),
+            detail: None,
+            new_card: None,
+            dialog_seq: 0,
+            task_focus: cx.focus_handle(),
+            message: None,
+            message_id: 0,
+            data_version: 0,
+            cursor_seq: 0,
+            board_focus: cx.focus_handle(),
+            scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
+            search,
+            title_input,
+            tags_input,
+            waits_input,
+            description,
+            reply,
+            answer_others,
+            answer_form: None,
+            palette: None,
+            project_form: None,
+            project_error: None,
+            key_suggestion: String::new(),
+            project_subs: Vec::new(),
+            confirm_delete: false,
+            inbox_count: 0,
+            config,
+            theme,
+            started,
+            _subs: subs,
+        };
+        if let Some(e) = config_error {
+            app.error(e, cx);
+        }
+        let _ = app.svc.prune_events();
+        app.data_version = app.svc.data_version().unwrap_or(0);
+        app.cursor_seq = app.svc.last_seq().unwrap_or(0);
+        if let Some(key) = &opts.project {
+            app.scope = app.projects_by_key(key, cx);
+        }
+        app.reload(cx);
+        app.board_focus.focus(window, cx);
+        if let Some(target) = opts.open {
+            // The dialogs need the window root, so open them after the first frame.
+            cx.defer_in(window, move |this, window, cx| match target.as_str() {
+                "settings" => this.open_settings(window, cx),
+                "new-project" => this.show_project_form(window, cx),
+                "new-card" => this.open_new_card(Status::Todo, window, cx),
+                reference => this.open_reference(reference, window, cx),
+            });
+        }
+        if let Some(path) = opts.screenshot {
+            // Wait for a few frames, so the window shows the final layout.
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(800)).await;
+                let _ = this.update_in(cx, |_, window, cx| {
+                    match save_screenshot(window, &path) {
+                        Ok(()) => println!("saved {}", path.display()),
+                        Err(e) => eprintln!("kartaro: screenshot failed: {e}"),
+                    }
+                    cx.quit();
+                });
+            })
+            .detach();
+        }
+
+        // Watch the database. `data_version` changes only when another connection
+        // (an agent, the CLI) commits, so the check costs almost nothing.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                if this.update(cx, |this, cx| this.poll(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        app
+    }
+
+    // ------------------------------------------------------------------ data
+
+    /// Shows an error toast. The toast closes after `TOAST`.
+    fn error(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.message_id += 1;
+        let id = self.message_id;
+        self.message = Some(text.into());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.message_id == id {
+                    this.message = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        let Ok(dv) = self.svc.data_version() else { return };
+        if dv == self.data_version {
+            return;
+        }
+        self.data_version = dv;
+        match self.svc.events_since(self.cursor_seq) {
+            Ok(Some(events)) => {
+                for ev in &events {
+                    self.cursor_seq = self.cursor_seq.max(ev.seq);
+                    if ev.kind != "task.moved" {
+                        continue;
+                    }
+                    let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) else { continue };
+                    match t.status {
+                        Status::AwaitingHuman => notify::send(
+                            format!("{} asks you", t.reference),
+                            self.first_question(&t.reference, t.title),
+                        ),
+                        Status::Review => notify::send(format!("{} is ready for review", t.reference), t.title),
+                        _ => {}
+                    }
+                }
+            }
+            Ok(None) => self.cursor_seq = self.svc.last_seq().unwrap_or(self.cursor_seq),
+            Err(e) => self.error(e.to_string(), cx),
+        }
+        self.reload(cx);
+    }
+
+    /// The header and text of the first open question of a task, or `fallback`.
+    fn first_question(&mut self, reference: &str, fallback: String) -> String {
+        let Ok(d) = self.svc.task_detail(reference) else { return fallback };
+        let q = d.comment_list.iter().rev().find(|c| c.kind == kartaro_core::CommentKind::Question);
+        match q.and_then(|c| c.questions.first()) {
+            Some(q) if q.header.is_empty() => q.question.clone(),
+            Some(q) => format!("{}: {}", q.header, q.question),
+            None => fallback,
+        }
+    }
+
+    /// Reloads projects, the visible columns and the open task.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        match self.svc.list_projects() {
+            Ok(p) => self.projects = p,
+            Err(e) => self.error(e.to_string(), cx),
+        }
+        let scope = match self.scope {
+            Some(Scope::Project(id)) if self.projects.iter().any(|p| p.id == id) => Some(Scope::Project(id)),
+            Some(Scope::Inbox) => Some(Scope::Inbox),
+            _ => self.projects.first().map(|p| Scope::Project(p.id)),
+        };
+        self.scope = scope;
+        self.inbox_count = self.svc.list_tasks(None, INBOX_QUERY).map_or(0, |t| t.len());
+        let query = self.search.read(cx).value().to_string();
+        let tasks = match scope {
+            None => Ok(Vec::new()),
+            Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query),
+            Some(Scope::Inbox) => self.svc.list_tasks(None, &format!("{INBOX_QUERY} {query}")),
+        };
+        for col in &mut self.columns {
+            col.clear();
+        }
+        match tasks {
+            Ok(tasks) => {
+                for t in tasks {
+                    self.columns[t.status.index()].push(t);
+                }
+            }
+            Err(e) => self.error(e.to_string(), cx),
+        }
+        let (c, r) = self.cursor;
+        self.cursor = (c, r.min(self.columns[c].len().saturating_sub(1)));
+        if let Some(d) = &self.detail {
+            self.detail = self.svc.task_detail(&d.task.reference).ok();
+        }
+        cx.notify();
+    }
+
+    fn projects_by_key(&mut self, key: &str, cx: &mut Context<Self>) -> Option<Scope> {
+        self.reload(cx);
+        let found = self.projects.iter().find(|p| p.key == key).map(|p| Scope::Project(p.id));
+        if found.is_none() {
+            self.error(format!("no project with key {key}"), cx);
+        }
+        found.or(self.scope)
+    }
+
+    /// Selects the task with this visible ID and opens its dialog.
+    fn open_reference(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let found = self
+            .columns
+            .iter()
+            .enumerate()
+            .find_map(|(c, col)| col.iter().position(|t| t.reference == reference).map(|r| (c, r)));
+        match found {
+            Some((c, r)) => {
+                self.select(c, r, window, cx);
+                self.open_task(window, cx);
+            }
+            None => self.error(format!("task {reference} is not on this board"), cx),
+        }
+    }
+
+    fn project(&self) -> Option<&Project> {
+        match self.scope {
+            Some(Scope::Project(id)) => self.projects.iter().find(|p| p.id == id),
+            _ => None,
+        }
+    }
+
+    fn selected(&self) -> Option<&Task> {
+        self.columns[self.cursor.0].get(self.cursor.1)
+    }
+
+    /// Runs a human write, then skips its own events in the notification feed.
+    fn try_write<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Service) -> Result<T, kartaro_core::Error>,
+    ) -> Result<T, kartaro_core::Error> {
+        let res = f(&mut self.svc);
+        self.cursor_seq = self.svc.last_seq().unwrap_or(self.cursor_seq);
+        self.reload(cx);
+        res
+    }
+
+    /// Like `try_write`, but shows an error toast. Returns `true` when the write succeeds.
+    fn write<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Service) -> Result<T, kartaro_core::Error>,
+    ) -> bool {
+        match self.try_write(cx, f) {
+            Ok(_) => true,
+            Err(e) => {
+                self.error(e.to_string(), cx);
+                false
+            }
+        }
+    }
+
+    /// Creates the card of the "New card" dialog, selects it and closes the dialog.
+    fn create_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(n), Some(key)) = (&self.new_card, self.project().map(|p| p.key.clone())) else { return };
+        let title = self.title_input.read(cx).value().trim().to_string();
+        let new = NewTask {
+            title,
+            description: self.description.read(cx).value().to_string(),
+            tags: list_value(&self.tags_input, cx),
+            priority: n.priority,
+            status: Some(n.status),
+            waits_on: list_value(&self.waits_input, cx),
+            human: n.human,
+        };
+        let error = if new.title.is_empty() {
+            Some("Enter a title.".to_string())
+        } else {
+            match self.try_write(cx, |svc| svc.create_task(&Actor::Human, &key, new)) {
+                Ok(t) => {
+                    let col = t.status.index();
+                    if let Some(row) = self.columns[col].iter().position(|c| c.id == t.id) {
+                        self.select(col, row, window, cx);
+                    }
+                    window.close_dialog(cx);
+                    None
+                }
+                Err(e) => Some(e.to_string()),
+            }
+        };
+        if let Some(n) = &mut self.new_card {
+            n.error = error.map(Into::into);
+        }
+        cx.notify();
+    }
+
+    fn update_selected(&mut self, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
+        let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return false };
+        self.write(cx, |svc| svc.update_task(&Actor::Human, &reference, up))
+    }
+
+    /// Saves the title, tags, dependencies and description of the open task.
+    fn save_detail(&mut self, cx: &mut Context<Self>) -> bool {
+        let up = TaskUpdate {
+            title: Some(self.title_input.read(cx).value().to_string()),
+            tags: Some(list_value(&self.tags_input, cx)),
+            waits_on: Some(list_value(&self.waits_input, cx)),
+            description: Some(self.description.read(cx).value().to_string()),
+            ..Default::default()
+        };
+        self.update_selected(up, cx)
+    }
+
+    fn delete_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.confirm_delete {
+            self.confirm_delete = true;
+            return cx.notify();
+        }
+        self.confirm_delete = false;
+        let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
+        if self.write(cx, |svc| svc.delete_task(&Actor::Human, &reference)) {
+            window.close_dialog(cx);
+        }
+    }
+
+    /// Opens the macOS folder dialog and links the git remote of that folder to the project.
+    fn pick_repo_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        let options = PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Link repository".into()),
+        };
+        let rx = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(dir) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |this, cx| this.link_repo_folder(&key, &dir, cx));
+        })
+        .detach();
+    }
+
+    fn link_repo_folder(&mut self, key: &str, dir: &Path, cx: &mut Context<Self>) {
+        match repo::identities(dir).into_iter().next() {
+            Some(id) => {
+                self.write(cx, |svc| svc.link_repo(key, &id));
+            }
+            None => self.error(format!("cannot read the folder {}", dir.display()), cx),
+        }
+    }
+
+    /// Moves a task to `status`. With `before`, the task goes above that row of the column.
+    fn move_task(&mut self, reference: &str, status: Status, before: Option<usize>, cx: &mut Context<Self>) {
+        let col: Vec<f64> =
+            self.columns[status.index()].iter().filter(|t| t.reference != reference).map(|t| t.position).collect();
+        let position = before.map(|i| {
+            let i = i.min(col.len());
+            match (i.checked_sub(1).map(|p| col[p]), col.get(i)) {
+                (Some(a), Some(b)) => (a + b) / 2.,
+                (None, Some(b)) => b - 1.,
+                (Some(a), None) => a + 1.,
+                (None, None) => 0.,
+            }
+        });
+        let up = TaskUpdate { status: Some(status), position, ..Default::default() };
+        let r = reference.to_string();
+        if self.write(cx, |svc| svc.update_task(&Actor::Human, &r, up))
+            && let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == r)
+        {
+            self.cursor = (status.index(), row);
+        }
+    }
+
+    /// Loads the selected task into the task fields. Returns `false` when no task is selected or on an error.
+    fn load_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(reference) = self.selected().map(|t| t.reference.clone()) else { return false };
+        let ok = match self.svc.task_detail(&reference) {
+            Ok(d) => {
+                let tags = d.task.tags.join(", ");
+                self.title_input.update(cx, |s, cx| s.set_value(d.task.title.clone(), window, cx));
+                self.tags_input.update(cx, |s, cx| s.set_value(tags, window, cx));
+                let waits = d.task.waits_on.join(", ");
+                self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
+                self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
+                self.reply.update(cx, |s, cx| s.set_value("", window, cx));
+                self.clear_answer_form(window, cx);
+                self.detail = Some(d);
+                self.new_card = None;
+                self.confirm_delete = false;
+                true
+            }
+            Err(e) => {
+                self.error(e.to_string(), cx);
+                false
+            }
+        };
+        cx.notify();
+        ok
+    }
+
+    /// Applies a theme and saves it in `config.toml`.
+    fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme = choice;
+        theme::apply(choice, Some(window), cx);
+        self.config.gui.theme = choice;
+        if let Err(e) = config::save(&db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
+        }
+        cx.notify();
+    }
+
+    fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor = (col, row);
+        self.scrolls[col].scroll_to_item(row, ScrollStrategy::Nearest);
+        // In the task dialog, the arrow keys show the newly selected task.
+        if self.detail.is_some() && window.has_active_dialog(cx) {
+            self.load_detail(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Adds the text of the reply box as a comment.
+    fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = &self.detail else { return };
+        let reference = d.task.reference.clone();
+        let body = self.reply.read(cx).value().trim().to_string();
+        if body.is_empty() {
+            return;
+        }
+        let up = TaskUpdate { comment: Some(body), ..Default::default() };
+        if self.write(cx, |svc| svc.update_task(&Actor::Human, &reference, up)) {
+            self.reply.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    fn on_up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = &mut self.palette {
+            p.selected = p.selected.saturating_sub(1);
+            return cx.notify();
+        }
+        let (c, r) = self.cursor;
+        self.select(c, r.saturating_sub(1), window, cx);
+    }
+
+    fn on_down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            let n = self.palette_items(cx).len();
+            if let Some(p) = &mut self.palette {
+                p.selected = (p.selected + 1).min(n.saturating_sub(1));
+            }
+            return cx.notify();
+        }
+        let (c, r) = self.cursor;
+        let last = self.columns[c].len().saturating_sub(1);
+        self.select(c, (r + 1).min(last), window, cx);
+    }
+
+    fn on_side(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let n = Status::ALL.len() as isize;
+        let c = (self.cursor.0 as isize + step).clamp(0, n - 1) as usize;
+        let r = self.cursor.1.min(self.columns[c].len().saturating_sub(1));
+        self.select(c, r, window, cx);
+    }
+
+    /// Esc closes the palette. The dialogs close themselves on Esc.
+    fn on_close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.board_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    // ---------------------------------------------------------------- render
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (icon, title): (Icon, String) = match self.scope {
+            Some(Scope::Inbox) => (IconName::Inbox.into(), "Waiting for me".into()),
+            _ => (
+                gpui_kit_assets::IconName::Kanban.into(),
+                self.project().map(|p| p.name.clone()).unwrap_or_else(|| "No project".into()),
+            ),
+        };
+        let can_add = self.project().is_some();
+        let theme = cx.theme();
+        TitleBar::new().pl(px(16.)).pr(px(10.)).child(
+            h_flex()
+                .flex_1()
+                .gap_2()
+                .child(icon.small().text_color(theme.muted_foreground))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().flex_1())
+                .child(div().w(px(300.)).child(
+                    Input::new(&self.search).small().prefix(Icon::new(IconName::Search).xsmall()).cleanable(true),
+                ))
+                .when(can_add, |d| {
+                    d.child(
+                        Button::new("new-card")
+                            .icon(IconName::Plus)
+                            .label("New card")
+                            .primary()
+                            .small()
+                            .tooltip("New card (N)")
+                            .on_click(cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, window, cx))),
+                    )
+                })
+                .child(
+                    Button::new("commands")
+                        .label("⌘K")
+                        .ghost()
+                        .small()
+                        .tooltip("Commands")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
+                ),
+        )
+    }
+
+    fn render_toast(&self, text: SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        div().absolute().bottom(px(16.)).right(px(16.)).child(
+            h_flex()
+                .max_w(px(420.))
+                .gap_2()
+                .pl_3()
+                .pr_1()
+                .py_2()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow_lg()
+                .text_sm()
+                .child(Icon::new(IconName::TriangleAlert).small().text_color(theme.danger))
+                .child(div().flex_1().child(text))
+                .child(Button::new("toast-close").icon(IconName::Close).ghost().xsmall().on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.message = None;
+                        cx.notify();
+                    },
+                ))),
+        )
+    }
+}
+
+impl Render for KartaroApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(started) = self.started.take() {
+            eprintln!("kartaro: first frame after {:?}", started.elapsed());
+        }
+        let sidebar = self.render_sidebar(cx);
+        let header = self.render_header(cx);
+        let board = self.render_board(cx);
+        let palette = self.palette.as_ref().map(|p| self.render_palette(p, cx));
+        let toast = self.message.clone().map(|m| self.render_toast(m, cx));
+        let theme = cx.theme();
+
+        h_flex()
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+            .on_action(cx.listener(|_, _: &Screenshot, window, _| screenshot_to_folder(window)))
+            .on_action(cx.listener(|this, _: &Palette, window, cx| this.open_palette("", window, cx)))
+            .on_action(cx.listener(Self::on_close))
+            .on_action(cx.listener(Self::on_up))
+            .on_action(cx.listener(Self::on_down))
+            .child(sidebar)
+            .child(v_flex().flex_1().h_full().min_w_0().child(header).child(h_flex().flex_1().min_h_0().child(board)))
+            .children(palette)
+            .children(toast)
+    }
+}
+
+/// Saves a PNG of the window. Builds without the `screenshot` feature return an error.
+fn save_screenshot(window: &Window, path: &Path) -> anyhow::Result<()> {
+    #[cfg(feature = "screenshot")]
+    {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        window.render_to_image()?.save(path)?;
+        Ok(())
+    }
+    #[cfg(not(feature = "screenshot"))]
+    {
+        let _ = (window, path);
+        anyhow::bail!("this build has no screenshot support; build with `--features screenshot` (make shot)")
+    }
+}
+
+/// cmd-shift-s: saves a PNG to `screenshots/` in the current directory and shows a notification.
+fn screenshot_to_folder(window: &Window) {
+    let path = Path::new("screenshots").join(format!("kartaro-{}.png", now()));
+    match save_screenshot(window, &path) {
+        Ok(()) => notify::send("Screenshot saved".into(), path.display().to_string()),
+        Err(e) => notify::send("Screenshot failed".into(), e.to_string()),
+    }
+}
+
+/// The comma-separated values of an input, trimmed, without empty values.
+fn list_value(input: &Entity<InputState>, cx: &gpui::App) -> Vec<String> {
+    input.read(cx).value().split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+}
+
+/// A small muted label above a group of fields.
+fn section_label(text: &'static str, cx: &gpui::App) -> impl IntoElement + use<> {
+    div().text_xs().font_weight(FontWeight::MEDIUM).text_color(cx.theme().muted_foreground).child(text)
+}
+
+/// A round dot in `color`, for statuses.
+fn dot(color: gpui::Hsla, size: f32) -> impl IntoElement {
+    div().size(px(size)).flex_none().rounded_full().bg(color)
+}

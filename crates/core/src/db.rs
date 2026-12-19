@@ -1,0 +1,183 @@
+//! SQLite connection setup and schema migrations.
+
+use rusqlite::Connection;
+use std::path::{Path, PathBuf};
+
+use crate::Error;
+
+/// Each entry is one migration. The index + 1 is the `user_version` after it runs.
+/// Append new migrations. Do not edit old ones.
+const MIGRATIONS: &[&str] = &[
+    r#"
+CREATE TABLE projects (
+    id                INTEGER PRIMARY KEY,
+    key               TEXT NOT NULL UNIQUE,
+    name              TEXT NOT NULL,
+    position          REAL NOT NULL,
+    agents_can_finish INTEGER NOT NULL DEFAULT 0,
+    next_number       INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE project_repos (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    remote     TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE tasks (
+    id          INTEGER PRIMARY KEY,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    number      INTEGER NOT NULL,
+    title       TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL,
+    position    REAL NOT NULL,
+    priority    INTEGER,
+    human_only  INTEGER NOT NULL DEFAULT 0,
+    owner       TEXT,
+    created_by  TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    UNIQUE (project_id, number)
+);
+CREATE INDEX tasks_board ON tasks(project_id, status, position);
+CREATE INDEX tasks_status ON tasks(status);
+
+CREATE TABLE task_tags (
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    tag     TEXT NOT NULL,
+    PRIMARY KEY (task_id, tag)
+) WITHOUT ROWID;
+CREATE INDEX task_tags_tag ON task_tags(tag);
+
+CREATE TABLE task_deps (
+    task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    waits_on_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    PRIMARY KEY (task_id, waits_on_id)
+) WITHOUT ROWID;
+CREATE INDEX task_deps_waits_on ON task_deps(waits_on_id);
+
+CREATE TABLE comments (
+    id          INTEGER PRIMARY KEY,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    author_kind TEXT NOT NULL,
+    author      TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    options     TEXT,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX comments_task ON comments(task_id, id);
+
+CREATE TABLE events (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT NOT NULL,
+    project_id INTEGER,
+    task_id    INTEGER,
+    created_at INTEGER NOT NULL
+);
+"#,
+    // 2: structured questions. `data` holds the questions (question rows) or the answers (answer rows) as JSON.
+    r#"
+ALTER TABLE comments RENAME COLUMN options TO data;
+UPDATE comments SET data = json_array(json_object(
+    'header', '',
+    'question', body,
+    'options', json((SELECT json_group_array(json_object('label', value, 'description', '')) FROM json_each(comments.data))),
+    'multi_select', json('false')
+)) WHERE kind = 'question';
+"#,
+];
+
+/// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
+pub fn home_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("KARTARO_HOME") {
+        return PathBuf::from(dir);
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    home.join(".kartaro")
+}
+
+/// Returns the default database path.
+pub fn default_db_path() -> PathBuf {
+    home_dir().join("kartaro.db")
+}
+
+/// Opens the database, sets the PRAGMAs and runs the migrations.
+pub fn open(path: &Path) -> Result<Connection, Error> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| Error::Invalid(format!("cannot create {}: {e}", dir.display())))?;
+    }
+    let mut conn = Connection::open(path)?;
+    configure(&conn)?;
+    migrate(&mut conn)?;
+    Ok(conn)
+}
+
+/// Opens a private in-memory database (for tests).
+pub fn open_in_memory() -> Result<Connection, Error> {
+    let mut conn = Connection::open_in_memory()?;
+    configure(&conn)?;
+    migrate(&mut conn)?;
+    Ok(conn)
+}
+
+fn configure(conn: &Connection) -> Result<(), Error> {
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA temp_store = MEMORY;",
+    )?;
+    Ok(())
+}
+
+fn migrate(conn: &mut Connection) -> Result<(), Error> {
+    let version: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+    if version > MIGRATIONS.len() {
+        return Err(Error::Invalid(format!("database version {version} is newer than this kartaro; update kartaro")));
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_2_converts_old_options() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        // The test rows have no task.
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO comments (task_id, author_kind, author, kind, body, options, created_at)
+               VALUES (1, 'agent', 'claude', 'question', 'Use Postgres?', '["yes","no"]', 0),
+                      (1, 'agent', 'claude', 'question', 'Why?', NULL, 0),
+                      (1, 'human', 'human', 'answer', 'yes', NULL, 0);"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let data: Vec<Option<String>> = conn
+            .prepare("SELECT data FROM comments ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let q: Vec<crate::Question> = serde_json::from_str(data[0].as_deref().unwrap()).unwrap();
+        assert_eq!(q[0].question, "Use Postgres?");
+        assert_eq!(q[0].options[1].label, "no");
+        assert!(!q[0].multi_select);
+        let q: Vec<crate::Question> = serde_json::from_str(data[1].as_deref().unwrap()).unwrap();
+        assert!(q[0].options.is_empty());
+        assert_eq!(data[2], None);
+    }
+}

@@ -1,0 +1,93 @@
+//! Compact text replies for agents.
+
+use kartaro_core::{Comment, CommentKind, Task, TaskDetail, age, now};
+use std::fmt::Write;
+
+/// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
+/// Fields with default values are left out.
+pub fn task_line(t: &Task) -> String {
+    let mut s = format!("{} [{}]", t.reference, t.status);
+    if let Some(p) = t.priority {
+        let _ = write!(s, " P{p}");
+    }
+    let _ = write!(s, " {}", t.title);
+    if !t.tags.is_empty() {
+        let _ = write!(s, "  tags:{}", t.tags.join(","));
+    }
+    if let Some(o) = &t.owner {
+        let _ = write!(s, "  owner:{o}");
+    }
+    if t.human {
+        s.push_str("  human-only");
+    }
+    if !t.waits_on.is_empty() {
+        let state = if t.waiting { "waiting" } else { "ready" };
+        let _ = write!(s, "  waits_on:{} ({state})", t.waits_on.join(","));
+    }
+    if t.comments > 0 {
+        let _ = write!(s, "  comments:{}", t.comments);
+    }
+    s
+}
+
+/// The task line, the description and the comments.
+pub fn task_detail(d: &TaskDetail) -> String {
+    let now = now();
+    let mut s = task_line(&d.task);
+    let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
+    if !d.task.description.trim().is_empty() {
+        let _ = write!(s, "\n\n{}", d.task.description.trim());
+    }
+    if !d.comment_list.is_empty() {
+        s.push_str("\n\ncomments:");
+        for c in &d.comment_list {
+            let kind = match c.kind {
+                CommentKind::Note => "",
+                CommentKind::Question => " QUESTION",
+                CommentKind::Answer => " ANSWER",
+            };
+            if c.questions.is_empty() {
+                let body = c.body.trim().replace('\n', "\n  ");
+                let _ = write!(s, "\n- {} {} ago{kind}: {body}", c.author, age(c.created_at, now));
+            } else {
+                let _ = write!(s, "\n- {} {} ago{kind}:", c.author, age(c.created_at, now));
+                for (i, q) in c.questions.iter().enumerate() {
+                    let _ = write!(s, "\n  {}. {}", i + 1, question_line(q));
+                    if !q.options.is_empty() {
+                        let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
+                        let many = if q.multi_select { " (multi)" } else { "" };
+                        let _ = write!(s, " [options{many}: {}]", labels.join(" | "));
+                    }
+                }
+            }
+        }
+    }
+    s
+}
+
+/// `[Header] question`, or only the question when it has no header.
+fn question_line(q: &kartaro_core::Question) -> String {
+    if q.header.is_empty() { q.question.trim().to_string() } else { format!("[{}] {}", q.header, q.question.trim()) }
+}
+
+/// The answer to the last question, one line for each question:
+/// `1. [Auth] Which timeout? → 60 min; other: text`.
+pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String {
+    let mut s = format!("{reference} answered by {}:", answer.author);
+    if answer.answers.is_empty() {
+        // An answer from before structured questions.
+        let _ = write!(s, " {}", answer.body.trim());
+        return s;
+    }
+    for (i, (q, a)) in question.questions.iter().zip(&answer.answers).enumerate() {
+        let mut value = a.selected.join(", ");
+        if let Some(other) = &a.other {
+            if !value.is_empty() {
+                value.push_str("; ");
+            }
+            let _ = write!(value, "other: {other}");
+        }
+        let _ = write!(s, "\n{}. {} → {value}", i + 1, question_line(q));
+    }
+    s
+}

@@ -1,0 +1,232 @@
+use kartaro_core::*;
+use std::time::Duration;
+
+fn agent(name: &str) -> Actor {
+    Actor::Agent(name.into())
+}
+
+fn setup() -> Service {
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    s
+}
+
+fn add(s: &mut Service, title: &str, f: impl FnOnce(&mut NewTask)) -> Task {
+    let mut n = NewTask { title: title.into(), ..Default::default() };
+    f(&mut n);
+    s.create_task(&Actor::Human, "api", n).unwrap()
+}
+
+fn pid(s: &Service) -> i64 {
+    s.project("api").unwrap().id
+}
+
+#[test]
+fn numbers_and_references() {
+    let mut s = setup();
+    let a = add(&mut s, "a", |_| {});
+    let b = add(&mut s, "b", |n| n.tags = vec!["Auth, ui".into()]);
+    assert_eq!(a.reference, "api#1");
+    assert_eq!(b.reference, "api#2");
+    assert_eq!(b.tags, vec!["auth", "ui"]);
+    assert_eq!(s.task_by_id(a.id).unwrap().unwrap().reference, "api#1");
+    assert!(s.task_by_id(9999).unwrap().is_none());
+}
+
+#[test]
+fn next_task_order_and_skips() {
+    let mut s = setup();
+    let p = pid(&s);
+    add(&mut s, "low", |n| n.priority = Some(3));
+    add(&mut s, "human", |n| {
+        n.priority = Some(0);
+        n.human = true
+    });
+    let blocker = add(&mut s, "blocker", |n| n.status = Some(Status::Backlog));
+    add(&mut s, "waiting", |n| {
+        n.priority = Some(0);
+        n.waits_on = vec![blocker.reference.clone()]
+    });
+    add(&mut s, "default p2", |_| {});
+    add(&mut s, "high", |n| n.priority = Some(1));
+
+    let t = s.next_task("claude", p).unwrap().unwrap();
+    assert_eq!(t.title, "high");
+    assert_eq!(t.status, Status::Doing);
+    assert_eq!(t.owner.as_deref(), Some("claude"));
+    assert_eq!(s.next_task("codex", p).unwrap().unwrap().title, "default p2");
+    assert_eq!(s.next_task("codex", p).unwrap().unwrap().title, "low");
+    assert!(s.next_task("codex", p).unwrap().is_none());
+
+    // The waiting task becomes free when its dependency is done.
+    s.update_task(&Actor::Human, &blocker.reference, TaskUpdate { status: Some(Status::Done), ..Default::default() })
+        .unwrap();
+    assert_eq!(s.next_task("codex", p).unwrap().unwrap().title, "waiting");
+}
+
+#[test]
+fn concurrent_claim_gives_task_once() {
+    let dir = std::env::temp_dir().join(format!("kartaro-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("k.db");
+    let mut s = Service::open(&path).unwrap();
+    s.create_project("api", "").unwrap();
+    s.create_task(&Actor::Human, "api", NewTask { title: "only".into(), ..Default::default() }).unwrap();
+    let p = pid(&s);
+
+    let handles: Vec<_> = (0..8)
+        .map(|i| {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let mut s = Service::open(&path).unwrap();
+                s.next_task(&format!("agent{i}"), p).unwrap().is_some()
+            })
+        })
+        .collect();
+    let wins = handles.into_iter().map(|h| h.join().unwrap()).filter(|w| *w).count();
+    assert_eq!(wins, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agent_cannot_finish_unless_project_allows() {
+    let mut s = setup();
+    let p = pid(&s);
+    add(&mut s, "x", |_| {});
+    let t = s.next_task("claude", p).unwrap().unwrap();
+    let done = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+    let err = s.update_task(&agent("claude"), &t.reference, done.clone()).unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)), "{err}");
+    assert!(err.to_string().contains("use status review"));
+
+    s.set_agents_can_finish("api", true).unwrap();
+    let t = s.update_task(&agent("claude"), &t.reference, done).unwrap();
+    assert_eq!(t.status, Status::Done);
+}
+
+#[test]
+fn agent_create_only_backlog_or_todo() {
+    let mut s = setup();
+    let new = |st| NewTask { title: "t".into(), status: Some(st), ..Default::default() };
+    assert!(s.create_task(&agent("a"), "api", new(Status::Todo)).is_ok());
+    assert!(s.create_task(&agent("a"), "api", new(Status::Backlog)).is_ok());
+    let t = s.create_task(&agent("a"), "api", new(Status::Review));
+    assert!(matches!(t, Err(Error::Forbidden(_))));
+    assert_eq!(s.create_task(&agent("a"), "api", new(Status::Todo)).unwrap().created_by, "a");
+}
+
+#[test]
+fn other_agent_cannot_move_claimed_task() {
+    let mut s = setup();
+    let p = pid(&s);
+    add(&mut s, "x", |_| {});
+    let t = s.next_task("claude", p).unwrap().unwrap();
+    let review = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    assert!(matches!(s.update_task(&agent("codex"), &t.reference, review), Err(Error::Forbidden(_))));
+    // A comment from another agent is fine.
+    let c = TaskUpdate { comment: Some("note".into()), ..Default::default() };
+    assert!(s.update_task(&agent("codex"), &t.reference, c).is_ok());
+}
+
+fn question(text: &str, options: &[&str], multi_select: bool) -> Question {
+    Question {
+        header: String::new(),
+        question: text.into(),
+        options: options
+            .iter()
+            .map(|l| QuestionOption { label: l.to_string(), description: format!("about {l}") })
+            .collect(),
+        multi_select,
+    }
+}
+
+fn answer(selected: &[&str], other: Option<&str>) -> Answer {
+    Answer { selected: selected.iter().map(|s| s.to_string()).collect(), other: other.map(str::to_string) }
+}
+
+#[test]
+fn ask_answer_round_trip() {
+    let mut s = setup();
+    let p = pid(&s);
+    add(&mut s, "x", |_| {});
+    let t = s.next_task("claude", p).unwrap().unwrap();
+    let qs = vec![question("Use Postgres?", &["yes", "no"], false), question("Which clients?", &["web", "cli"], true)];
+
+    assert!(matches!(s.ask_human("codex", &t.reference, &qs), Err(Error::Forbidden(_))));
+    assert!(matches!(s.ask_human("claude", &t.reference, &[]), Err(Error::Invalid(_))));
+    let t = s.ask_human("claude", &t.reference, &qs).unwrap();
+    assert_eq!(t.status, Status::AwaitingHuman);
+    assert!(s.decision(&t.reference).unwrap().is_none());
+    assert!(s.wait_for_decision(&t.reference, Duration::from_millis(150)).unwrap().is_none());
+
+    // A bad answer changes nothing.
+    assert!(s.answer(&t.reference, &[answer(&["yes", "no"], None), answer(&["web"], None)]).is_err());
+    assert_eq!(s.task(&t.reference).unwrap().status, Status::AwaitingHuman);
+
+    let t = s.answer(&t.reference, &[answer(&["yes"], None), answer(&["web", "cli"], Some(" mobile "))]).unwrap();
+    assert_eq!(t.status, Status::Doing);
+    assert_eq!(t.owner.as_deref(), Some("claude"));
+    let (q, a) = s.wait_for_decision(&t.reference, Duration::from_secs(1)).unwrap().unwrap();
+    assert_eq!(q.questions, qs);
+    assert_eq!(a.answers[1].other.as_deref(), Some("mobile"));
+    assert_eq!(a.body, "Use Postgres?: yes\nWhich clients?: web, cli; mobile");
+    assert!(s.answer(&t.reference, &[answer(&["yes"], None)]).is_err(), "the task does not wait anymore");
+
+    let detail = s.task_detail(&t.reference).unwrap();
+    assert_eq!(detail.comment_list[0].questions[0].options[1].description, "about no");
+}
+
+#[test]
+fn update_is_atomic() {
+    let mut s = setup();
+    let t = add(&mut s, "x", |_| {});
+    // Bad dependency: nothing changes, also not the comment.
+    let up = TaskUpdate { comment: Some("hi".into()), waits_on: Some(vec!["api#99".into()]), ..Default::default() };
+    assert!(s.update_task(&Actor::Human, &t.reference, up).is_err());
+    assert_eq!(s.task(&t.reference).unwrap().comments, 0);
+    assert!(s.update_task(&Actor::Human, &t.reference, TaskUpdate::default()).is_err());
+    let empty = TaskUpdate { comment: Some("  ".into()), ..Default::default() };
+    assert!(s.update_task(&Actor::Human, &t.reference, empty).is_err());
+}
+
+#[test]
+fn releasing_clears_owner() {
+    let mut s = setup();
+    let p = pid(&s);
+    add(&mut s, "x", |_| {});
+    let t = s.next_task("claude", p).unwrap().unwrap();
+    let t = s
+        .update_task(&Actor::Human, &t.reference, TaskUpdate { status: Some(Status::Todo), ..Default::default() })
+        .unwrap();
+    assert_eq!(t.owner, None);
+}
+
+#[test]
+fn filters_and_events() {
+    let mut s = setup();
+    let before = s.last_seq().unwrap();
+    add(&mut s, "Fix login", |n| {
+        n.tags = vec!["auth".into()];
+        n.priority = Some(0)
+    });
+    add(&mut s, "Docs", |n| n.status = Some(Status::Backlog));
+    let p = Some(pid(&s));
+    assert_eq!(s.list_tasks(p, "tag:auth").unwrap().len(), 1);
+    assert_eq!(s.list_tasks(p, "priority:<=P1").unwrap().len(), 1);
+    assert_eq!(s.list_tasks(p, "-status:backlog").unwrap()[0].title, "Fix login");
+    assert_eq!(s.list_tasks(p, "login").unwrap().len(), 1);
+    assert_eq!(s.list_tasks(None, "project:api").unwrap().len(), 2);
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(events.iter().all(|e| e.kind == "task.created"));
+}
+
+#[test]
+fn resolves_project_by_path() {
+    let mut s = setup();
+    let dir = std::env::temp_dir().canonicalize().unwrap();
+    s.link_repo("api", &format!("path:{}", dir.display())).unwrap();
+    // temp_dir is not a git repo, so the identity is the path.
+    let p = s.resolve_project(&dir).unwrap();
+    assert_eq!(p.map(|p| p.key), Some("api".into()));
+}

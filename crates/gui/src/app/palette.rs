@@ -1,0 +1,249 @@
+//! The command palette (cmd-k) and the commands it runs.
+
+use gpui::prelude::*;
+use gpui::{App, ClickEvent, Context, Entity, Subscription, Window, div, px};
+use gpui_component::WindowExt;
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::config::ThemeChoice;
+use kartaro_core::{Status, TaskUpdate};
+
+use super::{KartaroApp, Scope};
+use crate::theme;
+
+#[derive(Clone)]
+pub(super) enum Cmd {
+    Move(Status),
+    Project(i64),
+    Inbox,
+    NewCard,
+    Release,
+    ToggleHuman,
+    Priority(Option<u8>),
+    ToggleAgentsFinish,
+    Theme(ThemeChoice),
+    Settings,
+}
+
+impl Cmd {
+    fn icon(&self) -> Icon {
+        match self {
+            Cmd::Move(_) => gpui_kit_assets::IconName::CircleDot.into(),
+            Cmd::Project(_) => IconName::Folder.into(),
+            Cmd::Inbox => IconName::Inbox.into(),
+            Cmd::NewCard => IconName::Plus.into(),
+            Cmd::Release => IconName::Undo2.into(),
+            Cmd::ToggleHuman => IconName::User.into(),
+            Cmd::Priority(_) => IconName::ArrowUp.into(),
+            Cmd::ToggleAgentsFinish => IconName::Bot.into(),
+            Cmd::Theme(ThemeChoice::Light) => IconName::Sun.into(),
+            Cmd::Theme(ThemeChoice::Dark) => IconName::Moon.into(),
+            Cmd::Theme(ThemeChoice::System) => gpui_kit_assets::IconName::Monitor.into(),
+            Cmd::Settings => IconName::Settings2.into(),
+        }
+    }
+
+    /// The key that runs the same action on the board, if one exists.
+    fn key(&self) -> Option<&'static str> {
+        match self {
+            Cmd::NewCard => Some("N"),
+            Cmd::Inbox => Some("I"),
+            _ => None,
+        }
+    }
+}
+
+pub(super) struct PaletteState {
+    pub input: Entity<InputState>,
+    pub selected: usize,
+    _sub: Subscription,
+}
+
+impl KartaroApp {
+    pub(super) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.board_focus.focus(window, cx);
+        let selected = self.selected().map(|t| (t.reference.clone(), t.human));
+        match cmd {
+            Cmd::Move(status) => {
+                if let Some((r, _)) = selected {
+                    self.move_task(&r, status, None, cx);
+                }
+            }
+            Cmd::Project(id) => {
+                self.scope = Some(Scope::Project(id));
+                self.reload(cx);
+            }
+            Cmd::Inbox => {
+                self.scope = Some(Scope::Inbox);
+                self.reload(cx);
+            }
+            Cmd::NewCard => self.open_new_card(Status::Todo, window, cx),
+            Cmd::Release => {
+                if let Some((r, _)) = selected {
+                    self.move_task(&r, Status::Todo, None, cx);
+                }
+            }
+            Cmd::ToggleHuman => {
+                if let Some((r, human)) = selected {
+                    let up = TaskUpdate { human: Some(!human), ..Default::default() };
+                    self.write(cx, |svc| svc.update_task(&kartaro_core::Actor::Human, &r, up));
+                }
+            }
+            Cmd::Priority(p) => {
+                if let Some((r, _)) = selected {
+                    let up = TaskUpdate { priority: Some(p), ..Default::default() };
+                    self.write(cx, |svc| svc.update_task(&kartaro_core::Actor::Human, &r, up));
+                }
+            }
+            Cmd::ToggleAgentsFinish => {
+                if let Some(p) = self.project() {
+                    let (key, value) = (p.key.clone(), !p.agents_can_finish);
+                    self.write(cx, |svc| svc.set_agents_can_finish(&key, value));
+                }
+            }
+            Cmd::Theme(choice) => self.set_theme(choice, window, cx),
+            Cmd::Settings => self.open_settings(window, cx),
+        }
+    }
+
+    pub(super) fn palette_items(&self, cx: &App) -> Vec<(String, Cmd)> {
+        let mut items: Vec<(String, Cmd)> = Vec::new();
+        if self.selected().is_some() {
+            for s in Status::ALL {
+                items.push((format!("Move to {}", s.label()), Cmd::Move(s)));
+            }
+            items.push(("Release task (back to Todo)".into(), Cmd::Release));
+            items.push(("Toggle human-only".into(), Cmd::ToggleHuman));
+            for p in 0..4u8 {
+                items.push((format!("Priority P{p}"), Cmd::Priority(Some(p))));
+            }
+            items.push(("Priority none".into(), Cmd::Priority(None)));
+        }
+        items.push(("New card".into(), Cmd::NewCard));
+        items.push(("Go to Waiting for me".into(), Cmd::Inbox));
+        for p in &self.projects {
+            items.push((format!("Go to project {} ({})", p.name, p.key), Cmd::Project(p.id)));
+        }
+        if let Some(p) = self.project() {
+            let state = if p.agents_can_finish { "on" } else { "off" };
+            items.push((format!("Toggle agents can finish (now {state})"), Cmd::ToggleAgentsFinish));
+        }
+        for choice in ThemeChoice::ALL {
+            items.push((format!("Theme: {}", theme::label(choice)), Cmd::Theme(choice)));
+        }
+        items.push(("Settings".into(), Cmd::Settings));
+        let query = self.palette.as_ref().map(|p| p.input.read(cx).value().to_lowercase()).unwrap_or_default();
+        items.retain(|(label, _)| {
+            let label = label.to_lowercase();
+            query.split_whitespace().all(|w| label.contains(w))
+        });
+        items
+    }
+
+    pub(super) fn open_palette(&mut self, filter: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // The palette does not open on top of a dialog.
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command or search…"));
+        input.update(cx, |s, cx| {
+            s.set_value(filter.to_string(), window, cx);
+            s.focus(window, cx);
+        });
+        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
+            InputEvent::PressEnter { .. } => {
+                let selected = this.palette.as_ref().map_or(0, |p| p.selected);
+                if let Some((_, cmd)) = this.palette_items(cx).into_iter().nth(selected) {
+                    this.run_cmd(cmd, window, cx);
+                }
+            }
+            InputEvent::Change => {
+                if let Some(p) = &mut this.palette {
+                    p.selected = 0;
+                }
+                cx.notify();
+            }
+            _ => {}
+        });
+        self.palette = Some(PaletteState { input, selected: 0, _sub: sub });
+        cx.notify();
+    }
+
+    pub(super) fn render_palette(&self, p: &PaletteState, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let mut list = v_flex().max_h(px(380.)).p_1().overflow_hidden();
+        let items = self.palette_items(cx);
+        if items.is_empty() {
+            list = list.child(div().p_3().text_sm().text_color(theme.muted_foreground).child("No commands"));
+        }
+        for (i, (label, cmd)) in items.into_iter().enumerate().take(14) {
+            let active = i == p.selected;
+            list = list.child(
+                h_flex()
+                    .id(("cmd", i))
+                    .h(px(34.))
+                    .px_2()
+                    .gap_2()
+                    .rounded(theme.radius)
+                    .text_sm()
+                    .when(active, |d| d.bg(theme.accent))
+                    .hover(|d| d.bg(theme.accent))
+                    .child(cmd.icon().small().text_color(theme.muted_foreground))
+                    .child(div().flex_1().truncate().child(label))
+                    .children(cmd.key().map(|k| key_hint(k, cx)))
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, window, cx| this.run_cmd(cmd.clone(), window, cx)),
+                    ),
+            );
+        }
+        div()
+            .id("palette-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .pt(px(96.))
+            .bg(theme.overlay)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.palette = None;
+                this.board_focus.focus(window, cx);
+                cx.notify();
+            }))
+            .child(
+                v_flex()
+                    .id("palette")
+                    .key_context("Palette")
+                    .w(px(560.))
+                    .h_auto()
+                    .rounded(theme.radius_lg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .shadow_2xl()
+                    .overflow_hidden()
+                    // A click inside the palette must not close it.
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .p_2()
+                            .border_b_1()
+                            .border_color(theme.border)
+                            .child(Input::new(&p.input).appearance(false).prefix(Icon::new(IconName::Search).small())),
+                    )
+                    .child(list),
+            )
+    }
+}
+
+/// A key hint, for example "N", in a small box.
+pub(super) fn key_hint(key: &'static str, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .px_1p5()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(cx.theme().border)
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(key)
+}

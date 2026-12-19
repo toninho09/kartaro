@@ -1,0 +1,102 @@
+# MCP server
+
+Code: `crates/mcp/src/lib.rs` (tools), `crates/mcp/src/format.rs` (text replies).
+
+## Start
+
+Agents start `kartaro mcp`. The transport is stdio. The server name is `kartaro`.
+
+Register it with `kartaro connect` (see [cli.md](cli.md)), or by hand as a stdio server with the command `<path>/kartaro mcp`.
+
+## Identity and project
+
+- **Agent name**: the `clientInfo.name` of the MCP handshake. It becomes the task owner.
+- **Project**: the server resolves the project from the git remote of its working directory (the directory where the agent CLI started it).
+  Each tool that needs a project takes an optional `project` argument to override this.
+- Without a linked project the error says: `no project is linked to <dir>. Pass project, or ask the human to run kartaro project link <key> in this repo`.
+
+## Server instructions
+
+The handshake sends these instructions to the agent:
+
+> Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve). Never take tasks marked human. The project comes from the current git repo; pass project only to override.
+
+## Tools
+
+| Tool | Arguments | Reply |
+|---|---|---|
+| `list_projects` | — | One line per project. `*` marks the project of the current repo. |
+| `next_task` | `project?` | Full task, or `no task ready in <key>`. |
+| `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). |
+| `get_task` | `id` | Full task with description and comments. |
+| `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`), `status?` (`todo`/`backlog`), `waits_on?`, `project?` | The new task line. |
+| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?` | The task line. All changes run in one transaction. |
+| `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 1–300) | Blocks. The answers, or `no answer after <n>s; ...`. See [Questions](#questions). |
+| `wait_for_decision` | `id`, `timeout_s?` (default 120, range 1–300) | The answers, or `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. |
+
+`tags` and `waits_on` replace the full list. `waits_on` takes visible IDs (`api#3`).
+
+## Questions
+
+`ask_human` works like the question tool of agent harnesses. The GUI shows the questions as a form on the card.
+
+```json
+{"id": "api#2", "timeout_s": 120, "questions": [
+  {"header": "Timeout", "question": "The session timeout is 15 min. What do we do?",
+   "options": [{"label": "60 min", "description": "Change the timeout to 60 minutes"},
+               {"label": "Refresh token"}]},
+  {"header": "Clients", "question": "Which clients get the change?", "multi_select": true,
+   "options": [{"label": "Web"}, {"label": "iOS"}, {"label": "Android"}]}
+]}
+```
+
+| Field | Rule |
+|---|---|
+| `header` | Optional short label, max 12 characters. |
+| `question` | Required text. |
+| `options` | 0–4 items: `label` (unique, not empty), `description?`. Without options, the human types the answer. |
+| `multi_select` | Optional. The human can select many options. Needs 2 or more options. |
+
+The human can always type another answer ("Other"). Reply:
+
+```
+api#2 answered by human:
+1. [Timeout] The session timeout is 15 min. What do we do? → Refresh token
+2. [Clients] Which clients get the change? → Web, iOS; other: also the CLI
+```
+
+## Reply format
+
+Task line:
+
+```
+api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
+```
+
+Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(ready)`), `comments:3`.
+
+Full task (`get_task`, `next_task`): the task line, the creator and age, the description, then one line per comment.
+
+Project line:
+
+```
+*api "API" open:4 repos:github.com/acme/api
+```
+
+## Errors
+
+A rule error returns a tool result with `isError: true` and the text of the error (see [business-rules.md](business-rules.md)).
+The text tells the agent what to do, for example `use status review`.
+
+## Typical agent loop
+
+1. `next_task` → the agent owns a task in `doing`.
+2. `update_task(id, comment: "...")` to report progress.
+3. If a decision is necessary: `ask_human(id, questions)`. It returns the answers.
+   If the reply is "no answer", call `wait_for_decision` or work on another task.
+4. `update_task(id, status: "review", comment: "summary")`.
+
+## Tests
+
+`crates/mcp/tests/mcp.rs` runs a real `rmcp` client against the server in the same process (duplex stream).
+It covers: `next_task` → `done` refused → `ask_human` with 2 questions (blocks, human answers) → bad questions refused → `ask_human` timeout → `wait_for_decision` → `review` → `create_task` → `list_tasks`.

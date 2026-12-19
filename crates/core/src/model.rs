@@ -1,0 +1,530 @@
+//! Domain types. These types do not know about SQL, MCP or GPUI.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+use crate::Error;
+
+/// The fixed columns of a board, in display order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Backlog,
+    Todo,
+    Doing,
+    AwaitingHuman,
+    Review,
+    Done,
+    Closed,
+}
+
+impl Status {
+    pub const ALL: [Status; 7] = [
+        Status::Backlog,
+        Status::Todo,
+        Status::Doing,
+        Status::AwaitingHuman,
+        Status::Review,
+        Status::Done,
+        Status::Closed,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Backlog => "backlog",
+            Status::Todo => "todo",
+            Status::Doing => "doing",
+            Status::AwaitingHuman => "awaiting_human",
+            Status::Review => "review",
+            Status::Done => "done",
+            Status::Closed => "closed",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Backlog => "Backlog",
+            Status::Todo => "Todo",
+            Status::Doing => "Doing",
+            Status::AwaitingHuman => "Awaiting human",
+            Status::Review => "Review",
+            Status::Done => "Done",
+            Status::Closed => "Closed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Status, Error> {
+        Status::ALL.into_iter().find(|st| st.as_str() == s).ok_or_else(|| {
+            Error::Invalid(format!(
+                "unknown status '{s}'; use one of: backlog, todo, doing, awaiting_human, review, done, closed"
+            ))
+        })
+    }
+
+    /// `true` for the statuses that count as finished.
+    pub fn is_finished(self) -> bool {
+        matches!(self, Status::Done | Status::Closed)
+    }
+
+    pub fn index(self) -> usize {
+        Status::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A task without a priority counts as P2.
+pub const DEFAULT_PRIORITY: u8 = 2;
+
+pub fn parse_priority(s: &str) -> Result<u8, Error> {
+    let digits = s.strip_prefix(['P', 'p']).unwrap_or(s);
+    match digits.parse::<u8>() {
+        Ok(p) if p <= 3 => Ok(p),
+        _ => Err(Error::Invalid(format!("unknown priority '{s}'; use P0, P1, P2 or P3"))),
+    }
+}
+
+/// Who does an action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Actor {
+    Human,
+    Agent(String),
+}
+
+impl Actor {
+    pub fn name(&self) -> &str {
+        match self {
+            Actor::Human => "human",
+            Actor::Agent(name) => name,
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Actor::Human => "human",
+            Actor::Agent(_) => "agent",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Project {
+    pub id: i64,
+    pub key: String,
+    pub name: String,
+    pub agents_can_finish: bool,
+    pub repos: Vec<String>,
+    /// Number of tasks that are not finished.
+    pub open_tasks: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Task {
+    #[serde(skip)]
+    pub id: i64,
+    /// Visible ID, for example `api#12`.
+    #[serde(rename = "id")]
+    pub reference: String,
+    pub project: String,
+    #[serde(skip)]
+    pub project_id: i64,
+    #[serde(skip)]
+    pub number: i64,
+    pub title: String,
+    pub description: String,
+    pub status: Status,
+    #[serde(skip)]
+    pub position: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    pub human: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    pub created_by: String,
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_on: Vec<String>,
+    /// `true` when a task in `waits_on` is not finished.
+    pub waiting: bool,
+    pub comments: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Task {
+    pub fn effective_priority(&self) -> u8 {
+        self.priority.unwrap_or(DEFAULT_PRIORITY)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommentKind {
+    Note,
+    Question,
+    Answer,
+}
+
+impl CommentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CommentKind::Note => "note",
+            CommentKind::Question => "question",
+            CommentKind::Answer => "answer",
+        }
+    }
+
+    pub fn parse(s: &str) -> CommentKind {
+        match s {
+            "question" => CommentKind::Question,
+            "answer" => CommentKind::Answer,
+            _ => CommentKind::Note,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Comment {
+    #[serde(skip)]
+    pub id: i64,
+    pub author: String,
+    pub author_kind: String,
+    pub kind: CommentKind,
+    pub body: String,
+    /// The questions of a `question` comment.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<Question>,
+    /// The answers of an `answer` comment, one for each question, in the same order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<Answer>,
+    pub created_at: i64,
+}
+
+/// Maximum questions in one `ask_human` call.
+pub const MAX_QUESTIONS: usize = 4;
+/// Maximum options in one question.
+pub const MAX_OPTIONS: usize = 4;
+/// Maximum characters in a question header.
+pub const MAX_HEADER_CHARS: usize = 12;
+
+/// A question of an agent to the human, like the question tool of agent harnesses.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Question {
+    /// A short label, for example "Auth". Can be empty.
+    #[serde(default)]
+    pub header: String,
+    pub question: String,
+    /// The choices. The human can always type another answer.
+    #[serde(default)]
+    pub options: Vec<QuestionOption>,
+    /// The human can select more than one option.
+    #[serde(default)]
+    pub multi_select: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QuestionOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// The human answer to one question.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Answer {
+    /// The labels of the selected options.
+    #[serde(default)]
+    pub selected: Vec<String>,
+    /// Free text: the "Other" answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<String>,
+}
+
+/// Checks the questions of an `ask_human` call.
+pub fn check_questions(questions: &[Question]) -> Result<(), Error> {
+    if questions.is_empty() || questions.len() > MAX_QUESTIONS {
+        return Err(Error::Invalid(format!("ask 1 to {MAX_QUESTIONS} questions")));
+    }
+    for (i, q) in questions.iter().enumerate() {
+        let n = i + 1;
+        if q.question.trim().is_empty() {
+            return Err(Error::Invalid(format!("question {n} is empty")));
+        }
+        if q.header.trim().chars().count() > MAX_HEADER_CHARS {
+            return Err(Error::Invalid(format!("header of question {n} is longer than {MAX_HEADER_CHARS} characters")));
+        }
+        if q.options.len() > MAX_OPTIONS {
+            return Err(Error::Invalid(format!("question {n} has more than {MAX_OPTIONS} options")));
+        }
+        for (j, o) in q.options.iter().enumerate() {
+            if o.label.trim().is_empty() {
+                return Err(Error::Invalid(format!("question {n} has an empty option label")));
+            }
+            if q.options[..j].iter().any(|p| p.label.trim() == o.label.trim()) {
+                return Err(Error::Invalid(format!("question {n} has the option '{}' two times", o.label.trim())));
+            }
+        }
+        if q.multi_select && q.options.len() < 2 {
+            return Err(Error::Invalid(format!("question {n} is multi_select and needs 2 or more options")));
+        }
+    }
+    Ok(())
+}
+
+/// Checks the answers against the questions. Returns the answers with trimmed text.
+pub fn check_answers(questions: &[Question], answers: &[Answer]) -> Result<Vec<Answer>, Error> {
+    if answers.len() != questions.len() {
+        return Err(Error::Invalid(format!("give {} answers, one for each question", questions.len())));
+    }
+    let mut out = Vec::with_capacity(answers.len());
+    for (i, (q, a)) in questions.iter().zip(answers).enumerate() {
+        let n = i + 1;
+        for label in &a.selected {
+            if !q.options.iter().any(|o| o.label == *label) {
+                return Err(Error::Invalid(format!("question {n} has no option '{label}'")));
+            }
+        }
+        if !q.multi_select && a.selected.len() > 1 {
+            return Err(Error::Invalid(format!("question {n} accepts only one option")));
+        }
+        let other = a.other.as_deref().map(str::trim).filter(|o| !o.is_empty()).map(str::to_string);
+        if a.selected.is_empty() && other.is_none() {
+            return Err(Error::Invalid(format!("answer question {n}: select an option or type an answer")));
+        }
+        out.push(Answer { selected: a.selected.clone(), other });
+    }
+    Ok(out)
+}
+
+/// The readable text of the answers, one line for each question: `Header: label1, label2; other text`.
+pub fn answer_text(questions: &[Question], answers: &[Answer]) -> String {
+    let mut lines = Vec::with_capacity(answers.len());
+    for (q, a) in questions.iter().zip(answers) {
+        let mut value = a.selected.join(", ");
+        if let Some(other) = &a.other {
+            if !value.is_empty() {
+                value.push_str("; ");
+            }
+            value.push_str(other);
+        }
+        let label = if q.header.trim().is_empty() { q.question.trim() } else { q.header.trim() };
+        lines.push(if questions.len() == 1 { value } else { format!("{label}: {value}") });
+    }
+    lines.join("\n")
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TaskDetail {
+    #[serde(flatten)]
+    pub task: Task,
+    #[serde(rename = "comment_list")]
+    pub comment_list: Vec<Comment>,
+}
+
+/// A change record. The GUI and `wait_for_decision` follow this feed.
+#[derive(Clone, Debug, Serialize)]
+pub struct Event {
+    pub seq: i64,
+    pub kind: String,
+    pub project_id: Option<i64>,
+    pub task_id: Option<i64>,
+    pub created_at: i64,
+}
+
+/// Fields for a new task.
+#[derive(Clone, Debug, Default)]
+pub struct NewTask {
+    pub title: String,
+    pub description: String,
+    pub tags: Vec<String>,
+    pub priority: Option<u8>,
+    /// `None` means `todo`.
+    pub status: Option<Status>,
+    /// Visible IDs, for example `api#3`.
+    pub waits_on: Vec<String>,
+    pub human: bool,
+}
+
+/// Changes for one task. `None` means "do not change".
+#[derive(Clone, Debug, Default)]
+pub struct TaskUpdate {
+    pub status: Option<Status>,
+    pub comment: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    /// `Some(None)` removes the priority.
+    pub priority: Option<Option<u8>>,
+    pub waits_on: Option<Vec<String>>,
+    pub human: Option<bool>,
+    /// Only the GUI sets this (drag and drop).
+    pub position: Option<f64>,
+}
+
+impl TaskUpdate {
+    pub fn is_empty(&self) -> bool {
+        self.status.is_none()
+            && self.comment.is_none()
+            && self.title.is_none()
+            && self.description.is_none()
+            && self.tags.is_none()
+            && self.priority.is_none()
+            && self.waits_on.is_none()
+            && self.human.is_none()
+            && self.position.is_none()
+    }
+}
+
+/// The comment body limit.
+pub const MAX_COMMENT_BYTES: usize = 16 * 1024;
+
+/// Splits `api#12` into (`api`, 12).
+pub fn parse_reference(s: &str) -> Result<(&str, i64), Error> {
+    let bad = || Error::Invalid(format!("bad task id '{s}'; use the form project#number, for example api#12"));
+    let (key, num) = s.trim().split_once('#').ok_or_else(bad)?;
+    let num = num.parse::<i64>().map_err(|_| bad())?;
+    if key.is_empty() {
+        return Err(bad());
+    }
+    Ok((key, num))
+}
+
+/// Returns the unix time in seconds.
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Converts `YYYY-MM-DD` to unix seconds at 00:00 UTC.
+pub fn parse_date(s: &str) -> Option<i64> {
+    let mut parts = s.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Days from civil date (Howard Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146_097 + doe - 719_468) * 86_400)
+}
+
+/// Short relative age, for example `5m`, `3h`, `2d`.
+pub fn age(ts: i64, now: i64) -> String {
+    let s = (now - ts).max(0);
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        3600..86_400 => format!("{}h", s / 3600),
+        _ => format!("{}d", s / 86_400),
+    }
+}
+
+/// A project key made from a project name: lowercase ASCII words joined with `-`.
+/// For example "Public API Gateway" gives `public-api-gateway` and "Ação Rápida" gives `acao-rapida`.
+/// The GUI shows it as a suggestion. The result can be empty (for example for "日本").
+pub fn key_from_name(name: &str) -> String {
+    let mut key = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            c => c,
+        };
+        if c.is_ascii_alphanumeric() {
+            key.push(c);
+        } else if !key.is_empty() && !key.ends_with('-') {
+            key.push('-');
+        }
+    }
+    key.trim_end_matches('-').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates() {
+        assert_eq!(parse_date("1970-01-01"), Some(0));
+        assert_eq!(parse_date("2026-01-01"), Some(1_767_225_600));
+        assert_eq!(parse_date("2026-13-01"), None);
+    }
+
+    #[test]
+    fn references() {
+        assert_eq!(parse_reference("api#12").unwrap(), ("api", 12));
+        assert!(parse_reference("api12").is_err());
+        assert!(parse_reference("#3").is_err());
+    }
+
+    #[test]
+    fn priorities() {
+        assert_eq!(parse_priority("P1").unwrap(), 1);
+        assert_eq!(parse_priority("3").unwrap(), 3);
+        assert!(parse_priority("P4").is_err());
+    }
+
+    #[test]
+    fn keys_from_names() {
+        assert_eq!(key_from_name("Public API Gateway"), "public-api-gateway");
+        assert_eq!(key_from_name("  Ação Rápida! v2 "), "acao-rapida-v2");
+        assert_eq!(key_from_name("web_app"), "web-app");
+        assert_eq!(key_from_name("日本"), "");
+    }
+
+    fn q(options: &[&str], multi: bool) -> Question {
+        Question {
+            header: "Auth".into(),
+            question: "Which?".into(),
+            options: options
+                .iter()
+                .map(|l| QuestionOption { label: l.to_string(), description: String::new() })
+                .collect(),
+            multi_select: multi,
+        }
+    }
+
+    #[test]
+    fn question_checks() {
+        assert!(check_questions(&[]).is_err());
+        assert!(check_questions(&[q(&["a", "b"], false)]).is_ok());
+        assert!(check_questions(&[q(&[], false)]).is_ok());
+        assert!(check_questions(&[q(&["a"], true)]).is_err());
+        assert!(check_questions(&[q(&["a", "a"], false)]).is_err());
+        assert!(check_questions(&[q(&["a", "b", "c", "d", "e"], false)]).is_err());
+        assert!(check_questions(&vec![q(&[], false); 5]).is_err());
+        let long = Question { header: "A very long header".into(), ..q(&[], false) };
+        assert!(check_questions(&[long]).is_err());
+    }
+
+    #[test]
+    fn answer_checks() {
+        let qs = [q(&["a", "b"], false), q(&["x", "y"], true)];
+        let ok = |sel: &[&str], other: Option<&str>| Answer {
+            selected: sel.iter().map(|s| s.to_string()).collect(),
+            other: other.map(str::to_string),
+        };
+        assert!(check_answers(&qs, &[ok(&["a"], None)]).is_err());
+        assert!(check_answers(&qs, &[ok(&["a", "b"], None), ok(&["x"], None)]).is_err());
+        assert!(check_answers(&qs, &[ok(&["z"], None), ok(&["x"], None)]).is_err());
+        assert!(check_answers(&qs, &[ok(&[], Some("  ")), ok(&["x"], None)]).is_err());
+        let a = check_answers(&qs, &[ok(&[], Some(" mine ")), ok(&["x", "y"], Some("z"))]).unwrap();
+        assert_eq!(a[0].other.as_deref(), Some("mine"));
+        assert_eq!(answer_text(&qs, &a), "Auth: mine\nAuth: x, y; z");
+        assert_eq!(answer_text(&qs[..1], &[ok(&["a"], None)]), "a");
+    }
+}

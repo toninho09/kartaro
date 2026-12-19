@@ -1,0 +1,302 @@
+//! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
+
+use std::path::Path;
+use std::process::Command;
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use kartaro_core::config::ThemeChoice;
+use kartaro_core::{Actor, NewTask, Project, Service, Status, db, parse_priority, repo};
+
+#[derive(Parser)]
+#[command(name = "kartaro", version, about = "Kanban board for humans and AI agents. No command opens the board.")]
+struct Cli {
+    /// Print the time to the first frame of the board.
+    #[arg(long)]
+    timing: bool,
+    /// Save a PNG of the board window to this path, then quit.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "PATH")]
+    screenshot: Option<std::path::PathBuf>,
+    /// With --screenshot: open a dialog first: a task (for example api#3), `new-card`, `settings` or `new-project`.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "ID")]
+    open: Option<String>,
+    /// Show the board of this project key.
+    #[arg(long, value_name = "KEY")]
+    project: Option<String>,
+    /// Use this theme for this run only: light, dark or system. The saved choice does not change.
+    #[arg(long, value_name = "THEME", value_parser = parse_theme)]
+    theme: Option<ThemeChoice>,
+    #[command(subcommand)]
+    command: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the MCP server on stdio (agents start this).
+    Mcp,
+    /// Add a task.
+    Add {
+        title: String,
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// Comma-separated tags.
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+        /// P0 (highest) to P3.
+        #[arg(long)]
+        priority: Option<String>,
+        /// backlog, todo (default), review, done, closed.
+        #[arg(long)]
+        status: Option<String>,
+        /// Comma-separated task IDs this task waits on.
+        #[arg(long, value_delimiter = ',')]
+        waits_on: Vec<String>,
+        /// Only a human can take this task.
+        #[arg(long)]
+        human: bool,
+        /// Description (markdown).
+        #[arg(short, long, default_value = "")]
+        description: String,
+    },
+    /// Manage projects.
+    Project {
+        #[command(subcommand)]
+        command: ProjectCmd,
+    },
+    /// Register the kartaro MCP server in the agent CLIs found on this machine.
+    Connect,
+    /// Print all tasks as JSON (default) or markdown.
+    Export {
+        #[arg(long, conflicts_with = "json")]
+        md: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Developer tools.
+    #[command(hide = true)]
+    Dev {
+        #[command(subcommand)]
+        command: DevCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProjectCmd {
+    /// Create a project and link the current repo to it.
+    Add {
+        key: String,
+        #[arg(long, default_value = "")]
+        name: String,
+        /// Do not link the current directory.
+        #[arg(long)]
+        no_link: bool,
+    },
+    /// Link the current repo (or a remote URL) to a project.
+    Link { key: String, remote: Option<String> },
+    /// List projects.
+    List,
+    /// Let agents move tasks to done/closed in a project (on/off).
+    AgentsCanFinish { key: String, value: OnOff },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum DevCmd {
+    /// Create a `seed` project with N tasks, for performance tests.
+    Seed { count: usize },
+}
+
+fn main() -> Result<()> {
+    let started = Instant::now();
+    let cli = Cli::parse();
+    let path = db::default_db_path();
+    match cli.command {
+        None => {
+            #[allow(unused_mut)]
+            let mut opts = kartaro_gui::RunOptions {
+                started: cli.timing.then_some(started),
+                project: cli.project,
+                theme: cli.theme,
+                ..Default::default()
+            };
+            #[cfg(feature = "screenshot")]
+            {
+                opts.screenshot = cli.screenshot;
+                opts.open = cli.open;
+            }
+            kartaro_gui::run(Service::open(&path)?, opts)
+        }
+        Some(Cmd::Mcp) => kartaro_mcp::serve_stdio(path)?,
+        Some(cmd) => run(cmd, &mut Service::open(&path)?)?,
+    }
+    Ok(())
+}
+
+fn current_project(svc: &Service, key: Option<&str>) -> Result<Project> {
+    let cwd = std::env::current_dir()?;
+    Ok(match key {
+        Some(k) => svc.project(k)?,
+        None => svc.resolve_project(&cwd)?.with_context(|| {
+            format!("no project is linked to {}. Use -p <key>, or run `kartaro project add <key>`", cwd.display())
+        })?,
+    })
+}
+
+/// The first identity of the current directory: the main git remote, or the path.
+fn current_identity() -> Result<String> {
+    let cwd = std::env::current_dir()?;
+    repo::identities(&cwd).into_iter().next().context("cannot read the current directory")
+}
+
+fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
+    match cmd {
+        Cmd::Mcp => unreachable!(),
+        Cmd::Add { title, project, tags, priority, status, waits_on, human, description } => {
+            let p = current_project(svc, project.as_deref())?;
+            let new = NewTask {
+                title,
+                description,
+                tags,
+                priority: priority.as_deref().map(parse_priority).transpose()?,
+                status: status.as_deref().map(Status::parse).transpose()?,
+                waits_on,
+                human,
+            };
+            let t = svc.create_task(&Actor::Human, &p.key, new)?;
+            println!("{} [{}] {}", t.reference, t.status, t.title);
+        }
+        Cmd::Project { command } => project(command, svc)?,
+        Cmd::Connect => connect()?,
+        Cmd::Export { md, .. } => export(svc, md)?,
+        Cmd::Dev { command: DevCmd::Seed { count } } => seed(svc, count)?,
+    }
+    Ok(())
+}
+
+fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
+    match cmd {
+        ProjectCmd::Add { key, name, no_link } => {
+            let p = svc.create_project(&key, &name)?;
+            println!("created project {}", p.key);
+            if !no_link {
+                let id = svc.link_repo(&p.key, &current_identity()?)?;
+                println!("linked {id}");
+            }
+        }
+        ProjectCmd::Link { key, remote } => {
+            let remote = match remote {
+                Some(r) => r,
+                None => current_identity()?,
+            };
+            println!("linked {}", svc.link_repo(&key, &remote)?);
+        }
+        ProjectCmd::List => {
+            for p in svc.list_projects()? {
+                let finish = if p.agents_can_finish { "  agents-can-finish" } else { "" };
+                println!("{}  \"{}\"  open:{}{finish}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
+            }
+        }
+        ProjectCmd::AgentsCanFinish { key, value } => {
+            svc.set_agents_can_finish(&key, matches!(value, OnOff::On))?;
+            println!("ok");
+        }
+    }
+    Ok(())
+}
+
+fn export(svc: &Service, md: bool) -> Result<()> {
+    let projects = svc.list_projects()?;
+    if !md {
+        let mut out = Vec::new();
+        for p in &projects {
+            out.push(serde_json::json!({ "project": p, "tasks": svc.list_tasks(Some(p.id), "")? }));
+        }
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    for p in &projects {
+        println!("# {} ({})\n", p.name, p.key);
+        let tasks = svc.list_tasks(Some(p.id), "")?;
+        for s in Status::ALL {
+            let col: Vec<_> = tasks.iter().filter(|t| t.status == s).collect();
+            if col.is_empty() {
+                continue;
+            }
+            println!("## {}\n", s.label());
+            for t in col {
+                let done = if s.is_finished() { "x" } else { " " };
+                let tags = if t.tags.is_empty() { String::new() } else { format!(" `{}`", t.tags.join("` `")) };
+                println!("- [{done}] **{}** {}{tags}", t.reference, t.title);
+            }
+            println!();
+        }
+    }
+    Ok(())
+}
+
+/// Agent CLIs and the arguments that register a stdio MCP server in each.
+fn connect() -> Result<()> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let exe = exe.to_str().context("the binary path is not UTF-8")?;
+    let targets: [(&str, Vec<&str>); 3] = [
+        ("claude", vec!["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
+        ("codex", vec!["mcp", "add", "kartaro", "--", exe, "mcp"]),
+        ("gemini", vec!["mcp", "add", "--scope", "user", "kartaro", exe, "mcp"]),
+    ];
+    let mut found = false;
+    for (bin, args) in targets {
+        if !on_path(bin) {
+            continue;
+        }
+        found = true;
+        let status = Command::new(bin).args(&args).status();
+        match status {
+            Ok(s) if s.success() => println!("{bin}: registered"),
+            Ok(_) => println!("{bin}: failed (maybe kartaro is registered already). Command: {bin} {}", args.join(" ")),
+            Err(e) => println!("{bin}: {e}"),
+        }
+    }
+    if !found {
+        bail!("no agent CLI found (claude, codex, gemini). Register `{exe} mcp` as a stdio MCP server by hand");
+    }
+    Ok(())
+}
+
+fn on_path(bin: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| Path::new(&dir).join(bin).is_file()))
+        .unwrap_or(false)
+}
+
+fn seed(svc: &mut Service, count: usize) -> Result<()> {
+    if svc.project("seed").is_err() {
+        svc.create_project("seed", "Seed (performance test)")?;
+    }
+    let statuses = [Status::Backlog, Status::Todo, Status::Review, Status::Done, Status::Closed];
+    let started = Instant::now();
+    for i in 0..count {
+        let new = NewTask {
+            title: format!("Seed task {i}: improve the thing number {}", i * 7 % 1000),
+            tags: vec![["api", "ui", "db", "docs"][i % 4].to_string()],
+            priority: Some((i % 4) as u8),
+            status: Some(statuses[i % statuses.len()]),
+            ..Default::default()
+        };
+        svc.create_task(&Actor::Human, "seed", new)?;
+    }
+    println!("created {count} tasks in {:?}", started.elapsed());
+    Ok(())
+}
+
+fn parse_theme(s: &str) -> Result<ThemeChoice, String> {
+    ThemeChoice::parse(s).ok_or_else(|| format!("unknown theme {s:?}; use light, dark or system"))
+}

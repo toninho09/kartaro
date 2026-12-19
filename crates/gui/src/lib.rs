@@ -1,0 +1,50 @@
+//! kartaro-gui: the native board window (GPUI).
+
+mod app;
+mod notify;
+mod theme;
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui_component::{Root, TitleBar};
+use kartaro_core::Service;
+use kartaro_core::config::ThemeChoice;
+
+/// Options for `run`.
+#[derive(Default)]
+pub struct RunOptions {
+    /// Print the time to the first frame.
+    pub started: Option<Instant>,
+    /// Save a PNG of the window to this path, then quit. Needs the `screenshot` feature.
+    pub screenshot: Option<PathBuf>,
+    /// Open the panel of this task (for example `api#3`) before the screenshot.
+    pub open: Option<String>,
+    /// Show the board of this project key.
+    pub project: Option<String>,
+    /// Use this theme for this run only. The GUI does not save it.
+    pub theme: Option<ThemeChoice>,
+}
+
+/// Opens the board window and runs until the user quits.
+pub fn run(svc: Service, opts: RunOptions) {
+    gpui_platform::application().with_assets(theme::Assets).run(move |cx: &mut App| {
+        gpui_component::init(cx);
+        theme::init(cx);
+        cx.bind_keys(app::bindings());
+        let bounds = Bounds::centered(None, size(px(1400.), px(860.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(900.), px(560.))),
+            ..TitleBar::window_options()
+        };
+        cx.open_window(options, move |window, cx| {
+            let view = cx.new(|cx| app::KartaroApp::new(svc, opts, window, cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        })
+        .detach();
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        cx.activate(true);
+    });
+}

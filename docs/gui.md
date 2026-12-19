@@ -1,0 +1,175 @@
+# GUI
+
+![Board, dark theme](images/board-dark.png)
+
+Code:
+- `crates/gui/src/lib.rs`: window start, assets, themes.
+- `crates/gui/src/app.rs`: state, data, actions, header and toast.
+- `crates/gui/src/app/`: views. `sidebar.rs`, `board.rs` (columns and cards), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`.
+- `crates/gui/src/theme.rs`: themes, status and priority colors, extra icons. Colors: `crates/gui/themes/kartaro.json`.
+- `crates/gui/src/notify.rs`: notifications.
+
+Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime_shaders`), `gpui-component` 1.0.0 (inputs, buttons, menus, theme), `gpui-kit-assets` 1.0.0 (Lucide icons).
+
+## Layout
+
+```
+┌──────────┬────────────────────────────────────────────────────┐
+│ ● ● ●    │ API                   [Filter…] [+ New card] ⌘K    │
+│ Kartaro  ├───────┬──────┬───────┬──────────┬──────┬──────┬────┤
+│ Waiting 2│Backlog│ Todo │ Doing │ Awaiting │Review│ Done │Clos│
+│ Projects │ cards │      │       │  human   │      │      │ed  │
+│ + New    │       │      │       │          │      │      │    │
+│ Settings │       │      │       │          │      │      │    │
+└──────────┴───────┴──────┴───────┴──────────┴──────┴──────┴────┘
+```
+
+- **Title bar**: integrated (G-10). The macOS window buttons sit on the sidebar. The header row moves the window.
+- **Header**: the view icon and name, the search box, "New card" and "⌘K".
+- **Sidebar** (220 px): "Waiting for me" with a count, the projects (colored square with the first letter, open task count), "New project", and "Settings" at the bottom.
+- **Waiting for me**: tasks in `awaiting_human` or `review` of all projects (`status:awaiting_human,review`).
+- The board is always visible. All work on an item happens in a dialog over the board (see [Dialogs](#dialogs)).
+- **Column header**: status dot, name, count and a "+" button. "+" opens the New card dialog with the status of that column.
+- **Columns**: the 7 fixed statuses, minimum 250 px wide. The board scrolls to the side. Each column is a `uniform_list` (virtual list, row height 86 px). Only visible cards render.
+- **Card**: line 1 the ID and the priority, line 2 the title, line 3 the tags and the owner (`Bot` or `User` icon). The selected card has an accent border. `Awaiting human` cards have an orange bar on the left. Cards that wait on unfinished tasks are dimmed and show a link icon.
+- **Errors**: a toast at the bottom right. It closes after 6 s (G-12).
+
+## Themes
+
+- Light, Dark and System (G-09). The default is System: it follows the macOS appearance and changes with it.
+- Change it in Settings → Appearance, or with the palette commands "Theme: Light", "Theme: Dark", "Theme: System".
+- The GUI saves the choice in `config.toml` (see [architecture.md](architecture.md#config-file)).
+- `kartaro --theme <light|dark|system>` uses a theme for one run and does not save it.
+
+![Board, light theme](images/board-light.png)
+
+## Dialogs
+
+The task, "New card", "Settings" and "New project" open as modal dialogs over the board (G-13, G-14).
+
+- Only one dialog shows at a time. A new dialog closes the open dialog first. The palette does not open while a dialog shows.
+- `Esc`, the close button or a click outside closes a dialog. A closed dialog does not save its fields: click "Save" first.
+
+### Settings
+
+Sidebar "Settings" or the palette command "Settings" opens it.
+
+- **Appearance**: Light / Dark / System.
+- **Project** (when a project board shows): the "Agents can finish" switch, the linked repositories and "Link repository folder…".
+
+![Settings](images/settings-light.png)
+
+### New project
+
+Sidebar "New project" or the empty state button opens it.
+
+- **Name**: required. It shows in the sidebar.
+- **Key**: the GUI makes it from the name (`key_from_name` in `crates/core/src/model.rs`): lowercase ASCII words joined with `-`, accents removed. For example "Public API Gateway" gives `public-api-gateway`. The user can change it. After a change, the key does not follow the name. When the user clears the key, it follows the name again. Task IDs use the key, for example `public-api-gateway#12`.
+- `Enter` in a field or "Create project" creates the project, closes the dialog and shows the new board. An error (for example a key that exists) shows in the dialog.
+
+## Mouse
+
+The user can do all work with the mouse. The keyboard and the palette are shortcuts.
+
+| Work | Control |
+|---|---|
+| Create a project | Sidebar "New project": type the name (the key comes from the name), then "Create project". |
+| Link a repository | Settings → "Link repository folder…": the macOS folder dialog. The GUI links the git remote of that folder (or `path:<folder>` when it has no remote). |
+| Let agents finish tasks | Settings → "Agents can finish" switch. |
+| Change the theme | Settings → Light / Dark / System. |
+| Add a card | "+" on a column or "New card": the New card dialog. |
+| Open a task | Click the card. |
+| Move a task | Drag the card, or the Status menu in the task dialog. |
+| Release a task | "Release" next to the owner in the task dialog. |
+| Edit a task | Task dialog fields, then "Save". |
+| Priority, human only | Priority menu and "Human only" switch. They save at once. |
+| Delete a task | Task dialog "Delete", then "Click again to delete". |
+| Answer a question | The form in Activity: options, "Other answer…", then "Send answer". |
+| Comment | The text area at the bottom, then "Comment". |
+| Close a dialog | "×" at the top, `Esc` or a click outside. |
+| Close an error | "×" on the toast. |
+
+## Empty state
+
+With no projects, the board shows "No projects yet" and a "New project" button.
+
+## Task dialog
+
+![Task dialog](images/task-light.png)
+
+Open it with `Enter` or a click on a card.
+
+- Title: status dot, ID and project.
+- Title and description fields. The description shows as plain text.
+- **Properties**: Status (menu), Priority (menu: None, P0–P3), Owner with "Release", Human only (switch), Tags, Waits on (`api#3, api#7`). Status, priority, "Release" and "Human only" save at once.
+- "Save" saves title, tags, waits on and description. `Enter` in a one-line field also saves.
+- "Delete" needs two clicks. Then the dialog closes.
+- **Activity**: who created the task, then the comments, oldest first, with a `Bot` or `User` icon and the age. A question has an orange mark.
+- **Answer form**: when the task is in `awaiting_human`, the last question shows a form. Each question shows its header, the text, radios (one choice) or checkboxes (many choices) with the option descriptions, and an "Other answer…" field. "Send answer" sends all answers. The task goes back to `doing`. A rule error shows under the form.
+- Answered questions show the options. The selected options have the accent color and a check.
+- The reply box is at the bottom of the dialog. It does not scroll with the body. It adds a comment.
+- With the focus on the dialog (not in a field), `j`/`k` or the up/down arrows show the next or the previous card of the same column. Click an empty part of the dialog to move the focus out of a field.
+
+## New card dialog
+
+Open it with "+" on a column (that status), "New card" in the header, `n`, or the palette (status `todo`). It needs a project board.
+
+- The same fields as the task dialog: title, description, Status, Priority, Human only, Tags, Waits on.
+- The title is required. An error shows in the dialog.
+- "Create card" or `Enter` in a one-line field creates the card. The dialog closes and the board selects the new card.
+
+## Keyboard
+
+| Key | Action |
+|---|---|
+| `h` `j` `k` `l` or arrows | Move the selection. |
+| `Enter` | Open the task dialog. |
+| `n` | Open the New card dialog (status `todo`). |
+| `/` | Focus the search box. |
+| `m` | Palette with "Move to ..." commands. |
+| `i` | Show "Waiting for me". |
+| `cmd-k` | Command palette. |
+| `Esc` | Close the palette or the dialog. |
+| `cmd-q` | Quit. |
+
+## Command palette
+
+Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette closes it.
+
+- Move the selected card to a status.
+- Release the card (move to `todo`, clear the owner).
+- Toggle human-only.
+- Set or clear the priority.
+- Go to a project or to "Waiting for me".
+- New card.
+- Toggle `agents_can_finish` of the current project.
+- Theme: Light, Dark or System.
+- Settings.
+
+## Drag and drop
+
+- Drag a card to another column or to a new place in the same column.
+- A drop on a card puts the dragged card before it. A line above the card shows the drop place.
+- A drop on the empty part of a column moves the card to that column.
+- The new `position` is the middle value between the neighbours.
+
+## Notifications
+
+When the event feed shows a task that moved to `awaiting_human` ("<id> asks you") or `review` ("<id> is ready for review"), the GUI sends a macOS notification.
+The GUI does not notify about changes that the user made in the same window.
+
+## Sync with agents
+
+See [architecture.md](architecture.md#change-detection). The GUI checks every 100 ms and reloads the projects, the visible columns, and the open task.
+
+## Screenshots
+
+Builds with the `screenshot` feature can save a PNG of the window. GPUI draws the frame to an image (`Window::render_to_image`), so macOS screen recording permission is not necessary.
+
+- `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
+- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|new-project] [--theme <theme>]` saves one PNG, then quits.
+- `make shot`, `make docs-shots`: see [development.md](development.md#screenshots).
+
+## Start time
+
+`kartaro --timing` prints the time from process start to the first frame.

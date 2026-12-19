@@ -1,0 +1,37 @@
+# Architecture and data decisions
+
+## A-01 — One binary, no server process
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: One binary `kartaro`. No command opens the GUI. `kartaro mcp` is the MCP server. Other commands are the CLI. There is no daemon.
+- **Reason**: Simple install. Agents work when the GUI is closed.
+
+## A-02 — One global SQLite file
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `~/.kartaro/kartaro.db` holds all projects. `KARTARO_HOME` changes the folder. WAL mode, `busy_timeout = 5000`.
+- **Reason**: The GUI shows all projects. Many processes can read while one writes.
+
+## A-03 — All rules in `Service`, each write records an event
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `kartaro_core::Service` holds all reads, writes and business rules. Each write is one `IMMEDIATE` transaction and adds a row to `events`.
+- **Reason**: One place for rules. The event feed drives the GUI sync and a future share mode.
+
+## A-04 — Change detection with `PRAGMA data_version`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Readers check `PRAGMA data_version` every 100 ms. When it changes, they read `events` after their cursor.
+- **Reason**: The check costs microseconds. No file watcher and no IPC.
+
+## A-05 — Migrations with `user_version`
+
+- **Date**: 2026-12-19 · **Status**: Changed (the plan said `rusqlite_migration`)
+- **Decision**: A list of SQL strings in `crates/core/src/db.rs`. `PRAGMA user_version` stores the applied count.
+- **Reason**: Same result with one dependency less.
+
+## A-06 — `config.toml`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `config.toml` in the data folder holds the GUI theme: `[gui]` `theme = "light" | "dark" | "system"`. The default is `system`. Code: `crates/core/src/config.rs`.
+- **Reason**: The theme choice must stay after a restart. The database is for board data, not for settings of one user.

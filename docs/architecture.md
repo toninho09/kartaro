@@ -1,0 +1,93 @@
+# Architecture
+
+## Goal
+
+Kartaro is a kanban board that humans and AI agents share.
+Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
+
+## Crates
+
+| Crate | Path | Content | Depends on |
+|---|---|---|---|
+| `kartaro-core` | `crates/core` | Model, SQLite, business rules, events, search, repo identity. | `rusqlite` (bundled), `serde` |
+| `kartaro-mcp` | `crates/mcp` | MCP server over stdio (`rmcp`), text replies. | core |
+| `kartaro-gui` | `crates/gui` | GPUI app, macOS notifications. | core, `gpui`, `gpui-component` |
+| `kartaro` | `crates/cli` | The binary. `clap` commands. | core, mcp, gui |
+
+`kartaro-core` has no GPUI dependency. The core and MCP tests compile without the GUI.
+
+### Core modules
+
+| File | Content |
+|---|---|
+| `crates/core/src/model.rs` | `Status`, `Actor`, `Project`, `Task`, `Comment`, `Event`, `NewTask`, `TaskUpdate`, ID and date helpers. |
+| `crates/core/src/db.rs` | Data folder, connection, PRAGMAs, migrations. |
+| `crates/core/src/service.rs` | `Service`: all reads and writes. |
+| `crates/core/src/filter.rs` | Search parser to SQL `WHERE` with parameters. |
+| `crates/core/src/repo.rs` | Directory → repository identities. |
+
+## Processes
+
+```
+            ┌──────────────┐        ┌──────────────────┐
+ human ───► │ kartaro      │        │ kartaro mcp      │ ◄─── agent (stdio)
+            │ (GUI)        │        │ (one per agent)  │
+            └──────┬───────┘        └────────┬─────────┘
+                   │      kartaro-core       │
+                   └──────────┬──────────────┘
+                              ▼
+                  ~/.kartaro/kartaro.db (SQLite, WAL)
+```
+
+- `kartaro` with no command opens the GUI.
+- Each agent CLI starts its own `kartaro mcp` process.
+- There is no server process. The GUI can be closed. Agents still work.
+- Set `KARTARO_HOME` to use a different data folder.
+
+## Write path
+
+1. A caller (GUI, MCP, CLI) calls one `Service` method.
+2. The method starts a `BEGIN IMMEDIATE` transaction. The write lock comes first, so the checks see the same data as the writes.
+3. The method checks the business rules (see [business-rules.md](business-rules.md)).
+4. The method writes the change and one or more rows in `events`.
+5. The method commits and returns the new `Task`.
+
+The GUI and the MCP server do not contain business rules. They only call `Service`.
+
+## Event feed
+
+Each write adds rows to `events` with an increasing `seq`. Kinds:
+`project.created`, `project.updated`, `task.created`, `task.moved`, `task.updated`, `task.deleted`, `comment.added`.
+
+- `Service::last_seq()` returns the newest `seq`.
+- `Service::events_since(seq)` returns the events after `seq`. It returns `None` when the cursor is older than the oldest kept event. Then the reader must read everything again.
+- `Service::prune_events()` keeps the last 5,000 events (`EVENT_RETENTION`). Only the GUI calls it, at start.
+
+A future share mode can serve this feed over HTTP. No other change is necessary for that.
+
+## Change detection
+
+SQLite changes `PRAGMA data_version` when another connection commits. The check costs microseconds.
+
+- **GUI**: a timer on the GPUI foreground executor checks `data_version` every 100 ms.
+  When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.
+  After its own writes, the GUI moves its cursor to `last_seq()`. So it does not notify the user about the user's own actions.
+- **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and check `data_version` every 100 ms until the answer comes or the timeout ends. Other tools of the same server keep working.
+
+## Concurrency
+
+- WAL mode: readers do not block the writer.
+- `busy_timeout = 5000`: a writer waits up to 5 s for the lock.
+- The claim in `next_task` runs inside one `IMMEDIATE` transaction. Two agents never get the same task. The test `concurrent_claim` in `crates/core/tests/service.rs` proves this with 8 threads.
+
+## Config file
+
+`config.toml` is in the data folder (`~/.kartaro/` or `$KARTARO_HOME`). Code: `crates/core/src/config.rs`.
+
+```toml
+[gui]
+theme = "system"   # light, dark or system
+```
+
+- No file: the default values.
+- A bad file: the GUI shows an error toast and uses the default values. It writes the file again only when the user changes a setting.

@@ -1,0 +1,66 @@
+# Business rules
+
+All rules are in `crates/core/src/service.rs`. The GUI and the MCP server do not check rules.
+An actor is `Actor::Human` or `Actor::Agent(name)`. The agent name is the MCP `clientInfo.name` (for example `claude-code`).
+
+## 1. Claim (`next_task`)
+
+1. Select tasks in `todo` of the project, with no owner, not human-only, and not waiting.
+2. Order by priority (no priority = P2), then by position.
+3. Move the first task to `doing` and set the owner to the agent, in the same `IMMEDIATE` transaction.
+
+The claim does not expire. To take a task from an agent that stopped, a human moves it to `todo` (or uses "Release" in the palette). That clears the owner.
+
+## 2. Question (`ask_human`)
+
+- Only the owner can ask. The task must be in `doing`.
+- One call asks 1–4 questions. Each question has an optional `header` (max 12 characters), the text, 0–4 options (`label` + optional `description`) and `multi_select`.
+- Option labels are not empty and are unique in a question. `multi_select` needs 2 or more options.
+- The questions are one `question` comment (`data` = questions JSON).
+- The task moves to `awaiting_human`. The owner stays.
+- An agent cannot move a task to `awaiting_human` with `update_task`. It must use `ask_human`.
+
+## 3. Answer (`answer`)
+
+- Only the human answers (GUI). The task must be in `awaiting_human`.
+- The answer has one item for each question: the selected labels and an optional "other" text.
+- Each item needs a selected label or other text. A single-select question takes max 1 label. Labels must exist in the question.
+- The answer is an `answer` comment (`data` = answers JSON, body = readable text).
+- The task moves to `doing` with the same owner.
+- `ask_human` blocks until the answer (default 120 s, max 300 s). On timeout, the task stays in `awaiting_human`.
+- `wait_for_decision` returns the first `answer` after the last `question`.
+
+## 4. Finish
+
+- An agent can move a task to `done` or `closed` only if the project has `agents_can_finish = true`.
+- The default is `false`. Then the error is: `agents cannot finish tasks in project '<key>'; use status review`.
+- Humans can always move a task to any status.
+
+## 5. Create
+
+- Agents create tasks only in `backlog` or `todo`. Other statuses give: `agents create tasks only in backlog or todo`.
+- `created_by` keeps the name of the creator (`human` or the agent name).
+
+## 6. Dependencies (`waits_on`)
+
+- A task waits while one of its `waits_on` tasks is not finished (`done`/`closed`).
+- `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
+- The GUI dims waiting cards.
+- A task cannot wait on itself.
+
+## 7. Events
+
+Every write adds an event in the same transaction (see [architecture.md](architecture.md#event-feed)).
+
+## Other rules
+
+| Rule | Error text |
+|---|---|
+| An agent cannot change a task that another agent owns. It can still add a comment. | `<id> belongs to <owner>` |
+| An agent cannot take a human-only task. | `<id> is for humans only` |
+| Moving a task to `todo` or `backlog` clears the owner. | — |
+| An agent that moves a task to `doing` becomes the owner. | — |
+| Agents cannot delete tasks. | `agents cannot delete tasks; use status closed or review` |
+| Title cannot be empty. | `title cannot be empty` |
+| `update_task` needs at least one change. | `nothing to change` |
+| Comment body limit is 16 KiB. | — |

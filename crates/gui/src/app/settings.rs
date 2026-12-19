@@ -1,0 +1,95 @@
+//! The body of the "Settings" dialog: appearance and the settings of the current project.
+
+use gpui::FontWeight;
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, div};
+use gpui_component::button::{Button, ButtonGroup};
+use gpui_component::switch::Switch;
+use gpui_component::{ActiveTheme, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
+use kartaro_core::config::ThemeChoice;
+
+use super::{KartaroApp, section_label};
+use crate::theme;
+
+impl KartaroApp {
+    pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut group = ButtonGroup::new("theme").outline().small();
+        for (i, choice) in ThemeChoice::ALL.into_iter().enumerate() {
+            let icon: Icon = match choice {
+                ThemeChoice::Light => IconName::Sun.into(),
+                ThemeChoice::Dark => IconName::Moon.into(),
+                ThemeChoice::System => gpui_kit_assets::IconName::Monitor.into(),
+            };
+            group = group
+                .child(Button::new(("theme", i)).icon(icon).label(theme::label(choice)).selected(self.theme == choice));
+        }
+        let group = group.on_click(cx.listener(|this, clicked: &Vec<usize>, window, cx| {
+            if let Some(choice) = clicked.first().and_then(|i| ThemeChoice::ALL.get(*i)) {
+                this.set_theme(*choice, window, cx);
+            }
+        }));
+
+        let project = self.project().map(|p| {
+            let key = p.key.clone();
+            let mut repos = v_flex().gap_1();
+            if p.repos.is_empty() {
+                repos = repos.child(div().text_sm().text_color(cx.theme().muted_foreground).child("No repository"));
+            }
+            for r in &p.repos {
+                repos = repos.child(
+                    h_flex()
+                        .gap_2()
+                        .text_sm()
+                        .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall())
+                        .child(div().truncate().child(r.clone())),
+                );
+            }
+            v_flex()
+                .gap_3()
+                .child(section_label("Project", cx))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} ({})", p.name, p.key)))
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            v_flex().flex_1().child(div().text_sm().child("Agents can finish")).child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Agents can move tasks to Done and Closed."),
+                            ),
+                        )
+                        .child(Switch::new("agents-finish").checked(p.agents_can_finish).on_click(cx.listener(
+                            move |this, value: &bool, _, cx| {
+                                let (key, value) = (key.clone(), *value);
+                                this.write(cx, |svc| svc.set_agents_can_finish(&key, value));
+                            },
+                        ))),
+                )
+                .child(div().text_sm().child("Repositories"))
+                .child(repos)
+                .child(
+                    h_flex().child(
+                        Button::new("link-repo")
+                            .icon(IconName::Folder)
+                            .label("Link repository folder…")
+                            .outline()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_repo_folder(cx))),
+                    ),
+                )
+        });
+        v_flex()
+            .gap_6()
+            .pb_2()
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(section_label("Appearance", cx))
+                    .child(div().text_sm().child("Theme"))
+                    .child(group),
+            )
+            .children(project)
+            .into_any_element()
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "kartaro"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native kanban board shared by humans and AI agents, with MCP."
+
+[[bin]]
+name = "kartaro"
+path = "src/main.rs"
+
+[dependencies]
+kartaro-core.workspace = true
+kartaro-mcp.workspace = true
+kartaro-gui.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+serde_json.workspace = true
+anyhow.workspace = true
+
+[features]
+# Adds `--screenshot`, `--open` and cmd-shift-s in the GUI. For development and docs only.
+screenshot = ["kartaro-gui/screenshot"]

@@ -1,0 +1,396 @@
+//! The task dialog and the "New card" dialog. Both use the same task fields.
+
+use gpui::FontWeight;
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, KeyDownEvent, SharedString, div, px};
+use gpui_component::WindowExt;
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, Textarea};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::switch::Switch;
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::{CommentKind, Status, TaskUpdate, age, now};
+
+use super::{KartaroApp, dot, question, section_label};
+use crate::theme;
+
+const LABEL_W: f32 = 92.;
+
+/// Runs when the user selects a value in a property menu.
+type OnPick<T> = fn(&mut KartaroApp, T, &mut Context<KartaroApp>);
+
+impl KartaroApp {
+    // ------------------------------------------------------------ task dialog
+
+    pub(super) fn render_detail_title(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(t) = self.detail.as_ref().map(|d| &d.task) else { return div().into_any_element() };
+        h_flex()
+            .gap_2()
+            .text_sm()
+            .child(dot(theme::status_color(t.status, cx), 8.))
+            .child(div().font_weight(FontWeight::MEDIUM).child(t.reference.clone()))
+            .child(div().text_color(cx.theme().muted_foreground).child(t.project.clone()))
+            .into_any_element()
+    }
+
+    pub(super) fn render_detail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(d) = self.detail.clone() else {
+            return muted("This task does not exist anymore.", cx);
+        };
+        let t = &d.task;
+        let waiting_answer = t.status == Status::AwaitingHuman;
+        let status = status_menu(
+            t.status,
+            |this, s, cx| {
+                if let Some(r) = this.detail.as_ref().map(|d| d.task.reference.clone()) {
+                    this.move_task(&r, s, None, cx);
+                }
+            },
+            cx,
+        );
+        let priority = priority_menu(
+            t.priority,
+            |this, p, cx| {
+                this.update_selected(TaskUpdate { priority: Some(p), ..Default::default() }, cx);
+            },
+            cx,
+        );
+        let owner = match &t.owner {
+            Some(o) => {
+                let icon = if o == "human" { IconName::User } else { IconName::Bot };
+                h_flex()
+                    .gap_2()
+                    .child(Icon::new(icon).small())
+                    .child(div().text_sm().child(o.clone()))
+                    .child(
+                        Button::new("release")
+                            .icon(IconName::Undo2)
+                            .label("Release")
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Release to Todo")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(r) = this.detail.as_ref().map(|d| d.task.reference.clone()) {
+                                    this.move_task(&r, Status::Todo, None, cx);
+                                }
+                            })),
+                    )
+                    .into_any_element()
+            }
+            None => muted("Nobody", cx),
+        };
+        let human = Switch::new("human").checked(t.human).small().on_click(cx.listener(|this, value: &bool, _, cx| {
+            this.update_selected(TaskUpdate { human: Some(*value), ..Default::default() }, cx);
+        }));
+        let properties = v_flex()
+            .gap_1()
+            .child(property("Status", status, cx))
+            .child(property("Priority", priority, cx))
+            .child(property("Owner", owner, cx))
+            .child(property("Human only", human.into_any_element(), cx))
+            .child(property("Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
+            .child(property("Waits on", self.waits_field(t.waiting, cx), cx));
+
+        let mut activity = v_flex().gap_3();
+        let now = now();
+        let last_question = d.comment_list.iter().rposition(|c| c.kind == CommentKind::Question);
+        for (i, c) in d.comment_list.iter().enumerate() {
+            let question = c.kind == CommentKind::Question;
+            let icon = if c.author_kind == "human" { IconName::User } else { IconName::Bot };
+            let kind = match c.kind {
+                CommentKind::Question => Some("asked"),
+                CommentKind::Answer => Some("answered"),
+                CommentKind::Note => None,
+            };
+            let mut body = v_flex().flex_1().min_w_0().gap_1().child(
+                h_flex()
+                    .gap_1()
+                    .text_xs()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(c.author.clone()))
+                    .children(kind.map(|k| div().text_color(cx.theme().muted_foreground).child(k)))
+                    .child(
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("· {} ago", age(c.created_at, now))),
+                    ),
+            );
+            body = if question && waiting_answer && Some(i) == last_question && !c.questions.is_empty() {
+                body.child(self.render_answer_form(c, cx))
+            } else if question && !c.questions.is_empty() {
+                let answer = d.comment_list[i + 1..].iter().find(|a| a.kind == CommentKind::Answer);
+                body.child(question::render_answered(c, answer, cx))
+            } else if c.kind == CommentKind::Answer && !c.answers.is_empty() {
+                // The question above shows the selected options.
+                body.child(muted("Sent the answer", cx))
+            } else {
+                body.child(div().text_sm().child(c.body.clone()))
+            };
+            activity = activity.child(
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(px(24.))
+                            .flex_none()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(if question { theme::question_color() } else { cx.theme().muted })
+                            .child(Icon::new(icon).xsmall().text_color(if question {
+                                gpui::white()
+                            } else {
+                                cx.theme().muted_foreground
+                            })),
+                    )
+                    .child(body),
+            );
+        }
+        if d.comment_list.is_empty() {
+            activity = activity.child(muted("No activity yet", cx));
+        }
+
+        let created = format!("Created by {} · {} ago", t.created_by, age(t.created_at, now));
+        let delete_label = if self.confirm_delete { "Click again to delete" } else { "Delete" };
+
+        v_flex()
+            .id("detail")
+            .key_context("TaskDialog")
+            .track_focus(&self.task_focus)
+            .on_key_down(cx.listener(Self::on_task_key))
+            .gap_4()
+            .pb_2()
+            .child(self.task_text(cx))
+            .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(Button::new("save").icon(IconName::Check).label("Save").primary().small().on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.save_detail(cx);
+                        }),
+                    ))
+                    .child(
+                        Button::new("delete")
+                            .icon(IconName::Delete)
+                            .label(delete_label)
+                            .danger()
+                            .when(!self.confirm_delete, |b| b.ghost())
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(section_label("Activity", cx))
+                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(created))
+                    .child(activity),
+            )
+            .into_any_element()
+    }
+
+    /// The reply box under the task dialog body. It adds a comment. Answers use the form in Activity.
+    pub(super) fn render_detail_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(Textarea::new(&self.reply))
+            .child(
+                h_flex().justify_end().child(
+                    Button::new("send")
+                        .label("Comment")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// With the focus on the dialog body (not in a field), `j`/`k` and the up/down arrows select
+    /// the next or the previous card of the column and show it.
+    fn on_task_key(&mut self, ev: &KeyDownEvent, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if !self.task_focus.is_focused(window) || ev.keystroke.modifiers.modified() {
+            return;
+        }
+        let (c, r) = self.cursor;
+        let row = match ev.keystroke.key.as_str() {
+            "j" | "down" => (r + 1).min(self.columns[c].len().saturating_sub(1)),
+            "k" | "up" => r.saturating_sub(1),
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.select(c, row, window, cx);
+    }
+
+    // --------------------------------------------------------- new card dialog
+
+    pub(super) fn render_new_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(n) = &self.new_card else { return div().into_any_element() };
+        let status = status_menu(
+            n.status,
+            |this, s, cx| {
+                if let Some(n) = &mut this.new_card {
+                    n.status = s;
+                }
+                cx.notify();
+            },
+            cx,
+        );
+        let priority = priority_menu(
+            n.priority,
+            |this, p, cx| {
+                if let Some(n) = &mut this.new_card {
+                    n.priority = p;
+                }
+                cx.notify();
+            },
+            cx,
+        );
+        let human = Switch::new("new-human").checked(n.human).small().on_click(cx.listener(|this, v: &bool, _, cx| {
+            if let Some(n) = &mut this.new_card {
+                n.human = *v;
+            }
+            cx.notify();
+        }));
+        let error = n.error.clone();
+        let properties = v_flex()
+            .gap_1()
+            .child(property("Status", status, cx))
+            .child(property("Priority", priority, cx))
+            .child(property("Human only", human.into_any_element(), cx))
+            .child(property("Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
+            .child(property("Waits on", self.waits_field(false, cx), cx));
+        v_flex()
+            .gap_4()
+            .pb_2()
+            .child(self.task_text(cx))
+            .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
+            .children(error.map(|e| div().text_sm().text_color(cx.theme().danger).child(e)))
+            .into_any_element()
+    }
+
+    pub(super) fn render_new_card_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        h_flex()
+            .w_full()
+            .gap_2()
+            .justify_end()
+            .child(Button::new("card-cancel").label("Cancel").ghost().small().on_click(|_, window, cx| {
+                window.close_dialog(cx);
+            }))
+            .child(
+                Button::new("card-create")
+                    .icon(IconName::Plus)
+                    .label("Create card")
+                    .primary()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.create_card(window, cx))),
+            )
+            .into_any_element()
+    }
+
+    // ----------------------------------------------------------------- shared
+
+    /// The large title field and the description.
+    fn task_text(&self, _cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(Input::new(&self.title_input).appearance(false)),
+            )
+            .child(Textarea::new(&self.description).appearance(false))
+    }
+
+    /// The "Waits on" field. With `waiting`, a warning shows under it.
+    fn waits_field(&self, waiting: bool, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(Input::new(&self.waits_input).small())
+            .when(waiting, |d| {
+                d.child(
+                    h_flex()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(cx.theme().warning)
+                        .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall())
+                        .child("Waits on tasks that are not finished"),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+/// A menu button for the status. `on_pick` runs with the selected status.
+fn status_menu(current: Status, on_pick: OnPick<Status>, cx: &mut Context<KartaroApp>) -> AnyElement {
+    let weak = cx.entity().downgrade();
+    Button::new("status")
+        .child(
+            h_flex()
+                .gap_2()
+                .child(dot(theme::status_color(current, cx), 8.))
+                .child(current.label())
+                .child(Icon::new(IconName::ChevronDown).xsmall()),
+        )
+        .ghost()
+        .small()
+        .dropdown_menu(move |mut menu, _, _| {
+            for s in Status::ALL {
+                let weak = weak.clone();
+                menu = menu.item(PopupMenuItem::new(s.label()).checked(s == current).on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| on_pick(this, s, cx));
+                }));
+            }
+            menu
+        })
+        .into_any_element()
+}
+
+/// A menu button for the priority: None or P0–P3. `on_pick` runs with the selected priority.
+fn priority_menu(current: Option<u8>, on_pick: OnPick<Option<u8>>, cx: &mut Context<KartaroApp>) -> AnyElement {
+    let weak = cx.entity().downgrade();
+    let label = |p: Option<u8>| p.map_or("None".to_string(), |p| format!("P{p}"));
+    Button::new("priority")
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .when(current.is_some(), |d| d.text_color(theme::priority_color(current, cx)))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label(current)),
+                )
+                .child(Icon::new(IconName::ChevronDown).xsmall()),
+        )
+        .ghost()
+        .small()
+        .dropdown_menu(move |mut menu, _, _| {
+            for p in [None, Some(0u8), Some(1), Some(2), Some(3)] {
+                let weak = weak.clone();
+                menu = menu.item(PopupMenuItem::new(label(p)).checked(p == current).on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| on_pick(this, p, cx));
+                }));
+            }
+            menu
+        })
+        .into_any_element()
+}
+
+/// A property row: a fixed-width label, then the value.
+fn property(label: &'static str, value: AnyElement, cx: &Context<KartaroApp>) -> impl IntoElement + use<> {
+    h_flex()
+        .min_h(px(32.))
+        .gap_2()
+        .child(div().w(px(LABEL_W)).flex_none().text_sm().text_color(cx.theme().muted_foreground).child(label))
+        .child(h_flex().flex_1().min_w_0().child(value))
+}
+
+/// Muted small text.
+fn muted(text: impl Into<SharedString>, cx: &Context<KartaroApp>) -> AnyElement {
+    div().text_sm().text_color(cx.theme().muted_foreground).child(text.into()).into_any_element()
+}
