@@ -368,6 +368,9 @@ impl KartaroMcp {
         let filter = replace_mine(query, &agent);
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
+            if p.paused {
+                return Ok(format::project_paused(&p.key));
+            }
             match svc.next_task(&agent, p.id, &filter)? {
                 Some(t) => Ok(format::task_detail(&svc.task_detail(&t.reference)?)),
                 None if query.is_empty() => Ok(format!("no task ready in {}", p.key)),

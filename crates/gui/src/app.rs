@@ -1361,6 +1361,19 @@ impl KartaroApp {
                     })
                 })
                 .when(selecting, |d| d.child(self.render_selection_bar(cx)))
+                .children(self.project().map(|p| {
+                    let key = p.key.clone();
+                    let paused = p.paused;
+                    Button::new("pause-agents")
+                        .icon(if paused { IconName::Play } else { IconName::Pause })
+                        .ghost()
+                        .small()
+                        .tooltip(if paused { "Resume agents" } else { "Pause agents" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let key = key.clone();
+                            this.write(cx, |svc| svc.set_paused(&Actor::Human, &key, !paused));
+                        }))
+                }))
                 .child(
                     Button::new("commands")
                         .label("⌘K")

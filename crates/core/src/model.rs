@@ -122,6 +122,8 @@ pub struct Project {
     pub open_tasks: i64,
     /// `true` when the project is archived: hidden from the sidebar and the lists.
     pub archived: bool,
+    /// `true` when the agents cannot claim new tasks of the project.
+    pub paused: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -78,3 +78,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: An archived project leaves the sidebar and `list_projects` (Service and MCP) always. Its tasks stay. `next_task` and task lists across all projects ignore archived projects. `resolve_project` still returns an archived project. `create_task` in an archived project gives `project '<key>' is archived`. `delete_project` needs no tasks, or `--force`; only a human deletes a project. The GUI Settings has "Archive"/"Unarchive", "Delete project" with two clicks, and an "Archived projects" list with "Unarchive". The CLI has `project archive <key> on|off` and `project delete <key> [--force]`.
 - **Reason**: An old project does not fill the sidebar. Its tasks are not lost. A project with tasks needs a clear second step to delete.
+
+## P-14 — Pause the agents of a project
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A project has `paused` (`projects.paused`, default 0). A paused project gives no new task: the MCP `next_task` reads the project and replies `project '<key>' is paused by the human; no task`; the card does not change. An agent that has a task can still use `update_task`, `ask_human` and comments on that task. Only a human pauses or resumes the project; an agent gives `agents cannot pause or resume a project`. `Service::set_paused(actor, key, value)` runs in one `IMMEDIATE` transaction and records the event `project.paused`. The GUI header has a pause button (Pause when active, Play when paused, tooltips "Pause agents" / "Resume agents"), the palette has "Pause agents in <project>" and "Resume agents in <project>", and the sidebar project row shows a pause icon in place of the letter.
+- **Reason**: A human stops the agents for one project with one click, without closing the project or stopping the running work.

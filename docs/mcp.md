@@ -26,7 +26,7 @@ The handshake sends these instructions to the agent:
 | Tool | Arguments | Reply |
 |---|---|---|
 | `list_projects` | — | One line per project. `*` marks the project of the current repo. Archived projects are not listed. |
-| `next_task` | `project?`, `query?` | Full task, or `no task ready in <key>` (with a query: `no task ready in <key> for <query>`). |
+| `next_task` | `project?`, `query?` | Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), or `project '<key>' is paused by the human; no task` when the project is paused. |
 | `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
 | `get_task` | `id` | Full task with description and comments. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `project?` | The new task line. |
@@ -46,6 +46,8 @@ In `list_tasks` and `next_task`, the MCP server replaces the token `is:mine` (an
 `next_task` takes an optional `query` that limits the claim. The filter runs before the claim rules. A bad `query` gives an error and claims nothing. When no task matches, the reply names the query.
 
 An archived project is not in `list_projects`. `create_task` in an archived project gives: `project <key> is archived`.
+
+A paused project gives no task to `next_task`: the reply is `project '<key>' is paused by the human; no task` and the card does not change. `update_task`, `ask_human`, `get_task` and comments continue.
 
 ## Questions
 

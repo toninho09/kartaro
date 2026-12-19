@@ -15,6 +15,11 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
         .join("\n")
 }
 
+/// The reply of `next_task` when the project is paused (P-14).
+pub fn project_paused(key: &str) -> String {
+    format!("project '{key}' is paused by the human; no task")
+}
+
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
 /// Fields with default values are left out.
 pub fn task_line(t: &Task) -> String {

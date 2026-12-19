@@ -560,3 +560,20 @@ fn tags_and_owners_for_the_filter() {
     assert!(s.tags(Some(empty.id)).unwrap().is_empty());
     assert!(s.owners(Some(empty.id)).unwrap().is_empty());
 }
+
+#[test]
+fn pause_project_is_human_only_and_records_event() {
+    let mut s = setup();
+    let before = s.last_seq().unwrap();
+    let err = s.set_paused(&agent("claude"), "api", true).unwrap_err();
+    assert!(err.to_string().contains("agents cannot pause or resume a project"), "{err}");
+    assert!(!s.project("api").unwrap().paused);
+    s.set_paused(&Actor::Human, "api", true).unwrap();
+    assert!(s.project("api").unwrap().paused);
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "project.paused");
+    s.set_paused(&Actor::Human, "api", false).unwrap();
+    assert!(!s.project("api").unwrap().paused);
+    assert!(s.set_paused(&Actor::Human, "nope", true).is_err());
+}

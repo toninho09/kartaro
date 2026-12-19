@@ -26,8 +26,8 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 ```
 
 - **Title bar**: integrated (G-10). The macOS window buttons sit on the sidebar. The header row moves the window.
-- **Header**: the view icon and name, the search box, the "Group" menu, "New card" and "⌘K". With the caret right after a prefix (for example `tag:` or `status:`), the search box shows up to 8 matching values under it (G-35, [search.md](search.md#autocomplete)). `↑`/`↓` move in the list, `Tab` or `Enter` complete the value and add a space, `Esc` closes the list (a second `Esc` clears the focus). With terms in the filter, a row under the header shows one chip per term with an `×` that removes the term, and a count next to the search box shows `"<filtered> de <total> cards"` (G-36). The total is the cards of the view without the filter.
-- **Sidebar** (220 px): "Waiting for me" with a count, "My tasks" with a count, the projects (not archived; colored square with the first letter, open task count), "New project", and "Settings" at the bottom.
+- **Header**: the view icon and name, the search box, the "Group" menu, "New card", the pause button and "⌘K". On a project view the pause button sits left of "⌘K": it shows the `Pause` icon when the agents run and the `Play` icon when the project is paused, with the tooltip "Pause agents" or "Resume agents" (P-14). With the caret right after a prefix (for example `tag:` or `status:`), the search box shows up to 8 matching values under it (G-35, [search.md](search.md#autocomplete)). `↑`/`↓` move in the list, `Tab` or `Enter` complete the value and add a space, `Esc` closes the list (a second `Esc` clears the focus). With terms in the filter, a row under the header shows one chip per term with an `×` that removes the term, and a count next to the search box shows `"<filtered> de <total> cards"` (G-36). The total is the cards of the view without the filter.
+- **Sidebar** (220 px): "Waiting for me" with a count, "My tasks" with a count, the projects (not archived; colored square with the first letter, open task count; a paused project shows a `Pause` icon in place of the letter, tooltip "Agents paused"), "New project", and "Settings" at the bottom.
 - **Waiting for me**: tasks of all projects with a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`).
 - **My tasks**: tasks of all projects that match `[gui] my_tasks_query` (default: `is:human is:open`). The sidebar shows the count. An empty query hides the view: no cards and no count.
 - The board is always visible. All work on an item happens in a dialog over the board (see [Dialogs](#dialogs)).
@@ -209,6 +209,7 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - New card.
 - Undo last change.
 - Toggle `agents_can_finish` of the current project.
+- Pause agents in `<project>` or Resume agents in `<project>` (the current project).
 - Theme: Light, Dark or System.
 - Settings.
 

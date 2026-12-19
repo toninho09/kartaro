@@ -71,5 +71,6 @@ No missing items.
 - Remember window bounds and the last view (G-39): `[gui]` `window_x/y/width/height` + `last_view`, saved at quit with `on_app_quit`, restored after the first frame.
 - Settings → Agents (A-17, G-40): shared `crates/core/src/connect.rs`, config-file state in the line, Connect or Copy command, login shell `PATH` read one time at start.
 - Tooltips (G-41): icons (Agent/Human, waiting link, age), `+`/`⌘K`, tag and priority chips, cut card titles.
+- Pause a project (P-14): `projects.paused` (migration 8), `Service::set_paused` + event `project.paused`, MCP `next_task` reply, GUI header button, palette commands, sidebar pause mark.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

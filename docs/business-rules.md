@@ -11,6 +11,8 @@ An actor is `Actor::Human` or `Actor::Agent(name)`. The agent name is the MCP `c
 
 A bad `query` gives the filter error and claims nothing.
 
+A paused project gives no task (P-14). The MCP `next_task` reads the project first and replies `project '<key>' is paused by the human; no task`; the card does not change. `update_task`, `ask_human` and comments on a task of the paused project continue.
+
 The claim does not expire. To take a task from an agent that stopped, a human moves it to `todo` (or uses "Release" in the palette). That clears the owner.
 
 ## 2. Question (`ask_human`)
@@ -61,6 +63,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - `resolve_project` still returns an archived project.
 - A new task in an archived project gives: `project '<key>' is archived`.
 - `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`. Agents cannot delete projects: `agents cannot delete projects`. Delete removes the repositories and the tasks (`ON DELETE CASCADE`).
+- A paused project gives no new task to the agents (P-14). Only a human pauses or resumes: an agent gives `agents cannot pause or resume a project`. `set_paused` records the event `project.paused`.
 
 ## 9. Comments
 

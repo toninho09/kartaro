@@ -159,7 +159,7 @@ fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Projec
         "SELECT p.id, p.key, p.name, p.agents_can_finish,
                 (SELECT group_concat(remote, ' ') FROM project_repos WHERE project_id = p.id),
                 (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed')),
-                p.archived
+                p.archived, p.paused
          FROM projects p {where_sql} ORDER BY p.position, p.id"
     );
     let mut stmt = conn.prepare_cached(&sql)?;
@@ -172,6 +172,7 @@ fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Projec
             repos: r.get::<_, Option<String>>(4)?.map(|s| s.split(' ').map(String::from).collect()).unwrap_or_default(),
             open_tasks: r.get(5)?,
             archived: r.get(6)?,
+            paused: r.get(7)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -423,6 +424,19 @@ impl Service {
         let p = find_project(&tx, key)?;
         tx.execute("UPDATE projects SET archived = ?1 WHERE id = ?2", params![archived, p.id])?;
         record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Pauses or resumes the agents on the project. Only a human can do it (P-14).
+    pub fn set_paused(&mut self, actor: &Actor, key: &str, paused: bool) -> Result<(), Error> {
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot pause or resume a project".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET paused = ?1 WHERE id = ?2", params![paused, p.id])?;
+        record(&tx, "project.paused", p.id, None)?;
         tx.commit()?;
         Ok(())
     }

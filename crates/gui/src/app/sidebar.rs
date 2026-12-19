@@ -6,7 +6,7 @@ use gpui::{AnyElement, ClickEvent, Context, ElementId, SharedString, Window, div
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 
 use super::palette::Cmd;
-use super::{KartaroApp, SIDEBAR_W, Scope};
+use super::{KartaroApp, SIDEBAR_W, Scope, tooltip_text};
 use crate::theme;
 
 impl KartaroApp {
@@ -25,7 +25,8 @@ impl KartaroApp {
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(gpui::white())
-                .child(letter);
+                .when(p.paused, |d| d.child(Icon::new(IconName::Pause).xsmall().text_color(gpui::white())))
+                .when(!p.paused, |d| d.child(letter));
             let drag = DraggedProject { key: p.key.clone().into(), name: p.name.clone().into() };
             let target = p.key.clone();
             projects = projects.child(
@@ -38,6 +39,7 @@ impl KartaroApp {
                     Cmd::Project(p.id),
                     cx,
                 )
+                .when(p.paused, |d| d.tooltip(tooltip_text("Agents paused")))
                 .on_drag(drag, |d: &DraggedProject, _, _, cx| cx.new(|_| ProjectDragPreview(d.name.clone())))
                 .drag_over::<DraggedProject>(|s, _, _, cx| s.border_t_2().border_color(cx.theme().drag_border))
                 .on_drop(cx.listener(move |this, d: &DraggedProject, _, cx| {

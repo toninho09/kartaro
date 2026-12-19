@@ -352,3 +352,31 @@ async fn wait_for_tasks_status_changes() {
 
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn next_task_on_a_paused_project() {
+    let db = temp_db("paused");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // While the project is paused, next_task gives no task and the card stays in todo.
+    svc.set_paused(&Actor::Human, "api", true).unwrap();
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out == "project 'api' is paused by the human; no task", "{out}");
+    let t = svc.task("api#1").unwrap();
+    assert_eq!((t.status, t.owner.as_deref()), (Status::Todo, None));
+
+    // After the resume, next_task claims the card.
+    svc.set_paused(&Actor::Human, "api", false).unwrap();
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
+
+    client.cancel().await.unwrap();
+}

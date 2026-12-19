@@ -117,6 +117,10 @@ CREATE INDEX task_changes_task ON task_changes(task_id, id);
     r#"
 ALTER TABLE tasks ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
 "#,
+    // 8: a paused project gives no new task to the agents (G-42).
+    r#"
+ALTER TABLE projects ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

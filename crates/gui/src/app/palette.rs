@@ -6,7 +6,7 @@ use gpui_component::WindowExt;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config::ThemeChoice;
-use kartaro_core::{Status, TaskUpdate};
+use kartaro_core::{Actor, Status, TaskUpdate};
 
 use super::{KartaroApp, Scope};
 use crate::theme;
@@ -22,6 +22,7 @@ pub(crate) enum Cmd {
     ToggleHuman,
     Priority(Option<u8>),
     ToggleAgentsFinish,
+    SetPaused(bool),
     ProjectUp,
     ProjectDown,
     Theme(ThemeChoice),
@@ -42,6 +43,8 @@ impl Cmd {
             Cmd::ToggleHuman => IconName::User.into(),
             Cmd::Priority(_) => IconName::ArrowUp.into(),
             Cmd::ToggleAgentsFinish => IconName::Bot.into(),
+            Cmd::SetPaused(true) => IconName::Pause.into(),
+            Cmd::SetPaused(false) => IconName::Play.into(),
             Cmd::ProjectUp => IconName::ArrowUp.into(),
             Cmd::ProjectDown => IconName::ArrowDown.into(),
             Cmd::Theme(ThemeChoice::Light) => IconName::Sun.into(),
@@ -119,6 +122,12 @@ impl KartaroApp {
                     self.write(cx, |svc| svc.set_agents_can_finish(&key, value));
                 }
             }
+            Cmd::SetPaused(paused) => {
+                if let Some(p) = self.project() {
+                    let key = p.key.clone();
+                    self.write(cx, |svc| svc.set_paused(&Actor::Human, &key, paused));
+                }
+            }
             Cmd::ProjectUp => self.move_project(-1, cx),
             Cmd::ProjectDown => self.move_project(1, cx),
             Cmd::Theme(choice) => self.set_theme(choice, window, cx),
@@ -167,6 +176,12 @@ impl KartaroApp {
         if let Some(p) = self.project() {
             let state = if p.agents_can_finish { "on" } else { "off" };
             items.push((format!("Toggle agents can finish (now {state})"), Cmd::ToggleAgentsFinish));
+            let pause = if p.paused {
+                (format!("Resume agents in {}", p.name), Cmd::SetPaused(false))
+            } else {
+                (format!("Pause agents in {}", p.name), Cmd::SetPaused(true))
+            };
+            items.push(pause);
             if let Some(pos) = self.projects.iter().position(|x| x.id == p.id) {
                 if pos > 0 {
                     items.push(("Move project up".into(), Cmd::ProjectUp));
