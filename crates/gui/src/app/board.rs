@@ -1,19 +1,22 @@
 //! The board: seven columns of cards, drag and drop, the "new card" input and the empty state.
 
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, ElementId, SharedString, Window, div, px, uniform_list};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Status, Task, age, now};
 
 use super::palette::Cmd;
 use super::{
     GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Search, SelectCard, Undo, dot,
-    owner_chip,
+    owner_chip, tooltip_text,
 };
 use crate::theme;
 
@@ -230,7 +233,7 @@ impl KartaroApp {
                         .icon(IconName::Plus)
                         .ghost()
                         .xsmall()
-                        .tooltip(format!("New card in {}", status.label()))
+                        .tooltip("New card")
                         .on_click(cx.listener(move |this, _, window, cx| this.open_new_card(status, window, cx))),
                 )
             });
@@ -399,7 +402,13 @@ fn card(
     for tag in t.tags.iter().take(CARD_TAGS) {
         meta = meta.child(tag_chip(&actions_group, tag, cx));
     }
-    let owner = t.owner.clone().map(|o| div().flex_none().max_w(px(120.)).overflow_hidden().child(owner_chip(&o)));
+    let owner = t.owner.clone().map(|o| {
+        div()
+            .flex_none()
+            .max_w(px(120.))
+            .overflow_hidden()
+            .child(owner_chip(&o, SharedString::from(format!("owner-{actions_group}"))))
+    });
     let priority = t.priority.map(|p| {
         let term = format!("priority:P{p}");
         let hover = accent_color;
@@ -414,6 +423,7 @@ fn card(
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::priority_color(Some(p), cx))
+            .tooltip(tooltip_text(format!("Priority P{p}")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 let term = term.clone();
@@ -422,7 +432,14 @@ fn card(
             .child(format!("P{p}"))
     });
     let awaiting = t.status == Status::AwaitingHuman;
-    let in_column = div().flex_none().text_xs().text_color(muted).child(age(t.status_at, now()));
+    let in_column_age = age(t.status_at, now());
+    let in_column = div()
+        .id(SharedString::from(format!("card-age-{actions_group}")))
+        .flex_none()
+        .text_xs()
+        .text_color(muted)
+        .tooltip(tooltip_text(format!("{in_column_age} in {}", t.status.as_str())))
+        .child(in_column_age);
     let steps = (!t.steps.is_empty()).then(|| {
         let done = t.steps.iter().filter(|s| s.done).count();
         h_flex()
@@ -468,6 +485,33 @@ fn card(
             )
     });
 
+    // The title shows a tooltip with the full text only when the line is cut (G-42).
+    let title_truncated = Rc::new(Cell::new(false));
+    let title_tooltip = t.title.clone();
+    let title_measure = t.title.clone();
+    let title_cell = title_truncated.clone();
+    let title = div()
+        .id(SharedString::from(format!("card-title-{actions_group}")))
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .truncate()
+        .on_prepaint(move |bounds, window, _| {
+            let style = window.text_style();
+            let run = style.to_run(title_measure.len());
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let layout = window.text_system().layout_line(title_measure.clone(), font_size, &[run], None);
+            title_cell.set(layout.width > bounds.size.width);
+        })
+        .tooltip(move |window, cx| {
+            if title_truncated.get() {
+                Tooltip::new(title_tooltip.clone()).build(window, cx)
+            } else {
+                cx.new(|_| EmptyTooltip).into()
+            }
+        })
+        .child(t.title.clone());
+
+    let waiting_id = SharedString::from(format!("card-waiting-{actions_group}"));
     h_flex()
         .group(actions_group)
         .size_full()
@@ -504,12 +548,24 @@ fn card(
                                 Icon::new(IconName::Check).xsmall().text_color(crate::theme::hex(crate::theme::ACCENT)),
                             )
                         })
-                        .when(t.waiting, |d| d.child(Icon::new(gpui_kit_assets::IconName::Link).xsmall()))
+                        .when(t.waiting, |d| {
+                            let waits = if t.waits_on.is_empty() {
+                                "Waits on another task".to_string()
+                            } else {
+                                format!("Waits on {}", t.waits_on.join(", "))
+                            };
+                            d.child(
+                                div()
+                                    .id(waiting_id)
+                                    .tooltip(tooltip_text(waits))
+                                    .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall()),
+                            )
+                        })
                         .child(div().flex_1().truncate().child(t.reference.clone()))
                         .children(priority)
                         .children(review),
                 )
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(t.title.clone()))
+                .child(title)
                 .child(
                     h_flex()
                         .gap_2()
@@ -539,13 +595,25 @@ fn tag_chip(base: &SharedString, tag: &str, cx: &mut Context<KartaroApp>) -> gpu
     let term = format!("tag:{tag}");
     let hover = cx.theme().accent;
     let id = SharedString::from(format!("tag-filter-{base}-{tag}"));
-    pill(tag.to_string().into(), cx).id(id).cursor_pointer().hover(move |d| d.bg(hover)).on_click(cx.listener(
-        move |this, _, window, cx| {
+    pill(tag.to_string().into(), cx)
+        .id(id)
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
+        .tooltip(tooltip_text(format!("Filter by tag:{tag}")))
+        .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             let term = term.clone();
             this.filter_by_term(&term, window, cx);
-        },
-    ))
+        }))
+}
+
+/// An empty view for a tooltip that shows nothing, for a card title that is not cut (G-42).
+struct EmptyTooltip;
+
+impl Render for EmptyTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
 }
 
 /// The lanes of `tasks` for `group_by`: the name of each lane and the rows of `tasks` in it.

@@ -13,7 +13,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Actor, CommentKind, Status, Step, TaskUpdate, age, now};
 
 use super::dialogs::PendingDiscard;
-use super::{KartaroApp, copy, dot, owner_chip, question, section_label};
+use super::{KartaroApp, copy, dot, owner_chip, question, section_label, tooltip_text};
 use crate::theme;
 
 const LABEL_W: f32 = 92.;
@@ -111,7 +111,7 @@ impl KartaroApp {
             Some(o) => h_flex()
                 .gap_2()
                 .items_center()
-                .child(owner_chip(o))
+                .child(owner_chip(o, "detail-owner"))
                 .child(
                     Button::new("release")
                         .icon(IconName::Undo2)
@@ -147,13 +147,20 @@ impl KartaroApp {
 
         let mut activity = v_flex().gap_3();
         let now = now();
-        for change in &d.changes {
+        for (i, change) in d.changes.iter().enumerate() {
+            let actor_tooltip = if change.actor_kind == "human" {
+                "Human".to_string()
+            } else {
+                format!("Agent: {}", change.actor_name)
+            };
             activity = activity.child(
                 h_flex()
                     .items_start()
                     .gap_2()
                     .child(
                         div()
+                            .id(("change-avatar", i))
+                            .tooltip(tooltip_text(actor_tooltip))
                             .size(px(24.))
                             .flex_none()
                             .rounded_full()
@@ -184,7 +191,7 @@ impl KartaroApp {
             let mut header = h_flex()
                 .gap_1()
                 .text_xs()
-                .child(owner_chip(&c.author))
+                .child(owner_chip(&c.author, ("comment-author", c.id as u64)))
                 .children(kind.map(|k| div().text_color(cx.theme().muted_foreground).child(k)))
                 .child(div().text_color(cx.theme().muted_foreground).child(format!("· {} ago", age(c.created_at, now))))
                 .when(c.edited_at.is_some(), |d| {
@@ -261,6 +268,12 @@ impl KartaroApp {
                     .gap_2()
                     .child(
                         div()
+                            .id(("comment-avatar", c.id as u64))
+                            .tooltip(tooltip_text(if c.author_kind == "human" {
+                                "Human".to_string()
+                            } else {
+                                format!("Agent: {}", c.author)
+                            }))
                             .size(px(24.))
                             .flex_none()
                             .rounded_full()

@@ -19,8 +19,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Keystroke, PathPromptOptions, Pixels,
-    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions, deferred, div, point, px,
+    AnyElement, AnyView, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Keystroke, PathPromptOptions,
+    Pixels, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions, deferred, div, point,
+    px,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
@@ -1352,7 +1353,7 @@ impl KartaroApp {
                                 .label("New card")
                                 .primary()
                                 .small()
-                                .tooltip("New card (N)")
+                                .tooltip("New card")
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, window, cx)),
                                 ),
@@ -1365,7 +1366,7 @@ impl KartaroApp {
                         .label("⌘K")
                         .ghost()
                         .small()
-                        .tooltip("Commands")
+                        .tooltip("Command palette")
                         .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
                 ),
         )
@@ -1805,27 +1806,37 @@ fn toggle_filter_term(filter: &str, term: &str) -> String {
 
 /// The owner of a task or the author of a comment as a chip (G-32).
 /// An agent name has a fixed color from `theme::agent_color`. The human shows the `User` icon in
-/// the accent color.
-pub(super) fn owner_chip(owner: &str) -> AnyElement {
+/// the accent color. `id` gives the tooltip its element ID (G-42).
+pub(super) fn owner_chip(owner: &str, id: impl Into<gpui::ElementId>) -> AnyElement {
     let accent = theme::hex(theme::ACCENT);
     if owner == "human" {
         return h_flex()
+            .id(id)
             .flex_none()
             .gap_1()
             .items_center()
+            .tooltip(tooltip_text("Human"))
             .child(Icon::new(IconName::User).xsmall().text_color(accent))
             .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(accent).child("human"))
             .into_any_element();
     }
     let color = theme::agent_color(owner);
     h_flex()
+        .id(id)
         .flex_none()
         .px_1p5()
         .py_0p5()
         .rounded(px(4.))
         .bg(color.opacity(0.16))
+        .tooltip(tooltip_text(format!("Agent: {owner}")))
         .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(color).truncate().child(owner.to_string()))
         .into_any_element()
+}
+
+/// The gpui-component tooltip builder for a plain text (G-42).
+pub(super) fn tooltip_text(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
 }
 
 /// Splits the filter text into terms at spaces. Double quotes keep spaces (see `filter.rs`).

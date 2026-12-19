@@ -90,6 +90,17 @@ Sidebar "New project" or the empty state button opens it.
 - **Key**: the GUI makes it from the name (`key_from_name` in `crates/core/src/model.rs`): lowercase ASCII words joined with `-`, accents removed. For example "Public API Gateway" gives `public-api-gateway`. The user can change it. After a change, the key does not follow the name. When the user clears the key, it follows the name again. Task IDs use the key, for example `public-api-gateway#12`.
 - `Enter` in a field or "Create project" creates the project, closes the dialog and shows the new board. An error (for example a key that exists) shows in the dialog.
 
+## Tooltips
+
+A hover over some parts of the board and the task dialog shows a short text (G-41):
+
+- The bot icon of a comment or of a change row of an agent: `Agent: claude`. The user icon: `Human`.
+- The link icon of a card that waits: `Waits on api#3, api#7`.
+- The age in the column: `3h in doing`.
+- "+" on a column and "New card": `New card`. "⌘K": `Command palette`.
+- A tag chip: `Filter by tag:api`. The priority: `Priority P1`.
+- The card title: the full title, only when the line is cut.
+
 ## Mouse
 
 The user can do all work with the mouse. The keyboard and the palette are shortcuts.

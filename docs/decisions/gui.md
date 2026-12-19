@@ -250,3 +250,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: Settings has an "Agents" section with one line for each target of `crates/core/src/connect.rs` (A-17): the CLI name, its path on the `PATH` of the login shell, the state from the CLI config file (`Connected`, `Not connected` or `Unknown`) and a button. When the binary is on the `PATH`, the button is "Connect" and runs the command of `kartaro connect`; the result shows in the line. Otherwise the button is "Copy command" and copies the command to the clipboard; the line shows "Copied". The section reads the `PATH` and the config files when Settings opens.
 - **Reason**: The human connects the agents and sees if they are connected without the terminal. The GUI reads the `PATH` of the login shell because a Dock app does not get it.
+
+## G-41 — Tooltips
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A tooltip uses the gpui-component tooltip (`Tooltip::new(text)`) through the GPUI `tooltip` builder on the hovered element; a card of the virtual list builds its tooltip only on hover. The texts: bot icon `Agent: <name>`, user icon `Human`, link icon of a waiting card `Waits on <refs>`, age `<age> in <status>`, `+` and "New card" `New card`, `⌘K` `Command palette`, tag chip `Filter by tag:<tag>`, priority `Priority P<n>`. The card title shows its full text only when the line is cut: `on_prepaint` compares the text width with the title box and the tooltip builder returns an empty view when the text fits.
+- **Reason**: An icon or a cut title does not show its meaning. A tooltip explains it without a click. Only the hovered card builds its tooltip, so the scroll keeps its speed.

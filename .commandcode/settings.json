@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__kartaro__list_projects",
+      "mcp__kartaro__list_tasks",
+      "mcp__kartaro__get_task"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  }
+}
