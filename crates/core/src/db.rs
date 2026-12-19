@@ -86,6 +86,11 @@ UPDATE comments SET data = json_array(json_object(
     'multi_select', json('false')
 )) WHERE kind = 'question';
 "#,
+    // 3: the time the task entered its current status.
+    r#"
+ALTER TABLE tasks ADD COLUMN status_at INTEGER;
+UPDATE tasks SET status_at = updated_at;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -179,5 +184,21 @@ mod tests {
         let q: Vec<crate::Question> = serde_json::from_str(data[1].as_deref().unwrap()).unwrap();
         assert!(q[0].options.is_empty());
         assert_eq!(data[2], None);
+    }
+
+    #[test]
+    fn migration_3_fills_status_at() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..2].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO tasks (project_id, number, title, status, position, created_by, created_at, updated_at)
+               VALUES (1, 1, 'old', 'doing', 1, 'human', 0, 123);"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let status_at: i64 = conn.query_row("SELECT status_at FROM tasks WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(status_at, 123);
     }
 }

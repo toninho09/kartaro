@@ -24,7 +24,8 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
      (SELECT group_concat(tag, ' ') FROM (SELECT tag FROM task_tags WHERE task_id = t.id ORDER BY tag)), \
      (SELECT group_concat(wp.key || '#' || w.number, ' ') FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
         JOIN projects wp ON wp.id = w.project_id WHERE d.task_id = t.id), \
-     (SELECT count(*) FROM comments c WHERE c.task_id = t.id)";
+     (SELECT count(*) FROM comments c WHERE c.task_id = t.id), \
+     t.status_at";
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -57,6 +58,7 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         waits_on: split(r.get(15)?),
         waiting: false,
         comments: r.get(16)?,
+        status_at: r.get(17)?,
     })
 }
 
@@ -70,7 +72,7 @@ fn select_tasks(where_sql: &str, order: &str) -> String {
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(17)?;
+    t.waiting = r.get(18)?;
     Ok(t)
 }
 
@@ -399,8 +401,8 @@ impl Service {
         let position = next_position(&tx, project.id, status)?;
         tx.execute(
             "INSERT INTO tasks (project_id, number, title, description, status, position, priority, human_only,
-                                created_by, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                                created_by, created_at, updated_at, status_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10)",
             params![
                 project.id,
                 number,
@@ -484,9 +486,10 @@ impl Service {
             None if status != task.status => next_position(&tx, task.project_id, status)?,
             None => task.position,
         };
+        let status_at = if status != task.status { ts } else { task.status_at };
         tx.execute(
             "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
-                              human_only = ?6, owner = ?7, updated_at = ?8 WHERE id = ?9",
+                              human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9 WHERE id = ?10",
             params![
                 up.title.as_deref().map(str::trim).unwrap_or(&task.title),
                 up.description.as_deref().unwrap_or(&task.description),
@@ -495,6 +498,7 @@ impl Service {
                 up.priority.unwrap_or(task.priority),
                 up.human.unwrap_or(task.human),
                 owner,
+                status_at,
                 ts,
                 task.id
             ],
@@ -546,9 +550,11 @@ impl Service {
             return Ok(None);
         };
         let pos = next_position(&tx, project_id, Status::Doing)?;
+        let ts = now();
         tx.execute(
-            "UPDATE tasks SET status = 'doing', owner = ?1, position = ?2, updated_at = ?3 WHERE id = ?4",
-            params![agent, pos, now(), id],
+            "UPDATE tasks SET status = 'doing', owner = ?1, position = ?2, status_at = ?3, updated_at = ?3
+             WHERE id = ?4",
+            params![agent, pos, ts, id],
         )?;
         record(&tx, "task.moved", project_id, Some(id))?;
         let task = load_task(&tx, id)?;
@@ -575,7 +581,10 @@ impl Service {
         }
         let ts = now();
         insert_comment(&tx, task.id, &Actor::Agent(agent.into()), CommentKind::Question, &body, Some(data), ts)?;
-        tx.execute("UPDATE tasks SET status = 'awaiting_human', updated_at = ?1 WHERE id = ?2", params![ts, task.id])?;
+        tx.execute(
+            "UPDATE tasks SET status = 'awaiting_human', status_at = ?1, updated_at = ?1 WHERE id = ?2",
+            params![ts, task.id],
+        )?;
         record(&tx, "comment.added", task.project_id, Some(task.id))?;
         record(&tx, "task.moved", task.project_id, Some(task.id))?;
         let task = load_task(&tx, task.id)?;
@@ -603,7 +612,7 @@ impl Service {
         insert_comment(&tx, task.id, &Actor::Human, CommentKind::Answer, &body, Some(data), ts)?;
         let pos = next_position(&tx, task.project_id, Status::Doing)?;
         tx.execute(
-            "UPDATE tasks SET status = 'doing', position = ?1, updated_at = ?2 WHERE id = ?3",
+            "UPDATE tasks SET status = 'doing', position = ?1, status_at = ?2, updated_at = ?2 WHERE id = ?3",
             params![pos, ts, task.id],
         )?;
         record(&tx, "comment.added", task.project_id, Some(task.id))?;

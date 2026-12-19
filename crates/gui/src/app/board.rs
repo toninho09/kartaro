@@ -7,7 +7,7 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, SharedString, Window, div, px, uniform_list};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{Status, Task};
+use kartaro_core::{Status, Task, age, now};
 
 use super::palette::Cmd;
 use super::{KartaroApp, Left, MoveCard, NewCard, OpenDetail, Right, Search, dot};
@@ -218,6 +218,7 @@ fn card(t: &Task, selected: bool, cx: &Context<KartaroApp>) -> impl IntoElement 
             .child(format!("P{p}"))
     });
     let awaiting = t.status == Status::AwaitingHuman;
+    let in_column = div().flex_none().text_xs().text_color(muted).child(age(t.status_at, now()));
 
     h_flex()
         .size_full()
@@ -248,7 +249,7 @@ fn card(t: &Task, selected: bool, cx: &Context<KartaroApp>) -> impl IntoElement 
                         .children(priority),
                 )
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(t.title.clone()))
-                .child(h_flex().gap_2().child(div().flex_1().min_w_0().child(meta)).children(owner)),
+                .child(h_flex().gap_2().child(div().flex_1().min_w_0().child(meta)).child(in_column).children(owner)),
         )
 }
 

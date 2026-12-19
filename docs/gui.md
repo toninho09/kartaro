@@ -32,7 +32,7 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 - The board is always visible. All work on an item happens in a dialog over the board (see [Dialogs](#dialogs)).
 - **Column header**: status dot, name, count and a "+" button. "+" opens the New card dialog with the status of that column.
 - **Columns**: the 7 fixed statuses, minimum 250 px wide. The board scrolls to the side. Each column is a `uniform_list` (virtual list, row height 86 px). Only visible cards render.
-- **Card**: line 1 the ID and the priority, line 2 the title, line 3 the tags and the owner (`Bot` or `User` icon). The selected card has an accent border. `Awaiting human` cards have an orange bar on the left. Cards that wait on unfinished tasks are dimmed and show a link icon.
+- **Card**: line 1 the ID and the priority, line 2 the title, line 3 the tags, the age in the current column (for example `3h`) and the owner (`Bot` or `User` icon). The selected card has an accent border. `Awaiting human` cards have an orange bar on the left. Cards that wait on unfinished tasks are dimmed and show a link icon.
 - **Errors**: a toast at the bottom right. It closes after 6 s (G-12).
 
 ## Themes

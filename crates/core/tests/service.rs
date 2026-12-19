@@ -246,3 +246,25 @@ fn task_detail_lists_blocks() {
     assert_eq!(detail.blocks, vec![Blocked { reference: b.reference.clone(), status: Status::Todo }]);
     assert!(s.task_detail(&b.reference).unwrap().blocks.is_empty());
 }
+
+#[test]
+fn status_at_changes_only_on_move() {
+    let mut s = setup();
+    let p = pid(&s);
+    let t = add(&mut s, "x", |_| {});
+    let created = t.status_at;
+    let up = TaskUpdate { comment: Some("hi".into()), tags: Some(vec!["a".into()]), ..Default::default() };
+    let t = s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    assert_eq!(t.status_at, created, "a comment and a tag change keep status_at");
+
+    std::thread::sleep(Duration::from_millis(1100));
+    let review = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    let t = s.update_task(&Actor::Human, &t.reference, review).unwrap();
+    assert!(t.status_at > created, "a move sets status_at");
+    let moved = t.status_at;
+
+    add(&mut s, "y", |_| {});
+    std::thread::sleep(Duration::from_millis(1100));
+    let claimed = s.next_task("claude", p).unwrap().unwrap();
+    assert!(claimed.status_at > moved, "next_task sets status_at");
+}

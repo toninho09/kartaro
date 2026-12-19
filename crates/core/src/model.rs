@@ -153,6 +153,8 @@ pub struct Task {
     pub comments: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The time the task entered its current status.
+    pub status_at: i64,
 }
 
 impl Task {

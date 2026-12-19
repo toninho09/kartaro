@@ -41,3 +41,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `Service::list_tasks` with no limit reads the rows with no SQL `ORDER BY`, then sorts them in Rust: status (board order), then position. With a limit, SQLite sorts and cuts the list.
 - **Reason**: The sort buffer of SQLite allocates memory for each row. For 5,000 cards it costs 2.5 ms more than the sort in Rust. The result has the same order.
+
+## A-08 — `status_at` gives the time in the current column
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Migration 3 adds `tasks.status_at` and sets it to `updated_at` for old tasks. A new task sets `status_at = created_at`. A status change sets `status_at = now()`. Other writes do not change it. The GUI card shows the age in the column for all cards, in the footer with the tags and the owner. The MCP `task_detail` adds the line `in <status> for <age>`. The `task_line` reply does not change.
+- **Reason**: `updated_at` changes on every write (comments, tags), so it cannot give the time in the column. The age in the column shows an agent that stopped. The short `task_line` stays small.

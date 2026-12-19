@@ -18,7 +18,7 @@ Add new migrations at the end. Do not edit old entries.
 |---|---|---|
 | `projects` | `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number` | `next_number` gives the task numbers. |
 | `project_repos` | `project_id`, `remote` UNIQUE | One project can have many repo identities. |
-| `tasks` | `id`, `project_id`, `number`, `title`, `description`, `status`, `position` REAL, `priority` NULL, `human_only`, `owner` NULL, `created_by`, `created_at`, `updated_at` | UNIQUE (`project_id`, `number`). |
+| `tasks` | `id`, `project_id`, `number`, `title`, `description`, `status`, `position` REAL, `priority` NULL, `human_only`, `owner` NULL, `created_by`, `created_at`, `updated_at`, `status_at` | UNIQUE (`project_id`, `number`). `status_at` is the time the task entered the current status. |
 | `task_tags` | `task_id`, `tag` | Lowercase. No `#`. |
 | `task_deps` | `task_id`, `waits_on_id` | `task_id` waits on `waits_on_id`. |
 | `comments` | `id`, `task_id`, `author_kind`, `author`, `kind`, `body`, `data` JSON NULL, `created_at` | `kind`: `note`, `question`, `answer`. Body limit: 16 KiB. `data`: the questions of a `question` comment, the answers of an `answer` comment. Migration 2 renamed `options` to `data` and converted old options. |
@@ -27,6 +27,8 @@ Add new migrations at the end. Do not edit old entries.
 Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `comments(task_id, id)`.
 
 Times are Unix seconds.
+
+`status_at` is the time the task entered its status column. A new task sets `status_at` to `created_at`. A status change sets `status_at` to the time of the change. Other writes (comments, tags, title) do not change `status_at`. Migration 3 added the column and set it to `updated_at` for old tasks.
 
 ## Task ID
 
