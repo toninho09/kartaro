@@ -2,7 +2,7 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Context, KeyDownEvent, SharedString, WeakEntity, Window, div, px};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
@@ -203,9 +203,9 @@ impl KartaroApp {
                 // The question above shows the selected options.
                 body = body.child(muted("Sent the answer", cx));
             } else {
-                body = body.child(
-                    div().w_full().text_sm().child(TextView::markdown(("comment-body", c.id as u64), c.body.clone())),
-                );
+                let app = cx.weak_entity();
+                let body_text = rich_text(format!("comment-body-{}", c.id), &c.body, app, cx);
+                body = body.child(div().w_full().text_sm().child(body_text));
             }
             activity = activity.child(
                 h_flex()
@@ -484,7 +484,8 @@ impl KartaroApp {
             let inner = if desc.trim().is_empty() {
                 div().text_sm().text_color(cx.theme().muted_foreground).child("No description.").into_any_element()
             } else {
-                div().w_full().text_sm().child(TextView::markdown("description-preview", desc)).into_any_element()
+                let app = cx.weak_entity();
+                div().w_full().text_sm().child(rich_text("description-preview", &desc, app, cx)).into_any_element()
             };
             div().w_full().min_h(px(72.)).child(inner).into_any_element()
         } else {
@@ -646,4 +647,131 @@ fn property(label: &'static str, value: AnyElement, cx: &Context<KartaroApp>) ->
 /// Muted small text.
 fn muted(text: impl Into<SharedString>, cx: &Context<KartaroApp>) -> AnyElement {
     div().text_sm().text_color(cx.theme().muted_foreground).child(text.into()).into_any_element()
+}
+
+/// One part of a text: Markdown text, or a task reference `key#number`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Segment {
+    Text(String),
+    Reference(String),
+}
+
+/// Splits `text` at task references. The pattern is `[a-z][a-z0-9_-]*#[0-9]+`.
+/// `#12` alone and `api#` stay text. Punctuation after a reference stays text.
+fn segments(text: &str) -> Vec<Segment> {
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_lowercase() {
+            let mut j = i + 1;
+            while j < bytes.len() {
+                let b = bytes[j];
+                if !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') {
+                    break;
+                }
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'#' {
+                let mut k = j + 1;
+                while k < bytes.len() && bytes[k].is_ascii_digit() {
+                    k += 1;
+                }
+                if k > j + 1 {
+                    if start < i {
+                        parts.push(Segment::Text(text[start..i].to_string()));
+                    }
+                    parts.push(Segment::Reference(text[i..k].to_string()));
+                    start = k;
+                    i = k;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    if start < bytes.len() {
+        parts.push(Segment::Text(text[start..].to_string()));
+    }
+    parts
+}
+
+/// Renders `text` with Markdown, and with task references (`key#number`) as links in the
+/// style of `ref_links`. A click on a reference opens its task dialog. `base` makes the IDs unique.
+pub(super) fn rich_text(
+    base: impl Into<SharedString>,
+    text: &str,
+    app: WeakEntity<KartaroApp>,
+    cx: &App,
+) -> AnyElement {
+    let base: SharedString = base.into();
+    let parts = segments(text);
+    if parts.iter().all(|p| matches!(p, Segment::Text(_))) {
+        return TextView::markdown(base, text.to_string()).w_full().into_any_element();
+    }
+    let hover_bg = cx.theme().accent;
+    let primary = cx.theme().primary;
+    let mut row = h_flex().flex_wrap().items_center().gap_1().text_sm();
+    for (i, part) in parts.into_iter().enumerate() {
+        match part {
+            Segment::Text(text) => {
+                if !text.is_empty() {
+                    let id = SharedString::from(format!("{base}-t{i}"));
+                    row = row.child(TextView::markdown(id, text));
+                }
+            }
+            Segment::Reference(reference) => {
+                let target = reference.clone();
+                let app = app.clone();
+                let id = SharedString::from(format!("{base}-r{i}"));
+                row = row.child(
+                    div()
+                        .id(id)
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .text_sm()
+                        .text_color(primary)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(move |_, window, cx| {
+                            let _ = app.update(cx, |this, cx| this.open_reference(&target, window, cx));
+                        })
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall())
+                                .child(reference),
+                        ),
+                );
+            }
+        }
+    }
+    row.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Segment, segments};
+
+    #[test]
+    fn splits_task_references() {
+        assert_eq!(segments("api#12"), [Segment::Reference("api#12".into())]);
+        assert_eq!(segments("#12"), [Segment::Text("#12".into())]);
+        assert_eq!(segments("api#"), [Segment::Text("api#".into())]);
+        assert_eq!(segments("x_y-1#7"), [Segment::Reference("x_y-1#7".into())]);
+        assert_eq!(segments("api#12,"), [Segment::Reference("api#12".into()), Segment::Text(",".into())]);
+        assert_eq!(
+            segments("See api#3 and web#4."),
+            [
+                Segment::Text("See ".into()),
+                Segment::Reference("api#3".into()),
+                Segment::Text(" and ".into()),
+                Segment::Reference("web#4".into()),
+                Segment::Text(".".into()),
+            ]
+        );
+    }
 }

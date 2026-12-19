@@ -84,6 +84,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-24 | 2026-12-19 | Accepted | Undo stack with `cmd-z` for moves and field edits; no undo when an agent changed the card since. |
 | G-25 | 2026-12-19 | Accepted | Batch selection (cmd-click, Shift-click, `x`) with Move to, Tag, Priority, Delete and group drag. |
 | G-26 | 2026-12-19 | Accepted | Notification click does not open the task: `UNUserNotificationCenter` needs an app bundle. |
+| G-27 | 2026-12-19 | Accepted | Task references `key#number` in the description and comments are links (G-27). |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

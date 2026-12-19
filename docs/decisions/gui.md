@@ -166,3 +166,9 @@
 - **Decision**: The macOS notification stays text-only (`mac-notification-sys`). A click on the notification does not open the task. The menu bar item opens the task. `objc2-user-notifications` and a delegate `didReceiveNotificationResponse` are not used.
 - **Reason**: The binary has no app bundle. The 2026-12-19 spike showed that `NSBundle.mainBundle().bundleIdentifier()` is `None` and that `UNUserNotificationCenter.currentNotificationCenter()` ends the process with `NSInternalInconsistencyException` (`bundleProxyForCurrentProcess is nil`). Thus the `UNUserNotificationCenter` path cannot run without an app bundle.
 - **Consequence**: To open the task on a click, ship Kartaro as a signed app bundle with a bundle identifier. Then use `UNUserNotificationCenter` and call `menubar::open_in_app` from the delegate. Code: `crates/gui/src/notify.rs`.
+
+## G-27 — Task references in the description and comments
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: In the description (Preview) and in the comment text (notes and question texts), a task reference with the pattern `[a-z][a-z0-9_-]*#[0-9]+` is a link in the style of the `ref_links` of `Blocks`. A click opens the dialog of that task through `open_reference`, also when the task is not on the board. `#12` alone, `api#` and punctuation after a reference are not part of the link. A pure function `segments` splits the text into text and reference parts; text parts render Markdown. Markdown marks that span a reference (`**api#12**`, `` `api#12` ``) do not stay one mark.
+- **Reason**: A note that speaks of another task opens it with one click. The key prefix makes a match clear: `#12` alone is ambiguous.

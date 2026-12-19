@@ -3,16 +3,16 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, ElementId, Entity, EventEmitter, SharedString, WeakEntity, Window, div, px};
+use gpui::{AnyElement, App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::radio::Radio;
-use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Answer, Comment, CommentKind, Question, Status, TaskDetail};
 
 use super::KartaroApp;
+use super::detail::rich_text;
 
 /// The events of the answer form.
 pub(super) enum AnswerFormEvent {
@@ -135,7 +135,7 @@ impl Render for AnswerForm {
             list = list.child(
                 v_flex()
                     .gap_2()
-                    .child(question_title(q, ("answer-q", qi).into(), cx))
+                    .child(question_title(q, SharedString::from(format!("answer-q-{qi}")), self.app.clone(), cx))
                     .child(options)
                     .child(Input::new(&self.others[qi]).small()),
             );
@@ -202,13 +202,18 @@ pub(super) fn render_answered(q: &Comment, answer: Option<&Comment>, cx: &Contex
             pills = pills.child(pill(other, true, cx));
         }
         let id = SharedString::from(format!("answered-q-{}-{qi}", q.id));
-        list = list.child(v_flex().gap_1().child(question_title(question, id.into(), cx)).child(pills));
+        list = list.child(v_flex().gap_1().child(question_title(question, id, cx.weak_entity(), cx)).child(pills));
     }
     list.into_any_element()
 }
 
-/// The header chip and the question text, with Markdown.
-pub(super) fn question_title(q: &Question, id: ElementId, cx: &App) -> impl IntoElement + use<> {
+/// The header chip and the question text, with Markdown and clickable task references.
+pub(super) fn question_title(
+    q: &Question,
+    id: SharedString,
+    app: WeakEntity<KartaroApp>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     h_flex()
         .gap_2()
         .items_start()
@@ -224,14 +229,12 @@ pub(super) fn question_title(q: &Question, id: ElementId, cx: &App) -> impl Into
                     .child(q.header.clone()),
             )
         })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .child(TextView::markdown(id, q.question.clone())),
-        )
+        .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(rich_text(
+            id,
+            &q.question,
+            app,
+            cx,
+        )))
 }
 
 /// An option label. A chosen option has the accent color and a check icon.
