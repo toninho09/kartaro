@@ -27,7 +27,7 @@ The handshake sends these instructions to the agent:
 |---|---|---|
 | `list_projects` | — | One line per project. `*` marks the project of the current repo. |
 | `next_task` | `project?` | Full task, or `no task ready in <key>`. |
-| `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). |
+| `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). `is:mine` and `owner:me` mean the tasks owned by this agent. |
 | `get_task` | `id` | Full task with description and comments. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`), `status?` (`todo`/`backlog`), `waits_on?`, `project?` | The new task line. |
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?` | The task line. All changes run in one transaction. |
@@ -35,6 +35,8 @@ The handshake sends these instructions to the agent:
 | `wait_for_decision` | `id`, `timeout_s?` (default 120, range 1–300) | The answers, or `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. |
 
 `tags` and `waits_on` replace the full list. `waits_on` takes visible IDs (`api#3`).
+
+In `list_tasks`, the MCP server replaces the token `is:mine` (and `owner:me`) with `owner:<agent name>`, the `clientInfo.name` of the handshake. It replaces the token only, not a substring. `-is:mine` negates the owner. `get_task` and `update_task` do not use these terms.
 
 ## Questions
 

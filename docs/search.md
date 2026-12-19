@@ -23,6 +23,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 - Use double quotes to keep spaces: `"login page"`, `tag:"needs review"`.
 - All terms must match (AND). An empty query matches all tasks.
 - An unknown qualifier gives an error with the valid values.
+- `is:mine` matches the tasks of the agent that asks. Only the MCP server gives it a value (`owner:<clientInfo.name>`); `owner:me` works the same in the MCP server. In the GUI and the CLI, `is:mine` gives the qualifier error.
 
 ## Examples
 

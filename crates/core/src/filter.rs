@@ -126,7 +126,7 @@ fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
             "human" => "t.human_only = 1".to_string(),
             "open" => "t.status NOT IN ('done', 'closed')".to_string(),
             "finished" => "t.status IN ('done', 'closed')".to_string(),
-            _ => return Err(bad("use is:waiting, is:human, is:open or is:finished")),
+            _ => return Err(bad("use is:waiting, is:human, is:open, is:finished or is:mine")),
         },
         "has" => match value {
             "deps" => "EXISTS (SELECT 1 FROM task_deps d WHERE d.task_id = t.id)".to_string(),

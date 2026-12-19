@@ -47,6 +47,15 @@ async fn ask_and_wait_roundtrip() {
     assert!(!e, "{out}");
     assert!(out.starts_with("api#1 [doing] Fix login  owner:test-agent"), "{out}");
 
+    // is:mine and owner:me mean the tasks of this agent.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "is:mine"})).await;
+    assert!(!e && out == "api#1 [doing] Fix login  owner:test-agent", "{out}");
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "owner:me"})).await;
+    assert!(!e && out == "api#1 [doing] Fix login  owner:test-agent", "{out}");
+    // Only the token changes, not a substring.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "xis:mine"})).await;
+    assert!(e && out.contains("unknown qualifier"), "{out}");
+
     // Without the flag, an agent cannot finish a task.
     let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "done"})).await;
     assert!(e && out.contains("review"), "{out}");

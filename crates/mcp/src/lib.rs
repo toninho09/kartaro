@@ -155,6 +155,42 @@ fn agent_name(peer: &Peer<RoleServer>) -> String {
         .unwrap_or_else(|| "agent".into())
 }
 
+/// Replaces the `is:mine` and `owner:me` tokens with `owner:<agent>`.
+/// The replacement works on tokens, not on substrings: `xis:mine` does not change.
+fn replace_mine(query: &str, agent: &str) -> String {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in query.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                cur.push(c);
+            }
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    tokens.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+        .into_iter()
+        .map(|t| {
+            let (dash, name) = match t.strip_prefix('-') {
+                Some(rest) => ("-", rest),
+                None => ("", t.as_str()),
+            };
+            if name == "is:mine" || name == "owner:me" { format!("{dash}owner:{agent}") } else { t }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn parse_status(s: Option<&str>) -> Result<Option<Status>, String> {
     s.map(Status::parse).transpose().map_err(err)
 }
@@ -237,15 +273,19 @@ impl KartaroMcp {
         })
     }
 
-    #[tool(description = "List tasks, one line each. Uses the board search syntax.")]
-    async fn list_tasks(&self, Parameters(args): Parameters<ListArgs>) -> ToolResult {
+    #[tool(
+        description = "List tasks, one line each. Uses the board search syntax. `is:mine` and `owner:me` mean tasks owned by you."
+    )]
+    async fn list_tasks(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ListArgs>) -> ToolResult {
+        let agent = agent_name(&peer);
         self.with(|svc| {
             let pid = match args.project.as_deref() {
                 Some("*") => None,
                 key => Some(self.project(svc, key)?.id),
             };
             let query = args.query.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or("is:open");
-            let tasks = svc.list_tasks(pid, query, None)?;
+            let query = replace_mine(query, &agent);
+            let tasks = svc.list_tasks(pid, &query, None)?;
             if tasks.is_empty() {
                 return Ok("no tasks".into());
             }

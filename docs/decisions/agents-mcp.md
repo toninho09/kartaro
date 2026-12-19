@@ -41,3 +41,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `ask_human` takes 1–4 questions like the question tool of agent harnesses: optional header, text, 0–4 options with label and description, `multi_select`. The human can always type another answer. The call blocks until the answer, with a timeout (default 120 s, max 300 s). After a timeout the agent calls `wait_for_decision`. It replaces the old one-question format. Only the owner asks, in `doing`.
 - **Reason**: Agents already know this question format. One call asks all questions and gets the answers, so the agent spends fewer tokens and round trips.
+
+## M-08 — `is:mine` and `owner:me` in the MCP server
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: In `list_tasks`, the MCP server replaces the tokens `is:mine` and `owner:me` with `owner:<agent name>` (`clientInfo.name`). `-is:mine` becomes `-owner:<agent name>`. The server replaces tokens only, not substrings. The service parser does not know the term; the error for `is:` cites `is:mine`. `get_task` and `update_task` do not change.
+- **Reason**: An agent lists its own tasks without the project or the owner name in the query. The Service stays without knowledge of who asks.
