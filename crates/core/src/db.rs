@@ -137,6 +137,10 @@ CREATE TABLE work_log (
 );
 CREATE INDEX work_log_task ON work_log(task_id, id);
 "#,
+    // 11: the WIP limit for doing of a project. 0 = no limit (P-17).
+    r#"
+ALTER TABLE projects ADD COLUMN wip_limit INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

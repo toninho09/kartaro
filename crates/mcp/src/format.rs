@@ -20,6 +20,11 @@ pub fn project_paused(key: &str) -> String {
     format!("project '{key}' is paused by the human; no task")
 }
 
+/// The reply of `next_task` when the project is at its WIP limit (P-17).
+pub fn wip_limit(key: &str, doing: usize, limit: i64) -> String {
+    format!("project '{key}' is at its WIP limit ({doing}/{limit})")
+}
+
 /// The reply of `heartbeat`: `lease of api#12 renews for 2h` (P-15).
 pub fn heartbeat(reference: &str) -> String {
     format!("lease of {reference} renews for {}h", LEASE_SECS / 3600)

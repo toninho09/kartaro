@@ -34,6 +34,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-14 | 2026-12-19 | Accepted | Pause a project: `projects.paused`; `next_task` gives no task; only a human pauses; GUI button, palette and sidebar mark. |
 | P-15 | 2026-12-19 | Accepted | Lease of the claim: `tasks.lease_at`, 2 h, renews on owner writes and `heartbeat`; expired lease only warns. |
 | P-16 | 2026-12-19 | Accepted | Work log of a task: `work_log` table, append-only lines, MCP `log`, CLI `kartaro log`, GUI Log section, `get_task` Log block. |
+| P-17 | 2026-12-19 | Accepted | WIP limit for `doing`: `projects.wip_limit`, `next_task` stops at the limit, amber `doing` header, Settings number. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

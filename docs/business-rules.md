@@ -104,6 +104,14 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - `add_log` runs in one `IMMEDIATE` transaction and records the event `task.log`. A line of the owner agent renews the lease (rule 12).
 - `logs(task_id)` and `task_detail` return the lines, oldest first.
 
+## 14. WIP limit for doing
+
+- A project has `wip_limit`: the maximum number of cards in `doing`. 0 = no limit (P-17).
+- The count is all cards in `doing` of the project, of all agents.
+- Only a human sets the limit with `set_wip_limit(actor, key, limit)`. An agent gives `agents cannot change the WIP limit`. A negative value gives `WIP limit cannot be negative`. The write is one `IMMEDIATE` transaction with the event `project.wip_limit`.
+- At the limit (`doing >= wip_limit > 0`), `next_task` gives no card: the reply is `project '<key>' is at its WIP limit (<doing>/<limit>)`. `update_task` moves to `doing` continue above the limit.
+- The board shows the `doing` column header in amber when `doing >= wip_limit`, with the tooltip `WIP limit <n>`.
+
 ## Other rules
 
 | Rule | Error text |

@@ -59,6 +59,7 @@ impl KartaroApp {
         let project = self.project().map(|p| {
             let key = p.key.clone();
             let archive_key = p.key.clone();
+            let wip_key = p.key.clone();
             let archived = p.archived;
             let mut repos = v_flex().gap_1();
             if p.repos.is_empty() {
@@ -113,6 +114,26 @@ impl KartaroApp {
                                 this.write(cx, |svc| svc.set_agents_can_finish(&key, value));
                             },
                         ))),
+                )
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            v_flex().flex_1().child(div().text_sm().child("WIP limit for doing")).child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Maximum cards in Doing, all agents. 0 = no limit."),
+                            ),
+                        )
+                        .child(div().w(px(64.)).child(Input::new(&self.wip_limit_input)))
+                        .child(Button::new("save-wip-limit").label("Save").primary().small().on_click(cx.listener({
+                            let key = wip_key.clone();
+                            move |this, _, _, cx| {
+                                let key = key.clone();
+                                this.save_wip_limit(&key, cx);
+                            }
+                        }))),
                 )
                 .child(div().text_sm().child("Repositories"))
                 .child(repos)
@@ -370,6 +391,15 @@ impl KartaroApp {
             .children(columns)
             .children(archived_section)
             .into_any_element()
+    }
+
+    pub(super) fn save_wip_limit(&mut self, key: &str, cx: &mut Context<Self>) {
+        let text = self.wip_limit_input.read(cx).value().trim().to_string();
+        let value: i64 = match text.parse() {
+            Ok(v) if v >= 0 => v,
+            _ => return self.error("WIP limit must be a number of 0 or more", cx),
+        };
+        self.write(cx, |svc| svc.set_wip_limit(&Actor::Human, key, value));
     }
 
     pub(super) fn save_project_name(&mut self, cx: &mut Context<Self>) {

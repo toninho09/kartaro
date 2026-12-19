@@ -246,6 +246,7 @@ pub struct KartaroApp {
     search: Entity<InputState>,
     project_name_input: Entity<InputState>,
     my_tasks_input: Entity<InputState>,
+    wip_limit_input: Entity<InputState>,
     quick_add_input: Entity<InputState>,
     title_input: Entity<InputState>,
     tags_input: Entity<InputState>,
@@ -299,6 +300,8 @@ pub struct KartaroApp {
     discard_focus: FocusHandle,
     inbox_count: usize,
     my_tasks_count: usize,
+    /// The number of cards in `doing` of the current project, without the filter (P-17).
+    doing_count: usize,
     /// The number of cards of the current view without the search filter (G-36).
     filter_total: usize,
     /// The agent CLI rows of Settings → Agents (G-40).
@@ -324,6 +327,7 @@ impl KartaroApp {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
+        let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let quick_add_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example cmd-shift-k"));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
@@ -430,6 +434,7 @@ impl KartaroApp {
             search,
             project_name_input,
             my_tasks_input,
+            wip_limit_input,
             quick_add_input,
             title_input,
             tags_input,
@@ -458,6 +463,7 @@ impl KartaroApp {
             steps: Vec::new(),
             inbox_count: 0,
             my_tasks_count: 0,
+            doing_count: 0,
             filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),
@@ -690,6 +696,10 @@ impl KartaroApp {
                 waiting_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or(0)
             }
             Some(Scope::MyTasks) => my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or(0),
+        };
+        self.doing_count = match scope {
+            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "status:doing").unwrap_or(0),
+            _ => 0,
         };
         lap("waiting", &mut t, on);
         self.menu_cards = waiting

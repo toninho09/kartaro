@@ -319,6 +319,9 @@ impl KartaroApp {
         if let Some(name) = self.project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
+        if let Some(limit) = self.project().map(|p| p.wip_limit.to_string()) {
+            self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
+        }
         let q = self.config.gui.my_tasks_query.clone();
         self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
         let shortcut = self.config.gui.quick_add_shortcut.clone().unwrap_or_default();

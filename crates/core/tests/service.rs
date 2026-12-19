@@ -657,3 +657,20 @@ fn work_log_is_append_only_in_order() {
     assert!(s.add_log(&Actor::Human, "api#1", &"x".repeat(20_000)).is_err());
     assert_eq!(s.task_detail("api#1").unwrap().logs, logs);
 }
+
+#[test]
+fn wip_limit_is_set_by_a_human() {
+    let mut s = setup();
+    let err = s.set_wip_limit(&agent("claude"), "api", 3).unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)), "{err}");
+    assert_eq!(s.project("api").unwrap().wip_limit, 0);
+    let before = s.last_seq().unwrap();
+    s.set_wip_limit(&Actor::Human, "api", 3).unwrap();
+    assert_eq!(s.project("api").unwrap().wip_limit, 3);
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "project.wip_limit");
+    assert!(matches!(s.set_wip_limit(&Actor::Human, "api", -1), Err(Error::Invalid(_))));
+    s.set_wip_limit(&Actor::Human, "api", 0).unwrap();
+    assert_eq!(s.project("api").unwrap().wip_limit, 0);
+}

@@ -124,6 +124,8 @@ pub struct Project {
     pub archived: bool,
     /// `true` when the agents cannot claim new tasks of the project.
     pub paused: bool,
+    /// Maximum cards in `doing` of the project. 0 = no limit.
+    pub wip_limit: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]

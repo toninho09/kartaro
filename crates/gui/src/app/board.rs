@@ -219,14 +219,33 @@ impl KartaroApp {
         let empty = count == 0;
         let can_add = self.project().is_some();
         let theme = cx.theme();
+        let wip_limit = self.project().map(|p| p.wip_limit).unwrap_or(0);
+        let has_wip = status == Status::Doing && wip_limit > 0;
+        let wip_full = has_wip && self.doing_count as i64 >= wip_limit;
+        let warning = cx.theme().warning;
         let header = h_flex()
+            .id(("column-header", col))
+            .when(has_wip, |d| d.tooltip(tooltip_text(format!("WIP limit {wip_limit}"))))
             .h(px(32.))
             .px_2()
             .gap_2()
             .text_sm()
             .child(dot(theme::status_color(status, cx), 9.))
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(status.label()))
-            .child(div().flex_none().text_color(theme.muted_foreground).child(count.to_string()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(wip_full, |d| d.text_color(warning))
+                    .child(status.label()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(if wip_full { warning } else { theme.muted_foreground })
+                    .child(count.to_string()),
+            )
             .when(can_add, |d| {
                 d.child(
                     Button::new(("add", col))

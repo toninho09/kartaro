@@ -441,3 +441,33 @@ async fn log_and_get_task_block() {
 
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wip_limit_stops_next_task() {
+    let db = temp_db("wip");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "One".into(), ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Two".into(), ..Default::default() }).unwrap();
+    svc.set_wip_limit(&Actor::Human, "api", 1).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing] One"), "{out}");
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out == "project 'api' is at its WIP limit (1/1)", "{out}");
+    let second = svc.task("api#2").unwrap();
+    assert_eq!((second.status, second.owner.as_deref()), (Status::Todo, None));
+
+    // A move with update_task continues above the limit.
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "doing"})).await;
+    assert!(!e && out.starts_with("api#2 [doing] Two"), "{out}");
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
+
+    client.cancel().await.unwrap();
+}

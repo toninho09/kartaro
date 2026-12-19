@@ -16,7 +16,7 @@ Add new migrations at the end. Do not edit old entries.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `projects` | `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number`, `archived`, `paused` | `next_number` gives the task numbers. `archived` hides the project from the sidebar and the lists. `paused` stops new task claims by agents (P-14). |
+| `projects` | `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number`, `archived`, `paused`, `wip_limit` | `next_number` gives the task numbers. `archived` hides the project from the sidebar and the lists. `paused` stops new task claims by agents (P-14). `wip_limit` is the maximum cards in `doing`, 0 = no limit (P-17). |
 | `project_repos` | `project_id`, `remote` UNIQUE | One project can have many repo identities. |
 | `tasks` | `id`, `project_id`, `number`, `title`, `description`, `status`, `position` REAL, `priority` NULL, `human_only`, `owner` NULL, `created_by`, `created_at`, `updated_at`, `status_at`, `steps`, `lease_at` NULL | UNIQUE (`project_id`, `number`). `status_at` is the time the task entered the current status. `steps` is JSON `[{text, done}]` (migration 7). `lease_at` is the time of the last signal from the owner agent (migration 9, P-15). |
 | `task_tags` | `task_id`, `tag` | Lowercase. No `#`. |
@@ -46,6 +46,8 @@ Migration 8 added `projects.paused` (`0` = no, `1` = yes). Old projects start as
 Migration 9 added `tasks.lease_at` (unix time, NULL = no lease). Old tasks start with NULL.
 
 Migration 10 added the `work_log` table (P-16).
+
+Migration 11 added `projects.wip_limit` (0 = no limit, P-17).
 
 ## Statuses
 

@@ -163,7 +163,7 @@ fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Projec
         "SELECT p.id, p.key, p.name, p.agents_can_finish,
                 (SELECT group_concat(remote, ' ') FROM project_repos WHERE project_id = p.id),
                 (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed')),
-                p.archived, p.paused
+                p.archived, p.paused, p.wip_limit
          FROM projects p {where_sql} ORDER BY p.position, p.id"
     );
     let mut stmt = conn.prepare_cached(&sql)?;
@@ -177,6 +177,7 @@ fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Projec
             open_tasks: r.get(5)?,
             archived: r.get(6)?,
             paused: r.get(7)?,
+            wip_limit: r.get(8)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -457,6 +458,22 @@ impl Service {
         let p = find_project(&tx, key)?;
         tx.execute("UPDATE projects SET paused = ?1 WHERE id = ?2", params![paused, p.id])?;
         record(&tx, "project.paused", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets the WIP limit for `doing` of the project. 0 = no limit. Only a human can do it (P-17).
+    pub fn set_wip_limit(&mut self, actor: &Actor, key: &str, limit: i64) -> Result<(), Error> {
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot change the WIP limit".into()));
+        }
+        if limit < 0 {
+            return Err(Error::Invalid("WIP limit cannot be negative".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET wip_limit = ?1 WHERE id = ?2", params![limit, p.id])?;
+        record(&tx, "project.wip_limit", p.id, None)?;
         tx.commit()?;
         Ok(())
     }
