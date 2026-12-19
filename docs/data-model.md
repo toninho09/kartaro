@@ -64,6 +64,10 @@ The columns are fixed. The order above is the board order.
 - A new task or a moved task goes to the end of the column: `MAX(position) + 1`.
 - Drag and drop in the GUI sets the middle value between the two neighbours.
 
+Projects also have a `position`. A new project goes to the end (`MAX(position) + 1`).
+`reorder_project` sets the middle value between the visible neighbours, or `MAX(position) + 1` at the end.
+Archived projects do not count in the order.
+
 ## Tags
 
 `clean_tags` splits on commas and spaces, removes `#`, makes the text lowercase, sorts, and removes duplicates.

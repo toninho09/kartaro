@@ -21,6 +21,8 @@ pub(crate) enum Cmd {
     ToggleHuman,
     Priority(Option<u8>),
     ToggleAgentsFinish,
+    ProjectUp,
+    ProjectDown,
     Theme(ThemeChoice),
     Settings,
 }
@@ -36,6 +38,8 @@ impl Cmd {
             Cmd::ToggleHuman => IconName::User.into(),
             Cmd::Priority(_) => IconName::ArrowUp.into(),
             Cmd::ToggleAgentsFinish => IconName::Bot.into(),
+            Cmd::ProjectUp => IconName::ArrowUp.into(),
+            Cmd::ProjectDown => IconName::ArrowDown.into(),
             Cmd::Theme(ThemeChoice::Light) => IconName::Sun.into(),
             Cmd::Theme(ThemeChoice::Dark) => IconName::Moon.into(),
             Cmd::Theme(ThemeChoice::System) => gpui_kit_assets::IconName::Monitor.into(),
@@ -102,9 +106,27 @@ impl KartaroApp {
                     self.write(cx, |svc| svc.set_agents_can_finish(&key, value));
                 }
             }
+            Cmd::ProjectUp => self.move_project(-1, cx),
+            Cmd::ProjectDown => self.move_project(1, cx),
             Cmd::Theme(choice) => self.set_theme(choice, window, cx),
             Cmd::Settings => self.open_settings(window, cx),
         }
+    }
+
+    /// Moves the current project one place up (-1) or down (1) in the visible list.
+    fn move_project(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let Some(cur) = self.project().map(|p| (p.id, p.key.clone())) else { return };
+        let Some(pos) = self.projects.iter().position(|p| p.id == cur.0) else { return };
+        let next = pos as i32 + delta;
+        if next < 0 || next as usize >= self.projects.len() {
+            return;
+        }
+        let before = if delta < 0 {
+            Some(self.projects[pos - 1].key.clone())
+        } else {
+            self.projects.get(pos + 2).map(|p| p.key.clone())
+        };
+        self.write(cx, |svc| svc.reorder_project(&cur.1, before.as_deref()));
     }
 
     pub(super) fn palette_items(&self, cx: &App) -> Vec<(String, Cmd)> {
@@ -128,6 +150,14 @@ impl KartaroApp {
         if let Some(p) = self.project() {
             let state = if p.agents_can_finish { "on" } else { "off" };
             items.push((format!("Toggle agents can finish (now {state})"), Cmd::ToggleAgentsFinish));
+            if let Some(pos) = self.projects.iter().position(|x| x.id == p.id) {
+                if pos > 0 {
+                    items.push(("Move project up".into(), Cmd::ProjectUp));
+                }
+                if pos + 1 < self.projects.len() {
+                    items.push(("Move project down".into(), Cmd::ProjectDown));
+                }
+            }
         }
         for choice in ThemeChoice::ALL {
             items.push((format!("Theme: {}", theme::label(choice)), Cmd::Theme(choice)));

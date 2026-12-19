@@ -144,6 +144,7 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - Toggle human-only.
 - Set or clear the priority.
 - Go to a project or to "Waiting for me".
+- Move project up / Move project down (the current project).
 - New card.
 - Toggle `agents_can_finish` of the current project.
 - Theme: Light, Dark or System.
@@ -155,6 +156,7 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - A drop on a card puts the dragged card before it. A line above the card shows the drop place.
 - A drop on the empty part of a column moves the card to that column.
 - The new `position` is the middle value between the neighbours.
+- Drag a project row in the sidebar to reorder the projects. A drop on a row puts the project before it. A drop below the last project moves it to the end. Archived projects do not count in the order.
 
 ## Notifications
 

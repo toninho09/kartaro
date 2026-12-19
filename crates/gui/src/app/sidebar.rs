@@ -2,7 +2,7 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, ElementId, div, px};
+use gpui::{AnyElement, ClickEvent, Context, ElementId, SharedString, Window, div, px};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 
 use super::palette::Cmd;
@@ -26,16 +26,36 @@ impl KartaroApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(gpui::white())
                 .child(letter);
-            projects = projects.child(nav_item(
-                ("project", p.id as u64).into(),
-                mark.into_any_element(),
-                p.name.clone(),
-                Some(p.open_tasks.to_string()),
-                self.scope == Some(Scope::Project(p.id)),
-                Cmd::Project(p.id),
-                cx,
-            ));
+            let drag = DraggedProject { key: p.key.clone().into(), name: p.name.clone().into() };
+            let target = p.key.clone();
+            projects = projects.child(
+                nav_item(
+                    ("project", p.id as u64).into(),
+                    mark.into_any_element(),
+                    p.name.clone(),
+                    Some(p.open_tasks.to_string()),
+                    self.scope == Some(Scope::Project(p.id)),
+                    Cmd::Project(p.id),
+                    cx,
+                )
+                .on_drag(drag, |d: &DraggedProject, _, _, cx| cx.new(|_| ProjectDragPreview(d.name.clone())))
+                .drag_over::<DraggedProject>(|s, _, _, cx| s.border_t_2().border_color(cx.theme().drag_border))
+                .on_drop(cx.listener(move |this, d: &DraggedProject, _, cx| {
+                    let dragged: &str = &d.key;
+                    if dragged != target {
+                        this.reorder_project(dragged, Some(target.as_str()), cx);
+                    }
+                })),
+            );
         }
+        let end_drop = h_flex()
+            .id("projects-end")
+            .h(px(12.))
+            .drag_over::<DraggedProject>(|s, _, _, cx| s.border_t_2().border_color(cx.theme().drag_border))
+            .on_drop(cx.listener(|this, d: &DraggedProject, _, cx| {
+                let dragged: &str = &d.key;
+                this.reorder_project(dragged, None, cx);
+            }));
         let new_project = plain_item("project-new", IconName::Plus.into(), "New project", cx)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_project_form(window, cx)));
         let theme = cx.theme();
@@ -88,6 +108,7 @@ impl KartaroApp {
                     ))
                     .child(div().px_2().pt_4().pb_1().child(super::section_label("Projects", cx)))
                     .child(projects)
+                    .child(end_drop)
                     .child(div().pt_0p5().child(new_project))
                     .child(div().flex_1())
                     .child(
@@ -131,7 +152,7 @@ fn nav_item(
     active: bool,
     cmd: Cmd,
     cx: &mut Context<KartaroApp>,
-) -> impl IntoElement + use<> {
+) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
     h_flex()
         .id(id)
@@ -147,4 +168,30 @@ fn nav_item(
         .child(div().flex_1().truncate().child(label))
         .children(count.map(|c| div().text_xs().text_color(theme.muted_foreground).child(c)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.run_cmd(cmd.clone(), window, cx)))
+}
+
+/// The value a project row carries while the user drags it.
+#[derive(Clone)]
+struct DraggedProject {
+    key: SharedString,
+    name: SharedString,
+}
+
+struct ProjectDragPreview(SharedString);
+
+impl Render for ProjectDragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(200.))
+            .px_3()
+            .py_2()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().drag_border)
+            .bg(cx.theme().popover)
+            .shadow_lg()
+            .text_sm()
+            .opacity(0.95)
+            .child(self.0.clone())
+    }
 }

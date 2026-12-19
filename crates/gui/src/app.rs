@@ -670,6 +670,11 @@ impl KartaroApp {
         }
     }
 
+    /// Moves a project before the project `before`, or to the end when `before` is `None`.
+    fn reorder_project(&mut self, key: &str, before: Option<&str>, cx: &mut Context<Self>) {
+        self.write(cx, |svc| svc.reorder_project(key, before));
+    }
+
     /// Moves a task to `status`. With `before`, the task goes above that row of the column.
     fn move_task(&mut self, reference: &str, status: Status, before: Option<usize>, cx: &mut Context<Self>) {
         let col: Vec<f64> =

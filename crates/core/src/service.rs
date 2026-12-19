@@ -347,6 +347,49 @@ impl Service {
         Ok(())
     }
 
+    /// Moves a project before the project `before`, or to the end when `before` is `None`.
+    /// Only the visible (not archived) projects count. The new position is the middle value
+    /// between the neighbours.
+    pub fn reorder_project(&mut self, key: &str, before: Option<&str>) -> Result<(), Error> {
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        if p.archived {
+            return Err(Error::Invalid(format!("project '{}' is archived", p.key)));
+        }
+        let visible: Vec<(i64, f64)> = {
+            let mut stmt = tx.prepare("SELECT id, position FROM projects WHERE archived = 0 ORDER BY position, id")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let visible: Vec<(i64, f64)> = visible.into_iter().filter(|(id, _)| *id != p.id).collect();
+        let position = match before {
+            Some(target) => {
+                if target == key {
+                    return Err(Error::Invalid("a project cannot go before itself".into()));
+                }
+                let target_p = find_project(&tx, target)?;
+                if target_p.archived {
+                    return Err(Error::Invalid(format!("project '{}' is archived", target_p.key)));
+                }
+                let i = visible.iter().position(|(id, _)| *id == target_p.id).unwrap_or(visible.len());
+                match (i.checked_sub(1).map(|j| visible[j].1), visible.get(i).map(|x| x.1)) {
+                    (Some(a), Some(b)) => (a + b) / 2.,
+                    (None, Some(b)) => b - 1.,
+                    (Some(a), None) => a + 1.,
+                    (None, None) => 0.,
+                }
+            }
+            None => {
+                let max = visible.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
+                if max.is_finite() { max + 1. } else { 1. }
+            }
+        };
+        tx.execute("UPDATE projects SET position = ?1 WHERE id = ?2", params![position, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Deletes a project and its repositories. A project with tasks needs `force = true`.
     /// Only a human can delete a project.
     pub fn delete_project(&mut self, actor: &Actor, key: &str, force: bool) -> Result<(), Error> {

@@ -128,3 +128,9 @@
 - **Decision**: The task dialog shows a "Blocks" property when tasks wait on the task. Each ID shows its status. The IDs under "Waits on" and in "Blocks" are links. A click opens the dialog of that task, also when that task is not on the board.
 - **Reason**: The dialog showed only what a task waits on. The user could not see which tasks wait for the task that is open, and could not open a dependency with one click.
 - **Consequence**: `Service::task_detail` reads `blocks` (`Blocked` in `crates/core/src/model.rs`). The MCP `get_task` reply has a line `blocks: …`. The task line does not change.
+
+## G-21 — Reorder projects by drag and palette
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The human reorders projects in the sidebar by drag. A drop on a row puts the project before that row. A drop below the last project moves it to the end. The palette has "Move project up" and "Move project down" for the current project. Only visible (not archived) projects count in the order. The new position is the middle value between the neighbours, or `MAX(position) + 1` at the end (`Service::reorder_project`).
+- **Reason**: The human controls the project order. The keyboard and the palette do the same action. Archived projects do not appear.

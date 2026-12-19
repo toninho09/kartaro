@@ -365,3 +365,32 @@ fn delete_and_archive_project() {
     let events = s.events_since(before).unwrap().unwrap();
     assert_eq!(events[0].kind, "project.deleted");
 }
+
+#[test]
+fn reorder_projects() {
+    let mut s = setup();
+    s.create_project("two", "Two").unwrap();
+    s.create_project("three", "Three").unwrap();
+    let keys = |s: &Service| -> Vec<String> { s.list_projects().unwrap().into_iter().map(|p| p.key).collect() };
+    assert_eq!(keys(&s), ["api", "two", "three"]);
+
+    let before = s.last_seq().unwrap();
+    s.reorder_project("three", Some("two")).unwrap();
+    assert_eq!(keys(&s), ["api", "three", "two"]);
+    s.reorder_project("api", None).unwrap();
+    assert_eq!(keys(&s), ["three", "two", "api"]);
+    s.reorder_project("two", Some("three")).unwrap();
+    assert_eq!(keys(&s), ["two", "three", "api"]);
+    let events = s.events_since(before).unwrap().unwrap();
+    assert!(events.iter().all(|e| e.kind == "project.updated"));
+
+    assert!(s.reorder_project("api", Some("api")).is_err());
+    assert!(s.reorder_project("api", Some("nope")).is_err());
+    assert!(s.reorder_project("nope", None).is_err());
+
+    // Archived projects do not count as neighbours and do not move.
+    s.archive_project("three", true).unwrap();
+    s.reorder_project("api", Some("two")).unwrap();
+    assert_eq!(keys(&s), ["api", "two"]);
+    assert!(s.reorder_project("three", None).is_err());
+}
