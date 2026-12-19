@@ -33,7 +33,7 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 - The board is always visible. All work on an item happens in a dialog over the board (see [Dialogs](#dialogs)).
 - **Column header**: status dot, name, count and a "+" button. "+" opens the New card dialog with the status of that column.
 - **Columns**: the 7 statuses, minimum 250 px wide. The board scrolls to the side. Each column is a `uniform_list` (virtual list, row height 86 px). Only visible cards render. With a grouping, a column shows lanes instead (see [Swimlanes](#swimlanes)). The project board shows the visible columns in the order of `[gui.columns]` for the project (default: all 7 in the default order). A hidden column shows as a thin strip with the status dot, the count and the name in a vertical stack of letters; a click shows the column again and saves `config.toml` (G-30). The "Waiting for me" and "My tasks" views show all 7 columns. Hidden columns are skipped by the left/right cursor keys.
-- **Card**: line 1 the ID and the priority, line 2 the title, line 3 the tags, the steps count (for example `2/5` with a checklist icon, only when the task has steps), the age in the current column (for example `3h`) and the owner (`Bot` or `User` icon). The selected card has an accent border. `Awaiting human` cards have an orange bar on the left. Cards that wait on unfinished tasks are dimmed and show a link icon.
+- **Card**: line 1 the ID and the priority, line 2 the title, line 3 the tags, the steps count (for example `2/5` with a checklist icon, only when the task has steps), the age in the current column (for example `3h`) and the owner (`Bot` or `User` icon). The selected card has an accent border. `Awaiting human` cards have an orange bar on the left. Cards that wait on unfinished tasks are dimmed and show a link icon. A card in `review` shows Approve and Request changes (check and comment icons) on hover or when it is the selected card: Approve moves it to Done without opening the dialog; Request changes moves it to Todo, opens the dialog and focuses the comment box (G-31).
 - **Errors**: a toast at the bottom right. It closes after 6 s (G-12).
 
 ## Themes
@@ -105,6 +105,8 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Move a task | Drag the card, or the Status menu in the task dialog. |
 | Release a task | "Release" next to the owner in the task dialog. |
 | Edit a task | Task dialog fields, then "Save". |
+| Approve a review task | Task dialog "Approve", or the check button on the card (hover or selected). The task goes to Done. |
+| Request changes on a review task | Task dialog "Request changes", or the comment button on the card: the task goes to Todo and the comment box gets the focus. |
 | Priority, human only | Priority menu and "Human only" switch. They save at once. |
 | Delete a task | Task dialog "Delete", then "Click again to delete". |
 | Answer a question | The form in Activity: options, "Other answer…", then "Send answer". |
@@ -140,6 +142,7 @@ Open it with `Enter` or a click on a card.
 - **Steps**: one checkbox for each step, a field and "Add" for a new step, and an "×" button to remove a step. `Enter` in the step field adds the step. The changes save with "Save"; the GUI sends the whole list.
 - "Save" saves title, tags, waits on, description and steps. `Enter` in a one-line field also saves.
 - "Delete" needs two clicks. Then the dialog closes.
+- A task in `review` has "Approve" and "Request changes" next to "Save" (G-31). "Approve" moves the task to `done` and closes the dialog. "Request changes" moves the task to `todo` (the owner is cleared) and keeps the dialog open with the comment box focused; the agent reads the reason in `get_task`. Both use `Service::update_task` with `Actor::Human`.
 - **Activity**: who created the task, then the changes from `update_task` (newest first, all of them), then the comments, oldest first, with a `Bot` or `User` icon and the age. A change line has the format `status todo→doing by claude · 2h ago`. A question has an orange mark. The text of a note and of a question renders Markdown and task references are links (G-27). A `note` comment shows "Edit" and "Delete" on hover. "Edit" shows an input with "Save" and "Cancel". "Delete" needs two clicks ("Click again to delete"). An edited comment shows `(edited)` next to the age. Question and answer comments do not change.
 - **Answer form**: when the task is in `awaiting_human`, the last question shows a form. Each question shows its header, the text, radios (one choice) or checkboxes (many choices) with the option descriptions, and an "Other answer…" field. "Send answer" sends all answers. The task goes back to `doing`. A rule error shows under the form.
 - Answered questions show the options. The selected options have the accent color and a check.

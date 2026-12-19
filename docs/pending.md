@@ -60,5 +60,6 @@ No missing items.
 - Quick add window and global shortcut (G-28): `[gui] quick_add_shortcut` opens a small window; `Enter` adds the card to `backlog`.
 - Swimlanes (G-29): Group menu (None, Priority, Owner, Tag); lanes with name and count in each column.
 - Hide and order columns per project (G-30): `[gui.columns]`, Settings → Columns, hidden columns as thin strips.
+- Approve and Request changes in review (G-31): in the task dialog and on the card; Request changes focuses the comment box.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

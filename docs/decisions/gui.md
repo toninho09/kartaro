@@ -190,3 +190,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `[gui.columns]` in `config.toml` maps a project key to the list of its visible statuses, in order. A column that is not in the list is hidden. A project without a key uses all 7 columns in the default order. Settings → "Columns" (for the current project) has a checkbox for each column and up/down arrows for the visible columns; each change saves the file. The full default order removes the key; an empty list hides all columns. On a project board, the visible columns show in the list order; each hidden column shows after them as a thin strip with the dot, the count and the name in a vertical stack of letters. A click on the strip shows the column again at its default position and saves the file. The "Waiting for me" and "My tasks" views show all 7 columns. Hidden columns are skipped by the left/right cursor keys.
 - **Reason**: A project does not need all 7 columns. The user sets the order one time and keeps it.
+
+## G-31 — Approve and Request changes in review
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A task in `review` has "Approve" and "Request changes" next to "Save" in the task dialog and as icon buttons on the card (on hover or when the card is selected). "Approve" moves the task to `done`. From the dialog it closes the dialog; from the card it does not open the dialog. "Request changes" moves the task to `todo` (the rule clears the owner) and focuses the comment box: the dialog stays open from the dialog, and from the card the dialog opens with the comment box focused. The agent reads the reason in `get_task`. Both actions use `Service::update_task` with `Actor::Human`, so the rule records `task.moved`. Drag and drop and the keyboard do not change.
+- **Reason**: The review decision is one click. The reason for the change goes in a comment of the task.

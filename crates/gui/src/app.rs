@@ -913,6 +913,28 @@ impl KartaroApp {
         }
     }
 
+    /// Approves a review task: moves it to Done and closes the task dialog (G-31).
+    fn approve_task(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_task(reference, Status::Done, None, cx);
+        window.close_dialog(cx);
+    }
+
+    /// Requests changes on a review task: moves it to Todo and focuses the comment box (G-31).
+    fn request_changes(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_task(reference, Status::Todo, None, cx);
+        self.reply.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// From a board card: moves the review task to Todo, opens its dialog and focuses the comment box.
+    fn request_changes_from_card(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_task(reference, Status::Todo, None, cx);
+        if let Some((col, row)) = self.find_card(reference) {
+            self.select(col, row, window, cx);
+        }
+        self.open_task(window, cx);
+        self.reply.update(cx, |s, cx| s.focus(window, cx));
+    }
+
     /// Moves a task to `status` at `position` (the end of the column when `None`) and records Undo.
     fn move_task_to(&mut self, reference: &str, status: Status, position: Option<f64>, cx: &mut Context<Self>) -> bool {
         let up = TaskUpdate { status: Some(status), position, ..Default::default() };

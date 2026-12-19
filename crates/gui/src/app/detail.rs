@@ -246,24 +246,51 @@ impl KartaroApp {
             .pb_2()
             .child(self.task_text(cx))
             .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(Button::new("save").icon(IconName::Check).label("Save").primary().small().on_click(
-                        cx.listener(|this, _, _, cx| {
+            .child({
+                let mut actions = h_flex().gap_2().child(
+                    Button::new("save").icon(IconName::Check).label("Save").primary().small().on_click(cx.listener(
+                        |this, _, _, cx| {
                             this.save_detail(cx);
-                        }),
-                    ))
-                    .child(
-                        Button::new("delete")
-                            .icon(IconName::Delete)
-                            .label(delete_label)
-                            .danger()
-                            .when(!self.confirm_delete, |b| b.ghost())
-                            .small()
-                            .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
-                    ),
-            )
+                        },
+                    )),
+                );
+                if t.status == Status::Review {
+                    let approve_ref = t.reference.clone();
+                    let changes_ref = t.reference.clone();
+                    actions = actions
+                        .child(
+                            Button::new("approve-task")
+                                .icon(IconName::Check)
+                                .label("Approve")
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let reference = approve_ref.clone();
+                                    this.approve_task(&reference, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("request-changes-task")
+                                .icon(gpui_kit_assets::IconName::MessageSquare)
+                                .label("Request changes")
+                                .outline()
+                                .small()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let reference = changes_ref.clone();
+                                    this.request_changes(&reference, window, cx);
+                                })),
+                        );
+                }
+                actions.child(
+                    Button::new("delete")
+                        .icon(IconName::Delete)
+                        .label(delete_label)
+                        .danger()
+                        .when(!self.confirm_delete, |b| b.ghost())
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
+                )
+            })
             .child(
                 v_flex()
                     .gap_3()

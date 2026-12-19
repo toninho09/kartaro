@@ -317,11 +317,12 @@ impl KartaroApp {
             Some(lane) => SharedString::from(format!("card-{id}-{lane}")).into(),
             None => ("card", id as u64).into(),
         };
+        let actions_group = SharedString::from(format!("card-actions-{id}-{}", lane.unwrap_or(usize::MAX)));
         div()
             .id(element_id)
             .h(px(CARD_H))
             .pb(px(CARD_GAP))
-            .child(card(t, selected, in_selection, cx))
+            .child(card(t, selected, in_selection, actions_group, cx))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 this.board_focus.focus(window, cx);
                 let mods = e.modifiers();
@@ -348,7 +349,14 @@ impl KartaroApp {
 }
 
 /// One card: ID and priority, the title, then tags and the owner.
-fn card(t: &Task, selected: bool, in_selection: bool, cx: &Context<KartaroApp>) -> impl IntoElement + use<> {
+/// A card in `review` has Approve and Request changes buttons (G-31).
+fn card(
+    t: &Task,
+    selected: bool,
+    in_selection: bool,
+    actions_group: SharedString,
+    cx: &mut Context<KartaroApp>,
+) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let mut meta = h_flex().gap_1().min_w_0().overflow_hidden();
@@ -390,7 +398,41 @@ fn card(t: &Task, selected: bool, in_selection: bool, cx: &Context<KartaroApp>) 
             .child(div().child(format!("{done}/{}", t.steps.len())))
     });
 
+    let review = (t.status == Status::Review).then(|| {
+        let approve = t.reference.clone();
+        let request = t.reference.clone();
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .when(!selected, |d| d.opacity(0.).group_hover(actions_group.clone(), |s| s.opacity(1.)))
+            .child(
+                Button::new(("approve-card", t.id as u64))
+                    .icon(IconName::Check)
+                    .ghost()
+                    .xsmall()
+                    .tooltip("Approve")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let reference = approve.clone();
+                        this.move_task(&reference, Status::Done, None, cx);
+                    })),
+            )
+            .child(
+                Button::new(("request-card", t.id as u64))
+                    .icon(gpui_kit_assets::IconName::MessageSquare)
+                    .ghost()
+                    .xsmall()
+                    .tooltip("Request changes")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        let reference = request.clone();
+                        this.request_changes_from_card(&reference, window, cx);
+                    })),
+            )
+    });
+
     h_flex()
+        .group(actions_group)
         .size_full()
         .rounded(theme.radius)
         .border_1()
@@ -427,7 +469,8 @@ fn card(t: &Task, selected: bool, in_selection: bool, cx: &Context<KartaroApp>) 
                         })
                         .when(t.waiting, |d| d.child(Icon::new(gpui_kit_assets::IconName::Link).xsmall()))
                         .child(div().flex_1().truncate().child(t.reference.clone()))
-                        .children(priority),
+                        .children(priority)
+                        .children(review),
                 )
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(t.title.clone()))
                 .child(
