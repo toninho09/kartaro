@@ -88,6 +88,7 @@ impl KartaroApp {
             return;
         }
         self.detail = None;
+        self.answer_form = None;
         self.new_card = None;
         self.project_form = None;
         self.project_subs.clear();
@@ -118,7 +119,7 @@ impl KartaroApp {
         let spec = DialogSpec {
             width: TASK_W,
             title: |app, _, cx| app.render_detail_title(cx),
-            body: |app, _, cx| app.render_detail(cx),
+            body: |app, window, cx| app.render_detail(window, cx),
             footer: Some(|app, _, cx| app.render_detail_footer(cx)),
         };
         self.open_dialog(spec, window, cx);

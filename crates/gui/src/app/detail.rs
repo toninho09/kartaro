@@ -2,7 +2,7 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, KeyDownEvent, SharedString, div, px};
+use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Window, div, px};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, Textarea};
@@ -33,12 +33,12 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    pub(super) fn render_detail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(d) = self.detail.clone() else {
             return muted("This task does not exist anymore.", cx);
         };
+        self.sync_answer_form(&d, window, cx);
         let t = &d.task;
-        let waiting_answer = t.status == Status::AwaitingHuman;
         let status = status_menu(
             t.status,
             |this, s, cx| {
@@ -93,7 +93,7 @@ impl KartaroApp {
 
         let mut activity = v_flex().gap_3();
         let now = now();
-        let last_question = d.comment_list.iter().rposition(|c| c.kind == CommentKind::Question);
+        let open_id = question::open_question(&d).map(|q| q.id);
         for (i, c) in d.comment_list.iter().enumerate() {
             let question = c.kind == CommentKind::Question;
             let icon = if c.author_kind == "human" { IconName::User } else { IconName::Bot };
@@ -114,8 +114,9 @@ impl KartaroApp {
                             .child(format!("· {} ago", age(c.created_at, now))),
                     ),
             );
-            body = if question && waiting_answer && Some(i) == last_question && !c.questions.is_empty() {
-                body.child(self.render_answer_form(c, cx))
+            let open = open_id == Some(c.id);
+            body = if open {
+                body.children(self.answer_form.clone().map(IntoElement::into_any_element))
             } else if question && !c.questions.is_empty() {
                 let answer = d.comment_list[i + 1..].iter().find(|a| a.kind == CommentKind::Answer);
                 body.child(question::render_answered(c, answer, cx))

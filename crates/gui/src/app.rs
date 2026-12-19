@@ -107,10 +107,8 @@ pub struct KartaroApp {
     waits_input: Entity<InputState>,
     description: Entity<TextareaState>,
     reply: Entity<TextareaState>,
-    /// The "Other" field of each question in the answer form.
-    answer_others: Vec<Entity<InputState>>,
-    /// The selections of the answer form for the open question.
-    answer_form: Option<AnswerForm>,
+    /// The answer form for the open question of the task dialog.
+    answer_form: Option<Entity<AnswerForm>>,
     palette: Option<PaletteState>,
     /// `Some` while the "New project" dialog is open: name and key inputs.
     project_form: Option<(Entity<InputState>, Entity<InputState>)>,
@@ -139,9 +137,6 @@ impl KartaroApp {
         let description =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14).placeholder("Add a description…"));
         let reply = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a comment…"));
-        let answer_others = (0..kartaro_core::MAX_QUESTIONS)
-            .map(|_| cx.new(|cx| InputState::new(window, cx).placeholder("Other answer…")))
-            .collect();
 
         let mut subs = vec![
             cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
@@ -196,7 +191,6 @@ impl KartaroApp {
             waits_input,
             description,
             reply,
-            answer_others,
             answer_form: None,
             palette: None,
             project_form: None,
@@ -567,7 +561,8 @@ impl KartaroApp {
                 self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
                 self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
                 self.reply.update(cx, |s, cx| s.set_value("", window, cx));
-                self.clear_answer_form(window, cx);
+                // The next render makes a new form with empty fields.
+                self.answer_form = None;
                 self.detail = Some(d);
                 self.new_card = None;
                 self.confirm_delete = false;
