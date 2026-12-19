@@ -30,7 +30,10 @@ pub struct RunOptions {
 
 /// Opens the board window and runs until the user quits.
 pub fn run(svc: Service, opts: RunOptions) {
-    gpui_platform::application().with_assets(theme::Assets).run(move |cx: &mut App| {
+    let application = gpui_platform::application().with_assets(theme::Assets);
+    // A click on the Dock icon shows the window again (G-15).
+    application.on_reopen(menubar::show);
+    application.run(move |cx: &mut App| {
         gpui_component::init(cx);
         theme::init(cx);
         cx.bind_keys(app::bindings());
@@ -42,6 +45,12 @@ pub fn run(svc: Service, opts: RunOptions) {
         };
         cx.open_window(options, move |window, cx| {
             let view = cx.new(|cx| app::KartaroApp::new(svc, opts, window, cx));
+            // The close button hides the app. The item in the menu bar stays, so the
+            // user opens the window again (G-15).
+            window.on_window_should_close(cx, |_, cx| {
+                cx.defer(|cx| cx.hide());
+                false
+            });
             cx.new(|cx| Root::new(view, window, cx))
         })
         .detach();

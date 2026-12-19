@@ -33,7 +33,6 @@ actions!(
     [Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, Quit, Screenshot]
 );
 
-const INBOX_QUERY: &str = "status:awaiting_human,review";
 const POLL: Duration = Duration::from_millis(100);
 /// The time a toast stays on the screen.
 const TOAST: Duration = Duration::from_secs(6);
@@ -296,14 +295,15 @@ impl KartaroApp {
                         continue;
                     }
                     let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) else { continue };
-                    match t.status {
-                        Status::AwaitingHuman => notify::send(
-                            format!("{} asks you", t.reference),
-                            self.first_question(&t.reference, t.title),
-                        ),
-                        Status::Review => notify::send(format!("{} is ready for review", t.reference), t.title),
-                        _ => {}
+                    if !self.config.gui.waiting_statuses.contains(&t.status) {
+                        continue;
                     }
+                    let body = if t.status == Status::AwaitingHuman {
+                        self.first_question(&t.reference, t.title.clone())
+                    } else {
+                        t.title.clone()
+                    };
+                    notify::send(self.waiting_text(&t), body);
                 }
             }
             Ok(None) => self.cursor_seq = self.svc.last_seq().unwrap_or(self.cursor_seq),
@@ -323,6 +323,15 @@ impl KartaroApp {
         }
     }
 
+    /// The reason a card waits for the user, for the notifications and the menu bar.
+    fn waiting_text(&self, t: &Task) -> String {
+        match t.status {
+            Status::AwaitingHuman => format!("{} asks you", t.reference),
+            Status::Review => format!("{} is ready for review", t.reference),
+            _ => format!("{} is {}", t.reference, t.status.label()),
+        }
+    }
+
     /// Reloads projects, the visible columns and the open task.
     fn reload(&mut self, cx: &mut Context<Self>) {
         match self.svc.list_projects() {
@@ -335,12 +344,22 @@ impl KartaroApp {
             _ => self.projects.first().map(|p| Scope::Project(p.id)),
         };
         self.scope = scope;
-        self.inbox_count = self.svc.list_tasks(None, INBOX_QUERY).map_or(0, |t| t.len());
+        let waiting_query = self.config.gui.waiting_query();
+        let waiting = waiting_query.as_deref().and_then(|q| self.svc.list_tasks(None, q).ok()).unwrap_or_default();
+        self.inbox_count = waiting.len();
+        let menu = waiting
+            .iter()
+            .map(|t| (format!("{} · {}", self.waiting_text(t), t.title), t.reference.clone()))
+            .collect::<Vec<_>>();
+        crate::menubar::update(&menu, cx);
         let query = self.search.read(cx).value().to_string();
         let tasks = match scope {
             None => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query),
-            Some(Scope::Inbox) => self.svc.list_tasks(None, &format!("{INBOX_QUERY} {query}")),
+            Some(Scope::Inbox) => match waiting_query {
+                Some(q) => self.svc.list_tasks(None, &format!("{q} {query}")),
+                None => Ok(Vec::new()),
+            },
         };
         for col in &mut self.columns {
             col.clear();

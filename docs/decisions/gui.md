@@ -17,12 +17,14 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A notification shows when a task moves to `awaiting_human` or `review`. Not for the user's own changes.
 - **Reason**: The human must know when an agent waits.
+- **Changed by**: G-16 (the statuses come from the config).
 
 ## G-04 — Sidebar and "Waiting for me"
 
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The sidebar lists the projects and a "Waiting for me" view: `awaiting_human` and `review` tasks of all projects.
 - **Reason**: One place to see all the work that waits for the human.
+- **Changed by**: G-16 (the statuses come from the config).
 
 ## G-05 — Watcher on the foreground executor
 
@@ -91,4 +93,11 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: Kartaro shows an item in the macOS menu bar with the number of cards that wait for the user and a menu with these cards. The Dock icon shows the same number as a badge. Code: `crates/gui/src/menubar.rs` (`NSStatusItem`, `NSDockTile`).
 - **Reason**: The user asked for the status in the menu bar, so the user sees a card that asks for interaction without the Kartaro window.
-- **Consequence**: The app needs the `objc2-app-kit` crate. The count is the number of cards in `awaiting_human` or `review`.
+- **Consequence**: The app needs the `objc2-app-kit` crate. The close button of the window hides the window, it does not quit the app. A click on the Dock icon shows the window again. The count is the number of cards in the statuses of G-16.
+
+## G-16 — The statuses that wait for the user
+
+- **Date**: 2026-12-19 · **Status**: Accepted (changes G-03 and G-04)
+- **Decision**: The list `[gui] waiting_statuses` in `config.toml` gives the statuses that wait for the user. The default is `["awaiting_human", "review"]`. The view "Waiting for me", the count in the sidebar, the count in the menu bar and the Dock badge, and the notifications use this list. An empty list gives an empty view, no count and no notification.
+- **Reason**: The user asked for a list that the user can change, for example `doing` with a question.
+- **Consequence**: The Settings window has a group "Waiting for me" with one status button for each status.
