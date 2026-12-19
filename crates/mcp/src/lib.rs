@@ -18,9 +18,9 @@ use serde::Deserialize;
 
 pub use format::{task_detail, task_line};
 
-/// Maximum wait for one `ask_human` or `wait_for_decision` call.
+/// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
 const MAX_WAIT_S: u64 = 300;
-/// Default wait for one `ask_human` or `wait_for_decision` call.
+/// Default wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
 const DEFAULT_WAIT_S: u64 = 120;
 
 type ToolResult = Result<String, String>;
@@ -166,6 +166,14 @@ pub struct WaitArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct WaitTasksArgs {
+    /// Task IDs to wait on, for example `["api#3", "api#7"]`.
+    pub ids: Vec<String>,
+    /// Seconds to wait, 1 to 300. Default 120.
+    pub timeout_s: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct UpdateCommentArgs {
     /// Task ID, for example `api#12`.
     pub id: String,
@@ -260,6 +268,59 @@ impl KartaroMcp {
             Some((question, answer)) => format::decision(&id, &question, &answer),
             None => format!("no answer after {secs}s; {id} waits in awaiting_human; call wait_for_decision"),
         })
+    }
+
+    /// Waits until all the tasks changed status, or the timeout. Uses a separate connection, like `wait`.
+    async fn wait_tasks(&self, ids: Vec<String>, timeout_s: Option<u64>) -> ToolResult {
+        if ids.is_empty() {
+            return Err("give at least one task ID".into());
+        }
+        let secs = timeout_s.unwrap_or(DEFAULT_WAIT_S).clamp(1, MAX_WAIT_S);
+        let path = self.db_path.clone();
+        let results = tokio::task::spawn_blocking(move || -> Result<Vec<(String, Status, Option<Status>)>, String> {
+            let svc = Service::open(&path).map_err(err)?;
+            let mut waiting: Vec<(String, Status, Option<Status>)> = Vec::new();
+            for id in &ids {
+                match svc.task(id) {
+                    Ok(t) => {
+                        if !waiting.iter().any(|(r, _, _)| r == &t.reference) {
+                            waiting.push((t.reference, t.status, None));
+                        }
+                    }
+                    Err(Error::NotFound(_)) => return Err(format!("{id} not found")),
+                    Err(e) => return Err(err(e)),
+                }
+            }
+            let end = std::time::Instant::now() + Duration::from_secs(secs);
+            let mut version = -1;
+            loop {
+                if waiting.iter().all(|(_, _, new)| new.is_some()) {
+                    break;
+                }
+                let v = svc.data_version().map_err(err)?;
+                if v != version {
+                    version = v;
+                    for (reference, old, new) in &mut waiting {
+                        if new.is_some() {
+                            continue;
+                        }
+                        if let Ok(t) = svc.task(reference)
+                            && t.status != *old
+                        {
+                            *new = Some(t.status);
+                        }
+                    }
+                }
+                if std::time::Instant::now() >= end {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(waiting)
+        })
+        .await
+        .map_err(|e| format!("error: {e}"))??;
+        Ok(format::waited_tasks(&results))
     }
 
     fn project(&self, svc: &Service, key: Option<&str>) -> Result<Project, Error> {
@@ -401,6 +462,13 @@ impl KartaroMcp {
     )]
     async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult {
         self.wait(args.id, args.timeout_s).await
+    }
+
+    #[tool(
+        description = "Wait until all the tasks change status, or timeout_s. Use it to wait on other tasks. One line for each task: `api#7 doing→review` or `api#7 timeout`."
+    )]
+    async fn wait_for_tasks(&self, Parameters(args): Parameters<WaitTasksArgs>) -> ToolResult {
+        self.wait_tasks(args.ids, args.timeout_s).await
     }
 
     #[tool(

@@ -59,3 +59,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The MCP server has `update_comment(id, comment_id, body)` and `delete_comment(id, comment_id)`. Each returns `<id> comment #<n> updated` or `deleted`. An agent changes only its own `note` comments. The comment lines of `get_task` start with `#<comment id>` and show `(edited)` after an edit.
 - **Reason**: An agent corrects its progress notes without a new note. The comment ID is the target of the two tools.
+
+## M-11 — `wait_for_tasks`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The MCP server has `wait_for_tasks(ids, timeout_s)`. The wait ends when all the target tasks change status (any change, not only done or closed) or at the timeout. There is no restriction: any agent waits on any task ID, without an owner or `waits_on` rule. The server reads the status of each task at the call, then polls the Service in a separate connection with `data_version` and 100 ms, as `wait_for_decision` does. The reply has one line per task: `api#7 doing→review` (status at the call → new status) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait.
+- **Reason**: An agent waits for another task to change status without a lock and without polling `list_tasks` itself.

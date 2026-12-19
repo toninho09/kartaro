@@ -33,6 +33,7 @@ The handshake sends these instructions to the agent:
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?` | The task line. All changes run in one transaction. `steps` replaces the whole list. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 1–300) | Blocks. The answers, or `no answer after <n>s; ...`. See [Questions](#questions). |
 | `wait_for_decision` | `id`, `timeout_s?` (default 120, range 1–300) | The answers, or `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. |
+| `wait_for_tasks` | `ids`, `timeout_s?` (default 120, range 1–300) | Blocks until all the tasks change status, or the timeout. One line per task: `api#7 doing→review` (status at the call → new status) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait. |
 | `update_comment` | `id`, `comment_id`, `body` | Edits one of your `note` comments. Reply: `<id> comment #<n> updated`. |
 | `delete_comment` | `id`, `comment_id` | Deletes one of your `note` comments. Reply: `<id> comment #<n> deleted`. |
 
@@ -111,4 +112,4 @@ The text tells the agent what to do, for example `use status review`.
 ## Tests
 
 `crates/mcp/tests/mcp.rs` runs a real `rmcp` client against the server in the same process (duplex stream).
-It covers: `next_task` → `done` refused → `ask_human` with 2 questions (blocks, human answers) → bad questions refused → `ask_human` timeout → `wait_for_decision` → `review` → `create_task` → `list_tasks`, then `next_task` with a query and the comment tools `update_comment` and `delete_comment`.
+It covers: `next_task` → `done` refused → `ask_human` with 2 questions (blocks, human answers) → bad questions refused → `ask_human` timeout → `wait_for_decision` → `review` → `create_task` → `list_tasks`, then `next_task` with a query, `wait_for_tasks`, and the comment tools `update_comment` and `delete_comment`.

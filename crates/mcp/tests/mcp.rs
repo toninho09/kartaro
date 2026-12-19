@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kartaro_core::{Actor, Answer, NewTask, Service, Step, TaskUpdate};
+use kartaro_core::{Actor, Answer, NewTask, Service, Status, Step, TaskUpdate};
 use kartaro_mcp::KartaroMcp;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -41,7 +41,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 11);
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
@@ -301,6 +301,54 @@ async fn steps_in_create_update_and_get() {
     )
     .unwrap();
     assert_eq!(svc.task("api#1").unwrap().steps, vec![Step { text: "x".into(), done: true }]);
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_for_tasks_status_changes() {
+    let db = temp_db("wait-tasks");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "One".into(), ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Two".into(), ..Default::default() }).unwrap();
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // An unknown ID fails before the wait.
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#99"], "timeout_s": 1})).await;
+    assert!(e, "{out}");
+    assert_eq!(out, "api#99 not found");
+
+    // One target changes during the wait; the other times out.
+    let path = db.clone();
+    let changer = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        let mut s = Service::open(&path).unwrap();
+        let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+        s.update_task(&Actor::Human, "api#1", up).unwrap();
+    });
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#1", "api#2"], "timeout_s": 1})).await;
+    changer.await.unwrap();
+    assert!(!e, "{out}");
+    assert_eq!(out, "api#1 todo→review\napi#2 timeout");
+
+    // The wait ends when all the targets change status, before the timeout.
+    let path = db.clone();
+    let changer = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        let mut s = Service::open(&path).unwrap();
+        let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+        s.update_task(&Actor::Human, "api#2", up).unwrap();
+    });
+    let started = std::time::Instant::now();
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#2"], "timeout_s": 10})).await;
+    changer.await.unwrap();
+    assert!(!e && out == "api#2 todo→doing", "{out}");
+    assert!(started.elapsed() < Duration::from_secs(5), "the wait must end after the change");
 
     client.cancel().await.unwrap();
 }

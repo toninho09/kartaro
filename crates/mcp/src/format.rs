@@ -1,7 +1,19 @@
 //! Compact text replies for agents.
 
-use kartaro_core::{Comment, CommentKind, Task, TaskDetail, age, now};
+use kartaro_core::{Comment, CommentKind, Status, Task, TaskDetail, age, now};
 use std::fmt::Write;
+
+/// One line for each task of `wait_for_tasks`: `api#7 doing→review`, or `api#7 timeout`.
+pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
+    results
+        .iter()
+        .map(|(reference, old, new)| match new {
+            Some(new) => format!("{reference} {}→{}", old.as_str(), new.as_str()),
+            None => format!("{reference} timeout"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
 /// Fields with default values are left out.
