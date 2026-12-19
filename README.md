@@ -82,6 +82,7 @@ All work is possible with the mouse: buttons, fields and drag and drop. See [doc
 | `m` | Move the card (palette) |
 | `i` | "Waiting for me" (all projects) |
 | `u` | "My tasks" (all projects) |
+| `cmd-z` | Undo the last move or field edit of a card |
 | `cmd-k` | Command palette |
 | `?` / `cmd-/` | Keyboard shortcuts |
 | `Esc` | Close the dialog or palette |

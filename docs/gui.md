@@ -136,6 +136,7 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 | `m` | Palette with "Move to ..." commands. |
 | `i` | Show "Waiting for me". |
 | `u` | Show "My tasks". |
+| `cmd-z` | Undo the last human change of a card (move or field edit). |
 | `cmd-k` | Command palette. |
 | `?` or `cmd-/` | Keyboard shortcuts dialog. |
 | `Esc` | Close the palette or the dialog. |
@@ -154,6 +155,7 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - Go to a project, to "Waiting for me" or to "My tasks".
 - Move project up / Move project down (the current project).
 - New card.
+- Undo last change.
 - Toggle `agents_can_finish` of the current project.
 - Theme: Light, Dark or System.
 - Settings.
@@ -165,6 +167,12 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - A drop on the empty part of a column moves the card to that column.
 - The new `position` is the middle value between the neighbours.
 - Drag a project row in the sidebar to reorder the projects. A drop on a row puts the project before it. A drop below the last project moves it to the end. Archived projects do not count in the order.
+
+## Undo
+
+`cmd-z` or "Undo last change" in the palette reverts the last human change of a card: a move (status and position) or a field edit (title, description, tags, priority, waits on, human-only). The stack keeps all changes of the session, newest last. Each undo is a normal `Service::update_task` with `Actor::Human` and records an event.
+
+An undo runs only when the card still has the values that the change set. If an agent moved the card or changed the same field since, the undo does nothing and shows "api#12 moved since; nothing to undo" (or "changed since"). A move undo shows "Moved back api#12 to Todo"; an edit undo shows "Restored api#12".
 
 ## Notifications
 

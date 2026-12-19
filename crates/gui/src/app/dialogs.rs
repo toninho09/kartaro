@@ -39,6 +39,7 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["m"], desc: "Palette with \"Move to …\" commands" },
             HelpRow { keys: &["i"], desc: "Show \"Waiting for me\"" },
             HelpRow { keys: &["u"], desc: "Show \"My tasks\"" },
+            HelpRow { keys: &["cmd-z"], desc: "Undo the last change" },
             HelpRow { keys: &["?"], desc: "Show this help" },
         ],
     },

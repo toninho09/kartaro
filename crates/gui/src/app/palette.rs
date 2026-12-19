@@ -27,6 +27,7 @@ pub(crate) enum Cmd {
     Theme(ThemeChoice),
     Settings,
     Help,
+    Undo,
 }
 
 impl Cmd {
@@ -48,6 +49,7 @@ impl Cmd {
             Cmd::Theme(ThemeChoice::System) => gpui_kit_assets::IconName::Monitor.into(),
             Cmd::Settings => IconName::Settings2.into(),
             Cmd::Help => IconName::Info.into(),
+            Cmd::Undo => IconName::Undo2.into(),
         }
     }
 
@@ -58,6 +60,7 @@ impl Cmd {
             Cmd::Inbox => Some("I"),
             Cmd::MyTasks => Some("U"),
             Cmd::Help => Some("?"),
+            Cmd::Undo => Some("⌘Z"),
             _ => None,
         }
     }
@@ -101,13 +104,13 @@ impl KartaroApp {
             Cmd::ToggleHuman => {
                 if let Some((r, human)) = selected {
                     let up = TaskUpdate { human: Some(!human), ..Default::default() };
-                    self.write(cx, |svc| svc.update_task(&kartaro_core::Actor::Human, &r, up));
+                    self.update_human(&r, up, cx);
                 }
             }
             Cmd::Priority(p) => {
                 if let Some((r, _)) = selected {
                     let up = TaskUpdate { priority: Some(p), ..Default::default() };
-                    self.write(cx, |svc| svc.update_task(&kartaro_core::Actor::Human, &r, up));
+                    self.update_human(&r, up, cx);
                 }
             }
             Cmd::ToggleAgentsFinish => {
@@ -121,6 +124,7 @@ impl KartaroApp {
             Cmd::Theme(choice) => self.set_theme(choice, window, cx),
             Cmd::Settings => self.open_settings(window, cx),
             Cmd::Help => self.open_help(window, cx),
+            Cmd::Undo => self.undo(window, cx),
         }
     }
 
@@ -154,6 +158,7 @@ impl KartaroApp {
             items.push(("Priority none".into(), Cmd::Priority(None)));
         }
         items.push(("New card".into(), Cmd::NewCard));
+        items.push(("Undo last change".into(), Cmd::Undo));
         items.push(("Go to Waiting for me".into(), Cmd::Inbox));
         items.push(("Go to My tasks".into(), Cmd::MyTasks));
         for p in &self.projects {

@@ -9,6 +9,7 @@ pub(crate) mod question;
 mod settings;
 mod sidebar;
 
+use std::collections::VecDeque;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,9 +34,22 @@ actions!(
     kartaro,
     [
         Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, MyTasks, Quit, Screenshot,
-        Help
+        Help, Undo
     ]
 );
+
+/// One human change of a task that Undo can revert: a move or a field edit.
+struct UndoEntry {
+    reference: String,
+    /// Undoes the change: status and position for a move; the changed fields for an edit.
+    revert: TaskUpdate,
+    /// The values the change set. Undo runs only when the task still has these values.
+    after: TaskUpdate,
+    /// `"moved"` for a move; `"changed"` for a field edit. It shows in the conflict toast.
+    verb: &'static str,
+    /// The status label to show in the toast of a move.
+    status: Option<&'static str>,
+}
 
 const POLL: Duration = Duration::from_millis(50);
 /// The time a toast stays on the screen.
@@ -133,6 +147,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", OpenDetail, board),
         KeyBinding::new("i", Inbox, board),
         KeyBinding::new("u", MyTasks, board),
+        KeyBinding::new("cmd-z", Undo, board),
         KeyBinding::new("?", Help, board),
         KeyBinding::new("cmd-/", Help, None),
         KeyBinding::new("up", Up, Some("Palette")),
@@ -215,6 +230,8 @@ pub struct KartaroApp {
     confirm_delete_comment: Option<i64>,
     /// The description shows rendered markdown instead of the input.
     desc_preview: bool,
+    /// The human changes (moves and field edits) that Undo can revert, newest last.
+    undo_stack: VecDeque<UndoEntry>,
     inbox_count: usize,
     my_tasks_count: usize,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
@@ -324,6 +341,7 @@ impl KartaroApp {
             editing_comment: None,
             confirm_delete_comment: None,
             desc_preview: false,
+            undo_stack: VecDeque::new(),
             inbox_count: 0,
             my_tasks_count: 0,
             menu_cards: Vec::new(),
@@ -660,7 +678,54 @@ impl KartaroApp {
 
     fn update_selected(&mut self, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
         let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return false };
-        self.write(cx, |svc| svc.update_task(&Actor::Human, &reference, up))
+        self.update_human(&reference, up, cx)
+    }
+
+    /// Applies a human field change to a task and records it for Undo.
+    fn update_human(&mut self, reference: &str, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
+        let before = self.svc.task(reference).ok();
+        let r = reference.to_string();
+        let retry = up.clone();
+        let ok = self.write(cx, |svc| svc.update_task(&Actor::Human, &r, retry));
+        if ok
+            && let Some(before) = before
+            && let Some(undo) = edit_undo(&before, &up)
+        {
+            self.undo_stack.push_back(undo);
+        }
+        ok
+    }
+
+    /// The column and row of the task `reference` on the board, when it is visible.
+    fn find_card(&self, reference: &str) -> Option<(usize, usize)> {
+        self.columns
+            .iter()
+            .enumerate()
+            .find_map(|(c, col)| col.iter().position(|t| t.reference == reference).map(|r| (c, r)))
+    }
+
+    /// Reverts the last human change when the task did not change since.
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.undo_stack.pop_back() else {
+            return self.error("Nothing to undo", cx);
+        };
+        let current = match self.svc.task(&entry.reference) {
+            Ok(t) => t,
+            Err(_) => return self.error(format!("{} does not exist; nothing to undo", entry.reference), cx),
+        };
+        if !matches_update(&current, &entry.after) {
+            return self.error(format!("{} {} since; nothing to undo", entry.reference, entry.verb), cx);
+        }
+        let reference = entry.reference.clone();
+        if self.write(cx, |svc| svc.update_task(&Actor::Human, &reference, entry.revert)) {
+            match entry.status {
+                Some(label) => self.error(format!("Moved back {reference} to {label}"), cx),
+                None => self.error(format!("Restored {reference}"), cx),
+            }
+            if let Some((col, row)) = self.find_card(&reference) {
+                self.select(col, row, window, cx);
+            }
+        }
     }
 
     /// Saves the title, tags, dependencies and description of the open task.
@@ -734,10 +799,30 @@ impl KartaroApp {
         });
         let up = TaskUpdate { status: Some(status), position, ..Default::default() };
         let r = reference.to_string();
-        if self.write(cx, |svc| svc.update_task(&Actor::Human, &r, up))
-            && let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == r)
-        {
-            self.cursor = (status.index(), row);
+        let previous = self.svc.task(reference).ok();
+        if self.write(cx, |svc| svc.update_task(&Actor::Human, &r, up)) {
+            if let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == r) {
+                self.cursor = (status.index(), row);
+            }
+            if let (Some(before), Ok(after)) = (previous, self.svc.task(reference))
+                && (before.status != after.status || before.position != after.position)
+            {
+                self.undo_stack.push_back(UndoEntry {
+                    reference: r.clone(),
+                    revert: TaskUpdate {
+                        status: Some(before.status),
+                        position: Some(before.position),
+                        ..Default::default()
+                    },
+                    after: TaskUpdate {
+                        status: Some(after.status),
+                        position: Some(after.position),
+                        ..Default::default()
+                    },
+                    verb: "moved",
+                    status: Some(before.status.label()),
+                });
+            }
         }
     }
 
@@ -1055,6 +1140,64 @@ fn list_value(input: &Entity<InputState>, cx: &gpui::App) -> Vec<String> {
     input.read(cx).value().split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
 }
 
+/// `true` when the task has every field value that `up` gives.
+fn matches_update(task: &Task, up: &TaskUpdate) -> bool {
+    up.status.is_none_or(|v| task.status == v)
+        && up.position.is_none_or(|v| task.position == v)
+        && up.title.as_ref().is_none_or(|v| &task.title == v)
+        && up.description.as_ref().is_none_or(|v| &task.description == v)
+        && up.tags.as_ref().is_none_or(|v| &task.tags == v)
+        && up.priority.is_none_or(|v| task.priority == v)
+        && up.waits_on.as_ref().is_none_or(|v| &task.waits_on == v)
+        && up.human.is_none_or(|v| task.human == v)
+}
+
+/// The Undo entry for a field change of `before`. `None` when no field changes.
+fn edit_undo(before: &Task, up: &TaskUpdate) -> Option<UndoEntry> {
+    let mut revert = TaskUpdate::default();
+    let mut after = TaskUpdate::default();
+    if let Some(v) = &up.title
+        && *v != before.title
+    {
+        revert.title = Some(before.title.clone());
+        after.title = Some(v.clone());
+    }
+    if let Some(v) = &up.description
+        && *v != before.description
+    {
+        revert.description = Some(before.description.clone());
+        after.description = Some(v.clone());
+    }
+    if let Some(v) = &up.tags
+        && *v != before.tags
+    {
+        revert.tags = Some(before.tags.clone());
+        after.tags = Some(v.clone());
+    }
+    if let Some(v) = up.priority
+        && v != before.priority
+    {
+        revert.priority = Some(before.priority);
+        after.priority = Some(v);
+    }
+    if let Some(v) = &up.waits_on
+        && *v != before.waits_on
+    {
+        revert.waits_on = Some(before.waits_on.clone());
+        after.waits_on = Some(v.clone());
+    }
+    if let Some(v) = up.human
+        && v != before.human
+    {
+        revert.human = Some(before.human);
+        after.human = Some(v);
+    }
+    if after.is_empty() {
+        return None;
+    }
+    Some(UndoEntry { reference: before.reference.clone(), revert, after, verb: "changed", status: None })
+}
+
 /// A small muted label above a group of fields.
 fn section_label(text: &'static str, cx: &gpui::App) -> impl IntoElement + use<> {
     div().text_xs().font_weight(FontWeight::MEDIUM).text_color(cx.theme().muted_foreground).child(text)
@@ -1063,4 +1206,70 @@ fn section_label(text: &'static str, cx: &gpui::App) -> impl IntoElement + use<>
 /// A round dot in `color`, for statuses.
 fn dot(color: gpui::Hsla, size: f32) -> impl IntoElement {
     div().size(px(size)).flex_none().rounded_full().bg(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task() -> Task {
+        Task {
+            id: 1,
+            reference: "api#1".into(),
+            project: "api".into(),
+            project_id: 1,
+            number: 1,
+            title: "Old".into(),
+            description: "Old description".into(),
+            status: Status::Todo,
+            position: 1.,
+            priority: Some(2),
+            human: false,
+            owner: None,
+            created_by: "human".into(),
+            tags: vec!["a".into()],
+            waits_on: Vec::new(),
+            waiting: false,
+            comments: 0,
+            created_at: 0,
+            updated_at: 0,
+            status_at: 0,
+        }
+    }
+
+    #[test]
+    fn edit_undo_reverts_only_changed_fields() {
+        let before = task();
+        let up = TaskUpdate {
+            title: Some("New".into()),
+            tags: Some(vec!["b".into()]),
+            priority: Some(Some(2)),
+            ..Default::default()
+        };
+        let undo = edit_undo(&before, &up).unwrap();
+        assert_eq!(undo.revert.title.as_deref(), Some("Old"));
+        assert_eq!(undo.revert.tags, Some(vec!["a".into()]));
+        assert_eq!(undo.revert.priority, None);
+        assert_eq!(undo.revert.description, None);
+        assert_eq!(undo.after.title.as_deref(), Some("New"));
+        assert_eq!(undo.after.tags, Some(vec!["b".into()]));
+        assert!(matches_update(&before, &undo.revert));
+        let mut changed = before.clone();
+        changed.title = "Other".into();
+        assert!(!matches_update(&changed, &undo.after));
+        assert!(edit_undo(&before, &TaskUpdate { title: Some("Old".into()), ..Default::default() }).is_none());
+    }
+
+    #[test]
+    fn undo_move_conflict_checks_status_and_position() {
+        let before = task();
+        let after = TaskUpdate { status: Some(Status::Doing), position: Some(2.), ..Default::default() };
+        let revert = TaskUpdate { status: Some(Status::Todo), position: Some(1.), ..Default::default() };
+        assert!(matches_update(&before, &revert));
+        assert!(!matches_update(&before, &after));
+        let mut moved = before.clone();
+        moved.status = Status::Doing;
+        moved.position = 2.;
+        assert!(matches_update(&moved, &after));
+    }
 }
