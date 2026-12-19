@@ -328,3 +328,40 @@ fn rename_project_keeps_key_and_records_event() {
     assert_eq!(events[0].kind, "project.updated");
     assert!(s.rename_project("nope", "x").is_err());
 }
+
+#[test]
+fn delete_and_archive_project() {
+    let mut s = setup();
+    let p = pid(&s);
+    add(&mut s, "x", |_| {});
+    // A project with tasks needs force. Agents cannot delete projects.
+    let err = s.delete_project(&Actor::Human, "api", false).unwrap_err();
+    assert!(err.to_string().contains("has tasks"), "{err}");
+    assert!(s.delete_project(&agent("claude"), "api", true).is_err());
+    assert_eq!(s.project("api").unwrap().key, "api");
+
+    // Archive hides the project and its tasks from all-project reads.
+    s.archive_project("api", true).unwrap();
+    assert!(s.project("api").unwrap().archived);
+    assert!(s.list_projects().unwrap().is_empty());
+    assert_eq!(s.list_archived_projects().unwrap().len(), 1);
+    assert!(s.list_tasks(None, "", None).unwrap().is_empty());
+    assert_eq!(s.count_tasks(None, "").unwrap(), 0);
+    assert_eq!(s.list_tasks(Some(p), "", None).unwrap().len(), 1);
+    assert!(s.next_task("claude", p, "").unwrap().is_none());
+    let err = s.create_task(&Actor::Human, "api", NewTask { title: "y".into(), ..Default::default() }).unwrap_err();
+    assert!(err.to_string().contains("project 'api' is archived"), "{err}");
+
+    // Unarchive shows the project again.
+    s.archive_project("api", false).unwrap();
+    assert_eq!(s.list_projects().unwrap().len(), 1);
+    assert!(s.list_archived_projects().unwrap().is_empty());
+
+    // Delete with force removes the project and records the event.
+    let before = s.last_seq().unwrap();
+    s.delete_project(&Actor::Human, "api", true).unwrap();
+    assert!(s.project("api").is_err());
+    assert!(s.list_projects().unwrap().is_empty());
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events[0].kind, "project.deleted");
+}

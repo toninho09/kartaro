@@ -1,13 +1,14 @@
 //! The body of the "Settings" dialog: appearance, the waiting statuses and the settings of the current project.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div};
+use gpui::{AnyElement, Context, Window, div};
+use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
-use kartaro_core::Status;
 use kartaro_core::config::ThemeChoice;
+use kartaro_core::{Actor, Status};
 
 use super::{KartaroApp, section_label};
 use crate::theme;
@@ -43,6 +44,8 @@ impl KartaroApp {
 
         let project = self.project().map(|p| {
             let key = p.key.clone();
+            let archive_key = p.key.clone();
+            let archived = p.archived;
             let mut repos = v_flex().gap_1();
             if p.repos.is_empty() {
                 repos = repos.child(div().text_sm().text_color(cx.theme().muted_foreground).child("No repository"));
@@ -100,15 +103,62 @@ impl KartaroApp {
                 .child(div().text_sm().child("Repositories"))
                 .child(repos)
                 .child(
-                    h_flex().child(
-                        Button::new("link-repo")
-                            .icon(IconName::Folder)
-                            .label("Link repository folder…")
-                            .outline()
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("link-repo")
+                                .icon(IconName::Folder)
+                                .label("Link repository folder…")
+                                .outline()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| this.pick_repo_folder(cx))),
+                        )
+                        .child(
+                            Button::new("archive-project")
+                                .label(if archived { "Unarchive" } else { "Archive" })
+                                .outline()
+                                .small()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let key = archive_key.clone();
+                                    if this.write(cx, |svc| svc.archive_project(&key, !archived)) && !archived {
+                                        window.close_dialog(cx);
+                                    }
+                                })),
+                        ),
+                )
+                .child(
+                    h_flex().justify_end().child(
+                        Button::new("delete-project")
+                            .icon(IconName::Delete)
+                            .label(if self.confirm_delete_project {
+                                "Click again to delete project"
+                            } else {
+                                "Delete project"
+                            })
+                            .danger()
+                            .when(!self.confirm_delete_project, |b| b.ghost())
                             .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_repo_folder(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.delete_project(window, cx))),
                     ),
                 )
+        });
+        let archived_projects = self.svc.list_archived_projects().unwrap_or_default();
+        let archived_section = (!archived_projects.is_empty()).then(|| {
+            v_flex().gap_2().child(section_label("Archived projects", cx)).children(archived_projects.into_iter().map(
+                |p| {
+                    let key = p.key.clone();
+                    let id = p.id as u64;
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().text_sm().truncate().child(format!("{} ({})", p.name, p.key)))
+                        .child(Button::new(("unarchive", id)).label("Unarchive").outline().small().on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let key = key.clone();
+                                this.write(cx, |svc| svc.archive_project(&key, false));
+                            }),
+                        ))
+                },
+            ))
         });
         v_flex()
             .gap_6()
@@ -131,6 +181,7 @@ impl KartaroApp {
                     )),
             )
             .children(project)
+            .children(archived_section)
             .into_any_element()
     }
 
@@ -138,5 +189,17 @@ impl KartaroApp {
         let Some(key) = self.project().map(|p| p.key.clone()) else { return };
         let name = self.project_name_input.read(cx).value().trim().to_string();
         self.write(cx, |svc| svc.rename_project(&key, &name));
+    }
+
+    pub(super) fn delete_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.confirm_delete_project {
+            self.confirm_delete_project = true;
+            return cx.notify();
+        }
+        self.confirm_delete_project = false;
+        let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        if self.write(cx, |svc| svc.delete_project(&Actor::Human, &key, false)) {
+            window.close_dialog(cx);
+        }
     }
 }

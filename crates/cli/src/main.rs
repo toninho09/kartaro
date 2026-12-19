@@ -155,6 +155,15 @@ enum ProjectCmd {
     AgentsCanFinish { key: String, value: OnOff },
     /// Change the name of a project. The key does not change.
     Rename { key: String, name: String },
+    /// Archive or unarchive a project (on/off). The tasks stay.
+    Archive { key: String, value: OnOff },
+    /// Delete a project. It needs no tasks, unless --force is given.
+    Delete {
+        key: String,
+        /// Delete the tasks of the project too.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -304,6 +313,14 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             svc.rename_project(&key, &name)?;
             println!("ok");
         }
+        ProjectCmd::Archive { key, value } => {
+            svc.archive_project(&key, matches!(value, OnOff::On))?;
+            println!("ok");
+        }
+        ProjectCmd::Delete { key, force } => {
+            svc.delete_project(&Actor::Human, &key, force)?;
+            println!("ok");
+        }
     }
     Ok(())
 }
@@ -442,7 +459,12 @@ fn print_event(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<
     let project = match &task {
         Some(t) => Some(t.project.clone()),
         None => match e.project_id {
-            Some(pid) => svc.list_projects()?.into_iter().find(|p| p.id == pid).map(|p| p.key),
+            Some(pid) => svc
+                .list_projects()?
+                .into_iter()
+                .chain(svc.list_archived_projects()?)
+                .find(|p| p.id == pid)
+                .map(|p| p.key),
             None => None,
         },
     };

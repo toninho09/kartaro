@@ -72,3 +72,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `rename_project` changes only the name of a project. The key does not change, so task IDs (`key#n`) stay the same. The GUI has a Name field and "Save" in Settings. The CLI has `kartaro project rename <key> <name>`. The MCP server has no rename tool.
 - **Reason**: A wrong name is easy to fix. Agents do not need to change project names.
+
+## P-13 — Archive and delete a project
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: An archived project leaves the sidebar and `list_projects` (Service and MCP) always. Its tasks stay. `next_task` and task lists across all projects ignore archived projects. `resolve_project` still returns an archived project. `create_task` in an archived project gives `project '<key>' is archived`. `delete_project` needs no tasks, or `--force`; only a human deletes a project. The GUI Settings has "Archive"/"Unarchive", "Delete project" with two clicks, and an "Archived projects" list with "Unarchive". The CLI has `project archive <key> on|off` and `project delete <key> [--force]`.
+- **Reason**: An old project does not fill the sidebar. Its tasks are not lost. A project with tasks needs a clear second step to delete.

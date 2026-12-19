@@ -17,6 +17,8 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro project list` | List projects, open counts and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`closed`. |
 | `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |
+| `kartaro project archive <key> on\|off` | Archive or unarchive a project. The tasks stay. |
+| `kartaro project delete <key> [--force]` | Delete a project. It fails when the project has tasks, unless `--force` is given. |
 | `kartaro list [query] [-p <key>]` | List tasks, one line each. Default query: `is:open`. `-p all` = all projects. |
 | `kartaro move <id> <status> [-c <text>]` | Move a task to a status, with an optional comment. |
 | `kartaro comment <id> <text>` | Add a comment. The text `-` reads the comment from stdin. |

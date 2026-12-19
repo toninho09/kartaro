@@ -138,6 +138,16 @@ async fn ask_and_wait_roundtrip() {
     let (_, out) = call(&client, "get_task", json!({"id": "api#3"})).await;
     assert!(!out.contains("blocks:"), "{out}");
 
+    // An archived project is not in list_projects and refuses new tasks.
+    svc.archive_project("api", true).unwrap();
+    let (_, out) = call(&client, "list_projects", json!({})).await;
+    assert_eq!(out, "no projects");
+    let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Later"})).await;
+    assert!(e && out.contains("project 'api' is archived"), "{out}");
+    svc.archive_project("api", false).unwrap();
+    let (_, out) = call(&client, "list_projects", json!({})).await;
+    assert!(out.contains("api \"API\""), "{out}");
+
     client.cancel().await.unwrap();
 }
 

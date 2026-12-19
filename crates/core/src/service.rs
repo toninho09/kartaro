@@ -134,19 +134,22 @@ fn check_comment(body: &str) -> Result<(), Error> {
 }
 
 fn find_project(conn: &Connection, key: &str) -> Result<Project, Error> {
-    list_projects(conn)?
+    list_projects(conn, true)?
         .into_iter()
         .find(|p| p.key == key)
         .ok_or_else(|| Error::NotFound(format!("no project '{key}'")))
 }
 
-fn list_projects(conn: &Connection) -> Result<Vec<Project>, Error> {
-    let mut stmt = conn.prepare_cached(
+fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Project>, Error> {
+    let where_sql = if include_archived { "" } else { "WHERE p.archived = 0" };
+    let sql = format!(
         "SELECT p.id, p.key, p.name, p.agents_can_finish,
                 (SELECT group_concat(remote, ' ') FROM project_repos WHERE project_id = p.id),
-                (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed'))
-         FROM projects p ORDER BY p.position, p.id",
-    )?;
+                (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed')),
+                p.archived
+         FROM projects p {where_sql} ORDER BY p.position, p.id"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map([], |r| {
         Ok(Project {
             id: r.get(0)?,
@@ -155,6 +158,7 @@ fn list_projects(conn: &Connection) -> Result<Vec<Project>, Error> {
             agents_can_finish: r.get(3)?,
             repos: r.get::<_, Option<String>>(4)?.map(|s| s.split(' ').map(String::from).collect()).unwrap_or_default(),
             open_tasks: r.get(5)?,
+            archived: r.get(6)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -275,7 +279,12 @@ impl Service {
     // ---------------------------------------------------------------- projects
 
     pub fn list_projects(&self) -> Result<Vec<Project>, Error> {
-        list_projects(&self.conn)
+        list_projects(&self.conn, false)
+    }
+
+    /// The archived projects, in board order. The Settings dialog shows them.
+    pub fn list_archived_projects(&self) -> Result<Vec<Project>, Error> {
+        Ok(list_projects(&self.conn, true)?.into_iter().filter(|p| p.archived).collect())
     }
 
     pub fn project(&self, key: &str) -> Result<Project, Error> {
@@ -324,6 +333,34 @@ impl Service {
         let p = find_project(&tx, key)?;
         tx.execute("UPDATE projects SET name = ?1 WHERE id = ?2", params![name, p.id])?;
         record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Archives or unarchives a project. The tasks stay in the database.
+    pub fn archive_project(&mut self, key: &str, archived: bool) -> Result<(), Error> {
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET archived = ?1 WHERE id = ?2", params![archived, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Deletes a project and its repositories. A project with tasks needs `force = true`.
+    /// Only a human can delete a project.
+    pub fn delete_project(&mut self, actor: &Actor, key: &str, force: bool) -> Result<(), Error> {
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot delete projects".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        let count: i64 = tx.query_row("SELECT count(*) FROM tasks WHERE project_id = ?1", [p.id], |r| r.get(0))?;
+        if count > 0 && !force {
+            return Err(Error::Invalid(format!("project '{}' has tasks; delete the tasks first", p.key)));
+        }
+        tx.execute("DELETE FROM projects WHERE id = ?1", [p.id])?;
+        record(&tx, "project.deleted", p.id, None)?;
         tx.commit()?;
         Ok(())
     }
@@ -420,11 +457,14 @@ impl Service {
     }
 
     /// The filter of a task list: the tasks that match `query`, in one project when `project_id` is set.
+    /// Without a project, the tasks of archived projects are left out.
     fn task_filter(&self, project_id: Option<i64>, query: &str) -> Result<Filter, Error> {
         let mut filter = Filter::parse(query)?;
         if let Some(pid) = project_id {
             filter.params.push(pid.into());
             filter.sql = format!("t.project_id = ?{} AND ({})", filter.params.len(), filter.sql);
+        } else {
+            filter.sql = format!("p.archived = 0 AND ({})", filter.sql);
         }
         Ok(filter)
     }
@@ -445,6 +485,9 @@ impl Service {
 
         let tx = self.write()?;
         let project = find_project(&tx, project_key)?;
+        if project.archived {
+            return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
+        }
         let dep_ids = new.waits_on.iter().map(|r| find_task_id(&tx, r)).collect::<Result<Vec<_>, _>>()?;
         let number: i64 = tx.query_row(
             "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
@@ -590,7 +633,7 @@ impl Service {
     pub fn next_task(&mut self, agent: &str, project_id: i64, query: &str) -> Result<Option<Task>, Error> {
         let mut filter = self.task_filter(Some(project_id), query)?;
         filter.sql = format!(
-            "{} AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL}",
+            "{} AND p.archived = 0 AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL}",
             filter.sql
         );
         let sql = format!(

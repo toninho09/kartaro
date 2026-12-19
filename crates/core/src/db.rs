@@ -91,6 +91,10 @@ UPDATE comments SET data = json_array(json_object(
 ALTER TABLE tasks ADD COLUMN status_at INTEGER;
 UPDATE tasks SET status_at = updated_at;
 "#,
+    // 4: an archived project is hidden from the board and the lists.
+    r#"
+ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

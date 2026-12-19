@@ -120,6 +120,8 @@ pub struct Project {
     pub repos: Vec<String>,
     /// Number of tasks that are not finished.
     pub open_tasks: i64,
+    /// `true` when the project is archived: hidden from the sidebar and the lists.
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

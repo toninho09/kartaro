@@ -93,6 +93,7 @@ impl KartaroApp {
         self.project_form = None;
         self.project_subs.clear();
         self.confirm_delete = false;
+        self.confirm_delete_project = false;
         cx.notify();
     }
 

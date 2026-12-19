@@ -30,6 +30,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-10 | 2026-12-19 | Accepted | Delete a task in the task panel (two clicks). |
 | P-11 | 2026-12-19 | Accepted | GUI: name first and required, key suggested as a slug of the name. |
 | P-12 | 2026-12-19 | Accepted | Rename a project: name only, key stable; GUI and CLI, not MCP. |
+| P-13 | 2026-12-19 | Accepted | Archive and delete a project; archived projects are hidden; delete needs no tasks or `--force`. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

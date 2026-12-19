@@ -196,6 +196,8 @@ pub struct KartaroApp {
     project_subs: Vec<Subscription>,
     /// The first click on "Delete" sets this flag. The second click deletes.
     confirm_delete: bool,
+    /// The first click on "Delete project" sets this flag. The second click deletes.
+    confirm_delete_project: bool,
     inbox_count: usize,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
     menu_cards: Vec<crate::menubar::WaitingCard>,
@@ -290,6 +292,7 @@ impl KartaroApp {
             key_suggestion: String::new(),
             project_subs: Vec::new(),
             confirm_delete: false,
+            confirm_delete_project: false,
             inbox_count: 0,
             menu_cards: Vec::new(),
             config,

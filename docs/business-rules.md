@@ -54,6 +54,14 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 
 Every write adds an event in the same transaction (see [architecture.md](architecture.md#event-feed)).
 
+## 8. Projects
+
+- An archived project is not in `list_projects` (Service and MCP) and not in the sidebar. Its tasks stay in the database.
+- `next_task` and task lists without a project ignore the tasks of archived projects. A list of the project itself (`list_tasks` with its project) still returns its tasks.
+- `resolve_project` still returns an archived project.
+- A new task in an archived project gives: `project '<key>' is archived`.
+- `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`. Agents cannot delete projects: `agents cannot delete projects`. Delete removes the repositories and the tasks (`ON DELETE CASCADE`).
+
 ## Other rules
 
 | Rule | Error text |
