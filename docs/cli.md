@@ -16,6 +16,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. |
 | `kartaro project list` | List projects, open counts and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`closed`. |
+| `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |
 | `kartaro list [query] [-p <key>]` | List tasks, one line each. Default query: `is:open`. `-p all` = all projects. |
 | `kartaro move <id> <status> [-c <text>]` | Move a task to a status, with an optional comment. |
 | `kartaro comment <id> <text>` | Add a comment. The text `-` reads the comment from stdin. |

@@ -311,3 +311,20 @@ fn sort_orders_tasks() {
     assert_eq!(titles(&s, p, "sort:updated", None), ["a", "b", "c"]);
     assert_eq!(titles(&s, p, "sort:-updated", None), ["b", "c", "a"]);
 }
+
+#[test]
+fn rename_project_keeps_key_and_records_event() {
+    let mut s = setup();
+    let t = add(&mut s, "x", |_| {});
+    let before = s.last_seq().unwrap();
+    assert!(s.rename_project("api", "  ").is_err());
+    s.rename_project("api", " Public API ").unwrap();
+    let p = s.project("api").unwrap();
+    assert_eq!(p.name, "Public API");
+    assert_eq!(p.key, "api");
+    assert_eq!(s.task(&t.reference).unwrap().reference, "api#1");
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "project.updated");
+    assert!(s.rename_project("nope", "x").is_err());
+}

@@ -102,6 +102,9 @@ impl KartaroApp {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(name) = self.project().map(|p| p.name.clone()) {
+            self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
+        }
         let spec = DialogSpec {
             width: SETTINGS_W,
             title: |_, _, _| Self::title_part("Settings"),

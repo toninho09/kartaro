@@ -153,6 +153,8 @@ enum ProjectCmd {
     List,
     /// Let agents move tasks to done/closed in a project (on/off).
     AgentsCanFinish { key: String, value: OnOff },
+    /// Change the name of a project. The key does not change.
+    Rename { key: String, name: String },
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -296,6 +298,10 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
         }
         ProjectCmd::AgentsCanFinish { key, value } => {
             svc.set_agents_can_finish(&key, matches!(value, OnOff::On))?;
+            println!("ok");
+        }
+        ProjectCmd::Rename { key, name } => {
+            svc.rename_project(&key, &name)?;
             println!("ok");
         }
     }

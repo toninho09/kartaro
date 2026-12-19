@@ -35,6 +35,8 @@ Times are Unix seconds.
 The visible ID is `<project key>#<number>`, for example `api#12`.
 `parse_reference` in `crates/core/src/model.rs` reads it.
 
+A project key does not change after creation. `rename_project` changes only `name`. Task IDs keep the key.
+
 ## Statuses
 
 | Status | Label | Finished |

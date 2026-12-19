@@ -57,7 +57,7 @@ Sidebar "Settings" or the palette command "Settings" opens it.
 
 - **Appearance**: Light / Dark / System.
 - **Waiting for me**: one button for each status (G-16). The selected statuses are the statuses that wait for you. Kartaro saves the list in `config.toml` (`[gui] waiting_statuses`). The menu bar count, the Dock badge, the notifications and the "Waiting for me" view use this list.
-- **Project** (when a project board shows): the "Agents can finish" switch, the linked repositories and "Link repository folder…".
+- **Project** (when a project board shows): the Name field with "Save" (changes the name only; the key does not change), the "Agents can finish" switch, the linked repositories and "Link repository folder…".
 
 ![Settings](images/settings-light.png)
 

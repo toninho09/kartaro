@@ -66,3 +66,9 @@
 - **Decision**: The "New project" dialog asks for the name first. The name is required in the GUI. The GUI suggests the key as a slug of the full name: lowercase ASCII words joined with `-`, accents removed ("Public API Gateway" → `public-api-gateway`). The user can change the key.
 - **Reason**: The user asked for it and chose the full slug and a required name.
 - **Consequence**: The CLI does not change: `kartaro project add <key> [--name]` still takes the key, and the name is optional there.
+
+## P-12 — Rename a project
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `rename_project` changes only the name of a project. The key does not change, so task IDs (`key#n`) stay the same. The GUI has a Name field and "Save" in Settings. The CLI has `kartaro project rename <key> <name>`. The MCP server has no rename tool.
+- **Reason**: A wrong name is easy to fix. Agents do not need to change project names.

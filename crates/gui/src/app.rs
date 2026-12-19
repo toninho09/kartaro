@@ -177,6 +177,7 @@ pub struct KartaroApp {
     board_focus: FocusHandle,
     scrolls: Vec<UniformListScrollHandle>,
     search: Entity<InputState>,
+    project_name_input: Entity<InputState>,
     title_input: Entity<InputState>,
     tags_input: Entity<InputState>,
     waits_input: Entity<InputState>,
@@ -213,6 +214,7 @@ impl KartaroApp {
         let bench_scroll = opts.bench_scroll;
         let bench_poll = opts.bench_poll;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
+        let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
         let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
@@ -224,6 +226,11 @@ impl KartaroApp {
             cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     this.reload(cx);
+                }
+            }),
+            cx.subscribe_in(&project_name_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_project_name(cx);
                 }
             }),
             cx.observe_window_appearance(window, |this, window, cx| {
@@ -270,6 +277,7 @@ impl KartaroApp {
             board_focus: cx.focus_handle(),
             scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
             search,
+            project_name_input,
             title_input,
             tags_input,
             waits_input,

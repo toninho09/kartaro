@@ -314,6 +314,20 @@ impl Service {
         Ok(())
     }
 
+    /// Changes the name of a project. The key does not change.
+    pub fn rename_project(&mut self, key: &str, name: &str) -> Result<(), Error> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("project name cannot be empty".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET name = ?1 WHERE id = ?2", params![name, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Links a repository identity (git remote URL or `path:/dir`) to a project.
     pub fn link_repo(&mut self, key: &str, remote: &str) -> Result<String, Error> {
         let id = repo::normalize_remote(remote);

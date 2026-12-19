@@ -1,9 +1,9 @@
 //! The body of the "Settings" dialog: appearance, the waiting statuses and the settings of the current project.
 
-use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, div};
-use gpui_component::button::{Button, ButtonGroup};
+use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
+use gpui_component::input::Input;
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use kartaro_core::Status;
@@ -59,7 +59,26 @@ impl KartaroApp {
             v_flex()
                 .gap_3()
                 .child(section_label("Project", cx))
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} ({})", p.name, p.key)))
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_sm().child("Name"))
+                        .child(
+                            h_flex().gap_2().child(div().flex_1().child(Input::new(&self.project_name_input))).child(
+                                Button::new("rename-project")
+                                    .label("Save")
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_project_name(cx))),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("Task IDs keep the key {}.", p.key)),
+                        ),
+                )
                 .child(
                     h_flex()
                         .gap_3()
@@ -113,5 +132,11 @@ impl KartaroApp {
             )
             .children(project)
             .into_any_element()
+    }
+
+    pub(super) fn save_project_name(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        let name = self.project_name_input.read(cx).value().trim().to_string();
+        self.write(cx, |svc| svc.rename_project(&key, &name));
     }
 }
