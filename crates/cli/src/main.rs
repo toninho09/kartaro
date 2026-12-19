@@ -3,12 +3,12 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
-use kartaro_core::{Actor, NewTask, Project, Service, Status, TaskUpdate, db, parse_priority, repo};
+use kartaro_core::{Actor, Event, NewTask, Project, Service, Status, TaskUpdate, db, parse_priority, repo};
 
 #[derive(Parser)]
 #[command(name = "kartaro", version, about = "Kanban board for humans and AI agents. No command opens the board.")]
@@ -103,6 +103,21 @@ enum Cmd {
     Done {
         /// Task ID, for example api#12.
         id: String,
+    },
+    /// Print one event per line as the board changes.
+    Watch {
+        /// Project key. Default: all projects.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// Print one JSON object per line.
+        #[arg(long)]
+        json: bool,
+        /// Add the task line after each task event.
+        #[arg(long)]
+        task: bool,
+        /// Only print events of this kind, for example task.moved.
+        #[arg(long)]
+        kind: Option<String>,
     },
     /// Register the kartaro MCP server in the agent CLIs found on this machine.
     Connect,
@@ -248,6 +263,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             let t = svc.update_task(&Actor::Human, &id, up)?;
             println!("{}", kartaro_mcp::task_line(&t));
         }
+        Cmd::Watch { project, json, task, kind } => watch(svc, project.as_deref(), json, task, kind.as_deref())?,
         Cmd::Connect => connect()?,
         Cmd::Export { md, .. } => export(svc, md)?,
         Cmd::Dev { command: DevCmd::Seed { count } } => seed(svc, count)?,
@@ -372,4 +388,111 @@ fn seed(svc: &mut Service, count: usize) -> Result<()> {
 
 fn parse_theme(s: &str) -> Result<ThemeChoice, String> {
     ThemeChoice::parse(s).ok_or_else(|| format!("unknown theme {s:?}; use light, dark or system"))
+}
+
+/// Prints one event per line until the process stops (Ctrl-C).
+fn watch(svc: &mut Service, project: Option<&str>, json: bool, with_task: bool, kind: Option<&str>) -> Result<()> {
+    let project_id = project.map(|key| svc.project(key).map(|p| p.id)).transpose()?;
+    let mut cursor = svc.last_seq()?;
+    let mut version = svc.data_version()?;
+    loop {
+        let v = svc.data_version()?;
+        if v != version {
+            version = v;
+            match svc.events_since(cursor)? {
+                Some(events) => {
+                    for e in &events {
+                        if let Some(pid) = project_id
+                            && e.project_id != Some(pid)
+                        {
+                            continue;
+                        }
+                        if let Some(k) = kind
+                            && e.kind != k
+                        {
+                            continue;
+                        }
+                        print_event(svc, e, json, with_task)?;
+                    }
+                    if let Some(last) = events.last() {
+                        cursor = last.seq;
+                    }
+                }
+                None => {
+                    eprintln!("the event cursor is too old; some events were lost");
+                    cursor = svc.last_seq()?;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn print_event(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<()> {
+    let task = match e.task_id {
+        Some(id) => svc.task_by_id(id)?,
+        None => None,
+    };
+    let project = match &task {
+        Some(t) => Some(t.project.clone()),
+        None => match e.project_id {
+            Some(pid) => svc.list_projects()?.into_iter().find(|p| p.id == pid).map(|p| p.key),
+            None => None,
+        },
+    };
+    if json {
+        let task_value = match (&task, e.task_id) {
+            (Some(t), _) => serde_json::Value::String(t.reference.clone()),
+            (None, Some(id)) => serde_json::json!(id),
+            (None, None) => serde_json::Value::Null,
+        };
+        let obj = serde_json::json!({
+            "seq": e.seq,
+            "kind": e.kind,
+            "project": project,
+            "task": task_value,
+            "created_at": e.created_at,
+        });
+        println!("{obj}");
+    } else {
+        let mut line = format!("{} {}", iso_time(e.created_at), e.kind);
+        match (&task, e.task_id) {
+            (Some(t), _) => {
+                line.push(' ');
+                line.push_str(&t.reference);
+            }
+            (None, Some(id)) => {
+                line.push(' ');
+                line.push_str(&id.to_string());
+            }
+            (None, None) => {
+                if let Some(p) = &project {
+                    line.push(' ');
+                    line.push_str(p);
+                }
+            }
+        }
+        if with_task && let Some(t) = &task {
+            line.push(' ');
+            line.push_str(&kartaro_mcp::task_line(t));
+        }
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// Unix time to UTC ISO 8601, for example `2026-12-19T12:34:56Z`.
+fn iso_time(ts: i64) -> String {
+    let days = ts.div_euclid(86_400);
+    let secs = ts.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, (secs % 3600) / 60, secs % 60)
 }

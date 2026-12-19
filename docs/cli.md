@@ -20,6 +20,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro move <id> <status> [-c <text>]` | Move a task to a status, with an optional comment. |
 | `kartaro comment <id> <text>` | Add a comment. The text `-` reads the comment from stdin. |
 | `kartaro done <id>` | Move a task to `done`. |
+| `kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]` | Print one event per line as the board changes. Stops with Ctrl-C. |
 | `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex and Gemini CLI. |
 | `kartaro export [--json\|--md]` | Print all projects and tasks. JSON is the default. |
 | `kartaro dev seed <n>` | Hidden. Add `n` test tasks in project `seed`. |
@@ -45,6 +46,17 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 - `list` prints `task_line` for each task, in board order. Without `-p`, it uses the project of the current repo. Without a query, it uses `is:open`.
 - `move`, `comment` and `done` print the task line of the changed task.
 - An error gives exit code 1 and the message of the Service on stderr.
+
+## `watch`
+
+`kartaro watch` prints one event per line. It checks `PRAGMA data_version` every 100 ms and reads `events_since`. It has no daemon (A-01). Ctrl-C stops it.
+
+- Text line: `<iso time> <kind> <task id>`. A `task.deleted` event prints the row ID of the task. A project event prints the project key.
+- `-p <key>`: only events of this project. Default: all projects.
+- `--kind <kind>`: only events of this kind, for example `task.moved`.
+- `--task`: add the task line of the current task after a task event.
+- `--json`: one JSON object per line with `seq`, `kind`, `project`, `task` and `created_at`. `project` is the project key. `task` is the reference for a task, the row ID for a deleted task, and `null` for a project event.
+- When the cursor is too old (`events_since` returns `None`), it prints a message on stderr and uses the last `seq`.
 
 ## `connect`
 

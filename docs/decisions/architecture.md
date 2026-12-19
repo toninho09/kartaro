@@ -59,3 +59,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The CLI adds `list`, `move`, `comment` and `done`. The names are full words. The commands call `Service` directly with `Actor::Human`. `list` without a query shows `is:open` of the current project, in board order. `-p all` shows all projects. `move` takes no position option. An error gives exit code 1 and the message of the Service on stderr.
 - **Reason**: Humans and scripts use the board without the MCP server. No option until a task needs it.
+
+## A-11 — `kartaro watch`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `kartaro watch` prints one event per line. The default is text; `--json` prints one JSON object per line (`seq`, `kind`, `project`, `task`, `created_at`). `-p <key>` and `--kind <kind>` filter the events. `--task` adds the task line. A `task.deleted` event prints the task row ID. It checks `data_version` every 100 ms. Ctrl-C stops it. No daemon.
+- **Reason**: A script starts an agent when a task enters `todo`. Text is easy in a shell loop and JSON is easy in a program.

@@ -92,6 +92,7 @@ kartaro list [query] [-p <key>|all]
 kartaro move <id> <status> [-c "comment"]
 kartaro comment <id> "text"     # "-" reads the text from stdin
 kartaro done <id>
+kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]
 kartaro project add <key> [--name "Name"] | link <key> [remote] | list | agents-can-finish <key> on|off
 kartaro export [--json | --md]
 kartaro --timing         # prints the time to the first frame
