@@ -7,9 +7,7 @@ Items marked **Decision** need an answer from the project owner before work star
 
 ## Missing
 
-| # | Item | Plan | Now | Next step |
-|---|---|---|---|---|
-| 3 | Markdown description | Task dialog shows the description as markdown. | Plain text area. | **Decision** (G-07): render markdown in v1, or keep plain text. |
+No missing items.
 
 ## Partial
 
@@ -52,5 +50,6 @@ Items marked **Decision** need an answer from the project owner before work star
 - License files (MIT, Apache-2.0), `README.md`, this `docs/` folder, `AGENTS.md`, `docs/decisions/`.
 - Local CI: `make check` (format, clippy, tests).
 - All work with the mouse (G-08): new project, link a repository folder, edit `waits_on`, delete a task (P-10).
+- Markdown (G-07): Edit/Preview for the description, Markdown in comments, clickable links.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

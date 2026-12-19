@@ -213,6 +213,8 @@ pub struct KartaroApp {
     editing_comment: Option<i64>,
     /// The comment ID whose Delete button was clicked once. The next click deletes.
     confirm_delete_comment: Option<i64>,
+    /// The description shows rendered markdown instead of the input.
+    desc_preview: bool,
     inbox_count: usize,
     my_tasks_count: usize,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
@@ -321,6 +323,7 @@ impl KartaroApp {
             confirm_delete_project: false,
             editing_comment: None,
             confirm_delete_comment: None,
+            desc_preview: false,
             inbox_count: 0,
             my_tasks_count: 0,
             menu_cards: Vec::new(),
@@ -758,6 +761,7 @@ impl KartaroApp {
     /// Puts the task and its activity in the task dialog fields.
     fn fill_detail(&mut self, d: TaskDetail, window: &mut Window, cx: &mut Context<Self>) {
         let tags = d.task.tags.join(", ");
+        let desc_preview = !d.task.description.trim().is_empty();
         self.title_input.update(cx, |s, cx| s.set_value(d.task.title.clone(), window, cx));
         self.tags_input.update(cx, |s, cx| s.set_value(tags, window, cx));
         let waits = d.task.waits_on.join(", ");
@@ -771,6 +775,7 @@ impl KartaroApp {
         self.confirm_delete = false;
         self.editing_comment = None;
         self.confirm_delete_comment = None;
+        self.desc_preview = desc_preview;
     }
 
     /// Applies a theme and saves it in `config.toml`.

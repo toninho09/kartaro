@@ -242,6 +242,7 @@ impl KartaroApp {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.description.update(cx, |s, cx| s.set_value("", window, cx));
+        self.desc_preview = false;
         let spec = DialogSpec {
             width: TASK_W,
             title: |app, _, _| {

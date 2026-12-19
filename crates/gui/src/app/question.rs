@@ -3,11 +3,12 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, div, px};
+use gpui::{AnyElement, App, Context, ElementId, Entity, EventEmitter, SharedString, WeakEntity, Window, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::radio::Radio;
+use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Answer, Comment, CommentKind, Question, Status, TaskDetail};
 
@@ -134,7 +135,7 @@ impl Render for AnswerForm {
             list = list.child(
                 v_flex()
                     .gap_2()
-                    .child(question_title(q, cx))
+                    .child(question_title(q, ("answer-q", qi).into(), cx))
                     .child(options)
                     .child(Input::new(&self.others[qi]).small()),
             );
@@ -200,13 +201,14 @@ pub(super) fn render_answered(q: &Comment, answer: Option<&Comment>, cx: &Contex
         if let Some(other) = a.and_then(|a| a.other.clone()) {
             pills = pills.child(pill(other, true, cx));
         }
-        list = list.child(v_flex().gap_1().child(question_title(question, cx)).child(pills));
+        let id = SharedString::from(format!("answered-q-{}-{qi}", q.id));
+        list = list.child(v_flex().gap_1().child(question_title(question, id.into(), cx)).child(pills));
     }
     list.into_any_element()
 }
 
-/// The header chip and the question text.
-pub(super) fn question_title(q: &Question, cx: &App) -> impl IntoElement + use<> {
+/// The header chip and the question text, with Markdown.
+pub(super) fn question_title(q: &Question, id: ElementId, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .gap_2()
         .items_start()
@@ -222,7 +224,14 @@ pub(super) fn question_title(q: &Question, cx: &App) -> impl IntoElement + use<>
                     .child(q.header.clone()),
             )
         })
-        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(q.question.clone()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(TextView::markdown(id, q.question.clone())),
+        )
 }
 
 /// An option label. A chosen option has the accent color and a check icon.

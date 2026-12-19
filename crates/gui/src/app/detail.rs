@@ -8,6 +8,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
+use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Actor, CommentKind, Status, TaskUpdate, age, now};
 
@@ -177,7 +178,9 @@ impl KartaroApp {
                 // The question above shows the selected options.
                 body = body.child(muted("Sent the answer", cx));
             } else {
-                body = body.child(div().text_sm().child(c.body.clone()));
+                body = body.child(
+                    div().w_full().text_sm().child(TextView::markdown(("comment-body", c.id as u64), c.body.clone())),
+                );
             }
             activity = activity.child(
                 h_flex()
@@ -383,8 +386,20 @@ impl KartaroApp {
 
     // ----------------------------------------------------------------- shared
 
-    /// The large title field and the description.
-    fn task_text(&self, _cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The large title field and the description with Edit/Preview.
+    fn task_text(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let preview = self.desc_preview;
+        let desc = self.description.read(cx).value().to_string();
+        let body = if preview {
+            let inner = if desc.trim().is_empty() {
+                div().text_sm().text_color(cx.theme().muted_foreground).child("No description.").into_any_element()
+            } else {
+                div().w_full().text_sm().child(TextView::markdown("description-preview", desc)).into_any_element()
+            };
+            div().w_full().min_h(px(72.)).child(inner).into_any_element()
+        } else {
+            Textarea::new(&self.description).appearance(false).into_any_element()
+        };
         v_flex()
             .gap_1()
             .child(
@@ -393,7 +408,33 @@ impl KartaroApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(Input::new(&self.title_input).appearance(false)),
             )
-            .child(Textarea::new(&self.description).appearance(false))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("desc-edit")
+                            .label("Edit")
+                            .small()
+                            .when(preview, |b| b.ghost())
+                            .when(!preview, |b| b.primary())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.desc_preview = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("desc-preview")
+                            .label("Preview")
+                            .small()
+                            .when(!preview, |b| b.ghost())
+                            .when(preview, |b| b.primary())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.desc_preview = true;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(body)
     }
 
     /// The "Waits on" field. The IDs are links to the tasks. With `waiting`, a warning shows under it.

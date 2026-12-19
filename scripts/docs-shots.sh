@@ -9,7 +9,8 @@ out=$2
 "$bin" project add api --name "API" --no-link >/dev/null
 "$bin" project add web --name "Web app" --no-link >/dev/null
 "$bin" add "Write onboarding docs" -p api --status backlog --tags docs >/dev/null
-"$bin" add "Fix login timeout" -p api --tags auth,bug --priority P1 >/dev/null
+"$bin" add "Fix login timeout" -p api --tags auth,bug --priority P1 -d $'## Problem\n\nUsers see a **timeout** after 15 min.\n\n- Check the `session` TTL\n- Add a *refresh* token\n\nSee [the docs](https://example.com/docs).' >/dev/null
+"$bin" comment api#2 'Reproduced with `curl` on **staging**.' >/dev/null
 "$bin" add "Add rate limit to public endpoints" -p api --tags infra --priority P0 >/dev/null
 "$bin" add "Rotate API keys" -p api --tags security --waits-on api#3 >/dev/null
 "$bin" add "Release 1.0" -p api --status review --priority P1 >/dev/null

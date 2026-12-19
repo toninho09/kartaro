@@ -40,8 +40,9 @@
 
 ## G-07 — Markdown description
 
-- **Date**: 2026-12-19 · **Status**: Open
-- **Question**: The description is plain text now. Render markdown in v1, or keep plain text?
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The description has Edit and Preview. Preview renders Markdown with `TextView::markdown` from gpui-component (headings, lists, inline code, code blocks, links, emphasis). Code blocks are monospace with a background; no syntax highlight. Notes and questions in Activity render Markdown too. Links open in the browser. The inputs stay plain text. No new crate. The dialog opens in Preview when the description is not empty.
+- **Reason**: Humans and agents write Markdown. Text is easier to read rendered.
 
 ## G-08 — All work with the mouse
 

@@ -60,7 +60,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-04 | 2026-12-19 | Accepted | Sidebar with projects and "Waiting for me". |
 | G-05 | 2026-12-19 | Changed | Watcher on the GPUI foreground executor, not a thread. |
 | G-06 | 2026-12-19 | Changed | `app.rs` for state and actions, views in `app/*.rs`. |
-| G-07 | 2026-12-19 | Open | Description: render markdown, or keep plain text. |
+| G-07 | 2026-12-19 | Accepted | Markdown in the description (Edit/Preview) and in comments; links open in the browser. |
 | G-08 | 2026-12-19 | Accepted | All work with the mouse: buttons and fields for each action. |
 | G-09 | 2026-12-19 | Accepted | Linear style. Light, Dark and System themes. Status and priority colors. |
 | G-10 | 2026-12-19 | Accepted | Integrated title bar. |
