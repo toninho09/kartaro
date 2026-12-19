@@ -674,3 +674,31 @@ fn wip_limit_is_set_by_a_human() {
     s.set_wip_limit(&Actor::Human, "api", 0).unwrap();
     assert_eq!(s.project("api").unwrap().wip_limit, 0);
 }
+
+#[test]
+fn unread_marks_agent_activity_and_mark_seen_clears_it() {
+    let mut s = setup();
+    let p = pid(&s);
+    let a = add(&mut s, "a", |_| {});
+    let b = add(&mut s, "b", |_| {});
+    assert!(s.unread(p).unwrap().is_empty());
+    // A human change does not make the task unread.
+    s.update_task(&Actor::Human, &a.reference, TaskUpdate { title: Some("by human".into()), ..Default::default() })
+        .unwrap();
+    assert!(!s.unread(p).unwrap().contains(&a.id));
+    // An agent change makes the task unread.
+    s.update_task(&agent("claude"), &a.reference, TaskUpdate { title: Some("by agent".into()), ..Default::default() })
+        .unwrap();
+    assert!(s.unread(p).unwrap().contains(&a.id));
+    // An agent comment makes the task unread too.
+    s.update_task(&agent("claude"), &b.reference, TaskUpdate { comment: Some("working".into()), ..Default::default() })
+        .unwrap();
+    assert!(s.unread(p).unwrap().contains(&b.id));
+    // Opening the task marks it as seen.
+    let before = s.last_seq().unwrap();
+    s.mark_seen(&a.reference).unwrap();
+    assert!(!s.unread(p).unwrap().contains(&a.id));
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "seen");
+}

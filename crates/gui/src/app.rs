@@ -12,7 +12,7 @@ mod selection;
 mod settings;
 mod sidebar;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -302,6 +302,8 @@ pub struct KartaroApp {
     my_tasks_count: usize,
     /// The number of cards in `doing` of the current project, without the filter (P-17).
     doing_count: usize,
+    /// The tasks with unseen agent changes or comments (G-43).
+    unread: HashSet<i64>,
     /// The number of cards of the current view without the search filter (G-36).
     filter_total: usize,
     /// The agent CLI rows of Settings → Agents (G-40).
@@ -468,6 +470,7 @@ impl KartaroApp {
             inbox_count: 0,
             my_tasks_count: 0,
             doing_count: 0,
+            unread: HashSet::new(),
             filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),
@@ -825,6 +828,10 @@ impl KartaroApp {
         self.doing_count = match scope {
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "status:doing").unwrap_or(0),
             _ => 0,
+        };
+        self.unread = match scope {
+            Some(Scope::Project(id)) => self.svc.unread(id).unwrap_or_default(),
+            _ => self.projects.iter().flat_map(|p| self.svc.unread(p.id).unwrap_or_default()).collect(),
         };
         lap("waiting", &mut t, on);
         self.menu_cards = waiting
@@ -1262,8 +1269,15 @@ impl KartaroApp {
         self.steps = d.task.steps.clone();
         // The next render makes a new form with empty fields.
         self.answer_form = None;
+        let reference = d.task.reference.clone();
+        let id = d.task.id;
         self.detail = Some(d);
         self.detail_baseline = Some(baseline);
+        if let Err(e) = self.svc.mark_seen(&reference) {
+            self.error(e.to_string(), cx);
+        }
+        self.cursor_seq = self.svc.last_seq().unwrap_or(self.cursor_seq);
+        self.unread.remove(&id);
         self.discard = None;
         self.new_card = None;
         self.confirm_delete = false;

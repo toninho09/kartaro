@@ -117,7 +117,7 @@ CREATE INDEX task_changes_task ON task_changes(task_id, id);
     r#"
 ALTER TABLE tasks ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
 "#,
-    // 8: a paused project gives no new task to the agents (G-42).
+    // 8: a paused project gives no new task to the agents (P-14).
     r#"
 ALTER TABLE projects ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
 "#,
@@ -140,6 +140,10 @@ CREATE INDEX work_log_task ON work_log(task_id, id);
     // 11: the WIP limit for doing of a project. 0 = no limit (P-17).
     r#"
 ALTER TABLE projects ADD COLUMN wip_limit INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 12: the time the human last opened the task. NULL = never opened (G-43).
+    r#"
+ALTER TABLE tasks ADD COLUMN seen_at INTEGER;
 "#,
 ];
 

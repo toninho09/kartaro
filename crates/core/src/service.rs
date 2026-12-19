@@ -6,6 +6,7 @@
 //! - The business rules live here, not in the GUI, MCP or CLI.
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter};
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::filter::{Filter, Order, SortKey, WAITING_SQL};
@@ -599,6 +600,34 @@ impl Service {
     /// The work log of the task `task_id`, oldest first.
     pub fn logs(&self, task_id: i64) -> Result<Vec<WorkLogEntry>, Error> {
         load_logs(&self.conn, task_id)
+    }
+
+    /// Marks the task as seen by the human. The unread dot goes out (G-43).
+    pub fn mark_seen(&mut self, reference: &str) -> Result<(), Error> {
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        tx.execute("UPDATE tasks SET seen_at = ?1 WHERE id = ?2", params![now(), task.id])?;
+        record(&tx, "seen", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The IDs of the tasks of `project_id` with an agent change or an agent comment newer
+    /// than `seen_at`, or with unseen agent activity when `seen_at` is NULL (G-43).
+    pub fn unread(&self, project_id: i64) -> Result<HashSet<i64>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id FROM tasks t
+             WHERE t.project_id = ?1 AND (
+               EXISTS (SELECT 1 FROM task_changes c
+                       WHERE c.task_id = t.id AND c.actor_kind = 'agent'
+                         AND (t.seen_at IS NULL OR c.created_at > t.seen_at))
+               OR EXISTS (SELECT 1 FROM comments m
+                          WHERE m.task_id = t.id AND m.author_kind = 'agent'
+                            AND (t.seen_at IS NULL OR m.created_at > t.seen_at))
+             )",
+        )?;
+        let rows = stmt.query_map([project_id], |r| r.get::<_, i64>(0))?;
+        Ok(rows.collect::<Result<HashSet<_>, _>>()?)
     }
 
     /// Lists tasks that match `query`. `project_id = None` means all projects.

@@ -373,7 +373,7 @@ impl KartaroApp {
             .id(element_id)
             .h(px(CARD_H))
             .pb(px(CARD_GAP))
-            .child(card(t, selected, in_selection, actions_group, cx))
+            .child(card(t, selected, in_selection, self.unread.contains(&t.id), actions_group, cx))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 this.board_focus.focus(window, cx);
                 let mods = e.modifiers();
@@ -405,6 +405,7 @@ fn card(
     t: &Task,
     selected: bool,
     in_selection: bool,
+    unread: bool,
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
@@ -516,7 +517,7 @@ fn card(
             )
     });
 
-    // The title shows a tooltip with the full text only when the line is cut (G-42).
+    // The title shows a tooltip with the full text only when the line is cut (G-41).
     let title_truncated = Rc::new(Cell::new(false));
     let title_tooltip = t.title.clone();
     let title_measure = t.title.clone();
@@ -543,6 +544,7 @@ fn card(
         .child(t.title.clone());
 
     let waiting_id = SharedString::from(format!("card-waiting-{actions_group}"));
+    let unread_id = SharedString::from(format!("card-unread-{actions_group}"));
     h_flex()
         .group(actions_group)
         .size_full()
@@ -559,6 +561,19 @@ fn card(
         .hover(move |d| d.bg(accent_color))
         .cursor_pointer()
         .overflow_hidden()
+        .when(unread, |d| {
+            d.child(
+                div()
+                    .id(unread_id)
+                    .tooltip(tooltip_text("Changed by an agent"))
+                    .absolute()
+                    .top(px(6.))
+                    .right(px(6.))
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(crate::theme::hex(crate::theme::ACCENT)),
+            )
+        })
         .when(t.waiting, |d| d.opacity(0.55))
         .when(awaiting, |d| d.child(div().w(px(3.)).h_full().flex_none().bg(theme::question_color())))
         .child(
@@ -639,7 +654,7 @@ fn tag_chip(base: &SharedString, tag: &str, cx: &mut Context<KartaroApp>) -> gpu
         }))
 }
 
-/// An empty view for a tooltip that shows nothing, for a card title that is not cut (G-42).
+/// An empty view for a tooltip that shows nothing, for a card title that is not cut (G-41).
 struct EmptyTooltip;
 
 impl Render for EmptyTooltip {

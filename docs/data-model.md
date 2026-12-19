@@ -18,7 +18,7 @@ Add new migrations at the end. Do not edit old entries.
 |---|---|---|
 | `projects` | `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number`, `archived`, `paused`, `wip_limit` | `next_number` gives the task numbers. `archived` hides the project from the sidebar and the lists. `paused` stops new task claims by agents (P-14). `wip_limit` is the maximum cards in `doing`, 0 = no limit (P-17). |
 | `project_repos` | `project_id`, `remote` UNIQUE | One project can have many repo identities. |
-| `tasks` | `id`, `project_id`, `number`, `title`, `description`, `status`, `position` REAL, `priority` NULL, `human_only`, `owner` NULL, `created_by`, `created_at`, `updated_at`, `status_at`, `steps`, `lease_at` NULL | UNIQUE (`project_id`, `number`). `status_at` is the time the task entered the current status. `steps` is JSON `[{text, done}]` (migration 7). `lease_at` is the time of the last signal from the owner agent (migration 9, P-15). |
+| `tasks` | `id`, `project_id`, `number`, `title`, `description`, `status`, `position` REAL, `priority` NULL, `human_only`, `owner` NULL, `created_by`, `created_at`, `updated_at`, `status_at`, `steps`, `lease_at` NULL, `seen_at` NULL | UNIQUE (`project_id`, `number`). `status_at` is the time the task entered the current status. `steps` is JSON `[{text, done}]` (migration 7). `lease_at` is the time of the last signal from the owner agent (migration 9, P-15). `seen_at` is the time the human last opened the task; NULL = never opened (migration 12, G-43). |
 | `task_tags` | `task_id`, `tag` | Lowercase. No `#`. |
 | `task_deps` | `task_id`, `waits_on_id` | `task_id` waits on `waits_on_id`. |
 | `comments` | `id`, `task_id`, `author_kind`, `author`, `kind`, `body`, `data` JSON NULL, `created_at`, `edited_at` NULL | `kind`: `note`, `question`, `answer`. Body limit: 16 KiB. `data`: the questions of a `question` comment, the answers of an `answer` comment. `edited_at` is NULL until the comment is edited. Migration 2 renamed `options` to `data` and converted old options. Migration 5 added `edited_at`. |
@@ -48,6 +48,8 @@ Migration 9 added `tasks.lease_at` (unix time, NULL = no lease). Old tasks start
 Migration 10 added the `work_log` table (P-16).
 
 Migration 11 added `projects.wip_limit` (0 = no limit, P-17).
+
+Migration 12 added `tasks.seen_at` (G-43).
 
 ## Statuses
 
