@@ -89,3 +89,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A task has a list of steps (`text`, `done`) in `tasks.steps` as JSON (migration 7). `create_task` and `update_task` set the whole list. An empty list clears it. There is no extra validation. Steps are not in `task_changes`. `list_tasks` and `task_detail` return the steps. `get_task` shows a `steps:` block with `- [ ]` or `- [x]`. The card shows `done/total` with a checklist icon when the task has steps. The task dialog edits the list and saves it with "Save".
 - **Reason**: Agents and humans mark the steps of a task. The task line stays short; `get_task` gives the details.
+
+## A-16 — CLI orders to the GUI by Unix socket
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The CLI sends `open <reference>` to the GUI over a Unix socket at `$KARTARO_HOME/gui.sock` (mode 0600), one text line per connection. No app bundle and no URL scheme. When the connection fails (no GUI, or an old file), `kartaro open` starts the same binary with no arguments, waits up to 5 s for the socket and sends the line. The GUI creates the listener at start, gives the order to the foreground executor, shows the hidden board window, opens the task dialog with `open_reference`, and brings the window to the front.
+- **Reason**: An agent prints `kartaro open <id>` so the human sees the task. A socket works for the bare binary.

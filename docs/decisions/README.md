@@ -57,6 +57,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-13 | 2026-12-19 | Accepted | Edit and delete `note` comments; `edited_at`; events `comment.updated` and `comment.deleted`. |
 | A-14 | 2026-12-19 | Accepted | Task change history in `task_changes` from `update_task`; `get_task` shows 5, the dialog shows all. |
 | A-15 | 2026-12-19 | Accepted | Task steps as a JSON list; replace as a whole; `get_task` shows a steps block; card shows count. |
+| A-16 | 2026-12-19 | Accepted | CLI orders to the GUI by Unix socket (`$KARTARO_HOME/gui.sock`, `open <id>`); start the GUI when closed. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

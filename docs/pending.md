@@ -55,5 +55,6 @@ No missing items.
 - Task change history (A-14): `task_changes`, the `changes:` line in `get_task` (5 changes) and the list in the task dialog Activity (all changes).
 - Steps (A-15): JSON `steps` column, replace as a whole in `create_task`/`update_task`, `steps:` block in `get_task`, count on the card, checklist editor in the task dialog.
 - MCP `wait_for_tasks` (M-11): wait for status changes of other tasks; `doing→review` or `timeout`.
+- `kartaro open <id>` (A-16): Unix socket `$KARTARO_HOME/gui.sock`; the GUI shows the board and opens the task dialog; starts the GUI when closed.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

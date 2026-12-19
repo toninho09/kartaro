@@ -1,6 +1,7 @@
 //! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
 
 use std::io::Read;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -122,6 +123,11 @@ enum Cmd {
         /// Only print events of this kind, for example task.moved.
         #[arg(long)]
         kind: Option<String>,
+    },
+    /// Open the dialog of a task in the board GUI. Starts the GUI when it is not running.
+    Open {
+        /// Task ID, for example api#12.
+        id: String,
     },
     /// Register the kartaro MCP server in the agent CLIs found on this machine.
     Connect,
@@ -281,11 +287,37 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             println!("{}", kartaro_mcp::task_line(&t));
         }
         Cmd::Watch { project, json, task, kind } => watch(svc, project.as_deref(), json, task, kind.as_deref())?,
+        Cmd::Open { id } => open_task(&id)?,
         Cmd::Connect => connect()?,
         Cmd::Export { md, .. } => export(svc, md)?,
         Cmd::Dev { command: DevCmd::Seed { count } } => seed(svc, count)?,
     }
     Ok(())
+}
+
+/// Sends `open <id>` to the GUI socket. Starts the GUI and waits up to 5 s when it is closed.
+fn open_task(id: &str) -> Result<()> {
+    let path = db::gui_socket_path();
+    let line = format!("open {id}\n");
+    if send_open(&path, &line) {
+        return Ok(());
+    }
+    Command::new(std::env::current_exe()?).spawn().context("cannot start the kartaro gui")?;
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(5) {
+        if send_open(&path, &line) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    bail!("cannot reach the kartaro gui")
+}
+
+/// Writes one line to the GUI socket. Returns `false` when no GUI listens there.
+fn send_open(path: &Path, line: &str) -> bool {
+    use std::io::Write;
+    let Ok(mut stream) = UnixStream::connect(path) else { return false };
+    stream.write_all(line.as_bytes()).is_ok()
 }
 
 fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
@@ -529,4 +561,30 @@ fn iso_time(ts: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, (secs % 3600) / 60, secs % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufRead;
+
+    #[test]
+    fn open_sends_one_line_to_the_socket() {
+        let dir = std::env::temp_dir().join(format!("kartaro-cli-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("gui.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        // SAFETY: this is the only test in the binary and the variable is set before other threads start.
+        unsafe { std::env::set_var("KARTARO_HOME", &dir) };
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(stream).read_line(&mut line).unwrap();
+            line
+        });
+        open_task("api#1").unwrap();
+        assert_eq!(handle.join().unwrap(), "open api#1\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

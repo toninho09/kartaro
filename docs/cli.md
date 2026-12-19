@@ -24,6 +24,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro comment <id> <text>` | Add a comment. The text `-` reads the comment from stdin. |
 | `kartaro done <id>` | Move a task to `done`. |
 | `kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]` | Print one event per line as the board changes. Stops with Ctrl-C. |
+| `kartaro open <id>` | Open the task dialog in the board GUI. Starts the GUI when it is closed. |
 | `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex and Gemini CLI. |
 | `kartaro export [--json\|--md]` | Print all projects and tasks. JSON is the default. |
 | `kartaro dev seed <n>` | Hidden. Add `n` test tasks in project `seed`. |
@@ -61,6 +62,10 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 - `--json`: one JSON object per line with `seq`, `kind`, `project`, `task` and `created_at`. `project` is the project key. `task` is the reference for a task, the row ID for a deleted task, and `null` for a project event.
 - When the cursor is too old (`events_since` returns `None`), it prints a message on stderr and uses the last `seq`.
 
+## `open`
+
+`kartaro open <id>` sends one line `open <id>` to the board GUI through `$KARTARO_HOME/gui.sock`. When no GUI listens on the socket (the GUI is closed or the file is old), it starts `kartaro` with no arguments, waits up to 5 s for the socket, and sends the line. An error `cannot reach the kartaro gui` means that the socket did not come up.
+
 ## `connect`
 
 For each of `claude`, `codex` and `gemini` found on `PATH`, `connect` runs:
@@ -76,4 +81,4 @@ If no CLI is found, it prints the server command to register by hand.
 
 ## Data folder
 
-All commands use `$KARTARO_HOME/kartaro.db`, or `~/.kartaro/kartaro.db` when `KARTARO_HOME` is not set.
+All commands use `$KARTARO_HOME/kartaro.db`, or `~/.kartaro/kartaro.db` when `KARTARO_HOME` is not set. The CLI and the GUI use the same `KARTARO_HOME`; the GUI socket is `$KARTARO_HOME/gui.sock`.

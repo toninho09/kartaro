@@ -209,6 +209,12 @@ The small answer window has the reference, the project, the title and the answer
 
 The close button hides the board window. It does not quit the app and the app stays active. The item in the menu bar stays. A click on the Dock icon or on **Show Kartaro** shows the window again. When the list `waiting_statuses` is empty, the item shows only the symbol and the view "Waiting for me" is empty.
 
+## Orders from the CLI
+
+The GUI binds `$KARTARO_HOME/gui.sock` at start with mode 0600 (A-16). The socket takes one text line per connection: `open <reference>`. The GUI closes the connection after it reads the line.
+
+For `open <reference>`, the GUI shows the board window when it is hidden (G-15), opens the task dialog through `open_reference` (a task outside the board included), and brings the window to the front. An old socket file gives a failed connection: the CLI then starts the GUI.
+
 ## Sync with agents
 
 See [architecture.md](architecture.md#change-detection). The GUI checks every 50 ms and reloads the projects, the menu bar item, the visible columns, and the open task.

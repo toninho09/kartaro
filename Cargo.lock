@@ -3344,6 +3344,7 @@ name = "kartaro-gui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",

@@ -434,6 +434,22 @@ impl KartaroApp {
             }
         })
         .detach();
+
+        // Receive orders from the Unix socket, for example `open api#12` from the CLI.
+        let (order_tx, order_rx) = async_channel::unbounded::<String>();
+        crate::socket::listen(order_tx);
+        let main = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            while let Ok(reference) = order_rx.recv().await {
+                cx.update(|cx| {
+                    crate::menubar::show(cx);
+                    let _ = main.update(cx, |_, window, cx| {
+                        let _ = this.update(cx, |app, cx| app.open_reference(&reference, window, cx));
+                    });
+                });
+            }
+        })
+        .detach();
         app
     }
 

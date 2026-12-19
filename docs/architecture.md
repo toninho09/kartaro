@@ -44,6 +44,10 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 - There is no server process. The GUI can be closed. Agents still work.
 - Set `KARTARO_HOME` to use a different data folder.
 
+## IPC
+
+The CLI talks to the running GUI through a Unix socket: `$KARTARO_HOME/gui.sock` (A-16). The protocol is one text line per connection: `open <reference>`. The GUI reads the line and closes the connection. There is no server process: when the socket does not accept a connection, the CLI starts `kartaro` with no arguments and tries for 5 s.
+
 ## Write path
 
 1. A caller (GUI, MCP, CLI) calls one `Service` method.

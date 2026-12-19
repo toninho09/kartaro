@@ -133,6 +133,11 @@ pub fn default_db_path() -> PathBuf {
     home_dir().join("kartaro.db")
 }
 
+/// Returns the Unix socket of the board GUI: `$KARTARO_HOME/gui.sock`.
+pub fn gui_socket_path() -> PathBuf {
+    home_dir().join("gui.sock")
+}
+
 /// Opens the database, sets the PRAGMAs and runs the migrations.
 pub fn open(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
