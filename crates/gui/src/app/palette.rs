@@ -25,6 +25,7 @@ pub(crate) enum Cmd {
     ProjectDown,
     Theme(ThemeChoice),
     Settings,
+    Help,
 }
 
 impl Cmd {
@@ -44,6 +45,7 @@ impl Cmd {
             Cmd::Theme(ThemeChoice::Dark) => IconName::Moon.into(),
             Cmd::Theme(ThemeChoice::System) => gpui_kit_assets::IconName::Monitor.into(),
             Cmd::Settings => IconName::Settings2.into(),
+            Cmd::Help => IconName::Info.into(),
         }
     }
 
@@ -52,6 +54,7 @@ impl Cmd {
         match self {
             Cmd::NewCard => Some("N"),
             Cmd::Inbox => Some("I"),
+            Cmd::Help => Some("?"),
             _ => None,
         }
     }
@@ -110,6 +113,7 @@ impl KartaroApp {
             Cmd::ProjectDown => self.move_project(1, cx),
             Cmd::Theme(choice) => self.set_theme(choice, window, cx),
             Cmd::Settings => self.open_settings(window, cx),
+            Cmd::Help => self.open_help(window, cx),
         }
     }
 
@@ -163,6 +167,7 @@ impl KartaroApp {
             items.push((format!("Theme: {}", theme::label(choice)), Cmd::Theme(choice)));
         }
         items.push(("Settings".into(), Cmd::Settings));
+        items.push(("Keyboard shortcuts".into(), Cmd::Help));
         let query = self.palette.as_ref().map(|p| p.input.read(cx).value().to_lowercase()).unwrap_or_default();
         items.retain(|(label, _)| {
             let label = label.to_lowercase();

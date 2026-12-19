@@ -10,7 +10,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Status, Task, age, now};
 
 use super::palette::Cmd;
-use super::{KartaroApp, Left, MoveCard, NewCard, OpenDetail, Right, Search, dot};
+use super::{Help, KartaroApp, Left, MoveCard, NewCard, OpenDetail, Right, Search, dot};
 use crate::theme;
 
 /// The height of one card row, with the gap below the card. `uniform_list` needs a fixed height.
@@ -69,6 +69,7 @@ impl KartaroApp {
             .on_action(cx.listener(|this, _: &MoveCard, w, cx| this.open_palette("move ", w, cx)))
             .on_action(cx.listener(|this, _: &OpenDetail, w, cx| this.open_task(w, cx)))
             .on_action(cx.listener(|this, _: &super::Inbox, w, cx| this.run_cmd(Cmd::Inbox, w, cx)))
+            .on_action(cx.listener(|this, _: &Help, w, cx| this.open_help(w, cx)))
             .when(empty, |d| d.child(self.render_empty(cx)))
             .children(columns)
     }

@@ -73,6 +73,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-19 | 2026-12-19 | Accepted | The menu bar reads 20 cards and a count. |
 | G-20 | 2026-12-19 | Accepted | The task dialog shows "Blocks". The dependency IDs are links. |
 | G-21 | 2026-12-19 | Accepted | Reorder projects by drag in the sidebar and with palette commands. |
+| G-22 | 2026-12-19 | Accepted | Keyboard shortcuts dialog with `?` and `cmd-/`. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

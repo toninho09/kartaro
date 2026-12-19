@@ -134,3 +134,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The human reorders projects in the sidebar by drag. A drop on a row puts the project before that row. A drop below the last project moves it to the end. The palette has "Move project up" and "Move project down" for the current project. Only visible (not archived) projects count in the order. The new position is the middle value between the neighbours, or `MAX(position) + 1` at the end (`Service::reorder_project`).
 - **Reason**: The human controls the project order. The keyboard and the palette do the same action. Archived projects do not appear.
+
+## G-22 — Keyboard shortcuts dialog
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `?` (on the board) and `cmd-/` open the "Keyboard shortcuts" dialog. The palette has the item "Keyboard shortcuts". The dialog is a modal dialog (G-14) and has four sections: Board, Task dialog, Palette and General. The keys show with the `Kbd` element of gpui-component. The table is in `crates/gui/src/app/dialogs.rs`; `docs/gui.md` is the reference. `--open help` opens the dialog for a screenshot.
+- **Reason**: The user can see the shortcuts without the docs. One dialog at a time stays.

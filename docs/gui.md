@@ -132,8 +132,11 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 | `m` | Palette with "Move to ..." commands. |
 | `i` | Show "Waiting for me". |
 | `cmd-k` | Command palette. |
+| `?` or `cmd-/` | Keyboard shortcuts dialog. |
 | `Esc` | Close the palette or the dialog. |
 | `cmd-q` | Quit. |
+
+`?` or `cmd-/` opens the "Keyboard shortcuts" dialog. It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card), Palette (`up`/`down` and `Enter`) and General. The palette also has the item "Keyboard shortcuts". `Esc` closes the dialog.
 
 ## Command palette
 

@@ -31,7 +31,7 @@ use question::AnswerForm;
 
 actions!(
     kartaro,
-    [Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, Quit, Screenshot]
+    [Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, Quit, Screenshot, Help]
 );
 
 const POLL: Duration = Duration::from_millis(50);
@@ -129,6 +129,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("m", MoveCard, board),
         KeyBinding::new("enter", OpenDetail, board),
         KeyBinding::new("i", Inbox, board),
+        KeyBinding::new("?", Help, board),
+        KeyBinding::new("cmd-/", Help, None),
         KeyBinding::new("up", Up, Some("Palette")),
         KeyBinding::new("down", Down, Some("Palette")),
         KeyBinding::new("escape", Close, None),
@@ -321,6 +323,7 @@ impl KartaroApp {
                 "settings" => this.open_settings(window, cx),
                 "new-project" => this.show_project_form(window, cx),
                 "new-card" => this.open_new_card(Status::Todo, window, cx),
+                "help" => this.open_help(window, cx),
                 reference => this.open_reference(reference, window, cx),
             });
         }

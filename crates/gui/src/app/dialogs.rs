@@ -1,19 +1,82 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui::{AnyElement, Context, Entity, Keystroke, SharedString, Subscription, Window, div, px};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::kbd::Kbd;
 use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
 
 use kartaro_core::{Status, key_from_name};
 
-use super::{KartaroApp, NewCardForm, Scope};
+use super::{KartaroApp, NewCardForm, Scope, section_label};
 
 const SETTINGS_W: f32 = 480.;
 const PROJECT_W: f32 = 400.;
+const HELP_W: f32 = 560.;
 pub(super) const TASK_W: f32 = 640.;
+
+struct HelpRow {
+    keys: &'static [&'static str],
+    desc: &'static str,
+}
+
+struct HelpSection {
+    title: &'static str,
+    rows: &'static [HelpRow],
+}
+
+/// The shortcut table of the help dialog. The doc `docs/gui.md` is the reference.
+const HELP: &[HelpSection] = &[
+    HelpSection {
+        title: "Board",
+        rows: &[
+            HelpRow { keys: &["h j k l", "↑ ↓ ← →"], desc: "Move the selection" },
+            HelpRow { keys: &["enter"], desc: "Open the task dialog" },
+            HelpRow { keys: &["n"], desc: "Open the New card dialog (status todo)" },
+            HelpRow { keys: &["/"], desc: "Focus the search box" },
+            HelpRow { keys: &["m"], desc: "Palette with \"Move to …\" commands" },
+            HelpRow { keys: &["i"], desc: "Show \"Waiting for me\"" },
+            HelpRow { keys: &["?"], desc: "Show this help" },
+        ],
+    },
+    HelpSection {
+        title: "Task dialog",
+        rows: &[
+            HelpRow { keys: &["j", "k", "up", "down"], desc: "Next or previous card of the same column" },
+            HelpRow { keys: &["escape"], desc: "Close the dialog" },
+        ],
+    },
+    HelpSection {
+        title: "Palette",
+        rows: &[
+            HelpRow { keys: &["up", "down"], desc: "Select a command" },
+            HelpRow { keys: &["enter"], desc: "Run the command" },
+            HelpRow { keys: &["escape"], desc: "Close the palette" },
+        ],
+    },
+    HelpSection {
+        title: "General",
+        rows: &[
+            HelpRow { keys: &["cmd-k"], desc: "Command palette" },
+            HelpRow { keys: &["cmd-/", "?"], desc: "Keyboard shortcuts" },
+            HelpRow { keys: &["cmd-q"], desc: "Quit" },
+        ],
+    },
+];
+
+/// A key label as a `Kbd` tag. A string with spaces is a label as it is.
+fn kbd(key: &'static str) -> Kbd {
+    if key.contains(' ') {
+        Kbd::label(key)
+    } else {
+        match Keystroke::parse(key) {
+            Ok(stroke) => Kbd::new(stroke),
+            Err(_) => Kbd::label(key),
+        }
+    }
+}
 
 /// Renders one part of a dialog (title, body or footer) from the app state.
 pub(super) type PartFn = fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>) -> AnyElement;
@@ -100,6 +163,37 @@ impl KartaroApp {
     /// Static dialog title.
     fn title_part(text: &'static str) -> AnyElement {
         div().child(text).into_any_element()
+    }
+
+    /// Opens the keyboard shortcuts dialog.
+    pub(super) fn open_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let spec = DialogSpec {
+            width: HELP_W,
+            title: |_, _, _| Self::title_part("Keyboard shortcuts"),
+            body: |app, _, cx| app.render_help(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+    }
+
+    fn render_help(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let mut sections = v_flex().gap_3();
+        for section in HELP {
+            let mut list = v_flex().gap_1();
+            for row in section.rows {
+                let tags = row.keys.iter().map(|k| kbd(k)).collect::<Vec<_>>();
+                list = list.child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(h_flex().w(px(150.)).flex_none().gap_1().children(tags))
+                        .child(div().text_sm().text_color(muted).child(row.desc)),
+                );
+            }
+            sections = sections.child(v_flex().gap_1().child(section_label(section.title, cx)).child(list));
+        }
+        v_flex().gap_2().pb_2().child(sections).into_any_element()
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
