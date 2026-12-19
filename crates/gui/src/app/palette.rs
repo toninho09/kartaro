@@ -16,6 +16,7 @@ pub(crate) enum Cmd {
     Move(Status),
     Project(i64),
     Inbox,
+    MyTasks,
     NewCard,
     Release,
     ToggleHuman,
@@ -34,6 +35,7 @@ impl Cmd {
             Cmd::Move(_) => gpui_kit_assets::IconName::CircleDot.into(),
             Cmd::Project(_) => IconName::Folder.into(),
             Cmd::Inbox => IconName::Inbox.into(),
+            Cmd::MyTasks => IconName::User.into(),
             Cmd::NewCard => IconName::Plus.into(),
             Cmd::Release => IconName::Undo2.into(),
             Cmd::ToggleHuman => IconName::User.into(),
@@ -54,6 +56,7 @@ impl Cmd {
         match self {
             Cmd::NewCard => Some("N"),
             Cmd::Inbox => Some("I"),
+            Cmd::MyTasks => Some("U"),
             Cmd::Help => Some("?"),
             _ => None,
         }
@@ -83,6 +86,10 @@ impl KartaroApp {
             }
             Cmd::Inbox => {
                 self.scope = Some(Scope::Inbox);
+                self.reload(cx);
+            }
+            Cmd::MyTasks => {
+                self.scope = Some(Scope::MyTasks);
                 self.reload(cx);
             }
             Cmd::NewCard => self.open_new_card(Status::Todo, window, cx),
@@ -148,6 +155,7 @@ impl KartaroApp {
         }
         items.push(("New card".into(), Cmd::NewCard));
         items.push(("Go to Waiting for me".into(), Cmd::Inbox));
+        items.push(("Go to My tasks".into(), Cmd::MyTasks));
         for p in &self.projects {
             items.push((format!("Go to project {} ({})", p.name, p.key), Cmd::Project(p.id)));
         }

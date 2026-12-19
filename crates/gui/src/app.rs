@@ -31,7 +31,10 @@ use question::AnswerForm;
 
 actions!(
     kartaro,
-    [Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, Quit, Screenshot, Help]
+    [
+        Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, MyTasks, Quit, Screenshot,
+        Help
+    ]
 );
 
 const POLL: Duration = Duration::from_millis(50);
@@ -129,6 +132,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("m", MoveCard, board),
         KeyBinding::new("enter", OpenDetail, board),
         KeyBinding::new("i", Inbox, board),
+        KeyBinding::new("u", MyTasks, board),
         KeyBinding::new("?", Help, board),
         KeyBinding::new("cmd-/", Help, None),
         KeyBinding::new("up", Up, Some("Palette")),
@@ -154,6 +158,8 @@ enum Scope {
     Project(i64),
     /// "Waiting for me": awaiting_human and review in all projects.
     Inbox,
+    /// "My tasks": the tasks that match `[gui] my_tasks_query` in all projects.
+    MyTasks,
 }
 
 pub struct KartaroApp {
@@ -180,6 +186,7 @@ pub struct KartaroApp {
     scrolls: Vec<UniformListScrollHandle>,
     search: Entity<InputState>,
     project_name_input: Entity<InputState>,
+    my_tasks_input: Entity<InputState>,
     title_input: Entity<InputState>,
     tags_input: Entity<InputState>,
     waits_input: Entity<InputState>,
@@ -201,6 +208,7 @@ pub struct KartaroApp {
     /// The first click on "Delete project" sets this flag. The second click deletes.
     confirm_delete_project: bool,
     inbox_count: usize,
+    my_tasks_count: usize,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
     menu_cards: Vec<crate::menubar::WaitingCard>,
     config: Config,
@@ -219,6 +227,7 @@ impl KartaroApp {
         let bench_poll = opts.bench_poll;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
+        let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
         let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
@@ -235,6 +244,11 @@ impl KartaroApp {
             cx.subscribe_in(&project_name_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_project_name(cx);
+                }
+            }),
+            cx.subscribe_in(&my_tasks_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_my_tasks_query(cx);
                 }
             }),
             cx.observe_window_appearance(window, |this, window, cx| {
@@ -261,6 +275,7 @@ impl KartaroApp {
             Err(e) => (Config::default(), Some(e.to_string())),
         };
         let theme = opts.theme.unwrap_or(config.gui.theme);
+        my_tasks_input.update(cx, |s, cx| s.set_value(config.gui.my_tasks_query.clone(), window, cx));
         theme::apply(theme, Some(window), cx);
         crate::mark("theme");
 
@@ -282,6 +297,7 @@ impl KartaroApp {
             scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
             search,
             project_name_input,
+            my_tasks_input,
             title_input,
             tags_input,
             waits_input,
@@ -296,6 +312,7 @@ impl KartaroApp {
             confirm_delete: false,
             confirm_delete_project: false,
             inbox_count: 0,
+            my_tasks_count: 0,
             menu_cards: Vec::new(),
             config,
             theme,
@@ -324,6 +341,10 @@ impl KartaroApp {
                 "new-project" => this.show_project_form(window, cx),
                 "new-card" => this.open_new_card(Status::Todo, window, cx),
                 "help" => this.open_help(window, cx),
+                "my-tasks" => {
+                    this.scope = Some(Scope::MyTasks);
+                    this.reload(cx);
+                }
                 reference => this.open_reference(reference, window, cx),
             });
         }
@@ -446,6 +467,7 @@ impl KartaroApp {
         let scope = match self.scope {
             Some(Scope::Project(id)) if self.projects.iter().any(|p| p.id == id) => Some(Scope::Project(id)),
             Some(Scope::Inbox) => Some(Scope::Inbox),
+            Some(Scope::MyTasks) => Some(Scope::MyTasks),
             _ => self.projects.first().map(|p| Scope::Project(p.id)),
         };
         self.scope = scope;
@@ -461,6 +483,8 @@ impl KartaroApp {
             })
             .unwrap_or_default();
         self.inbox_count = count;
+        let my_query = self.config.gui.my_tasks_query();
+        self.my_tasks_count = my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or_default();
         lap("waiting", &mut t, on);
         self.menu_cards = waiting
             .iter()
@@ -477,6 +501,10 @@ impl KartaroApp {
             None => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
             Some(Scope::Inbox) => match waiting_query {
+                Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
+                None => Ok(Vec::new()),
+            },
+            Some(Scope::MyTasks) => match my_query {
                 Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
                 None => Ok(Vec::new()),
             },
@@ -759,6 +787,16 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Saves the "My tasks" query in `config.toml` and reloads the board.
+    pub(super) fn save_my_tasks_query(&mut self, cx: &mut Context<Self>) {
+        self.config.gui.my_tasks_query = self.my_tasks_input.read(cx).value().trim().to_string();
+        if let Err(e) = config::save(&db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
+        }
+        self.reload(cx);
+        cx.notify();
+    }
+
     fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = (col, row);
         self.scrolls[col].scroll_to_item(row, ScrollStrategy::Nearest);
@@ -826,6 +864,7 @@ impl KartaroApp {
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (icon, title): (Icon, String) = match self.scope {
             Some(Scope::Inbox) => (IconName::Inbox.into(), "Waiting for me".into()),
+            Some(Scope::MyTasks) => (IconName::User.into(), "My tasks".into()),
             _ => (
                 gpui_kit_assets::IconName::Kanban.into(),
                 self.project().map(|p| p.name.clone()).unwrap_or_else(|| "No project".into()),

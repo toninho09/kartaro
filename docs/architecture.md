@@ -88,9 +88,11 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 [gui]
 theme = "system"                                # light, dark or system
 waiting_statuses = ["awaiting_human", "review"]  # the statuses that wait for the user
+my_tasks_query = "is:human is:open"             # the query of the "My tasks" view
 ```
 
 - `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the Dock badge, the notifications and the "Waiting for me" view use this list. The Settings window changes the list.
+- `my_tasks_query` gives the query of the "My tasks" view. The search syntax applies. An empty query hides the view. The Settings window changes the query.
 
 - No file: the default values.
 - A bad file: the GUI shows an error toast and uses the default values. It writes the file again only when the user changes a setting.

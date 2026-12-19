@@ -61,6 +61,8 @@ impl KartaroApp {
         let theme = cx.theme();
         let inbox_icon = Icon::new(IconName::Inbox).small().text_color(theme.muted_foreground).into_any_element();
         let inbox_count = (self.inbox_count > 0).then(|| self.inbox_count.to_string());
+        let my_tasks_icon = Icon::new(IconName::User).small().text_color(theme.muted_foreground).into_any_element();
+        let my_tasks_count = (self.my_tasks_count > 0).then(|| self.my_tasks_count.to_string());
 
         v_flex()
             .w(px(SIDEBAR_W))
@@ -104,6 +106,15 @@ impl KartaroApp {
                         inbox_count,
                         self.scope == Some(Scope::Inbox),
                         Cmd::Inbox,
+                        cx,
+                    ))
+                    .child(nav_item(
+                        "my-tasks".into(),
+                        my_tasks_icon,
+                        "My tasks".into(),
+                        my_tasks_count,
+                        self.scope == Some(Scope::MyTasks),
+                        Cmd::MyTasks,
                         cx,
                     ))
                     .child(div().px_2().pt_4().pb_1().child(super::section_label("Projects", cx)))

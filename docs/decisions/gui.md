@@ -140,3 +140,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `?` (on the board) and `cmd-/` open the "Keyboard shortcuts" dialog. The palette has the item "Keyboard shortcuts". The dialog is a modal dialog (G-14) and has four sections: Board, Task dialog, Palette and General. The keys show with the `Kbd` element of gpui-component. The table is in `crates/gui/src/app/dialogs.rs`; `docs/gui.md` is the reference. `--open help` opens the dialog for a screenshot.
 - **Reason**: The user can see the shortcuts without the docs. One dialog at a time stays.
+
+## G-23 — The "My tasks" view
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The sidebar has a "My tasks" view below "Waiting for me". The query is `[gui] my_tasks_query` in `config.toml`, default `is:human is:open`. The Settings window has the query field and "Save". The view shows the tasks of all projects and the sidebar shows the count. The key `u` and the palette item "Go to My tasks" open the view. The header title is "My tasks". An empty query hides the view. `--open my-tasks` opens the view for a screenshot.
+- **Reason**: The human sees the tasks that are for humans without a search. The filter is configurable in the same way as the waiting statuses.

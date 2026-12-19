@@ -74,6 +74,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-20 | 2026-12-19 | Accepted | The task dialog shows "Blocks". The dependency IDs are links. |
 | G-21 | 2026-12-19 | Accepted | Reorder projects by drag in the sidebar and with palette commands. |
 | G-22 | 2026-12-19 | Accepted | Keyboard shortcuts dialog with `?` and `cmd-/`. |
+| G-23 | 2026-12-19 | Accepted | "My tasks" view with `[gui] my_tasks_query`, key `u` and Settings field. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

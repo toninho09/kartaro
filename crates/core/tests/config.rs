@@ -14,6 +14,19 @@ fn missing_file_gives_default() {
     let cfg = config::load(&dir("missing")).unwrap();
     assert_eq!(cfg.gui.theme, ThemeChoice::System);
     assert_eq!(cfg.gui.waiting_statuses, vec![Status::AwaitingHuman, Status::Review]);
+    assert_eq!(cfg.gui.my_tasks_query, "is:human is:open");
+}
+
+#[test]
+fn my_tasks_query_uses_the_file_and_empty_hides() {
+    let d = dir("my-tasks");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(config::path(&d), "[gui]\nmy_tasks_query = \"tag:ui is:open\"\n").unwrap();
+    let cfg = config::load(&d).unwrap();
+    assert_eq!(cfg.gui.my_tasks_query(), Some("tag:ui is:open".into()));
+    let cfg = GuiConfig { my_tasks_query: "  ".into(), ..GuiConfig::default() };
+    assert_eq!(cfg.my_tasks_query(), None);
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]

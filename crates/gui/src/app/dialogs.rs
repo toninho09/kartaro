@@ -38,6 +38,7 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["/"], desc: "Focus the search box" },
             HelpRow { keys: &["m"], desc: "Palette with \"Move to …\" commands" },
             HelpRow { keys: &["i"], desc: "Show \"Waiting for me\"" },
+            HelpRow { keys: &["u"], desc: "Show \"My tasks\"" },
             HelpRow { keys: &["?"], desc: "Show this help" },
         ],
     },
@@ -200,6 +201,8 @@ impl KartaroApp {
         if let Some(name) = self.project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
+        let q = self.config.gui.my_tasks_query.clone();
+        self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
         let spec = DialogSpec {
             width: SETTINGS_W,
             title: |_, _, _| Self::title_part("Settings"),

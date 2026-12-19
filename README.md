@@ -79,6 +79,7 @@ All work is possible with the mouse: buttons, fields and drag and drop. See [doc
 | `/` | Search |
 | `m` | Move the card (palette) |
 | `i` | "Waiting for me" (all projects) |
+| `u` | "My tasks" (all projects) |
 | `cmd-k` | Command palette |
 | `?` / `cmd-/` | Keyboard shortcuts |
 | `Esc` | Close the dialog or palette |

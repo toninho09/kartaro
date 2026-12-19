@@ -180,6 +180,27 @@ impl KartaroApp {
                         "The menu bar count, the Dock badge, the notifications and \"Waiting for me\" use this list.",
                     )),
             )
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(section_label("My tasks", cx))
+                    .child(div().text_sm().child("Query for \"My tasks\""))
+                    .child(
+                        h_flex().gap_2().child(div().flex_1().child(Input::new(&self.my_tasks_input))).child(
+                            Button::new("save-my-tasks")
+                                .label("Save")
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| this.save_my_tasks_query(cx))),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Uses the search syntax. An empty query hides the view."),
+                    ),
+            )
             .children(project)
             .children(archived_section)
             .into_any_element()
