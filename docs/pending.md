@@ -69,5 +69,6 @@ No missing items.
 - Unsaved changes guard (G-37): "Discard changes?" layer in the task and New card dialogs for Esc, close button, click outside, Cancel and `j`/`k`.
 - Copy reference and Copy as Markdown in the task dialog (G-38): `app/copy.rs::task_markdown`, "…" menu, "Copied" toast.
 - Remember window bounds and the last view (G-39): `[gui]` `window_x/y/width/height` + `last_view`, saved at quit with `on_app_quit`, restored after the first frame.
+- Settings → Agents (A-17, G-40): shared `crates/core/src/connect.rs`, config-file state in the line, Connect or Copy command, login shell `PATH` read one time at start.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

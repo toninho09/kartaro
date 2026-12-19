@@ -1,7 +1,9 @@
 //! The body of the "Settings" dialog: appearance, the waiting statuses and the settings of the current project.
 
+use std::path::PathBuf;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Window, div};
+use gpui::{AnyElement, ClipboardItem, Context, Window, div, px};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
@@ -9,10 +11,21 @@ use gpui_component::input::Input;
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use kartaro_core::config::ThemeChoice;
+use kartaro_core::connect::{self, ConnectState, ConnectTarget};
 use kartaro_core::{Actor, Status};
 
 use super::{KartaroApp, section_label};
 use crate::theme;
+
+/// One row of Settings → Agents (G-40).
+pub(super) struct AgentRow {
+    target: ConnectTarget,
+    /// The path of the CLI on PATH, or `None` when it is not found.
+    path: Option<PathBuf>,
+    state: ConnectState,
+    /// The line after "Connect" or "Copy command".
+    result: Option<String>,
+}
 
 impl KartaroApp {
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -219,6 +232,62 @@ impl KartaroApp {
             }
             section.into_any_element()
         });
+        let agents = self.agents.iter().enumerate().fold(
+            v_flex().gap_3().child(section_label("Agents", cx)).child(
+                div().text_xs().text_color(cx.theme().muted_foreground).child(
+                    "Connect the MCP server of Kartaro to the agent CLIs. The status comes from the CLI config files.",
+                ),
+            ),
+            |section, (i, row)| {
+                let found = row.path.is_some();
+                let state_color = match row.state {
+                    ConnectState::Connected => theme::status_color(Status::Done, cx),
+                    ConnectState::NotConnected => cx.theme().muted_foreground,
+                    ConnectState::Unknown => theme::priority_color(Some(1), cx),
+                };
+                let place = match &row.path {
+                    Some(path) => path.display().to_string(),
+                    None => "Not found on PATH".to_string(),
+                };
+                let button = if found {
+                    Button::new(("connect-agent", i))
+                        .label("Connect")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(move |this, _, _, cx| this.connect_agent(i, cx)))
+                } else {
+                    Button::new(("copy-command-agent", i))
+                        .label("Copy command")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy_agent_command(i, cx)))
+                };
+                section.child(
+                    h_flex()
+                        .gap_3()
+                        .items_start()
+                        .child(
+                            div()
+                                .w(px(96.))
+                                .flex_none()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(row.target.name),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground).truncate().child(place))
+                                .child(div().text_xs().text_color(state_color).child(row.state.label()))
+                                .when_some(row.result.clone(), |d, result| d.child(div().text_xs().child(result))),
+                        )
+                        .child(button),
+                )
+            },
+        );
+        let agents = agents.into_any_element();
         let archived_projects = self.svc.list_archived_projects().unwrap_or_default();
         let archived_section = (!archived_projects.is_empty()).then(|| {
             v_flex().gap_2().child(section_label("Archived projects", cx)).children(archived_projects.into_iter().map(
@@ -296,6 +365,7 @@ impl KartaroApp {
                         "Opens a small window that adds a card to Backlog. Use a modifier and a key, for example cmd-shift-k. Empty turns it off.",
                     )),
             )
+            .child(agents)
             .children(project)
             .children(columns)
             .children(archived_section)
@@ -318,5 +388,51 @@ impl KartaroApp {
         if self.write(cx, |svc| svc.delete_project(&Actor::Human, &key, false)) {
             window.close_dialog(cx);
         }
+    }
+
+    /// Reads the PATH and the state of the three agent CLIs for Settings → Agents (G-40).
+    pub(super) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
+        let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+        let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro");
+        let path = connect::login_shell_path();
+        let home = connect::user_home();
+        self.agents = connect::targets(exe)
+            .into_iter()
+            .map(|target| {
+                let found = connect::find_on_path(target.bin, path);
+                let state = connect::status(&target, &home);
+                AgentRow { target, path: found, state, result: None }
+            })
+            .collect();
+        cx.notify();
+    }
+
+    /// Runs the registration command of the agent CLI at `index` and shows the result.
+    pub(super) fn connect_agent(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.agents.get(index) else { return };
+        let output = std::process::Command::new(row.target.bin).args(&row.target.args).output();
+        let result = match output {
+            Ok(out) if out.status.success() => "Registered".to_string(),
+            Ok(out) => {
+                let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let line = text.lines().next().unwrap_or("").to_string();
+                if line.is_empty() { format!("Failed: {}", out.status) } else { format!("Failed: {line}") }
+            }
+            Err(e) => format!("Failed: {e}"),
+        };
+        let home = connect::user_home();
+        if let Some(row) = self.agents.get_mut(index) {
+            row.state = connect::status(&row.target, &home);
+            row.result = Some(result);
+        }
+        cx.notify();
+    }
+
+    /// Copies the command of the agent CLI at `index` to the clipboard.
+    pub(super) fn copy_agent_command(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.agents.get_mut(index) else { return };
+        cx.write_to_clipboard(ClipboardItem::new_string(row.target.command.clone()));
+        row.result = Some("Copied".to_string());
+        cx.notify();
     }
 }

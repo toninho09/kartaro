@@ -78,6 +78,7 @@ gemini mcp add --scope user kartaro <kartaro path> mcp
 
 If a command fails (for example, `kartaro` is registered already), `connect` prints the command so you can run it by hand.
 If no CLI is found, it prints the server command to register by hand.
+The GUI Settings → Agents does the same, shows the state from the CLI config files and reads the `PATH` of the login shell (A-17, G-40).
 
 ## Data folder
 

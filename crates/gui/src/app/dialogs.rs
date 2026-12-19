@@ -315,6 +315,7 @@ impl KartaroApp {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.detail_baseline = None;
         self.discard = None;
+        self.refresh_agents(cx);
         if let Some(name) = self.project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }

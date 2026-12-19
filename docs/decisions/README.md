@@ -58,6 +58,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-14 | 2026-12-19 | Accepted | Task change history in `task_changes` from `update_task`; `get_task` shows 5, the dialog shows all. |
 | A-15 | 2026-12-19 | Accepted | Task steps as a JSON list; replace as a whole; `get_task` shows a steps block; card shows count. |
 | A-16 | 2026-12-19 | Accepted | CLI orders to the GUI by Unix socket (`$KARTARO_HOME/gui.sock`, `open <id>`); start the GUI when closed. |
+| A-17 | 2026-12-19 | Accepted | Shared agent connect module (`crates/core/src/connect.rs`); the GUI reads the login shell `PATH` one time at start. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -97,6 +98,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-37 | 2026-12-19 | Accepted | Ask "Discard changes?" before a dialog or `j`/`k` drops edited fields. |
 | G-38 | 2026-12-19 | Accepted | "…" menu in the task dialog: copy the reference or the task as Markdown (title, fields, description, comments). |
 | G-39 | 2026-12-19 | Accepted | `[gui]` window bounds and `last_view` saved at quit and restored at start when the bounds cross a display. |
+| G-40 | 2026-12-19 | Accepted | Settings → Agents: shared connect module, config-file state, Connect or Copy command. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

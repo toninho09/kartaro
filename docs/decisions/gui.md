@@ -244,3 +244,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `config.toml` keeps the board window position and size (`window_x`, `window_y`, `window_width`, `window_height`) and the last view (`last_view`: `project:<key>`, `waiting` or `my-tasks`) in `[gui]`. The GUI writes them at quit through `App::on_app_quit` (it does not write them in screenshot mode). At start it uses the saved bounds when all four values exist and the bounds cross a display; otherwise it uses the default 1400×860 centered bounds. After the first frame it selects `last_view`; the CLI `--project` and `--open` win over it. The column scroll is not kept.
 - **Reason**: The human opens the board again in the same place and view. A screen change can make the saved bounds unreachable, so the bounds need a check.
+
+## G-40 — Settings → Agents
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Settings has an "Agents" section with one line for each target of `crates/core/src/connect.rs` (A-17): the CLI name, its path on the `PATH` of the login shell, the state from the CLI config file (`Connected`, `Not connected` or `Unknown`) and a button. When the binary is on the `PATH`, the button is "Connect" and runs the command of `kartaro connect`; the result shows in the line. Otherwise the button is "Copy command" and copies the command to the clipboard; the line shows "Copied". The section reads the `PATH` and the config files when Settings opens.
+- **Reason**: The human connects the agents and sees if they are connected without the terminal. The GUI reads the `PATH` of the login shell because a Dock app does not get it.

@@ -298,6 +298,8 @@ pub struct KartaroApp {
     my_tasks_count: usize,
     /// The number of cards of the current view without the search filter (G-36).
     filter_total: usize,
+    /// The agent CLI rows of Settings → Agents (G-40).
+    agents: Vec<settings::AgentRow>,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
     menu_cards: Vec<crate::menubar::WaitingCard>,
     config: Config,
@@ -311,6 +313,8 @@ pub struct KartaroApp {
 
 impl KartaroApp {
     pub fn new(svc: Service, opts: RunOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // A GUI app opened from the Dock does not get the PATH of the shell (A-17).
+        let _ = kartaro_core::connect::login_shell_path();
         let started = opts.started;
         let bench_scroll = opts.bench_scroll;
         let bench_poll = opts.bench_poll;
@@ -450,6 +454,7 @@ impl KartaroApp {
             inbox_count: 0,
             my_tasks_count: 0,
             filter_total: 0,
+            agents: Vec::new(),
             menu_cards: Vec::new(),
             config,
             theme,

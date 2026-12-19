@@ -407,34 +407,26 @@ fn export(svc: &Service, md: bool) -> Result<()> {
 fn connect() -> Result<()> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let exe = exe.to_str().context("the binary path is not UTF-8")?;
-    let targets: [(&str, Vec<&str>); 3] = [
-        ("claude", vec!["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
-        ("codex", vec!["mcp", "add", "kartaro", "--", exe, "mcp"]),
-        ("gemini", vec!["mcp", "add", "--scope", "user", "kartaro", exe, "mcp"]),
-    ];
+    let path = std::env::var("PATH").unwrap_or_default();
     let mut found = false;
-    for (bin, args) in targets {
-        if !on_path(bin) {
+    for target in kartaro_core::connect::targets(exe) {
+        if kartaro_core::connect::find_on_path(target.bin, &path).is_none() {
             continue;
         }
         found = true;
-        let status = Command::new(bin).args(&args).status();
+        let status = Command::new(target.bin).args(&target.args).status();
         match status {
-            Ok(s) if s.success() => println!("{bin}: registered"),
-            Ok(_) => println!("{bin}: failed (maybe kartaro is registered already). Command: {bin} {}", args.join(" ")),
-            Err(e) => println!("{bin}: {e}"),
+            Ok(s) if s.success() => println!("{}: registered", target.bin),
+            Ok(_) => {
+                println!("{}: failed (maybe kartaro is registered already). Command: {}", target.bin, target.command)
+            }
+            Err(e) => println!("{}: {e}", target.bin),
         }
     }
     if !found {
         bail!("no agent CLI found (claude, codex, gemini). Register `{exe} mcp` as a stdio MCP server by hand");
     }
     Ok(())
-}
-
-fn on_path(bin: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|dir| Path::new(&dir).join(bin).is_file()))
-        .unwrap_or(false)
 }
 
 fn seed(svc: &mut Service, count: usize) -> Result<()> {

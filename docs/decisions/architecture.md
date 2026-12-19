@@ -95,3 +95,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The CLI sends `open <reference>` to the GUI over a Unix socket at `$KARTARO_HOME/gui.sock` (mode 0600), one text line per connection. No app bundle and no URL scheme. When the connection fails (no GUI, or an old file), `kartaro open` starts the same binary with no arguments, waits up to 5 s for the socket and sends the line. The GUI creates the listener at start, gives the order to the foreground executor, shows the hidden board window, opens the task dialog with `open_reference`, and brings the window to the front.
 - **Reason**: An agent prints `kartaro open <id>` so the human sees the task. A socket works for the bare binary.
+
+## A-17 — Shared agent connect module and login shell PATH
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `crates/core/src/connect.rs` holds the three agent targets (binary, arguments, command and config file), the config file state (`Connected`, `Not connected`, `Unknown`) and the `PATH` lookup. The CLI `connect` and the GUI Settings → Agents use it. A GUI opened from the Dock or the menu bar does not inherit the `PATH` of the shell, so the GUI reads the `PATH` of the login shell (`$SHELL -ilc`) one time at start and caches it. A config file with a bad format or a wrong type at the expected key gives `Unknown`.
+- **Reason**: One source for the agent list and the status in the CLI and the GUI. An agent CLI installed by Homebrew or npm is not found with the short `PATH` of a Dock app.
