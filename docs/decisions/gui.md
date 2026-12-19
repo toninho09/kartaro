@@ -208,3 +208,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The tag chips and the priority text of a card are clickable. A click adds `tag:<tag>` or `priority:P<n>` to the end of the filter text, or removes that term when it is already there (the other terms stay). The function `toggle_filter_term` splits the filter text by whitespace and joins the terms with one space. The card click does not open the task dialog.
 - **Reason**: The human filters by a tag or a priority without typing. A second click removes the filter.
+
+## G-34 — An empty column is narrow and expands during a drag
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A column with 0 cards after the filter shows only its header (dot, name, count, `+`) with 120 px of width. A column with cards keeps at least 250 px. During a drag, an empty column under the card expands to 250 px and goes back to 120 px when the card leaves. The drop rules do not change. The same rule applies to the "Waiting for me" and "My tasks" views.
+- **Reason**: An empty column does not need the space of a full column. Cards in the other columns get more room. The expanded column is a large drop target.

@@ -21,6 +21,8 @@ use crate::theme;
 const CARD_H: f32 = 86.;
 const CARD_GAP: f32 = 6.;
 const COLUMN_MIN_W: f32 = 250.;
+/// A column with no cards shows only its header (G-34).
+const EMPTY_COLUMN_W: f32 = 120.;
 /// The number of tags a card shows.
 const CARD_TAGS: usize = 3;
 
@@ -188,6 +190,7 @@ impl KartaroApp {
     fn render_column(&self, col: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let status = Status::ALL[col];
         let count = self.columns[col].len();
+        let empty = count == 0;
         let can_add = self.project().is_some();
         let theme = cx.theme();
         let header = h_flex()
@@ -196,9 +199,8 @@ impl KartaroApp {
             .gap_2()
             .text_sm()
             .child(dot(theme::status_color(status, cx), 9.))
-            .child(div().font_weight(FontWeight::MEDIUM).child(status.label()))
-            .child(div().text_color(theme.muted_foreground).child(count.to_string()))
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(status.label()))
+            .child(div().flex_none().text_color(theme.muted_foreground).child(count.to_string()))
             .when(can_add, |d| {
                 d.child(
                     Button::new(("add", col))
@@ -211,15 +213,18 @@ impl KartaroApp {
             });
         v_flex()
             .id(("column", col))
-            .flex_1()
-            .min_w(px(COLUMN_MIN_W))
+            .when(empty, |d| d.flex_none().w(px(EMPTY_COLUMN_W)))
+            .when(!empty, |d| d.flex_1().min_w(px(COLUMN_MIN_W)))
             .h_full()
             .min_h_0()
             .p_1()
             .gap_1()
             .rounded(cx.theme().radius_lg)
             .bg(cx.theme().muted.opacity(0.6))
-            .drag_over::<DraggedCard>(|s, _, _, cx| s.bg(cx.theme().drop_target))
+            .drag_over::<DraggedCard>(move |s, _, _, cx| {
+                let s = s.bg(cx.theme().drop_target);
+                if empty { s.w(px(COLUMN_MIN_W)) } else { s }
+            })
             .on_drop(
                 cx.listener(move |this, d: &DraggedCard, _, cx| {
                     this.drop_cards(&d.reference, d.group, status, None, cx)

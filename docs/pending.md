@@ -63,5 +63,6 @@ No missing items.
 - Approve and Request changes in review (G-31): in the task dialog and on the card; Request changes focuses the comment box.
 - Agent name chip with a fixed color (G-32): `theme::agent_color`, chip in the card, Owner field and comment authors.
 - Click a tag or priority to filter (G-33): toggle `tag:x` / `priority:P<n>` in the filter box.
+- Empty columns are narrow and expand during drag (G-34): 120 px for 0 cards, 250 px over a card.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.
