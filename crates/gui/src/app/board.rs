@@ -358,22 +358,39 @@ fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
+    let muted = cx.theme().muted_foreground;
+    let accent_color = cx.theme().accent;
+    let theme_radius = cx.theme().radius;
+    let theme_ring = cx.theme().ring;
+    let theme_border = cx.theme().border;
+    let theme_popover = cx.theme().popover;
     let mut meta = h_flex().gap_1().min_w_0().overflow_hidden();
     if t.human {
         meta = meta.child(pill("human".into(), cx));
     }
     for tag in t.tags.iter().take(CARD_TAGS) {
-        meta = meta.child(pill(tag.clone().into(), cx));
+        meta = meta.child(tag_chip(&actions_group, tag, cx));
     }
     let owner = t.owner.clone().map(|o| div().flex_none().max_w(px(120.)).overflow_hidden().child(owner_chip(&o)));
     let priority = t.priority.map(|p| {
+        let term = format!("priority:P{p}");
+        let hover = accent_color;
+        let id = SharedString::from(format!("priority-filter-{actions_group}"));
         div()
+            .id(id)
             .flex_none()
+            .px_1()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::priority_color(Some(p), cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let term = term.clone();
+                this.filter_by_term(&term, window, cx);
+            }))
             .child(format!("P{p}"))
     });
     let awaiting = t.status == Status::AwaitingHuman;
@@ -426,17 +443,17 @@ fn card(
     h_flex()
         .group(actions_group)
         .size_full()
-        .rounded(theme.radius)
+        .rounded(theme_radius)
         .border_1()
         .border_color(if selected {
-            theme.ring
+            theme_ring
         } else if in_selection {
             crate::theme::hex(crate::theme::ACCENT)
         } else {
-            theme.border
+            theme_border
         })
-        .bg(if in_selection { theme.accent } else { theme.popover })
-        .hover(|d| d.bg(theme.accent))
+        .bg(if in_selection { accent_color } else { theme_popover })
+        .hover(move |d| d.bg(accent_color))
         .cursor_pointer()
         .overflow_hidden()
         .when(t.waiting, |d| d.opacity(0.55))
@@ -477,7 +494,7 @@ fn card(
 }
 
 /// A small rounded label, for tags.
-fn pill(text: SharedString, cx: &Context<KartaroApp>) -> impl IntoElement + use<> {
+fn pill(text: SharedString, cx: &Context<KartaroApp>) -> gpui::Div {
     div()
         .flex_none()
         .px_1p5()
@@ -487,6 +504,20 @@ fn pill(text: SharedString, cx: &Context<KartaroApp>) -> impl IntoElement + use<
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(text)
+}
+
+/// A tag chip of a card. A click toggles `tag:<tag>` in the filter box (G-33).
+fn tag_chip(base: &SharedString, tag: &str, cx: &mut Context<KartaroApp>) -> gpui::Stateful<gpui::Div> {
+    let term = format!("tag:{tag}");
+    let hover = cx.theme().accent;
+    let id = SharedString::from(format!("tag-filter-{base}-{tag}"));
+    pill(tag.to_string().into(), cx).id(id).cursor_pointer().hover(move |d| d.bg(hover)).on_click(cx.listener(
+        move |this, _, window, cx| {
+            cx.stop_propagation();
+            let term = term.clone();
+            this.filter_by_term(&term, window, cx);
+        },
+    ))
 }
 
 /// The lanes of `tasks` for `group_by`: the name of each lane and the rows of `tasks` in it.

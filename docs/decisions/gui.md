@@ -202,3 +202,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `theme::agent_color(name)` picks one of 8 fixed colors with a hash of the name. The same name always gives the same color in all views. There is no setting. In the card, in the "Owner" field and as the author of a comment, an agent (a name different from `human`) shows as a chip with its name and its color. The owner `human` keeps the `User` icon in the accent color. `kartaro#27` (swimlanes) and `kartaro#39` (activity center) will use the same function.
 - **Reason**: With more than one agent, the color shows who has the card at a glance. A hash needs no configuration and is stable between sessions.
+
+## G-33 — Click a tag or a priority to filter the board
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The tag chips and the priority text of a card are clickable. A click adds `tag:<tag>` or `priority:P<n>` to the end of the filter text, or removes that term when it is already there (the other terms stay). The function `toggle_filter_term` splits the filter text by whitespace and joins the terms with one space. The card click does not open the task dialog.
+- **Reason**: The human filters by a tag or a priority without typing. A second click removes the filter.

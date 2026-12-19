@@ -1085,6 +1085,17 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Adds `term` to the filter box, or removes it when it is already there, and reloads the board (G-33).
+    fn filter_by_term(&mut self, term: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.search.read(cx).value().to_string();
+        let next = toggle_filter_term(&current, term);
+        if next == current {
+            return;
+        }
+        self.search.update(cx, |s, cx| s.set_value(next, window, cx));
+        self.reload(cx);
+    }
+
     fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = (col, row);
         self.scrolls[col].scroll_to_item(row, ScrollStrategy::Nearest);
@@ -1411,6 +1422,17 @@ fn dot(color: gpui::Hsla, size: f32) -> impl IntoElement {
     div().size(px(size)).flex_none().rounded_full().bg(color)
 }
 
+/// Adds `term` to the filter text, or removes it when it is already a term (G-33).
+fn toggle_filter_term(filter: &str, term: &str) -> String {
+    let mut terms: Vec<&str> = filter.split_whitespace().collect();
+    if terms.contains(&term) {
+        terms.retain(|t| *t != term);
+    } else {
+        terms.push(term);
+    }
+    terms.join(" ")
+}
+
 /// The owner of a task or the author of a comment as a chip (G-32).
 /// An agent name has a fixed color from `theme::agent_color`. The human shows the `User` icon in
 /// the accent color.
@@ -1439,6 +1461,16 @@ pub(super) fn owner_chip(owner: &str) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toggles_filter_terms() {
+        assert_eq!(toggle_filter_term("", "tag:ui"), "tag:ui");
+        assert_eq!(toggle_filter_term("status:todo", "tag:ui"), "status:todo tag:ui");
+        assert_eq!(toggle_filter_term("tag:ui status:todo", "tag:ui"), "status:todo");
+        assert_eq!(toggle_filter_term("status:todo tag:ui owner:me", "tag:ui"), "status:todo owner:me");
+        assert_eq!(toggle_filter_term("  status:todo   priority:P1 ", "priority:P1"), "status:todo");
+        assert_eq!(toggle_filter_term("tag:ui-extra", "tag:ui"), "tag:ui-extra tag:ui");
+    }
 
     fn task() -> Task {
         Task {
