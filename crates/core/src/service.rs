@@ -8,7 +8,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter};
 use std::path::Path;
 
-use crate::filter::{Filter, WAITING_SQL};
+use crate::filter::{Filter, Order, SortKey, WAITING_SQL};
 use crate::model::*;
 use crate::{Error, db, repo};
 
@@ -30,6 +30,33 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
      WHEN 'awaiting_human' THEN 3 WHEN 'review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END, t.position";
+
+/// The SQL that gives the order of `sort:`.
+fn order_sql(order: &Order) -> String {
+    let dir = if order.desc { "DESC" } else { "ASC" };
+    match order.key {
+        SortKey::Updated => format!("ORDER BY t.updated_at {dir}, t.id"),
+        SortKey::Created => format!("ORDER BY t.created_at {dir}, t.id"),
+        SortKey::Priority => format!("ORDER BY COALESCE(t.priority, 2) {dir}, t.id"),
+        SortKey::Id => format!("ORDER BY t.id {dir}"),
+    }
+}
+
+/// Sorts tasks in Rust with the order of `sort:`.
+fn sort_tasks(tasks: &mut [Task], order: &Order) {
+    tasks.sort_by(|a, b| {
+        let mut cmp = match order.key {
+            SortKey::Updated => a.updated_at.cmp(&b.updated_at),
+            SortKey::Created => a.created_at.cmp(&b.created_at),
+            SortKey::Priority => a.effective_priority().cmp(&b.effective_priority()),
+            SortKey::Id => a.id.cmp(&b.id),
+        };
+        if order.desc {
+            cmp = cmp.reverse();
+        }
+        cmp.then(a.id.cmp(&b.id))
+    });
+}
 
 fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
     let key: String = r.get(1)?;
@@ -343,17 +370,29 @@ impl Service {
     }
 
     /// Lists tasks that match `query`. `project_id = None` means all projects.
-    /// The order is board order: status, then position. `limit` is the maximum number of tasks.
+    /// The order is board order (status, then position), or the `sort:` order of the query.
+    /// `limit` is the maximum number of tasks.
     pub fn list_tasks(&self, project_id: Option<i64>, query: &str, limit: Option<usize>) -> Result<Vec<Task>, Error> {
         let filter = self.task_filter(project_id, query)?;
         // SQLite sorts only when it must cut the list. Its sort buffer costs more than a sort here.
-        let sql_order = if limit.is_some() { BOARD_ORDER } else { "" };
+        let sql_order = if limit.is_some() {
+            match &filter.order {
+                Some(order) => order_sql(order),
+                None => BOARD_ORDER.to_string(),
+            }
+        } else {
+            String::new()
+        };
         let limit = limit.map(|n| format!(" LIMIT {n}")).unwrap_or_default();
-        let mut stmt = self.conn.prepare(&format!("{}{limit}", select_tasks(&filter.sql, sql_order)))?;
+        let mut stmt = self.conn.prepare(&format!("{}{limit}", select_tasks(&filter.sql, &sql_order)))?;
         let rows = stmt.query_map(params_from_iter(filter.params.iter()), task_row)?;
         let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
         if sql_order.is_empty() {
-            tasks.sort_by(|a, b| a.status.index().cmp(&b.status.index()).then(a.position.total_cmp(&b.position)));
+            match &filter.order {
+                Some(order) => sort_tasks(&mut tasks, order),
+                None => tasks
+                    .sort_by(|a, b| a.status.index().cmp(&b.status.index()).then(a.position.total_cmp(&b.position))),
+            }
         }
         Ok(tasks)
     }

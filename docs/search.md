@@ -22,6 +22,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | `is:open` / `is:finished` | Not in / in `done`, `closed`. |
 | `has:deps` / `has:owner` / `has:priority` / `has:tags` / `has:description` | The field has a value. A description with only spaces is empty. |
 | `no:deps`, `no:owner`, `no:priority`, `no:tags`, `no:description` | Same as `-has:<value>`. |
+| `sort:updated`, `sort:created`, `sort:priority`, `sort:id` | Order the result. |
 | other text | Title or description contains the text. |
 
 - Put `-` before a term to negate it: `-is:human`, `-status:done`.
@@ -29,6 +30,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 - All terms must match (AND). An empty query matches all tasks.
 - An unknown qualifier gives an error with the valid values.
 - `is:mine` matches the tasks of the agent that asks. Only the MCP server gives it a value (`owner:<clientInfo.name>`); `owner:me` works the same in the MCP server. In the GUI and the CLI, `is:mine` gives the qualifier error.
+- `sort:` orders the result of `list_tasks`. The default is descending: at most `updated_at` first for `updated` and `created_at`, and the largest `id` first for `id`. `sort:priority` puts `P0` first. Put `-` in the value (`sort:-updated`, `sort:-priority`) to reverse the order. An invalid key gives an error. `sort:` does not filter. The project board ignores `sort:` and keeps the position order. `next_task` also ignores `sort:`.
 
 ## Examples
 

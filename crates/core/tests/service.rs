@@ -286,3 +286,28 @@ fn status_at_changes_only_on_move() {
     let claimed = s.next_task("claude", p, "").unwrap().unwrap();
     assert!(claimed.status_at > moved, "next_task sets status_at");
 }
+
+fn titles(s: &Service, p: Option<i64>, query: &str, limit: Option<usize>) -> Vec<String> {
+    s.list_tasks(p, query, limit).unwrap().into_iter().map(|t| t.title).collect()
+}
+
+#[test]
+fn sort_orders_tasks() {
+    let mut s = setup();
+    let p = Some(pid(&s));
+    let a = add(&mut s, "a", |n| n.priority = Some(3));
+    add(&mut s, "b", |n| n.priority = Some(0));
+    add(&mut s, "c", |n| n.priority = Some(1));
+
+    assert_eq!(titles(&s, p, "sort:priority", None), ["b", "c", "a"]);
+    assert_eq!(titles(&s, p, "sort:priority", Some(2)), ["b", "c"]);
+    assert_eq!(titles(&s, p, "sort:-priority", None), ["a", "c", "b"]);
+    assert_eq!(titles(&s, p, "sort:-priority", Some(2)), ["a", "c"]);
+    assert_eq!(titles(&s, p, "sort:id", None), ["c", "b", "a"]);
+
+    // The task changed last comes first with sort:updated and last with sort:-updated.
+    std::thread::sleep(Duration::from_millis(1100));
+    s.update_task(&Actor::Human, &a.reference, TaskUpdate { comment: Some("x".into()), ..Default::default() }).unwrap();
+    assert_eq!(titles(&s, p, "sort:updated", None), ["a", "b", "c"]);
+    assert_eq!(titles(&s, p, "sort:-updated", None), ["b", "c", "a"]);
+}

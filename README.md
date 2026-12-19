@@ -65,6 +65,7 @@ api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
 `title:login` `description:old` `comment:blocked` `id:12` `id:api#12` `comments:>2`
 `has:tags` `has:description` `no:tags`
 `created:>2026-01-01` `updated:<2026-02-01`, free text, and `-` to negate (`-is:human`).
+`sort:updated` `sort:created` `sort:priority` `sort:id` (a leading `-` in the value reverses the order).
 
 ## Mouse and keyboard
 

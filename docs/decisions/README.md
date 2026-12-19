@@ -49,6 +49,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-09 | 2026-12-19 | Accepted | Search qualifiers: `title:`, `description:`, `comment:`, `id:`, `comments:`, `has:tags`, `has:description`, `no:`. |
 | A-10 | 2026-12-19 | Accepted | CLI commands `list`, `move`, `comment`, `done`. |
 | A-11 | 2026-12-19 | Accepted | CLI `watch`: one event per line, `--json`, `-p`, `--kind`, `--task`. |
+| A-12 | 2026-12-19 | Accepted | `sort:` orders search results; the board keeps the position order. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

@@ -12,11 +12,29 @@ use crate::model::{Status, parse_date, parse_priority, parse_reference};
 pub const WAITING_SQL: &str = "EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
      WHERE d.task_id = t.id AND w.status NOT IN ('done', 'closed'))";
 
-/// A parsed filter: a SQL condition and its parameters.
+/// The key of `sort:`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    Updated,
+    Created,
+    Priority,
+    Id,
+}
+
+/// The order of `sort:`: the key and the direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Order {
+    pub key: SortKey,
+    /// `true` means larger values first. For priority, `true` means P3 first.
+    pub desc: bool,
+}
+
+/// A parsed filter: a SQL condition, its parameters and an optional order.
 #[derive(Debug, Default)]
 pub struct Filter {
     pub sql: String,
     pub params: Vec<Value>,
+    pub order: Option<Order>,
 }
 
 impl Filter {
@@ -24,17 +42,48 @@ impl Filter {
     pub fn parse(query: &str) -> Result<Filter, Error> {
         let mut parts: Vec<String> = Vec::new();
         let mut params: Vec<Value> = Vec::new();
+        let mut order = None;
         for raw in tokenize(query) {
             let (negate, token) = match raw.strip_prefix('-') {
                 Some(rest) if !rest.is_empty() => (true, rest.to_string()),
                 _ => (false, raw),
             };
+            if let Some(value) = token.strip_prefix("sort:") {
+                if negate {
+                    return Err(Error::Invalid(format!(
+                        "bad filter '-{token}': put '-' in the value, for example sort:-updated"
+                    )));
+                }
+                order = Some(parse_order(value).ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "bad filter '{token}': use sort:updated, sort:created, sort:priority or sort:id"
+                    ))
+                })?);
+                continue;
+            }
             let cond = term(&token, &mut params)?;
             parts.push(if negate { format!("NOT ({cond})") } else { cond });
         }
         let sql = if parts.is_empty() { "1".to_string() } else { parts.join(" AND ") };
-        Ok(Filter { sql, params })
+        Ok(Filter { sql, params, order })
     }
+}
+
+/// Parses the value of `sort:`. A leading `-` reverses the default direction.
+fn parse_order(value: &str) -> Option<Order> {
+    let (reverse, name) = match value.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, value),
+    };
+    let key = match name {
+        "updated" => SortKey::Updated,
+        "created" => SortKey::Created,
+        "priority" => SortKey::Priority,
+        "id" => SortKey::Id,
+        _ => return None,
+    };
+    let default_desc = !matches!(key, SortKey::Priority);
+    Some(Order { key, desc: default_desc != reverse })
 }
 
 /// Splits on spaces. Double quotes keep spaces: `"login page"`, `tag:"needs review"`.
@@ -253,5 +302,20 @@ mod tests {
         assert!(f.sql.contains("NOT (EXISTS (SELECT 1 FROM task_deps d WHERE d.task_id = t.id))"));
         assert!(f.sql.contains("NOT (t.owner IS NOT NULL)"));
         assert!(Filter::parse("no:nope").is_err());
+    }
+
+    #[test]
+    fn sort_sets_order_without_sql() {
+        let f = Filter::parse("tag:auth sort:updated").unwrap();
+        assert!(f.sql.contains("g.tag = ?1"));
+        assert_eq!(f.params.len(), 1);
+        assert_eq!(f.order, Some(Order { key: SortKey::Updated, desc: true }));
+
+        assert_eq!(Filter::parse("sort:-created").unwrap().order, Some(Order { key: SortKey::Created, desc: false }));
+        assert_eq!(Filter::parse("sort:priority").unwrap().order, Some(Order { key: SortKey::Priority, desc: false }));
+        assert_eq!(Filter::parse("sort:-priority").unwrap().order, Some(Order { key: SortKey::Priority, desc: true }));
+        assert_eq!(Filter::parse("sort:id").unwrap().order, Some(Order { key: SortKey::Id, desc: true }));
+        assert!(Filter::parse("sort:nope").is_err());
+        assert!(Filter::parse("-sort:updated").is_err());
     }
 }

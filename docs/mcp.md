@@ -27,7 +27,7 @@ The handshake sends these instructions to the agent:
 |---|---|---|
 | `list_projects` | — | One line per project. `*` marks the project of the current repo. |
 | `next_task` | `project?`, `query?` | Full task, or `no task ready in <key>` (with a query: `no task ready in <key> for <query>`). |
-| `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). `is:mine` and `owner:me` mean the tasks owned by this agent. |
+| `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
 | `get_task` | `id` | Full task with description and comments. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`), `status?` (`todo`/`backlog`), `waits_on?`, `project?` | The new task line. |
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?` | The task line. All changes run in one transaction. |
