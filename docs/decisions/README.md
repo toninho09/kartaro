@@ -86,6 +86,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-26 | 2026-12-19 | Accepted | Notification click does not open the task: `UNUserNotificationCenter` needs an app bundle. |
 | G-27 | 2026-12-19 | Accepted | Task references `key#number` in the description and comments are links (G-27). |
 | G-28 | 2026-12-19 | Accepted | Quick add window and global shortcut `[gui] quick_add_shortcut`; new cards go to `backlog`. |
+| G-29 | 2026-12-19 | Accepted | Swimlanes in each column: group by Priority, Owner or Tag from the header menu; not saved. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

@@ -26,6 +26,8 @@ pub struct RunOptions {
     pub open: Option<String>,
     /// Select these task IDs before the screenshot (for example `api#1,api#2`).
     pub select: Vec<String>,
+    /// Group the board before the screenshot: `priority`, `owner` or `tag`.
+    pub group: Option<String>,
     /// Show the board of this project key.
     pub project: Option<String>,
     /// Use this theme for this run only. The GUI does not save it.

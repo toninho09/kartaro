@@ -178,3 +178,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A global shortcut opens a small window in the style of the answer window (G-17). It has only a title field, a project selector and "Add". `Enter` or "Add" makes the card with status `backlog` through `Service::create_task` with `Actor::Human`, then closes the window. `Esc` or a click outside closes the window. The default project is the project of the current board; the selector changes it. The shortcut has no default: `[gui] quick_add_shortcut` in `config.toml` turns it on, and an empty value turns it off. Settings → "Quick add" saves the value. The pattern is `mod-mod-key`, for example `cmd-shift-k` (T-08).
 - **Reason**: The human captures a card quickly from any app. Backlog is the place for new cards that are not ready. A global shortcut that the user selects does not take a key that the user uses in other apps.
+
+## G-29 — Swimlanes in the board
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The board header has a "Group" menu: None (default), Priority, Owner or Tag. Each column groups its cards into lanes before it renders them. Priority order: P0, P1, P2, P3, No priority. Owner order: You (`human`), then the agents in alphabetical order, then Unassigned. Tag order: each tag of the visible cards in alphabetical order, then No tag. A card with two tags shows in the two lanes. Empty lanes do not show. A lane header shows the name and the count of the cards. Cards keep the order of the column. The choice is not saved.
+- **Reason**: A large column is easier to scan when a property of the cards splits it. The grouping is a view preference that changes during the work.

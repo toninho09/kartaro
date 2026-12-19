@@ -4,13 +4,16 @@ use std::ops::Range;
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, SharedString, Window, div, px, uniform_list};
+use gpui::{AnyElement, ClickEvent, Context, ElementId, SharedString, Window, div, px, uniform_list};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Status, Task, age, now};
 
 use super::palette::Cmd;
-use super::{Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Search, SelectCard, Undo, dot};
+use super::{
+    GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Search, SelectCard, Undo, dot,
+};
 use crate::theme;
 
 /// The height of one card row, with the gap below the card. `uniform_list` needs a fixed height.
@@ -115,6 +118,26 @@ impl KartaroApp {
             )
     }
 
+    /// The "Group" menu of the header: None, Priority, Owner or Tag (G-29).
+    pub(super) fn render_group_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let weak = cx.entity().downgrade();
+        let label = format!("Group: {}", self.group_by.label());
+        Button::new("group-by").label(label).outline().small().tooltip("Group the cards of each column").dropdown_menu(
+            move |mut menu, _, _| {
+                for value in [GroupBy::None, GroupBy::Priority, GroupBy::Owner, GroupBy::Tag] {
+                    let weak = weak.clone();
+                    menu = menu.item(PopupMenuItem::new(value.label()).on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.group_by = value;
+                            cx.notify();
+                        });
+                    }));
+                }
+                menu
+            },
+        )
+    }
+
     fn render_column(&self, col: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let status = Status::ALL[col];
         let count = self.columns[col].len();
@@ -156,16 +179,59 @@ impl KartaroApp {
                 }),
             )
             .child(header)
-            .child(
-                uniform_list(
-                    ("cards", col),
-                    count,
-                    cx.processor(move |this, range, _, cx| this.render_cards(col, range, cx)),
-                )
-                .track_scroll(&self.scrolls[col])
-                .flex_1()
-                .min_h_0(),
+            .child(self.render_column_body(col, count, cx))
+    }
+
+    /// The cards of a column: a fast uniform list for the plain board, or the lanes when grouped.
+    fn render_column_body(&self, col: usize, count: usize, cx: &mut Context<Self>) -> AnyElement {
+        if self.group_by == GroupBy::None {
+            return uniform_list(
+                ("cards", col),
+                count,
+                cx.processor(move |this, range, _, cx| this.render_cards(col, range, cx)),
             )
+            .track_scroll(&self.scrolls[col])
+            .flex_1()
+            .min_h_0()
+            .into_any_element();
+        }
+        let lanes = lanes_for(&self.columns[col], self.group_by);
+        let scroll_handle = self.scrolls[col].0.borrow().base_handle.clone();
+        v_flex()
+            .id(("lanes", col))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll_handle)
+            .child(v_flex().gap_1().children(
+                lanes.iter().enumerate().map(|(lane, (name, rows))| self.render_lane(col, lane, name, rows, cx)),
+            ))
+            .into_any_element()
+    }
+
+    /// One lane: a small header with the name and the count, then its cards.
+    fn render_lane(
+        &self,
+        col: usize,
+        lane: usize,
+        name: &str,
+        rows: &[usize],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .px_1()
+                    .pt_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(div().font_weight(FontWeight::MEDIUM).child(name.to_string()))
+                    .child(div().child(rows.len().to_string())),
+            )
+            .children(rows.iter().map(|row| self.render_card_row(col, *row, Some(lane), cx)))
     }
 
     fn render_cards(
@@ -174,48 +240,64 @@ impl KartaroApp {
         range: Range<usize>,
         cx: &mut Context<Self>,
     ) -> Vec<impl IntoElement + use<>> {
-        let (sel_col, sel_row) = self.cursor;
         range
-            .filter_map(|row| self.columns[col].get(row).map(|t| (row, t)))
-            .map(|(row, t)| {
-                let selected = col == sel_col && row == sel_row;
-                let in_selection = self.is_selected(t.id);
-                let id = t.id;
-                let preview = if in_selection && self.selection.len() > 1 {
-                    SharedString::from(format!("{} cards", self.selection.len()))
-                } else {
-                    t.title.clone().into()
-                };
-                let drag = DraggedCard { reference: t.reference.clone().into(), preview, group: in_selection };
-                let target = (Status::ALL[col], row);
-                div()
-                    .id(("card", t.id as u64))
-                    .h(px(CARD_H))
-                    .pb(px(CARD_GAP))
-                    .child(card(t, selected, in_selection, cx))
-                    .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                        this.board_focus.focus(window, cx);
-                        let mods = e.modifiers();
-                        if mods.shift {
-                            let anchor = if this.cursor.0 == col { this.cursor.1 } else { row };
-                            this.select(col, row, window, cx);
-                            this.select_range(col, anchor, row, cx);
-                        } else if mods.secondary(cx) {
-                            this.select(col, row, window, cx);
-                            this.toggle_select(id, cx);
-                        } else {
-                            this.clear_selection(cx);
-                            this.select(col, row, window, cx);
-                            this.open_task(window, cx);
-                        }
-                    }))
-                    .on_drag(drag, |d: &DraggedCard, _, _, cx| cx.new(|_| DragPreview(d.preview.clone())))
-                    .drag_over::<DraggedCard>(|s, _, _, cx| s.border_t_2().border_color(cx.theme().drag_border))
-                    .on_drop(cx.listener(move |this, d: &DraggedCard, _, cx| {
-                        this.drop_cards(&d.reference, d.group, target.0, Some(target.1), cx);
-                    }))
-            })
+            .filter_map(|row| self.columns[col].get(row).map(|_| row))
+            .map(|row| self.render_card_row(col, row, None, cx))
             .collect()
+    }
+
+    fn render_card_row(
+        &self,
+        col: usize,
+        row: usize,
+        lane: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (sel_col, sel_row) = self.cursor;
+        let Some(t) = self.columns[col].get(row) else {
+            return div().into_any_element();
+        };
+        let selected = col == sel_col && row == sel_row;
+        let in_selection = self.is_selected(t.id);
+        let id = t.id;
+        let preview = if in_selection && self.selection.len() > 1 {
+            SharedString::from(format!("{} cards", self.selection.len()))
+        } else {
+            t.title.clone().into()
+        };
+        let drag = DraggedCard { reference: t.reference.clone().into(), preview, group: in_selection };
+        let target = (Status::ALL[col], row);
+        let element_id: ElementId = match lane {
+            Some(lane) => SharedString::from(format!("card-{id}-{lane}")).into(),
+            None => ("card", id as u64).into(),
+        };
+        div()
+            .id(element_id)
+            .h(px(CARD_H))
+            .pb(px(CARD_GAP))
+            .child(card(t, selected, in_selection, cx))
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                this.board_focus.focus(window, cx);
+                let mods = e.modifiers();
+                if mods.shift {
+                    let anchor = if this.cursor.0 == col { this.cursor.1 } else { row };
+                    this.select(col, row, window, cx);
+                    this.select_range(col, anchor, row, cx);
+                } else if mods.secondary(cx) {
+                    this.select(col, row, window, cx);
+                    this.toggle_select(id, cx);
+                } else {
+                    this.clear_selection(cx);
+                    this.select(col, row, window, cx);
+                    this.open_task(window, cx);
+                }
+            }))
+            .on_drag(drag, |d: &DraggedCard, _, _, cx| cx.new(|_| DragPreview(d.preview.clone())))
+            .drag_over::<DraggedCard>(|s, _, _, cx| s.border_t_2().border_color(cx.theme().drag_border))
+            .on_drop(cx.listener(move |this, d: &DraggedCard, _, cx| {
+                this.drop_cards(&d.reference, d.group, target.0, Some(target.1), cx);
+            }))
+            .into_any_element()
     }
 }
 
@@ -324,4 +406,135 @@ fn pill(text: SharedString, cx: &Context<KartaroApp>) -> impl IntoElement + use<
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(text)
+}
+
+/// The lanes of `tasks` for `group_by`: the name of each lane and the rows of `tasks` in it.
+/// Empty lanes are not in the result. The rows keep the order of `tasks`.
+fn lanes_for(tasks: &[Task], group_by: GroupBy) -> Vec<(String, Vec<usize>)> {
+    match group_by {
+        GroupBy::None => Vec::new(),
+        GroupBy::Priority => [Some(0u8), Some(1), Some(2), Some(3), None]
+            .into_iter()
+            .filter_map(|p| {
+                let rows: Vec<usize> = tasks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.priority.filter(|p| *p <= 3) == p)
+                    .map(|(i, _)| i)
+                    .collect();
+                if rows.is_empty() {
+                    return None;
+                }
+                let name = p.map_or("No priority".to_string(), |p| format!("P{p}"));
+                Some((name, rows))
+            })
+            .collect(),
+        GroupBy::Owner => {
+            let rows = |owner: Option<&str>| -> Vec<usize> {
+                tasks.iter().enumerate().filter(|(_, t)| t.owner.as_deref() == owner).map(|(i, _)| i).collect()
+            };
+            let mut lanes = Vec::new();
+            let you = rows(Some("human"));
+            if !you.is_empty() {
+                lanes.push(("You".to_string(), you));
+            }
+            let mut agents: Vec<&str> =
+                tasks.iter().filter_map(|t| t.owner.as_deref()).filter(|owner| *owner != "human").collect();
+            agents.sort_unstable();
+            agents.dedup();
+            for agent in agents {
+                lanes.push((agent.to_string(), rows(Some(agent))));
+            }
+            let none = rows(None);
+            if !none.is_empty() {
+                lanes.push(("Unassigned".to_string(), none));
+            }
+            lanes
+        }
+        GroupBy::Tag => {
+            let mut tags: Vec<&str> = tasks.iter().flat_map(|t| t.tags.iter().map(String::as_str)).collect();
+            tags.sort_unstable();
+            tags.dedup();
+            let mut lanes: Vec<(String, Vec<usize>)> = tags
+                .into_iter()
+                .map(|tag| {
+                    let rows = tasks
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| t.tags.iter().any(|x| x == tag))
+                        .map(|(i, _)| i)
+                        .collect();
+                    (tag.to_string(), rows)
+                })
+                .collect();
+            let none: Vec<usize> =
+                tasks.iter().enumerate().filter(|(_, t)| t.tags.is_empty()).map(|(i, _)| i).collect();
+            if !none.is_empty() {
+                lanes.push(("No tag".to_string(), none));
+            }
+            lanes
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kartaro_core::Status;
+
+    fn task(id: i64, priority: Option<u8>, owner: Option<&str>, tags: &[&str]) -> Task {
+        Task {
+            id,
+            reference: format!("api#{id}"),
+            project: "api".into(),
+            project_id: 1,
+            number: id,
+            title: format!("task {id}"),
+            description: String::new(),
+            status: Status::Todo,
+            position: id as f64,
+            priority,
+            human: false,
+            owner: owner.map(str::to_string),
+            created_by: "human".into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            waits_on: Vec::new(),
+            steps: Vec::new(),
+            waiting: false,
+            comments: 0,
+            created_at: 0,
+            updated_at: 0,
+            status_at: 0,
+        }
+    }
+
+    #[test]
+    fn lanes_by_priority_owner_and_tag() {
+        let tasks = vec![
+            task(1, Some(1), Some("claude"), &["ui", "bug"]),
+            task(2, None, None, &[]),
+            task(3, Some(0), Some("human"), &["ui"]),
+            task(4, Some(1), Some("codex"), &["api"]),
+        ];
+
+        let lanes = lanes_for(&tasks, GroupBy::Priority);
+        let names: Vec<&str> = lanes.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["P0", "P1", "No priority"]);
+        assert_eq!(lanes[1].1, [0, 3]);
+        assert_eq!(lanes[2].1, [1]);
+
+        let lanes = lanes_for(&tasks, GroupBy::Owner);
+        let names: Vec<&str> = lanes.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["You", "claude", "codex", "Unassigned"]);
+        assert_eq!(lanes[1].1, [0]);
+
+        let lanes = lanes_for(&tasks, GroupBy::Tag);
+        let names: Vec<&str> = lanes.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["api", "bug", "ui", "No tag"]);
+        // Task 1 is in two lanes: `ui` and `bug`.
+        assert_eq!(lanes[1].1, [0]);
+        assert_eq!(lanes[2].1, [0, 2]);
+        assert_eq!(lanes[3].1, [1]);
+        assert!(lanes_for(&tasks, GroupBy::None).is_empty());
+    }
 }

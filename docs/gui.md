@@ -26,13 +26,13 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 ```
 
 - **Title bar**: integrated (G-10). The macOS window buttons sit on the sidebar. The header row moves the window.
-- **Header**: the view icon and name, the search box, "New card" and "⌘K".
+- **Header**: the view icon and name, the search box, the "Group" menu, "New card" and "⌘K".
 - **Sidebar** (220 px): "Waiting for me" with a count, "My tasks" with a count, the projects (not archived; colored square with the first letter, open task count), "New project", and "Settings" at the bottom.
 - **Waiting for me**: tasks of all projects with a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`).
 - **My tasks**: tasks of all projects that match `[gui] my_tasks_query` (default: `is:human is:open`). The sidebar shows the count. An empty query hides the view: no cards and no count.
 - The board is always visible. All work on an item happens in a dialog over the board (see [Dialogs](#dialogs)).
 - **Column header**: status dot, name, count and a "+" button. "+" opens the New card dialog with the status of that column.
-- **Columns**: the 7 fixed statuses, minimum 250 px wide. The board scrolls to the side. Each column is a `uniform_list` (virtual list, row height 86 px). Only visible cards render.
+- **Columns**: the 7 fixed statuses, minimum 250 px wide. The board scrolls to the side. Each column is a `uniform_list` (virtual list, row height 86 px). Only visible cards render. With a grouping, a column shows lanes instead (see [Swimlanes](#swimlanes)).
 - **Card**: line 1 the ID and the priority, line 2 the title, line 3 the tags, the steps count (for example `2/5` with a checklist icon, only when the task has steps), the age in the current column (for example `3h`) and the owner (`Bot` or `User` icon). The selected card has an accent border. `Awaiting human` cards have an orange bar on the left. Cards that wait on unfinished tasks are dimmed and show a link icon.
 - **Errors**: a toast at the bottom right. It closes after 6 s (G-12).
 
@@ -44,6 +44,17 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 - `kartaro --theme <light|dark|system>` uses a theme for one run and does not save it.
 
 ![Board, light theme](images/board-light.png)
+
+## Swimlanes
+
+The "Group" menu of the header groups the cards of each column into lanes (G-29):
+
+- **None** (default): no lanes.
+- **Priority**: P0, P1, P2, P3, No priority.
+- **Owner**: You (owner `human`), then each agent in alphabetical order, then Unassigned.
+- **Tag**: each tag of the visible cards in alphabetical order, then No tag. A card with two tags shows in the two lanes.
+
+A lane that has no card does not show. The lane header has the name and the count of the cards in the lane. A card with two tags counts in each of its lanes. Cards keep the order of the column inside a lane. Drag and drop still works in the column. The choice is not saved: the next start shows None.
 
 ## Dialogs
 

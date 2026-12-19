@@ -180,10 +180,33 @@ enum Scope {
     MyTasks,
 }
 
+/// How the cards of a column are grouped into lanes (G-29). The choice is not saved.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum GroupBy {
+    #[default]
+    None,
+    Priority,
+    Owner,
+    Tag,
+}
+
+impl GroupBy {
+    /// The label of the menu item and of the header button.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            GroupBy::None => "None",
+            GroupBy::Priority => "Priority",
+            GroupBy::Owner => "Owner",
+            GroupBy::Tag => "Tag",
+        }
+    }
+}
+
 pub struct KartaroApp {
     svc: Service,
     projects: Vec<Project>,
     scope: Option<Scope>,
+    group_by: GroupBy,
     columns: Vec<Vec<Task>>,
     cursor: (usize, usize),
     /// The task of the task dialog.
@@ -339,6 +362,7 @@ impl KartaroApp {
             svc,
             projects: Vec::new(),
             scope: None,
+            group_by: GroupBy::None,
             columns: vec![Vec::new(); Status::ALL.len()],
             cursor: (1, 0),
             detail: None,
@@ -403,6 +427,14 @@ impl KartaroApp {
             if let Some(t) = app.columns.iter().flatten().find(|t| t.reference == *reference) {
                 app.selection.push(t.id);
             }
+        }
+        if let Some(group) = opts.group.as_deref() {
+            app.group_by = match group {
+                "priority" => GroupBy::Priority,
+                "owner" => GroupBy::Owner,
+                "tag" => GroupBy::Tag,
+                _ => GroupBy::None,
+            };
         }
         crate::mark("reload");
         app.board_focus.focus(window, cx);
@@ -1090,6 +1122,7 @@ impl KartaroApp {
                     d.child(div().w(px(300.)).child(
                         Input::new(&self.search).small().prefix(Icon::new(IconName::Search).xsmall()).cleanable(true),
                     ))
+                    .child(self.render_group_menu(cx))
                     .when(can_add, |d| {
                         d.child(
                             Button::new("new-card")

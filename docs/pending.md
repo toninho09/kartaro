@@ -58,5 +58,6 @@ No missing items.
 - `kartaro open <id>` (A-16): Unix socket `$KARTARO_HOME/gui.sock`; the GUI shows the board and opens the task dialog; starts the GUI when closed.
 - Task references in text (G-27): `key#number` in the description and comments opens the task dialog.
 - Quick add window and global shortcut (G-28): `[gui] quick_add_shortcut` opens a small window; `Enter` adds the card to `backlog`.
+- Swimlanes (G-29): Group menu (None, Priority, Owner, Tag); lanes with name and count in each column.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

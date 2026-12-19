@@ -29,6 +29,10 @@ struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_delimiter = ',', value_name = "IDS")]
     select: Vec<String>,
+    /// With --screenshot: group the board by `priority`, `owner` or `tag` (G-29).
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "GROUP")]
+    group: Option<String>,
     /// Show the board of this project key.
     #[arg(long, value_name = "KEY")]
     project: Option<String>,
@@ -208,6 +212,7 @@ fn main() -> Result<()> {
                 opts.screenshot = cli.screenshot;
                 opts.open = cli.open;
                 opts.select = cli.select;
+                opts.group = cli.group;
             }
             let svc = Service::open(&path)?;
             kartaro_gui::mark("db open");
