@@ -19,6 +19,39 @@ fn missing_file_gives_default() {
     assert_eq!(cfg.gui.quick_add_shortcut(), None);
     assert!(cfg.gui.columns.is_empty());
     assert_eq!(cfg.gui.columns_for("api"), Status::ALL.to_vec());
+    assert_eq!(
+        (cfg.gui.window_x, cfg.gui.window_y, cfg.gui.window_width, cfg.gui.window_height),
+        (None, None, None, None)
+    );
+    assert_eq!(cfg.gui.last_view, None);
+}
+
+#[test]
+fn window_state_loads_with_and_without_keys() {
+    let d = dir("window-state");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        config::path(&d),
+        "[gui]\nwindow_x = 12.5\nwindow_y = -40.0\nwindow_width = 1200.0\nwindow_height = 800.0\nlast_view = \"project:api\"\n",
+    )
+    .unwrap();
+    let cfg = config::load(&d).unwrap();
+    assert_eq!(cfg.gui.window_x, Some(12.5));
+    assert_eq!(cfg.gui.window_y, Some(-40.0));
+    assert_eq!(cfg.gui.window_width, Some(1200.0));
+    assert_eq!(cfg.gui.window_height, Some(800.0));
+    assert_eq!(cfg.gui.last_view.as_deref(), Some("project:api"));
+    let old = dir("window-state-old");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(config::path(&old), "[gui]\ntheme = \"dark\"\n").unwrap();
+    let cfg = config::load(&old).unwrap();
+    assert_eq!(
+        (cfg.gui.window_x, cfg.gui.window_y, cfg.gui.window_width, cfg.gui.window_height),
+        (None, None, None, None)
+    );
+    assert_eq!(cfg.gui.last_view, None);
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(&old).unwrap();
 }
 
 #[test]
@@ -101,6 +134,11 @@ fn save_then_load() {
     cfg.gui.theme = ThemeChoice::Dark;
     cfg.gui.quick_add_shortcut = Some("cmd-shift-k".into());
     cfg.gui.columns.insert("api".into(), vec![Status::Todo, Status::Doing]);
+    cfg.gui.window_x = Some(10.0);
+    cfg.gui.window_y = Some(20.0);
+    cfg.gui.window_width = Some(1200.0);
+    cfg.gui.window_height = Some(800.0);
+    cfg.gui.last_view = Some("project:api".into());
     config::save(&d, &cfg).unwrap();
     let text = std::fs::read_to_string(config::path(&d)).unwrap();
     assert!(
@@ -108,6 +146,8 @@ fn save_then_load() {
             && text.contains("theme = \"dark\"")
             && text.contains("waiting_statuses = [\"awaiting_human\", \"review\"]")
             && text.contains("quick_add_shortcut = \"cmd-shift-k\"")
+            && text.contains("window_x = 10.0")
+            && text.contains("last_view = \"project:api\"")
             && text.contains("[gui.columns]")
             && text.contains("api = [\"todo\", \"doing\"]"),
         "{text}"

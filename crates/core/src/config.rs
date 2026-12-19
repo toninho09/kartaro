@@ -64,6 +64,18 @@ pub struct GuiConfig {
     /// A column that is not in the list is hidden. A project without a key uses `Status::ALL`.
     #[serde(default)]
     pub columns: HashMap<String, Vec<Status>>,
+    /// The position and size of the board window from the last run (G-39).
+    #[serde(default)]
+    pub window_x: Option<f32>,
+    #[serde(default)]
+    pub window_y: Option<f32>,
+    #[serde(default)]
+    pub window_width: Option<f32>,
+    #[serde(default)]
+    pub window_height: Option<f32>,
+    /// The view of the last run: `project:<key>`, `waiting` or `my-tasks` (G-39).
+    #[serde(default)]
+    pub last_view: Option<String>,
 }
 
 impl Default for GuiConfig {
@@ -74,6 +86,11 @@ impl Default for GuiConfig {
             my_tasks_query: default_my_tasks_query(),
             quick_add_shortcut: None,
             columns: HashMap::new(),
+            window_x: None,
+            window_y: None,
+            window_width: None,
+            window_height: None,
+            last_view: None,
         }
     }
 }

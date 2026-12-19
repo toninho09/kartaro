@@ -238,3 +238,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The title row of the task dialog has a "…" menu with "Copy reference" (`api#12`) and "Copy as Markdown". The Markdown has the title as `# Title`; one line `ID · Status · Priority · Owner` with the empty fields omitted; `Tags:` and `Waits on:` lines when they exist; `## Description` when the description is not empty; and `## Comments` with one line `- author · YYYY-MM-DD HH:MM UTC: text` per comment with text. The pure function `task_markdown` in `app/copy.rs` builds the text. The clipboard write is `cx.write_to_clipboard`; after a copy a toast shows "Copied".
 - **Reason**: A task in a chat with an agent needs the full context: the ID, the status, the description and the comments. A fixed Markdown form makes the paste compact and readable.
+
+## G-39 — Remember the window bounds and the last view
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `config.toml` keeps the board window position and size (`window_x`, `window_y`, `window_width`, `window_height`) and the last view (`last_view`: `project:<key>`, `waiting` or `my-tasks`) in `[gui]`. The GUI writes them at quit through `App::on_app_quit` (it does not write them in screenshot mode). At start it uses the saved bounds when all four values exist and the bounds cross a display; otherwise it uses the default 1400×860 centered bounds. After the first frame it selects `last_view`; the CLI `--project` and `--open` win over it. The column scroll is not kept.
+- **Reason**: The human opens the board again in the same place and view. A screen change can make the saved bounds unreachable, so the bounds need a check.

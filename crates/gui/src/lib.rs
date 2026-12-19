@@ -10,10 +10,11 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use gpui::{App, Bounds, WindowBounds, WindowId, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, Pixels, WindowBounds, WindowId, WindowOptions, point, prelude::*, px, size};
 use gpui_component::{Root, TitleBar};
 use kartaro_core::Service;
-use kartaro_core::config::ThemeChoice;
+use kartaro_core::config::{self, GuiConfig, ThemeChoice};
+use kartaro_core::db;
 
 /// Options for `run`.
 #[derive(Default)]
@@ -65,14 +66,28 @@ pub fn run(svc: Service, opts: RunOptions) {
         theme::init(cx);
         mark("theme::init");
         cx.bind_keys(app::bindings());
-        let bounds = Bounds::centered(None, size(px(1400.), px(860.)), cx);
+        let config = config::load(&db::home_dir()).unwrap_or_default();
+        let bounds =
+            remembered_bounds(&config.gui, cx).unwrap_or_else(|| Bounds::centered(None, size(px(1400.), px(860.)), cx));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(900.), px(560.))),
             ..TitleBar::window_options()
         };
+        let screenshot = opts.screenshot.is_some();
         cx.open_window(options, move |window, cx| {
             let view = cx.new(|cx| app::KartaroApp::new(svc, opts, window, cx));
+            // Save the window bounds and the last view at quit (G-39).
+            let handle = window.window_handle();
+            let weak = view.downgrade();
+            cx.on_app_quit(move |cx| {
+                if !screenshot {
+                    let bounds = handle.update(cx, |_, window, _| window.bounds()).ok();
+                    let _ = weak.update(cx, |app, _| app.save_window_state(bounds));
+                }
+                std::future::ready(())
+            })
+            .detach();
             // The close button hides the board window. The app stays active and the item in
             // the menu bar stays, so the user opens the window again (G-15).
             window.on_window_should_close(cx, |_, cx| {
@@ -100,4 +115,15 @@ pub fn run(svc: Service, opts: RunOptions) {
         .detach();
         cx.activate(true);
     });
+}
+
+/// The window bounds of the last run, when all four values exist and the bounds cross a
+/// display. `None` gives the default bounds.
+fn remembered_bounds(gui: &GuiConfig, cx: &App) -> Option<Bounds<Pixels>> {
+    let bounds =
+        Bounds::new(point(px(gui.window_x?), px(gui.window_y?)), size(px(gui.window_width?), px(gui.window_height?)));
+    if f32::from(bounds.size.width) < 200. || f32::from(bounds.size.height) < 200. {
+        return None;
+    }
+    cx.displays().iter().any(|display| display.bounds().intersects(&bounds)).then_some(bounds)
 }

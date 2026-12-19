@@ -19,8 +19,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Focusable, KeyBinding, Keystroke, PathPromptOptions, ScrollStrategy,
-    SharedString, Subscription, UniformListScrollHandle, Window, actions, deferred, div, point, px,
+    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Keystroke, PathPromptOptions, Pixels,
+    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions, deferred, div, point, px,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
@@ -488,6 +488,8 @@ impl KartaroApp {
         }
         crate::mark("reload");
         app.board_focus.focus(window, cx);
+        let restore =
+            (opts.project.is_none() && opts.open.is_none()).then(|| app.config.gui.last_view.clone()).flatten();
         if let Some(target) = opts.open {
             // The dialogs need the window root, so open them after the first frame.
             cx.defer_in(window, move |this, window, cx| match target.as_str() {
@@ -505,6 +507,9 @@ impl KartaroApp {
                 }
                 reference => this.open_reference(reference, window, cx),
             });
+        }
+        if let Some(view) = restore {
+            cx.defer_in(window, move |this, _, cx| this.restore_view(&view, cx));
         }
         if let Some(path) = opts.screenshot {
             // Wait for a few frames, so the window shows the final layout.
@@ -1037,6 +1042,53 @@ impl KartaroApp {
         };
         cx.notify();
         ok
+    }
+
+    /// The view for `[gui] last_view`: `project:<key>`, `waiting` or `my-tasks` (G-39).
+    fn last_view(&self) -> String {
+        match self.scope {
+            Some(Scope::Project(id)) => match self.projects.iter().find(|p| p.id == id) {
+                Some(p) => format!("project:{}", p.key),
+                None => String::new(),
+            },
+            Some(Scope::Inbox) => "waiting".to_string(),
+            Some(Scope::MyTasks) => "my-tasks".to_string(),
+            None => String::new(),
+        }
+    }
+
+    /// Restores the view of the last run after the first frame (G-39).
+    fn restore_view(&mut self, view: &str, cx: &mut Context<Self>) {
+        match view {
+            "waiting" => self.scope = Some(Scope::Inbox),
+            "my-tasks" => self.scope = Some(Scope::MyTasks),
+            other => {
+                if let Some(key) = other.strip_prefix("project:")
+                    && let Some(id) = self.projects.iter().find(|p| p.key == key).map(|p| p.id)
+                {
+                    self.scope = Some(Scope::Project(id));
+                }
+            }
+        }
+        self.reload(cx);
+        cx.notify();
+    }
+
+    /// Saves the window bounds and the last view in `config.toml` (G-39).
+    pub(crate) fn save_window_state(&mut self, bounds: Option<Bounds<Pixels>>) {
+        if let Some(b) = bounds {
+            self.config.gui.window_x = Some(f32::from(b.origin.x));
+            self.config.gui.window_y = Some(f32::from(b.origin.y));
+            self.config.gui.window_width = Some(f32::from(b.size.width));
+            self.config.gui.window_height = Some(f32::from(b.size.height));
+        }
+        let view = self.last_view();
+        if !view.is_empty() {
+            self.config.gui.last_view = Some(view);
+        }
+        if let Err(e) = config::save(&db::home_dir(), &self.config) {
+            eprintln!("kartaro: cannot save the window state: {e}");
+        }
     }
 
     /// Puts the task and its activity in the task dialog fields.
