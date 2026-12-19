@@ -289,6 +289,8 @@ pub struct KartaroApp {
     steps: Vec<Step>,
     inbox_count: usize,
     my_tasks_count: usize,
+    /// The number of cards of the current view without the search filter (G-36).
+    filter_total: usize,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
     menu_cards: Vec<crate::menubar::WaitingCard>,
     config: Config,
@@ -437,6 +439,7 @@ impl KartaroApp {
             steps: Vec::new(),
             inbox_count: 0,
             my_tasks_count: 0,
+            filter_total: 0,
             menu_cards: Vec::new(),
             config,
             theme,
@@ -456,6 +459,10 @@ impl KartaroApp {
             app.scope = app.projects_by_key(key, cx);
         }
         app.reload(cx);
+        if let Some(text) = opts.filter.as_deref() {
+            app.search.update(cx, |s, cx| s.set_value(text, window, cx));
+            app.reload(cx);
+        }
         for reference in &opts.select {
             if let Some(t) = app.columns.iter().flatten().find(|t| t.reference == *reference) {
                 app.selection.push(t.id);
@@ -651,6 +658,14 @@ impl KartaroApp {
         self.inbox_count = count;
         let my_query = self.config.gui.my_tasks_query();
         self.my_tasks_count = my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or_default();
+        self.filter_total = match scope {
+            None => 0,
+            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").unwrap_or(0),
+            Some(Scope::Inbox) => {
+                waiting_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or(0)
+            }
+            Some(Scope::MyTasks) => my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or(0),
+        };
         lap("waiting", &mut t, on);
         self.menu_cards = waiting
             .iter()
@@ -1214,6 +1229,15 @@ impl KartaroApp {
         };
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
+        let query = self.search.read(cx).value().to_string();
+        let terms = filter_terms(&query);
+        let count_color = cx.theme().muted_foreground;
+        let filter_count: Option<AnyElement> = (!terms.is_empty()).then(|| {
+            let filtered: usize = self.columns.iter().map(Vec::len).sum();
+            let text = format!("{} de {} cards", format_number(filtered), format_number(self.filter_total));
+            div().text_xs().text_color(count_color).child(text).into_any_element()
+        });
+        let suggestion_top = if terms.is_empty() { 34. } else { 64. };
         let theme = cx.theme();
         TitleBar::new().pl(px(16.)).pr(px(10.)).child(
             h_flex()
@@ -1233,8 +1257,13 @@ impl KartaroApp {
                                     .prefix(Icon::new(IconName::Search).xsmall())
                                     .cleanable(true),
                             )
-                            .children(self.suggestions.as_ref().map(|s| deferred(self.render_suggestions(s, cx)))),
+                            .children(
+                                self.suggestions
+                                    .as_ref()
+                                    .map(|s| deferred(self.render_suggestions(s, suggestion_top, cx))),
+                            ),
                     )
+                    .children(filter_count)
                     .child(self.render_group_menu(cx))
                     .when(can_add, |d| {
                         d.child(
@@ -1375,11 +1404,11 @@ impl KartaroApp {
         cx.notify();
     }
 
-    fn render_suggestions(&self, s: &Suggestions, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_suggestions(&self, s: &Suggestions, top: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let mut list = v_flex()
             .absolute()
-            .top(px(34.))
+            .top(px(top))
             .left_0()
             .right_0()
             .p_1()
@@ -1406,6 +1435,70 @@ impl KartaroApp {
             );
         }
         list
+    }
+
+    /// The row of filter terms under the header (G-36). `None` when the filter has no terms.
+    fn render_filter_chips(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = self.search.read(cx).value().to_string();
+        let terms = filter_terms(&text);
+        if terms.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let mut row = h_flex()
+            .w_full()
+            .justify_end()
+            .items_center()
+            .flex_wrap()
+            .gap_1()
+            .px(px(12.))
+            .pb(px(6.))
+            .child(div().text_xs().text_color(theme.muted_foreground).child("Filter:"));
+        for (i, term) in terms.into_iter().enumerate() {
+            row = row.child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .pl_2()
+                    .pr_1()
+                    .py_0p5()
+                    .rounded(theme.radius)
+                    .bg(theme.muted)
+                    .text_xs()
+                    .child(div().text_color(theme.foreground).child(term))
+                    .child(
+                        Button::new(("remove-term", i))
+                            .icon(IconName::Close)
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Remove this term")
+                            .on_click(cx.listener(move |this, _, window, cx| this.remove_filter_term(i, window, cx))),
+                    ),
+            );
+        }
+        Some(row.into_any_element())
+    }
+
+    fn remove_filter_term(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.search.read(cx).value().to_string();
+        let mut terms = filter_terms(&text);
+        if index >= terms.len() {
+            return;
+        }
+        terms.remove(index);
+        let next = terms.join(" ");
+        self.search.update(cx, |s, cx| s.set_value(next, window, cx));
+        self.update_suggestions(cx);
+        self.reload(cx);
+        cx.notify();
+    }
+
+    /// Clears the search box and shows the full board again (G-36).
+    fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.suggestions = None;
+        self.reload(cx);
+        cx.notify();
     }
 
     fn render_toast(&self, text: SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1485,6 +1578,7 @@ impl Render for KartaroApp {
         }
         let sidebar = self.render_sidebar(cx);
         let header = self.render_header(cx);
+        let chips = self.render_filter_chips(cx);
         let board = self.render_board(cx);
         let palette = self.palette.as_ref().map(|p| self.render_palette(p, cx));
         let toast = self.message.clone().map(|m| self.render_toast(m, cx));
@@ -1501,7 +1595,15 @@ impl Render for KartaroApp {
             .on_action(cx.listener(Self::on_up))
             .on_action(cx.listener(Self::on_down))
             .child(sidebar)
-            .child(v_flex().flex_1().h_full().min_w_0().child(header).child(h_flex().flex_1().min_h_0().child(board)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .child(header)
+                    .children(chips)
+                    .child(h_flex().flex_1().min_h_0().child(board)),
+            )
             .children(palette)
             .children(toast);
         if let Some(bench) = &mut self.bench {
@@ -1646,6 +1748,44 @@ pub(super) fn owner_chip(owner: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// Splits the filter text into terms at spaces. Double quotes keep spaces (see `filter.rs`).
+fn filter_terms(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in text.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                cur.push(c);
+            }
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Formats a count with `.` between thousands: `1234` → `1.234` (G-36).
+fn format_number(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The prefix and the typed text when the caret is right after `prefix:` (G-35).
 fn suggestion_prefix(text: &str, caret: usize) -> Option<(String, String)> {
     let before = text.get(..caret)?;
@@ -1677,6 +1817,24 @@ fn autocomplete_key(keystroke: &Keystroke) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_filter_terms_with_quotes() {
+        assert!(filter_terms("").is_empty());
+        assert!(filter_terms("   ").is_empty());
+        assert_eq!(filter_terms("  tag:api   status:todo "), ["tag:api", "status:todo"]);
+        assert_eq!(filter_terms("tag:\"needs review\" owner:me"), ["tag:\"needs review\"", "owner:me"]);
+        assert_eq!(filter_terms("tag:\"a b\" c"), ["tag:\"a b\"", "c"]);
+    }
+
+    #[test]
+    fn formats_counts_with_dots() {
+        assert_eq!(format_number(0), "0");
+        assert_eq!(format_number(999), "999");
+        assert_eq!(format_number(1234), "1.234");
+        assert_eq!(format_number(6009), "6.009");
+        assert_eq!(format_number(1234567), "1.234.567");
+    }
 
     #[test]
     fn suggestion_prefix_at_the_caret() {

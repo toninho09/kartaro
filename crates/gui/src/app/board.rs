@@ -57,7 +57,9 @@ impl Render for DragPreview {
 impl KartaroApp {
     pub(super) fn render_board(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let empty = self.projects.is_empty();
-        let columns: Vec<AnyElement> = if empty {
+        let filtering = !self.search.read(cx).value().trim().is_empty();
+        let no_matches = !empty && filtering && self.columns.iter().all(Vec::is_empty);
+        let columns: Vec<AnyElement> = if empty || no_matches {
             Vec::new()
         } else {
             let (visible, hidden) = self.board_columns();
@@ -92,6 +94,7 @@ impl KartaroApp {
                 this.toggle_focused_select(cx);
             }))
             .when(empty, |d| d.child(self.render_empty(cx)))
+            .when(no_matches, |d| d.child(self.render_no_matches(cx)))
             .children(columns)
     }
 
@@ -165,6 +168,26 @@ impl KartaroApp {
                     .primary()
                     .on_click(cx.listener(|this, _, window, cx| this.show_project_form(window, cx))),
             )
+    }
+
+    /// The empty state when the filter matches no card (G-36).
+    fn render_no_matches(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(div().text_base().font_weight(FontWeight::MEDIUM).child("No card matches the filter"))
+            .child(
+                Button::new("clear-filter")
+                    .icon(IconName::Close)
+                    .label("Clear filter")
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.clear_filter(window, cx))),
+            )
+            .child(div().text_xs().text_color(theme.muted_foreground).child("Change the terms or clear the filter."))
     }
 
     /// The "Group" menu of the header: None, Priority, Owner or Tag (G-29).

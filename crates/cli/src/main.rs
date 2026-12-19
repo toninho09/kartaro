@@ -33,6 +33,10 @@ struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "GROUP")]
     group: Option<String>,
+    /// With --screenshot: put this text in the filter box first.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "TEXT")]
+    filter: Option<String>,
     /// Show the board of this project key.
     #[arg(long, value_name = "KEY")]
     project: Option<String>,
@@ -213,6 +217,7 @@ fn main() -> Result<()> {
                 opts.open = cli.open;
                 opts.select = cli.select;
                 opts.group = cli.group;
+                opts.filter = cli.filter;
             }
             let svc = Service::open(&path)?;
             kartaro_gui::mark("db open");

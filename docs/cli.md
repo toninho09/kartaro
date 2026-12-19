@@ -9,7 +9,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro --timing --bench-scroll` `--bench-poll` | Also print the frame intervals of a scroll and the time of each reload. `scripts/perf.py` uses these flags. |
 | `kartaro --project <key>` | Open the GUI on the board of this project. |
 | `kartaro --theme light\|dark\|system` | Use this theme for this run only. The saved choice in `config.toml` does not change. |
-| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `new-project`, `help`, `quick-add` or `my-tasks`. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. Only in builds with the `screenshot` feature. |
+| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `new-project`, `help`, `quick-add` or `my-tasks`. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
 | `kartaro mcp` | Run the MCP server on stdio. Agents start this. |
 | `kartaro add <title> [options]` | Add a task as the human. |
 | `kartaro project add <key> [--name <name>]` | Create a project and link the current repo. |
