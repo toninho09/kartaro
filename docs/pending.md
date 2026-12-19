@@ -16,6 +16,7 @@ No missing items.
 | 7 | Reload only the changed cards | The GUI reads `events_since` and reloads only the tasks in the events. | The GUI reads the events (for notifications), then reloads all visible data. | Use the `task_id` of each event: load that task with `task_by_id` and replace it in its column. Reload all only when the cursor is too old (`None`). |
 | 8 | Event pruning | Keep the last 5,000 events. | Only the GUI prunes, at start. If only agents use the database, `events` grows with no limit. | Call `prune_events` also when `kartaro mcp` starts. |
 | 9 | Release build | `profile.release` with LTO. | Configured, never built (the disk was full). | Free about 10 GB, then run `cargo build --release`. |
+| 24 | Click on a notification | A click on the notification opens the task (`UNUserNotificationCenter` delegate). | Not built: an unbundled binary has no bundle identifier and `UNUserNotificationCenter` aborts (G-26). | Ship a signed app bundle with a bundle identifier, then add the delegate and call `menubar::open_in_app`. |
 
 ## Changed
 
@@ -35,7 +36,7 @@ No missing items.
 | 16 | Idle memory | < 60 MB. | 96 MB RSS, release build, 5,000 cards. 44 MB of this is GPUI with an empty window. | Release build, then `ps -o rss= -p <pid>`. |
 | 17 | Frame rate | 120 fps with 5,000 cards. | 60 Hz display: 2–4 frames over 16.7 ms in a scroll of 3 s; the draw of Kartaro is 0.1 ms per frame. A 120 Hz display is not tested. | `scripts/perf.py` scrolls for 3 s. Test on a 120 Hz display. |
 | 19 | GUI by hand | Layout, drag and drop, keyboard, palette, dialogs, answer buttons. | Screenshots (`make docs-shots`) show the board, the task dialog and Settings. Clicks, drag and drop and the keyboard are not tested. | Plan "Verification" step 3. |
-| 20 | macOS notification | Shows for each status in `[gui] waiting_statuses` (default `awaiting_human`, `review`). | The code runs. Not seen on screen. | Run an agent `ask_human` while the GUI is open. |
+| 20 | macOS notification | Shows for each status in `[gui] waiting_statuses` (default `awaiting_human`, `review`). | The code runs. Not seen on screen. A click on the notification does not open the task (G-26). | Run an agent `ask_human` while the GUI is open. |
 | 21 | `kartaro connect` | Registers the server in Claude Code, Codex, Gemini CLI. | Never run. | Run it, then check `claude mcp list`. |
 | 22 | End-to-end with a real agent | Plan "Verification" step 3 (items 1–6). | Only the in-process `rmcp` test and a stdio smoke test. | Open Claude Code in a linked repo and follow the steps. |
 | 23 | Menu bar item, Dock badge, hide on close | The item shows the count and a menu with the cards. The Dock icon shows the badge. The close button hides the window. A card that asks you opens a small answer window (G-17). | The code runs. `make shot` shows the board. A screenshot of the small answer window shows the correct layout. The item, the badge, the close button and the clicks are not seen on screen. | Run `make seed run`. Check the item and the badge. Click a card that asks you: check the small window, send an answer, press `Esc`, click outside. Close the board window: check that the app stays active and that the small window opens without the board. Click the Dock icon. |

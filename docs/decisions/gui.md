@@ -17,7 +17,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A notification shows when a task moves to `awaiting_human` or `review`. Not for the user's own changes.
 - **Reason**: The human must know when an agent waits.
-- **Changed by**: G-16 (the statuses come from the config).
+- **Changed by**: G-16 (the statuses come from the config), G-26 (a click does not open the task).
 
 ## G-04 — Sidebar and "Waiting for me"
 
@@ -159,3 +159,10 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: Cmd-click toggles a card in the selection; Shift-click selects the column range from the cursor; `x` toggles the focused card; `Esc` or the bar "×" clears the selection. Selected cards show a check mark and the accent border. The header selection bar has Move to, Tag (dialog: add or remove one tag), Priority and Delete (two clicks). Dragging a card of the selection moves all selected cards as one block in board order. A batch action makes one `Service` call per card (one transaction and one event per card). `--screenshot --select <ids>` selects cards for a screenshot.
 - **Reason**: Moving, tagging, prioritizing and deleting many cards takes one action. No new `Service` method is needed.
+
+## G-26 — A click on a notification does not open the task
+
+- **Date**: 2026-12-19 · **Status**: Accepted (changes G-03)
+- **Decision**: The macOS notification stays text-only (`mac-notification-sys`). A click on the notification does not open the task. The menu bar item opens the task. `objc2-user-notifications` and a delegate `didReceiveNotificationResponse` are not used.
+- **Reason**: The binary has no app bundle. The 2026-12-19 spike showed that `NSBundle.mainBundle().bundleIdentifier()` is `None` and that `UNUserNotificationCenter.currentNotificationCenter()` ends the process with `NSInternalInconsistencyException` (`bundleProxyForCurrentProcess is nil`). Thus the `UNUserNotificationCenter` path cannot run without an app bundle.
+- **Consequence**: To open the task on a click, ship Kartaro as a signed app bundle with a bundle identifier. Then use `UNUserNotificationCenter` and call `menubar::open_in_app` from the delegate. Code: `crates/gui/src/notify.rs`.
