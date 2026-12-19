@@ -41,7 +41,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 12);
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
@@ -377,6 +377,41 @@ async fn next_task_on_a_paused_project() {
     svc.set_paused(&Actor::Human, "api", false).unwrap();
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn heartbeat_and_no_signal_line() {
+    let db = temp_db("lease");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
+    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
+    assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
+
+    // Age the lease: get_task shows the no-signal line.
+    let old = kartaro_core::now() - 9_000;
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute("UPDATE tasks SET lease_at = ?1 WHERE id = 1", rusqlite::params![old]).unwrap();
+    drop(conn);
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e && out.contains("No signal from claude for"), "{out}");
+
+    // The heartbeat removes the warning.
+    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
+    assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("No signal from claude"), "{out}");
 
     client.cancel().await.unwrap();
 }

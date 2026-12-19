@@ -11,7 +11,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{Status, Task, age, now};
+use kartaro_core::{LEASE_SECS, Status, Task, age, now};
 
 use super::palette::Cmd;
 use super::{
@@ -432,7 +432,8 @@ fn card(
             .child(format!("P{p}"))
     });
     let awaiting = t.status == Status::AwaitingHuman;
-    let in_column_age = age(t.status_at, now());
+    let now_ts = now();
+    let in_column_age = age(t.status_at, now_ts);
     let in_column = div()
         .id(SharedString::from(format!("card-age-{actions_group}")))
         .flex_none()
@@ -440,6 +441,17 @@ fn card(
         .text_color(muted)
         .tooltip(tooltip_text(format!("{in_column_age} in {}", t.status.as_str())))
         .child(in_column_age);
+    let no_signal = t.lease_at.filter(|_| t.signal_age(now_ts).is_some_and(|a| a > LEASE_SECS)).and_then(|lease| {
+        let owner = t.owner.clone()?;
+        let warning = cx.theme().warning;
+        Some(
+            div()
+                .id(SharedString::from(format!("card-nosignal-{actions_group}")))
+                .flex_none()
+                .tooltip(tooltip_text(format!("No signal from {owner} for {}", age(lease, now_ts))))
+                .child(Icon::new(gpui_kit_assets::IconName::Clock).xsmall().text_color(warning)),
+        )
+    });
     let steps = (!t.steps.is_empty()).then(|| {
         let done = t.steps.iter().filter(|s| s.done).count();
         h_flex()
@@ -571,6 +583,7 @@ fn card(
                         .gap_2()
                         .child(div().flex_1().min_w_0().child(meta))
                         .children(steps)
+                        .children(no_signal)
                         .child(in_column)
                         .children(owner),
                 ),
@@ -713,6 +726,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             status_at: 0,
+            lease_at: None,
         }
     }
 

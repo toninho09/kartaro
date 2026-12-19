@@ -55,6 +55,12 @@ pub struct IdArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct HeartbeatArgs {
+    /// Task ID, for example `api#12`.
+    pub reference: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct CreateArgs {
     pub title: String,
     /// Markdown.
@@ -448,6 +454,17 @@ impl KartaroMcp {
             position: None,
         };
         self.with(|svc| Ok(format::task_line(&svc.update_task(&actor, &args.id, up)?)))
+    }
+
+    #[tool(
+        description = "Renew the lease of a task you own. Call it while you work on a long task. Without a signal for 2 hours, the task shows a no-signal warning."
+    )]
+    async fn heartbeat(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<HeartbeatArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer));
+        self.with(|svc| {
+            let t = svc.heartbeat(&actor, &args.reference)?;
+            Ok(format::heartbeat(&t.reference))
+        })
     }
 
     #[tool(

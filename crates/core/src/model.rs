@@ -162,6 +162,16 @@ pub struct Task {
     pub updated_at: i64,
     /// The time the task entered its current status.
     pub status_at: i64,
+    /// The time of the last signal from the owner agent. NULL when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lease_at: Option<i64>,
+}
+
+impl Task {
+    /// The time without a signal from the owner agent.
+    pub fn signal_age(&self, now: i64) -> Option<i64> {
+        self.lease_at.map(|ts| now - ts)
+    }
 }
 
 impl Task {

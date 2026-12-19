@@ -7,7 +7,7 @@ An actor is `Actor::Human` or `Actor::Agent(name)`. The agent name is the MCP `c
 
 1. Select tasks in `todo` of the project, with no owner, not human-only, and not waiting. When the agent gives a `query`, the selection also matches the search filter.
 2. Order by priority (no priority = P2), then by position.
-3. Move the first task to `doing` and set the owner to the agent, in the same `IMMEDIATE` transaction.
+3. Move the first task to `doing` and set the owner to the agent, in the same `IMMEDIATE` transaction. The claim sets `lease_at` (see rule 12).
 
 A bad `query` gives the filter error and claims nothing.
 
@@ -87,6 +87,13 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - There is no extra validation.
 - Steps are not in the task history (`task_changes`, A-14).
 - `list_tasks` and `task_detail` return the steps.
+
+## 12. Lease (signal of the agent)
+
+- A task has `lease_at`: the time of the last signal from the owner agent. `next_task` sets it at the claim.
+- The lease renews on each write of the owner agent on the task: `update_task` (also with a comment), `ask_human` and `heartbeat`. A write of another agent or of the human does not renew it.
+- `heartbeat(actor, reference)` renews `lease_at` and records the event `task.heartbeat`. Only the owner agent sends it; another actor gives `only the owner can send a heartbeat for <id>`.
+- The lease expires after `LEASE_SECS` = 7200 s (2 h) without a signal: `signal_age(now) > LEASE_SECS`. An expired lease is only a warning: the card shows a clock icon and `get_task` shows the line `No signal from <owner> for <age>`. Nothing moves by itself. The human uses Release (move to `todo`) to take the task.
 
 ## Other rules
 

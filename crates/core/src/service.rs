@@ -15,6 +15,9 @@ use crate::{Error, db, repo};
 /// Number of events to keep.
 const EVENT_RETENTION: i64 = 5_000;
 
+/// The time without a signal from the owner agent before the lease expires (2 hours).
+pub const LEASE_SECS: i64 = 7_200;
+
 pub struct Service {
     conn: Connection,
 }
@@ -25,7 +28,7 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
      (SELECT group_concat(wp.key || '#' || w.number, ' ') FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
         JOIN projects wp ON wp.id = w.project_id WHERE d.task_id = t.id), \
      (SELECT count(*) FROM comments c WHERE c.task_id = t.id), \
-     t.status_at, t.steps";
+     t.status_at, t.steps, t.lease_at";
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -87,6 +90,7 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         waiting: false,
         comments: r.get(16)?,
         status_at: r.get(17)?,
+        lease_at: r.get(19)?,
     })
 }
 
@@ -100,7 +104,7 @@ fn select_tasks(where_sql: &str, order: &str) -> String {
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(19)?;
+    t.waiting = r.get(20)?;
     Ok(t)
 }
 
@@ -725,12 +729,18 @@ impl Service {
             None => task.position,
         };
         let status_at = if status != task.status { ts } else { task.status_at };
+        // A write of the owner agent renews the lease (P-15).
+        let lease_at = match actor {
+            Actor::Agent(me) if owner.as_deref() == Some(me.as_str()) => Some(ts),
+            _ => task.lease_at,
+        };
         let steps = serde_json::to_string(up.steps.as_ref().unwrap_or(&task.steps))
             .map_err(|e| Error::Invalid(e.to_string()))?;
         tx.execute(
             "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
-                              human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9, steps = ?10
-             WHERE id = ?11",
+                              human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9, steps = ?10,
+                              lease_at = ?11
+             WHERE id = ?12",
             params![
                 new_title,
                 up.description.as_deref().unwrap_or(&task.description),
@@ -742,6 +752,7 @@ impl Service {
                 status_at,
                 ts,
                 steps,
+                lease_at,
                 task.id
             ],
         )?;
@@ -826,7 +837,8 @@ impl Service {
         let pos = next_position(&tx, project_id, Status::Doing)?;
         let ts = now();
         let changed = tx.execute(
-            "UPDATE tasks SET status = 'doing', owner = ?1, position = ?2, status_at = ?3, updated_at = ?3
+            "UPDATE tasks SET status = 'doing', owner = ?1, position = ?2, status_at = ?3, updated_at = ?3,
+                              lease_at = ?3
              WHERE id = ?4 AND owner IS NULL AND status = 'todo'",
             params![agent, pos, ts, id],
         )?;
@@ -859,11 +871,27 @@ impl Service {
         let ts = now();
         insert_comment(&tx, task.id, &Actor::Agent(agent.into()), CommentKind::Question, &body, Some(data), ts)?;
         tx.execute(
-            "UPDATE tasks SET status = 'awaiting_human', status_at = ?1, updated_at = ?1 WHERE id = ?2",
+            "UPDATE tasks SET status = 'awaiting_human', status_at = ?1, updated_at = ?1, lease_at = ?1
+             WHERE id = ?2",
             params![ts, task.id],
         )?;
         record(&tx, "comment.added", task.project_id, Some(task.id))?;
         record(&tx, "task.moved", task.project_id, Some(task.id))?;
+        let task = load_task(&tx, task.id)?;
+        tx.commit()?;
+        Ok(task)
+    }
+
+    /// Renews the lease of the task. Only the owner agent can send a heartbeat (P-15).
+    pub fn heartbeat(&mut self, actor: &Actor, reference: &str) -> Result<Task, Error> {
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        if matches!(actor, Actor::Human) || task.owner.as_deref() != Some(actor.name()) {
+            return Err(Error::Forbidden(format!("only the owner can send a heartbeat for {}", task.reference)));
+        }
+        let ts = now();
+        tx.execute("UPDATE tasks SET lease_at = ?1 WHERE id = ?2", params![ts, task.id])?;
+        record(&tx, "task.heartbeat", task.project_id, Some(task.id))?;
         let task = load_task(&tx, task.id)?;
         tx.commit()?;
         Ok(task)

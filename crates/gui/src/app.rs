@@ -1986,6 +1986,7 @@ mod tests {
             updated_at: 0,
             status_at: 0,
             steps: Vec::new(),
+            lease_at: None,
         }
     }
 

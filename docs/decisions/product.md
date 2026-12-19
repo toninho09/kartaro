@@ -84,3 +84,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A project has `paused` (`projects.paused`, default 0). A paused project gives no new task: the MCP `next_task` reads the project and replies `project '<key>' is paused by the human; no task`; the card does not change. An agent that has a task can still use `update_task`, `ask_human` and comments on that task. Only a human pauses or resumes the project; an agent gives `agents cannot pause or resume a project`. `Service::set_paused(actor, key, value)` runs in one `IMMEDIATE` transaction and records the event `project.paused`. The GUI header has a pause button (Pause when active, Play when paused, tooltips "Pause agents" / "Resume agents"), the palette has "Pause agents in <project>" and "Resume agents in <project>", and the sidebar project row shows a pause icon in place of the letter.
 - **Reason**: A human stops the agents for one project with one click, without closing the project or stopping the running work.
+
+## P-15 — Lease of the claim
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A task has `tasks.lease_at`, the time of the last signal from the owner agent (migration 9; NULL when there is none). `LEASE_SECS` = 7200 (2 h). The lease is set at the claim (`next_task`) and renews on a write of the owner agent on the task (`update_task`, a comment, `ask_human`) and on `heartbeat`. `heartbeat(actor, reference)` renews only for the owner agent and records the event `task.heartbeat`; the MCP reply is `lease of <id> renews for 2h`. An expired lease (`signal_age(now) > LEASE_SECS`) only warns: the card shows a warning-colored clock icon with the tooltip `No signal from <owner> for <age>`, and `get_task` adds the line `No signal from <owner> for <age>`. Nothing moves by itself; the human uses Release.
+- **Reason**: A session that stops leaves a card in doing with no sign. The warning shows it, and a long task can renew the lease.

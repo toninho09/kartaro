@@ -121,6 +121,10 @@ ALTER TABLE tasks ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
     r#"
 ALTER TABLE projects ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 9: the time of the last signal from the owner agent (P-15).
+    r#"
+ALTER TABLE tasks ADD COLUMN lease_at INTEGER;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

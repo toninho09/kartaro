@@ -10,7 +10,7 @@ pub mod repo;
 mod service;
 
 pub use model::*;
-pub use service::Service;
+pub use service::{LEASE_SECS, Service};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

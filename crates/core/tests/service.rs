@@ -577,3 +577,57 @@ fn pause_project_is_human_only_and_records_event() {
     assert!(!s.project("api").unwrap().paused);
     assert!(s.set_paused(&Actor::Human, "nope", true).is_err());
 }
+
+#[test]
+fn lease_renews_on_owner_writes_and_heartbeat() {
+    let dir = std::env::temp_dir().join(format!("kartaro-core-lease-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("kartaro.db");
+    let mut s = Service::open(&path).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+    let p = pid(&s);
+    let t = s.next_task("claude", p, "").unwrap().unwrap();
+    assert!(t.lease_at.is_some(), "claim sets lease_at");
+
+    // Age the lease with direct SQL.
+    let old = now() - 9_000;
+    let age_lease = || {
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE tasks SET lease_at = ?1 WHERE id = ?2", rusqlite::params![old, t.id])
+            .unwrap();
+    };
+    age_lease();
+    assert!(s.task("api#1").unwrap().signal_age(now()).unwrap() > LEASE_SECS);
+
+    // A comment of another agent does not renew the lease.
+    let up = TaskUpdate { comment: Some("hello".into()), ..Default::default() };
+    s.update_task(&agent("other"), "api#1", up).unwrap();
+    assert_eq!(s.task("api#1").unwrap().lease_at, Some(old));
+
+    // A heartbeat of a non-owner fails.
+    let err = s.heartbeat(&agent("other"), "api#1").unwrap_err();
+    assert!(err.to_string().contains("only the owner can send a heartbeat"), "{err}");
+
+    // A write of the owner renews the lease.
+    let up = TaskUpdate { comment: Some("working".into()), ..Default::default() };
+    s.update_task(&agent("claude"), "api#1", up).unwrap();
+    assert!(s.task("api#1").unwrap().lease_at.unwrap() > old);
+
+    // A heartbeat of the owner renews the lease and records the event.
+    age_lease();
+    let before = s.last_seq().unwrap();
+    let t = s.heartbeat(&agent("claude"), "api#1").unwrap();
+    assert!(t.lease_at.unwrap() > old);
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "task.heartbeat");
+
+    // ask_human renews the lease too.
+    age_lease();
+    let qs = [Question { header: "Q".into(), question: "Which?".into(), options: vec![], multi_select: false }];
+    let t = s.ask_human("claude", "api#1", &qs).unwrap();
+    assert!(t.lease_at.unwrap() > old);
+}

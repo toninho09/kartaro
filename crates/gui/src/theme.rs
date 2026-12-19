@@ -19,7 +19,7 @@ const GREEN: u32 = 0x4cb782;
 const RED: u32 = 0xeb5757;
 
 // Lucide icons that the default bundle of `gpui-kit-assets` does not have.
-gpui_kit_assets::icon_assets!(ExtraIcons, [Monitor, Tag, MessageSquare, Kanban, Link, CircleDot, ListChecks]);
+gpui_kit_assets::icon_assets!(ExtraIcons, [Monitor, Tag, MessageSquare, Kanban, Link, CircleDot, ListChecks, Clock]);
 
 /// The assets of the app: the default icon bundle of gpui-component and `ExtraIcons`.
 pub struct Assets;

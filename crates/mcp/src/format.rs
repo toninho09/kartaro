@@ -1,6 +1,6 @@
 //! Compact text replies for agents.
 
-use kartaro_core::{Comment, CommentKind, Status, Task, TaskDetail, age, now};
+use kartaro_core::{Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, now};
 use std::fmt::Write;
 
 /// One line for each task of `wait_for_tasks`: `api#7 doing→review`, or `api#7 timeout`.
@@ -18,6 +18,11 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
 /// The reply of `next_task` when the project is paused (P-14).
 pub fn project_paused(key: &str) -> String {
     format!("project '{key}' is paused by the human; no task")
+}
+
+/// The reply of `heartbeat`: `lease of api#12 renews for 2h` (P-15).
+pub fn heartbeat(reference: &str) -> String {
+    format!("lease of {reference} renews for {}h", LEASE_SECS / 3600)
 }
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
@@ -53,6 +58,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
     let _ = write!(s, "\nin {} for {}", d.task.status, age(d.task.status_at, now));
+    if let Some(owner) = &d.task.owner
+        && d.task.signal_age(now).is_some_and(|a| a > LEASE_SECS)
+        && let Some(lease) = d.task.lease_at
+    {
+        let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
+    }
     if !d.blocks.is_empty() {
         let list: Vec<String> = d.blocks.iter().map(|b| format!("{} ({})", b.reference, b.status)).collect();
         let _ = write!(s, "\nblocks: {}", list.join(", "));
