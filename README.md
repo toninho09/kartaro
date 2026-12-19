@@ -88,6 +88,10 @@ You get a macOS notification when an agent asks a question or sends a task to re
 
 ```sh
 kartaro add "Fix login" --tags auth,api --priority P1 [--status backlog] [--waits-on api#3] [--human]
+kartaro list [query] [-p <key>|all]
+kartaro move <id> <status> [-c "comment"]
+kartaro comment <id> "text"     # "-" reads the text from stdin
+kartaro done <id>
 kartaro project add <key> [--name "Name"] | link <key> [remote] | list | agents-can-finish <key> on|off
 kartaro export [--json | --md]
 kartaro --timing         # prints the time to the first frame

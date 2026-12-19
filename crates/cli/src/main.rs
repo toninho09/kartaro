@@ -1,5 +1,6 @@
 //! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
 
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
@@ -7,7 +8,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
-use kartaro_core::{Actor, NewTask, Project, Service, Status, db, parse_priority, repo};
+use kartaro_core::{Actor, NewTask, Project, Service, Status, TaskUpdate, db, parse_priority, repo};
 
 #[derive(Parser)]
 #[command(name = "kartaro", version, about = "Kanban board for humans and AI agents. No command opens the board.")]
@@ -72,6 +73,36 @@ enum Cmd {
     Project {
         #[command(subcommand)]
         command: ProjectCmd,
+    },
+    /// List tasks, one line each.
+    List {
+        /// Search query. Default: is:open.
+        query: Option<String>,
+        /// Project key. Use `all` for all projects. Default: the project of the current repo.
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// Move a task to another status.
+    Move {
+        /// Task ID, for example api#12.
+        id: String,
+        /// backlog, todo, doing, awaiting_human, review, done, closed.
+        status: String,
+        /// Comment added in the same change.
+        #[arg(short, long)]
+        comment: Option<String>,
+    },
+    /// Add a comment to a task.
+    Comment {
+        /// Task ID, for example api#12.
+        id: String,
+        /// Comment text. Use `-` to read the text from stdin.
+        text: String,
+    },
+    /// Move a task to done.
+    Done {
+        /// Task ID, for example api#12.
+        id: String,
     },
     /// Register the kartaro MCP server in the agent CLIs found on this machine.
     Connect,
@@ -185,6 +216,38 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             println!("{} [{}] {}", t.reference, t.status, t.title);
         }
         Cmd::Project { command } => project(command, svc)?,
+        Cmd::List { query, project } => {
+            let pid = match project.as_deref() {
+                Some("all") => None,
+                key => Some(current_project(svc, key)?.id),
+            };
+            let query = query.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or("is:open");
+            for t in svc.list_tasks(pid, query, None)? {
+                println!("{}", kartaro_mcp::task_line(&t));
+            }
+        }
+        Cmd::Move { id, status, comment } => {
+            let up = TaskUpdate { status: Some(Status::parse(&status)?), comment, ..Default::default() };
+            let t = svc.update_task(&Actor::Human, &id, up)?;
+            println!("{}", kartaro_mcp::task_line(&t));
+        }
+        Cmd::Comment { id, text } => {
+            let body = if text == "-" {
+                let mut s = String::new();
+                std::io::stdin().read_to_string(&mut s).context("cannot read the comment from stdin")?;
+                s
+            } else {
+                text
+            };
+            let up = TaskUpdate { comment: Some(body), ..Default::default() };
+            let t = svc.update_task(&Actor::Human, &id, up)?;
+            println!("{}", kartaro_mcp::task_line(&t));
+        }
+        Cmd::Done { id } => {
+            let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+            let t = svc.update_task(&Actor::Human, &id, up)?;
+            println!("{}", kartaro_mcp::task_line(&t));
+        }
         Cmd::Connect => connect()?,
         Cmd::Export { md, .. } => export(svc, md)?,
         Cmd::Dev { command: DevCmd::Seed { count } } => seed(svc, count)?,

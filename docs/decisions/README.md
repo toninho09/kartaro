@@ -47,6 +47,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-07 | 2026-12-19 | Accepted | `list_tasks` sorts in Rust, not in SQLite. |
 | A-08 | 2026-12-19 | Accepted | `tasks.status_at` gives the time in the current column. |
 | A-09 | 2026-12-19 | Accepted | Search qualifiers: `title:`, `description:`, `comment:`, `id:`, `comments:`, `has:tags`, `has:description`, `no:`. |
+| A-10 | 2026-12-19 | Accepted | CLI commands `list`, `move`, `comment`, `done`. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

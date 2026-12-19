@@ -53,3 +53,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The search parser adds `title:`, `description:`, `comment:`, `id:`, `comments:`, `has:tags`, `has:description` and `no:`. `id:12` matches the task number in the project of the filter; `id:api#12` matches the full reference. `comments:2` without an operator means exactly 2 comments. `no:<value>` is the same as `-has:<value>` for all values of `has:`.
 - **Reason**: The qualifiers follow the kanzo syntax. `title:` and `description:` limit the text search to one field. `id:` finds one task. `no:` is easier to read than `-has:`.
+
+## A-10 — CLI commands for tasks
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The CLI adds `list`, `move`, `comment` and `done`. The names are full words. The commands call `Service` directly with `Actor::Human`. `list` without a query shows `is:open` of the current project, in board order. `-p all` shows all projects. `move` takes no position option. An error gives exit code 1 and the message of the Service on stderr.
+- **Reason**: Humans and scripts use the board without the MCP server. No option until a task needs it.

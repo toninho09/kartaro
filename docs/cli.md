@@ -16,6 +16,10 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. |
 | `kartaro project list` | List projects, open counts and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`closed`. |
+| `kartaro list [query] [-p <key>]` | List tasks, one line each. Default query: `is:open`. `-p all` = all projects. |
+| `kartaro move <id> <status> [-c <text>]` | Move a task to a status, with an optional comment. |
+| `kartaro comment <id> <text>` | Add a comment. The text `-` reads the comment from stdin. |
+| `kartaro done <id>` | Move a task to `done`. |
 | `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex and Gemini CLI. |
 | `kartaro export [--json\|--md]` | Print all projects and tasks. JSON is the default. |
 | `kartaro dev seed <n>` | Hidden. Add `n` test tasks in project `seed`. |
@@ -33,6 +37,14 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `-d`, `--description <text>` | Description. |
 
 Output: the task line, for example `api#1 [todo] Fix login`.
+
+## `list`, `move`, `comment`, `done`
+
+These commands call `Service` directly, with `Actor::Human`. They do not use the MCP server.
+
+- `list` prints `task_line` for each task, in board order. Without `-p`, it uses the project of the current repo. Without a query, it uses `is:open`.
+- `move`, `comment` and `done` print the task line of the changed task.
+- An error gives exit code 1 and the message of the Service on stderr.
 
 ## `connect`
 
