@@ -47,3 +47,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: In `list_tasks`, the MCP server replaces the tokens `is:mine` and `owner:me` with `owner:<agent name>` (`clientInfo.name`). `-is:mine` becomes `-owner:<agent name>`. The server replaces tokens only, not substrings. The service parser does not know the term; the error for `is:` cites `is:mine`. `get_task` and `update_task` do not change.
 - **Reason**: An agent lists its own tasks without the project or the owner name in the query. The Service stays without knowledge of who asks.
+
+## M-09 — `next_task` takes a query
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `next_task` takes an optional `query` with the search syntax. The Service applies the filter before the claim rules. An invalid query gives an error and claims nothing. The no-task reply names the query: `no task ready in <key> for <query>`. `is:mine` and `owner:me` work in the query as in `list_tasks`.
+- **Reason**: An agent claims only the work it can do, for example a tag or a priority.

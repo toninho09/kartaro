@@ -532,30 +532,34 @@ impl Service {
     /// Claims the next task for an agent and moves it to `doing`.
     ///
     /// Order: priority (none = P2), then board position. Human-only and waiting
-    /// tasks are skipped. The claim is atomic: two agents never get the same task.
-    pub fn next_task(&mut self, agent: &str, project_id: i64) -> Result<Option<Task>, Error> {
+    /// tasks are skipped. A `query` limits the selection with the search syntax.
+    /// The claim is atomic: two agents never get the same task.
+    pub fn next_task(&mut self, agent: &str, project_id: i64, query: &str) -> Result<Option<Task>, Error> {
+        let mut filter = self.task_filter(Some(project_id), query)?;
+        filter.sql = format!(
+            "{} AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL}",
+            filter.sql
+        );
+        let sql = format!(
+            "SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE {} \
+             ORDER BY COALESCE(t.priority, 2), t.position LIMIT 1",
+            filter.sql
+        );
         let tx = self.write()?;
-        let id: Option<i64> = tx
-            .query_row(
-                &format!(
-                    "SELECT t.id FROM tasks t WHERE t.project_id = ?1 AND t.status = 'todo' AND t.owner IS NULL
-                     AND t.human_only = 0 AND NOT {WAITING_SQL}
-                     ORDER BY COALESCE(t.priority, 2), t.position LIMIT 1"
-                ),
-                [project_id],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let id: Option<i64> = tx.query_row(&sql, params_from_iter(filter.params.iter()), |r| r.get(0)).optional()?;
         let Some(id) = id else {
             return Ok(None);
         };
         let pos = next_position(&tx, project_id, Status::Doing)?;
         let ts = now();
-        tx.execute(
+        let changed = tx.execute(
             "UPDATE tasks SET status = 'doing', owner = ?1, position = ?2, status_at = ?3, updated_at = ?3
-             WHERE id = ?4",
+             WHERE id = ?4 AND owner IS NULL AND status = 'todo'",
             params![agent, pos, ts, id],
         )?;
+        if changed == 0 {
+            return Ok(None);
+        }
         record(&tx, "task.moved", project_id, Some(id))?;
         let task = load_task(&tx, id)?;
         tx.commit()?;

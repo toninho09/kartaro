@@ -33,7 +33,9 @@ pub struct KartaroMcp {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct ProjectArg {
+pub struct NextArgs {
+    /// Search that limits the claim. Examples: `tag:auth`, `priority:<=P1`, `is:mine`. Empty = any ready task.
+    pub query: Option<String>,
     /// Project key. Leave empty to use the project of the current repo.
     pub project: Option<String>,
 }
@@ -260,15 +262,18 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Claim the next task and move it to doing. Order: priority, then board order. Skips human-only and waiting tasks. Returns the full task."
+        description = "Claim the next task and move it to doing. Order: priority, then board order. Skips human-only and waiting tasks. An optional query limits the selection with the search syntax. Returns the full task."
     )]
-    async fn next_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ProjectArg>) -> ToolResult {
+    async fn next_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<NextArgs>) -> ToolResult {
         let agent = agent_name(&peer);
+        let query = args.query.as_deref().map(str::trim).filter(|q| !q.is_empty()).unwrap_or("");
+        let filter = replace_mine(query, &agent);
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
-            match svc.next_task(&agent, p.id)? {
+            match svc.next_task(&agent, p.id, &filter)? {
                 Some(t) => Ok(format::task_detail(&svc.task_detail(&t.reference)?)),
-                None => Ok(format!("no task ready in {}", p.key)),
+                None if query.is_empty() => Ok(format!("no task ready in {}", p.key)),
+                None => Ok(format!("no task ready in {} for {query}", p.key)),
             }
         })
     }

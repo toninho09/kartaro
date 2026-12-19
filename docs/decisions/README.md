@@ -37,6 +37,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-06 | 2026-12-19 | Accepted | Agent name from MCP `clientInfo.name`. |
 | M-07 | 2026-12-19 | Accepted | Structured questions (1–4, options, multi-select, other); `ask_human` blocks with a timeout. |
 | M-08 | 2026-12-19 | Accepted | `is:mine` and `owner:me` in MCP `list_tasks`. |
+| M-09 | 2026-12-19 | Accepted | `next_task` takes an optional query; a bad query is an error. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

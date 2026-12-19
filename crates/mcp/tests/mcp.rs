@@ -140,3 +140,42 @@ async fn ask_and_wait_roundtrip() {
 
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn next_task_with_query() {
+    let db = temp_db("next-query");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "first".into(), ..Default::default() }).unwrap();
+    svc.create_task(
+        &Actor::Human,
+        "api",
+        NewTask { title: "auth fix".into(), tags: vec!["auth".into()], ..Default::default() },
+    )
+    .unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // The query skips the first task by position.
+    let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "tag:auth"})).await;
+    assert!(!e, "{out}");
+    assert!(out.starts_with("api#2 [doing] auth fix  tags:auth  owner:claude"), "{out}");
+
+    // The reply names the query when no task matches.
+    let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "tag:nope"})).await;
+    assert!(!e && out == "no task ready in api for tag:nope", "{out}");
+
+    // is:mine is replaced by the agent name: no todo task has an owner.
+    let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "is:mine"})).await;
+    assert!(!e && out == "no task ready in api for is:mine", "{out}");
+
+    // An invalid query is an error and does not claim.
+    let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "foo:bar"})).await;
+    assert!(e && out.contains("unknown qualifier"), "{out}");
+
+    client.cancel().await.unwrap();
+}

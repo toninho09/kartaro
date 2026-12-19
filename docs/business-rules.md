@@ -5,9 +5,11 @@ An actor is `Actor::Human` or `Actor::Agent(name)`. The agent name is the MCP `c
 
 ## 1. Claim (`next_task`)
 
-1. Select tasks in `todo` of the project, with no owner, not human-only, and not waiting.
+1. Select tasks in `todo` of the project, with no owner, not human-only, and not waiting. When the agent gives a `query`, the selection also matches the search filter.
 2. Order by priority (no priority = P2), then by position.
 3. Move the first task to `doing` and set the owner to the agent, in the same `IMMEDIATE` transaction.
+
+A bad `query` gives the filter error and claims nothing.
 
 The claim does not expire. To take a task from an agent that stopped, a human moves it to `todo` (or uses "Release" in the palette). That clears the owner.
 

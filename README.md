@@ -44,7 +44,7 @@ To register by hand, add a stdio MCP server with the command `kartaro mcp`.
 | Tool | Use |
 |---|---|
 | `list_projects` | Projects, open task counts, linked repos. |
-| `next_task` | Claim the next ready task (priority, then board order). |
+| `next_task` | Claim the next ready task (priority, then board order). Optional `query`. |
 | `list_tasks` | Search with the board syntax (`is:mine` = your tasks). |
 | `get_task` | One task with description and comments. |
 | `create_task` | New task in `todo` or `backlog`. |

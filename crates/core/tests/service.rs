@@ -50,18 +50,18 @@ fn next_task_order_and_skips() {
     add(&mut s, "default p2", |_| {});
     add(&mut s, "high", |n| n.priority = Some(1));
 
-    let t = s.next_task("claude", p).unwrap().unwrap();
+    let t = s.next_task("claude", p, "").unwrap().unwrap();
     assert_eq!(t.title, "high");
     assert_eq!(t.status, Status::Doing);
     assert_eq!(t.owner.as_deref(), Some("claude"));
-    assert_eq!(s.next_task("codex", p).unwrap().unwrap().title, "default p2");
-    assert_eq!(s.next_task("codex", p).unwrap().unwrap().title, "low");
-    assert!(s.next_task("codex", p).unwrap().is_none());
+    assert_eq!(s.next_task("codex", p, "").unwrap().unwrap().title, "default p2");
+    assert_eq!(s.next_task("codex", p, "").unwrap().unwrap().title, "low");
+    assert!(s.next_task("codex", p, "").unwrap().is_none());
 
     // The waiting task becomes free when its dependency is done.
     s.update_task(&Actor::Human, &blocker.reference, TaskUpdate { status: Some(Status::Done), ..Default::default() })
         .unwrap();
-    assert_eq!(s.next_task("codex", p).unwrap().unwrap().title, "waiting");
+    assert_eq!(s.next_task("codex", p, "").unwrap().unwrap().title, "waiting");
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn concurrent_claim_gives_task_once() {
             let path = path.clone();
             std::thread::spawn(move || {
                 let mut s = Service::open(&path).unwrap();
-                s.next_task(&format!("agent{i}"), p).unwrap().is_some()
+                s.next_task(&format!("agent{i}"), p, "").unwrap().is_some()
             })
         })
         .collect();
@@ -93,7 +93,7 @@ fn agent_cannot_finish_unless_project_allows() {
     let mut s = setup();
     let p = pid(&s);
     add(&mut s, "x", |_| {});
-    let t = s.next_task("claude", p).unwrap().unwrap();
+    let t = s.next_task("claude", p, "").unwrap().unwrap();
     let done = TaskUpdate { status: Some(Status::Done), ..Default::default() };
     let err = s.update_task(&agent("claude"), &t.reference, done.clone()).unwrap_err();
     assert!(matches!(err, Error::Forbidden(_)), "{err}");
@@ -120,7 +120,7 @@ fn other_agent_cannot_move_claimed_task() {
     let mut s = setup();
     let p = pid(&s);
     add(&mut s, "x", |_| {});
-    let t = s.next_task("claude", p).unwrap().unwrap();
+    let t = s.next_task("claude", p, "").unwrap().unwrap();
     let review = TaskUpdate { status: Some(Status::Review), ..Default::default() };
     assert!(matches!(s.update_task(&agent("codex"), &t.reference, review), Err(Error::Forbidden(_))));
     // A comment from another agent is fine.
@@ -149,7 +149,7 @@ fn ask_answer_round_trip() {
     let mut s = setup();
     let p = pid(&s);
     add(&mut s, "x", |_| {});
-    let t = s.next_task("claude", p).unwrap().unwrap();
+    let t = s.next_task("claude", p, "").unwrap().unwrap();
     let qs = vec![question("Use Postgres?", &["yes", "no"], false), question("Which clients?", &["web", "cli"], true)];
 
     assert!(matches!(s.ask_human("codex", &t.reference, &qs), Err(Error::Forbidden(_))));
@@ -194,7 +194,7 @@ fn releasing_clears_owner() {
     let mut s = setup();
     let p = pid(&s);
     add(&mut s, "x", |_| {});
-    let t = s.next_task("claude", p).unwrap().unwrap();
+    let t = s.next_task("claude", p, "").unwrap().unwrap();
     let t = s
         .update_task(&Actor::Human, &t.reference, TaskUpdate { status: Some(Status::Todo), ..Default::default() })
         .unwrap();
@@ -248,6 +248,24 @@ fn task_detail_lists_blocks() {
 }
 
 #[test]
+fn next_task_with_query() {
+    let mut s = setup();
+    let p = pid(&s);
+    add(&mut s, "first", |_| {});
+    add(&mut s, "tagged", |n| n.tags = vec!["auth".into()]);
+    let t = s.next_task("claude", p, "tag:auth").unwrap().unwrap();
+    assert_eq!(t.title, "tagged");
+    assert_eq!(t.status, Status::Doing);
+    assert_eq!(t.owner.as_deref(), Some("claude"));
+    assert!(s.next_task("claude", p, "tag:missing").unwrap().is_none());
+    assert!(s.next_task("claude", p, "foo:bar").is_err());
+    // The untagged task stays in todo.
+    let first = s.task("api#1").unwrap();
+    assert_eq!(first.status, Status::Todo);
+    assert_eq!(first.owner, None);
+}
+
+#[test]
 fn status_at_changes_only_on_move() {
     let mut s = setup();
     let p = pid(&s);
@@ -265,6 +283,6 @@ fn status_at_changes_only_on_move() {
 
     add(&mut s, "y", |_| {});
     std::thread::sleep(Duration::from_millis(1100));
-    let claimed = s.next_task("claude", p).unwrap().unwrap();
+    let claimed = s.next_task("claude", p, "").unwrap().unwrap();
     assert!(claimed.status_at > moved, "next_task sets status_at");
 }
