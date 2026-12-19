@@ -92,6 +92,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-32 | 2026-12-19 | Accepted | Agent name chip with a fixed color from `theme::agent_color`; `human` keeps the `User` icon in accent. |
 | G-33 | 2026-12-19 | Accepted | Click a card tag or priority to add or remove `tag:x` / `priority:P<n>` in the filter box. |
 | G-34 | 2026-12-19 | Accepted | An empty column is 120 px wide and expands to 250 px while a card is dragged over it. |
+| G-35 | 2026-12-19 | Accepted | Autocomplete list under the filter box for `tag:`, `owner:`, `project:`, `status:`, `priority:`, `is:`, `has:`, `no:`, `sort:`. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

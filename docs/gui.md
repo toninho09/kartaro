@@ -26,7 +26,7 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 ```
 
 - **Title bar**: integrated (G-10). The macOS window buttons sit on the sidebar. The header row moves the window.
-- **Header**: the view icon and name, the search box, the "Group" menu, "New card" and "⌘K".
+- **Header**: the view icon and name, the search box, the "Group" menu, "New card" and "⌘K". With the caret right after a prefix (for example `tag:` or `status:`), the search box shows up to 8 matching values under it (G-35, [search.md](search.md#autocomplete)). `↑`/`↓` move in the list, `Tab` or `Enter` complete the value and add a space, `Esc` closes the list (a second `Esc` clears the focus).
 - **Sidebar** (220 px): "Waiting for me" with a count, "My tasks" with a count, the projects (not archived; colored square with the first letter, open task count), "New project", and "Settings" at the bottom.
 - **Waiting for me**: tasks of all projects with a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`).
 - **My tasks**: tasks of all projects that match `[gui] my_tasks_query` (default: `is:human is:open`). The sidebar shows the count. An empty query hides the view: no cards and no count.

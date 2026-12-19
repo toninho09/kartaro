@@ -340,6 +340,33 @@ impl Service {
         Ok(list_projects(&self.conn, true)?.into_iter().filter(|p| p.archived).collect())
     }
 
+    /// The tags in use in the project `project_id`, or in all visible projects when `None`.
+    pub fn tags(&self, project_id: Option<i64>) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT g.tag FROM task_tags g
+             JOIN tasks t ON t.id = g.task_id
+             JOIN projects p ON p.id = t.project_id
+             WHERE (?1 IS NULL OR t.project_id = ?1) AND (?1 IS NOT NULL OR p.archived = 0)
+             ORDER BY g.tag",
+        )?;
+        let rows = stmt.query_map([project_id], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<String>, _>>()?)
+    }
+
+    /// The owners in use in the project `project_id`, or in all visible projects when `None`.
+    pub fn owners(&self, project_id: Option<i64>) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT t.owner FROM tasks t
+             JOIN projects p ON p.id = t.project_id
+             WHERE t.owner IS NOT NULL
+               AND (?1 IS NULL OR t.project_id = ?1)
+               AND (?1 IS NOT NULL OR p.archived = 0)
+             ORDER BY t.owner",
+        )?;
+        let rows = stmt.query_map([project_id], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<String>, _>>()?)
+    }
+
     pub fn project(&self, key: &str) -> Result<Project, Error> {
         find_project(&self.conn, key)
     }

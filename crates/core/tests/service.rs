@@ -525,3 +525,38 @@ fn steps_create_update_and_clear() {
     // list_tasks also returns the steps.
     assert_eq!(s.list_tasks(Some(p), "", None).unwrap()[0].steps.len(), 1);
 }
+
+#[test]
+fn tags_and_owners_for_the_filter() {
+    let mut s = setup();
+    let p = pid(&s);
+    add(&mut s, "a", |n| n.tags = vec!["api, ui".into()]);
+    add(&mut s, "b", |n| n.tags = vec!["ui".into()]);
+    s.create_project("web", "Web").unwrap();
+    let q = s.project("web").unwrap().id;
+    s.create_task(&Actor::Human, "web", NewTask { title: "c".into(), tags: vec!["web".into()], ..Default::default() })
+        .unwrap();
+
+    let a = s.next_task("claude", p, "").unwrap().unwrap();
+    assert_eq!(a.title, "a");
+    let b = s.next_task("codex", p, "").unwrap().unwrap();
+    assert_eq!(b.title, "b");
+    let c = s.next_task("gemini", q, "").unwrap().unwrap();
+    assert_eq!(c.title, "c");
+
+    assert_eq!(s.tags(Some(p)).unwrap(), ["api", "ui"]);
+    assert_eq!(s.tags(None).unwrap(), ["api", "ui", "web"]);
+    assert_eq!(s.owners(Some(p)).unwrap(), ["claude", "codex"]);
+    assert_eq!(s.owners(None).unwrap(), ["claude", "codex", "gemini"]);
+
+    // An archived project is not in the all-projects lists, but its own lists stay.
+    s.archive_project("web", true).unwrap();
+    assert_eq!(s.tags(None).unwrap(), ["api", "ui"]);
+    assert_eq!(s.owners(None).unwrap(), ["claude", "codex"]);
+    assert_eq!(s.tags(Some(q)).unwrap(), ["web"]);
+    assert_eq!(s.owners(Some(q)).unwrap(), ["gemini"]);
+
+    let empty = s.create_project("empty", "Empty").unwrap();
+    assert!(s.tags(Some(empty.id)).unwrap().is_empty());
+    assert!(s.owners(Some(empty.id)).unwrap().is_empty());
+}

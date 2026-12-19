@@ -18,8 +18,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, actions, div, point, px,
+    AnyElement, Context, Entity, FocusHandle, Focusable, KeyBinding, Keystroke, PathPromptOptions, ScrollStrategy,
+    SharedString, Subscription, UniformListScrollHandle, Window, actions, deferred, div, point, px,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
@@ -52,6 +52,22 @@ struct UndoEntry {
     /// The status label to show in the toast of a move.
     status: Option<&'static str>,
 }
+
+/// The autocomplete list under the filter box (G-35).
+#[derive(Clone, PartialEq, Eq)]
+struct Suggestions {
+    /// The prefix before `:`, for example `tag`.
+    prefix: String,
+    /// The text after `:` up to the caret.
+    typed: String,
+    /// The matching values, at most 8.
+    values: Vec<String>,
+    /// The highlighted value.
+    selected: usize,
+}
+
+/// The prefixes of the filter that have suggestions.
+const SUGGESTION_PREFIXES: [&str; 9] = ["tag", "owner", "project", "status", "priority", "is", "has", "no", "sort"];
 
 const POLL: Duration = Duration::from_millis(50);
 /// The time a toast stays on the screen.
@@ -265,6 +281,8 @@ pub struct KartaroApp {
     confirm_delete_selection: bool,
     /// The tag input of the batch "Tag" dialog.
     selection_tag_input: Entity<InputState>,
+    /// The filter autocomplete list. `None` = no list.
+    suggestions: Option<Suggestions>,
     /// The input for a new checklist step.
     step_input: Entity<InputState>,
     /// The checklist of the open task, saved with "Save".
@@ -302,10 +320,14 @@ impl KartaroApp {
         let step_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a step"));
 
         let mut subs = vec![
-            cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
+            cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::Change => {
+                    this.update_suggestions(cx);
                     this.reload(cx);
                 }
+                InputEvent::Focus => this.update_suggestions(cx),
+                InputEvent::Blur => this.clear_suggestions(cx),
+                _ => {}
             }),
             cx.subscribe_in(&project_name_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
@@ -345,6 +367,16 @@ impl KartaroApp {
             }));
         }
         crate::mark("inputs");
+
+        // Complete the filter suggestions before the input handles the keys (G-35).
+        let weak = cx.weak_entity();
+        subs.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(key) = autocomplete_key(&event.keystroke) else { return };
+            let Some(this) = weak.upgrade() else { return };
+            if this.update(cx, |app, cx| app.on_autocomplete_key(key, window, cx)) {
+                cx.stop_propagation();
+            }
+        }));
 
         let (config, config_error) = match config::load(&db::home_dir()) {
             Ok(c) => (c, None),
@@ -400,6 +432,7 @@ impl KartaroApp {
             selection: Vec::new(),
             confirm_delete_selection: false,
             selection_tag_input,
+            suggestions: None,
             step_input,
             steps: Vec::new(),
             inbox_count: 0,
@@ -1190,9 +1223,18 @@ impl KartaroApp {
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                 .child(div().flex_1())
                 .when(!selecting, |d| {
-                    d.child(div().w(px(300.)).child(
-                        Input::new(&self.search).small().prefix(Icon::new(IconName::Search).xsmall()).cleanable(true),
-                    ))
+                    d.child(
+                        div()
+                            .relative()
+                            .w(px(300.))
+                            .child(
+                                Input::new(&self.search)
+                                    .small()
+                                    .prefix(Icon::new(IconName::Search).xsmall())
+                                    .cleanable(true),
+                            )
+                            .children(self.suggestions.as_ref().map(|s| deferred(self.render_suggestions(s, cx)))),
+                    )
                     .child(self.render_group_menu(cx))
                     .when(can_add, |d| {
                         d.child(
@@ -1218,6 +1260,152 @@ impl KartaroApp {
                         .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
                 ),
         )
+    }
+
+    // ------------------------------------------------------------- suggestions
+
+    /// Recomputes the filter suggestions for the text and the caret (G-35).
+    fn update_suggestions(&mut self, cx: &mut Context<Self>) {
+        let (text, caret) = {
+            let state = self.search.read(cx);
+            (state.value().to_string(), state.cursor())
+        };
+        let updated = suggestion_prefix(&text, caret).and_then(|(prefix, typed)| {
+            let all = self.suggestion_values(&prefix)?;
+            let typed_lower = typed.to_ascii_lowercase();
+            let values: Vec<String> =
+                all.into_iter().filter(|v| v.to_ascii_lowercase().starts_with(&typed_lower)).take(8).collect();
+            (!values.is_empty()).then_some(Suggestions { prefix, typed, values, selected: 0 })
+        });
+        if self.suggestions != updated {
+            self.suggestions = updated;
+            cx.notify();
+        }
+    }
+
+    fn clear_suggestions(&mut self, cx: &mut Context<Self>) {
+        if self.suggestions.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The values for a suggestion prefix. `None` = no suggestions for the prefix.
+    fn suggestion_values(&self, prefix: &str) -> Option<Vec<String>> {
+        match prefix {
+            "tag" => self.svc.tags(self.suggestion_project_id()).ok(),
+            "owner" => self.svc.owners(self.suggestion_project_id()).ok(),
+            "project" => self.svc.list_projects().ok().map(|ps| ps.into_iter().map(|p| p.key).collect()),
+            "status" => Some(Status::ALL.iter().map(|s| s.as_str().to_string()).collect()),
+            "priority" => Some(vec!["P0".into(), "P1".into(), "P2".into(), "P3".into()]),
+            "is" => Some(vec!["waiting".into(), "human".into(), "open".into(), "finished".into()]),
+            "has" | "no" => {
+                Some(vec!["deps".into(), "owner".into(), "priority".into(), "tags".into(), "description".into()])
+            }
+            "sort" => Some(vec!["updated".into(), "created".into(), "priority".into(), "id".into()]),
+            _ => None,
+        }
+    }
+
+    /// The project of the tag and owner suggestions. `None` = all visible projects.
+    fn suggestion_project_id(&self) -> Option<i64> {
+        self.project().map(|p| p.id)
+    }
+
+    /// Handles a key of the suggestion list. Returns `true` when the key is used here.
+    fn on_autocomplete_key(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.search.read(cx).focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let Some(s) = self.suggestions.clone() else {
+            return false;
+        };
+        match key {
+            "up" => {
+                let selected = (s.selected + s.values.len() - 1) % s.values.len();
+                self.suggestions = Some(Suggestions { selected, ..s });
+                cx.notify();
+                true
+            }
+            "down" => {
+                let selected = (s.selected + 1) % s.values.len();
+                self.suggestions = Some(Suggestions { selected, ..s });
+                cx.notify();
+                true
+            }
+            "tab" | "enter" => {
+                self.complete_value(s.selected, window, cx);
+                true
+            }
+            "escape" => {
+                self.suggestions = None;
+                cx.notify();
+                true
+            }
+            "move" => {
+                self.suggestions = None;
+                cx.notify();
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Replaces the typed part of the filter term with the value `index` and a space.
+    fn complete_value(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.suggestions.clone() else { return };
+        let Some(value) = s.values.get(index).cloned() else { return };
+        let (text, caret) = {
+            let state = self.search.read(cx);
+            (state.value().to_string(), state.cursor())
+        };
+        let start = caret.saturating_sub(s.typed.len());
+        let mut end = caret;
+        if let Some(ch) = text[end..].chars().next()
+            && ch.is_whitespace()
+        {
+            end += ch.len_utf8();
+        }
+        let replacement = format!("{value} ");
+        self.search.update(cx, |state, cx| {
+            state.set_selected_range(start..end, cx);
+            state.replace(replacement, window, cx);
+        });
+        self.suggestions = None;
+        self.reload(cx);
+        cx.notify();
+    }
+
+    fn render_suggestions(&self, s: &Suggestions, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let mut list = v_flex()
+            .absolute()
+            .top(px(34.))
+            .left_0()
+            .right_0()
+            .p_1()
+            .gap_1()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_lg();
+        for (i, value) in s.values.iter().enumerate() {
+            let active = i == s.selected;
+            list = list.child(
+                h_flex()
+                    .id(("suggestion", i))
+                    .h(px(28.))
+                    .px_2()
+                    .rounded(theme.radius)
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(theme.accent))
+                    .hover(|d| d.bg(theme.accent))
+                    .child(div().flex_1().truncate().child(format!("{}:{value}", s.prefix)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.complete_value(i, window, cx))),
+            );
+        }
+        list
     }
 
     fn render_toast(&self, text: SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1458,9 +1646,50 @@ pub(super) fn owner_chip(owner: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// The prefix and the typed text when the caret is right after `prefix:` (G-35).
+fn suggestion_prefix(text: &str, caret: usize) -> Option<(String, String)> {
+    let before = text.get(..caret)?;
+    let token = before.rsplit(char::is_whitespace).next().unwrap_or("");
+    let (prefix, typed) = token.split_once(':')?;
+    if !SUGGESTION_PREFIXES.contains(&prefix) {
+        return None;
+    }
+    Some((prefix.to_string(), typed.to_string()))
+}
+
+/// The key of the suggestion list, when it has no modifier (G-35).
+fn autocomplete_key(keystroke: &Keystroke) -> Option<&'static str> {
+    let m = &keystroke.modifiers;
+    if m.control || m.alt || m.platform || m.function {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "up" if !m.shift => Some("up"),
+        "down" if !m.shift => Some("down"),
+        "tab" if !m.shift => Some("tab"),
+        "enter" if !m.shift => Some("enter"),
+        "escape" => Some("escape"),
+        "left" | "right" => Some("move"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestion_prefix_at_the_caret() {
+        assert_eq!(suggestion_prefix("tag:ap", 6), Some(("tag".into(), "ap".into())));
+        assert_eq!(suggestion_prefix("tag:x status:", 13), Some(("status".into(), String::new())));
+        assert_eq!(suggestion_prefix("foo ba", 6), None);
+        assert_eq!(suggestion_prefix("title:foo", 9), None);
+        assert_eq!(suggestion_prefix("tag:ap status:todo", 6), Some(("tag".into(), "ap".into())));
+        assert_eq!(suggestion_prefix("tag:ap status:todo", 8), None);
+        assert_eq!(suggestion_prefix("", 0), None);
+        assert_eq!(suggestion_prefix("tag:ap", 999), None);
+        assert_eq!(suggestion_prefix("tag:ap", 2), None);
+    }
 
     #[test]
     fn toggles_filter_terms() {

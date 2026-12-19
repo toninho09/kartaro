@@ -214,3 +214,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A column with 0 cards after the filter shows only its header (dot, name, count, `+`) with 120 px of width. A column with cards keeps at least 250 px. During a drag, an empty column under the card expands to 250 px and goes back to 120 px when the card leaves. The drop rules do not change. The same rule applies to the "Waiting for me" and "My tasks" views.
 - **Reason**: An empty column does not need the space of a full column. Cards in the other columns get more room. The expanded column is a large drop target.
+
+## G-35 — Autocomplete in the board filter
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: With the caret right after `prefix:` (no space), the filter box shows a list of up to 8 values under it, filtered by the text after the colon (case-insensitive prefix). Prefixes with a list: `tag:` (tags of the project tasks, or of visible projects when no project is shown), `owner:` (owners of those tasks), `project:` (visible project keys), `status:`, `priority:`, `is:`, `has:`, `no:` and `sort:`. There is no list for `title:`, `description:`, `comment:`, `id:`, `comments:` and dates. `↑`/`↓` move the highlight, `Tab` or `Enter` replace the typed part with the value and a space, `Esc` closes the list; a second `Esc` clears the focus as before. `is:mine` is not in the list because the board filter does not accept it (MCP only). The keystroke interceptor consumes the list keys before the input.
+- **Reason**: The syntax is long. The human does not need to remember the values. The tags and owners come from the tasks of the current project, so a value that filters nothing does not show.

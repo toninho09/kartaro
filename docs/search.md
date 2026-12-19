@@ -32,6 +32,23 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 - `is:mine` matches the tasks of the agent that asks. Only the MCP server gives it a value (`owner:<clientInfo.name>`); `owner:me` works the same in the MCP server. In the GUI and the CLI, `is:mine` gives the qualifier error.
 - `sort:` orders the result of `list_tasks`. The default is descending: at most `updated_at` first for `updated` and `created_at`, and the largest `id` first for `id`. `sort:priority` puts `P0` first. Put `-` in the value (`sort:-updated`, `sort:-priority`) to reverse the order. An invalid key gives an error. `sort:` does not filter. The project board ignores `sort:` and keeps the position order. `next_task` also ignores `sort:`.
 
+## Autocomplete
+
+The filter box of the board suggests values for these prefixes (G-35):
+
+| Prefix | Values |
+|---|---|
+| `tag:` | The tags in use in the project (or in all visible projects in the "Waiting for me" and "My tasks" views). |
+| `owner:` | The owners in use in the project (or in all visible projects in those views). |
+| `project:` | The keys of the visible projects. |
+| `status:` | The 7 status names (`backlog`, `todo`, `doing`, `awaiting_human`, `review`, `done`, `closed`). |
+| `priority:` | `P0` to `P3`. |
+| `is:` | `waiting`, `human`, `open`, `finished`. `mine` is not listed because the board filter does not accept it (MCP only). |
+| `has:`, `no:` | `deps`, `owner`, `priority`, `tags`, `description`. |
+| `sort:` | `updated`, `created`, `priority`, `id`. |
+
+There is no list for `title:`, `description:`, `comment:`, `id:`, `comments:` and the dates. The list shows when the caret is right after `prefix:` (no space). It has at most 8 values, filtered by the text after the colon. `↑`/`↓` move, `Tab` or `Enter` complete the value and add a space, `Esc` closes the list (a second `Esc` clears the focus).
+
 ## Examples
 
 ```
