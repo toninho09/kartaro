@@ -93,10 +93,12 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 theme = "system"                                # light, dark or system
 waiting_statuses = ["awaiting_human", "review"]  # the statuses that wait for the user
 my_tasks_query = "is:human is:open"             # the query of the "My tasks" view
+quick_add_shortcut = "cmd-shift-k"              # global Quick add shortcut; absent = off
 ```
 
 - `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the Dock badge, the notifications and the "Waiting for me" view use this list. The Settings window changes the list.
 - `my_tasks_query` gives the query of the "My tasks" view. The search syntax applies. An empty query hides the view. The Settings window changes the query.
+- `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.
 
 - No file: the default values.
 - A bad file: the GUI shows an error toast and uses the default values. It writes the file again only when the user changes a setting.

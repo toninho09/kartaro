@@ -44,3 +44,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: An optional cargo feature `screenshot` adds `kartaro --screenshot <path>`, `--open <id>` and `cmd-shift-s`. It uses GPUI `Window::render_to_image`. `make shot` and `make docs-shots` use it.
 - **Reason**: The user asked for screenshots for docs and development. `render_to_image` needs no macOS screen recording permission, so agents can use it too. The API is only in `gpui/test-support`, so the feature is off by default.
+
+## T-08 — Global shortcut with the Carbon framework
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The global shortcut uses `RegisterEventHotKey` and `InstallEventHandler` from the Carbon framework through a small `extern "C"` block in `crates/gui/src/menubar.rs`. No hotkey crate. The key codes are the US ANSI virtual key codes.
+- **Reason**: `objc2` does not cover the C API of Carbon, and no `objc2-carbon` crate is in the local cargo cache. A direct framework link needs no new dependency. The pattern `cmd`/`ctrl`/`alt`/`shift` + key is the common one.

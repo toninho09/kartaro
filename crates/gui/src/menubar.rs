@@ -324,3 +324,278 @@ impl MenuBar {
         Some((display, bounds))
     }
 }
+
+// ------------------------------------------------------------ global shortcut
+
+use std::ffi::c_void;
+use std::sync::Mutex;
+
+use async_channel::Sender;
+
+/// Carbon modifier bits: Command, Shift, Option and Control.
+const MODIFIER_CMD: u32 = 0x0100;
+const MODIFIER_SHIFT: u32 = 0x0200;
+const MODIFIER_OPTION: u32 = 0x0800;
+const MODIFIER_CONTROL: u32 = 0x1000;
+
+/// Carbon event class `keyb` and event kind `kEventHotKeyPressed`.
+const K_EVENT_CLASS_KEYBOARD: u32 = 0x6B65_7962;
+const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
+/// The signature of the one hotkey of Kartaro: `KRTQ`.
+const HOT_KEY_SIGNATURE: u32 = 0x4B52_5451;
+const NO_ERR: i32 = 0;
+
+type EventHandlerCallRef = *mut c_void;
+type EventRef = *mut c_void;
+type EventTargetRef = *mut c_void;
+type EventHandlerRef = *mut c_void;
+type EventHotKeyRef = *mut c_void;
+type OSStatus = i32;
+
+#[repr(C)]
+struct EventTypeSpec {
+    event_class: u32,
+    event_kind: u32,
+}
+
+#[repr(C)]
+struct EventHotKeyID {
+    signature: u32,
+    id: u32,
+}
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    #[link_name = "GetApplicationEventTarget"]
+    fn get_application_event_target() -> EventTargetRef;
+    #[link_name = "InstallEventHandler"]
+    fn install_event_handler(
+        target: EventTargetRef,
+        handler: Option<extern "C" fn(EventHandlerCallRef, EventRef, *mut c_void) -> OSStatus>,
+        num_types: usize,
+        types: *const EventTypeSpec,
+        user_data: *mut c_void,
+        out_handler: *mut EventHandlerRef,
+    ) -> OSStatus;
+    #[link_name = "RegisterEventHotKey"]
+    fn register_event_hot_key(
+        key_code: u32,
+        modifiers: u32,
+        id: EventHotKeyID,
+        target: EventTargetRef,
+        options: u32,
+        out_reference: *mut EventHotKeyRef,
+    ) -> OSStatus;
+    #[link_name = "UnregisterEventHotKey"]
+    fn unregister_event_hot_key(reference: EventHotKeyRef) -> OSStatus;
+}
+
+/// The receiver of each press of the registered hotkey. `None` until `set_quick_add` runs.
+static HOTKEY_TX: Mutex<Option<Sender<()>>> = Mutex::new(None);
+/// The active hotkey as a pointer value. `0` when no shortcut is registered.
+static HOTKEY_REF: Mutex<usize> = Mutex::new(0);
+/// The Carbon event handler as a pointer value. Installed one time.
+static HOTKEY_HANDLER: Mutex<usize> = Mutex::new(0);
+
+/// A shortcut that Carbon can register.
+struct Shortcut {
+    key_code: u16,
+    modifiers: u32,
+}
+
+/// `true` when `text` is a shortcut that `set_quick_add` can register.
+pub(crate) fn is_valid_shortcut(text: &str) -> bool {
+    parse_shortcut(text).is_some()
+}
+
+/// Makes the channel of the Quick add shortcut and registers the shortcut.
+pub(crate) fn quick_add_channel(shortcut: Option<&str>) -> async_channel::Receiver<()> {
+    let (tx, rx) = async_channel::unbounded();
+    if let Ok(mut guard) = HOTKEY_TX.lock() {
+        *guard = Some(tx);
+    }
+    register(shortcut);
+    rx
+}
+
+/// Registers `shortcut` for the Quick add channel. `None` or a bad shortcut unregisters.
+pub(crate) fn set_quick_add(shortcut: Option<&str>) {
+    register(shortcut);
+}
+
+/// Registers `shortcut` with Carbon, after it unregisters the old hotkey.
+fn register(shortcut: Option<&str>) {
+    let old = HOTKEY_REF.lock().map(|mut g| std::mem::replace(&mut *g, 0)).unwrap_or(0);
+    if old != 0 {
+        // SAFETY: the reference came from `register_event_hot_key` and is not unregistered before this call.
+        unsafe { unregister_event_hot_key(old as EventHotKeyRef) };
+    }
+    let Some(shortcut) = shortcut.and_then(parse_shortcut) else { return };
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    // SAFETY: `MainThreadMarker` shows the main thread, which Carbon needs.
+    unsafe {
+        ensure_event_handler();
+        let mut reference: EventHotKeyRef = std::ptr::null_mut();
+        let id = EventHotKeyID { signature: HOT_KEY_SIGNATURE, id: 1 };
+        let status = register_event_hot_key(
+            u32::from(shortcut.key_code),
+            shortcut.modifiers,
+            id,
+            get_application_event_target(),
+            0,
+            &mut reference,
+        );
+        if status == NO_ERR
+            && let Ok(mut guard) = HOTKEY_REF.lock()
+        {
+            *guard = reference as usize;
+        }
+    }
+}
+
+/// Installs the Carbon handler for hotkey presses one time.
+fn ensure_event_handler() {
+    let Ok(mut handler) = HOTKEY_HANDLER.lock() else { return };
+    if *handler != 0 {
+        return;
+    }
+    let spec = EventTypeSpec { event_class: K_EVENT_CLASS_KEYBOARD, event_kind: K_EVENT_HOT_KEY_PRESSED };
+    let mut reference: EventHandlerRef = std::ptr::null_mut();
+    // SAFETY: this runs on the main thread and the types are the C types that Carbon gives.
+    let status = unsafe {
+        install_event_handler(
+            get_application_event_target(),
+            Some(hotkey_pressed),
+            1,
+            &spec,
+            std::ptr::null_mut(),
+            &mut reference,
+        )
+    };
+    if status == NO_ERR {
+        *handler = reference as usize;
+    }
+}
+
+/// Carbon calls this function on the main thread when the hotkey is pressed.
+extern "C" fn hotkey_pressed(_call: EventHandlerCallRef, _event: EventRef, _user: *mut c_void) -> OSStatus {
+    if let Ok(guard) = HOTKEY_TX.lock()
+        && let Some(tx) = guard.as_ref()
+    {
+        let _ = tx.try_send(());
+    }
+    NO_ERR
+}
+
+/// Parses a shortcut such as `cmd-shift-k`, `ctrl-alt-space` or `cmd-f2`.
+fn parse_shortcut(text: &str) -> Option<Shortcut> {
+    let mut parts: Vec<&str> = text.split('-').map(str::trim).filter(|p| !p.is_empty()).collect();
+    let key = parts.pop()?;
+    if parts.is_empty() {
+        return None;
+    }
+    let mut modifiers = 0u32;
+    for m in parts {
+        match m.to_ascii_lowercase().as_str() {
+            "cmd" | "command" => modifiers |= MODIFIER_CMD,
+            "ctrl" | "control" => modifiers |= MODIFIER_CONTROL,
+            "alt" | "option" | "opt" => modifiers |= MODIFIER_OPTION,
+            "shift" => modifiers |= MODIFIER_SHIFT,
+            _ => return None,
+        }
+    }
+    if modifiers & (MODIFIER_CMD | MODIFIER_CONTROL | MODIFIER_OPTION) == 0 {
+        return None;
+    }
+    Some(Shortcut { key_code: key_code(&key.to_ascii_lowercase())?, modifiers })
+}
+
+/// The virtual key code of a key name on the US ANSI layout.
+fn key_code(key: &str) -> Option<u16> {
+    Some(match key {
+        "a" => 0,
+        "s" => 1,
+        "d" => 2,
+        "f" => 3,
+        "h" => 4,
+        "g" => 5,
+        "z" => 6,
+        "x" => 7,
+        "c" => 8,
+        "v" => 9,
+        "b" => 11,
+        "q" => 12,
+        "w" => 13,
+        "e" => 14,
+        "r" => 15,
+        "y" => 16,
+        "t" => 17,
+        "1" => 18,
+        "2" => 19,
+        "3" => 20,
+        "4" => 21,
+        "6" => 22,
+        "5" => 23,
+        "equal" | "=" => 24,
+        "9" => 25,
+        "7" => 26,
+        "minus" => 27,
+        "8" => 28,
+        "0" => 29,
+        "bracketright" | "]" => 30,
+        "o" => 31,
+        "u" => 32,
+        "bracketleft" | "[" => 33,
+        "i" => 34,
+        "p" => 35,
+        "return" | "enter" => 36,
+        "l" => 37,
+        "j" => 38,
+        "quote" | "'" => 39,
+        "k" => 40,
+        "semicolon" | ";" => 41,
+        "backslash" | "\\" => 42,
+        "comma" | "," => 43,
+        "slash" | "/" => 44,
+        "n" => 45,
+        "m" => 46,
+        "period" | "." => 47,
+        "tab" => 48,
+        "space" => 49,
+        "grave" | "`" => 50,
+        "backspace" | "delete" => 51,
+        "escape" | "esc" => 53,
+        "f1" => 122,
+        "f2" => 120,
+        "f3" => 99,
+        "f4" => 118,
+        "f5" => 96,
+        "f6" => 97,
+        "f7" => 98,
+        "f8" => 100,
+        "f9" => 101,
+        "f10" => 109,
+        "f11" => 103,
+        "f12" => 111,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_shortcuts() {
+        let s = parse_shortcut("cmd-shift-k").unwrap();
+        assert_eq!(s.key_code, 40);
+        assert_eq!(s.modifiers, MODIFIER_CMD | MODIFIER_SHIFT);
+        assert!(is_valid_shortcut("ctrl-alt-space"));
+        assert!(is_valid_shortcut("option-f2"));
+        assert!(!is_valid_shortcut("k"));
+        assert!(!is_valid_shortcut("shift-k"));
+        assert!(!is_valid_shortcut("cmd-unknown"));
+    }
+}

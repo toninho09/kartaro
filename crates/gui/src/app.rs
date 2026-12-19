@@ -6,6 +6,7 @@ mod detail;
 mod dialogs;
 pub(crate) mod palette;
 pub(crate) mod question;
+pub(crate) mod quick_add;
 mod selection;
 mod settings;
 mod sidebar;
@@ -204,6 +205,7 @@ pub struct KartaroApp {
     search: Entity<InputState>,
     project_name_input: Entity<InputState>,
     my_tasks_input: Entity<InputState>,
+    quick_add_input: Entity<InputState>,
     title_input: Entity<InputState>,
     tags_input: Entity<InputState>,
     waits_input: Entity<InputState>,
@@ -265,6 +267,7 @@ impl KartaroApp {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
+        let quick_add_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example cmd-shift-k"));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
         let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
@@ -289,6 +292,11 @@ impl KartaroApp {
             cx.subscribe_in(&my_tasks_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_my_tasks_query(cx);
+                }
+            }),
+            cx.subscribe_in(&quick_add_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_quick_add(cx);
                 }
             }),
             cx.subscribe_in(&step_input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -321,6 +329,9 @@ impl KartaroApp {
         };
         let theme = opts.theme.unwrap_or(config.gui.theme);
         my_tasks_input.update(cx, |s, cx| s.set_value(config.gui.my_tasks_query.clone(), window, cx));
+        let quick_add_shortcut = config.gui.quick_add_shortcut();
+        quick_add_input
+            .update(cx, |s, cx| s.set_value(config.gui.quick_add_shortcut.clone().unwrap_or_default(), window, cx));
         theme::apply(theme, Some(window), cx);
         crate::mark("theme");
 
@@ -343,6 +354,7 @@ impl KartaroApp {
             search,
             project_name_input,
             my_tasks_input,
+            quick_add_input,
             title_input,
             tags_input,
             waits_input,
@@ -401,6 +413,10 @@ impl KartaroApp {
                 "new-project" => this.show_project_form(window, cx),
                 "new-card" => this.open_new_card(Status::Todo, window, cx),
                 "help" => this.open_help(window, cx),
+                "quick-add" => {
+                    let app = cx.entity().downgrade();
+                    quick_add::open(app, cx);
+                }
                 "my-tasks" => {
                     this.scope = Some(Scope::MyTasks);
                     this.reload(cx);
@@ -447,6 +463,15 @@ impl KartaroApp {
                         let _ = this.update(cx, |app, cx| app.open_reference(&reference, window, cx));
                     });
                 });
+            }
+        })
+        .detach();
+
+        // The global shortcut opens the Quick add window.
+        let quick_rx = crate::menubar::quick_add_channel(quick_add_shortcut.as_deref());
+        cx.spawn(async move |this, cx| {
+            while quick_rx.recv().await.is_ok() {
+                cx.update(|cx| crate::app::quick_add::open(this.clone(), cx));
             }
         })
         .detach();
@@ -956,6 +981,23 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Saves the global Quick add shortcut in `config.toml` and registers it.
+    pub(super) fn save_quick_add(&mut self, cx: &mut Context<Self>) {
+        let text = self.quick_add_input.read(cx).value().trim().to_string();
+        let shortcut = (!text.is_empty()).then_some(text);
+        if let Some(s) = &shortcut
+            && !crate::menubar::is_valid_shortcut(s)
+        {
+            return self.error("Use a modifier and a key, for example cmd-shift-k", cx);
+        }
+        self.config.gui.quick_add_shortcut = shortcut;
+        if let Err(e) = config::save(&db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
+        }
+        crate::menubar::set_quick_add(self.config.gui.quick_add_shortcut().as_deref());
+        cx.notify();
+    }
+
     fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = (col, row);
         self.scrolls[col].scroll_to_item(row, ScrollStrategy::Nearest);
@@ -1126,28 +1168,28 @@ impl Render for KartaroApp {
             _window.on_next_frame(move |_, _| {
                 eprintln!("kartaro: first frame drawn after {} ms", started.elapsed().as_millis())
             });
-            // The menu bar is made after the first frame, so that it does not delay the first frame.
+        }
+        // The menu bar is made after the first frame, so that it does not delay the first frame.
+        let this = cx.entity().downgrade();
+        _window.on_next_frame(move |window, cx| {
+            crate::menubar::init(this.clone(), window.window_handle(), cx);
+            let cards = this.update(cx, |this, _| this.menu_cards.clone()).unwrap_or_default();
+            crate::menubar::update(&cards, cx);
+        });
+        if self.bench_scroll {
+            self.bench = Some(Bench {
+                started: render_started,
+                last: None,
+                intervals: Vec::new(),
+                renders: Vec::new(),
+                offset: 0.,
+            });
             let this = cx.entity().downgrade();
             _window.on_next_frame(move |window, cx| {
-                crate::menubar::init(this.clone(), window.window_handle(), cx);
-                let cards = this.update(cx, |this, _| this.menu_cards.clone()).unwrap_or_default();
-                crate::menubar::update(&cards, cx);
+                if let Some(this) = this.upgrade() {
+                    this.update(cx, |this, cx| this.bench_step(window, cx));
+                }
             });
-            if self.bench_scroll {
-                self.bench = Some(Bench {
-                    started: render_started,
-                    last: None,
-                    intervals: Vec::new(),
-                    renders: Vec::new(),
-                    offset: 0.,
-                });
-                let this = cx.entity().downgrade();
-                _window.on_next_frame(move |window, cx| {
-                    if let Some(this) = this.upgrade() {
-                        this.update(cx, |this, cx| this.bench_step(window, cx));
-                    }
-                });
-            }
         }
         let sidebar = self.render_sidebar(cx);
         let header = self.render_header(cx);

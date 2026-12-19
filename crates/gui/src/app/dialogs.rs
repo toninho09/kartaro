@@ -205,6 +205,8 @@ impl KartaroApp {
         }
         let q = self.config.gui.my_tasks_query.clone();
         self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
+        let shortcut = self.config.gui.quick_add_shortcut.clone().unwrap_or_default();
+        self.quick_add_input.update(cx, |s, cx| s.set_value(shortcut, window, cx));
         let spec = DialogSpec {
             width: SETTINGS_W,
             title: |_, _, _| Self::title_part("Settings"),

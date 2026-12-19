@@ -201,6 +201,24 @@ impl KartaroApp {
                             .child("Uses the search syntax. An empty query hides the view."),
                     ),
             )
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(section_label("Quick add", cx))
+                    .child(div().text_sm().child("Global shortcut"))
+                    .child(
+                        h_flex().gap_2().child(div().flex_1().child(Input::new(&self.quick_add_input))).child(
+                            Button::new("save-quick-add")
+                                .label("Save")
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| this.save_quick_add(cx))),
+                        ),
+                    )
+                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                        "Opens a small window that adds a card to Backlog. Use a modifier and a key, for example cmd-shift-k. Empty turns it off.",
+                    )),
+            )
             .children(project)
             .children(archived_section)
             .into_any_element()

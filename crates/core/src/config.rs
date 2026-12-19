@@ -43,7 +43,8 @@ fn default_my_tasks_query() -> String {
     "is:human is:open".into()
 }
 
-/// The `[gui]` section: the theme, the statuses that wait for the user and the "My tasks" query.
+/// The `[gui]` section: the theme, the statuses that wait for the user, the "My tasks" query
+/// and the Quick add shortcut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GuiConfig {
     #[serde(default)]
@@ -55,6 +56,9 @@ pub struct GuiConfig {
     /// The search query of the "My tasks" view.
     #[serde(default = "default_my_tasks_query")]
     pub my_tasks_query: String,
+    /// The global shortcut of the Quick add window, for example `cmd-shift-k`. `None` = off.
+    #[serde(default)]
+    pub quick_add_shortcut: Option<String>,
 }
 
 impl Default for GuiConfig {
@@ -63,6 +67,7 @@ impl Default for GuiConfig {
             theme: ThemeChoice::default(),
             waiting_statuses: default_waiting_statuses(),
             my_tasks_query: default_my_tasks_query(),
+            quick_add_shortcut: None,
         }
     }
 }
@@ -80,6 +85,12 @@ impl GuiConfig {
     pub fn my_tasks_query(&self) -> Option<String> {
         let q = self.my_tasks_query.trim();
         (!q.is_empty()).then(|| q.to_string())
+    }
+
+    /// The global shortcut of the Quick add window, or `None` when it is empty or not set.
+    pub fn quick_add_shortcut(&self) -> Option<String> {
+        let s = self.quick_add_shortcut.as_deref()?.trim();
+        (!s.is_empty()).then(|| s.to_string())
     }
 }
 

@@ -15,6 +15,20 @@ fn missing_file_gives_default() {
     assert_eq!(cfg.gui.theme, ThemeChoice::System);
     assert_eq!(cfg.gui.waiting_statuses, vec![Status::AwaitingHuman, Status::Review]);
     assert_eq!(cfg.gui.my_tasks_query, "is:human is:open");
+    assert_eq!(cfg.gui.quick_add_shortcut, None);
+    assert_eq!(cfg.gui.quick_add_shortcut(), None);
+}
+
+#[test]
+fn quick_add_shortcut_is_trimmed_and_empty_is_off() {
+    let d = dir("quick-add");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(config::path(&d), "[gui]\nquick_add_shortcut = \" cmd-shift-k \"\n").unwrap();
+    let cfg = config::load(&d).unwrap();
+    assert_eq!(cfg.gui.quick_add_shortcut().as_deref(), Some("cmd-shift-k"));
+    let cfg = GuiConfig { quick_add_shortcut: Some("  ".into()), ..GuiConfig::default() };
+    assert_eq!(cfg.quick_add_shortcut(), None);
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]
@@ -65,12 +79,14 @@ fn save_then_load() {
     let d = dir("roundtrip");
     let mut cfg = Config::default();
     cfg.gui.theme = ThemeChoice::Dark;
+    cfg.gui.quick_add_shortcut = Some("cmd-shift-k".into());
     config::save(&d, &cfg).unwrap();
     let text = std::fs::read_to_string(config::path(&d)).unwrap();
     assert!(
         text.contains("[gui]")
             && text.contains("theme = \"dark\"")
-            && text.contains("waiting_statuses = [\"awaiting_human\", \"review\"]"),
+            && text.contains("waiting_statuses = [\"awaiting_human\", \"review\"]")
+            && text.contains("quick_add_shortcut = \"cmd-shift-k\""),
         "{text}"
     );
     assert_eq!(config::load(&d).unwrap(), cfg);

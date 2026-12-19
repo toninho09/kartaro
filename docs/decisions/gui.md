@@ -172,3 +172,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: In the description (Preview) and in the comment text (notes and question texts), a task reference with the pattern `[a-z][a-z0-9_-]*#[0-9]+` is a link in the style of the `ref_links` of `Blocks`. A click opens the dialog of that task through `open_reference`, also when the task is not on the board. `#12` alone, `api#` and punctuation after a reference are not part of the link. A pure function `segments` splits the text into text and reference parts; text parts render Markdown. Markdown marks that span a reference (`**api#12**`, `` `api#12` ``) do not stay one mark.
 - **Reason**: A note that speaks of another task opens it with one click. The key prefix makes a match clear: `#12` alone is ambiguous.
+
+## G-28 — Quick add window and global shortcut
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A global shortcut opens a small window in the style of the answer window (G-17). It has only a title field, a project selector and "Add". `Enter` or "Add" makes the card with status `backlog` through `Service::create_task` with `Actor::Human`, then closes the window. `Esc` or a click outside closes the window. The default project is the project of the current board; the selector changes it. The shortcut has no default: `[gui] quick_add_shortcut` in `config.toml` turns it on, and an empty value turns it off. Settings → "Quick add" saves the value. The pattern is `mod-mod-key`, for example `cmd-shift-k` (T-08).
+- **Reason**: The human captures a card quickly from any app. Backlog is the place for new cards that are not ready. A global shortcut that the user selects does not take a key that the user uses in other apps.

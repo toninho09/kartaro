@@ -5,7 +5,7 @@
 Code:
 - `crates/gui/src/lib.rs`: window start, assets, themes.
 - `crates/gui/src/app.rs`: state, data, actions, header and toast.
-- `crates/gui/src/app/`: views. `sidebar.rs`, `board.rs` (columns and cards), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`, `answer_window.rs` (the small answer window of the menu bar item).
+- `crates/gui/src/app/`: views. `sidebar.rs`, `board.rs` (columns and cards), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`, `answer_window.rs` (the small answer window of the menu bar item), `quick_add.rs` (the small Quick add window).
 - `crates/gui/src/theme.rs`: themes, status and priority colors, extra icons. Colors: `crates/gui/themes/kartaro.json`.
 - `crates/gui/src/menubar.rs`: the menu bar item and the Dock badge.
 - `crates/gui/src/notify.rs`: notifications.
@@ -59,6 +59,7 @@ Sidebar "Settings" or the palette command "Settings" opens it.
 - **Appearance**: Light / Dark / System.
 - **Waiting for me**: one button for each status (G-16). The selected statuses are the statuses that wait for you. Kartaro saves the list in `config.toml` (`[gui] waiting_statuses`). The menu bar count, the Dock badge, the notifications and the "Waiting for me" view use this list.
 - **My tasks**: the query field and "Save". Kartaro saves the query in `config.toml` (`[gui] my_tasks_query`). The view "My tasks" uses this query. The query uses the [search syntax](search.md).
+- **Quick add**: the global shortcut field and "Save" (G-28). Kartaro saves the shortcut in `config.toml` (`[gui] quick_add_shortcut`). Write a modifier and a key, for example `cmd-shift-k`, `ctrl-alt-space` or `cmd-f2`. The modifiers are `cmd`, `ctrl`, `alt`/`option` and `shift`; at least one of `cmd`, `ctrl` or `alt` is necessary. An empty field turns the shortcut off. A bad shortcut shows an error and does not save.
 - **Project** (when a project board shows): the Name field with "Save" (changes the name only; the key does not change), the "Agents can finish" switch, the linked repositories, "Link repository folder…", "Archive" (the project leaves the sidebar and the lists; the tasks stay) and "Delete project" with two clicks.
 - **Archived projects**: when a project is archived, each line shows the name and an "Unarchive" button.
 
@@ -84,6 +85,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Change the theme | Settings → Light / Dark / System. |
 | Show the views | Sidebar "Waiting for me" or "My tasks"; the palette has "Go to Waiting for me" and "Go to My tasks". |
 | Change the "My tasks" query | Settings → "My tasks" query field, then "Save". |
+| Set the Quick add shortcut | Settings → "Quick add" shortcut field, then "Save". |
 | Add a card | "+" on a column or "New card": the New card dialog. |
 | Open a task | Click the card (a plain click also clears the selection). |
 | Select several cards | Cmd-click a card to add or remove it. Shift-click a card selects the range in the column from the cursor. Press `x` to add or remove the focused card. `Esc` or "×" in the selection bar clears the selection. |
@@ -189,6 +191,12 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 `cmd-z` or "Undo last change" in the palette reverts the last human change of a card: a move (status and position) or a field edit (title, description, tags, priority, waits on, human-only). The stack keeps all changes of the session, newest last. Each undo is a normal `Service::update_task` with `Actor::Human` and records an event.
 
 An undo runs only when the card still has the values that the change set. If an agent moved the card or changed the same field since, the undo does nothing and shows "api#12 moved since; nothing to undo" (or "changed since"). A move undo shows "Moved back api#12 to Todo"; an edit undo shows "Restored api#12".
+
+## Quick add
+
+The global shortcut from `[gui] quick_add_shortcut` opens a small window in the style of the answer window (G-28). It has a title field, a project selector and an "Add" button. `Enter` or "Add" makes the card in the project and closes the window. The new card has the status `backlog`. `Esc` or a click outside of the window closes it without a card.
+
+The default project is the project of the current board. The selector changes it for this window. An error shows in the window and the window stays open. The shortcut is off by default. Settings → "Quick add" changes it; an empty shortcut turns it off.
 
 ## Notifications
 
