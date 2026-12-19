@@ -10,7 +10,6 @@ Items marked **Decision** need an answer from the project owner before work star
 | # | Item | Plan | Now | Next step |
 |---|---|---|---|---|
 | 3 | Markdown description | Task dialog shows the description as markdown. | Plain text area. | **Decision** (G-07): render markdown in v1, or keep plain text. |
-| 6 | First commit | Plan step 1: `git init`. | The repository exists, with no commit. | Commit the current tree. |
 
 ## Partial
 
