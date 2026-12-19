@@ -113,6 +113,10 @@ CREATE TABLE task_changes (
 );
 CREATE INDEX task_changes_task ON task_changes(task_id, id);
 "#,
+    // 7: the checklist steps of a task, as JSON `[{text, done}]`.
+    r#"
+ALTER TABLE tasks ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

@@ -78,6 +78,13 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - The values are text for display: status as `todo`, priority as `P1` or `none`, tags as `api, ui` or `none`, owner as the name or `none`.
 - `task_detail` returns the changes, newest first. `get_task` shows the 5 most recent changes. The task dialog shows all changes.
 
+## 11. Steps
+
+- A task has a checklist: a list of steps with `text` and `done`. `create_task` and `update_task` set the list as a whole (`steps`). An empty list clears the steps.
+- There is no extra validation.
+- Steps are not in the task history (`task_changes`, A-14).
+- `list_tasks` and `task_detail` return the steps.
+
 ## Other rules
 
 | Rule | Error text |

@@ -25,7 +25,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
-use kartaro_core::{Actor, NewTask, Project, Service, Status, Task, TaskDetail, TaskUpdate, db, now, repo};
+use kartaro_core::{Actor, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, db, now, repo};
 
 use crate::{RunOptions, notify, theme};
 use palette::PaletteState;
@@ -240,6 +240,10 @@ pub struct KartaroApp {
     confirm_delete_selection: bool,
     /// The tag input of the batch "Tag" dialog.
     selection_tag_input: Entity<InputState>,
+    /// The input for a new checklist step.
+    step_input: Entity<InputState>,
+    /// The checklist of the open task, saved with "Save".
+    steps: Vec<Step>,
     inbox_count: usize,
     my_tasks_count: usize,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
@@ -269,6 +273,7 @@ impl KartaroApp {
         let reply = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a comment…"));
         let comment_edit = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Edit comment…"));
         let selection_tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example backend"));
+        let step_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a step"));
 
         let mut subs = vec![
             cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
@@ -284,6 +289,11 @@ impl KartaroApp {
             cx.subscribe_in(&my_tasks_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_my_tasks_query(cx);
+                }
+            }),
+            cx.subscribe_in(&step_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.add_step(window, cx);
                 }
             }),
             cx.observe_window_appearance(window, |this, window, cx| {
@@ -354,6 +364,8 @@ impl KartaroApp {
             selection: Vec::new(),
             confirm_delete_selection: false,
             selection_tag_input,
+            step_input,
+            steps: Vec::new(),
             inbox_count: 0,
             my_tasks_count: 0,
             menu_cards: Vec::new(),
@@ -676,6 +688,7 @@ impl KartaroApp {
             status: Some(n.status),
             waits_on: list_value(&self.waits_input, cx),
             human: n.human,
+            steps: Vec::new(),
         };
         let error = if new.title.is_empty() {
             Some("Enter a title.".to_string())
@@ -750,13 +763,14 @@ impl KartaroApp {
         }
     }
 
-    /// Saves the title, tags, dependencies and description of the open task.
+    /// Saves the title, tags, dependencies, description and steps of the open task.
     fn save_detail(&mut self, cx: &mut Context<Self>) -> bool {
         let up = TaskUpdate {
             title: Some(self.title_input.read(cx).value().to_string()),
             tags: Some(list_value(&self.tags_input, cx)),
             waits_on: Some(list_value(&self.waits_input, cx)),
             description: Some(self.description.read(cx).value().to_string()),
+            steps: Some(self.steps.clone()),
             ..Default::default()
         };
         self.update_selected(up, cx)
@@ -878,6 +892,8 @@ impl KartaroApp {
         self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
         self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
         self.reply.update(cx, |s, cx| s.set_value("", window, cx));
+        self.step_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.steps = d.task.steps.clone();
         // The next render makes a new form with empty fields.
         self.answer_form = None;
         self.detail = Some(d);
@@ -1270,6 +1286,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             status_at: 0,
+            steps: Vec::new(),
         }
     }
 

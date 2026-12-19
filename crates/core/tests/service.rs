@@ -485,3 +485,43 @@ fn task_change_history() {
     assert_eq!(changes[1].field, "status");
     assert_eq!((changes[1].old_value.as_str(), changes[1].new_value.as_str()), ("doing", "todo"));
 }
+
+#[test]
+fn steps_create_update_and_clear() {
+    let mut s = setup();
+    let p = pid(&s);
+    let new = NewTask {
+        title: "with steps".into(),
+        steps: vec![Step { text: "one".into(), done: false }, Step { text: "two".into(), done: true }],
+        ..Default::default()
+    };
+    let t = s.create_task(&Actor::Human, "api", new).unwrap();
+    assert_eq!(t.steps.len(), 2);
+    assert!(t.steps[1].done);
+    assert_eq!(s.task_detail(&t.reference).unwrap().task.steps, t.steps);
+
+    // update_task replaces the whole list.
+    let up = TaskUpdate { steps: Some(vec![Step { text: "one".into(), done: true }]), ..Default::default() };
+    let t = s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    assert_eq!(t.steps, vec![Step { text: "one".into(), done: true }]);
+
+    // An empty list clears the steps.
+    let up = TaskUpdate { steps: Some(Vec::new()), ..Default::default() };
+    let t = s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    assert!(t.steps.is_empty());
+    assert!(s.task_detail(&t.reference).unwrap().task.steps.is_empty());
+
+    // A status change keeps the steps.
+    let up = TaskUpdate { steps: Some(vec![Step { text: "keep".into(), done: false }]), ..Default::default() };
+    s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+    let t = s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    assert_eq!(t.steps.len(), 1);
+    assert_eq!(t.steps[0].text, "keep");
+
+    // Steps are not in the change history.
+    assert!(s.task_detail(&t.reference).unwrap().changes.iter().all(|c| c.field != "steps"));
+
+    // list_tasks also returns the steps.
+    assert_eq!(s.list_tasks(Some(p), "", None).unwrap()[0].steps.len(), 1);
+}

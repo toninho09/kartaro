@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, Error, NewTask, Project, Question, QuestionOption, Service, Status, TaskUpdate, parse_priority,
+    Actor, Error, NewTask, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate, parse_priority,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
@@ -66,8 +66,25 @@ pub struct CreateArgs {
     pub status: Option<String>,
     /// Task IDs this task waits on, for example `["api#3"]`.
     pub waits_on: Option<Vec<String>>,
+    /// The checklist steps.
+    pub steps: Option<Vec<StepArg>>,
     /// Project key. Leave empty for the current repo.
     pub project: Option<String>,
+}
+
+/// One step of the checklist of a task.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct StepArg {
+    pub text: String,
+    /// `true` when the step is done.
+    #[serde(default)]
+    pub done: bool,
+}
+
+impl From<StepArg> for Step {
+    fn from(s: StepArg) -> Self {
+        Step { text: s.text, done: s.done }
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -86,6 +103,8 @@ pub struct UpdateArgs {
     pub priority: Option<String>,
     /// Replaces all dependencies.
     pub waits_on: Option<Vec<String>>,
+    /// Replaces the whole checklist.
+    pub steps: Option<Vec<StepArg>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -336,6 +355,7 @@ impl KartaroMcp {
                 status,
                 waits_on: args.waits_on.unwrap_or_default(),
                 human: false,
+                steps: args.steps.unwrap_or_default().into_iter().map(Step::from).collect(),
             };
             Ok(format!("created {}", format::task_line(&svc.create_task(&actor, &p.key, new)?)))
         })
@@ -360,6 +380,7 @@ impl KartaroMcp {
             priority,
             waits_on: args.waits_on,
             human: None,
+            steps: args.steps.map(|list| list.into_iter().map(Step::from).collect()),
             position: None,
         };
         self.with(|svc| Ok(format::task_line(&svc.update_task(&actor, &args.id, up)?)))

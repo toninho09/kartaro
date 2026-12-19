@@ -49,6 +49,13 @@ pub fn task_detail(d: &TaskDetail) -> String {
     if !d.task.description.trim().is_empty() {
         let _ = write!(s, "\n\n{}", d.task.description.trim());
     }
+    if !d.task.steps.is_empty() {
+        s.push_str("\n\nsteps:");
+        for step in &d.task.steps {
+            let mark = if step.done { "x" } else { " " };
+            let _ = write!(s, "\n- [{mark}] {}", step.text);
+        }
+    }
     if !d.comment_list.is_empty() {
         s.push_str("\n\ncomments:");
         for c in &d.comment_list {

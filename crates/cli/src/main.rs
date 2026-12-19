@@ -242,6 +242,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 status: status.as_deref().map(Status::parse).transpose()?,
                 waits_on,
                 human,
+                steps: Vec::new(),
             };
             let t = svc.create_task(&Actor::Human, &p.key, new)?;
             println!("{} [{}] {}", t.reference, t.status, t.title);

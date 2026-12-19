@@ -25,7 +25,7 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
      (SELECT group_concat(wp.key || '#' || w.number, ' ') FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
         JOIN projects wp ON wp.id = w.project_id WHERE d.task_id = t.id), \
      (SELECT count(*) FROM comments c WHERE c.task_id = t.id), \
-     t.status_at";
+     t.status_at, t.steps";
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -83,6 +83,7 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         updated_at: r.get(13)?,
         tags: split(r.get(14)?),
         waits_on: split(r.get(15)?),
+        steps: r.get::<_, String>(18).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
         waiting: false,
         comments: r.get(16)?,
         status_at: r.get(17)?,
@@ -99,7 +100,7 @@ fn select_tasks(where_sql: &str, order: &str) -> String {
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(18)?;
+    t.waiting = r.get(19)?;
     Ok(t)
 }
 
@@ -591,10 +592,11 @@ impl Service {
             |r| r.get(0),
         )?;
         let position = next_position(&tx, project.id, status)?;
+        let steps = serde_json::to_string(&new.steps).map_err(|e| Error::Invalid(e.to_string()))?;
         tx.execute(
             "INSERT INTO tasks (project_id, number, title, description, status, position, priority, human_only,
-                                created_by, created_at, updated_at, status_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10)",
+                                created_by, created_at, updated_at, status_at, steps)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10, ?11)",
             params![
                 project.id,
                 number,
@@ -605,7 +607,8 @@ impl Service {
                 new.priority,
                 new.human,
                 actor.name(),
-                ts
+                ts,
+                steps
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -681,9 +684,12 @@ impl Service {
             None => task.position,
         };
         let status_at = if status != task.status { ts } else { task.status_at };
+        let steps = serde_json::to_string(up.steps.as_ref().unwrap_or(&task.steps))
+            .map_err(|e| Error::Invalid(e.to_string()))?;
         tx.execute(
             "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
-                              human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9 WHERE id = ?10",
+                              human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9, steps = ?10
+             WHERE id = ?11",
             params![
                 new_title,
                 up.description.as_deref().unwrap_or(&task.description),
@@ -694,6 +700,7 @@ impl Service {
                 owner,
                 status_at,
                 ts,
+                steps,
                 task.id
             ],
         )?;

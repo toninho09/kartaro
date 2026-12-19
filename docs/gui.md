@@ -33,7 +33,7 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 - The board is always visible. All work on an item happens in a dialog over the board (see [Dialogs](#dialogs)).
 - **Column header**: status dot, name, count and a "+" button. "+" opens the New card dialog with the status of that column.
 - **Columns**: the 7 fixed statuses, minimum 250 px wide. The board scrolls to the side. Each column is a `uniform_list` (virtual list, row height 86 px). Only visible cards render.
-- **Card**: line 1 the ID and the priority, line 2 the title, line 3 the tags, the age in the current column (for example `3h`) and the owner (`Bot` or `User` icon). The selected card has an accent border. `Awaiting human` cards have an orange bar on the left. Cards that wait on unfinished tasks are dimmed and show a link icon.
+- **Card**: line 1 the ID and the priority, line 2 the title, line 3 the tags, the steps count (for example `2/5` with a checklist icon, only when the task has steps), the age in the current column (for example `3h`) and the owner (`Bot` or `User` icon). The selected card has an accent border. `Awaiting human` cards have an orange bar on the left. Cards that wait on unfinished tasks are dimmed and show a link icon.
 - **Errors**: a toast at the bottom right. It closes after 6 s (G-12).
 
 ## Themes
@@ -122,8 +122,9 @@ Open it with `Enter` or a click on a card.
 
 - Title: status dot, ID and project.
 - Title and description fields. The description has Edit and Preview: Edit shows the input; Preview shows the rendered Markdown (headings, lists, inline code, code blocks with a background, links, emphasis). Code blocks have no syntax highlight. Links open in the browser. The dialog opens in Preview when the description is not empty. The inputs stay plain text.
-- **Properties**: Status (menu), Priority (menu: None, P0–P3), Owner with "Release", Human only (switch), Tags, Waits on (`api#3, api#7`), Blocks (only when tasks wait on this one). Status, priority, "Release" and "Human only" save at once. The IDs under Waits on and in Blocks are links. A click opens the dialog of that task, also when that task is not on the board.
-- "Save" saves title, tags, waits on and description. `Enter` in a one-line field also saves.
+- **Properties**: Status (menu), Priority (menu: None, P0–P3), Owner with "Release", Human only (switch), Tags, Waits on (`api#3, api#7`), Steps, Blocks (only when tasks wait on this one). Status, priority, "Release" and "Human only" save at once. The IDs under Waits on and in Blocks are links. A click opens the dialog of that task, also when that task is not on the board.
+- **Steps**: one checkbox for each step, a field and "Add" for a new step, and an "×" button to remove a step. `Enter` in the step field adds the step. The changes save with "Save"; the GUI sends the whole list.
+- "Save" saves title, tags, waits on, description and steps. `Enter` in a one-line field also saves.
 - "Delete" needs two clicks. Then the dialog closes.
 - **Activity**: who created the task, then the changes from `update_task` (newest first, all of them), then the comments, oldest first, with a `Bot` or `User` icon and the age. A change line has the format `status todo→doing by claude · 2h ago`. A question has an orange mark. The text of a note and of a question renders Markdown. A `note` comment shows "Edit" and "Delete" on hover. "Edit" shows an input with "Save" and "Cancel". "Delete" needs two clicks ("Click again to delete"). An edited comment shows `(edited)` next to the age. Question and answer comments do not change.
 - **Answer form**: when the task is in `awaiting_human`, the last question shows a form. Each question shows its header, the text, radios (one choice) or checkboxes (many choices) with the option descriptions, and an "Other answer…" field. "Send answer" sends all answers. The task goes back to `doing`. A rule error shows under the form.

@@ -29,8 +29,8 @@ The handshake sends these instructions to the agent:
 | `next_task` | `project?`, `query?` | Full task, or `no task ready in <key>` (with a query: `no task ready in <key> for <query>`). |
 | `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
 | `get_task` | `id` | Full task with description and comments. |
-| `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`), `status?` (`todo`/`backlog`), `waits_on?`, `project?` | The new task line. |
-| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?` | The task line. All changes run in one transaction. |
+| `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `project?` | The new task line. |
+| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?` | The task line. All changes run in one transaction. `steps` replaces the whole list. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 1–300) | Blocks. The answers, or `no answer after <n>s; ...`. See [Questions](#questions). |
 | `wait_for_decision` | `id`, `timeout_s?` (default 120, range 1–300) | The answers, or `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. |
 | `update_comment` | `id`, `comment_id`, `body` | Edits one of your `note` comments. Reply: `<id> comment #<n> updated`. |
@@ -85,7 +85,7 @@ api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
 
 Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(ready)`), `comments:3`.
 
-Full task (`get_task`, `next_task`): the task line, the creator and age, a line `in <status> for <age>` for the time in the current column, a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`), the description, then one line per comment. The `changes:` block is absent when the task has no changes.
+Full task (`get_task`, `next_task`): the task line, the creator and age, a line `in <status> for <age>` for the time in the current column, a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`), the description, the steps, then one line per comment. The `changes:` block is absent when the task has no changes. The steps block has the form `steps:` with `- [ ] text` for an open step and `- [x] text` for a done step. It is absent when the task has no steps.
 
 Each comment line starts with `#<comment id>`: `- #12 claude 3h ago: note text`. An edited comment shows `(edited)` after the age: `- #12 claude 3h ago (edited): note text`. A question or answer comment has `QUESTION` or `ANSWER` after the age.
 

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kartaro_core::{Actor, Answer, NewTask, Service, TaskUpdate};
+use kartaro_core::{Actor, Answer, NewTask, Service, Step, TaskUpdate};
 use kartaro_mcp::KartaroMcp;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -256,6 +256,51 @@ async fn get_task_shows_five_changes() {
     assert!(list[0].contains("title t5→t6 by human"), "{out}");
     assert!(list[4].contains("title t1→t2 by human"), "{out}");
     assert!(!out.contains("t0→t1"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn steps_in_create_update_and_get() {
+    let db = temp_db("steps");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(
+        &client,
+        "create_task",
+        json!({"project": "api", "title": "Plan", "steps": [{"text": "one"}, {"text": "two", "done": true}]}),
+    )
+    .await;
+    assert!(!e && out.starts_with("created api#1 [todo] Plan"), "{out}");
+    assert!(!out.contains("steps"), "the task line does not show steps: {out}");
+
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e && out.contains("\n\nsteps:\n- [ ] one\n- [x] two"), "{out}");
+
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "steps": [{"text": "one", "done": true}]})).await;
+    assert!(!e && out.starts_with("api#1 [todo] Plan"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains("\n\nsteps:\n- [x] one") && !out.contains("- [ ] one"), "{out}");
+
+    let (e, _) = call(&client, "update_task", json!({"id": "api#1", "steps": []})).await;
+    assert!(!e);
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("steps:"), "{out}");
+
+    // The core API returns the same steps.
+    svc.update_task(
+        &Actor::Human,
+        "api#1",
+        TaskUpdate { steps: Some(vec![Step { text: "x".into(), done: true }]), ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(svc.task("api#1").unwrap().steps, vec![Step { text: "x".into(), done: true }]);
 
     client.cancel().await.unwrap();
 }

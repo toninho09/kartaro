@@ -5,12 +5,13 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Window, div, px};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{Actor, CommentKind, Status, TaskUpdate, age, now};
+use kartaro_core::{Actor, CommentKind, Status, Step, TaskUpdate, age, now};
 
 use super::{KartaroApp, dot, question, section_label};
 use crate::theme;
@@ -90,7 +91,8 @@ impl KartaroApp {
             .child(property("Owner", owner, cx))
             .child(property("Human only", human.into_any_element(), cx))
             .child(property("Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
-            .child(property("Waits on", self.waits_field(&t.waits_on, t.waiting, cx), cx));
+            .child(property("Waits on", self.waits_field(&t.waits_on, t.waiting, cx), cx))
+            .child(property("Steps", self.steps_field(cx), cx));
         if !d.blocks.is_empty() {
             let links = ref_links(d.blocks.iter().map(|b| (b.reference.as_str(), Some(b.status))), cx);
             properties = properties.child(property("Blocks", links, cx));
@@ -373,6 +375,71 @@ impl KartaroApp {
     }
 
     // -------------------------------------------------------- comment editing
+
+    /// Adds a step from the step input to the checklist of the open task.
+    pub(super) fn add_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.step_input.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        self.steps.push(Step { text, done: false });
+        self.step_input.update(cx, |s, cx| s.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// Marks a step of the open task as done or not done.
+    fn set_step_done(&mut self, index: usize, done: bool, cx: &mut Context<Self>) {
+        if let Some(step) = self.steps.get_mut(index) {
+            step.done = done;
+            cx.notify();
+        }
+    }
+
+    /// Removes a step of the open task.
+    fn remove_step(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.steps.len() {
+            self.steps.remove(index);
+            cx.notify();
+        }
+    }
+
+    /// The checklist of the open task: a checkbox for each step, a field and "Add", and a remove button.
+    fn steps_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = v_flex().gap_1();
+        for (i, step) in self.steps.iter().enumerate() {
+            list = list.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Checkbox::new(("step", i))
+                            .checked(step.done)
+                            .label(step.text.clone())
+                            .on_click(cx.listener(move |this, value: &bool, _, cx| this.set_step_done(i, *value, cx))),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new(("remove-step", i))
+                            .icon(IconName::Close)
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Remove step")
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_step(i, cx))),
+                    ),
+            );
+        }
+        list.child(
+            h_flex().gap_2().child(div().flex_1().child(Input::new(&self.step_input).small())).child(
+                Button::new("add-step")
+                    .icon(IconName::Plus)
+                    .label("Add")
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.add_step(window, cx))),
+            ),
+        )
+        .into_any_element()
+    }
 
     fn start_edit_comment(&mut self, id: i64, body: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_comment = Some(id);

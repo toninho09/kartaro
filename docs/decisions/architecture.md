@@ -83,3 +83,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The table `task_changes` (migration 6) holds the history of a task. `update_task` writes one row for each changed field: `status`, `priority`, `tags`, `owner`, `title`. Description and `waits_on` do not write a row. `create_task` does not write a row. The rows are in the same transaction as the event (A-03). The values are text for display (`todo`, `P1` or `none`, `api, ui` or `none`, owner name or `none`). The history is not read from `events`, because `events` is pruned (5,000 rows) and has no actor. `task_detail` returns the changes newest first. `get_task` shows the 5 most recent; the task dialog shows all.
 - **Reason**: The human and the agent see who changed what and when, for example `status todo→doing by claude · 2h ago`.
+
+## A-15 — Steps of a task
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A task has a list of steps (`text`, `done`) in `tasks.steps` as JSON (migration 7). `create_task` and `update_task` set the whole list. An empty list clears it. There is no extra validation. Steps are not in `task_changes`. `list_tasks` and `task_detail` return the steps. `get_task` shows a `steps:` block with `- [ ]` or `- [x]`. The card shows `done/total` with a checklist icon when the task has steps. The task dialog edits the list and saves it with "Save".
+- **Reason**: Agents and humans mark the steps of a task. The task line stays short; `get_task` gives the details.

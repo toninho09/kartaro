@@ -250,6 +250,17 @@ fn card(t: &Task, selected: bool, in_selection: bool, cx: &Context<KartaroApp>) 
     });
     let awaiting = t.status == Status::AwaitingHuman;
     let in_column = div().flex_none().text_xs().text_color(muted).child(age(t.status_at, now()));
+    let steps = (!t.steps.is_empty()).then(|| {
+        let done = t.steps.iter().filter(|s| s.done).count();
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .items_center()
+            .text_xs()
+            .text_color(muted)
+            .child(Icon::new(gpui_kit_assets::IconName::ListChecks).xsmall())
+            .child(div().child(format!("{done}/{}", t.steps.len())))
+    });
 
     h_flex()
         .size_full()
@@ -291,7 +302,14 @@ fn card(t: &Task, selected: bool, in_selection: bool, cx: &Context<KartaroApp>) 
                         .children(priority),
                 )
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(t.title.clone()))
-                .child(h_flex().gap_2().child(div().flex_1().min_w_0().child(meta)).child(in_column).children(owner)),
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().child(meta))
+                        .children(steps)
+                        .child(in_column)
+                        .children(owner),
+                ),
         )
 }
 

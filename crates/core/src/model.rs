@@ -150,6 +150,9 @@ pub struct Task {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on: Vec<String>,
+    /// The checklist steps of the task.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
     /// `true` when a task in `waits_on` is not finished.
     pub waiting: bool,
     pub comments: i64,
@@ -163,6 +166,14 @@ impl Task {
     pub fn effective_priority(&self) -> u8 {
         self.priority.unwrap_or(DEFAULT_PRIORITY)
     }
+}
+
+/// One step of the checklist of a task.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub text: String,
+    #[serde(default)]
+    pub done: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -389,6 +400,7 @@ pub struct NewTask {
     /// Visible IDs, for example `api#3`.
     pub waits_on: Vec<String>,
     pub human: bool,
+    pub steps: Vec<Step>,
 }
 
 /// Changes for one task. `None` means "do not change".
@@ -403,6 +415,8 @@ pub struct TaskUpdate {
     pub priority: Option<Option<u8>>,
     pub waits_on: Option<Vec<String>>,
     pub human: Option<bool>,
+    /// Replaces the whole checklist.
+    pub steps: Option<Vec<Step>>,
     /// Only the GUI sets this (drag and drop).
     pub position: Option<f64>,
 }
@@ -417,6 +431,7 @@ impl TaskUpdate {
             && self.priority.is_none()
             && self.waits_on.is_none()
             && self.human.is_none()
+            && self.steps.is_none()
             && self.position.is_none()
     }
 }
