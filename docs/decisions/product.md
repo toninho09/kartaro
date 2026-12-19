@@ -90,3 +90,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A task has `tasks.lease_at`, the time of the last signal from the owner agent (migration 9; NULL when there is none). `LEASE_SECS` = 7200 (2 h). The lease is set at the claim (`next_task`) and renews on a write of the owner agent on the task (`update_task`, a comment, `ask_human`) and on `heartbeat`. `heartbeat(actor, reference)` renews only for the owner agent and records the event `task.heartbeat`; the MCP reply is `lease of <id> renews for 2h`. An expired lease (`signal_age(now) > LEASE_SECS`) only warns: the card shows a warning-colored clock icon with the tooltip `No signal from <owner> for <age>`, and `get_task` adds the line `No signal from <owner> for <age>`. Nothing moves by itself; the human uses Release.
 - **Reason**: A session that stops leaves a card in doing with no sign. The warning shows it, and a long task can renew the lease.
+
+## P-16 — Work log of a task
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A task has a work log: short lines of what was done, separate from the comments (table `work_log`, migration 10). A human and an agent write a line with `Service::add_log(actor, reference, body)`; each line stores its author (`author_kind`, `author`). The log is append-only: no edit and no delete. A line uses the comment rules (`check_comment`: not empty, at most 16 KiB); an agent writes by the comment rules of `update_task`. `add_log` is one `IMMEDIATE` transaction with the event `task.log`; a line of the owner agent renews the lease (P-15). `get_task` shows all lines at the end in a `Log:` block as `- <author> <HH:MM UTC> <text>`. The MCP tool is `log(reference, text)` (`logged <id>`); the CLI command is `kartaro log <id> <text>`; the task dialog shows a "Log" section after Activity with a field and "Add log".
+- **Reason**: The human sees the steps of the work without reading a large comment. Separate lines stay short and in order.

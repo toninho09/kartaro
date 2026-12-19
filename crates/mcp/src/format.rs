@@ -25,6 +25,17 @@ pub fn heartbeat(reference: &str) -> String {
     format!("lease of {reference} renews for {}h", LEASE_SECS / 3600)
 }
 
+/// The reply of `log`: `logged api#12` (P-16).
+pub fn logged(reference: &str) -> String {
+    format!("logged {reference}")
+}
+
+/// The UTC time of a timestamp as `HH:MM`.
+fn hhmm(ts: i64) -> String {
+    let secs = ts.rem_euclid(86_400);
+    format!("{:02}:{:02}", secs / 3600, (secs % 3600) / 60)
+}
+
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
 /// Fields with default values are left out.
 pub fn task_line(t: &Task) -> String {
@@ -107,6 +118,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
                     }
                 }
             }
+        }
+    }
+    if !d.logs.is_empty() {
+        s.push_str("\n\nLog:");
+        for entry in &d.logs {
+            let _ = write!(s, "\n- {} {} {}", entry.author, hhmm(entry.created_at), entry.body);
         }
     }
     s

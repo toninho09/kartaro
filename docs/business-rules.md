@@ -95,6 +95,15 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - `heartbeat(actor, reference)` renews `lease_at` and records the event `task.heartbeat`. Only the owner agent sends it; another actor gives `only the owner can send a heartbeat for <id>`.
 - The lease expires after `LEASE_SECS` = 7200 s (2 h) without a signal: `signal_age(now) > LEASE_SECS`. An expired lease is only a warning: the card shows a clock icon and `get_task` shows the line `No signal from <owner> for <age>`. Nothing moves by itself. The human uses Release (move to `todo`) to take the task.
 
+## 13. Work log
+
+- A task has a work log: short lines of what was done, separate from the comments (P-16).
+- A human and an agent add a line with `add_log(actor, reference, body)`. The author is stored in each line (`author_kind` and `author`).
+- The log is append-only. No one edits or deletes a line. A deleted task deletes its lines (`ON DELETE CASCADE`).
+- A line has the comment rules: `check_comment` (not empty, at most 16 KiB). An agent follows the comment rules of `update_task`: any agent adds a line to any task.
+- `add_log` runs in one `IMMEDIATE` transaction and records the event `task.log`. A line of the owner agent renews the lease (rule 12).
+- `logs(task_id)` and `task_detail` return the lines, oldest first.
+
 ## Other rules
 
 | Rule | Error text |

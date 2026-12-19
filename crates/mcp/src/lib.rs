@@ -61,6 +61,14 @@ pub struct HeartbeatArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct LogArgs {
+    /// Task ID, for example `api#12`.
+    pub reference: String,
+    /// One short line of work, for example `make check: ok`.
+    pub text: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct CreateArgs {
     pub title: String,
     /// Markdown.
@@ -464,6 +472,17 @@ impl KartaroMcp {
         self.with(|svc| {
             let t = svc.heartbeat(&actor, &args.reference)?;
             Ok(format::heartbeat(&t.reference))
+        })
+    }
+
+    #[tool(
+        description = "Add one short line to the work log of a task. Use it for the steps of the work, separate from comments. The log is append-only."
+    )]
+    async fn log(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<LogArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer));
+        self.with(|svc| {
+            svc.add_log(&actor, &args.reference, &args.text)?;
+            Ok(format::logged(&args.reference))
         })
     }
 

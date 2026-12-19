@@ -125,6 +125,18 @@ ALTER TABLE projects ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
     r#"
 ALTER TABLE tasks ADD COLUMN lease_at INTEGER;
 "#,
+    // 10: the work log of a task: short lines, append-only (P-16).
+    r#"
+CREATE TABLE work_log (
+    id          INTEGER PRIMARY KEY,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    author_kind TEXT NOT NULL,
+    author      TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX work_log_task ON work_log(task_id, id);
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

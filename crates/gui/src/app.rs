@@ -254,6 +254,8 @@ pub struct KartaroApp {
     reply: Entity<TextareaState>,
     /// The text of the comment that is in edit mode.
     comment_edit: Entity<TextareaState>,
+    /// The text of a new line of the work log.
+    log_text: Entity<TextareaState>,
     /// The answer form for the open question of the task dialog.
     answer_form: Option<Entity<AnswerForm>>,
     palette: Option<PaletteState>,
@@ -330,6 +332,7 @@ impl KartaroApp {
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14).placeholder("Add a description…"));
         let reply = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a comment…"));
         let comment_edit = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Edit comment…"));
+        let log_text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Add a log line…"));
         let selection_tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example backend"));
         let step_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a step"));
 
@@ -434,6 +437,7 @@ impl KartaroApp {
             description,
             reply,
             comment_edit,
+            log_text,
             answer_form: None,
             palette: None,
             project_form: None,

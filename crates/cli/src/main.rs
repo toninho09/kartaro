@@ -112,6 +112,13 @@ enum Cmd {
         /// Comment text. Use `-` to read the text from stdin.
         text: String,
     },
+    /// Add a line to the work log of a task.
+    Log {
+        /// Task ID, for example api#12.
+        id: String,
+        /// Log text. Use `-` to read the text from stdin.
+        text: String,
+    },
     /// Move a task to done.
     Done {
         /// Task ID, for example api#12.
@@ -290,6 +297,17 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             let up = TaskUpdate { comment: Some(body), ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
             println!("{}", kartaro_mcp::task_line(&t));
+        }
+        Cmd::Log { id, text } => {
+            let body = if text == "-" {
+                let mut s = String::new();
+                std::io::stdin().read_to_string(&mut s).context("cannot read the log text from stdin")?;
+                s
+            } else {
+                text
+            };
+            svc.add_log(&Actor::Human, &id, &body)?;
+            println!("logged {id}");
         }
         Cmd::Done { id } => {
             let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };

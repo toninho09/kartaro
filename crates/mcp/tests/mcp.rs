@@ -41,7 +41,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 12);
+    assert_eq!(tools.len(), 13);
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
@@ -412,6 +412,32 @@ async fn heartbeat_and_no_signal_line() {
     assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!out.contains("No signal from claude"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn log_and_get_task_block() {
+    let db = temp_db("log");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "log", json!({"reference": "api#1", "text": "make check: ok"})).await;
+    assert!(!e && out == "logged api#1", "{out}");
+    let (e, out) = call(&client, "log", json!({"reference": "api#1", "text": " "})).await;
+    assert!(e && out.contains("cannot be empty"), "{out}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let log_block = out.split("\n\nLog:\n").nth(1).unwrap_or("");
+    assert!(log_block.starts_with("- pi "), "{log_block}");
+    assert!(log_block.ends_with(" make check: ok"), "{log_block}");
 
     client.cancel().await.unwrap();
 }

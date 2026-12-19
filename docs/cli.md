@@ -22,6 +22,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro list [query] [-p <key>]` | List tasks, one line each. Default query: `is:open`. `-p all` = all projects. |
 | `kartaro move <id> <status> [-c <text>]` | Move a task to a status, with an optional comment. |
 | `kartaro comment <id> <text>` | Add a comment. The text `-` reads the comment from stdin. |
+| `kartaro log <id> <text>` | Add a line to the work log of the task. The text `-` reads the line from stdin. |
 | `kartaro done <id>` | Move a task to `done`. |
 | `kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]` | Print one event per line as the board changes. Stops with Ctrl-C. |
 | `kartaro open <id>` | Open the task dialog in the board GUI. Starts the GUI when it is closed. |
@@ -43,12 +44,12 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 
 Output: the task line, for example `api#1 [todo] Fix login`.
 
-## `list`, `move`, `comment`, `done`
+## `list`, `move`, `comment`, `log`, `done`
 
 These commands call `Service` directly, with `Actor::Human`. They do not use the MCP server.
 
 - `list` prints `task_line` for each task, in board order. Without `-p`, it uses the project of the current repo. Without a query, it uses `is:open`.
-- `move`, `comment` and `done` print the task line of the changed task.
+- `move`, `comment` and `done` print the task line of the changed task. `log` prints `logged <id>`.
 - An error gives exit code 1 and the message of the Service on stderr.
 
 ## `watch`

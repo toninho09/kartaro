@@ -234,6 +234,22 @@ fn load_changes(conn: &Connection, task_id: i64) -> Result<Vec<TaskChange>, Erro
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+fn load_logs(conn: &Connection, task_id: i64) -> Result<Vec<WorkLogEntry>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, author_kind, author, body, created_at FROM work_log WHERE task_id = ?1 ORDER BY id",
+    )?;
+    let rows = stmt.query_map([task_id], |r| {
+        Ok(WorkLogEntry {
+            id: r.get(0)?,
+            author_kind: r.get(1)?,
+            author: r.get(2)?,
+            body: r.get(3)?,
+            created_at: r.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
 fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, author, author_kind, kind, body, data, created_at, edited_at FROM comments
@@ -559,7 +575,13 @@ impl Service {
         let comment_list = load_comments(&self.conn, task.id)?;
         let blocks = load_blocks(&self.conn, task.id)?;
         let changes = load_changes(&self.conn, task.id)?;
-        Ok(TaskDetail { task, comment_list, blocks, changes })
+        let logs = load_logs(&self.conn, task.id)?;
+        Ok(TaskDetail { task, comment_list, blocks, changes, logs })
+    }
+
+    /// The work log of the task `task_id`, oldest first.
+    pub fn logs(&self, task_id: i64) -> Result<Vec<WorkLogEntry>, Error> {
+        load_logs(&self.conn, task_id)
     }
 
     /// Lists tasks that match `query`. `project_id = None` means all projects.
@@ -970,6 +992,38 @@ impl Service {
         record(&tx, "comment.deleted", task.project_id, Some(task.id))?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Adds a line to the work log of a task (P-16). The log is append-only.
+    /// A line of the owner agent renews the lease.
+    pub fn add_log(&mut self, actor: &Actor, reference: &str, body: &str) -> Result<WorkLogEntry, Error> {
+        check_comment(body)?;
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let ts = now();
+        let (author_kind, author) = match actor {
+            Actor::Human => ("human", "human"),
+            Actor::Agent(name) => ("agent", name.as_str()),
+        };
+        tx.execute(
+            "INSERT INTO work_log (task_id, author_kind, author, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![task.id, author_kind, author, body, ts],
+        )?;
+        let id = tx.last_insert_rowid();
+        if let Actor::Agent(me) = actor
+            && task.owner.as_deref() == Some(me.as_str())
+        {
+            tx.execute("UPDATE tasks SET lease_at = ?1 WHERE id = ?2", params![ts, task.id])?;
+        }
+        record(&tx, "task.log", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(WorkLogEntry {
+            id,
+            author_kind: author_kind.into(),
+            author: author.into(),
+            body: body.into(),
+            created_at: ts,
+        })
     }
 
     pub fn delete_task(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {

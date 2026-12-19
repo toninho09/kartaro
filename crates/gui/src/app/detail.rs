@@ -293,6 +293,38 @@ impl KartaroApp {
         if d.changes.is_empty() && d.comment_list.is_empty() {
             activity = activity.child(muted("No activity yet", cx));
         }
+        let now_ts = kartaro_core::now();
+        let mut log = v_flex().gap_2();
+        if d.logs.is_empty() {
+            log = log.child(muted("No log lines yet", cx));
+        }
+        for entry in &d.logs {
+            log = log.child(
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .text_sm()
+                    .child(owner_chip(&entry.author, ("log-author", entry.id as u64)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("{} ago", age(entry.created_at, now_ts))),
+                    )
+                    .child(div().flex_1().min_w_0().child(entry.body.clone())),
+            );
+        }
+        let log_section =
+            v_flex().gap_2().child(section_label("Log", cx)).child(log).child(Textarea::new(&self.log_text)).child(
+                h_flex().justify_end().child(
+                    Button::new("add-log")
+                        .label("Add log")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.send_log(window, cx))),
+                ),
+            );
 
         let created = format!("Created by {} · {} ago", t.created_by, age(t.created_at, now));
         let delete_label = if self.confirm_delete { "Click again to delete" } else { "Delete" };
@@ -358,6 +390,7 @@ impl KartaroApp {
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(created))
                     .child(activity),
             )
+            .child(log_section)
             .into_any_element()
     }
 
@@ -589,6 +622,14 @@ impl KartaroApp {
     fn cancel_edit_comment(&mut self, cx: &mut Context<Self>) {
         self.editing_comment = None;
         cx.notify();
+    }
+
+    fn send_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
+        let body = self.log_text.read(cx).value().trim().to_string();
+        if self.write(cx, |svc| svc.add_log(&Actor::Human, &reference, &body)) {
+            self.log_text.update(cx, |s, cx| s.set_value("", window, cx));
+        }
     }
 
     fn save_edit_comment(&mut self, id: i64, cx: &mut Context<Self>) {

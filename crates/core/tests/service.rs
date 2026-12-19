@@ -630,4 +630,30 @@ fn lease_renews_on_owner_writes_and_heartbeat() {
     let qs = [Question { header: "Q".into(), question: "Which?".into(), options: vec![], multi_select: false }];
     let t = s.ask_human("claude", "api#1", &qs).unwrap();
     assert!(t.lease_at.unwrap() > old);
+
+    // A log line of the owner renews the lease too.
+    age_lease();
+    s.add_log(&agent("claude"), "api#1", "step").unwrap();
+    assert!(s.task("api#1").unwrap().lease_at.unwrap() > old);
+}
+
+#[test]
+fn work_log_is_append_only_in_order() {
+    let mut s = setup();
+    let t = add(&mut s, "x", |_| {});
+    s.next_task("claude", pid(&s), "").unwrap();
+    let before = s.last_seq().unwrap();
+    s.add_log(&Actor::Human, "api#1", "start").unwrap();
+    s.add_log(&agent("other"), "api#1", "note").unwrap();
+    s.add_log(&agent("claude"), "api#1", "make check: ok").unwrap();
+    let logs = s.logs(t.id).unwrap();
+    assert_eq!(logs.iter().map(|l| l.body.as_str()).collect::<Vec<_>>(), ["start", "note", "make check: ok"]);
+    assert_eq!(logs.iter().map(|l| l.author.as_str()).collect::<Vec<_>>(), ["human", "other", "claude"]);
+    assert_eq!(logs[1].author_kind, "agent");
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 3);
+    assert!(events.iter().all(|e| e.kind == "task.log"));
+    assert!(s.add_log(&Actor::Human, "api#1", "  ").is_err());
+    assert!(s.add_log(&Actor::Human, "api#1", &"x".repeat(20_000)).is_err());
+    assert_eq!(s.task_detail("api#1").unwrap().logs, logs);
 }

@@ -102,7 +102,13 @@ mod tests {
 
     #[test]
     fn markdown_without_comments() {
-        let detail = TaskDetail { task: task(), comment_list: Vec::new(), blocks: Vec::new(), changes: Vec::new() };
+        let detail = TaskDetail {
+            task: task(),
+            comment_list: Vec::new(),
+            blocks: Vec::new(),
+            changes: Vec::new(),
+            logs: Vec::new(),
+        };
         assert_eq!(
             task_markdown(&detail),
             "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\n\n## Description\n\nUsers see a timeout.\n"
@@ -117,7 +123,8 @@ mod tests {
         t.tags = Vec::new();
         t.waits_on = Vec::new();
         t.description = "  ".into();
-        let detail = TaskDetail { task: t, comment_list: Vec::new(), blocks: Vec::new(), changes: Vec::new() };
+        let detail =
+            TaskDetail { task: t, comment_list: Vec::new(), blocks: Vec::new(), changes: Vec::new(), logs: Vec::new() };
         assert_eq!(task_markdown(&detail), "# Fix login\n\napi#12 · Doing\n");
     }
 
@@ -128,6 +135,7 @@ mod tests {
             comment_list: vec![comment("claude", "Hello", 0), comment("human", "Hi", 3_661)],
             blocks: Vec::new(),
             changes: Vec::new(),
+            logs: Vec::new(),
         };
         assert_eq!(
             task_markdown(&detail),

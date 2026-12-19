@@ -73,5 +73,6 @@ No missing items.
 - Tooltips (G-41): icons (Agent/Human, waiting link, age), `+`/`⌘K`, tag and priority chips, cut card titles.
 - Pause a project (P-14): `projects.paused` (migration 8), `Service::set_paused` + event `project.paused`, MCP `next_task` reply, GUI header button, palette commands, sidebar pause mark.
 - Lease of the claim (P-15): `tasks.lease_at` (migration 9), `LEASE_SECS` = 7200, renews on owner writes and `heartbeat`, event `task.heartbeat`, MCP `heartbeat` tool + `get_task` no-signal line, GUI card clock icon, core and MCP tests.
+- Work log (P-16): `work_log` table (migration 10), `Service::add_log`/`logs` + event `task.log`, MCP `log` tool + `get_task` Log block, CLI `kartaro log`, GUI Log section in the task dialog, core and MCP tests.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

@@ -356,6 +356,18 @@ pub struct TaskDetail {
     pub blocks: Vec<Blocked>,
     /// The changes from `update_task`, newest first.
     pub changes: Vec<TaskChange>,
+    /// The lines of the work log, oldest first.
+    pub logs: Vec<WorkLogEntry>,
+}
+
+/// One line of the work log of a task. The lines are append-only.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WorkLogEntry {
+    pub id: i64,
+    pub author_kind: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: i64,
 }
 
 /// One change of a task from `update_task`: status, priority, tags, owner or title.

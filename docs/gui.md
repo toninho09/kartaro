@@ -129,6 +129,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Delete a task | Task dialog "Delete", then "Click again to delete". |
 | Answer a question | The form in Activity: options, "Other answer…", then "Send answer". |
 | Comment | The text area at the bottom, then "Comment". |
+| Add a log line | Task dialog "Log" section: the field, then "Add log". |
 | Close a dialog | "×" at the top, `Esc` or a click outside. |
 | Close an error | "×" on the toast. |
 
@@ -166,6 +167,7 @@ Open it with `Enter` or a click on a card.
 - **Activity**: who created the task, then the changes from `update_task` (newest first, all of them), then the comments, oldest first, with a `Bot` or `User` icon and the age. The author of a comment uses the same chip as the owner (G-32). A change line has the format `status todo→doing by claude · 2h ago`. A question has an orange mark. The text of a note and of a question renders Markdown and task references are links (G-27). A `note` comment shows "Edit" and "Delete" on hover. "Edit" shows an input with "Save" and "Cancel". "Delete" needs two clicks ("Click again to delete"). An edited comment shows `(edited)` next to the age. Question and answer comments do not change.
 - **Answer form**: when the task is in `awaiting_human`, the last question shows a form. Each question shows its header, the text, radios (one choice) or checkboxes (many choices) with the option descriptions, and an "Other answer…" field. "Send answer" sends all answers. The task goes back to `doing`. A rule error shows under the form.
 - Answered questions show the options. The selected options have the accent color and a check.
+- **Log**: after Activity, the lines of the work log, oldest first, with the author chip (G-32) and the age. The lines are append-only: there is no edit or delete. A field and "Add log" add a line with `Service::add_log` and `Actor::Human` (P-16).
 - The reply box is at the bottom of the dialog. It does not scroll with the body. It adds a comment.
 - With the focus on the dialog (not in a field), `j`/`k` or the up/down arrows show the next or the previous card of the same column. Click an empty part of the dialog to move the focus out of a field.
 
