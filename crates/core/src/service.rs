@@ -630,6 +630,45 @@ impl Service {
         Ok(rows.collect::<Result<HashSet<_>, _>>()?)
     }
 
+    /// The recent activity of the agents: changes and comments, newest first (G-44).
+    pub fn activity(&self, limit: usize) -> Result<Vec<ActivityItem>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT kind, reference, project, title, author, field, old_value, new_value, status, created_at
+             FROM (
+               SELECT CASE WHEN c.field = 'status' THEN 'moved' ELSE 'changed' END AS kind,
+                      p.key || '#' || t.number AS reference, p.key AS project, t.title,
+                      c.actor_name AS author, c.field AS field, c.old_value, c.new_value,
+                      t.status AS status, c.created_at, c.id AS source_id
+               FROM task_changes c JOIN tasks t ON t.id = c.task_id JOIN projects p ON p.id = t.project_id
+               WHERE c.actor_kind = 'agent'
+               UNION ALL
+               SELECT CASE m.kind WHEN 'question' THEN 'question' WHEN 'answer' THEN 'answer' ELSE 'comment' END,
+                      p.key || '#' || t.number, p.key, t.title,
+                      m.author, '' AS field, '' AS old_value, '' AS new_value,
+                      t.status, m.created_at, m.id
+               FROM comments m JOIN tasks t ON t.id = m.task_id JOIN projects p ON p.id = t.project_id
+               WHERE m.author_kind = 'agent'
+             )
+             ORDER BY created_at DESC, source_id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit as i64], |r| {
+            let status: String = r.get(8)?;
+            Ok(ActivityItem {
+                kind: r.get(0)?,
+                reference: r.get(1)?,
+                project: r.get(2)?,
+                title: r.get(3)?,
+                author: r.get(4)?,
+                field: r.get(5)?,
+                old_value: r.get(6)?,
+                new_value: r.get(7)?,
+                status: Status::parse(&status).unwrap_or(Status::Todo),
+                created_at: r.get(9)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Lists tasks that match `query`. `project_id = None` means all projects.
     /// The order is board order (status, then position), or the `sort:` order of the query.
     /// `limit` is the maximum number of tasks.

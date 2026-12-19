@@ -1,0 +1,127 @@
+//! The activity center: the bell in the header and the panel of agent activity (G-44).
+
+use gpui::prelude::*;
+use gpui::{ClickEvent, Context, div, px};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
+use kartaro_core::{ActivityItem, Status, now};
+
+use super::KartaroApp;
+
+/// The filter of the activity panel.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ActivityFilter {
+    /// All activity of the agents.
+    #[default]
+    All,
+    /// Only tasks in `awaiting_human` or `review`.
+    NeedsAction,
+}
+
+impl KartaroApp {
+    /// The number of activity items newer than the last bell opening (G-44).
+    pub(super) fn unread_activity(&self) -> usize {
+        self.activity.iter().filter(|a| self.config.gui.activity_seen_at.is_none_or(|seen| a.created_at > seen)).count()
+    }
+
+    /// Opens or closes the activity panel. An open marks all items as read.
+    pub(super) fn toggle_activity(&mut self, cx: &mut Context<Self>) {
+        self.activity_open = !self.activity_open;
+        if self.activity_open {
+            self.activity_filter = ActivityFilter::All;
+            self.config.gui.activity_seen_at = Some(now());
+            if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
+                self.error(e.to_string(), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The panel under the bell: the last 100 items of the agents, newest first (G-44).
+    pub(super) fn render_activity_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let now_ts = now();
+        let seen = self.config.gui.activity_seen_at;
+        let filter = self.activity_filter;
+        let items: Vec<ActivityItem> = self
+            .activity
+            .iter()
+            .filter(|a| match filter {
+                ActivityFilter::All => true,
+                ActivityFilter::NeedsAction => matches!(a.status, Status::AwaitingHuman | Status::Review),
+            })
+            .cloned()
+            .collect();
+        let all_active = filter == ActivityFilter::All;
+        let needs_active = filter == ActivityFilter::NeedsAction;
+
+        let mut list = v_flex().id("activity-list").max_h(px(380.)).overflow_y_scroll().gap_0p5();
+        if items.is_empty() {
+            list = list.child(div().p_2().text_sm().text_color(theme.muted_foreground).child("No activity yet"));
+        }
+        for (i, item) in items.into_iter().enumerate() {
+            let reference = item.reference.clone();
+            let unread = seen.is_none_or(|s| item.created_at > s);
+            list = list.child(
+                h_flex()
+                    .id(("activity-item", i))
+                    .gap_2()
+                    .items_center()
+                    .px_2()
+                    .py_1p5()
+                    .rounded(theme.radius)
+                    .cursor_pointer()
+                    .text_sm()
+                    .hover(|d| d.bg(theme.accent))
+                    .when(unread, |d| {
+                        d.child(
+                            div().size(px(6.)).flex_none().rounded_full().bg(crate::theme::hex(crate::theme::ACCENT)),
+                        )
+                    })
+                    .child(div().flex_1().min_w_0().truncate().child(item.line(now_ts)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.activity_open = false;
+                        let reference = reference.clone();
+                        this.open_reference(&reference, window, cx);
+                    })),
+            );
+        }
+
+        v_flex()
+            .id("activity-panel")
+            .occlude()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .absolute()
+            .top(px(46.))
+            .right(px(10.))
+            .w(px(380.))
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_2xl()
+            .p_2()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(Button::new("activity-all").label("All").small().when(!all_active, |b| b.ghost()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.activity_filter = ActivityFilter::All;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        Button::new("activity-needs-action")
+                            .label("Needs action")
+                            .small()
+                            .when(!needs_active, |b| b.ghost())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.activity_filter = ActivityFilter::NeedsAction;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(list)
+    }
+}

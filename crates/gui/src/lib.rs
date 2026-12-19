@@ -32,6 +32,8 @@ pub struct RunOptions {
     pub group: Option<String>,
     /// Put this text in the filter box before the screenshot.
     pub filter: Option<String>,
+    /// Open the activity panel before the screenshot.
+    pub activity: bool,
     /// Show the board of this project key.
     pub project: Option<String>,
     /// Use this theme for this run only. The GUI does not save it.

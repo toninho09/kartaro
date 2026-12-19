@@ -37,6 +37,10 @@ struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
+    /// With --screenshot: open the activity panel first.
+    #[cfg(feature = "screenshot")]
+    #[arg(long)]
+    activity: bool,
     /// Show the board of this project key.
     #[arg(long, value_name = "KEY")]
     project: Option<String>,
@@ -225,6 +229,7 @@ fn main() -> Result<()> {
                 opts.select = cli.select;
                 opts.group = cli.group;
                 opts.filter = cli.filter;
+                opts.activity = cli.activity;
             }
             let svc = Service::open(&path)?;
             kartaro_gui::mark("db open");

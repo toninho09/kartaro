@@ -702,3 +702,32 @@ fn unread_marks_agent_activity_and_mark_seen_clears_it() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].kind, "seen");
 }
+
+#[test]
+fn activity_lists_agent_changes_and_comments_newest_first() {
+    let mut s = setup();
+    let t = add(&mut s, "x", |_| {});
+    // A human change is not in the activity.
+    s.update_task(&Actor::Human, &t.reference, TaskUpdate { title: Some("human".into()), ..Default::default() })
+        .unwrap();
+    assert!(s.activity(100).unwrap().is_empty());
+    // An agent status change is a move.
+    s.update_task(&agent("claude"), &t.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    // An agent comment.
+    s.update_task(&agent("pi"), &t.reference, TaskUpdate { comment: Some("working".into()), ..Default::default() })
+        .unwrap();
+    let items = s.activity(100).unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].kind, "comment");
+    assert_eq!(items[0].author, "pi");
+    assert_eq!(items[0].reference, t.reference);
+    assert!(items.iter().all(|i| i.author == "pi" || i.author == "claude"));
+    let moved = items.iter().find(|i| i.kind == "moved").unwrap();
+    assert_eq!(moved.author, "claude");
+    assert_eq!(moved.reference, t.reference);
+    assert_eq!(moved.old_value, "todo");
+    assert_eq!(moved.new_value, "doing");
+    assert_eq!(s.activity(1).unwrap().len(), 1);
+}

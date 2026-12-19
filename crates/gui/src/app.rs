@@ -1,5 +1,6 @@
 //! The board window: state, data and actions. The views are in the submodules.
 
+mod activity;
 pub(crate) mod answer_window;
 mod board;
 mod copy;
@@ -28,7 +29,9 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
-use kartaro_core::{Actor, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, db, now, repo};
+use kartaro_core::{
+    ActivityItem, Actor, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, db, now, repo,
+};
 
 use crate::{RunOptions, notify, sound, theme};
 use palette::PaletteState;
@@ -304,6 +307,10 @@ pub struct KartaroApp {
     doing_count: usize,
     /// The tasks with unseen agent changes or comments (G-43).
     unread: HashSet<i64>,
+    /// The recent activity of the agents, newest first (G-44).
+    activity: Vec<ActivityItem>,
+    activity_open: bool,
+    activity_filter: activity::ActivityFilter,
     /// The number of cards of the current view without the search filter (G-36).
     filter_total: usize,
     /// The agent CLI rows of Settings → Agents (G-40).
@@ -471,6 +478,9 @@ impl KartaroApp {
             my_tasks_count: 0,
             doing_count: 0,
             unread: HashSet::new(),
+            activity: Vec::new(),
+            activity_open: false,
+            activity_filter: activity::ActivityFilter::All,
             filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),
@@ -513,6 +523,9 @@ impl KartaroApp {
         }
         crate::mark("reload");
         app.reset_sound_state();
+        if opts.activity {
+            app.activity_open = true;
+        }
         app.board_focus.focus(window, cx);
         let restore =
             (opts.project.is_none() && opts.open.is_none()).then(|| app.config.gui.last_view.clone()).flatten();
@@ -833,6 +846,7 @@ impl KartaroApp {
             Some(Scope::Project(id)) => self.svc.unread(id).unwrap_or_default(),
             _ => self.projects.iter().flat_map(|p| self.svc.unread(p.id).unwrap_or_default()).collect(),
         };
+        self.activity = self.svc.activity(100).unwrap_or_default();
         lap("waiting", &mut t, on);
         self.menu_cards = waiting
             .iter()
@@ -1539,7 +1553,20 @@ impl KartaroApp {
                         .small()
                         .tooltip("Command palette")
                         .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
-                ),
+                )
+                .child({
+                    let unread = self.unread_activity();
+                    let mut bell = Button::new("activity")
+                        .icon(IconName::Bell)
+                        .ghost()
+                        .small()
+                        .tooltip("Activity")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_activity(cx)));
+                    if unread > 0 {
+                        bell = bell.label(unread.to_string());
+                    }
+                    bell
+                }),
         )
     }
 
@@ -1859,6 +1886,7 @@ impl Render for KartaroApp {
                     .child(h_flex().flex_1().min_h_0().child(board)),
             )
             .children(palette)
+            .children(self.activity_open.then(|| self.render_activity_panel(cx)))
             .children(toast)
             .children(celebration);
         if let Some(bench) = &mut self.bench {

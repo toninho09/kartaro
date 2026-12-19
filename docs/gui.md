@@ -120,6 +120,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Set the Quick add shortcut | Settings → "Quick add" shortcut field, then "Save". |
 | Add a card | "+" on a column or "New card": the New card dialog. |
 | Open a task | Click the card (a plain click also clears the selection). |
+| See the activity of the agents | Bell in the header, to the right of `⌘K`. |
 | Select several cards | Cmd-click a card to add or remove it. Shift-click a card selects the range in the column from the cursor. Press `x` to add or remove the focused card. `Esc` or "×" in the selection bar clears the selection. |
 | Batch actions | Header selection bar: "Move to", "Tag", "Priority", "Delete" (two clicks), "×" to clear. Drag a selected card to move all selected cards. |
 | Move a task | Drag the card, or the Status menu in the task dialog. |
@@ -238,6 +239,12 @@ An undo runs only when the card still has the values that the change set. If an 
 The global shortcut from `[gui] quick_add_shortcut` opens a small window in the style of the answer window (G-28). It has a title field, a project selector and an "Add" button. `Enter` or "Add" makes the card in the project and closes the window. The new card has the status `backlog`. `Esc` or a click outside of the window closes it without a card.
 
 The default project is the project of the current board. The selector changes it for this window. An error shows in the window and the window stays open. The shortcut is off by default. Settings → "Quick add" changes it; an empty shortcut turns it off.
+
+## Activity
+
+The bell in the header, to the right of `⌘K`, opens the activity panel (G-44). It shows the unread count. The items are the recent agent activity of all projects: changes from `task_changes` with `actor_kind = 'agent'` and comments with `author_kind = 'agent'`. Changes of the user do not show. The panel shows the last 100 items, newest first, for example `pi moved api#12 todo→doing · 2h ago`, `codex commented on api#7 · 1h ago` or `pi asks you on api#9`.
+
+The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or `review`). A click on an item opens the task dialog of that task. Opening the bell marks all items as read and saves the time in `[gui] activity_seen_at` in `config.toml`. `make shot` shows the open panel with `--activity`.
 
 ## Notifications
 

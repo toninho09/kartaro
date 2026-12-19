@@ -106,6 +106,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-41 | 2026-12-19 | Accepted | Tooltips on icons, age, `+`, `⌘K`, tag and priority chips, and a cut card title. |
 | G-42 | 2026-12-19 | Accepted | Off-by-default system sounds (Pop question, Glass review, Blow lease) and 1.5 s confetti when review empties. |
 | G-43 | 2026-12-19 | Accepted | Unread accent dot on cards with agent changes or comments; `seen_at` and `mark_seen` clear it on open. |
+| G-44 | 2026-12-19 | Accepted | Activity bell in the header: last 100 agent changes and comments, All/Needs action filter, unread count with `activity_seen_at`. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

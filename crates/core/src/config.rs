@@ -79,6 +79,9 @@ pub struct GuiConfig {
     /// Play a system sound when an agent asks a question, sends a card to review or a lease expires (G-42).
     #[serde(default)]
     pub sounds: bool,
+    /// The time the user last opened the activity bell. `None` = never opened (G-44).
+    #[serde(default)]
+    pub activity_seen_at: Option<i64>,
 }
 
 impl Default for GuiConfig {
@@ -95,6 +98,7 @@ impl Default for GuiConfig {
             window_height: None,
             last_view: None,
             sounds: false,
+            activity_seen_at: None,
         }
     }
 }
