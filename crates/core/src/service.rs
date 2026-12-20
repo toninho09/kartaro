@@ -29,8 +29,9 @@ pub struct Service {
 const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.description, t.status, t.position, \
      t.priority, t.human_only, t.owner, t.created_by, t.created_at, t.updated_at, \
      (SELECT group_concat(tag, ' ') FROM (SELECT tag FROM task_tags WHERE task_id = t.id ORDER BY tag)), \
-     (SELECT group_concat(wp.key || '#' || w.number, ' ') FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
-        JOIN projects wp ON wp.id = w.project_id WHERE d.task_id = t.id), \
+     (SELECT group_concat(ref, ' ') FROM (SELECT wp.key || '#' || w.number AS ref FROM task_deps d \
+        JOIN tasks w ON w.id = d.waits_on_id JOIN projects wp ON wp.id = w.project_id \
+        WHERE d.task_id = t.id ORDER BY wp.key, w.number)), \
      (SELECT count(*) FROM comments c WHERE c.task_id = t.id), \
      t.status_at, t.steps, t.lease_at";
 
@@ -173,7 +174,8 @@ fn attachment_files(conn: &Connection, sql: &str, id: i64) -> Result<Vec<String>
 
 fn record(tx: &Transaction, kind: &str, project_id: i64, task_id: Option<i64>) -> Result<(), Error> {
     tx.execute(
-        "INSERT INTO events (kind, project_id, task_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO events (kind, project_id, task_id, created_at, project_key)
+         VALUES (?1, ?2, ?3, ?4, (SELECT key FROM projects WHERE id = ?2))",
         params![kind, project_id, task_id, now()],
     )?;
     Ok(())
@@ -181,8 +183,8 @@ fn record(tx: &Transaction, kind: &str, project_id: i64, task_id: Option<i64>) -
 
 fn record_human_move(tx: &Transaction, task: &Task) -> Result<(), Error> {
     tx.execute(
-        "INSERT INTO events (kind, project_id, task_id, created_at, human_move)
-         VALUES ('task.moved', ?1, ?2, ?3, 1)",
+        "INSERT INTO events (kind, project_id, task_id, created_at, human_move, project_key)
+         VALUES ('task.moved', ?1, ?2, ?3, 1, (SELECT key FROM projects WHERE id = ?1))",
         params![task.project_id, task.id, now()],
     )?;
     Ok(())
@@ -226,7 +228,7 @@ fn clean_tags(tags: &[String]) -> Vec<String> {
     let mut out: Vec<String> = tags
         .iter()
         .flat_map(|t| t.split([',', ' ']))
-        .map(|t| t.trim().trim_start_matches('#').to_lowercase())
+        .map(|t| t.trim().replace('#', "").to_lowercase())
         .filter(|t| !t.is_empty())
         .collect();
     out.sort();
@@ -268,6 +270,36 @@ fn guess_mime(name: &str) -> String {
     mime.to_string()
 }
 
+fn check_priority(priority: Option<u8>) -> Result<(), Error> {
+    if let Some(p) = priority
+        && p > 3
+    {
+        return Err(Error::Invalid(format!("unknown priority 'P{p}'; use P0, P1, P2 or P3")));
+    }
+    Ok(())
+}
+
+fn clean_project_key(key: &str) -> Result<String, Error> {
+    let key = key.trim().to_lowercase();
+    if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(Error::Invalid("project key must use only a-z, 0-9, '-' and '_'".into()));
+    }
+    Ok(key)
+}
+
+fn insert_project(tx: &Transaction, key: &str, name: &str) -> Result<i64, Error> {
+    let pos: f64 = tx.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM projects", [], |r| r.get(0))?;
+    tx.execute("INSERT INTO projects (key, name, position) VALUES (?1, ?2, ?3)", params![key, name, pos]).map_err(
+        |e| match e {
+            rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
+                Error::Invalid(format!("project '{key}' exists"))
+            }
+            e => e.into(),
+        },
+    )?;
+    Ok(tx.last_insert_rowid())
+}
+
 fn check_comment(body: &str) -> Result<(), Error> {
     if body.trim().is_empty() {
         return Err(Error::Invalid("comment cannot be empty".into()));
@@ -280,7 +312,7 @@ fn check_comment(body: &str) -> Result<(), Error> {
 
 fn find_project(conn: &Connection, key: &str) -> Result<Project, Error> {
     // The keys are in lower case (create_project).
-    let key = key.to_lowercase();
+    let key = key.trim().to_lowercase();
     list_projects(conn, true)?
         .into_iter()
         .find(|p| p.key == key)
@@ -291,7 +323,7 @@ fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Projec
     let where_sql = if include_archived { "" } else { "WHERE p.archived = 0" };
     let sql = format!(
         "SELECT p.id, p.key, p.name, p.agents_can_finish,
-                (SELECT group_concat(remote, ' ') FROM project_repos WHERE project_id = p.id),
+                (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)),
                 (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed')),
                 p.archived, p.paused, p.wip_limit
          FROM projects p {where_sql} ORDER BY p.position, p.id"
@@ -303,7 +335,10 @@ fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Projec
             key: r.get(1)?,
             name: r.get(2)?,
             agents_can_finish: r.get(3)?,
-            repos: r.get::<_, Option<String>>(4)?.map(|s| s.split(' ').map(String::from).collect()).unwrap_or_default(),
+            repos: r
+                .get::<_, Option<String>>(4)?
+                .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                .unwrap_or_default(),
             open_tasks: r.get(5)?,
             archived: r.get(6)?,
             paused: r.get(7)?,
@@ -315,6 +350,7 @@ fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Projec
 
 fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     let (key, number) = parse_reference(reference)?;
+    let key = key.trim().to_lowercase();
     conn.query_row(
         "SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.key = ?1 AND t.number = ?2",
         params![key, number],
@@ -562,25 +598,39 @@ impl Service {
 
     /// Creates a project. The key is short and used in task IDs (`api#12`).
     pub fn create_project(&mut self, key: &str, name: &str) -> Result<Project, Error> {
-        let key = key.trim().to_lowercase();
-        if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            return Err(Error::Invalid("project key must use only a-z, 0-9, '-' and '_'".into()));
-        }
-        let name = if name.trim().is_empty() { key.as_str() } else { name.trim() };
+        let key = clean_project_key(key)?;
+        let name = name.trim();
+        let name = if name.is_empty() { key.as_str() } else { name };
         let tx = self.write()?;
-        let pos: f64 = tx.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM projects", [], |r| r.get(0))?;
-        tx.execute("INSERT INTO projects (key, name, position) VALUES (?1, ?2, ?3)", params![key, name, pos]).map_err(
-            |e| match e {
-                rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
-                    Error::Invalid(format!("project '{key}' exists"))
-                }
-                e => e.into(),
-            },
-        )?;
-        let id = tx.last_insert_rowid();
+        let id = insert_project(&tx, &key, name)?;
         record(&tx, "project.created", id, None)?;
         tx.commit()?;
         self.project(&key)
+    }
+
+    /// Creates a project and links a repository identity in one transaction.
+    pub fn create_linked_project(&mut self, key: &str, name: &str, remote: &str) -> Result<(Project, String), Error> {
+        let key = clean_project_key(key)?;
+        let name = name.trim();
+        let name = if name.is_empty() { key.as_str() } else { name };
+        let id = repo::normalize_remote(remote);
+        if id.is_empty() {
+            return Err(Error::Invalid("the remote cannot be empty".into()));
+        }
+        let tx = self.write()?;
+        let linked: Option<i64> = tx
+            .query_row("SELECT project_id FROM project_repos WHERE remote = ?1", [&id], |row| row.get(0))
+            .optional()?;
+        if linked.is_some() {
+            return Err(Error::Forbidden(format!("{id} is already linked to another project")));
+        }
+        let project_id = insert_project(&tx, &key, name)?;
+        tx.execute("INSERT INTO project_repos (project_id, remote) VALUES (?1, ?2)", params![project_id, id])?;
+        record(&tx, "project.created", project_id, None)?;
+        record(&tx, "project.updated", project_id, None)?;
+        let project = find_project(&tx, &key)?;
+        tx.commit()?;
+        Ok((project, id))
     }
 
     pub fn set_agents_can_finish(&mut self, key: &str, value: bool) -> Result<(), Error> {
@@ -662,10 +712,10 @@ impl Service {
         let visible: Vec<(i64, f64)> = visible.into_iter().filter(|(id, _)| *id != p.id).collect();
         let position = match before {
             Some(target) => {
-                if target == key {
+                let target_p = find_project(&tx, target)?;
+                if target_p.id == p.id {
                     return Err(Error::Invalid("a project cannot go before itself".into()));
                 }
-                let target_p = find_project(&tx, target)?;
                 if target_p.archived {
                     return Err(Error::Invalid(format!("project '{}' is archived", target_p.key)));
                 }
@@ -706,8 +756,8 @@ impl Service {
             "SELECT file FROM attachments WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?1)",
             p.id,
         )?;
-        tx.execute("DELETE FROM projects WHERE id = ?1", [p.id])?;
         record(&tx, "project.deleted", p.id, None)?;
+        tx.execute("DELETE FROM projects WHERE id = ?1", [p.id])?;
         tx.commit()?;
         remove_files(files.iter().map(String::as_str));
         Ok(())
@@ -724,13 +774,13 @@ impl Service {
         let linked: Option<i64> = tx
             .query_row("SELECT project_id FROM project_repos WHERE remote = ?1", [&id], |row| row.get(0))
             .optional()?;
-        if linked.is_some_and(|project_id| project_id != p.id) {
-            return Err(Error::Forbidden(format!("{id} is already linked to another project")));
+        if let Some(project_id) = linked {
+            if project_id != p.id {
+                return Err(Error::Forbidden(format!("{id} is already linked to another project")));
+            }
+            return Ok(id);
         }
-        tx.execute(
-            "INSERT INTO project_repos (project_id, remote) VALUES (?1, ?2) ON CONFLICT(remote) DO NOTHING",
-            params![p.id, id],
-        )?;
+        tx.execute("INSERT INTO project_repos (project_id, remote) VALUES (?1, ?2)", params![p.id, id])?;
         record(&tx, "project.updated", p.id, None)?;
         tx.commit()?;
         Ok(id)
@@ -999,6 +1049,7 @@ impl Service {
         if matches!(actor, Actor::Agent(_)) && !matches!(status, Status::Backlog | Status::Todo) {
             return Err(Error::Forbidden("agents create tasks only in backlog or todo".into()));
         }
+        check_priority(new.priority)?;
         let tags = clean_tags(&new.tags);
         let ts = now();
 
@@ -1171,6 +1222,7 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
     if let Some(c) = &up.comment {
         check_comment(c)?;
     }
+    check_priority(up.priority.flatten())?;
     if let Some(title) = &up.title
         && title.trim().is_empty()
     {
@@ -1394,10 +1446,11 @@ impl Service {
         }
         let ts = now();
         insert_comment(&tx, task.id, &Actor::Agent(agent.into()), CommentKind::Question, &body, Some(data), ts)?;
+        let pos = next_position(&tx, task.project_id, Status::AwaitingHuman)?;
         tx.execute(
-            "UPDATE tasks SET status = 'awaiting_human', status_at = ?1, updated_at = ?1, lease_at = ?1
-             WHERE id = ?2",
-            params![ts, task.id],
+            "UPDATE tasks SET status = 'awaiting_human', position = ?1, status_at = ?2, updated_at = ?2, lease_at = ?2
+             WHERE id = ?3",
+            params![pos, ts, task.id],
         )?;
         record(&tx, "comment.added", task.project_id, Some(task.id))?;
         record(&tx, "task.moved", task.project_id, Some(task.id))?;
@@ -1604,11 +1657,12 @@ impl Service {
     /// Returns events after `seq`. `None` means the cursor is too old: read everything again.
     pub fn events_since(&self, seq: i64) -> Result<Option<Vec<Event>>, Error> {
         let oldest: i64 = self.conn.query_row("SELECT COALESCE(MIN(seq), 0) FROM events", [], |r| r.get(0))?;
-        if seq > 0 && oldest > seq + 1 {
+        if oldest > seq + 1 {
             return Ok(None);
         }
         let mut stmt = self.conn.prepare_cached(
-            "SELECT seq, kind, project_id, task_id, created_at, human_move FROM events WHERE seq > ?1 ORDER BY seq",
+            "SELECT seq, kind, project_id, task_id, created_at, human_move, project_key
+             FROM events WHERE seq > ?1 ORDER BY seq",
         )?;
         let rows = stmt.query_map([seq], |r| {
             Ok(Event {
@@ -1618,6 +1672,7 @@ impl Service {
                 task_id: r.get(3)?,
                 created_at: r.get(4)?,
                 human_move: r.get(5)?,
+                project_key: r.get(6)?,
             })
         })?;
         Ok(Some(rows.collect::<Result<_, _>>()?))

@@ -367,10 +367,13 @@ fn send_open(path: &Path, line: &str) -> Option<String> {
 fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
     match cmd {
         ProjectCmd::Add { key, name, no_link } => {
-            let p = svc.create_project(&key, &name)?;
-            println!("created project {}", p.key);
-            if !no_link {
-                let id = svc.link_repo(&p.key, &current_identity()?)?;
+            if no_link {
+                let p = svc.create_project(&key, &name)?;
+                println!("created project {}", p.key);
+            } else {
+                let identity = current_identity()?;
+                let (p, id) = svc.create_linked_project(&key, &name, &identity)?;
+                println!("created project {}", p.key);
                 println!("linked {id}");
             }
         }
@@ -490,8 +493,8 @@ fn parse_theme(s: &str) -> Result<ThemeChoice, String> {
 /// Prints one event per line until the process stops (Ctrl-C).
 fn watch(svc: &mut Service, project: Option<&str>, json: bool, with_task: bool, kind: Option<&str>) -> Result<()> {
     let project_id = project.map(|key| svc.project(key).map(|p| p.id)).transpose()?;
-    let mut cursor = svc.last_seq()?;
     let mut version = svc.data_version()?;
+    let mut cursor = svc.last_seq()?;
     loop {
         let v = svc.data_version()?;
         if v != version {
@@ -532,14 +535,17 @@ fn print_event(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<
     };
     let project = match &task {
         Some(t) => Some(t.project.clone()),
-        None => match e.project_id {
-            Some(pid) => svc
-                .list_projects()?
-                .into_iter()
-                .chain(svc.list_archived_projects()?)
-                .find(|p| p.id == pid)
-                .map(|p| p.key),
-            None => None,
+        None => match e.project_key.clone() {
+            Some(key) => Some(key),
+            None => match e.project_id {
+                Some(pid) => svc
+                    .list_projects()?
+                    .into_iter()
+                    .chain(svc.list_archived_projects()?)
+                    .find(|p| p.id == pid)
+                    .map(|p| p.key),
+                None => None,
+            },
         },
     };
     if json {

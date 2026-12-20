@@ -213,7 +213,7 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
                     Some(_) => {
                         let (key, num) = parse_reference(value).map_err(|_| bad("use id:12 or id:api#12"))?;
                         let pn = push(params, Value::Integer(num));
-                        let pk = push(params, Value::Text(key.to_string()));
+                        let pk = push(params, Value::Text(key.trim().to_lowercase()));
                         format!("(t.number = {pn} AND t.project_id = (SELECT id FROM projects WHERE key = {pk}))")
                     }
                     None => {
@@ -267,7 +267,7 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
             format!("t.owner = {p}")
         }
         "project" => {
-            let p = push(params, Value::Text(value.to_string()));
+            let p = push(params, Value::Text(value.trim().to_lowercase()));
             format!("t.project_id = (SELECT id FROM projects WHERE key = {p})")
         }
         "created" | "updated" => {

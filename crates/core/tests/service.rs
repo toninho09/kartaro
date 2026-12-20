@@ -960,3 +960,100 @@ fn agents_lists_agents_without_repetition_or_human() {
     s.add_log(&Actor::Human, &a.reference, "human line").unwrap();
     assert_eq!(s.agents().unwrap(), vec!["claude".to_string(), "pi".to_string()]);
 }
+
+#[test]
+fn project_repos_keep_spaces_and_same_link_adds_no_event() {
+    let mut s = setup();
+    s.link_repo("api", "path:/Users/me/My Project").unwrap();
+    assert_eq!(s.project("api").unwrap().repos, vec!["path:/Users/me/My Project".to_string()]);
+    let before = s.last_seq().unwrap();
+    s.link_repo("api", "path:/Users/me/My Project").unwrap();
+    assert!(s.events_since(before).unwrap().unwrap().is_empty());
+}
+
+#[test]
+fn task_and_filter_lookup_ignore_key_case_and_reject_self_reorder() {
+    let mut s = setup();
+    let t = add(&mut s, "x", |_| {});
+    assert_eq!(s.task("API#1").unwrap().id, t.id);
+    let up = TaskUpdate { title: Some("New".into()), ..Default::default() };
+    assert_eq!(s.update_task(&Actor::Human, "API#1", up).unwrap().title, "New");
+    assert_eq!(s.list_tasks(Some(pid(&s)), "id:API#1", None).unwrap().len(), 1);
+    assert_eq!(s.list_tasks(None, "project:API", None).unwrap().len(), 1);
+    s.create_project("two", "Two").unwrap();
+    assert!(s.reorder_project("api", Some("API")).is_err());
+}
+
+#[test]
+fn service_rejects_priority_out_of_range() {
+    let mut s = setup();
+    let bad = NewTask { title: "bad".into(), priority: Some(4), ..Default::default() };
+    let err = s.create_task(&Actor::Human, "api", bad).unwrap_err();
+    assert!(matches!(err, Error::Invalid(ref m) if m.contains("unknown priority")), "{err}");
+    let t = add(&mut s, "x", |_| {});
+    let up = TaskUpdate { priority: Some(Some(4)), ..Default::default() };
+    assert!(matches!(s.update_task(&Actor::Human, &t.reference, up), Err(Error::Invalid(_))));
+    let up = TaskUpdate { priority: Some(None), ..Default::default() };
+    assert!(s.update_task(&Actor::Human, &t.reference, up).is_ok());
+}
+
+#[test]
+fn tags_remove_every_hash() {
+    let mut s = setup();
+    let t = add(&mut s, "x", |n| n.tags = vec!["#A#B, C#".into()]);
+    assert_eq!(t.tags, vec!["ab".to_string(), "c".to_string()]);
+}
+
+#[test]
+fn ask_human_puts_the_task_at_the_end_of_the_awaiting_column() {
+    let mut s = setup();
+    let p = pid(&s);
+    let existing = add(&mut s, "existing", |n| n.status = Some(Status::AwaitingHuman));
+    let work = add(&mut s, "work", |_| {});
+    let claimed = s.next_task("claude", p, "").unwrap().unwrap();
+    assert_eq!(claimed.reference, work.reference);
+    let qs = [question("Q?", &[], false)];
+    let moved = s.ask_human("claude", &claimed.reference, &qs).unwrap();
+    assert_eq!(moved.status, Status::AwaitingHuman);
+    assert!(moved.position > existing.position);
+}
+
+#[test]
+fn create_linked_project_rolls_back_on_a_bad_link() {
+    let mut s = setup();
+    s.create_project("other", "Other").unwrap();
+    s.link_repo("other", "github.com/acme/shared").unwrap();
+    let before = s.last_seq().unwrap();
+    let err = s.create_linked_project("new", "New", "github.com/acme/shared").unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)), "{err}");
+    assert!(s.project("new").is_err());
+    assert!(s.events_since(before).unwrap().unwrap().is_empty());
+    let (p, id) = s.create_linked_project("web", "Web", "git@github.com:Acme/Web.git").unwrap();
+    assert_eq!(p.key, "web");
+    assert_eq!(id, "github.com/acme/web");
+    assert_eq!(p.repos, vec![id.clone()]);
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["project.created", "project.updated"]);
+}
+
+#[test]
+fn events_since_zero_is_none_after_prune_and_deleted_project_keeps_key() {
+    let dir = std::env::temp_dir().join(format!("kartaro-events-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("kartaro.db");
+    let mut s = Service::open(&path).unwrap();
+    s.create_project("api", "API").unwrap();
+    rusqlite::Connection::open(&path).unwrap().execute("DELETE FROM events WHERE seq <= 1", []).unwrap();
+    s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    assert!(s.events_since(0).unwrap().is_none());
+    let events = s.events_since(1).unwrap().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].project_key.as_deref(), Some("api"));
+    let before = s.last_seq().unwrap();
+    s.delete_project(&Actor::Human, "api", true).unwrap();
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events[0].kind, "project.deleted");
+    assert_eq!(events[0].project_key.as_deref(), Some("api"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

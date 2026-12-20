@@ -101,3 +101,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `crates/core/src/connect.rs` holds the three agent targets (binary, arguments, command and config file), the config file state (`Connected`, `Not connected`, `Unknown`) and the `PATH` lookup. The CLI `connect` and the GUI Settings → Agents use it. A GUI opened from the Dock or the menu bar does not inherit the `PATH` of the shell, so the GUI reads the `PATH` of the login shell (`$SHELL -ilc`) one time at start, in the background, and caches it. A config file with a bad format or a wrong type at the expected key gives `Unknown`.
 - **Reason**: One source for the agent list and the status in the CLI and the GUI. An agent CLI installed by Homebrew or npm is not found with the short `PATH` of a Dock app.
+
+## A-18 — Review fixes in core, search, MCP and CLI
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: Project keys are case-insensitive in task references and in the search terms `project:` and `id:<key>#<number>`. The Service checks priority P0–P3 and `parse_date` rejects dates that do not exist. `clean_tags` removes every `#`. `link_repo` to the same project records no event. `ask_human` moves the task to the end of the `awaiting_human` column. `events_since(0)` returns `None` after event retention removes old events. Events store `project_key` (migration 16), so `kartaro watch` prints the key of a deleted project. `kartaro watch` reads `data_version` before `last_seq`. `Service::create_linked_project` creates a project and its repo link in one transaction; the CLI `project add` uses it. The MCP `create_task` accepts an empty priority as P2.
+- **Reason**: These cases gave wrong counts, order, validation or lost events in normal use.

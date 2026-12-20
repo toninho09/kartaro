@@ -170,6 +170,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
 "#,
     // 15: Identify human moves in the GUI event feed.
     "ALTER TABLE events ADD COLUMN human_move INTEGER NOT NULL DEFAULT 0;",
+    // 16: The project key at event time, so a deleted project keeps its key.
+    "ALTER TABLE events ADD COLUMN project_key TEXT;",
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

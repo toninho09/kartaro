@@ -214,7 +214,7 @@ impl KartaroApp {
 
     /// Adds or removes one tag on the selected cards. Returns `false` on a bad tag.
     fn apply_selection_tag(&mut self, add: bool, cx: &mut Context<Self>) -> bool {
-        let tag = self.selection_tag_input.read(cx).value().trim().trim_start_matches('#').to_lowercase();
+        let tag = self.selection_tag_input.read(cx).value().trim().replace('#', "").to_lowercase();
         if tag.is_empty() || tag.contains([' ', ',']) {
             self.error("Enter one tag, without spaces", cx);
             return false;

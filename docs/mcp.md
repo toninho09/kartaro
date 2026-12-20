@@ -30,7 +30,7 @@ The handshake sends these instructions to the agent:
 | `next_task` | `project?`, `query?` | Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit. |
 | `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
 | `get_task` | `id` | Full task with description, attachments and comments. |
-| `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `project?` | The new task line. |
+| `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `project?` | The new task line. |
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `attachments?` | The task line. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). |
 | `heartbeat` | `reference` | `lease of <id> renews for 2h`. Only the owner agent. Renews the lease of the claim. |
 | `log` | `reference`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. |

@@ -66,6 +66,7 @@ Each write adds rows to `events` with an increasing `seq`. Kinds:
 - `Service::last_seq()` returns the newest `seq`.
 - `Service::events_since(seq)` returns the events after `seq`. It returns `None` when the cursor is older than the oldest kept event. Then the reader must read everything again.
 - `Service::prune_events()` keeps the last 5,000 events (`EVENT_RETENTION`). Only the GUI calls it, at start.
+- Each event stores `project_key` (migration 16), the key of the project at event time. A `project.deleted` event keeps the key after the project row is removed.
 
 A future share mode can serve this feed over HTTP. No other change is necessary for that.
 

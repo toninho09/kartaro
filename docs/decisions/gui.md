@@ -305,3 +305,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: Done and Closed show as a 48 px strip in all projects and views: status dot, count (the filtered count when a filter is active) and the name in a vertical stack of letters. A click opens the column at the normal width; a click on the column header collapses it again. The cursor keys open the column when the selection goes into it, thus the selected card is always visible. The open state is kept only in memory (`KartaroApp::open_collapsed`), not in `config.toml`. During a drag, the strip expands to 250 px while a card is over it and receives the drop, as an empty column (G-34). A column hidden by G-30 stays hidden.
 - **Reason**: With many finished cards, the Done and Closed columns take screen space without daily use. The collapsed strip keeps their count visible.
+
+## G-51 — Review fixes in the GUI
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: The menu bar item and the Dock badge show the total count from `count_tasks`; the menu keeps at most 20 cards. A drag in the same column resolves the target row before it removes the dragged card; a drop on the card itself does nothing. Undo records the values returned by `update_task`, not the raw field text, so normalized tags, titles and dependencies revert correctly. `open_dialog` increments `dialog_seq` before it closes the old dialog, so an immediate old-dialog release does not clear the new state. The batch tag input removes every `#`.
+- **Reason**: These cases gave a capped count, a wrong drop order, false Undo conflicts and a possible empty task dialog.

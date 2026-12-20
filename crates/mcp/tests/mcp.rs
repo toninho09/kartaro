@@ -527,3 +527,23 @@ async fn wip_limit_stops_next_task() {
 
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_task_with_empty_priority_uses_default() {
+    let db = temp_db("empty-priority");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) =
+        call(&client, "create_task", json!({"project": "api", "title": "No priority", "priority": ""})).await;
+    assert!(!e && out == "created api#1 [todo] No priority", "{out}");
+    assert_eq!(svc.task("api#1").unwrap().priority, None);
+
+    client.cancel().await.unwrap();
+}

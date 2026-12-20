@@ -1,6 +1,6 @@
 # Pending work (v1 plan)
 
-Status on 2026-12-19. Agent → GUI latency: met (G-18). The source is the v1 plan from the grill-me session.
+Status on 2026-12-20. Agent → GUI latency: met (G-18). The source is the v1 plan from the grill-me session.
 Each item has a state: **missing** (not built), **partial** (built in part), **changed** (built in a different way), or **not verified**.
 
 Items marked **Decision** need an answer from the project owner before work starts.
@@ -48,6 +48,7 @@ No missing items.
 
 ## Done (for reference)
 
+- Review fixes (2026-12-20): menu bar count, drag anchor, Undo normalization, repo path spaces, `ask_human` position, date and priority validation, project key case, dialog state, tag cleanup, event cursor zero, link event, watch startup and deleted project key, atomic linked project, MCP empty priority. See A-18 and G-51.
 - Core: model, schema, rules 1–7, events, search parser, repo identity. 12 tests, with the concurrent claim test.
 - MCP: 8 tools, text replies, agent name from `clientInfo.name`, project from the git remote. Integration test with a real `rmcp` client.
 - CLI: `mcp`, `add`, `project add|link|list|agents-can-finish`, `connect`, `export --json|--md`, `dev seed`.

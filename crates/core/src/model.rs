@@ -474,6 +474,8 @@ pub struct Event {
     pub created_at: i64,
     #[serde(skip)]
     pub human_move: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_key: Option<String>,
 }
 
 /// Fields for a new task.
@@ -554,7 +556,18 @@ pub fn parse_date(s: &str) -> Option<i64> {
     let y: i64 = parts.next()?.parse().ok()?;
     let m: i64 = parts.next()?.parse().ok()?;
     let d: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    if parts.next().is_some() || !(1..=12).contains(&m) {
+        return None;
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let max_day = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if !(1..=max_day).contains(&d) {
         return None;
     }
     // Days from civil date (Howard Hinnant's algorithm).
@@ -629,6 +642,10 @@ mod tests {
         assert_eq!(parse_date("1970-01-01"), Some(0));
         assert_eq!(parse_date("2026-01-01"), Some(1_767_225_600));
         assert_eq!(parse_date("2026-13-01"), None);
+        assert_eq!(parse_date("2026-02-31"), None);
+        assert_eq!(parse_date("2026-02-29"), None);
+        assert_eq!(parse_date("2026-04-31"), None);
+        assert!(parse_date("2024-02-29").is_some());
         assert_eq!(civil_time(0), (1970, 1, 1, 0, 0, 0));
         assert_eq!(
             civil_time(parse_date("2026-12-19").unwrap() + 12 * 3_600 + 34 * 60 + 56),

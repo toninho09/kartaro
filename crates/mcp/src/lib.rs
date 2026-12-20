@@ -440,7 +440,10 @@ impl KartaroMcp {
     async fn create_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CreateArgs>) -> ToolResult {
         let actor = Actor::Agent(agent_name(&peer));
         let status = parse_status(args.status.as_deref())?;
-        let priority = args.priority.as_deref().map(parse_priority).transpose().map_err(err)?;
+        let priority = match args.priority.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(p) => Some(parse_priority(p).map_err(err)?),
+        };
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
             let new = NewTask {

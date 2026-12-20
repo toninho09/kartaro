@@ -150,12 +150,12 @@ pub fn hide_main(cx: &mut App) {
 }
 
 /// Sets the count and makes the menu.
-pub fn update(waiting: &[WaitingCard], cx: &mut App) {
+pub fn update(waiting: &[WaitingCard], total: usize, cx: &mut App) {
     if !cx.has_global::<MenuBar>() {
         return;
     }
     let bar = cx.global_mut::<MenuBar>();
-    let count = waiting.len();
+    let count = total;
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };

@@ -66,6 +66,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-15 | 2026-12-19 | Accepted | Task steps as a JSON list; replace as a whole; `get_task` shows a steps block; card shows count. |
 | A-16 | 2026-12-19 | Accepted | CLI orders to the GUI by Unix socket (`$KARTARO_HOME/gui.sock`, `open <id>`); start the GUI when closed. |
 | A-17 | 2026-12-19 | Accepted | Shared agent connect module (`crates/core/src/connect.rs`); the GUI reads the login shell `PATH` one time at start. |
+| A-18 | 2026-12-20 | Accepted | Review fixes in core, search, MCP and CLI: case-insensitive keys, validation, event `project_key`, watch fixes and atomic linked project. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -114,6 +115,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-46 | 2026-12-19 | Accepted | Prompt per agent in `[agent_prompts]`; Settings → Agents fields; "…" → "Send to agent" copies the prompt with `{ref}` replaced. |
 | G-48 | 2026-12-19 | Accepted | Floating card window (320×400 `PopUp`): title, status, owner, age, last 20 comments and log lines; one window; menu and palette entry. |
 | G-50 | 2026-12-19 | Accepted | Done and Closed collapsed to a 48 px strip in all projects and views; click opens, header click closes; drag expands; session only. |
+| G-51 | 2026-12-20 | Accepted | Review fixes in the GUI: real menu bar count, drag anchor, normalized Undo, dialog sequence and tag cleanup. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

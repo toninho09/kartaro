@@ -132,12 +132,12 @@ impl KartaroApp {
     /// Opens a dialog. It first closes the open dialog: a dialog never opens on top of another one.
     /// When the dialog closes (any way), `dialog_closed` clears the dialog state.
     pub(super) fn open_dialog(&mut self, spec: DialogSpec, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog_seq += 1;
+        let seq = self.dialog_seq;
         if window.has_active_dialog(cx) {
             window.close_all_dialogs(cx);
         }
         self.palette = None;
-        self.dialog_seq += 1;
-        let seq = self.dialog_seq;
         let app = cx.entity();
         let part = |f: PartFn, cx: &mut Context<Self>| {
             let app = app.clone();

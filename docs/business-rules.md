@@ -130,7 +130,8 @@ An update with attachments commits the task change and attachment rows in one tr
 - An agent can edit a task with no owner, subject to the human-only rule.
 - An agent can add a dependency to its own task in Doing.
 - A work log line from an agent marks the task as unread.
-- A repository cannot link to a second project. Linking it to the same project does not change the link.
+- A repository cannot link to a second project. Linking it to the same project does not change the link and records no event.
+- A project key is case-insensitive in task references and in the search terms `project:` and `id:<key>#<number>`.
 
 | Rule | Error text |
 |---|---|
@@ -142,3 +143,5 @@ An update with attachments commits the task change and attachment rows in one tr
 | Title cannot be empty. | `title cannot be empty` |
 | `update_task` needs at least one change. | `nothing to change` |
 | Comment body limit is 16 KiB. | — |
+| Priority must be P0, P1, P2 or P3. | `unknown priority 'P4'; use P0, P1, P2 or P3` |
+| A date in the search must exist in the calendar. | — |

@@ -35,6 +35,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 - All terms must match (AND). An empty query matches all tasks.
 - An unknown qualifier gives an error with the valid values.
 - `is:mine` matches the tasks of the agent that asks. Only the MCP server gives it a value (`owner:<clientInfo.name>`); `owner:me` works the same in the MCP server. In the GUI and the CLI, `is:mine` gives the qualifier error.
+- Project keys in `project:` and `id:<key>#<number>` are case-insensitive. A date that does not exist in the calendar gives an error.
 - `sort:` orders the result of `list_tasks`. The default is descending: at most `updated_at` first for `updated` and `created_at`, and the largest `id` first for `id`. `sort:priority` puts `P0` first. Put `-` in the value (`sort:-updated`, `sort:-priority`) to reverse the order. An invalid key gives an error. `sort:` does not filter. The project board ignores `sort:` and keeps the position order. `next_task` also ignores `sort:`.
 
 ## Autocomplete

@@ -543,8 +543,14 @@ impl KartaroApp {
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             crate::menubar::init(this.clone(), window.window_handle(), cx);
-            let cards = this.upgrade().map(|app| app.read(cx).menu_cards.clone()).unwrap_or_default();
-            crate::menubar::update(&cards, cx);
+            let (cards, count) = this
+                .upgrade()
+                .map(|app| {
+                    let app = app.read(cx);
+                    (app.menu_cards.clone(), app.inbox_count)
+                })
+                .unwrap_or_default();
+            crate::menubar::update(&cards, count, cx);
         });
         if let Some(text) = opts.filter.as_deref() {
             app.search.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -937,7 +943,7 @@ impl KartaroApp {
                 reference: t.reference.clone(),
             })
             .collect::<Vec<_>>();
-        crate::menubar::update(&self.menu_cards, cx);
+        crate::menubar::update(&self.menu_cards, self.inbox_count, cx);
         lap("menu", &mut t, on);
         let query = self.search.read(cx).value().to_string();
         let tasks = match scope {
@@ -1142,15 +1148,21 @@ impl KartaroApp {
         let before = self.svc.task(reference).ok();
         let r = reference.to_string();
         let retry = up.clone();
-        let ok = self.write(cx, |svc| svc.update_task(&Actor::Human, &r, retry));
-        if ok
-            && let Some(before) = before
-            && let Some(mut undo) = edit_undo(&before, &up)
-        {
-            undo.batch = self.batch;
-            self.undo_stack.push_back(undo);
+        match self.try_write(cx, |svc| svc.update_task(&Actor::Human, &r, retry)) {
+            Ok(after) => {
+                if let Some(before) = before
+                    && let Some(mut undo) = edit_undo(&before, &after, &up)
+                {
+                    undo.batch = self.batch;
+                    self.undo_stack.push_back(undo);
+                }
+                true
+            }
+            Err(e) => {
+                self.error(e.to_string(), cx);
+                false
+            }
         }
-        ok
     }
 
     /// The column and row of the task `reference` on the board, when it is visible.
@@ -1294,15 +1306,16 @@ impl KartaroApp {
 
     /// Moves a task to `status`. With `before`, the task goes above that row of the column.
     fn move_task(&mut self, reference: &str, status: Status, before: Option<usize>, cx: &mut Context<Self>) {
-        let anchor = before.and_then(|i| {
-            let project = self.svc.task(reference).ok()?.project_id;
-            self.columns[status.index()]
-                .iter()
-                .filter(|t| t.reference != reference)
-                .skip(i)
-                .find(|t| t.project_id == project)
-                .map(|t| t.reference.clone())
-        });
+        let anchor = match before {
+            Some(row) => match self.svc.task(reference).ok().map(|t| t.project_id) {
+                Some(project) => match anchor_before(&self.columns[status.index()], reference, project, row) {
+                    Ok(anchor) => anchor,
+                    Err(()) => return,
+                },
+                None => None,
+            },
+            None => None,
+        };
         let moved = if before.is_some() {
             self.move_task_record(reference, status, cx, |svc| svc.place_task(reference, status, anchor.as_deref()))
         } else {
@@ -2130,50 +2143,58 @@ fn matches_update(task: &Task, up: &TaskUpdate) -> bool {
         && up.human.is_none_or(|v| task.human == v)
 }
 
-/// The Undo entry for a field change of `before`. `None` when no field changes.
-fn edit_undo(before: &Task, up: &TaskUpdate) -> Option<UndoEntry> {
+/// The reference of the card before which `reference` goes in `column`. `Err(())` when the
+/// drop target is the card itself.
+fn anchor_before(column: &[Task], reference: &str, project_id: i64, row: usize) -> Result<Option<String>, ()> {
+    if column.get(row).is_some_and(|t| t.reference == reference) {
+        return Err(());
+    }
+    Ok(column
+        .iter()
+        .skip(row)
+        .find(|t| t.reference != reference && t.project_id == project_id)
+        .map(|t| t.reference.clone()))
+}
+
+/// The Undo entry for a field change from `before` to `after`. `None` when no field changes.
+fn edit_undo(before: &Task, after: &Task, up: &TaskUpdate) -> Option<UndoEntry> {
     let mut revert = TaskUpdate::default();
-    let mut after = TaskUpdate::default();
-    if let Some(v) = &up.title
-        && *v != before.title
-    {
+    let mut after_update = TaskUpdate::default();
+    if up.title.is_some() && after.title != before.title {
         revert.title = Some(before.title.clone());
-        after.title = Some(v.clone());
+        after_update.title = Some(after.title.clone());
     }
-    if let Some(v) = &up.description
-        && *v != before.description
-    {
+    if up.description.is_some() && after.description != before.description {
         revert.description = Some(before.description.clone());
-        after.description = Some(v.clone());
+        after_update.description = Some(after.description.clone());
     }
-    if let Some(v) = &up.tags
-        && *v != before.tags
-    {
+    if up.tags.is_some() && after.tags != before.tags {
         revert.tags = Some(before.tags.clone());
-        after.tags = Some(v.clone());
+        after_update.tags = Some(after.tags.clone());
     }
-    if let Some(v) = up.priority
-        && v != before.priority
-    {
+    if up.priority.is_some() && after.priority != before.priority {
         revert.priority = Some(before.priority);
-        after.priority = Some(v);
+        after_update.priority = Some(after.priority);
     }
-    if let Some(v) = &up.waits_on
-        && *v != before.waits_on
-    {
+    if up.waits_on.is_some() && after.waits_on != before.waits_on {
         revert.waits_on = Some(before.waits_on.clone());
-        after.waits_on = Some(v.clone());
+        after_update.waits_on = Some(after.waits_on.clone());
     }
-    if let Some(v) = up.human
-        && v != before.human
-    {
+    if up.human.is_some() && after.human != before.human {
         revert.human = Some(before.human);
-        after.human = Some(v);
+        after_update.human = Some(after.human);
     }
-    if after.is_empty() {
+    if after_update.is_empty() {
         return None;
     }
-    Some(UndoEntry { reference: before.reference.clone(), revert, after, verb: "changed", status: None, batch: None })
+    Some(UndoEntry {
+        reference: before.reference.clone(),
+        revert,
+        after: after_update,
+        verb: "changed",
+        status: None,
+        batch: None,
+    })
 }
 
 /// A small muted label above a group of fields.
@@ -2389,7 +2410,10 @@ mod tests {
             priority: Some(Some(2)),
             ..Default::default()
         };
-        let undo = edit_undo(&before, &up).unwrap();
+        let mut after = before.clone();
+        after.title = "New".into();
+        after.tags = vec!["b".into()];
+        let undo = edit_undo(&before, &after, &up).unwrap();
         assert_eq!(undo.revert.title.as_deref(), Some("Old"));
         assert_eq!(undo.revert.tags, Some(vec!["a".into()]));
         assert_eq!(undo.revert.priority, None);
@@ -2400,7 +2424,36 @@ mod tests {
         let mut changed = before.clone();
         changed.title = "Other".into();
         assert!(!matches_update(&changed, &undo.after));
-        assert!(edit_undo(&before, &TaskUpdate { title: Some("Old".into()), ..Default::default() }).is_none());
+        assert!(edit_undo(&before, &before, &TaskUpdate { title: Some("Old".into()), ..Default::default() }).is_none());
+    }
+
+    #[test]
+    fn edit_undo_uses_normalized_after_values() {
+        let mut before = task();
+        before.tags = vec!["api".into()];
+        let mut after = before.clone();
+        after.tags = vec!["api".into(), "ui".into()];
+        let up = TaskUpdate { tags: Some(vec!["UI".into(), "api".into()]), ..Default::default() };
+        let undo = edit_undo(&before, &after, &up).unwrap();
+        assert_eq!(undo.revert.tags, Some(vec!["api".into()]));
+        assert_eq!(undo.after.tags, Some(vec!["api".into(), "ui".into()]));
+        assert!(matches_update(&before, &undo.revert));
+        assert!(matches_update(&after, &undo.after));
+    }
+
+    #[test]
+    fn drop_anchor_in_same_column_keeps_the_target_before() {
+        let mut a = task();
+        a.reference = "api#1".into();
+        let mut b = task();
+        b.reference = "api#2".into();
+        let mut c = task();
+        c.reference = "api#3".into();
+        let column = vec![a, b, c];
+        assert_eq!(anchor_before(&column, "api#1", 1, 2), Ok(Some("api#3".into())));
+        assert_eq!(anchor_before(&column, "api#1", 1, 1), Ok(Some("api#2".into())));
+        assert_eq!(anchor_before(&column, "api#3", 1, 0), Ok(Some("api#1".into())));
+        assert_eq!(anchor_before(&column, "api#1", 1, 0), Err(()));
     }
 
     #[test]

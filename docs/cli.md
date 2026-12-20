@@ -12,7 +12,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `new-project`, `help`, `quick-add` or `my-tasks`. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
 | `kartaro mcp` | Run the MCP server on stdio. Agents start this. |
 | `kartaro add <title> [options]` | Add a task as the human. |
-| `kartaro project add <key> [--name <name>]` | Create a project and link the current repo. |
+| `kartaro project add <key> [--name <name>]` | Create a project and link the current repo in one transaction. |
 | `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. |
 | `kartaro project list` | List projects, open counts and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`closed`. |
@@ -56,7 +56,7 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 `kartaro watch` prints one event per line. It checks `PRAGMA data_version` every 100 ms and reads `events_since`. It has no daemon (A-01). Ctrl-C stops it.
 
-- Text line: `<iso time> <kind> <task id>`. A `task.deleted` event prints the row ID of the task. A project event prints the project key.
+- Text line: `<iso time> <kind> <task id>`. A `task.deleted` event prints the row ID of the task. A project event prints the project key, also for `project.deleted`.
 - `-p <key>`: only events of this project. Default: all projects.
 - `--kind <kind>`: only events of this kind, for example `task.moved`.
 - `--task`: add the task line of the current task after a task event.
