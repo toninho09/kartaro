@@ -17,8 +17,8 @@ use super::detail::fill_task_menu;
 use super::dialogs::{ColumnAction, cards_text, column_action};
 use super::palette::Cmd;
 use super::{
-    GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Search, SelectCard, Undo, dot,
-    owner_chip, tooltip_text,
+    GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Scope, Search, SelectCard, Undo,
+    dot, owner_chip, tooltip_text,
 };
 use crate::theme;
 
@@ -62,11 +62,17 @@ impl Render for DragPreview {
 }
 
 impl KartaroApp {
-    pub(super) fn render_board(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn render_board(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let empty = self.projects.is_empty();
+        let inbox = matches!(self.scope, Some(Scope::Inbox));
         let filtering = !self.search.read(cx).value().trim().is_empty();
-        let no_matches = !empty && filtering && self.columns.iter().all(Vec::is_empty);
-        let columns: Vec<AnyElement> = if empty || no_matches {
+        // The feed replaces the columns, so it is the only source of cards.
+        let no_matches =
+            !empty && filtering && if inbox { self.inbox.is_empty() } else { self.columns.iter().all(Vec::is_empty) };
+        if inbox {
+            self.sync_inbox_forms(window, cx);
+        }
+        let columns: Vec<AnyElement> = if empty || no_matches || inbox {
             Vec::new()
         } else {
             let (visible, hidden) = self.board_columns();
@@ -102,11 +108,13 @@ impl KartaroApp {
             }))
             .when(empty, |d| d.child(self.render_empty(cx)))
             .when(no_matches, |d| d.child(self.render_no_matches(cx)))
+            .when(inbox && !no_matches, |d| d.child(self.render_inbox(cx)))
             .children(columns)
     }
 
     /// The visible and the hidden columns of the current view, in the order of the board (G-30).
-    /// The "Waiting for me" and "My tasks" views use all 7 columns in the default order.
+    /// The "My tasks" view uses all 7 columns in the default order. The "Waiting for me"
+    /// view is a feed and has no columns (G-64).
     pub(super) fn board_columns(&self) -> (Vec<Status>, Vec<Status>) {
         let Some(project) = self.project() else {
             return (Status::ALL.to_vec(), Vec::new());

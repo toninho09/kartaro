@@ -9,7 +9,7 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::radio::Radio;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{Answer, Comment, CommentKind, Question, Status, TaskDetail};
+use kartaro_core::{Answer, Comment, Question, TaskDetail};
 
 use super::KartaroApp;
 use super::detail::rich_text;
@@ -186,17 +186,9 @@ impl KartaroApp {
 }
 
 /// The last question of the task when it has no answer. `None` when the task does not ask.
-/// An answer is the `answer` comment after the question.
+/// The rule is in the core.
 pub(crate) fn open_question(d: &TaskDetail) -> Option<&Comment> {
-    if d.task.status != Status::AwaitingHuman {
-        return None;
-    }
-    let last = d.comment_list.iter().rposition(|c| c.kind == CommentKind::Question)?;
-    if d.comment_list[last + 1..].iter().any(|c| c.kind == CommentKind::Answer) {
-        return None;
-    }
-    let c = &d.comment_list[last];
-    (!c.questions.is_empty()).then_some(c)
+    kartaro_core::open_question(d.task.status, &d.comment_list)
 }
 
 /// An answered question: the questions with the options, and the selected options marked.

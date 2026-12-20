@@ -7,6 +7,7 @@ mod copy;
 mod detail;
 mod dialogs;
 mod floating;
+mod inbox;
 pub(crate) mod palette;
 pub(crate) mod question;
 pub(crate) mod quick_add;
@@ -31,7 +32,8 @@ use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::{
-    ActivityItem, Actor, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, db, now, repo,
+    ActivityItem, Actor, InboxItem, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, db, now,
+    repo,
 };
 
 use crate::{RunOptions, notify, sound, theme};
@@ -200,7 +202,7 @@ struct NewCardForm {
 #[derive(Clone, Copy, PartialEq)]
 enum Scope {
     Project(i64),
-    /// "Waiting for me": awaiting_human and review in all projects.
+    /// "Waiting for me": the open questions of the agents in all projects (G-64).
     Inbox,
     /// "My tasks": the tasks that match `[gui] my_tasks_query` in all projects.
     MyTasks,
@@ -267,6 +269,12 @@ pub struct KartaroApp {
     log_text: Entity<TextareaState>,
     /// The answer form for the open question of the task dialog.
     answer_form: Option<Entity<AnswerForm>>,
+    /// The items of the "Waiting for me" feed, newest first (G-64).
+    inbox: Vec<InboxItem>,
+    /// One answer form for each item of the feed.
+    inbox_forms: Vec<Entity<AnswerForm>>,
+    /// The number of cards that match `[gui] waiting_statuses`. The menu bar shows it.
+    waiting_count: usize,
     palette: Option<PaletteState>,
     /// `Some` while the "New project" dialog is open: name and key inputs.
     project_form: Option<(Entity<InputState>, Entity<InputState>)>,
@@ -490,6 +498,9 @@ impl KartaroApp {
             comment_edit,
             log_text,
             answer_form: None,
+            inbox: Vec::new(),
+            inbox_forms: Vec::new(),
+            waiting_count: 0,
             palette: None,
             project_form: None,
             project_error: None,
@@ -555,7 +566,7 @@ impl KartaroApp {
                 .upgrade()
                 .map(|app| {
                     let app = app.read(cx);
-                    (app.menu_cards.clone(), app.inbox_count)
+                    (app.menu_cards.clone(), app.waiting_count)
                 })
                 .unwrap_or_default();
             crate::menubar::update(&cards, count, cx);
@@ -598,6 +609,10 @@ impl KartaroApp {
                 }
                 "my-tasks" => {
                     this.scope = Some(Scope::MyTasks);
+                    this.reload(cx);
+                }
+                "waiting" => {
+                    this.scope = Some(Scope::Inbox);
                     this.reload(cx);
                 }
                 reference => {
@@ -920,15 +935,28 @@ impl KartaroApp {
                 ))
             })
             .unwrap_or_default();
-        self.inbox_count = count;
+        self.waiting_count = count;
         let my_query = self.config.gui.my_tasks_query();
         self.my_tasks_count = my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or_default();
+        self.inbox = Vec::new();
+        // The search box filters the feed too.
+        let query = self.search.read(cx).value().to_string();
+        if matches!(scope, Some(Scope::Inbox)) {
+            match self.svc.inbox(&query) {
+                Ok(items) => self.inbox = items,
+                Err(e) => self.error(e.to_string(), cx),
+            }
+        }
+        // The sidebar count is the number of open questions, with no filter.
+        self.inbox_count = if matches!(scope, Some(Scope::Inbox)) && query.is_empty() {
+            self.inbox.len()
+        } else {
+            self.svc.inbox("").map(|items| items.len()).unwrap_or(0)
+        };
         self.filter_total = match scope {
             None => 0,
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").unwrap_or(0),
-            Some(Scope::Inbox) => {
-                waiting_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or(0)
-            }
+            Some(Scope::Inbox) => self.inbox_count,
             Some(Scope::MyTasks) => my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or(0),
         };
         self.doing_count = match scope {
@@ -954,16 +982,12 @@ impl KartaroApp {
                 reference: t.reference.clone(),
             })
             .collect::<Vec<_>>();
-        crate::menubar::update(&self.menu_cards, self.inbox_count, cx);
+        crate::menubar::update(&self.menu_cards, self.waiting_count, cx);
         lap("menu", &mut t, on);
-        let query = self.search.read(cx).value().to_string();
         let tasks = match scope {
-            None => Ok(Vec::new()),
+            // The feed is not a board. It has no columns.
+            None | Some(Scope::Inbox) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
-            Some(Scope::Inbox) => match waiting_query {
-                Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
-                None => Ok(Vec::new()),
-            },
             Some(Scope::MyTasks) => match my_query {
                 Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
                 None => Ok(Vec::new()),
@@ -1768,7 +1792,11 @@ impl KartaroApp {
         let terms = filter_terms(&query);
         let count_color = cx.theme().muted_foreground;
         let filter_count: Option<AnyElement> = (!terms.is_empty()).then(|| {
-            let filtered: usize = self.columns.iter().map(Vec::len).sum();
+            let filtered: usize = if matches!(self.scope, Some(Scope::Inbox)) {
+                self.inbox.len()
+            } else {
+                self.columns.iter().map(Vec::len).sum()
+            };
             let text = format!("{} of {} cards", format_number(filtered), format_number(self.filter_total));
             div().text_xs().text_color(count_color).child(text).into_any_element()
         });
@@ -1799,7 +1827,8 @@ impl KartaroApp {
                             ),
                     )
                     .children(filter_count)
-                    .child(self.render_group_menu(cx))
+                    // The feed has no columns, so it has no lanes.
+                    .when(!matches!(self.scope, Some(Scope::Inbox)), |d| d.child(self.render_group_menu(cx)))
                     .when(can_add, |d| {
                         d.child(
                             Button::new("new-card")
@@ -2109,11 +2138,11 @@ impl KartaroApp {
 }
 
 impl Render for KartaroApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_started = Instant::now();
         if let Some(started) = self.started.take() {
             eprintln!("kartaro: first frame after {:?}", started.elapsed());
-            _window.on_next_frame(move |_, _| {
+            window.on_next_frame(move |_, _| {
                 eprintln!("kartaro: first frame drawn after {} ms", started.elapsed().as_millis())
             });
         }
@@ -2126,7 +2155,7 @@ impl Render for KartaroApp {
                 offset: 0.,
             });
             let this = cx.entity().downgrade();
-            _window.on_next_frame(move |window, cx| {
+            window.on_next_frame(move |window, cx| {
                 if let Some(this) = this.upgrade() {
                     this.update(cx, |this, cx| this.bench_step(window, cx));
                 }
@@ -2135,7 +2164,7 @@ impl Render for KartaroApp {
         let sidebar = self.render_sidebar(cx);
         let header = self.render_header(cx);
         let chips = self.render_filter_chips(cx);
-        let board = self.render_board(cx);
+        let board = self.render_board(window, cx);
         let palette = self.palette.as_ref().map(|p| self.render_palette(p, cx));
         let toast = self.message.clone().map(|m| self.render_toast(m, cx));
         let celebration = self.celebration_start.map(|_| self.render_celebration(cx));

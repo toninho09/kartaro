@@ -457,7 +457,7 @@ impl KartaroApp {
                 .child(div().text_sm().child("Statuses that wait for you"))
                 .child(waiting)
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                    "The menu bar count, the Dock badge, the notifications and \"Waiting for me\" use this list.",
+                    "The menu bar count, the Dock badge and the notifications use this list. The sidebar count and the feed count the open questions.",
                 ))
                 .into_any_element();
         let my_tasks_section = v_flex()
