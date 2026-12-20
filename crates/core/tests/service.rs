@@ -85,6 +85,66 @@ fn waits_on_rejects_a_cycle() {
 }
 
 #[test]
+fn text_limits() {
+    let mut s = setup();
+    let t = add(&mut s, "Limit", |_| {});
+    let kib = |n: usize| "a".repeat(n);
+    let tag = |n: usize| vec!["t".repeat(n)];
+    let steps = |n: usize| vec![Step { text: "s".into(), done: false }; n];
+    let new = |title: String, description: String, tags: Vec<String>, steps: Vec<Step>| NewTask {
+        title,
+        description,
+        tags,
+        steps,
+        ..Default::default()
+    };
+    let up =
+        |title: Option<String>, description: Option<String>, tags: Option<Vec<String>>, steps: Option<Vec<Step>>| {
+            TaskUpdate { title, description, tags, steps, ..Default::default() }
+        };
+    let limit = 16 * 1024;
+
+    // At the limit: the two writes accept the task.
+    let big = new(kib(limit), kib(limit), tag(MAX_TAG_BYTES), steps(MAX_STEPS));
+    s.create_task(&Actor::Human, "api", big).unwrap();
+    let big = up(Some(kib(limit)), Some(kib(limit)), Some(tag(MAX_TAG_BYTES)), Some(steps(MAX_STEPS)));
+    let after = s.update_task(&Actor::Human, &t.reference, big).unwrap();
+    assert_eq!((after.title.len(), after.steps.len(), after.tags.len()), (limit, MAX_STEPS, 1));
+
+    // One unit above the limit: each field fails in the two writes, and nothing changes.
+    let long_tag = format!("tag '{}' is longer than 64 bytes", "t".repeat(MAX_TAG_BYTES + 1));
+    let cases = [
+        (
+            "title is larger than 16 KiB".to_string(),
+            new(kib(limit + 1), String::new(), vec![], vec![]),
+            up(Some(kib(limit + 1)), None, None, None),
+        ),
+        (
+            "description is larger than 16 KiB".to_string(),
+            new("T".into(), kib(limit + 1), vec![], vec![]),
+            up(None, Some(kib(limit + 1)), None, None),
+        ),
+        (
+            long_tag,
+            new("T".into(), String::new(), tag(MAX_TAG_BYTES + 1), vec![]),
+            up(None, None, Some(tag(MAX_TAG_BYTES + 1)), None),
+        ),
+        (
+            "a task has at most 500 steps".to_string(),
+            new("T".into(), String::new(), vec![], steps(MAX_STEPS + 1)),
+            up(None, None, None, Some(steps(MAX_STEPS + 1))),
+        ),
+    ];
+    for (message, new, up) in cases {
+        assert_eq!(s.create_task(&Actor::Human, "api", new).unwrap_err().to_string(), message);
+        assert_eq!(s.update_task(&Actor::Human, &t.reference, up).unwrap_err().to_string(), message);
+    }
+    let after = s.task(&t.reference).unwrap();
+    assert_eq!((after.title.len(), after.steps.len()), (limit, MAX_STEPS));
+    assert_eq!(s.list_tasks(None, "", None).unwrap().len(), 2);
+}
+
+#[test]
 fn agent_names_are_valid() {
     // The case stays. The spaces at the ends go.
     assert_eq!(Actor::agent("  Claude-Code_1.x ").unwrap(), Actor::Agent("Claude-Code_1.x".into()));

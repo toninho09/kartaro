@@ -93,7 +93,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 ## 11. Steps
 
 - A task has a checklist: a list of steps with `text` and `done`. `create_task` and `update_task` set the list as a whole (`steps`). An empty list clears the steps.
-- There is no extra validation.
+- A task has at most 500 steps. There is no other validation.
 - Steps are not in the task history (`task_changes`, A-14).
 - `list_tasks` and `task_detail` return the steps.
 
@@ -151,6 +151,9 @@ An update with attachments commits the task change and attachment rows in one tr
 | Title cannot be empty. | `title cannot be empty` |
 | `update_task` needs at least one change. | `nothing to change` |
 | Comment body limit is 16 KiB. | — |
+| Title and description limit is 16 KiB. | `title is larger than 16 KiB`, `description is larger than 16 KiB` |
+| Each tag has at most 64 bytes. | `tag '<tag>' is longer than 64 bytes` |
+| A task has at most 500 steps. | `a task has at most 500 steps` |
 | Priority must be P0, P1, P2 or P3. | `unknown priority 'P4'; use P0, P1, P2 or P3` |
 | A date in the search must exist in the calendar. | — |
 | An agent name cannot be empty. | `agent name cannot be empty` |

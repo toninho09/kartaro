@@ -120,3 +120,9 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: `update_task` rejects a `waits_on` list that makes a cycle. The error is `<id> already waits on <id>`: the task that closes the cycle, then the task you change. The write fails and nothing changes. `create_task` has no check: a new task has no task that waits on it.
 - **Reason**: A cycle stops each task of the cycle with no way to finish them from the board. The user asked to reject the cycle with an error.
+
+## P-21 — Text limits of a task
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: The title and the description of a task have the limit of the comments: 16 KiB. Each tag has at most 64 bytes. A task has at most 500 steps. `create_task` and `update_task` reject a value above the limit, and the write fails with nothing changed.
+- **Reason**: The task had no limit on these fields. The user chose the limit of the comments for the texts, 64 bytes for a tag and 500 steps.

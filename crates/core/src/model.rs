@@ -615,8 +615,12 @@ impl TaskUpdate {
     }
 }
 
-/// The comment body limit.
-pub const MAX_COMMENT_BYTES: usize = 16 * 1024;
+/// The limit of a title, a description and a comment body.
+pub const MAX_TEXT_BYTES: usize = 16 * 1024;
+/// The limit of one tag.
+pub const MAX_TAG_BYTES: usize = 64;
+/// The limit of the steps of one task.
+pub const MAX_STEPS: usize = 500;
 
 /// Splits `api#12` into (`api`, 12).
 pub fn parse_reference(s: &str) -> Result<(&str, i64), Error> {

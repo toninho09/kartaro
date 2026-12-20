@@ -304,8 +304,24 @@ fn check_comment(body: &str) -> Result<(), Error> {
     if body.trim().is_empty() {
         return Err(Error::Invalid("comment cannot be empty".into()));
     }
-    if body.len() > MAX_COMMENT_BYTES {
+    if body.len() > MAX_TEXT_BYTES {
         return Err(Error::Invalid("comment is longer than 16 KiB".into()));
+    }
+    Ok(())
+}
+
+/// The limits of the title, the description, the tags and the steps of a task.
+fn check_task_text(title: &str, description: &str, tags: &[String], steps: &[Step]) -> Result<(), Error> {
+    for (field, text) in [("title", title), ("description", description)] {
+        if text.len() > MAX_TEXT_BYTES {
+            return Err(Error::Invalid(format!("{field} is larger than 16 KiB")));
+        }
+    }
+    if let Some(tag) = tags.iter().find(|tag| tag.len() > MAX_TAG_BYTES) {
+        return Err(Error::Invalid(format!("tag '{tag}' is longer than 64 bytes")));
+    }
+    if steps.len() > MAX_STEPS {
+        return Err(Error::Invalid("a task has at most 500 steps".into()));
     }
     Ok(())
 }
@@ -1145,6 +1161,7 @@ impl Service {
         }
         check_priority(new.priority)?;
         let tags = clean_tags(&new.tags);
+        check_task_text(title, &new.description, &tags, &new.steps)?;
         let ts = now();
 
         let tx = self.write()?;
@@ -1395,8 +1412,10 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         (Some(o), Actor::Agent(me)) if o == me => Some(ts),
         (Some(_), _) => task.lease_at,
     };
-    let steps =
-        serde_json::to_string(up.steps.as_ref().unwrap_or(&task.steps)).map_err(|e| Error::Invalid(e.to_string()))?;
+    let steps = up.steps.as_ref().unwrap_or(&task.steps);
+    let description = up.description.as_deref().unwrap_or(&task.description);
+    check_task_text(&new_title, description, new_tags.as_deref().unwrap_or(&task.tags), steps)?;
+    let steps = serde_json::to_string(steps).map_err(|e| Error::Invalid(e.to_string()))?;
     tx.execute(
         "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
                           human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9, steps = ?10,
@@ -1404,7 +1423,7 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
          WHERE id = ?12",
         params![
             new_title,
-            up.description.as_deref().unwrap_or(&task.description),
+            description,
             status.as_str(),
             position,
             up.priority.unwrap_or(task.priority),
