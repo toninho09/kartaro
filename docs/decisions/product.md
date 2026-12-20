@@ -114,3 +114,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: An attachment belongs to a task (`attachments` table, migration 13; `comment_id` is NULL). Any file type is accepted, up to 10 MB. `Service::add_attachment(actor, reference, path)` copies the file to `files/` next to the database with a unique name and records the path, name, MIME type (from the extension), size and time; the event is `attachment.added`. `Service::add_attachment_bytes` does the same for clipboard data. Any human or agent removes an attachment with `Service::delete_attachment(reference, attachment_id)`: the row and the file go; the event is `attachment.deleted`. `task_detail` lists the attachments; `get_task` shows a `files:` block with `- #<id> <path> (<name>, <size>)`; the agent reads the local path. In MCP, `update_task` with `attachments` adds paths to the existing list and `delete_attachment(id, attachment_id)` removes one. In the GUI, pasting or dropping an image or file on the description or the comment box adds the attachment and inserts `![name](path)` for an image or `[name](path)` for another file at the cursor in that field; the task dialog shows the attachments with thumbnails and "Delete".
 - **Reason**: The human shows a screenshot to the agent and the agent reads the file. A separate list with local paths keeps the text short, and the Markdown reference shows the image where the user wrote it.
+
+## P-20 — No cycle in the dependencies
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `update_task` rejects a `waits_on` list that makes a cycle. The error is `<id> already waits on <id>`: the task that closes the cycle, then the task you change. The write fails and nothing changes. `create_task` has no check: a new task has no task that waits on it.
+- **Reason**: A cycle stops each task of the cycle with no way to finish them from the board. The user asked to reject the cycle with an error.

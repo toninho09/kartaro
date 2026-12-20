@@ -6,7 +6,7 @@
 //! - The business rules live here, not in the GUI, MCP or CLI.
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -360,6 +360,31 @@ fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     )
     .optional()?
     .ok_or_else(|| Error::NotFound(format!("no task {reference}")))
+}
+
+/// The error of a dependency cycle: the new `waits_on` of the task `reference` reaches a task that
+/// waits on the task again. `None` when there is no cycle.
+fn cycle(conn: &Connection, reference: &str, task_id: i64, waits_on: &[i64]) -> Result<Option<String>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT p.key || '#' || t.number, d.waits_on_id FROM task_deps d JOIN tasks t ON t.id = d.task_id \
+         JOIN projects p ON p.id = t.project_id WHERE d.task_id = ?1",
+    )?;
+    let mut seen: HashSet<i64> = waits_on.iter().copied().collect();
+    let mut queue: VecDeque<i64> = waits_on.iter().copied().collect();
+    while let Some(id) = queue.pop_front() {
+        let deps: Vec<(String, i64)> =
+            stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        // The task `id` closes the cycle: it waits on the task again.
+        if let Some((from, _)) = deps.iter().find(|(_, waits_on_id)| *waits_on_id == task_id) {
+            return Ok(Some(format!("{from} already waits on {reference}")));
+        }
+        for (_, waits_on_id) in deps {
+            if seen.insert(waits_on_id) {
+                queue.push_back(waits_on_id);
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The references of the tasks in `ids` that are not finished.
@@ -1316,6 +1341,9 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
             let ids = refs.iter().map(|r| find_task_id(tx, r)).collect::<Result<Vec<_>, _>>()?;
             if ids.contains(&task.id) {
                 return Err(Error::Invalid("a task cannot wait on itself".into()));
+            }
+            if let Some(message) = cycle(tx, &task.reference, task.id, &ids)? {
+                return Err(Error::Invalid(message));
             }
             Some(ids)
         }

@@ -57,7 +57,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 - `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
 - The rule also applies when one `update_task` adds a dependency and moves the task to `doing`. The write fails and nothing changes.
 - The GUI dims waiting cards.
-- A task cannot wait on itself.
+- A task cannot wait on itself. The dependencies cannot form a cycle. `create_task` cannot make a cycle: a new task has no task that waits on it.
 
 ## 7. Events
 
@@ -157,3 +157,4 @@ An update with attachments commits the task change and attachment rows in one tr
 | An agent name has at most 64 bytes. | `agent name is too long (max 64 bytes)` |
 | An agent name has only letters, digits, `.`, `_` and `-`. | `agent name '<name>' has invalid characters; use letters, digits, '.', '_' and '-'` |
 | An agent name is not `human`. | `agent name '<name>' is reserved` |
+| The dependencies of a task cannot form a cycle. | `<id> already waits on <id>` (the task that closes the cycle, then the task you change) |

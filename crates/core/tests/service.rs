@@ -56,6 +56,35 @@ fn update_task_to_doing_uses_the_new_dependencies() {
 }
 
 #[test]
+fn waits_on_rejects_a_cycle() {
+    let mut s = setup();
+    let a = add(&mut s, "A", |_| {});
+    let b = add(&mut s, "B", |_| {});
+    let c = add(&mut s, "C", |_| {});
+    let deps = |refs: &[&str]| TaskUpdate {
+        waits_on: Some(refs.iter().map(|r| r.to_string()).collect()),
+        ..Default::default()
+    };
+
+    s.update_task(&Actor::Human, &a.reference, deps(&[&b.reference])).unwrap();
+    // A -> B, B -> A.
+    let err = s.update_task(&Actor::Human, &b.reference, deps(&[&a.reference])).unwrap_err();
+    assert!(matches!(err, Error::Invalid(ref m) if m == "api#1 already waits on api#2"), "{err:?}");
+
+    // A -> B, B -> C, C -> A. Nothing changes.
+    s.update_task(&Actor::Human, &b.reference, deps(&[&c.reference])).unwrap();
+    let err = s.update_task(&Actor::Human, &c.reference, deps(&[&a.reference])).unwrap_err();
+    assert!(matches!(err, Error::Invalid(ref m) if m == "api#2 already waits on api#3"), "{err:?}");
+    assert!(s.task(&c.reference).unwrap().waits_on.is_empty());
+    assert_eq!(s.task(&b.reference).unwrap().waits_on, vec!["api#3".to_string()]);
+
+    // The same task twice in the list is not a cycle. An empty list removes the dependencies.
+    s.update_task(&Actor::Human, &b.reference, deps(&[&c.reference, &c.reference])).unwrap();
+    s.update_task(&Actor::Human, &a.reference, deps(&[])).unwrap();
+    assert!(s.task(&a.reference).unwrap().waits_on.is_empty());
+}
+
+#[test]
 fn agent_names_are_valid() {
     // The case stays. The spaces at the ends go.
     assert_eq!(Actor::agent("  Claude-Code_1.x ").unwrap(), Actor::Agent("Claude-Code_1.x".into()));
