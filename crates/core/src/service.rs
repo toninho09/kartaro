@@ -861,6 +861,22 @@ impl Service {
         Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments })
     }
 
+    /// The open questions of the agents in all projects, newest question first (G-64).
+    /// A task is in the list only when it waits for a decision and its question has no answer.
+    /// `query` is the search syntax, for example a word of the title.
+    pub fn inbox(&self, query: &str) -> Result<Vec<InboxItem>, Error> {
+        let tasks = self.list_tasks(None, &format!("status:awaiting_human {query}"), None)?;
+        let mut items = Vec::new();
+        for task in tasks {
+            let comments = load_comments(&self.conn, task.id)?;
+            if let Some(question) = open_question(task.status, &comments) {
+                items.push(InboxItem { task, question: question.clone() });
+            }
+        }
+        items.sort_by_key(|i| std::cmp::Reverse(i.question.id));
+        Ok(items)
+    }
+
     /// The work log of the task `task_id`, oldest first.
     pub fn logs(&self, task_id: i64) -> Result<Vec<WorkLogEntry>, Error> {
         load_logs(&self.conn, task_id)

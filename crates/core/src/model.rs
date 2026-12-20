@@ -259,6 +259,20 @@ pub struct Comment {
     pub edited_at: Option<i64>,
 }
 
+/// The question of `comments` that waits for an answer, when the task has the status `status`.
+/// It is the last `question` comment, with no `answer` comment after it, and with at least one question.
+pub fn open_question(status: Status, comments: &[Comment]) -> Option<&Comment> {
+    if status != Status::AwaitingHuman {
+        return None;
+    }
+    let last = comments.iter().rposition(|c| c.kind == CommentKind::Question)?;
+    if comments[last + 1..].iter().any(|c| c.kind == CommentKind::Answer) {
+        return None;
+    }
+    let c = &comments[last];
+    (!c.questions.is_empty()).then_some(c)
+}
+
 /// Maximum questions in one `ask_human` call.
 pub const MAX_QUESTIONS: usize = 4;
 /// Maximum options in one question.
@@ -386,6 +400,14 @@ pub struct TaskDetail {
     pub logs: Vec<WorkLogEntry>,
     /// The files attached to the task, oldest first.
     pub attachments: Vec<Attachment>,
+}
+
+/// One item of the inbox (the "Waiting for me" feed, G-64): a task that waits for a human
+/// decision, with its open question.
+#[derive(Clone, Debug, Serialize)]
+pub struct InboxItem {
+    pub task: Task,
+    pub question: Comment,
 }
 
 /// A file attached to a task (P-19).

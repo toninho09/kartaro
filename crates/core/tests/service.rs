@@ -1051,6 +1051,75 @@ fn ask_human_puts_the_task_at_the_end_of_the_awaiting_column() {
 }
 
 #[test]
+fn inbox_lists_only_open_questions_newest_first() {
+    let mut s = setup();
+    let p = pid(&s);
+    // A task in awaiting_human without a question is not in the inbox. A task in review is not.
+    add(&mut s, "no question", |n| n.status = Some(Status::AwaitingHuman));
+    add(&mut s, "review me", |n| n.status = Some(Status::Review));
+    add(&mut s, "first", |_| {});
+    add(&mut s, "second", |_| {});
+    assert!(s.inbox("").unwrap().is_empty());
+
+    let first = s.next_task("claude", p, "").unwrap().unwrap();
+    s.ask_human("claude", &first.reference, &[question("Q1?", &[], false)]).unwrap();
+    let second = s.next_task("pi", p, "").unwrap().unwrap();
+    s.ask_human("pi", &second.reference, &[question("Q2?", &[], false)]).unwrap();
+
+    let items = s.inbox("").unwrap();
+    let references = items.iter().map(|i| i.task.reference.as_str()).collect::<Vec<_>>();
+    assert_eq!(references, [second.reference.as_str(), first.reference.as_str()]);
+    assert_eq!(items[0].question.author, "pi");
+    assert_eq!(items[0].question.kind, CommentKind::Question);
+    assert_eq!(items[0].question.questions[0].question, "Q2?");
+    // The search query applies.
+    assert_eq!(s.inbox("first").unwrap().len(), 1);
+    assert_eq!(s.inbox("review").unwrap().len(), 0);
+
+    // An answer removes the item.
+    s.answer(&second.reference, &[answer(&[], Some("do it"))]).unwrap();
+    let items = s.inbox("").unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].task.reference, first.reference);
+}
+
+#[test]
+fn open_question_needs_the_status_a_question_and_no_answer() {
+    let comment = |id: i64, kind: CommentKind, questions: Vec<Question>| Comment {
+        id,
+        author: "pi".into(),
+        author_kind: "agent".into(),
+        kind,
+        body: String::new(),
+        questions,
+        answers: Vec::new(),
+        created_at: 0,
+        edited_at: None,
+    };
+    let q = || vec![question("Q?", &[], false)];
+    let comments = vec![comment(1, CommentKind::Note, vec![]), comment(2, CommentKind::Question, q())];
+    assert_eq!(open_question(Status::AwaitingHuman, &comments).unwrap().id, 2);
+    assert!(open_question(Status::Doing, &comments).is_none());
+    // A question comment without questions is not a question.
+    let empty = vec![comment(3, CommentKind::Question, vec![])];
+    assert!(open_question(Status::AwaitingHuman, &empty).is_none());
+    // An answer after the question closes it.
+    let answered = vec![
+        comment(4, CommentKind::Question, q()),
+        comment(5, CommentKind::Answer, vec![]),
+        comment(6, CommentKind::Note, vec![]),
+    ];
+    assert!(open_question(Status::AwaitingHuman, &answered).is_none());
+    // A new question after an answer is open again.
+    let reopened = vec![
+        comment(7, CommentKind::Question, q()),
+        comment(8, CommentKind::Answer, vec![]),
+        comment(9, CommentKind::Question, q()),
+    ];
+    assert_eq!(open_question(Status::AwaitingHuman, &reopened).unwrap().id, 9);
+}
+
+#[test]
 fn create_linked_project_rolls_back_on_a_bad_link() {
     let mut s = setup();
     s.create_project("other", "Other").unwrap();
