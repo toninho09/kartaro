@@ -1195,12 +1195,11 @@ impl KartaroApp {
 
     /// From a board card: moves the review task to Todo, opens its dialog and focuses the comment box.
     fn request_changes_from_card(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_task(reference, Status::Todo, None, cx);
         if let Some((col, row)) = self.find_card(reference) {
             self.select(col, row, window, cx);
         }
         self.open_task(window, cx);
-        self.reply.update(cx, |s, cx| s.focus(window, cx));
+        self.request_changes(reference, window, cx);
     }
 
     /// Moves a task to `status` at `position` (the end of the column when `None`) and records Undo.
