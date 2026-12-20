@@ -31,7 +31,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The sidebar lists the projects and a "Waiting for me" view: `awaiting_human` and `review` tasks of all projects.
 - **Reason**: One place to see all the work that waits for the human.
-- **Changed by**: G-16 (the statuses come from the config).
+- **Changed by**: G-16 (the statuses come from the config), G-64 (the view is a feed of open questions; the count is the number of open questions).
 
 ## G-05 — Watcher on the foreground executor
 
@@ -109,6 +109,7 @@
 - **Decision**: The list `[gui] waiting_statuses` in `config.toml` gives the statuses that wait for the user. The default is `["awaiting_human", "review"]`. The view "Waiting for me", the count in the sidebar, the count in the menu bar and the Dock badge, and the notifications use this list. An empty list gives an empty view, no count and no notification.
 - **Reason**: The user asked for a list that the user can change, for example `doing` with a question.
 - **Consequence**: The Settings window has a group "Waiting for me" with one status button for each status. Code: `crates/gui/src/app/settings.rs` and `KartaroApp::set_waiting_statuses` in `crates/gui/src/app.rs`.
+- **Changed by**: G-64 (the view "Waiting for me" and the count in the sidebar do not use the list; the feed shows the open questions of the agents).
 ## G-17 — Answer from the menu bar item
 
 - **Date**: 2026-12-19 · **Status**: Accepted (changes G-15)
@@ -128,7 +129,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted (completes G-15)
 - **Decision**: The menu of the item shows the first 20 cards that wait for you, in board order. Kartaro reads only these 20 cards and the count (`Service::list_tasks` with a limit, and `Service::count_tasks`). Kartaro makes the item after the first frame of the board window.
 - **Reason**: With 1,000 cards that wait, the read of all the cards cost 4 ms on each reload. The item at the start delayed the first frame by 11 ms.
-- **Consequence**: `MAX_CARDS` is in `crates/gui/src/menubar.rs`. The "Waiting for me" view still reads all the cards.
+- **Consequence**: `MAX_CARDS` is in `crates/gui/src/menubar.rs`. The "Waiting for me" feed reads the open questions with no limit (G-64).
 
 ## G-20 — The task dialog shows "Blocks" and the dependency IDs are links
 
@@ -195,7 +196,7 @@
 ## G-30 — Hide and order columns per project
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: `[gui.columns]` in `config.toml` maps a project key to the list of its visible statuses, in order. A column that is not in the list is hidden. A project without a key uses all 7 columns in the default order. Settings → "Columns" (for the current project) has a checkbox for each column and up/down arrows for the visible columns; each change saves the file. The full default order removes the key; an empty list hides all columns. On a project board, the visible columns show in the list order; each hidden column shows after them as a thin strip with the dot, the count and the name in a vertical stack of letters. A click on the strip shows the column again at its default position and saves the file. The "Waiting for me" and "My tasks" views show all 7 columns. Hidden columns are skipped by the left/right cursor keys.
+- **Decision**: `[gui.columns]` in `config.toml` maps a project key to the list of its visible statuses, in order. A column that is not in the list is hidden. A project without a key uses all 7 columns in the default order. Settings → "Columns" (for the current project) has a checkbox for each column and up/down arrows for the visible columns; each change saves the file. The full default order removes the key; an empty list hides all columns. On a project board, the visible columns show in the list order; each hidden column shows after them as a thin strip with the dot, the count and the name in a vertical stack of letters. A click on the strip shows the column again at its default position and saves the file. The "My tasks" view shows all 7 columns. The "Waiting for me" view is a feed without columns (G-64). Hidden columns are skipped by the left/right cursor keys.
 - **Reason**: A project does not need all 7 columns. The user sets the order one time and keeps it.
 
 ## G-31 — Approve and Request changes in review
@@ -219,7 +220,7 @@
 ## G-34 — An empty column is narrow and expands during a drag
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: A column with 0 cards after the filter shows only its header (dot, name, count, `+`) with 120 px of width. A column with cards keeps at least 250 px. During a drag, an empty column under the card expands to 250 px and goes back to 120 px when the card leaves. The drop rules do not change. The same rule applies to the "Waiting for me" and "My tasks" views.
+- **Decision**: A column with 0 cards after the filter shows only its header (dot, name, count, `+`) with 120 px of width. A column with cards keeps at least 250 px. During a drag, an empty column under the card expands to 250 px and goes back to 120 px when the card leaves. The drop rules do not change. The same rule applies to the "My tasks" view. The "Waiting for me" feed has no columns (G-64).
 - **Reason**: An empty column does not need the space of a full column. Cards in the other columns get more room. The expanded column is a large drop target.
 
 ## G-35 — Autocomplete in the board filter
@@ -231,7 +232,7 @@
 ## G-36 — Filter chips, count and empty result
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: When the filter text has terms, a row under the header shows one chip per term, with an `×` that removes that term from the filter text. The split follows the filter tokenizer: spaces separate terms and double quotes keep spaces. The search box stays the plain `Input` of gpui-component. With terms in the filter, a count next to the box shows `<filtered> of <total> cards` with `,` between thousands: `<filtered>` is the sum of the columns of the board; `<total>` is `count_tasks` for the view without the search filter (the project, the `waiting_statuses` query or `my_tasks_query`). When the filter matches no card, the board shows `No card matches the filter` and a `Clear filter` button in the center; the button empties the search box. The same header, chips and count work in the "Waiting for me" and "My tasks" views.
+- **Decision**: When the filter text has terms, a row under the header shows one chip per term, with an `×` that removes that term from the filter text. The split follows the filter tokenizer: spaces separate terms and double quotes keep spaces. The search box stays the plain `Input` of gpui-component. With terms in the filter, a count next to the box shows `<filtered> of <total> cards` with `,` between thousands: `<filtered>` is the sum of the columns of the board; `<total>` is `count_tasks` for the view without the search filter (the project, the open questions of `Service::inbox` or `my_tasks_query`). When the filter matches no card, the board shows `No card matches the filter` and a `Clear filter` button in the center; the button empties the search box. The same header, chips and count work in the "Waiting for me" feed (G-64) and in the "My tasks" view.
 - **Reason**: A raw filter string hides which terms are active and how many cards remain. An empty result needs a clear way out.
 
 ## G-37 — Ask before a dialog drops edited fields
@@ -383,3 +384,10 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: A right click on a card opens the items of the "…" menu of the task dialog: "Copy reference", "Copy as Markdown", "Open in floating window" and the "Send to agent" submenu. `detail::fill_task_menu` builds the items for both menus. "Copy as Markdown" of a card reads the task of the menu with `task_detail`, so it works for a card that is not open in the dialog.
 - **Reason**: The same actions are available on the board without opening the dialog first. One function keeps the two menus equal.
+
+## G-64 — "Waiting for me" is a feed of open questions
+
+- **Date**: 2026-12-20 · **Status**: Accepted (changes G-04 and G-16)
+- **Decision**: The view "Waiting for me" is a vertical feed of the open questions of the agents in all projects. A card is in the feed when its status is `awaiting_human` and its last question comment has no answer comment after it (`kartaro_core::open_question`). The newest question is first. Each item shows the card reference, the project key, the agent chip, the age of the question, the title of the card and the answer form, the same form as the task dialog. "Send answer" writes the answer and the item leaves the feed. A click on the title opens the task dialog. The search box filters the feed by the card fields. The feed has no columns, no "Group" menu and no "New card" button. With no open question, the feed shows "No question waits for you.". The count in the sidebar is the number of open questions. The key `i`, the palette item "Go to Waiting for me" and `--open waiting` open the feed.
+- **Reason**: The user asked for one place to interact with the agents that work and wait for an answer. A board of `awaiting_human` and `review` cards mixes two different jobs and shows no question.
+- **Consequence**: `[gui] waiting_statuses` no longer changes the view and the sidebar count. The menu bar count, the Dock badge, the notifications and the Settings group keep the list. `Service::inbox(query)` in `crates/core/src/service.rs` gives the items. `crates/gui/src/app/inbox.rs` renders the feed. A card in `review` is not in the feed; the user finds it on the project board. `sort:` in the search box has no effect on the feed (A-12).

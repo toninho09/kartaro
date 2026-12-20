@@ -34,4 +34,5 @@ for theme in light dark; do
     "$bin" --theme "$theme" --screenshot "$out/board-$theme.png" --project api
     "$bin" --theme "$theme" --screenshot "$out/task-$theme.png" --project api --open api#2
     "$bin" --theme "$theme" --screenshot "$out/settings-$theme.png" --project api --open settings
+    "$bin" --theme "$theme" --screenshot "$out/waiting-$theme.png" --open waiting
 done

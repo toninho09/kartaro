@@ -69,7 +69,7 @@
 ## A-12 — `sort:` orders the search result
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: The search parser has `sort:updated`, `sort:created`, `sort:priority` and `sort:id`. `sort:` gives an order (`Filter::order`) and adds no SQL condition. The default is descending for `updated`, `created` and `id`; `sort:priority` puts P0 first. A leading `-` in the value reverses the order. An invalid key gives an error. `list_tasks`, the MCP `list_tasks`, the CLI `list` and the "Waiting for me" view use the order. The project board ignores `sort:` and keeps the position order. `next_task` also ignores `sort:`.
+- **Decision**: The search parser has `sort:updated`, `sort:created`, `sort:priority` and `sort:id`. `sort:` gives an order (`Filter::order`) and adds no SQL condition. The default is descending for `updated`, `created` and `id`; `sort:priority` puts P0 first. A leading `-` in the value reverses the order. An invalid key gives an error. `list_tasks`, the MCP `list_tasks`, the CLI `list` and the "My tasks" view use the order. The project board ignores `sort:` and keeps the position order. The "Waiting for me" feed puts the newest question first (G-64). `next_task` also ignores `sort:`.
 - **Reason**: Agents and scripts sort the result without a second tool. The board stays a kanban: the position of a card in its column does not change.
 
 ## A-13 — Edit and delete comments

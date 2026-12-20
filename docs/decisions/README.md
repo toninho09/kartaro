@@ -128,6 +128,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-61 | 2026-12-20 | Accepted | The menu bar item uses the template `assets/menubar.png` (kanban bars), not the SF Symbol `checklist`. |
 | G-62 | 2026-12-20 | Accepted | Right click on a project: rename dialog, icon submenu, color submenu; `projects.color` from 8 colors. |
 | G-63 | 2026-12-20 | Accepted | Right click on a card opens the items of the task dialog "…" menu. |
+| G-64 | 2026-12-20 | Accepted | "Waiting for me" is a feed of the open questions of the agents; the sidebar count is the number of open questions. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

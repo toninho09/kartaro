@@ -59,7 +59,7 @@ A project at its WIP limit gives no task to `next_task`: the reply is `project '
 
 ## Questions
 
-`ask_human` works like the question tool of agent harnesses. The GUI shows the questions as a form on the card.
+`ask_human` works like the question tool of agent harnesses. The GUI shows the questions as a form on the card and in the "Waiting for me" feed. When you answer in the feed, the card leaves the feed.
 
 ```json
 {"id": "api#2", "timeout_s": 120, "questions": [

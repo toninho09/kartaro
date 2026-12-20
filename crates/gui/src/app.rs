@@ -1002,7 +1002,7 @@ impl KartaroApp {
                 for t in tasks {
                     self.columns[t.status.index()].push(t);
                 }
-                // The board uses the position order. sort: applies to the Waiting view.
+                // The board uses the position order. sort: applies to the My tasks view.
                 if matches!(scope, Some(Scope::Project(_))) {
                     for col in &mut self.columns {
                         col.sort_by(|a, b| a.position.total_cmp(&b.position));

@@ -80,7 +80,7 @@ All work is possible with the mouse: buttons, fields and drag and drop. See [doc
 | `n` | New card |
 | `/` | Search |
 | `m` | Move the card (palette) |
-| `i` | "Waiting for me" (all projects) |
+| `i` | "Waiting for me": the feed of the open questions (all projects) |
 | `u` | "My tasks" (all projects) |
 | `cmd-z` | Undo the last move or field edit of a card |
 | `x` | Select or unselect the focused card |

@@ -48,6 +48,7 @@ No missing items.
 
 ## Done (for reference)
 
+- "Waiting for me" feed (2026-12-20, G-64): the view is a feed of the open questions of the agents with the answer form in each item; the sidebar count is the number of open questions; `Service::inbox`, `--open waiting`.
 - Interface fixes (2026-12-20): "Celebration" switch in Settings (G-52), new look for the collapsed Done and Closed strips (G-53), activity panel closes on an outside click (G-54), task dialog title clears the close button (G-55), accent color on selected Settings buttons (G-56), shortcut record field (G-57), menu of the Done and Closed columns with a confirmation (G-58), project icon from a fixed set (G-59), app icon in the Dock (G-60), kanban icon in the menu bar (G-61), project context menu with name, icon and color (G-62), card context menu (G-63).
 - Review fixes (2026-12-20): menu bar count, drag anchor, Undo normalization, repo path spaces, `ask_human` position, date and priority validation, project key case, dialog state, tag cleanup, event cursor zero, link event, watch startup and deleted project key, atomic linked project, MCP empty priority. See A-18 and G-51.
 - Core: model, schema, rules 1–7, events, search parser, repo identity. 12 tests, with the concurrent claim test.
