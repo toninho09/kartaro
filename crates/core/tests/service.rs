@@ -22,6 +22,49 @@ fn pid(s: &Service) -> i64 {
 }
 
 #[test]
+fn position_rebalances_between_close_neighbors() {
+    let mut svc = setup();
+    let left = add(&mut svc, "Left", |t| t.status = Some(Status::Todo));
+    let right = add(&mut svc, "Right", |t| t.status = Some(Status::Todo));
+    for _ in 0..80 {
+        let card = add(&mut svc, "Insert", |t| t.status = Some(Status::Todo));
+        let moved = svc.place_task(&card.reference, Status::Todo, Some(&right.reference)).unwrap();
+        assert!(moved.position < svc.task(&right.reference).unwrap().position);
+    }
+    let cards = svc.list_tasks(Some(pid(&svc)), "status:todo", None).unwrap();
+    assert_eq!(cards.first().unwrap().id, left.id);
+    assert_eq!(cards.last().unwrap().id, right.id);
+    assert!(cards.windows(2).all(|pair| pair[0].position < pair[1].position));
+}
+
+#[test]
+fn status_events_distinguish_human_moves() {
+    let mut svc = setup();
+    let task = add(&mut svc, "Move", |t| t.status = Some(Status::Todo));
+    let cursor = svc.last_seq().unwrap();
+    svc.next_task("claude", pid(&svc), "").unwrap().unwrap();
+    svc.update_task(&Actor::Human, &task.reference, TaskUpdate { status: Some(Status::Review), ..Default::default() })
+        .unwrap();
+    let events = svc.events_since(cursor).unwrap().unwrap();
+    assert_eq!(
+        events.iter().map(|event| (event.kind.as_str(), event.human_move)).collect::<Vec<_>>(),
+        [("task.moved", false), ("task.moved", true)]
+    );
+}
+
+#[test]
+fn status_checkpoint_keeps_the_first_transition() {
+    let mut svc = setup();
+    let task = add(&mut svc, "Move", |t| t.status = Some(Status::Todo));
+    let (_, cursor) = svc.status_checkpoint(&task.reference).unwrap();
+    for status in [Status::Doing, Status::Todo] {
+        svc.update_task(&Actor::Human, &task.reference, TaskUpdate { status: Some(status), ..Default::default() })
+            .unwrap();
+    }
+    assert_eq!(svc.status_after(task.id, cursor).unwrap(), Some(Status::Doing));
+}
+
+#[test]
 fn numbers_and_references() {
     let mut s = setup();
     let a = add(&mut s, "a", |_| {});
@@ -126,6 +169,24 @@ fn other_agent_cannot_move_claimed_task() {
     // A comment from another agent is fine.
     let c = TaskUpdate { comment: Some("note".into()), ..Default::default() };
     assert!(s.update_task(&agent("codex"), &t.reference, c).is_ok());
+    // A comment with another change is not fine.
+    let c = TaskUpdate { comment: Some("note".into()), title: Some("new".into()), ..Default::default() };
+    assert!(matches!(s.update_task(&agent("codex"), &t.reference, c), Err(Error::Forbidden(_))));
+    assert_eq!(s.task(&t.reference).unwrap().title, "x");
+}
+
+#[test]
+fn agent_cannot_clear_human_only() {
+    let mut s = setup();
+    let t = add(&mut s, "x", |n| n.human = true);
+    let up = TaskUpdate { human: Some(false), ..Default::default() };
+    let err = s.update_task(&agent("claude"), &t.reference, up).unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)), "{err}");
+    assert!(s.task(&t.reference).unwrap().human);
+    // A human can.
+    let up = TaskUpdate { human: Some(false), ..Default::default() };
+    s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    assert!(!s.task(&t.reference).unwrap().human);
 }
 
 fn question(text: &str, options: &[&str], multi_select: bool) -> Question {
@@ -166,6 +227,21 @@ fn ask_answer_round_trip() {
     let t = s.answer(&t.reference, &[answer(&["yes"], None), answer(&["web", "cli"], Some(" mobile "))]).unwrap();
     assert_eq!(t.status, Status::Doing);
     assert_eq!(t.owner.as_deref(), Some("claude"));
+    // The question, the answer and the claim are in the history.
+    let changes = s.task_detail(&t.reference).unwrap().changes;
+    let rows: Vec<(&str, &str, &str, &str)> = changes
+        .iter()
+        .map(|c| (c.field.as_str(), c.old_value.as_str(), c.new_value.as_str(), c.actor_kind.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("status", "awaiting_human", "doing", "human"),
+            ("status", "doing", "awaiting_human", "agent"),
+            ("owner", "none", "claude", "agent"),
+            ("status", "todo", "doing", "agent")
+        ]
+    );
     let (q, a) = s.wait_for_decision(&t.reference, Duration::from_secs(1)).unwrap().unwrap();
     assert_eq!(q.questions, qs);
     assert_eq!(a.answers[1].other.as_deref(), Some("mobile"));
@@ -174,6 +250,15 @@ fn ask_answer_round_trip() {
 
     let detail = s.task_detail(&t.reference).unwrap();
     assert_eq!(detail.comment_list[0].questions[0].options[1].description, "about no");
+    assert_eq!(t.lease_at, Some(t.status_at));
+    s.update_task(
+        &Actor::Human,
+        &t.reference,
+        TaskUpdate { status: Some(Status::AwaitingHuman), ..Default::default() },
+    )
+    .unwrap();
+    let err = s.answer(&t.reference, &[answer(&["yes"], None), answer(&["web"], None)]).unwrap_err();
+    assert!(err.to_string().contains("already has an answer"));
 }
 
 #[test]
@@ -199,6 +284,8 @@ fn releasing_clears_owner() {
         .update_task(&Actor::Human, &t.reference, TaskUpdate { status: Some(Status::Todo), ..Default::default() })
         .unwrap();
     assert_eq!(t.owner, None);
+    // A task without an owner has no lease.
+    assert!(t.lease_at.is_none());
 }
 
 #[test]
@@ -327,6 +414,13 @@ fn rename_project_keeps_key_and_records_event() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].kind, "project.updated");
     assert!(s.rename_project("nope", "x").is_err());
+}
+
+#[test]
+fn project_lookup_ignores_case_and_rejects_empty_remote() {
+    let mut s = setup();
+    assert_eq!(s.project("API").unwrap().key, "api");
+    assert!(matches!(s.link_repo("api", "  "), Err(Error::Invalid(_))));
 }
 
 #[test]
@@ -469,12 +563,18 @@ fn task_change_history() {
     let up = TaskUpdate { title: Some(" New ".into()), tags: Some(vec!["UI".into()]), ..Default::default() };
     s.update_task(&agent("claude"), &claimed.reference, up).unwrap();
     let changes = s.task_detail(&claimed.reference).unwrap().changes;
-    assert_eq!(changes.len(), 2);
+    assert_eq!(changes.len(), 4);
     assert_eq!(changes[0].field, "title");
     assert_eq!((changes[0].old_value.as_str(), changes[0].new_value.as_str()), ("second", "New"));
     assert_eq!(changes[1].field, "tags");
     assert_eq!((changes[1].old_value.as_str(), changes[1].new_value.as_str()), ("none", "ui"));
     assert_eq!((changes[1].actor_kind.as_str(), changes[1].actor_name.as_str()), ("agent", "claude"));
+    // The claim is a change of owner and status.
+    assert_eq!(changes[2].field, "owner");
+    assert_eq!((changes[2].old_value.as_str(), changes[2].new_value.as_str()), ("none", "claude"));
+    assert_eq!(changes[3].field, "status");
+    assert_eq!((changes[3].old_value.as_str(), changes[3].new_value.as_str()), ("todo", "doing"));
+    assert_eq!((changes[3].actor_kind.as_str(), changes[3].actor_name.as_str()), ("agent", "claude"));
 
     // A move to todo clears the owner (claude): status and owner rows.
     let up = TaskUpdate { status: Some(Status::Todo), ..Default::default() };
@@ -708,7 +808,12 @@ fn unread_marks_agent_activity_and_mark_seen_clears_it() {
     let p = pid(&s);
     let a = add(&mut s, "a", |_| {});
     let b = add(&mut s, "b", |_| {});
+    let c = add(&mut s, "c", |_| {});
     assert!(s.unread(p).unwrap().is_empty());
+    s.add_log(&Actor::Human, &c.reference, "Human work").unwrap();
+    assert!(!s.unread(p).unwrap().contains(&c.id));
+    s.add_log(&agent("claude"), &c.reference, "Agent work").unwrap();
+    assert!(s.unread(p).unwrap().contains(&c.id));
     // A human change does not make the task unread.
     s.update_task(&Actor::Human, &a.reference, TaskUpdate { title: Some("by human".into()), ..Default::default() })
         .unwrap();
@@ -784,6 +889,31 @@ fn attachments_add_list_delete_and_limit() {
     ));
     // Missing source file.
     assert!(s.add_attachment(&Actor::Human, &t.reference, &dir.join("nope.png")).is_err());
+
+    // A change with files is one transaction. A bad file changes nothing.
+    let good = dir.join("good.txt");
+    std::fs::write(&good, b"good").unwrap();
+    let up = TaskUpdate { title: Some("new title".into()), ..Default::default() };
+    let paths = vec![good.clone(), dir.join("nope.txt")];
+    assert!(s.update_task_with_files(&Actor::Human, &t.reference, up.clone(), &paths).is_err());
+    assert_eq!(s.task(&t.reference).unwrap().title, "x");
+    assert_eq!(s.task_detail(&t.reference).unwrap().attachments.len(), 2);
+    assert_eq!(std::fs::read_dir(dir.join("files")).unwrap().count(), 2, "the file of the bad call is gone");
+    let t = s.update_task_with_files(&Actor::Human, &t.reference, up, &[good]).unwrap();
+    assert_eq!(t.title, "new title");
+    assert_eq!(s.task_detail(&t.reference).unwrap().attachments.len(), 3);
+
+    // Delete the task: the files go too.
+    let files: Vec<String> = s.task_detail(&t.reference).unwrap().attachments.into_iter().map(|a| a.file).collect();
+    s.delete_task(&Actor::Human, &t.reference).unwrap();
+    assert!(files.iter().all(|f| !std::path::Path::new(f).exists()));
+    assert_eq!(std::fs::read_dir(dir.join("files")).unwrap().count(), 0);
+
+    // Delete a project with force: the files of its tasks go too.
+    let t = s.create_task(&Actor::Human, "api", NewTask { title: "y".into(), ..Default::default() }).unwrap();
+    let a = s.add_attachment_bytes(&Actor::Human, &t.reference, "note.bin", None, b"abc").unwrap();
+    s.delete_project(&Actor::Human, "api", true).unwrap();
+    assert!(!std::path::Path::new(&a.file).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

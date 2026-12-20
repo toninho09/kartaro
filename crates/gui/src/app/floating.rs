@@ -94,7 +94,9 @@ impl FloatingWindow {
         let reference = self.reference.clone();
         crate::menubar::show(cx);
         let _ = main.update(cx, |_, window, cx| {
-            app.update(cx, |app, cx| app.open_reference(&reference, window, cx));
+            app.update(cx, |app, cx| {
+                let _ = app.open_reference(&reference, window, cx);
+            });
         });
     }
 }
@@ -175,7 +177,7 @@ impl Render for FloatingWindow {
         root = root.child(meta);
         let mut items: Vec<(i64, String, String)> = Vec::new();
         for c in &comment_list {
-            items.push((c.created_at, c.author.clone(), c.body.clone()));
+            items.push((c.created_at, c.author.clone(), super::copy::comment_text(c)));
         }
         for l in &logs {
             items.push((l.created_at, l.author.clone(), l.body.clone()));

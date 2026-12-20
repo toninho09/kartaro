@@ -97,29 +97,27 @@ impl KartaroApp {
             return;
         }
         let col = status.index();
-        let filtered: Vec<f64> =
-            self.columns[col].iter().filter(|t| !ids.contains(&t.id)).map(|t| t.position).collect();
-        let insert = match before {
-            Some(row) => {
-                self.columns[col].iter().take(row.min(self.columns[col].len())).filter(|t| !ids.contains(&t.id)).count()
+        let mut anchors = std::collections::HashMap::new();
+        if let Some(row) = before {
+            for task in self.columns[col].iter().skip(row).filter(|t| !ids.contains(&t.id)) {
+                anchors.entry(task.project_id).or_insert_with(|| task.reference.clone());
             }
-            None => filtered.len(),
-        };
-        let a = insert.checked_sub(1).and_then(|i| filtered.get(i).copied());
-        let b = filtered.get(insert).copied();
-        let step = match (a, b) {
-            (Some(a), Some(b)) => (b - a) / (n as f64 + 1.),
-            _ => 1.,
-        };
-        let start = match (a, b) {
-            (None, Some(b)) => b - n as f64 * step,
-            (Some(a), _) => a + step,
-            (None, None) => 0.,
-        };
-        for (i, reference) in moving.iter().enumerate() {
-            self.move_task_to(reference, status, Some(start + i as f64 * step), cx);
         }
-        if let Some(row) = self.columns[col].iter().position(|t| t.reference == moving[0]) {
+        let from_review = self.columns[Status::Review.index()].iter().any(|t| ids.contains(&t.id));
+        let first = moving[0].clone();
+        self.batch(cx, |this, cx| {
+            for reference in &moving {
+                let target = this.svc.task(reference).ok().and_then(|task| anchors.get(&task.project_id));
+                this.move_task_record(reference, status, cx, |svc| {
+                    svc.place_task(reference, status, target.map(String::as_str))
+                });
+            }
+        });
+        // The columns were not new during the batch, so the test of the celebration runs now.
+        if from_review && status != Status::Review && self.columns[Status::Review.index()].is_empty() {
+            self.celebrate(cx);
+        }
+        if let Some(row) = self.columns[col].iter().position(|t| t.reference == first) {
             self.cursor = (col, row);
         }
     }
@@ -134,10 +132,12 @@ impl KartaroApp {
 
     /// Sets or clears the priority of all selected cards.
     fn set_selected_priority(&mut self, priority: Option<u8>, cx: &mut Context<Self>) {
-        for reference in self.selected_references() {
-            let up = TaskUpdate { priority: Some(priority), ..Default::default() };
-            self.update_human(&reference, up, cx);
-        }
+        self.batch(cx, |this, cx| {
+            for reference in this.selected_references() {
+                let up = TaskUpdate { priority: Some(priority), ..Default::default() };
+                this.update_human(&reference, up, cx);
+            }
+        });
     }
 
     /// The first click asks for a second click. The second click deletes the selected cards.
@@ -150,16 +150,20 @@ impl KartaroApp {
             return cx.notify();
         }
         self.confirm_delete_selection = false;
-        let references = self.selected_references();
-        for reference in &references {
-            self.write(cx, |svc| svc.delete_task(&kartaro_core::Actor::Human, reference));
-        }
+        self.batch(cx, |this, cx| {
+            for reference in this.selected_references() {
+                this.write(cx, |svc| svc.delete_task(&kartaro_core::Actor::Human, &reference));
+            }
+        });
         self.selection.clear();
         cx.notify();
     }
 
     /// Opens the dialog that adds or removes one tag on the selected cards.
     pub(super) fn open_tag_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.prepare_dialog(super::dialogs::PendingDiscard::OpenDialog(Self::open_tag_dialog), window, cx) {
+            return;
+        }
         self.selection_tag_input.update(cx, |s, cx| s.set_value("", window, cx));
         let spec = DialogSpec {
             width: TAG_W,
@@ -215,24 +219,26 @@ impl KartaroApp {
             self.error("Enter one tag, without spaces", cx);
             return false;
         }
-        for reference in self.selected_references() {
-            let Ok(task) = self.svc.task(&reference) else { continue };
-            let mut tags = task.tags.clone();
-            if add {
-                if tags.contains(&tag) {
-                    continue;
+        self.batch(cx, |this, cx| {
+            for reference in this.selected_references() {
+                let Ok(task) = this.svc.task(&reference) else { continue };
+                let mut tags = task.tags.clone();
+                if add {
+                    if tags.contains(&tag) {
+                        continue;
+                    }
+                    tags.push(tag.clone());
+                } else {
+                    let before = tags.len();
+                    tags.retain(|t| *t != tag);
+                    if tags.len() == before {
+                        continue;
+                    }
                 }
-                tags.push(tag.clone());
-            } else {
-                let before = tags.len();
-                tags.retain(|t| *t != tag);
-                if tags.len() == before {
-                    continue;
-                }
+                let up = TaskUpdate { tags: Some(tags), ..Default::default() };
+                this.update_human(&reference, up, cx);
             }
-            let up = TaskUpdate { tags: Some(tags), ..Default::default() };
-            self.update_human(&reference, up, cx);
-        }
+        });
         true
     }
 

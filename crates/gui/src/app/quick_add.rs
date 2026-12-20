@@ -120,8 +120,10 @@ impl QuickAddWindow {
             return;
         };
         let new = NewTask { title, status: Some(Status::Backlog), ..Default::default() };
-        let result =
-            self.app.update(cx, |app, _| app.svc.create_task(&Actor::Human, &key, new).map_err(|e| e.to_string()));
+        // `try_write` makes the board again, so that the new card is visible at once.
+        let result = self.app.update(cx, |app, cx| {
+            app.try_write(cx, |svc| svc.create_task(&Actor::Human, &key, new)).map_err(|e| e.to_string())
+        });
         match result {
             Ok(Ok(_)) => window.remove_window(),
             Ok(Err(e)) => {

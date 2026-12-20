@@ -1,5 +1,11 @@
 # Agents and MCP decisions
 
+## Review decisions — 2026-12-19
+
+- An agent can edit a task with no owner, subject to the human-only rule.
+- An agent can add a dependency to its task in Doing.
+- A work log line from an agent marks the task as unread.
+
 ## M-01 — MCP over stdio, from the same binary
 
 - **Date**: 2026-12-19 · **Status**: Accepted

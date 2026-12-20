@@ -116,12 +116,16 @@ pub(super) struct DialogSpec {
 }
 
 /// The action that waits for the answer of the "Discard changes?" layer.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum PendingDiscard {
     /// Close the dialog.
     Close,
     /// Show another card of the board (column and row).
     Switch(usize, usize),
+    /// Close the dialog, then open the task dialog of the reference. It comes from the socket.
+    OpenTask(String),
+    OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
+    NewCard(Status),
 }
 
 impl KartaroApp {
@@ -168,6 +172,11 @@ impl KartaroApp {
         if seq != self.dialog_seq {
             return;
         }
+        self.clear_dialog_state();
+        cx.notify();
+    }
+
+    fn clear_dialog_state(&mut self) {
         self.detail = None;
         self.detail_baseline = None;
         self.discard = None;
@@ -177,7 +186,21 @@ impl KartaroApp {
         self.project_subs.clear();
         self.confirm_delete = false;
         self.confirm_delete_project = false;
-        cx.notify();
+    }
+
+    /// Asks before a new dialog replaces the current dialog.
+    pub(super) fn prepare_dialog(
+        &mut self,
+        pending: PendingDiscard,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
+            self.open_discard(pending, window, cx);
+            return false;
+        }
+        self.clear_dialog_state();
+        true
     }
 
     /// Called when the dialog asks to close (Esc, the close button, a click outside).
@@ -227,6 +250,19 @@ impl KartaroApp {
             PendingDiscard::Switch(col, row) => {
                 self.select(col, row, window, cx);
                 self.task_focus.focus(window, cx);
+            }
+            PendingDiscard::OpenTask(reference) => {
+                window.close_dialog(cx);
+                self.clear_dialog_state();
+                let _ = self.open_reference(&reference, window, cx);
+            }
+            PendingDiscard::OpenDialog(open) => {
+                self.clear_dialog_state();
+                open(self, window, cx);
+            }
+            PendingDiscard::NewCard(status) => {
+                self.clear_dialog_state();
+                self.open_new_card(status, window, cx);
             }
         }
         cx.notify();
@@ -281,8 +317,9 @@ impl KartaroApp {
 
     /// Opens the keyboard shortcuts dialog.
     pub(super) fn open_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.detail_baseline = None;
-        self.discard = None;
+        if !self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_help), window, cx) {
+            return;
+        }
         let spec = DialogSpec {
             width: HELP_W,
             title: |_, _, _| Self::title_part("Keyboard shortcuts"),
@@ -313,14 +350,18 @@ impl KartaroApp {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_agents_first = false;
-        self.open_settings_dialog(window, cx);
+        if self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_settings), window, cx) {
+            self.settings_agents_first = false;
+            self.open_settings_dialog(window, cx);
+        }
     }
 
     /// Opens Settings with the Agents section first (G-45).
     pub(super) fn open_settings_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_agents_first = true;
-        self.open_settings_dialog(window, cx);
+        if self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_settings_agents), window, cx) {
+            self.settings_agents_first = true;
+            self.open_settings_dialog(window, cx);
+        }
     }
 
     fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -349,6 +390,12 @@ impl KartaroApp {
 
     /// Opens the task dialog of the selected card.
     pub(super) fn open_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
+            if let Some(reference) = self.selected().map(|task| task.reference.clone()) {
+                self.open_discard(PendingDiscard::OpenTask(reference), window, cx);
+            }
+            return;
+        }
         if !self.load_detail(window, cx) {
             return;
         }
@@ -372,6 +419,9 @@ impl KartaroApp {
     pub(super) fn open_new_card(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
         if self.project().is_none() {
             return self.error("select a project first", cx);
+        }
+        if !self.prepare_dialog(PendingDiscard::NewCard(status), window, cx) {
+            return;
         }
         for input in [&self.title_input, &self.tags_input, &self.waits_input] {
             input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -397,6 +447,9 @@ impl KartaroApp {
     }
 
     pub(super) fn show_project_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.prepare_dialog(PendingDiscard::OpenDialog(Self::show_project_form), window, cx) {
+            return;
+        }
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("For example Public API"));
         let key = cx.new(|cx| InputState::new(window, cx).placeholder("For example public-api"));
         let mut subs: Vec<Subscription> = Vec::new();
@@ -441,7 +494,9 @@ impl KartaroApp {
     fn create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((name, key)) = &self.project_form else { return };
         let name = name.read(cx).value().trim().to_string();
+        // An empty key comes from the name.
         let key = key.read(cx).value().trim().to_string();
+        let key = if key.is_empty() { key_from_name(&name) } else { key };
         if name.is_empty() {
             self.project_error = Some("Enter a name.".into());
             return cx.notify();

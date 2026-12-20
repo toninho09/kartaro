@@ -29,7 +29,8 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 - Only the human answers (GUI). The task must be in `awaiting_human`.
 - The answer has one item for each question: the selected labels and an optional "other" text.
 - Each item needs a selected label or other text. A single-select question takes max 1 label. Labels must exist in the question.
-- The answer is an `answer` comment (`data` = answers JSON, body = readable text).
+- The answer is an `answer` comment (`data` = answers JSON, body = readable text). The human cannot answer the same question twice.
+- The answer starts a new lease for the task owner.
 - The task moves to `doing` with the same owner.
 - `ask_human` blocks until the answer (default 120 s, max 300 s). On timeout, the task stays in `awaiting_human`.
 - `wait_for_decision` returns the first `answer` after the last `question`.
@@ -122,7 +123,14 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - In the MCP server, `update_task` with `attachments` adds the files to the existing attachments. `delete_attachment(id, attachment_id)` deletes one.
 - In the task dialog, a pasted or dropped file is attached and its Markdown reference goes into the description or the comment box: `![name](path)` for an image and `[name](path)` for another file.
 
+An update with attachments commits the task change and attachment rows in one transaction. If an attachment fails, the task change does not commit.
+
 ## Other rules
+
+- An agent can edit a task with no owner, subject to the human-only rule.
+- An agent can add a dependency to its own task in Doing.
+- A work log line from an agent marks the task as unread.
+- A repository cannot link to a second project. Linking it to the same project does not change the link.
 
 | Rule | Error text |
 |---|---|

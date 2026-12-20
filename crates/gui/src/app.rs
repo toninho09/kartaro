@@ -47,6 +47,7 @@ actions!(
 );
 
 /// One human change of a task that Undo can revert: a move or a field edit.
+#[derive(Clone)]
 struct UndoEntry {
     reference: String,
     /// Undoes the change: status and position for a move; the changed fields for an edit.
@@ -57,6 +58,9 @@ struct UndoEntry {
     verb: &'static str,
     /// The status label to show in the toast of a move.
     status: Option<&'static str>,
+    /// The entries of one batch operation (move, tag, priority of many cards) have the same number.
+    /// Undo reverts them together.
+    batch: Option<u64>,
 }
 
 /// The autocomplete list under the filter box (G-35).
@@ -142,7 +146,7 @@ fn avg(v: &[f32]) -> f32 {
 fn p95(v: &[f32]) -> f32 {
     let mut s = v.to_vec();
     s.sort_by(|a, b| a.total_cmp(b));
-    s[s.len().saturating_sub(1) * 95 / 100]
+    s.get(s.len().saturating_sub(1) * 95 / 100).copied().unwrap_or(0.)
 }
 
 fn max(v: &[f32]) -> f32 {
@@ -245,6 +249,7 @@ pub struct KartaroApp {
     message_id: u64,
     data_version: i64,
     cursor_seq: i64,
+    activity_seq: Option<i64>,
     board_focus: FocusHandle,
     scrolls: Vec<UniformListScrollHandle>,
     search: Entity<InputState>,
@@ -284,6 +289,10 @@ pub struct KartaroApp {
     desc_preview: bool,
     /// The human changes (moves and field edits) that Undo can revert, newest last.
     undo_stack: VecDeque<UndoEntry>,
+    /// The number of the batch operation in progress, if any. `try_write` does not reload for each write.
+    batch: Option<u64>,
+    /// The number of the next batch operation.
+    next_batch: u64,
     /// The IDs of the cards in the batch selection. Empty = no batch selection.
     selection: Vec<i64>,
     /// The first click on the batch "Delete" button. The second click deletes the cards.
@@ -340,7 +349,15 @@ pub struct KartaroApp {
 }
 
 impl KartaroApp {
-    pub fn new(svc: Service, opts: RunOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `config` is the content of `config.toml`. `Err` gives the text of the error toast; the app then
+    /// starts with the default config.
+    pub fn new(
+        svc: Service,
+        config: Result<Config, String>,
+        opts: RunOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // A GUI app opened from the Dock does not get the PATH of the shell (A-17).
         // The read takes about one second, so it runs in the background.
         cx.background_executor().spawn(async { kartaro_core::connect::login_shell_path() }).detach();
@@ -422,9 +439,9 @@ impl KartaroApp {
             }
         }));
 
-        let (config, config_error) = match config::load(&db::home_dir()) {
+        let (config, config_error) = match config {
             Ok(c) => (c, None),
-            Err(e) => (Config::default(), Some(e.to_string())),
+            Err(e) => (Config::default(), Some(e)),
         };
         let theme = opts.theme.unwrap_or(config.gui.theme);
         my_tasks_input.update(cx, |s, cx| s.set_value(config.gui.my_tasks_query.clone(), window, cx));
@@ -452,6 +469,7 @@ impl KartaroApp {
             message_id: 0,
             data_version: 0,
             cursor_seq: 0,
+            activity_seq: None,
             board_focus: cx.focus_handle(),
             scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
             search,
@@ -478,6 +496,8 @@ impl KartaroApp {
             confirm_delete_comment: None,
             desc_preview: false,
             undo_stack: VecDeque::new(),
+            batch: None,
+            next_batch: 1,
             selection: Vec::new(),
             confirm_delete_selection: false,
             selection_tag_input,
@@ -518,6 +538,14 @@ impl KartaroApp {
             app.scope = app.projects_by_key(key, cx);
         }
         app.reload(cx);
+        // The menu bar is made after the first frame, so that it does not delay the first frame.
+        // `reload` makes the menu again each time that the cards change.
+        let this = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            crate::menubar::init(this.clone(), window.window_handle(), cx);
+            let cards = this.upgrade().map(|app| app.read(cx).menu_cards.clone()).unwrap_or_default();
+            crate::menubar::update(&cards, cx);
+        });
         if let Some(text) = opts.filter.as_deref() {
             app.search.update(cx, |s, cx| s.set_value(text, window, cx));
             app.reload(cx);
@@ -558,7 +586,9 @@ impl KartaroApp {
                     this.scope = Some(Scope::MyTasks);
                     this.reload(cx);
                 }
-                reference => this.open_reference(reference, window, cx),
+                reference => {
+                    let _ = this.open_reference(reference, window, cx);
+                }
             });
         }
         if let Some(view) = restore {
@@ -599,13 +629,16 @@ impl KartaroApp {
             while let Ok(request) = order_rx.recv().await {
                 match request {
                     crate::socket::Request::Open(reference, reply) => {
-                        cx.update(|cx| {
+                        // The reply is `ok` or the error text. The CLI shows it.
+                        let result = cx.update(|cx| {
                             crate::menubar::show(cx);
-                            let _ = main.update(cx, |_, window, cx| {
-                                let _ = this.update(cx, |app, cx| app.open_reference(&reference, window, cx));
-                            });
+                            main.update(cx, |_, window, cx| {
+                                this.update(cx, |app, cx| app.open_reference(&reference, window, cx))
+                                    .unwrap_or_else(|_| Err("the board is closed".into()))
+                            })
+                            .unwrap_or_else(|_| Err("the board window is closed".into()))
                         });
-                        let _ = reply.send(String::new());
+                        let _ = reply.send(result.err().unwrap_or_else(|| "ok".into()));
                     }
                     crate::socket::Request::Focus(reply) => {
                         let reference = cx.update(|cx| {
@@ -630,6 +663,14 @@ impl KartaroApp {
 
         // The global shortcut opens the Quick add window.
         let quick_rx = crate::menubar::quick_add_channel(quick_add_shortcut.as_deref());
+        let view = cx.entity().downgrade();
+        cx.on_keyboard_layout_change(move |cx| {
+            if let Some(view) = view.upgrade() {
+                let shortcut = view.read(cx).config.gui.quick_add_shortcut();
+                crate::menubar::set_quick_add(shortcut.as_deref());
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             while quick_rx.recv().await.is_ok() {
                 cx.update(|cx| crate::app::quick_add::open(this.clone(), cx));
@@ -673,7 +714,7 @@ impl KartaroApp {
             Ok(Some(events)) => {
                 for ev in &events {
                     self.cursor_seq = self.cursor_seq.max(ev.seq);
-                    if ev.kind != "task.moved" {
+                    if ev.kind != "task.moved" || ev.human_move {
                         continue;
                     }
                     let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) else { continue };
@@ -881,14 +922,19 @@ impl KartaroApp {
             Some(Scope::Project(id)) => self.svc.unread(id).unwrap_or_default(),
             _ => self.projects.iter().flat_map(|p| self.svc.unread(p.id).unwrap_or_default()).collect(),
         };
-        self.activity = self.svc.activity(100).unwrap_or_default();
+        if let Ok(seq) = self.svc.last_seq()
+            && self.activity_seq != Some(seq)
+            && let Ok(activity) = self.svc.activity(100)
+        {
+            self.activity = activity;
+            self.activity_seq = Some(seq);
+        }
         lap("waiting", &mut t, on);
         self.menu_cards = waiting
             .iter()
             .map(|t| crate::menubar::WaitingCard {
                 text: format!("{} · {}", self.waiting_text(t), t.title),
                 reference: t.reference.clone(),
-                asks: t.status == Status::AwaitingHuman,
             })
             .collect::<Vec<_>>();
         crate::menubar::update(&self.menu_cards, cx);
@@ -955,9 +1001,18 @@ impl KartaroApp {
         self.svc.task_detail(reference).ok()
     }
 
-    /// Selects the task with this visible ID and opens its dialog. A task that is not on this board
-    /// opens directly.
-    pub(super) fn open_reference(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the task dialog of `reference`. `Err` gives the text for the error toast.
+    pub(super) fn open_reference(
+        &mut self,
+        reference: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        // A dialog with unsaved changes asks first. The new dialog opens after the user discards.
+        if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
+            self.open_discard(dialogs::PendingDiscard::OpenTask(reference.to_string()), window, cx);
+            return Ok(());
+        }
         let found = self
             .columns
             .iter()
@@ -967,13 +1022,19 @@ impl KartaroApp {
             Some((c, r)) => {
                 self.select(c, r, window, cx);
                 self.open_task(window, cx);
+                Ok(())
             }
             None => match self.svc.task_detail(reference) {
                 Ok(d) => {
                     self.fill_detail(d, window, cx);
                     self.open_detail_dialog(window, cx);
+                    Ok(())
                 }
-                Err(e) => self.error(e.to_string(), cx),
+                Err(e) => {
+                    let text = e.to_string();
+                    self.error(text.clone(), cx);
+                    Err(text)
+                }
             },
         }
     }
@@ -996,10 +1057,26 @@ impl KartaroApp {
         f: impl FnOnce(&mut Service) -> Result<T, kartaro_core::Error>,
     ) -> Result<T, kartaro_core::Error> {
         let res = f(&mut self.svc);
-        self.cursor_seq = self.svc.last_seq().unwrap_or(self.cursor_seq);
+        // A batch operation reloads one time at its end.
+        if self.batch.is_none() {
+            self.reload(cx);
+            self.reset_sound_state();
+        }
+        res
+    }
+
+    /// Runs many writes as one batch operation: one reload at the end, and one Undo for all.
+    fn batch<F>(&mut self, cx: &mut Context<Self>, f: F)
+    where
+        F: FnOnce(&mut Self, &mut Context<Self>),
+    {
+        let id = self.next_batch;
+        self.next_batch += 1;
+        self.batch = Some(id);
+        f(self, cx);
+        self.batch = None;
         self.reload(cx);
         self.reset_sound_state();
-        res
     }
 
     /// Like `try_write`, but shows an error toast. Returns `true` when the write succeeds.
@@ -1019,7 +1096,10 @@ impl KartaroApp {
 
     /// Creates the card of the "New card" dialog, selects it and closes the dialog.
     fn create_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(n), Some(key)) = (&self.new_card, self.project().map(|p| p.key.clone())) else { return };
+        let Some(n) = &self.new_card else { return };
+        let Some(key) = self.project().map(|p| p.key.clone()) else {
+            return self.error("select a project first", cx);
+        };
         let title = self.title_input.read(cx).value().trim().to_string();
         let new = NewTask {
             title,
@@ -1065,8 +1145,9 @@ impl KartaroApp {
         let ok = self.write(cx, |svc| svc.update_task(&Actor::Human, &r, retry));
         if ok
             && let Some(before) = before
-            && let Some(undo) = edit_undo(&before, &up)
+            && let Some(mut undo) = edit_undo(&before, &up)
         {
+            undo.batch = self.batch;
             self.undo_stack.push_back(undo);
         }
         ok
@@ -1080,40 +1161,78 @@ impl KartaroApp {
             .find_map(|(c, col)| col.iter().position(|t| t.reference == reference).map(|r| (c, r)))
     }
 
-    /// Reverts the last human change when the task did not change since.
+    /// Reverts the last human change when the task did not change since. The changes of one batch
+    /// operation revert together; an entry of a task that changed since does not run.
     fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.undo_stack.pop_back() else {
+        let Some(last) = self.undo_stack.pop_back() else {
             return self.error("Nothing to undo", cx);
         };
-        let current = match self.svc.task(&entry.reference) {
-            Ok(t) => t,
-            Err(_) => return self.error(format!("{} does not exist; nothing to undo", entry.reference), cx),
-        };
-        if !matches_update(&current, &entry.after) {
-            return self.error(format!("{} {} since; nothing to undo", entry.reference, entry.verb), cx);
+        let mut entries = vec![last];
+        let (first_ref, verb) = (entries[0].reference.clone(), entries[0].verb);
+        if let Some(id) = entries[0].batch {
+            while self.undo_stack.back().is_some_and(|e| e.batch == Some(id)) {
+                entries.push(self.undo_stack.pop_back().unwrap());
+            }
         }
-        let reference = entry.reference.clone();
-        if self.write(cx, |svc| svc.update_task(&Actor::Human, &reference, entry.revert)) {
+        let total = entries.len();
+        entries.retain(|e| matches!(self.svc.task(&e.reference), Ok(t) if matches_update(&t, &e.after)));
+        let Some(entry) = entries.first().cloned() else {
+            return match self.svc.task(&first_ref) {
+                Err(_) => self.error(format!("{first_ref} does not exist; nothing to undo"), cx),
+                Ok(_) => self.error(format!("{first_ref} {verb} since; nothing to undo"), cx),
+            };
+        };
+        let result = self.try_write(cx, |svc| {
+            for e in &entries {
+                svc.update_task(&Actor::Human, &e.reference, e.revert.clone())?;
+            }
+            Ok(())
+        });
+        if let Err(e) = result {
+            return self.error(e.to_string(), cx);
+        }
+        // One card keeps the old messages. Many cards show a count; a card that changed since does not run.
+        let skipped = total - entries.len();
+        let skipped = match skipped {
+            0 => String::new(),
+            1 => " (1 card changed since)".to_string(),
+            n => format!(" ({n} cards changed since)"),
+        };
+        if entries.len() == 1 {
             match entry.status {
-                Some(label) => self.error(format!("Moved back {reference} to {label}"), cx),
-                None => self.error(format!("Restored {reference}"), cx),
+                Some(label) => self.error(format!("Moved back {} to {label}", entry.reference), cx),
+                None => self.error(format!("Restored {}", entry.reference), cx),
             }
-            if let Some((col, row)) = self.find_card(&reference) {
-                self.select(col, row, window, cx);
+        } else {
+            match entry.status {
+                Some(label) => self.error(format!("Moved back {} cards to {label}{skipped}", entries.len()), cx),
+                None => self.error(format!("Restored {} cards{skipped}", entries.len()), cx),
             }
+        }
+        if let Some((col, row)) = self.find_card(&entry.reference) {
+            self.select(col, row, window, cx);
         }
     }
 
-    /// Saves the title, tags, dependencies, description and steps of the open task.
+    /// Saves the fields of the open task that changed. A field that did not change is not sent,
+    /// so a change of an agent in that field stays.
     fn save_detail(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(base) = self.detail_baseline.clone() else { return false };
+        let title = self.title_input.read(cx).value().to_string();
+        let tags = list_value(&self.tags_input, cx);
+        let waits = list_value(&self.waits_input, cx);
+        let description = self.description.read(cx).value().to_string();
         let up = TaskUpdate {
-            title: Some(self.title_input.read(cx).value().to_string()),
-            tags: Some(list_value(&self.tags_input, cx)),
-            waits_on: Some(list_value(&self.waits_input, cx)),
-            description: Some(self.description.read(cx).value().to_string()),
-            steps: Some(self.steps.clone()),
+            title: (base.title != title).then_some(title),
+            description: (base.description != description).then_some(description),
+            tags: (split_list(&base.tags) != tags).then_some(tags),
+            waits_on: (split_list(&base.waits) != waits).then_some(waits),
+            steps: (base.steps != self.steps).then_some(self.steps.clone()),
             ..Default::default()
         };
+        if up.is_empty() {
+            return true;
+        }
         if !self.update_selected(up, cx) {
             return false;
         }
@@ -1160,59 +1279,93 @@ impl KartaroApp {
         }
     }
 
-    /// Moves a project before the project `before`, or to the end when `before` is `None`.
+    /// Moves project `key` before `before`, or to the end (`None`). A drop of a project that is above
+    /// its target puts the project after the target, so the drop moves it down one row.
     fn reorder_project(&mut self, key: &str, before: Option<&str>, cx: &mut Context<Self>) {
-        self.write(cx, |svc| svc.reorder_project(key, before));
+        let keys: Vec<String> = self.projects.iter().map(|p| p.key.clone()).collect();
+        let from = keys.iter().position(|k| *k == key);
+        let to = before.and_then(|target| keys.iter().position(|k| *k == target));
+        let before = match (from, to) {
+            (Some(from), Some(to)) if from < to => keys.get(to + 1).cloned(),
+            _ => before.map(str::to_string),
+        };
+        self.write(cx, |svc| svc.reorder_project(key, before.as_deref()));
     }
 
     /// Moves a task to `status`. With `before`, the task goes above that row of the column.
     fn move_task(&mut self, reference: &str, status: Status, before: Option<usize>, cx: &mut Context<Self>) {
-        let col: Vec<f64> =
-            self.columns[status.index()].iter().filter(|t| t.reference != reference).map(|t| t.position).collect();
-        let position = before.map(|i| {
-            let i = i.min(col.len());
-            match (i.checked_sub(1).map(|p| col[p]), col.get(i)) {
-                (Some(a), Some(b)) => (a + b) / 2.,
-                (None, Some(b)) => b - 1.,
-                (Some(a), None) => a + 1.,
-                (None, None) => 0.,
-            }
+        let anchor = before.and_then(|i| {
+            let project = self.svc.task(reference).ok()?.project_id;
+            self.columns[status.index()]
+                .iter()
+                .filter(|t| t.reference != reference)
+                .skip(i)
+                .find(|t| t.project_id == project)
+                .map(|t| t.reference.clone())
         });
-        if self.move_task_to(reference, status, position, cx)
-            && let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == reference)
-        {
+        let moved = if before.is_some() {
+            self.move_task_record(reference, status, cx, |svc| svc.place_task(reference, status, anchor.as_deref()))
+        } else {
+            self.move_task_to(reference, status, None, cx)
+        };
+        if moved && let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == reference) {
             self.cursor = (status.index(), row);
         }
     }
 
     /// Approves a review task: moves it to Done and closes the task dialog (G-31).
+    /// The dialog stays open when the move fails.
     fn approve_task(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_task(reference, Status::Done, None, cx);
-        window.close_dialog(cx);
+        if self.move_task_to(reference, Status::Done, None, cx) {
+            window.close_dialog(cx);
+        }
     }
 
-    /// Requests changes on a review task: moves it to Todo and focuses the comment box (G-31).
+    /// Adds the review comment and moves the task to Todo in one write (G-31).
     fn request_changes(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_task(reference, Status::Todo, None, cx);
+        let comment = self.reply.read(cx).value().trim().to_string();
+        if comment.is_empty() {
+            self.error("Enter a comment, then select Request changes.", cx);
+            self.reply.update(cx, |s, cx| s.focus(window, cx));
+            return;
+        }
+        let up = TaskUpdate { status: Some(Status::Todo), comment: Some(comment), ..Default::default() };
+        if self.move_task_with(reference, up, cx) {
+            self.reply.update(cx, |s, cx| s.set_value("", window, cx));
+        }
         self.reply.update(cx, |s, cx| s.focus(window, cx));
     }
 
-    /// From a board card: moves the review task to Todo, opens its dialog and focuses the comment box.
+    /// Opens the review dialog and puts the focus in the comment box.
     fn request_changes_from_card(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((col, row)) = self.find_card(reference) {
-            self.select(col, row, window, cx);
+        if self.open_reference(reference, window, cx).is_ok() && self.discard.is_none() {
+            self.reply.update(cx, |s, cx| s.focus(window, cx));
         }
-        self.open_task(window, cx);
-        self.request_changes(reference, window, cx);
     }
 
     /// Moves a task to `status` at `position` (the end of the column when `None`) and records Undo.
     fn move_task_to(&mut self, reference: &str, status: Status, position: Option<f64>, cx: &mut Context<Self>) -> bool {
         let up = TaskUpdate { status: Some(status), position, ..Default::default() };
+        self.move_task_with(reference, up, cx)
+    }
+
+    /// Moves a task with `up` and records Undo for the change of status or position.
+    fn move_task_with(&mut self, reference: &str, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
+        let status = up.status.unwrap_or(Status::Todo);
+        self.move_task_record(reference, status, cx, |svc| svc.update_task(&Actor::Human, reference, up))
+    }
+
+    fn move_task_record(
+        &mut self,
+        reference: &str,
+        status: Status,
+        cx: &mut Context<Self>,
+        write: impl FnOnce(&mut Service) -> Result<Task, kartaro_core::Error>,
+    ) -> bool {
         let r = reference.to_string();
         let previous = self.svc.task(reference).ok();
         let from_review = previous.as_ref().is_some_and(|b| b.status == Status::Review);
-        let ok = self.write(cx, |svc| svc.update_task(&Actor::Human, &r, up));
+        let ok = self.write(cx, write);
         if ok
             && let (Some(before), Ok(after)) = (previous, self.svc.task(reference))
             && (before.status != after.status || before.position != after.position)
@@ -1227,6 +1380,7 @@ impl KartaroApp {
                 after: TaskUpdate { status: Some(after.status), position: Some(after.position), ..Default::default() },
                 verb: "moved",
                 status: Some(before.status.label()),
+                batch: self.batch,
             });
         }
         if ok && from_review && status != Status::Review && self.columns[Status::Review.index()].is_empty() {
@@ -1327,7 +1481,6 @@ impl KartaroApp {
         if let Err(e) = self.svc.mark_seen(&reference) {
             self.error(e.to_string(), cx);
         }
-        self.cursor_seq = self.svc.last_seq().unwrap_or(self.cursor_seq);
         self.unread.remove(&id);
         self.discard = None;
         self.new_card = None;
@@ -1473,7 +1626,8 @@ impl KartaroApp {
         if self.palette.is_some() {
             let n = self.palette_items(cx).len();
             if let Some(p) = &mut self.palette {
-                p.selected = (p.selected + 1).min(n.saturating_sub(1));
+                // The rows after `PALETTE_ROWS` are not on the screen.
+                p.selected = (p.selected + 1).min(n.saturating_sub(1)).min(palette::PALETTE_ROWS - 1);
             }
             return cx.notify();
         }
@@ -1646,7 +1800,9 @@ impl KartaroApp {
             "has" | "no" => {
                 Some(vec!["deps".into(), "owner".into(), "priority".into(), "tags".into(), "description".into()])
             }
-            "sort" => Some(vec!["updated".into(), "created".into(), "priority".into(), "id".into()]),
+            "sort" if self.project().is_none() => {
+                Some(vec!["updated".into(), "created".into(), "priority".into(), "id".into()])
+            }
             _ => None,
         }
     }
@@ -1870,13 +2026,6 @@ impl Render for KartaroApp {
                 eprintln!("kartaro: first frame drawn after {} ms", started.elapsed().as_millis())
             });
         }
-        // The menu bar is made after the first frame, so that it does not delay the first frame.
-        let this = cx.entity().downgrade();
-        _window.on_next_frame(move |window, cx| {
-            crate::menubar::init(this.clone(), window.window_handle(), cx);
-            let cards = this.update(cx, |this, _| this.menu_cards.clone()).unwrap_or_default();
-            crate::menubar::update(&cards, cx);
-        });
         if self.bench_scroll {
             self.bench = Some(Bench {
                 started: render_started,
@@ -1961,7 +2110,12 @@ fn screenshot_to_folder(window: &Window) {
 
 /// The comma-separated values of an input, trimmed, without empty values.
 fn list_value(input: &Entity<InputState>, cx: &gpui::App) -> Vec<String> {
-    input.read(cx).value().split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+    split_list(&input.read(cx).value())
+}
+
+/// Splits a comma separated list. Empty items are removed.
+fn split_list(text: &str) -> Vec<String> {
+    text.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
 }
 
 /// `true` when the task has every field value that `up` gives.
@@ -2019,7 +2173,7 @@ fn edit_undo(before: &Task, up: &TaskUpdate) -> Option<UndoEntry> {
     if after.is_empty() {
         return None;
     }
-    Some(UndoEntry { reference: before.reference.clone(), revert, after, verb: "changed", status: None })
+    Some(UndoEntry { reference: before.reference.clone(), revert, after, verb: "changed", status: None, batch: None })
 }
 
 /// A small muted label above a group of fields.
@@ -2113,7 +2267,7 @@ fn filter_terms(text: &str) -> Vec<String> {
     out
 }
 
-/// Formats a count with `.` between thousands: `1234` → `1.234` (G-36).
+/// Formats a count with `,` between thousands: `1234` → `1,234` (G-36).
 fn format_number(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();

@@ -304,11 +304,13 @@ impl KartaroMcp {
         let path = self.db_path.clone();
         let results = tokio::task::spawn_blocking(move || -> Result<Vec<(String, Status, Option<Status>)>, String> {
             let svc = Service::open(&path).map_err(err)?;
-            let mut waiting: Vec<(String, Status, Option<Status>)> = Vec::new();
+            let mut waiting = Vec::new();
+            let mut checkpoints = Vec::new();
             for id in &ids {
-                match svc.task(id) {
-                    Ok(t) => {
-                        if !waiting.iter().any(|(r, _, _)| r == &t.reference) {
+                match svc.status_checkpoint(id) {
+                    Ok((t, cursor)) => {
+                        if !checkpoints.iter().any(|&(id, _)| id == t.id) {
+                            checkpoints.push((t.id, cursor));
                             waiting.push((t.reference, t.status, None));
                         }
                     }
@@ -325,14 +327,9 @@ impl KartaroMcp {
                 let v = svc.data_version().map_err(err)?;
                 if v != version {
                     version = v;
-                    for (reference, old, new) in &mut waiting {
-                        if new.is_some() {
-                            continue;
-                        }
-                        if let Ok(t) = svc.task(reference)
-                            && t.status != *old
-                        {
-                            *new = Some(t.status);
+                    for ((_, _, new), &(id, cursor)) in waiting.iter_mut().zip(&checkpoints) {
+                        if new.is_none() {
+                            *new = svc.status_after(id, cursor).map_err(err)?;
                         }
                     }
                 }
@@ -367,7 +364,10 @@ impl KartaroMcp {
         description = "The task the human has open in the Kartaro GUI. Use it when the human says \"this task\" or asks what you think without a reference. Returns \"the human is looking at api#12\" or \"no card open\"."
     )]
     async fn focus(&self) -> ToolResult {
-        Ok(format::focus(gui_focus_at(&kartaro_core::db::gui_socket_path()).as_deref()))
+        // The socket read blocks. It runs on a thread, so the other tools continue.
+        let path = kartaro_core::db::gui_socket_path();
+        let reference = tokio::task::spawn_blocking(move || gui_focus_at(&path)).await.unwrap_or(None);
+        Ok(format::focus(reference.as_deref()))
     }
 
     #[tool(
@@ -480,17 +480,9 @@ impl KartaroMcp {
             position: None,
         };
         self.with(|svc| {
-            let attachments = args.attachments.unwrap_or_default();
-            let task = if up.is_empty() && attachments.is_empty() {
-                return Err(Error::Invalid("nothing to change".into()));
-            } else if up.is_empty() {
-                svc.task(&args.id)?
-            } else {
-                svc.update_task(&actor, &args.id, up)?
-            };
-            for path in attachments {
-                svc.add_attachment(&actor, &args.id, std::path::Path::new(&path))?;
-            }
+            // The change and the files go in one transaction. A bad file changes nothing.
+            let paths: Vec<PathBuf> = args.attachments.unwrap_or_default().into_iter().map(PathBuf::from).collect();
+            let task = svc.update_task_with_files(&actor, &args.id, up, &paths)?;
             Ok(format::task_line(&task))
         })
     }

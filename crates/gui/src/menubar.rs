@@ -1,19 +1,20 @@
 //! The macOS menu bar item and the Dock badge. Both show how many cards wait for the user.
 //! A card that asks the user opens a small window under the item (`answer_window.rs`).
 
-use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, DisplayId, Global, Pixels, Size, WeakEntity, point, px, size};
+use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, DisplayId, Global, Pixels, Size, WeakEntity, point, px};
 use objc2::rc::Retained;
-use objc2::runtime::NSObject;
+use objc2::runtime::{AnyObject, NSObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSCellImagePosition, NSImage, NSMenu, NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton,
     NSStatusItem, NSVariableStatusItemLength, NSWindow,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSNumber, NSString, ns_string};
 
 use crate::app::KartaroApp;
 use crate::app::palette::Cmd;
 use crate::app::{answer_window, question};
+use kartaro_core::Status;
 
 /// The maximum number of cards in the menu.
 pub(crate) const MAX_CARDS: usize = 20;
@@ -33,14 +34,13 @@ pub struct WaitingCard {
     pub text: String,
     /// The reference of the task.
     pub reference: String,
-    /// The card asks the user, so a click opens the small answer window.
-    pub asks: bool,
 }
 
-/// A command of the menu. A card item has the index of the card in `MenuBar::cmds`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A command of the menu. A card item has the reference of the task. The reference is in the
+/// `representedObject` of the item, so a new menu between the click and the command causes no error.
+#[derive(Clone, Debug, PartialEq)]
 enum MenuCmd {
-    Card(usize),
+    Card(String),
     Show,
     Quit,
 }
@@ -66,7 +66,11 @@ define_class!(
             let cmd = match sender.tag() {
                 TAG_SHOW => MenuCmd::Show,
                 TAG_QUIT => MenuCmd::Quit,
-                i => MenuCmd::Card(i as usize),
+                _ => {
+                    let object = sender.representedObject();
+                    let Some(reference) = object.and_then(|o| o.downcast::<NSString>().ok()) else { return };
+                    MenuCmd::Card(reference.to_string())
+                }
             };
             let cx = self.ivars().cx.clone();
             let app = self.ivars().app.clone();
@@ -91,8 +95,6 @@ pub struct MenuBar {
     button: Retained<NSStatusBarButton>,
     menu: Retained<NSMenu>,
     target: Retained<Target>,
-    /// The cards of the menu, in the order of the items.
-    cmds: Vec<WaitingCard>,
     /// The board window.
     pub main: AnyWindowHandle,
     /// The AppKit window of the board. GPUI has no API to hide one window, so the close
@@ -107,6 +109,9 @@ impl Global for MenuBar {}
 
 /// Creates the menu bar item. `main` is the handle of the board window.
 pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
+    if cx.has_global::<MenuBar>() {
+        return;
+    }
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -129,7 +134,7 @@ pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
     let main_window =
         NSApplication::sharedApplication(mtm).windows().iter().find(|w| w.class().name().to_bytes() == GPUI_WINDOW);
     let target = Target::new(mtm, cx.to_async(), app);
-    cx.set_global(MenuBar { _item: item, button, menu, target, cmds: Vec::new(), main, main_window, popup: None });
+    cx.set_global(MenuBar { _item: item, button, menu, target, main, main_window, popup: None });
 }
 
 /// Hides the board window. The item in the menu bar stays (G-15).
@@ -161,10 +166,8 @@ pub fn update(waiting: &[WaitingCard], cx: &mut App) {
     NSApplication::sharedApplication(mtm).dockTile().setBadgeLabel(badge.as_deref());
 
     bar.menu.removeAllItems();
-    bar.cmds.clear();
-    for (i, card) in waiting.iter().take(MAX_CARDS).enumerate() {
-        add_item(&bar.menu, &bar.target, &card.text, i as isize, mtm);
-        bar.cmds.push(card.clone());
+    for card in waiting.iter().take(MAX_CARDS) {
+        add_item(&bar.menu, &bar.target, &card.text, 0, Some(&NSString::from_str(&card.reference)), mtm);
     }
     if count == 0 {
         add_disabled(&bar.menu, "No cards wait for you", mtm);
@@ -173,12 +176,12 @@ pub fn update(waiting: &[WaitingCard], cx: &mut App) {
         add_disabled(&bar.menu, &format!("… and {} more", count - MAX_CARDS), mtm);
     }
     bar.menu.addItem(&NSMenuItem::separatorItem(mtm));
-    add_item(&bar.menu, &bar.target, "Show Kartaro", TAG_SHOW, mtm);
-    add_item(&bar.menu, &bar.target, "Quit Kartaro", TAG_QUIT, mtm);
+    add_item(&bar.menu, &bar.target, "Show Kartaro", TAG_SHOW, None, mtm);
+    add_item(&bar.menu, &bar.target, "Quit Kartaro", TAG_QUIT, None, mtm);
 }
 
-/// Adds an item that sends `tag` to the target.
-fn add_item(menu: &NSMenu, target: &Target, title: &str, tag: isize, mtm: MainThreadMarker) {
+/// Adds an item that sends `tag` to the target. `object` is the `representedObject` of the item.
+fn add_item(menu: &NSMenu, target: &Target, title: &str, tag: isize, object: Option<&NSString>, mtm: MainThreadMarker) {
     // SAFETY: `mtm` shows that this is the main thread. `target` lives in the
     // global `MenuBar`, so it is alive when the item sends its action.
     let item = unsafe {
@@ -189,6 +192,8 @@ fn add_item(menu: &NSMenu, target: &Target, title: &str, tag: isize, mtm: MainTh
             &NSString::from_str(""),
         );
         item.setTarget(Some(target));
+        let object: Option<&AnyObject> = object.map(|o| &***o);
+        item.setRepresentedObject(object);
         item
     };
     item.setTag(tag);
@@ -216,16 +221,18 @@ fn dispatch(cmd: MenuCmd, app: WeakEntity<KartaroApp>, cx: &mut App) {
         cx.quit();
         return;
     }
-    let MenuCmd::Card(i) = cmd else {
+    let MenuCmd::Card(reference) = cmd else {
         return show(cx);
     };
-    let Some(card) = cx.global::<MenuBar>().cmds.get(i).cloned() else {
-        return;
-    };
-    if card.asks && open_answer(&app, &card.reference, cx) {
+    // A card that waits for the human opens the small answer window (G-44).
+    let asks = app
+        .upgrade()
+        .and_then(|app| app.read_with(cx, |app, _| app.detail_of(&reference)))
+        .is_some_and(|d| d.task.status == Status::AwaitingHuman);
+    if asks && open_answer(&app, &reference, cx) {
         return;
     }
-    open_in_app(app, Some(card.reference), cx);
+    open_in_app(app, Some(reference), cx);
 }
 
 /// Opens the small answer window for the open question of the task `reference`.
@@ -269,7 +276,7 @@ pub fn open_in_app(app: WeakEntity<KartaroApp>, reference: Option<String>, cx: &
         app.update(cx, |app, cx| {
             app.run_cmd(Cmd::Inbox, window, cx);
             if let Some(reference) = &reference {
-                app.open_reference(reference, window, cx);
+                let _ = app.open_reference(reference, window, cx);
             }
         })
     });
@@ -302,25 +309,27 @@ impl MenuBar {
         // The point is in the frame when it is between the two edges on each axis.
         let screen = screens
             .iter()
-            .map(|s| s.frame())
-            .find(|f| {
+            .find(|screen| {
+                let f = screen.frame();
                 middle.x >= f.origin.x
                     && middle.x < f.origin.x + f.size.width
                     && middle.y >= f.origin.y
                     && middle.y < f.origin.y + f.size.height
             })
-            .or_else(|| NSScreen::mainScreen(mtm).map(|s| s.frame()))?;
+            .or_else(|| NSScreen::mainScreen(mtm))?;
+        let display = screen
+            .deviceDescription()
+            .objectForKey(ns_string!("NSScreenNumber"))
+            .and_then(|number| number.downcast::<NSNumber>().ok())
+            .map(|number| DisplayId::new(u64::from(number.unsignedIntValue())))
+            .filter(|id| cx.displays().iter().any(|display| display.id() == *id));
+        let screen = screen.frame();
         // AppKit has the origin at the bottom left corner of the screen. GPUI wants the top left.
         let width = f64::from(wanted.width);
         let max_x = (screen.size.width - width).max(0.);
         let x = (middle.x - screen.origin.x - width / 2.).clamp(0., max_x);
         let y = screen.size.height - (item.origin.y - screen.origin.y);
         let bounds = Bounds { origin: point(px(x as f32), px(y as f32)), size: wanted };
-        let display = cx
-            .displays()
-            .into_iter()
-            .find(|d| d.bounds().size == size(px(screen.size.width as f32), px(screen.size.height as f32)))
-            .map(|d| d.id());
         Some((display, bounds))
     }
 }
@@ -388,6 +397,28 @@ unsafe extern "C" {
     ) -> OSStatus;
     #[link_name = "UnregisterEventHotKey"]
     fn unregister_event_hot_key(reference: EventHotKeyRef) -> OSStatus;
+    fn TISCopyCurrentKeyboardLayoutInputSource() -> *const c_void;
+    fn TISGetInputSourceProperty(source: *const c_void, property: *const c_void) -> *const c_void;
+    static kTISPropertyUnicodeKeyLayoutData: *const c_void;
+    fn LMGetKbdType() -> u8;
+    fn UCKeyTranslate(
+        layout: *const u8,
+        code: u16,
+        action: u16,
+        modifiers: u32,
+        keyboard_type: u32,
+        options: u32,
+        dead_keys: *mut u32,
+        capacity: usize,
+        length: *mut usize,
+        text: *mut u16,
+    ) -> OSStatus;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(value: *const c_void);
+    fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
 }
 
 /// The receiver of each press of the registered hotkey. `None` until `set_quick_add` runs.
@@ -399,6 +430,7 @@ static HOTKEY_HANDLER: Mutex<usize> = Mutex::new(0);
 
 /// A shortcut that Carbon can register.
 struct Shortcut {
+    key: String,
     key_code: u16,
     modifiers: u32,
 }
@@ -434,13 +466,19 @@ fn register(shortcut: Option<&str>) {
     if MainThreadMarker::new().is_none() {
         return;
     }
+    let code = if shortcut.key.chars().count() == 1 && shortcut.key != " " {
+        let Some(code) = layout_key_code(&shortcut.key) else { return };
+        code
+    } else {
+        shortcut.key_code
+    };
     // SAFETY: `MainThreadMarker` shows the main thread, which Carbon needs.
     unsafe {
         ensure_event_handler();
         let mut reference: EventHotKeyRef = std::ptr::null_mut();
         let id = EventHotKeyID { signature: HOT_KEY_SIGNATURE, id: 1 };
         let status = register_event_hot_key(
-            u32::from(shortcut.key_code),
+            u32::from(code),
             shortcut.modifiers,
             id,
             get_application_event_target(),
@@ -509,62 +547,69 @@ fn parse_shortcut(text: &str) -> Option<Shortcut> {
     if modifiers & (MODIFIER_CMD | MODIFIER_CONTROL | MODIFIER_OPTION) == 0 {
         return None;
     }
-    Some(Shortcut { key_code: key_code(&key.to_ascii_lowercase())?, modifiers })
+    let key = match key.to_ascii_lowercase().as_str() {
+        "equal" => "=",
+        "minus" => "-",
+        "bracketright" => "]",
+        "bracketleft" => "[",
+        "quote" => "'",
+        "semicolon" => ";",
+        "backslash" => "\\",
+        "comma" => ",",
+        "slash" => "/",
+        "period" => ".",
+        "grave" => "`",
+        _ => key,
+    }
+    .to_ascii_lowercase();
+    let key_code = if key.chars().count() == 1 { 0 } else { key_code(&key)? };
+    Some(Shortcut { key, key_code, modifiers })
 }
 
-/// The virtual key code of a key name on the US ANSI layout.
+/// Finds an unmodified character in the active macOS keyboard layout.
+fn layout_key_code(key: &str) -> Option<u16> {
+    // SAFETY: the caller runs on the main thread. The source owns the layout data until release.
+    unsafe {
+        let source = TISCopyCurrentKeyboardLayoutInputSource();
+        if source.is_null() {
+            return None;
+        }
+        let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+        let result = if data.is_null() {
+            None
+        } else {
+            let layout = CFDataGetBytePtr(data);
+            let keyboard = u32::from(LMGetKbdType());
+            (0..128).find(|&code| {
+                let mut text = [0u16; 8];
+                let mut length = 0;
+                let mut dead_keys = 0;
+                let result = UCKeyTranslate(
+                    layout,
+                    code,
+                    3,
+                    0,
+                    keyboard,
+                    1,
+                    &mut dead_keys,
+                    text.len(),
+                    &mut length,
+                    text.as_mut_ptr(),
+                );
+                result == 0 && key.encode_utf16().eq(text[..length.min(text.len())].iter().copied())
+            })
+        };
+        CFRelease(source);
+        result
+    }
+}
+
+/// The virtual key code of a named non-character key.
 fn key_code(key: &str) -> Option<u16> {
     Some(match key {
-        "a" => 0,
-        "s" => 1,
-        "d" => 2,
-        "f" => 3,
-        "h" => 4,
-        "g" => 5,
-        "z" => 6,
-        "x" => 7,
-        "c" => 8,
-        "v" => 9,
-        "b" => 11,
-        "q" => 12,
-        "w" => 13,
-        "e" => 14,
-        "r" => 15,
-        "y" => 16,
-        "t" => 17,
-        "1" => 18,
-        "2" => 19,
-        "3" => 20,
-        "4" => 21,
-        "6" => 22,
-        "5" => 23,
-        "equal" | "=" => 24,
-        "9" => 25,
-        "7" => 26,
-        "minus" => 27,
-        "8" => 28,
-        "0" => 29,
-        "bracketright" | "]" => 30,
-        "o" => 31,
-        "u" => 32,
-        "bracketleft" | "[" => 33,
-        "i" => 34,
-        "p" => 35,
         "return" | "enter" => 36,
-        "l" => 37,
-        "j" => 38,
-        "quote" | "'" => 39,
-        "k" => 40,
-        "semicolon" | ";" => 41,
-        "backslash" | "\\" => 42,
-        "comma" | "," => 43,
-        "slash" | "/" => 44,
-        "n" => 45,
-        "m" => 46,
-        "period" | "." => 47,
         "tab" => 48,
         "space" => 49,
-        "grave" | "`" => 50,
         "backspace" | "delete" => 51,
         "escape" | "esc" => 53,
         "f1" => 122,
@@ -590,7 +635,7 @@ mod tests {
     #[test]
     fn parses_shortcuts() {
         let s = parse_shortcut("cmd-shift-k").unwrap();
-        assert_eq!(s.key_code, 40);
+        assert_eq!(s.key, "k");
         assert_eq!(s.modifiers, MODIFIER_CMD | MODIFIER_SHIFT);
         assert!(is_valid_shortcut("ctrl-alt-space"));
         assert!(is_valid_shortcut("option-f2"));

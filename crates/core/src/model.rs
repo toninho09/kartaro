@@ -472,6 +472,8 @@ pub struct Event {
     pub project_id: Option<i64>,
     pub task_id: Option<i64>,
     pub created_at: i64,
+    #[serde(skip)]
+    pub human_move: bool,
 }
 
 /// Fields for a new task.
@@ -519,6 +521,11 @@ impl TaskUpdate {
             && self.human.is_none()
             && self.steps.is_none()
             && self.position.is_none()
+    }
+
+    /// `true` when the update has a comment and no other change.
+    pub fn only_comment(&self) -> bool {
+        self.comment.is_some() && TaskUpdate { comment: None, ..self.clone() }.is_empty()
     }
 }
 

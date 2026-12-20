@@ -77,6 +77,9 @@ pub(super) struct PaletteState {
     _sub: Subscription,
 }
 
+/// The number of rows of the palette. The list does not scroll, so the selection stops at the last row.
+pub(super) const PALETTE_ROWS: usize = 14;
+
 impl KartaroApp {
     pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
@@ -248,7 +251,7 @@ impl KartaroApp {
         if items.is_empty() {
             list = list.child(div().p_3().text_sm().text_color(theme.muted_foreground).child("No commands"));
         }
-        for (i, (label, cmd)) in items.into_iter().enumerate().take(14) {
+        for (i, (label, cmd)) in items.into_iter().enumerate().take(PALETTE_ROWS) {
             let active = i == p.selected;
             list = list.child(
                 h_flex()

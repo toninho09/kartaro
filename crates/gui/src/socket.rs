@@ -45,6 +45,8 @@ pub fn listen(tx: Sender<Request>) {
 /// Reads one request line from `stream`, sends it to the GUI, waits for the reply line and
 /// writes it back.
 fn serve(mut stream: UnixStream, tx: Sender<Request>) {
+    // A client that sends no line closes the connection after 2 s. The thread then ends.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let Ok(reader_side) = stream.try_clone() else { return };
     let mut line = String::new();
     if BufReader::new(reader_side).read_line(&mut line).is_err() {

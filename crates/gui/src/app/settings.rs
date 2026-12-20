@@ -194,9 +194,9 @@ impl KartaroApp {
                         .label(status.label())
                         .on_click(cx.listener({
                             let key = key.clone();
-                            let list = list.clone();
                             move |this, value: &bool, _, cx| {
-                                let mut next = list.clone();
+                                // The list comes from the config, so two clicks before a render do not lose one change.
+                                let mut next = this.config.gui.columns_for(&key);
                                 if *value {
                                     super::add_column(&mut next, status);
                                 } else {
@@ -217,10 +217,11 @@ impl KartaroApp {
                                 .disabled(pos == 0)
                                 .on_click(cx.listener({
                                     let key = key.clone();
-                                    let list = list.clone();
                                     move |this, _, _, cx| {
-                                        if pos > 0 {
-                                            let mut next = list.clone();
+                                        let mut next = this.config.gui.columns_for(&key);
+                                        if let Some(pos) = next.iter().position(|s| *s == status)
+                                            && pos > 0
+                                        {
                                             next.swap(pos, pos - 1);
                                             this.save_columns(&key, next, cx);
                                         }
@@ -235,10 +236,11 @@ impl KartaroApp {
                                 .disabled(pos + 1 == list.len())
                                 .on_click(cx.listener({
                                     let key = key.clone();
-                                    let list = list.clone();
                                     move |this, _, _, cx| {
-                                        if pos + 1 < list.len() {
-                                            let mut next = list.clone();
+                                        let mut next = this.config.gui.columns_for(&key);
+                                        if let Some(pos) = next.iter().position(|s| *s == status)
+                                            && pos + 1 < next.len()
+                                        {
                                             next.swap(pos, pos + 1);
                                             this.save_columns(&key, next, cx);
                                         }
@@ -501,20 +503,40 @@ impl KartaroApp {
     }
 
     /// Reads the PATH and the state of the three agent CLIs for Settings → Agents (G-40).
+    /// The reads run in the background, because the login shell can take one second or more.
     pub(super) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
         let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
-        let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro");
-        let path = connect::login_shell_path();
-        let home = connect::user_home();
-        self.agents = connect::targets(exe)
-            .into_iter()
-            .map(|target| {
-                let found = connect::find_on_path(target.bin, path);
-                let state = connect::status(&target, &home);
-                AgentRow { target, path: found, state, result: None }
-            })
-            .collect();
-        cx.notify();
+        let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro").to_string();
+        cx.spawn(async move |this, cx| {
+            let rows = cx
+                .background_spawn(async move {
+                    let path = connect::login_shell_path();
+                    let home = connect::user_home();
+                    connect::targets(&exe)
+                        .into_iter()
+                        .map(|target| {
+                            let found = connect::find_on_path(target.bin, path);
+                            let state = connect::status(&target, &home);
+                            AgentRow { target, path: found, state, result: None }
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // A row that has a result now keeps it (a command that is in progress).
+                let rows = rows
+                    .into_iter()
+                    .map(|mut row| {
+                        row.result =
+                            this.agents.iter().find(|r| r.target.bin == row.target.bin).and_then(|r| r.result.clone());
+                        row
+                    })
+                    .collect();
+                this.agents = rows;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Runs the registration command of the agent CLI at `index` and shows the result (G-40).
@@ -544,7 +566,8 @@ impl KartaroApp {
             };
             let _ = this.update(cx, |this, cx| {
                 let home = connect::user_home();
-                if let Some(row) = this.agents.get_mut(index) {
+                // The row is found by the CLI name: the list can be new when Settings opened again.
+                if let Some(row) = this.agents.iter_mut().find(|r| r.target.bin == target.bin) {
                     row.state = connect::status(&target, &home);
                     row.result = Some(result);
                 }

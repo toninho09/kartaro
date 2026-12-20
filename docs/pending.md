@@ -5,6 +5,11 @@ Each item has a state: **missing** (not built), **partial** (built in part), **c
 
 Items marked **Decision** need an answer from the project owner before work starts.
 
+## Review follow-up
+
+- Verify the display ID lookup with two equal displays in a vertical arrangement.
+- Verify global shortcut registration and layout changes on a non-US keyboard.
+
 ## Missing
 
 No missing items.

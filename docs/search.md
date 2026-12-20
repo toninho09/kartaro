@@ -18,7 +18,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | `title:login`, `description:old` | The title or the description contains the text. `%` and `_` are literal. |
 | `comment:blocked` | A comment contains the text. |
 | `id:12`, `id:api#12` | The task number `12` in the project of the filter, or the full reference. |
-| `id:1..10`, `id:..10`, `id:10..` | Task number range, both ends inclusive. Open sides are accepted. |
+| `id:1..10`, `id:..10`, `id:10..` | Task number range, both ends inclusive. Open sides are accepted. In a view with several projects, the range applies to each project. |
 | `comments:2`, `comments:>2` | Comment count compare (`>`, `>=`, `<`, `<=`, `=`). No operator means equal. |
 | `comments:1..3`, `comments:..3`, `comments:3..` | Comment count range, both ends inclusive. Open sides are accepted. |
 | `is:waiting` | A `waits_on` task is not finished. |
@@ -30,7 +30,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | other text | Title or description contains the text. |
 
 - Put `-` before a term to negate it: `-is:human`, `-status:done`.
-- Use double quotes to keep spaces: `"login page"`, `tag:"needs review"`.
+- Use double quotes for literal text with spaces or colons: `"login page"`, `"note: draft"`. Quote a qualifier value as in `tag:"needs review"`. URLs such as `https://example.com` and times such as `12:30` also match as text without quotes.
 - A range `a..b` works on `created`, `updated`, `id`, `priority` and `comments`. Both ends are inclusive. An open side (`..3`, `3..`) is accepted; `..` with no side is an error. An operator and a range together (`comments:>1..3`) is an error. For dates, the end date covers the whole day.
 - All terms must match (AND). An empty query matches all tasks.
 - An unknown qualifier gives an error with the valid values.

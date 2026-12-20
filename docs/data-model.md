@@ -23,7 +23,7 @@ Add new migrations at the end. Do not edit old entries.
 | `task_deps` | `task_id`, `waits_on_id` | `task_id` waits on `waits_on_id`. The tasks that wait on a task are its `blocks`. The Service calculates the list; the database does not store it (G-20). |
 | `comments` | `id`, `task_id`, `author_kind`, `author`, `kind`, `body`, `data` JSON NULL, `created_at`, `edited_at` NULL | `kind`: `note`, `question`, `answer`. Body limit: 16 KiB. `data`: the questions of a `question` comment, the answers of an `answer` comment. `edited_at` is NULL until the comment is edited. Migration 2 renamed `options` to `data` and converted old options. Migration 5 added `edited_at`. |
 | `events` | `seq` AUTOINCREMENT, `kind`, `project_id`, `task_id`, `created_at` | See [architecture.md](architecture.md#event-feed). |
-| `task_changes` | `id`, `task_id`, `field`, `old_value`, `new_value`, `actor_kind`, `actor_name`, `created_at` | The history of a task from `update_task` (A-14). `field`: `status`, `priority`, `tags`, `owner`, `title`. Values are text for display. Migration 6 added this table. |
+| `task_changes` | `id`, `task_id`, `field`, `old_value`, `new_value`, `actor_kind`, `actor_name`, `created_at` | The history of a task from updates, claims, questions and answers (A-14). `field`: `status`, `priority`, `tags`, `owner`, `title`. Values are text for display. Migration 6 added this table. |
 | `work_log` | `id`, `task_id`, `author_kind`, `author`, `body`, `created_at` | One short line of work, append-only (P-16). Migration 10 added this table. |
 | `attachments` | `id`, `task_id`, `comment_id` NULL, `file`, `name`, `mime`, `size`, `created_at` | Files attached to a task (P-19). `file` is the local path in `files/`; `name` is the display name; `size` is in bytes. `comment_id` is NULL (attachments belong to the task). Migration 13 added this table. |
 
@@ -51,6 +51,8 @@ Migration 10 added the `work_log` table (P-16).
 Migration 11 added `projects.wip_limit` (0 = no limit, P-17).
 
 Migration 12 added `tasks.seen_at` (G-43).
+Migration 14 rejects invalid task statuses on insert and update.
+Migration 15 adds `events.human_move` so the GUI can skip notifications for human moves.
 
 Migration 13 added the `attachments` table (P-19). The attachment files are in `files/` next to the database (`~/.kartaro/files` by default).
 

@@ -1,5 +1,12 @@
 # GUI decisions
 
+## Review fixes — 2026-12-19
+
+- **Decision**: Undo groups batch moves and field edits. Each card still has its own transaction.
+- **Reason**: One Undo matches one user action. Cards that changed since the action stay unchanged.
+- Use the display ID for menu bar windows. Resolve character shortcuts with the active keyboard layout.
+- Use a target card to place a card in a column. Rebalance the column when no rank fits between two cards.
+
 ## G-01 — GPUI and gpui-component
 
 - **Date**: 2026-12-19 · **Status**: Accepted
@@ -194,7 +201,7 @@
 ## G-31 — Approve and Request changes in review
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: A task in `review` has "Approve" and "Request changes" next to "Save" in the task dialog and as icon buttons on the card (on hover or when the card is selected). "Approve" moves the task to `done`. From the dialog it closes the dialog; from the card it does not open the dialog. "Request changes" moves the task to `todo` (the rule clears the owner) and focuses the comment box: the dialog stays open from the dialog, and from the card the dialog opens with the comment box focused. The agent reads the reason in `get_task`. Both actions use `Service::update_task` with `Actor::Human`, so the rule records `task.moved`. Drag and drop and the keyboard do not change.
+- **Decision**: A task in `review` has "Approve" and "Request changes" next to "Save" in the task dialog and as icon buttons on the card (on hover or when the card is selected). "Approve" moves the task to `done`. From the dialog it closes the dialog; from the card it does not open the dialog. From the card, "Request changes" opens the dialog and puts the focus in the comment box. In the dialog, "Request changes" requires a comment. It saves the comment and moves the task to `todo` in one transaction. The move clears the owner. The agent reads the reason in `get_task`. Both actions use `Service::update_task` with `Actor::Human`, so the rule records `task.moved`. Drag and drop and the keyboard do not change.
 - **Reason**: The review decision is one click. The reason for the change goes in a comment of the task.
 
 ## G-32 — Agent name chip with a fixed color

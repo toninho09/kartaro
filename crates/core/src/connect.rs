@@ -128,7 +128,20 @@ pub fn find_on_path(bin: &str, path: &str) -> Option<PathBuf> {
     path.split(':')
         .filter(|dir| !dir.is_empty())
         .map(|dir| Path::new(dir).join(bin))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| is_executable(candidate))
+}
+
+/// `true` when `path` is a file that the user can run.
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
 }
 
 static LOGIN_PATH: OnceLock<String> = OnceLock::new();
@@ -140,7 +153,10 @@ pub fn login_shell_path() -> &'static str {
     LOGIN_PATH.get_or_init(|| {
         let current = std::env::var("PATH").unwrap_or_default();
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-        let output = Command::new(&shell).args(["-ilc", "printf '__KARTARO_PATH__%s' \"$PATH\""]).output();
+        // fish separates `$PATH` with a space. The join makes the PATH.
+        let is_fish = Path::new(&shell).file_name().is_some_and(|s| s == "fish");
+        let print_path = if is_fish { "(string join : $PATH)" } else { "\"$PATH\"" };
+        let output = Command::new(&shell).args(["-lc", &format!("printf '__KARTARO_PATH__%s' {print_path}")]).output();
         let shell_path = match output {
             Ok(out) if out.status.success() => {
                 let text = String::from_utf8_lossy(&out.stdout);
@@ -234,6 +250,12 @@ mod tests {
         let home = dir("path");
         let bin = home.join("tool");
         std::fs::write(&bin, "").unwrap();
+        assert_eq!(find_on_path("tool", &home.display().to_string()), None, "a file without the run bit");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let path = format!("{}:/nonexistent", home.display());
         assert_eq!(find_on_path("tool", &path), Some(bin));
         assert_eq!(find_on_path("other", &path), None);

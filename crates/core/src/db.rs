@@ -1,6 +1,6 @@
 //! SQLite connection setup and schema migrations.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};
 
 use crate::Error;
@@ -159,11 +159,23 @@ CREATE TABLE attachments (
 );
 CREATE INDEX attachments_task ON attachments(task_id, id);
 "#,
+    // 14: Reject invalid task statuses on writes.
+    r#"
+CREATE TRIGGER tasks_status_insert BEFORE INSERT ON tasks
+WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'closed')
+BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
+CREATE TRIGGER tasks_status_update BEFORE UPDATE OF status ON tasks
+WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'closed')
+BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
+"#,
+    // 15: Identify human moves in the GUI event feed.
+    "ALTER TABLE events ADD COLUMN human_move INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
 pub fn home_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("KARTARO_HOME") {
+    // An empty value is the same as no value.
+    if let Some(dir) = std::env::var_os("KARTARO_HOME").filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);
     }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -217,17 +229,23 @@ fn configure(conn: &Connection) -> Result<(), Error> {
 }
 
 fn migrate(conn: &mut Connection) -> Result<(), Error> {
-    let version: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
-    if version > MIGRATIONS.len() {
-        return Err(Error::Invalid(format!("database version {version} is newer than this kartaro; update kartaro")));
-    }
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+    // Each migration is one IMMEDIATE transaction, and the read of the version is in it.
+    // Two processes that start together do not run the same migration.
+    loop {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: usize = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+        if version > MIGRATIONS.len() {
+            return Err(Error::Invalid(format!(
+                "database version {version} is newer than this kartaro; update kartaro"
+            )));
+        }
+        if version == MIGRATIONS.len() {
+            return Ok(());
+        }
+        tx.execute_batch(MIGRATIONS[version])?;
+        tx.pragma_update(None, "user_version", (version + 1) as i64)?;
         tx.commit()?;
     }
-    Ok(())
 }
 
 #[cfg(test)]

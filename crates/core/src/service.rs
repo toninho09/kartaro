@@ -36,7 +36,7 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
-     WHEN 'awaiting_human' THEN 3 WHEN 'review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END, t.position";
+     WHEN 'awaiting_human' THEN 3 WHEN 'review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END, t.position, t.id";
 
 /// The SQL that gives the order of `sort:`.
 fn order_sql(order: &Order) -> String {
@@ -112,10 +112,100 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
     Ok(t)
 }
 
+/// Reads the file at `path` for an attachment (P-19). Returns the file name and the bytes.
+/// Any file type is accepted, up to 10 MB.
+fn read_attachment_file(path: &Path) -> Result<(String, Vec<u8>), Error> {
+    let meta = std::fs::metadata(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
+    if !meta.is_file() {
+        return Err(Error::Invalid(format!("{} is not a file", path.display())));
+    }
+    if meta.len() > MAX_ATTACHMENT_BYTES as u64 {
+        return Err(Error::Invalid("attachment is larger than 10 MB".into()));
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::Invalid(format!("bad file path {}", path.display())))?;
+    let bytes = std::fs::read(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
+    Ok((name.to_string(), bytes))
+}
+
+/// Inserts the row of a file that is already in the `files/` directory. Does not commit.
+fn insert_attachment_row(
+    tx: &Transaction,
+    actor: &Actor,
+    task: &Task,
+    file: &str,
+    name: &str,
+    mime: &str,
+    size: i64,
+) -> Result<Attachment, Error> {
+    let ts = now();
+    tx.execute(
+        "INSERT INTO attachments (task_id, comment_id, file, name, mime, size, created_at)
+         VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
+        params![task.id, file, name, mime, size, ts],
+    )?;
+    let id = tx.last_insert_rowid();
+    // An attachment of the owner agent is a signal (rule 12).
+    if let Actor::Agent(me) = actor
+        && task.owner.as_deref() == Some(me.as_str())
+    {
+        tx.execute("UPDATE tasks SET lease_at = ?1 WHERE id = ?2", params![ts, task.id])?;
+    }
+    record(tx, "attachment.added", task.project_id, Some(task.id))?;
+    Ok(Attachment { id, file: file.to_string(), name: name.to_string(), mime: mime.to_string(), size, created_at: ts })
+}
+
+/// Removes the files. A file that is already gone is not an error.
+fn remove_files<'a>(files: impl IntoIterator<Item = &'a str>) {
+    for file in files {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// The paths of the attachment files of the tasks that `sql` selects. `sql` has one `i64` parameter.
+fn attachment_files(conn: &Connection, sql: &str, id: i64) -> Result<Vec<String>, Error> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([id], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
 fn record(tx: &Transaction, kind: &str, project_id: i64, task_id: Option<i64>) -> Result<(), Error> {
     tx.execute(
         "INSERT INTO events (kind, project_id, task_id, created_at) VALUES (?1, ?2, ?3, ?4)",
         params![kind, project_id, task_id, now()],
+    )?;
+    Ok(())
+}
+
+fn record_human_move(tx: &Transaction, task: &Task) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO events (kind, project_id, task_id, created_at, human_move)
+         VALUES ('task.moved', ?1, ?2, ?3, 1)",
+        params![task.project_id, task.id, now()],
+    )?;
+    Ok(())
+}
+
+/// Writes one line of the task history (rule 10).
+fn record_change(
+    tx: &Transaction,
+    task_id: i64,
+    field: &str,
+    old_value: &str,
+    new_value: &str,
+    actor: &Actor,
+    ts: i64,
+) -> Result<(), Error> {
+    let (actor_kind, actor_name) = match actor {
+        Actor::Human => ("human", "human"),
+        Actor::Agent(name) => ("agent", name.as_str()),
+    };
+    tx.execute(
+        "INSERT INTO task_changes (task_id, field, old_value, new_value, actor_kind, actor_name, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![task_id, field, old_value, new_value, actor_kind, actor_name, ts],
     )?;
     Ok(())
 }
@@ -189,6 +279,8 @@ fn check_comment(body: &str) -> Result<(), Error> {
 }
 
 fn find_project(conn: &Connection, key: &str) -> Result<Project, Error> {
+    // The keys are in lower case (create_project).
+    let key = key.to_lowercase();
     list_projects(conn, true)?
         .into_iter()
         .find(|p| p.key == key)
@@ -608,20 +700,35 @@ impl Service {
         if count > 0 && !force {
             return Err(Error::Invalid(format!("project '{}' has tasks; delete the tasks first", p.key)));
         }
+        // The cascade removes the rows. The files go after the commit.
+        let files = attachment_files(
+            &tx,
+            "SELECT file FROM attachments WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?1)",
+            p.id,
+        )?;
         tx.execute("DELETE FROM projects WHERE id = ?1", [p.id])?;
         record(&tx, "project.deleted", p.id, None)?;
         tx.commit()?;
+        remove_files(files.iter().map(String::as_str));
         Ok(())
     }
 
     /// Links a repository identity (git remote URL or `path:/dir`) to a project.
     pub fn link_repo(&mut self, key: &str, remote: &str) -> Result<String, Error> {
         let id = repo::normalize_remote(remote);
+        if id.is_empty() {
+            return Err(Error::Invalid("the remote cannot be empty".into()));
+        }
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
+        let linked: Option<i64> = tx
+            .query_row("SELECT project_id FROM project_repos WHERE remote = ?1", [&id], |row| row.get(0))
+            .optional()?;
+        if linked.is_some_and(|project_id| project_id != p.id) {
+            return Err(Error::Forbidden(format!("{id} is already linked to another project")));
+        }
         tx.execute(
-            "INSERT INTO project_repos (project_id, remote) VALUES (?1, ?2)
-             ON CONFLICT(remote) DO UPDATE SET project_id = excluded.project_id",
+            "INSERT INTO project_repos (project_id, remote) VALUES (?1, ?2) ON CONFLICT(remote) DO NOTHING",
             params![p.id, id],
         )?;
         record(&tx, "project.updated", p.id, None)?;
@@ -680,20 +787,8 @@ impl Service {
     /// Attaches the file at `path` to the task (P-19). The file is copied to the `files/`
     /// directory. Any file type is accepted, up to 10 MB.
     pub fn add_attachment(&mut self, actor: &Actor, reference: &str, path: &Path) -> Result<Attachment, Error> {
-        let meta =
-            std::fs::metadata(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
-        if !meta.is_file() {
-            return Err(Error::Invalid(format!("{} is not a file", path.display())));
-        }
-        if meta.len() > MAX_ATTACHMENT_BYTES as u64 {
-            return Err(Error::Invalid("attachment is larger than 10 MB".into()));
-        }
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| Error::Invalid(format!("bad file path {}", path.display())))?;
-        let bytes = std::fs::read(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
-        self.insert_attachment(actor, reference, name, None, &bytes)
+        let (name, bytes) = read_attachment_file(path)?;
+        self.insert_attachment(actor, reference, &name, None, &bytes)
     }
 
     /// Attaches `bytes` with the display `name` to the task (P-19). The MIME type comes from
@@ -726,44 +821,29 @@ impl Service {
         }
         let mime =
             mime.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string).unwrap_or_else(|| guess_mime(name));
-        let files = self.files.clone();
-        let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        std::fs::create_dir_all(&files)
-            .map_err(|e| Error::Invalid(format!("cannot create {}: {e}", files.display())))?;
-        let stored = unique_file_name(name);
-        let path = files.join(stored);
-        std::fs::write(&path, bytes).map_err(|e| Error::Invalid(format!("cannot write {}: {e}", path.display())))?;
-        let ts = now();
+        // The file goes to disk before the transaction. The write lock does not wait for the disk.
+        let path = self.write_file(name, bytes)?;
         let file = path.to_string_lossy().into_owned();
+        let tx = self.write()?;
         let result = (|| -> Result<Attachment, Error> {
-            tx.execute(
-                "INSERT INTO attachments (task_id, comment_id, file, name, mime, size, created_at)
-                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
-                params![task.id, file, name, mime, bytes.len() as i64, ts],
-            )?;
-            let id = tx.last_insert_rowid();
-            // An attachment of the owner agent is a signal (rule 12).
-            if let Actor::Agent(me) = actor
-                && task.owner.as_deref() == Some(me.as_str())
-            {
-                tx.execute("UPDATE tasks SET lease_at = ?1 WHERE id = ?2", params![ts, task.id])?;
-            }
-            record(&tx, "attachment.added", task.project_id, Some(task.id))?;
+            let task = find_task(&tx, reference)?;
+            let attachment = insert_attachment_row(&tx, actor, &task, &file, name, &mime, bytes.len() as i64)?;
             tx.commit()?;
-            Ok(Attachment {
-                id,
-                file: file.clone(),
-                name: name.to_string(),
-                mime: mime.clone(),
-                size: bytes.len() as i64,
-                created_at: ts,
-            })
+            Ok(attachment)
         })();
         if result.is_err() {
-            let _ = std::fs::remove_file(&path);
+            remove_files([file.as_str()]);
         }
         result
+    }
+
+    /// Writes `bytes` to the `files/` directory with a unique name.
+    fn write_file(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, Error> {
+        std::fs::create_dir_all(&self.files)
+            .map_err(|e| Error::Invalid(format!("cannot create {}: {e}", self.files.display())))?;
+        let path = self.files.join(unique_file_name(name));
+        std::fs::write(&path, bytes).map_err(|e| Error::Invalid(format!("cannot write {}: {e}", path.display())))?;
+        Ok(path)
     }
 
     /// Removes the attachment `attachment_id` of `reference` and its file. Any actor can
@@ -786,7 +866,7 @@ impl Service {
         tx.execute("DELETE FROM attachments WHERE id = ?1", params![attachment_id])?;
         record(&tx, "attachment.deleted", task.project_id, Some(task.id))?;
         tx.commit()?;
-        let _ = std::fs::remove_file(file);
+        remove_files([file.as_str()]);
         Ok(())
     }
 
@@ -800,8 +880,7 @@ impl Service {
         Ok(())
     }
 
-    /// The IDs of the tasks of `project_id` with an agent change or an agent comment newer
-    /// than `seen_at`, or with unseen agent activity when `seen_at` is NULL (G-43).
+    /// The IDs of the tasks with unseen agent changes, comments, or work log lines (G-43).
     pub fn unread(&self, project_id: i64) -> Result<HashSet<i64>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id FROM tasks t
@@ -812,6 +891,9 @@ impl Service {
                OR EXISTS (SELECT 1 FROM comments m
                           WHERE m.task_id = t.id AND m.author_kind = 'agent'
                             AND (t.seen_at IS NULL OR m.created_at > t.seen_at))
+               OR EXISTS (SELECT 1 FROM work_log l
+                          WHERE l.task_id = t.id AND l.author_kind = 'agent'
+                            AND (t.seen_at IS NULL OR l.created_at > t.seen_at))
              )",
         )?;
         let rows = stmt.query_map([project_id], |r| r.get::<_, i64>(0))?;
@@ -966,148 +1048,272 @@ impl Service {
 
     /// Changes a task and adds an optional comment in one transaction.
     pub fn update_task(&mut self, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
-        if up.is_empty() {
-            return Err(Error::Invalid("nothing to change".into()));
-        }
-        if let Some(c) = &up.comment {
-            check_comment(c)?;
-        }
-        if let Some(title) = &up.title
-            && title.trim().is_empty()
-        {
-            return Err(Error::Invalid("title cannot be empty".into()));
-        }
-
+        check_update(&up)?;
         let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        let dep_ids = match &up.waits_on {
-            Some(refs) => {
-                let ids = refs.iter().map(|r| find_task_id(&tx, r)).collect::<Result<Vec<_>, _>>()?;
-                if ids.contains(&task.id) {
-                    return Err(Error::Invalid("a task cannot wait on itself".into()));
-                }
-                Some(ids)
-            }
-            None => None,
-        };
-
-        // Status rules and the new owner.
-        let status = up.status.unwrap_or(task.status);
-        let mut owner = task.owner.clone();
-        if status != task.status {
-            if let Actor::Agent(me) = actor {
-                check_agent_move(&tx, &task, me, status)?;
-            }
-            match status {
-                Status::Todo | Status::Backlog => owner = None,
-                Status::Doing => {
-                    if let Actor::Agent(me) = actor {
-                        owner = Some(me.clone());
-                    }
-                }
-                _ => {}
-            }
-        } else if let (Actor::Agent(me), Some(o)) = (actor, &task.owner)
-            && o != me
-            && up.comment.is_none()
-        {
-            // Other agents may comment, but not edit a claimed task.
-            return Err(Error::Forbidden(format!("{} belongs to {o}", task.reference)));
-        }
-
-        let ts = now();
-        let new_title = up.title.as_deref().map(str::trim).unwrap_or(&task.title).to_string();
-        let new_tags = up.tags.as_deref().map(clean_tags);
-        let position = match up.position {
-            Some(p) => p,
-            None if status != task.status => next_position(&tx, task.project_id, status)?,
-            None => task.position,
-        };
-        let status_at = if status != task.status { ts } else { task.status_at };
-        // A write of the owner agent renews the lease (P-15).
-        let lease_at = match actor {
-            Actor::Agent(me) if owner.as_deref() == Some(me.as_str()) => Some(ts),
-            _ => task.lease_at,
-        };
-        let steps = serde_json::to_string(up.steps.as_ref().unwrap_or(&task.steps))
-            .map_err(|e| Error::Invalid(e.to_string()))?;
-        tx.execute(
-            "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
-                              human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9, steps = ?10,
-                              lease_at = ?11
-             WHERE id = ?12",
-            params![
-                new_title,
-                up.description.as_deref().unwrap_or(&task.description),
-                status.as_str(),
-                position,
-                up.priority.unwrap_or(task.priority),
-                up.human.unwrap_or(task.human),
-                owner,
-                status_at,
-                ts,
-                steps,
-                lease_at,
-                task.id
-            ],
-        )?;
-        if let Some(tags) = &new_tags {
-            tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;
-            for tag in tags {
-                tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![task.id, tag])?;
-            }
-        }
-        if let Some(ids) = dep_ids {
-            tx.execute("DELETE FROM task_deps WHERE task_id = ?1", [task.id])?;
-            for dep in ids {
-                tx.execute(
-                    "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
-                    params![task.id, dep],
-                )?;
-            }
-        }
-        if let Some(body) = &up.comment {
-            insert_comment(&tx, task.id, actor, CommentKind::Note, body, None, ts)?;
-            record(&tx, "comment.added", task.project_id, Some(task.id))?;
-        }
-        let (actor_kind, actor_name) = match actor {
-            Actor::Human => ("human", "human"),
-            Actor::Agent(name) => ("agent", name.as_str()),
-        };
-        let mut changes: Vec<(&str, String, String)> = Vec::new();
-        if status != task.status {
-            changes.push(("status", task.status.as_str().to_string(), status.as_str().to_string()));
-        }
-        if let Some(p) = up.priority
-            && p != task.priority
-        {
-            changes.push(("priority", priority_text(task.priority), priority_text(p)));
-        }
-        if let Some(tags) = &new_tags
-            && tags.as_slice() != task.tags.as_slice()
-        {
-            changes.push(("tags", tags_text(&task.tags), tags_text(tags)));
-        }
-        if owner != task.owner {
-            changes.push(("owner", owner_text(task.owner.as_deref()), owner_text(owner.as_deref())));
-        }
-        if new_title != task.title {
-            changes.push(("title", task.title.clone(), new_title));
-        }
-        for (field, old_value, new_value) in &changes {
-            tx.execute(
-                "INSERT INTO task_changes (task_id, field, old_value, new_value, actor_kind, actor_name, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![task.id, field, old_value, new_value, actor_kind, actor_name, ts],
-            )?;
-        }
-        let kind = if status != task.status { "task.moved" } else { "task.updated" };
-        record(&tx, kind, task.project_id, Some(task.id))?;
-        let task = load_task(&tx, task.id)?;
+        let task = update_task_tx(&tx, actor, reference, up)?;
         tx.commit()?;
         Ok(task)
     }
 
+    /// The current task and the ID of its last status change, in one read.
+    pub fn status_checkpoint(&self, reference: &str) -> Result<(Task, i64), Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        let task = find_task(&tx, reference)?;
+        let cursor = tx.query_row(
+            "SELECT COALESCE(MAX(id), 0) FROM task_changes WHERE task_id = ?1 AND field = 'status'",
+            [task.id],
+            |row| row.get(0),
+        )?;
+        tx.commit()?;
+        Ok((task, cursor))
+    }
+
+    /// The target status of the first change after the checkpoint.
+    pub fn status_after(&self, task_id: i64, cursor: i64) -> Result<Option<Status>, Error> {
+        let status: Option<String> = self.conn.query_row(
+            "SELECT new_value FROM task_changes WHERE task_id = ?1 AND id > ?2 AND field = 'status' ORDER BY id LIMIT 1",
+            params![task_id, cursor], |row| row.get(0),
+        ).optional()?;
+        status.as_deref().map(Status::parse).transpose()
+    }
+
+    /// Places a card before another card, or at the end of its project column.
+    pub fn place_task(&mut self, reference: &str, status: Status, before: Option<&str>) -> Result<Task, Error> {
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let anchor = before.map(|reference| find_task(&tx, reference)).transpose()?;
+        if anchor.as_ref().is_some_and(|anchor| {
+            task.id == anchor.id || anchor.project_id != task.project_id || anchor.status != status
+        }) {
+            return Err(Error::Invalid("the target card is not in the destination column".into()));
+        }
+        let mut rows = {
+            let mut stmt = tx.prepare(
+                "SELECT id, position FROM tasks WHERE project_id = ?1 AND status = ?2 AND id != ?3
+                 ORDER BY position, id",
+            )?;
+            stmt.query_map(params![task.project_id, status.as_str(), task.id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+        };
+        let index = anchor.and_then(|anchor| rows.iter().position(|(id, _)| *id == anchor.id)).unwrap_or(rows.len());
+        let upper = rows.get(index).map(|(_, rank)| *rank);
+        let lower = index.checked_sub(1).map(|i| rows[i].1);
+        let mut position = match (lower, upper) {
+            (Some(low), Some(high)) => low / 2. + high / 2.,
+            (Some(low), None) => low + 1.,
+            (None, Some(high)) => high - 1.,
+            (None, None) => 0.,
+        };
+        if !position.is_finite()
+            || upper.is_some_and(|high| position >= high)
+            || lower.is_some_and(|low| position <= low)
+        {
+            for (i, (id, rank)) in rows.iter_mut().enumerate() {
+                *rank = i as f64;
+                tx.execute("UPDATE tasks SET position = ?1 WHERE id = ?2", params![*rank, *id])?;
+            }
+            position = index as f64 - 0.5;
+        }
+        let up = TaskUpdate { status: Some(status), position: Some(position), ..Default::default() };
+        let task = update_task_tx(&tx, &Actor::Human, reference, up)?;
+        tx.commit()?;
+        Ok(task)
+    }
+
+    /// Changes a task and attaches the files in one transaction.
+    /// A bad file or a bad change leaves the task and the files as they are.
+    pub fn update_task_with_files(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        up: TaskUpdate,
+        paths: &[PathBuf],
+    ) -> Result<Task, Error> {
+        if !up.is_empty() {
+            check_update(&up)?;
+        } else if paths.is_empty() {
+            return Err(Error::Invalid("nothing to change".into()));
+        }
+        let mut files = Vec::with_capacity(paths.len());
+        // The files go to disk before the transaction. The write lock does not wait for the disk.
+        let result = (|| -> Result<Task, Error> {
+            for path in paths {
+                let (name, bytes) = read_attachment_file(path)?;
+                let mime = guess_mime(&name);
+                let size = bytes.len() as i64;
+                let path = self.write_file(&name, &bytes)?;
+                files.push((path.to_string_lossy().into_owned(), name, mime, size));
+            }
+            let tx = self.write()?;
+            // Files without a change need no update.
+            let task =
+                if up.is_empty() { find_task(&tx, reference)? } else { update_task_tx(&tx, actor, reference, up)? };
+            for (file, name, mime, size) in &files {
+                insert_attachment_row(&tx, actor, &task, file, name, mime, *size)?;
+            }
+            tx.commit()?;
+            Ok(task)
+        })();
+        if result.is_err() {
+            remove_files(files.iter().map(|(file, ..)| file.as_str()));
+        }
+        result
+    }
+}
+
+/// Checks the changes before a write.
+fn check_update(up: &TaskUpdate) -> Result<(), Error> {
+    if up.is_empty() {
+        return Err(Error::Invalid("nothing to change".into()));
+    }
+    if let Some(c) = &up.comment {
+        check_comment(c)?;
+    }
+    if let Some(title) = &up.title
+        && title.trim().is_empty()
+    {
+        return Err(Error::Invalid("title cannot be empty".into()));
+    }
+    Ok(())
+}
+
+/// The body of `update_task`, in the transaction `tx`. Does not commit.
+fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
+    let task = find_task(tx, reference)?;
+    // An agent cannot remove the human-only flag.
+    if let Actor::Agent(_) = actor
+        && up.human == Some(false)
+        && task.human
+    {
+        return Err(Error::Forbidden(format!("{} is for humans only", task.reference)));
+    }
+    let dep_ids = match &up.waits_on {
+        Some(refs) => {
+            let ids = refs.iter().map(|r| find_task_id(tx, r)).collect::<Result<Vec<_>, _>>()?;
+            if ids.contains(&task.id) {
+                return Err(Error::Invalid("a task cannot wait on itself".into()));
+            }
+            Some(ids)
+        }
+        None => None,
+    };
+
+    // Status rules and the new owner.
+    let status = up.status.unwrap_or(task.status);
+    let mut owner = task.owner.clone();
+    if status != task.status {
+        if let Actor::Agent(me) = actor {
+            check_agent_move(tx, &task, me, status)?;
+        }
+        match status {
+            Status::Todo | Status::Backlog => owner = None,
+            Status::Doing => {
+                if let Actor::Agent(me) = actor {
+                    owner = Some(me.clone());
+                }
+            }
+            _ => {}
+        }
+    } else if let (Actor::Agent(me), Some(o)) = (actor, &task.owner)
+        && o != me
+        && !up.only_comment()
+    {
+        // Other agents may comment, but not edit a claimed task.
+        return Err(Error::Forbidden(format!("{} belongs to {o}", task.reference)));
+    }
+
+    let ts = now();
+    let new_title = up.title.as_deref().map(str::trim).unwrap_or(&task.title).to_string();
+    let new_tags = up.tags.as_deref().map(clean_tags);
+    let position = match up.position {
+        Some(p) => p,
+        None if status != task.status => next_position(tx, task.project_id, status)?,
+        None => task.position,
+    };
+    let status_at = if status != task.status { ts } else { task.status_at };
+    // A write of the owner agent renews the lease (P-15). A task without an owner has no lease.
+    let lease_at = match (&owner, actor) {
+        (None, _) => None,
+        (Some(o), Actor::Agent(me)) if o == me => Some(ts),
+        (Some(_), _) => task.lease_at,
+    };
+    let steps =
+        serde_json::to_string(up.steps.as_ref().unwrap_or(&task.steps)).map_err(|e| Error::Invalid(e.to_string()))?;
+    tx.execute(
+        "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
+                          human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9, steps = ?10,
+                          lease_at = ?11
+         WHERE id = ?12",
+        params![
+            new_title,
+            up.description.as_deref().unwrap_or(&task.description),
+            status.as_str(),
+            position,
+            up.priority.unwrap_or(task.priority),
+            up.human.unwrap_or(task.human),
+            owner,
+            status_at,
+            ts,
+            steps,
+            lease_at,
+            task.id
+        ],
+    )?;
+    if let Some(tags) = &new_tags {
+        tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;
+        for tag in tags {
+            tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![task.id, tag])?;
+        }
+    }
+    if let Some(ids) = dep_ids {
+        tx.execute("DELETE FROM task_deps WHERE task_id = ?1", [task.id])?;
+        for dep in ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
+                params![task.id, dep],
+            )?;
+        }
+    }
+    if let Some(body) = &up.comment {
+        insert_comment(tx, task.id, actor, CommentKind::Note, body, None, ts)?;
+        record(tx, "comment.added", task.project_id, Some(task.id))?;
+    }
+    let mut changes: Vec<(&str, String, String)> = Vec::new();
+    if status != task.status {
+        changes.push(("status", task.status.as_str().to_string(), status.as_str().to_string()));
+    }
+    if let Some(p) = up.priority
+        && p != task.priority
+    {
+        changes.push(("priority", priority_text(task.priority), priority_text(p)));
+    }
+    if let Some(tags) = &new_tags
+        && tags.as_slice() != task.tags.as_slice()
+    {
+        changes.push(("tags", tags_text(&task.tags), tags_text(tags)));
+    }
+    if owner != task.owner {
+        changes.push(("owner", owner_text(task.owner.as_deref()), owner_text(owner.as_deref())));
+    }
+    if new_title != task.title {
+        changes.push(("title", task.title.clone(), new_title));
+    }
+    for (field, old_value, new_value) in &changes {
+        record_change(tx, task.id, field, old_value, new_value, actor, ts)?;
+    }
+    if status != task.status && matches!(actor, Actor::Human) {
+        record_human_move(tx, &task)?;
+    } else {
+        let kind = if status != task.status { "task.moved" } else { "task.updated" };
+        record(tx, kind, task.project_id, Some(task.id))?;
+    }
+    let task = load_task(tx, task.id)?;
+    Ok(task)
+}
+
+impl Service {
     /// Claims the next task for an agent and moves it to `doing`.
     ///
     /// Order: priority (none = P2), then board position. Human-only and waiting
@@ -1160,6 +1366,10 @@ impl Service {
             return Ok(None);
         }
         record(&tx, "task.moved", project_id, Some(id))?;
+        // The claim is a change of status and owner (rule 10).
+        let actor = Actor::Agent(agent.to_string());
+        record_change(&tx, id, "status", Status::Todo.as_str(), Status::Doing.as_str(), &actor, ts)?;
+        record_change(&tx, id, "owner", &owner_text(None), &owner_text(Some(agent)), &actor, ts)?;
         let task = load_task(&tx, id)?;
         tx.commit()?;
         Ok(Some(task))
@@ -1191,6 +1401,15 @@ impl Service {
         )?;
         record(&tx, "comment.added", task.project_id, Some(task.id))?;
         record(&tx, "task.moved", task.project_id, Some(task.id))?;
+        record_change(
+            &tx,
+            task.id,
+            "status",
+            Status::Doing.as_str(),
+            Status::AwaitingHuman.as_str(),
+            &Actor::Agent(agent.into()),
+            ts,
+        )?;
         let task = load_task(&tx, task.id)?;
         tx.commit()?;
         Ok(task)
@@ -1220,9 +1439,13 @@ impl Service {
             return Err(Error::Invalid(format!("{} does not wait for a decision", task.reference)));
         }
         let comments = load_comments(&tx, task.id)?;
-        let Some(question) = comments.iter().rev().find(|c| c.kind == CommentKind::Question) else {
+        let Some(index) = comments.iter().rposition(|c| c.kind == CommentKind::Question) else {
             return Err(Error::Invalid(format!("{} has no question", task.reference)));
         };
+        if comments[index + 1..].iter().any(|c| c.kind == CommentKind::Answer) {
+            return Err(Error::Invalid(format!("{} already has an answer", task.reference)));
+        }
+        let question = &comments[index];
         let answers = check_answers(&question.questions, answers)?;
         let body = answer_text(&question.questions, &answers);
         check_comment(&body)?;
@@ -1231,11 +1454,21 @@ impl Service {
         insert_comment(&tx, task.id, &Actor::Human, CommentKind::Answer, &body, Some(data), ts)?;
         let pos = next_position(&tx, task.project_id, Status::Doing)?;
         tx.execute(
-            "UPDATE tasks SET status = 'doing', position = ?1, status_at = ?2, updated_at = ?2 WHERE id = ?3",
+            "UPDATE tasks SET status = 'doing', position = ?1, status_at = ?2, updated_at = ?2,
+                              lease_at = CASE WHEN owner IS NOT NULL THEN ?2 END WHERE id = ?3",
             params![pos, ts, task.id],
         )?;
         record(&tx, "comment.added", task.project_id, Some(task.id))?;
-        record(&tx, "task.moved", task.project_id, Some(task.id))?;
+        record_human_move(&tx, &task)?;
+        record_change(
+            &tx,
+            task.id,
+            "status",
+            Status::AwaitingHuman.as_str(),
+            Status::Doing.as_str(),
+            &Actor::Human,
+            ts,
+        )?;
         let task = load_task(&tx, task.id)?;
         tx.commit()?;
         Ok(task)
@@ -1324,9 +1557,12 @@ impl Service {
         }
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
+        // The cascade removes the rows. The files go after the commit.
+        let files = attachment_files(&tx, "SELECT file FROM attachments WHERE task_id = ?1", task.id)?;
         tx.execute("DELETE FROM tasks WHERE id = ?1", [task.id])?;
         record(&tx, "task.deleted", task.project_id, Some(task.id))?;
         tx.commit()?;
+        remove_files(files.iter().map(String::as_str));
         Ok(())
     }
 
@@ -1372,7 +1608,7 @@ impl Service {
             return Ok(None);
         }
         let mut stmt = self.conn.prepare_cached(
-            "SELECT seq, kind, project_id, task_id, created_at FROM events WHERE seq > ?1 ORDER BY seq",
+            "SELECT seq, kind, project_id, task_id, created_at, human_move FROM events WHERE seq > ?1 ORDER BY seq",
         )?;
         let rows = stmt.query_map([seq], |r| {
             Ok(Event {
@@ -1381,6 +1617,7 @@ impl Service {
                 project_id: r.get(2)?,
                 task_id: r.get(3)?,
                 created_at: r.get(4)?,
+                human_move: r.get(5)?,
             })
         })?;
         Ok(Some(rows.collect::<Result<_, _>>()?))

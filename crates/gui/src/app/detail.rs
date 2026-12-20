@@ -323,7 +323,10 @@ impl KartaroApp {
             } else if open {
                 body = body.children(self.answer_form.clone().map(IntoElement::into_any_element));
             } else if question && !c.questions.is_empty() {
-                let answer = d.comment_list[i + 1..].iter().find(|a| a.kind == CommentKind::Answer);
+                let answer = d.comment_list[i + 1..]
+                    .iter()
+                    .take_while(|comment| comment.kind != CommentKind::Question)
+                    .find(|a| a.kind == CommentKind::Answer);
                 body = body.child(question::render_answered(c, answer, cx));
             } else if c.kind == CommentKind::Answer && !c.answers.is_empty() {
                 // The question above shows the selected options.
@@ -679,7 +682,10 @@ impl KartaroApp {
     }
 
     /// `true` when a field of the open dialog differs from the value it was loaded with.
+    /// The text of a reply or of an answer form also counts.
     pub(super) fn has_unsaved_changes(&self, cx: &Context<Self>) -> bool {
+        let reply = !self.reply.read(cx).value().trim().is_empty();
+        let answer = self.answer_form.as_ref().is_some_and(|f| f.read(cx).has_text(cx));
         if let Some(base) = &self.detail_baseline {
             let title = self.title_input.read(cx).value();
             let description = self.description.read(cx).value();
@@ -689,7 +695,9 @@ impl KartaroApp {
                 || base.description.as_str() != &*description
                 || base.tags.as_str() != &*tags
                 || base.waits.as_str() != &*waits
-                || base.steps != self.steps;
+                || base.steps != self.steps
+                || reply
+                || answer;
         }
         if self.new_card.is_some() {
             return !self.title_input.read(cx).value().trim().is_empty()

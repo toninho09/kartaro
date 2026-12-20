@@ -95,9 +95,12 @@ enum Cmd {
     List {
         /// Search query. Default: is:open.
         query: Option<String>,
-        /// Project key. Use `all` for all projects. Default: the project of the current repo.
-        #[arg(short, long)]
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long, conflicts_with = "all")]
         project: Option<String>,
+        /// List tasks from all active projects.
+        #[arg(long)]
+        all: bool,
     },
     /// Move a task to another status.
     Move {
@@ -276,9 +279,14 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             println!("{} [{}] {}", t.reference, t.status, t.title);
         }
         Cmd::Project { command } => project(command, svc)?,
-        Cmd::List { query, project } => {
+        Cmd::List { query, project, all } => {
             let pid = match project.as_deref() {
-                Some("all") => None,
+                None if all => None,
+                Some("all") => match svc.project("all") {
+                    Ok(project) => Some(project.id),
+                    Err(kartaro_core::Error::NotFound(_)) => None,
+                    Err(error) => return Err(error.into()),
+                },
                 key => Some(current_project(svc, key)?.id),
             };
             let query = query.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or("is:open");
@@ -318,7 +326,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::Watch { project, json, task, kind } => watch(svc, project.as_deref(), json, task, kind.as_deref())?,
         Cmd::Open { id } => open_task(&id)?,
         Cmd::Connect => connect()?,
-        Cmd::Export { md, .. } => export(svc, md)?,
+        Cmd::Export { md, json } => export(svc, md && !json)?,
         Cmd::Dev { command: DevCmd::Seed { count } } => seed(svc, count)?,
     }
     Ok(())
@@ -328,25 +336,32 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
 fn open_task(id: &str) -> Result<()> {
     let path = db::gui_socket_path();
     let line = format!("open {id}\n");
-    if send_open(&path, &line) {
-        return Ok(());
-    }
-    Command::new(std::env::current_exe()?).spawn().context("cannot start the kartaro gui")?;
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(5) {
-        if send_open(&path, &line) {
-            return Ok(());
+    let mut reply = send_open(&path, &line);
+    if reply.is_none() {
+        Command::new(std::env::current_exe()?).spawn().context("cannot start the kartaro gui")?;
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) && reply.is_none() {
+            reply = send_open(&path, &line);
+            std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
-    bail!("cannot reach the kartaro gui")
+    // The reply is `ok`, an error text, or an empty line when the GUI does not answer in time.
+    match reply.as_deref() {
+        Some("ok") | Some("") => Ok(()),
+        Some(error) => bail!("{error}"),
+        None => bail!("cannot reach the kartaro gui"),
+    }
 }
 
 /// Writes one line to the GUI socket. Returns `false` when no GUI listens there.
-fn send_open(path: &Path, line: &str) -> bool {
-    use std::io::Write;
-    let Ok(mut stream) = UnixStream::connect(path) else { return false };
-    stream.write_all(line.as_bytes()).is_ok()
+/// Sends the request to the GUI socket. Returns the reply line, or `None` when the GUI is not there.
+fn send_open(path: &Path, line: &str) -> Option<String> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut stream = UnixStream::connect(path).ok()?;
+    stream.write_all(line.as_bytes()).ok()?;
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).ok()?;
+    Some(reply.trim().to_string())
 }
 
 fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
@@ -393,7 +408,8 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
 }
 
 fn export(svc: &Service, md: bool) -> Result<()> {
-    let projects = svc.list_projects()?;
+    let mut projects = svc.list_projects()?;
+    projects.extend(svc.list_archived_projects()?);
     if !md {
         let mut out = Vec::new();
         for p in &projects {
@@ -426,14 +442,13 @@ fn export(svc: &Service, md: bool) -> Result<()> {
 fn connect() -> Result<()> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let exe = exe.to_str().context("the binary path is not UTF-8")?;
-    let path = std::env::var("PATH").unwrap_or_default();
+    // A CLI that a GUI started does not have the PATH of the login shell.
+    let path = kartaro_core::connect::login_shell_path();
     let mut found = false;
     for target in kartaro_core::connect::targets(exe) {
-        if kartaro_core::connect::find_on_path(target.bin, &path).is_none() {
-            continue;
-        }
+        let Some(bin) = kartaro_core::connect::find_on_path(target.bin, path) else { continue };
         found = true;
-        let status = Command::new(target.bin).args(&target.args).status();
+        let status = Command::new(bin).args(&target.args).status();
         match status {
             Ok(s) if s.success() => println!("{}: registered", target.bin),
             Ok(_) => {

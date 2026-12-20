@@ -176,21 +176,37 @@ pub fn path(dir: &Path) -> PathBuf {
 }
 
 /// Reads `config.toml` from `dir`. A missing file gives the default config.
+/// A file with bad syntax moves to `config.toml.bad`, so that the next save does not replace it.
+/// The user can repair that copy.
 pub fn load(dir: &Path) -> Result<Config, Error> {
     let file = path(dir);
     match std::fs::read_to_string(&file) {
-        Ok(text) => toml::from_str(&text).map_err(|e| Error::Invalid(format!("{}: {e}", file.display()))),
+        Ok(text) => match toml::from_str(&text) {
+            Ok(config) => Ok(config),
+            Err(e) => {
+                let bad = file.with_extension("toml.bad");
+                let moved = std::fs::rename(&file, &bad).is_ok();
+                let note = match moved {
+                    true => format!("; the file is now {}", bad.display()),
+                    false => String::new(),
+                };
+                Err(Error::Invalid(format!("{}: {e}{note}", file.display())))
+            }
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(Error::Invalid(format!("{}: {e}", file.display()))),
     }
 }
 
 /// Writes `config.toml` to `dir`. Creates `dir` if it does not exist.
+/// The text goes to a temporary file first. A stop during the write does not leave a partial file.
 pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
     let file = path(dir);
     let text = toml::to_string(cfg).map_err(|e| Error::Invalid(e.to_string()))?;
+    let tmp = file.with_extension("toml.tmp");
     std::fs::create_dir_all(dir)
-        .and_then(|_| std::fs::write(&file, text))
+        .and_then(|_| std::fs::write(&tmp, text))
+        .and_then(|_| std::fs::rename(&tmp, &file))
         .map_err(|e| Error::Invalid(format!("{}: {e}", file.display())))
 }
 
@@ -217,5 +233,34 @@ mod tests {
         cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
         assert_eq!(cfg.prompt_for("pi"), "Do {ref}");
         assert_eq!(fill_prompt("Do {ref} now", "api#1"), "Do api#1 now");
+    }
+
+    #[test]
+    fn load_save_and_bad_file() {
+        let dir = std::env::temp_dir().join(format!("kartaro-config-{}-{}", std::process::id(), unique()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A missing file gives the default config.
+        let cfg = load(&dir).unwrap();
+        assert_eq!(cfg.gui.theme, ThemeChoice::default());
+        // Save, then load.
+        let mut cfg = Config::default();
+        cfg.gui.theme = ThemeChoice::Dark;
+        cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
+        save(&dir, &cfg).unwrap();
+        assert_eq!(load(&dir).unwrap().gui.theme, ThemeChoice::Dark);
+        assert!(!dir.join("config.toml.tmp").exists());
+        // A bad file gives an error and moves to `config.toml.bad`. The next load gives the default.
+        std::fs::write(dir.join(FILE), "[gui]\ntheme = \\").unwrap();
+        let err = load(&dir).unwrap_err().to_string();
+        assert!(err.contains("config.toml.bad"), "{err}");
+        assert!(dir.join("config.toml.bad").exists());
+        assert!(!dir.join(FILE).exists());
+        assert_eq!(load(&dir).unwrap().gui.theme, ThemeChoice::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A different text for each test run.
+    fn unique() -> u128 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     }
 }

@@ -12,6 +12,8 @@ use crate::theme;
 impl KartaroApp {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut projects = v_flex().gap_px();
+        // The keys in display order. A drop shows the line on the side where the project goes.
+        let order: Vec<String> = self.projects.iter().map(|p| p.key.clone()).collect();
         for p in &self.projects {
             let letter = p.key.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
             let mark = div()
@@ -29,6 +31,8 @@ impl KartaroApp {
                 .when(!p.paused, |d| d.child(letter));
             let drag = DraggedProject { key: p.key.clone().into(), name: p.name.clone().into() };
             let target = p.key.clone();
+            let drop_target = target.clone();
+            let drop_order = order.clone();
             projects = projects.child(
                 nav_item(
                     ("project", p.id as u64).into(),
@@ -41,7 +45,12 @@ impl KartaroApp {
                 )
                 .when(p.paused, |d| d.tooltip(tooltip_text("Agents paused")))
                 .on_drag(drag, |d: &DraggedProject, _, _, cx| cx.new(|_| ProjectDragPreview(d.name.clone())))
-                .drag_over::<DraggedProject>(|s, _, _, cx| s.border_t_2().border_color(cx.theme().drag_border))
+                .drag_over::<DraggedProject>(move |s, d: &DraggedProject, _, cx| {
+                    // A project from above goes after the target: the line shows at the bottom.
+                    let above = drop_order.iter().position(|k| k.as_str() == d.key.as_ref())
+                        < drop_order.iter().position(|k| k == &drop_target);
+                    (if above { s.border_b_2() } else { s.border_t_2() }).border_color(cx.theme().drag_border)
+                })
                 .on_drop(cx.listener(move |this, d: &DraggedProject, _, cx| {
                     let dragged: &str = &d.key;
                     if dragged != target {

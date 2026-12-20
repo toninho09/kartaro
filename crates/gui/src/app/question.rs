@@ -59,12 +59,19 @@ impl AnswerForm {
         }
     }
 
+    /// `true` when an "Other" field has text. The board asks before it closes the form.
+    pub(super) fn has_text(&self, cx: &gpui::App) -> bool {
+        self.others.iter().any(|i| !i.read(cx).value().trim().is_empty())
+    }
+
     /// Selects the option `oi` of the question `qi`, or clears it. A question with one choice
     /// keeps one selected option.
     fn toggle_option(&mut self, qi: usize, oi: usize, multi: bool, cx: &mut Context<Self>) {
         let sel = &mut self.selected[qi];
         if let Some(p) = sel.iter().position(|&s| s == oi) {
-            sel.remove(p);
+            if multi {
+                sel.remove(p);
+            }
         } else {
             if !multi {
                 sel.clear();
@@ -113,7 +120,7 @@ impl Render for AnswerForm {
             let mut options = v_flex().gap_1p5();
             for (oi, o) in q.options.iter().enumerate() {
                 let checked = self.selected[qi].contains(&oi);
-                let id = ("answer", qi * 10 + oi);
+                let id = format!("answer-{qi}-{oi}");
                 let multi = q.multi_select;
                 let on_click = cx.listener(move |this, _: &bool, _, cx| this.toggle_option(qi, oi, multi, cx));
                 let description = (!o.description.is_empty())
@@ -179,11 +186,15 @@ impl KartaroApp {
 }
 
 /// The last question of the task when it has no answer. `None` when the task does not ask.
+/// An answer is the `answer` comment after the question.
 pub(crate) fn open_question(d: &TaskDetail) -> Option<&Comment> {
     if d.task.status != Status::AwaitingHuman {
         return None;
     }
     let last = d.comment_list.iter().rposition(|c| c.kind == CommentKind::Question)?;
+    if d.comment_list[last + 1..].iter().any(|c| c.kind == CommentKind::Answer) {
+        return None;
+    }
     let c = &d.comment_list[last];
     (!c.questions.is_empty()).then_some(c)
 }

@@ -43,12 +43,12 @@ impl Filter {
         let mut parts: Vec<String> = Vec::new();
         let mut params: Vec<Value> = Vec::new();
         let mut order = None;
-        for raw in tokenize(query) {
+        for (raw, literal) in tokenize(query) {
             let (negate, token) = match raw.strip_prefix('-') {
                 Some(rest) if !rest.is_empty() => (true, rest.to_string()),
                 _ => (false, raw),
             };
-            if let Some(value) = token.strip_prefix("sort:") {
+            if !literal && let Some(value) = token.strip_prefix("sort:") {
                 if negate {
                     return Err(Error::Invalid(format!(
                         "bad filter '-{token}': put '-' in the value, for example sort:-updated"
@@ -61,7 +61,7 @@ impl Filter {
                 })?);
                 continue;
             }
-            let cond = term(&token, &mut params)?;
+            let cond = term(&token, literal, &mut params)?;
             parts.push(if negate { format!("NOT ({cond})") } else { cond });
         }
         let sql = if parts.is_empty() { "1".to_string() } else { parts.join(" AND ") };
@@ -87,23 +87,30 @@ fn parse_order(value: &str) -> Option<Order> {
 }
 
 /// Splits on spaces. Double quotes keep spaces: `"login page"`, `tag:"needs review"`.
-fn tokenize(query: &str) -> Vec<String> {
+fn tokenize(query: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
+    let mut literal = false;
     for c in query.chars() {
         match c {
-            '"' => quoted = !quoted,
+            '"' => {
+                if !quoted && (cur.is_empty() || cur == "-") {
+                    literal = true;
+                }
+                quoted = !quoted;
+            }
             c if c.is_whitespace() && !quoted => {
                 if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
+                    out.push((std::mem::take(&mut cur), literal));
                 }
+                literal = false;
             }
             c => cur.push(c),
         }
     }
     if !cur.is_empty() {
-        out.push(cur);
+        out.push((cur, literal));
     }
     out
 }
@@ -157,9 +164,9 @@ fn push(params: &mut Vec<Value>, v: Value) -> String {
     format!("?{}", params.len())
 }
 
-/// The LIKE pattern for "contains `v`". Escapes `%` and `_`.
+/// The LIKE pattern for "contains `v`". Escapes `\`, `%` and `_`.
 fn like(value: &str) -> String {
-    format!("%{}%", value.replace('%', "\\%").replace('_', "\\_"))
+    format!("%{}%", value.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
 }
 
 /// The condition for `has:<value>` and `no:<value>`.
@@ -174,8 +181,11 @@ fn has_cond(value: &str) -> Option<&'static str> {
     })
 }
 
-fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
-    let Some((key, value)) = token.split_once(':') else {
+fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, Error> {
+    let qualifier = token.split_once(':').filter(|(key, value)| {
+        !literal && !value.starts_with("//") && key.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+    });
+    let Some((key, value)) = qualifier else {
         let p = push(params, Value::Text(like(token)));
         return Ok(format!("(t.title LIKE {p} ESCAPE '\\' OR t.description LIKE {p} ESCAPE '\\')"));
     };
@@ -319,6 +329,24 @@ mod tests {
         assert!(f.sql.contains("COALESCE(t.priority, 2) <= ?4"));
         assert!(f.sql.contains("t.title LIKE ?5"));
         assert_eq!(f.params.len(), 5);
+    }
+
+    #[test]
+    fn like_escapes_wildcards() {
+        assert_eq!(like("a%b"), r"%a\%b%");
+        assert_eq!(like("a_b"), r"%a\_b%");
+        assert_eq!(like(r"a\b"), r"%a\\b%");
+    }
+
+    #[test]
+    fn colons_in_literal_text_are_not_qualifiers() {
+        for (query, expected) in
+            [("12:30", "12:30"), ("https://example.com", "https://example.com"), ("\"tag:bug\"", "tag:bug")]
+        {
+            let filter = Filter::parse(query).unwrap();
+            assert_eq!(filter.params, vec![Value::Text(format!("%{expected}%"))]);
+            assert!(filter.sql.contains("t.title LIKE"));
+        }
     }
 
     #[test]

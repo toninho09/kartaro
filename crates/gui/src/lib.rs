@@ -14,7 +14,7 @@ use std::time::Instant;
 use gpui::{App, Bounds, Pixels, WindowBounds, WindowId, WindowOptions, point, prelude::*, px, size};
 use gpui_component::{Root, TitleBar};
 use kartaro_core::Service;
-use kartaro_core::config::{self, GuiConfig, ThemeChoice};
+use kartaro_core::config::{self, Config, GuiConfig, ThemeChoice};
 use kartaro_core::db;
 
 /// Options for `run`.
@@ -69,9 +69,11 @@ pub fn run(svc: Service, opts: RunOptions) {
         theme::init(cx);
         mark("theme::init");
         cx.bind_keys(app::bindings());
-        let config = config::load(&db::home_dir()).unwrap_or_default();
-        let bounds =
-            remembered_bounds(&config.gui, cx).unwrap_or_else(|| Bounds::centered(None, size(px(1400.), px(860.)), cx));
+        // The config loads one time. `KartaroApp::new` shows an error of the config.
+        let loaded = config::load(&db::home_dir());
+        let default = Config::default();
+        let bounds = remembered_bounds(&loaded.as_ref().unwrap_or(&default).gui, cx)
+            .unwrap_or_else(|| Bounds::centered(None, size(px(1400.), px(860.)), cx));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(900.), px(560.))),
@@ -79,7 +81,7 @@ pub fn run(svc: Service, opts: RunOptions) {
         };
         let screenshot = opts.screenshot.is_some();
         cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| app::KartaroApp::new(svc, opts, window, cx));
+            let view = cx.new(|cx| app::KartaroApp::new(svc, loaded.map_err(|e| e.to_string()), opts, window, cx));
             // Save the window bounds and the last view at quit (G-39).
             let handle = window.window_handle();
             let weak = view.downgrade();

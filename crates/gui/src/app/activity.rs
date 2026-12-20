@@ -19,20 +19,25 @@ pub(super) enum ActivityFilter {
 }
 
 impl KartaroApp {
-    /// The number of activity items newer than the last bell opening (G-44).
+    /// The number of activity items newer than the last bell opening (G-44). An open panel shows
+    /// all the items, so they are read.
     pub(super) fn unread_activity(&self) -> usize {
+        if self.activity_open {
+            return 0;
+        }
         self.activity.iter().filter(|a| self.config.gui.activity_seen_at.is_none_or(|seen| a.created_at > seen)).count()
     }
 
-    /// Opens or closes the activity panel. An open marks all items as read.
+    /// Opens or closes the activity panel. The open and the close mark all items as read, so the
+    /// items that come with the panel open are read too.
     pub(super) fn toggle_activity(&mut self, cx: &mut Context<Self>) {
         self.activity_open = !self.activity_open;
         if self.activity_open {
             self.activity_filter = ActivityFilter::All;
-            self.config.gui.activity_seen_at = Some(now());
-            if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
-                self.error(e.to_string(), cx);
-            }
+        }
+        self.config.gui.activity_seen_at = Some(now());
+        if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
         }
         cx.notify();
     }
@@ -82,7 +87,7 @@ impl KartaroApp {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.activity_open = false;
                         let reference = reference.clone();
-                        this.open_reference(&reference, window, cx);
+                        let _ = this.open_reference(&reference, window, cx);
                     })),
             );
         }
