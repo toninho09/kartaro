@@ -1431,6 +1431,10 @@ impl KartaroApp {
     }
 
     fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // A collapsed Done or Closed column opens when the cursor goes into it (G-50).
+        if let Some(status) = Status::ALL.iter().find(|s| s.index() == col) {
+            self.open_collapsed.remove(status);
+        }
         self.cursor = (col, row);
         self.scrolls[col].scroll_to_item(row, ScrollStrategy::Nearest);
         // In the task dialog, the arrow keys show the newly selected task.
