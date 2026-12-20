@@ -102,3 +102,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A project has `wip_limit`, the maximum number of cards in `doing` (migration 11; 0 = no limit). The count is all cards in `doing` of the project, of all agents. Only a human sets it with `Service::set_wip_limit(actor, key, limit)`: an agent gives `agents cannot change the WIP limit`, a negative value gives `WIP limit cannot be negative`; the write is one `IMMEDIATE` transaction with the event `project.wip_limit`. At the limit (`doing >= wip_limit > 0`), `next_task` gives no card and replies `project '<key>' is at its WIP limit (<doing>/<limit>)`; `update_task` moves to `doing` continue above the limit. The board shows the `doing` column header in amber when the project is at the limit, with the tooltip `WIP limit <n>`. Settings has the "WIP limit for doing" number with "Save".
 - **Reason**: Ten agents in `doing` at the same time cost tokens and do not go faster. The limit stops new claims and shows that the project is full.
+
+## P-18 — Filter ranges with `..`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A filter value `a..b` is an inclusive range on `created`, `updated`, `id`, `priority` and `comments`. The date end `<b>` covers the whole day (`created_at < <b> + 86400`). An open side is accepted: `..3` (up to 3) and `3..` (from 3). `..` with no side is an error. An operator and a range together (`comments:>1..3`) is an error.
+- **Reason**: A date range such as a week or a month is one term, not two terms with an operator on each side. The inclusive ends match what the user reads.

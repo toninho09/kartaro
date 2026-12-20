@@ -108,6 +108,13 @@ fn tokenize(query: &str) -> Vec<String> {
     out
 }
 
+/// Splits `a..b` into its two sides. An open side is `None`: `..3` gives `(None, Some("3"))`.
+/// `None` when `value` has no `..`.
+fn split_range(value: &str) -> Option<(Option<&str>, Option<&str>)> {
+    let (a, b) = value.split_once("..")?;
+    Some(((!a.is_empty()).then_some(a), (!b.is_empty()).then_some(b)))
+}
+
 /// Splits `<=P1` into (`<=`, `P1`).
 fn split_op(v: &str) -> (&'static str, &str) {
     for op in ["<=", ">=", "<", ">", "="] {
@@ -159,24 +166,58 @@ fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
             let p = push(params, Value::Text(like(value)));
             format!("EXISTS (SELECT 1 FROM comments c WHERE c.task_id = t.id AND c.body LIKE {p} ESCAPE '\\')")
         }
-        "id" => match value.split_once('#') {
-            Some(_) => {
-                let (key, num) = parse_reference(value).map_err(|_| bad("use id:12 or id:api#12"))?;
-                let pn = push(params, Value::Integer(num));
-                let pk = push(params, Value::Text(key.to_string()));
-                format!("(t.number = {pn} AND t.project_id = (SELECT id FROM projects WHERE key = {pk}))")
+        "id" => {
+            if let Some((a, b)) = split_range(value) {
+                if a.is_none() && b.is_none() {
+                    return Err(bad("use id:1..10"));
+                }
+                let mut conds = Vec::new();
+                if let Some(a) = a {
+                    let n: i64 = a.parse().map_err(|_| bad("use id:1..10"))?;
+                    let p = push(params, Value::Integer(n));
+                    conds.push(format!("t.number >= {p}"));
+                }
+                if let Some(b) = b {
+                    let n: i64 = b.parse().map_err(|_| bad("use id:1..10"))?;
+                    let p = push(params, Value::Integer(n));
+                    conds.push(format!("t.number <= {p}"));
+                }
+                format!("({})", conds.join(" AND "))
+            } else {
+                match value.split_once('#') {
+                    Some(_) => {
+                        let (key, num) = parse_reference(value).map_err(|_| bad("use id:12 or id:api#12"))?;
+                        let pn = push(params, Value::Integer(num));
+                        let pk = push(params, Value::Text(key.to_string()));
+                        format!("(t.number = {pn} AND t.project_id = (SELECT id FROM projects WHERE key = {pk}))")
+                    }
+                    None => {
+                        let num: i64 = value.parse().map_err(|_| bad("use id:12 or id:api#12"))?;
+                        let p = push(params, Value::Integer(num));
+                        format!("t.number = {p}")
+                    }
+                }
             }
-            None => {
-                let num: i64 = value.parse().map_err(|_| bad("use id:12 or id:api#12"))?;
-                let p = push(params, Value::Integer(num));
-                format!("t.number = {p}")
-            }
-        },
+        }
         "comments" => {
-            let (op, v) = split_op(value);
-            let num: i64 = v.parse().map_err(|_| bad("use a number, for example comments:>2"))?;
-            let p = push(params, Value::Integer(num));
-            format!("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) {op} {p}")
+            if let Some((a, b)) = split_range(value) {
+                if a.is_none() && b.is_none() {
+                    return Err(bad("use comments:1..3"));
+                }
+                let mut conds = Vec::new();
+                for (side, op) in [(a, ">="), (b, "<=")] {
+                    let Some(v) = side else { continue };
+                    let num: i64 = v.parse().map_err(|_| bad("use comments:1..3"))?;
+                    let p = push(params, Value::Integer(num));
+                    conds.push(format!("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) {op} {p}"));
+                }
+                format!("({})", conds.join(" AND "))
+            } else {
+                let (op, v) = split_op(value);
+                let num: i64 = v.parse().map_err(|_| bad("use a number, for example comments:>2"))?;
+                let p = push(params, Value::Integer(num));
+                format!("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) {op} {p}")
+            }
         }
         "tag" => {
             let p = push(params, Value::Text(value.to_string()));
@@ -191,9 +232,22 @@ fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
             format!("t.status IN ({})", list.join(", "))
         }
         "priority" => {
-            let (op, v) = split_op(value);
-            let p = push(params, Value::Integer(parse_priority(v)? as i64));
-            format!("COALESCE(t.priority, 2) {op} {p}")
+            if let Some((a, b)) = split_range(value) {
+                if a.is_none() && b.is_none() {
+                    return Err(bad("use priority:P0..P1"));
+                }
+                let mut conds = Vec::new();
+                for (side, op) in [(a, ">="), (b, "<=")] {
+                    let Some(v) = side else { continue };
+                    let p = push(params, Value::Integer(parse_priority(v)? as i64));
+                    conds.push(format!("COALESCE(t.priority, 2) {op} {p}"));
+                }
+                format!("({})", conds.join(" AND "))
+            } else {
+                let (op, v) = split_op(value);
+                let p = push(params, Value::Integer(parse_priority(v)? as i64));
+                format!("COALESCE(t.priority, 2) {op} {p}")
+            }
         }
         "owner" => {
             let p = push(params, Value::Text(value.to_string()));
@@ -204,17 +258,36 @@ fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
             format!("t.project_id = (SELECT id FROM projects WHERE key = {p})")
         }
         "created" | "updated" => {
-            let (op, v) = split_op(value);
-            let ts = parse_date(v).ok_or_else(|| bad("use a date like 2026-01-31"))?;
             let column = if key == "created" { "t.created_at" } else { "t.updated_at" };
-            // `created:2026-01-31` means "that day".
-            if op == "=" {
-                let a = push(params, Value::Integer(ts));
-                let b = push(params, Value::Integer(ts + 86_400));
-                format!("({column} >= {a} AND {column} < {b})")
+            if let Some((a, b)) = split_range(value) {
+                if a.is_none() && b.is_none() {
+                    return Err(bad("use a date range like 2026-01-01..2026-01-31"));
+                }
+                let mut conds = Vec::new();
+                if let Some(a) = a {
+                    let ts = parse_date(a).ok_or_else(|| bad("use a date like 2026-01-31"))?;
+                    let p = push(params, Value::Integer(ts));
+                    conds.push(format!("{column} >= {p}"));
+                }
+                if let Some(b) = b {
+                    let ts = parse_date(b).ok_or_else(|| bad("use a date like 2026-01-31"))?;
+                    // The end covers the whole day.
+                    let p = push(params, Value::Integer(ts + 86_400));
+                    conds.push(format!("{column} < {p}"));
+                }
+                format!("({})", conds.join(" AND "))
             } else {
-                let p = push(params, Value::Integer(ts));
-                format!("{column} {op} {p}")
+                let (op, v) = split_op(value);
+                let ts = parse_date(v).ok_or_else(|| bad("use a date like 2026-01-31"))?;
+                // `created:2026-01-31` means "that day".
+                if op == "=" {
+                    let a = push(params, Value::Integer(ts));
+                    let b = push(params, Value::Integer(ts + 86_400));
+                    format!("({column} >= {a} AND {column} < {b})")
+                } else {
+                    let p = push(params, Value::Integer(ts));
+                    format!("{column} {op} {p}")
+                }
             }
         }
         "is" => match value {
@@ -302,6 +375,57 @@ mod tests {
         assert!(f.sql.contains("NOT (EXISTS (SELECT 1 FROM task_deps d WHERE d.task_id = t.id))"));
         assert!(f.sql.contains("NOT (t.owner IS NOT NULL)"));
         assert!(Filter::parse("no:nope").is_err());
+    }
+
+    #[test]
+    fn ranges_are_inclusive_and_accept_open_sides() {
+        let f = Filter::parse("id:1..10 comments:1..3 priority:P0..P1").unwrap();
+        assert!(f.sql.contains("(t.number >= ?1 AND t.number <= ?2)"));
+        assert!(f.sql.contains("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) >= ?3"));
+        assert!(f.sql.contains("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) <= ?4"));
+        assert!(f.sql.contains("(COALESCE(t.priority, 2) >= ?5 AND COALESCE(t.priority, 2) <= ?6)"));
+        assert_eq!(
+            f.params,
+            vec![
+                Value::Integer(1),
+                Value::Integer(10),
+                Value::Integer(1),
+                Value::Integer(3),
+                Value::Integer(0),
+                Value::Integer(1)
+            ]
+        );
+
+        let f = Filter::parse("created:2026-01-01..2026-01-31 updated:..2026-02-01").unwrap();
+        let start = parse_date("2026-01-01").unwrap();
+        let end = parse_date("2026-01-31").unwrap() + 86_400;
+        let feb = parse_date("2026-02-01").unwrap() + 86_400;
+        assert!(f.sql.contains("(t.created_at >= ?1 AND t.created_at < ?2)"));
+        assert!(f.sql.contains("(t.updated_at < ?3)"));
+        assert_eq!(f.params, vec![Value::Integer(start), Value::Integer(end), Value::Integer(feb)]);
+
+        let f = Filter::parse("id:..3 priority:P1.. comments:3..").unwrap();
+        assert!(f.sql.contains("(t.number <= ?1)"));
+        assert!(f.sql.contains("(COALESCE(t.priority, 2) >= ?2)"));
+        assert!(f.sql.contains("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) >= ?3"));
+        assert_eq!(f.params, vec![Value::Integer(3), Value::Integer(1), Value::Integer(3)]);
+    }
+
+    #[test]
+    fn ranges_reject_empty_and_combined_operators() {
+        for q in [
+            "id:..",
+            "comments:..",
+            "priority:..",
+            "created:..",
+            "comments:>1..3",
+            "priority:>=P0..P2",
+            "created:>2026-01-01..2026-01-31",
+            "updated:2026-01-01..<2026-02-01",
+            "id:1..>3",
+        ] {
+            assert!(Filter::parse(q).is_err(), "{q}");
+        }
     }
 
     #[test]

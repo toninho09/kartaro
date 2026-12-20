@@ -10,13 +10,17 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | `tag:auth` | Tasks with the tag. |
 | `status:todo,doing` | Tasks in one of the statuses. |
 | `priority:P1`, `priority:<=P1`, `priority:>P2` | Priority compare. No priority counts as P2. |
+| `priority:P0..P1` | Priority range, both ends inclusive. |
 | `owner:claude` | Owner name. |
 | `project:api` | Project key. |
 | `created:>2026-01-01`, `updated:<2026-02-01` | Date compare (`>`, `>=`, `<`, `<=`, `=`). |
+| `created:2026-01-01..2026-01-31`, `updated:..2026-02-01` | Date range, both ends inclusive. The end date covers the whole day. |
 | `title:login`, `description:old` | The title or the description contains the text. `%` and `_` are literal. |
 | `comment:blocked` | A comment contains the text. |
 | `id:12`, `id:api#12` | The task number `12` in the project of the filter, or the full reference. |
+| `id:1..10`, `id:..10`, `id:10..` | Task number range, both ends inclusive. Open sides are accepted. |
 | `comments:2`, `comments:>2` | Comment count compare (`>`, `>=`, `<`, `<=`, `=`). No operator means equal. |
+| `comments:1..3`, `comments:..3`, `comments:3..` | Comment count range, both ends inclusive. Open sides are accepted. |
 | `is:waiting` | A `waits_on` task is not finished. |
 | `is:human` | Human-only tasks. |
 | `is:open` / `is:finished` | Not in / in `done`, `closed`. |
@@ -27,6 +31,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 
 - Put `-` before a term to negate it: `-is:human`, `-status:done`.
 - Use double quotes to keep spaces: `"login page"`, `tag:"needs review"`.
+- A range `a..b` works on `created`, `updated`, `id`, `priority` and `comments`. Both ends are inclusive. An open side (`..3`, `3..`) is accepted; `..` with no side is an error. An operator and a range together (`comments:>1..3`) is an error. For dates, the end date covers the whole day.
 - All terms must match (AND). An empty query matches all tasks.
 - An unknown qualifier gives an error with the valid values.
 - `is:mine` matches the tasks of the agent that asks. Only the MCP server gives it a value (`owner:<clientInfo.name>`); `owner:me` works the same in the MCP server. In the GUI and the CLI, `is:mine` gives the qualifier error.
