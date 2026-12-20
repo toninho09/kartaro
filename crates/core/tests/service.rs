@@ -686,6 +686,23 @@ fn wip_limit_is_set_by_a_human() {
 }
 
 #[test]
+fn next_task_stops_at_the_wip_limit() {
+    let mut s = setup();
+    let api = s.project("api").unwrap();
+    for title in ["a", "b", "c"] {
+        s.create_task(&Actor::Human, "api", NewTask { title: title.into(), ..Default::default() }).unwrap();
+    }
+    s.set_wip_limit(&Actor::Human, "api", 2).unwrap();
+    s.next_task("claude", api.id, "").unwrap();
+    s.next_task("pi", api.id, "").unwrap();
+    let err = s.next_task("claude", api.id, "").unwrap_err();
+    assert_eq!(err.to_string(), "project 'api' is at its WIP limit (2/2)");
+    assert_eq!(s.task("api#3").unwrap().status, Status::Todo);
+    s.set_wip_limit(&Actor::Human, "api", 0).unwrap();
+    assert_eq!(s.next_task("claude", api.id, "").unwrap().map(|t| t.status), Some(Status::Doing));
+}
+
+#[test]
 fn unread_marks_agent_activity_and_mark_seen_clears_it() {
     let mut s = setup();
     let p = pid(&s);

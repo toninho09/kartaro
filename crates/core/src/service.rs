@@ -1119,13 +1119,24 @@ impl Service {
             filter.sql
         );
         let tx = self.write()?;
-        // The read is in the claim transaction, so a pause stops the claims that start after it.
-        let (key, paused): (String, bool) =
-            tx.query_row("SELECT key, paused FROM projects WHERE id = ?1", params![project_id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
+        // The reads are in the claim transaction, so a pause or a new limit stops the claims
+        // that start after them.
+        let (key, paused, wip_limit): (String, bool, i64) =
+            tx.query_row("SELECT key, paused, wip_limit FROM projects WHERE id = ?1", params![project_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
         if paused {
             return Err(Error::Paused(key));
+        }
+        if wip_limit > 0 {
+            let doing: i64 = tx.query_row(
+                "SELECT count(*) FROM tasks WHERE project_id = ?1 AND status = 'doing'",
+                params![project_id],
+                |r| r.get(0),
+            )?;
+            if doing >= wip_limit {
+                return Err(Error::WipLimit { key, doing, limit: wip_limit });
+            }
         }
         let id: Option<i64> = tx.query_row(&sql, params_from_iter(filter.params.iter()), |r| r.get(0)).optional()?;
         let Some(id) = id else {

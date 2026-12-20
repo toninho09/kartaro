@@ -23,6 +23,9 @@ pub enum Error {
     /// The project is paused: `next_task` gives no task (P-14).
     #[error("project '{0}' is paused by the human; no task")]
     Paused(String),
+    /// The project has its WIP limit: `next_task` gives no task (P-17).
+    #[error("project '{key}' is at its WIP limit ({doing}/{limit})")]
+    WipLimit { key: String, doing: i64, limit: i64 },
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
 }

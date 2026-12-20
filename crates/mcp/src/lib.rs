@@ -400,18 +400,12 @@ impl KartaroMcp {
         let filter = replace_mine(query, &agent);
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
-            if p.wip_limit > 0 {
-                let doing = svc.count_tasks(Some(p.id), "status:doing")?;
-                if doing as i64 >= p.wip_limit {
-                    return Ok(format::wip_limit(&p.key, doing, p.wip_limit));
-                }
-            }
             match svc.next_task(&agent, p.id, &filter) {
                 Ok(Some(t)) => Ok(format::task_detail(&svc.task_detail(&t.reference)?)),
                 Ok(None) if query.is_empty() => Ok(format!("no task ready in {}", p.key)),
                 Ok(None) => Ok(format!("no task ready in {} for {query}", p.key)),
-                // A paused project is a reply, not an error, for the agent.
-                Err(e @ Error::Paused(_)) => Ok(e.to_string()),
+                // A paused project and the WIP limit are replies, not errors, for the agent.
+                Err(e @ (Error::Paused(_) | Error::WipLimit { .. })) => Ok(e.to_string()),
                 Err(e) => Err(e),
             }
         })

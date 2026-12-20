@@ -109,7 +109,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - A project has `wip_limit`: the maximum number of cards in `doing`. 0 = no limit (P-17).
 - The count is all cards in `doing` of the project, of all agents.
 - Only a human sets the limit with `set_wip_limit(actor, key, limit)`. An agent gives `agents cannot change the WIP limit`. A negative value gives `WIP limit cannot be negative`. The write is one `IMMEDIATE` transaction with the event `project.wip_limit`.
-- At the limit (`doing >= wip_limit > 0`), `next_task` gives no card: the reply is `project '<key>' is at its WIP limit (<doing>/<limit>)`. `update_task` moves to `doing` continue above the limit.
+- At the limit (`doing >= wip_limit > 0`), `next_task` gives no card: `Service::next_task` counts the cards in `doing` in the claim transaction and gives `Error::WipLimit`; the MCP reply is `project '<key>' is at its WIP limit (<doing>/<limit>)`. `update_task` moves to `doing` continue above the limit.
 - The board shows the `doing` column header in amber when `doing >= wip_limit`, with the tooltip `WIP limit <n>`.
 
 ## 15. Attachments
