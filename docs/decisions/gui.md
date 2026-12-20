@@ -206,7 +206,7 @@
 ## G-33 — Click a tag or a priority to filter the board
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: The tag chips and the priority text of a card are clickable. A click adds `tag:<tag>` or `priority:P<n>` to the end of the filter text, or removes that term when it is already there (the other terms stay). The function `toggle_filter_term` splits the filter text by whitespace and joins the terms with one space. The card click does not open the task dialog.
+- **Decision**: The tag chips and the priority text of a card are clickable. A click adds `tag:<tag>` or `priority:P<n>` to the end of the filter text, or removes that term when it is already there (the other terms stay). The function `toggle_filter_term` splits the filter text into terms (the filter tokenizer: double quotes keep spaces) and joins the terms with one space. The card click does not open the task dialog.
 - **Reason**: The human filters by a tag or a priority without typing. A second click removes the filter.
 
 ## G-34 — An empty column is narrow and expands during a drag
@@ -224,7 +224,7 @@
 ## G-36 — Filter chips, count and empty result
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: When the filter text has terms, a row under the header shows one chip per term, with an `×` that removes that term from the filter text. The split follows the filter tokenizer: spaces separate terms and double quotes keep spaces. The search box stays the plain `Input` of gpui-component. With terms in the filter, a count next to the box shows `<filtered> de <total> cards` with `.` between thousands: `<filtered>` is the sum of the columns of the board; `<total>` is `count_tasks` for the view without the search filter (the project, the `waiting_statuses` query or `my_tasks_query`). When the filter matches no card, the board shows `No card matches the filter` and a `Clear filter` button in the center; the button empties the search box. The same header, chips and count work in the "Waiting for me" and "My tasks" views.
+- **Decision**: When the filter text has terms, a row under the header shows one chip per term, with an `×` that removes that term from the filter text. The split follows the filter tokenizer: spaces separate terms and double quotes keep spaces. The search box stays the plain `Input` of gpui-component. With terms in the filter, a count next to the box shows `<filtered> of <total> cards` with `,` between thousands: `<filtered>` is the sum of the columns of the board; `<total>` is `count_tasks` for the view without the search filter (the project, the `waiting_statuses` query or `my_tasks_query`). When the filter matches no card, the board shows `No card matches the filter` and a `Clear filter` button in the center; the button empties the search box. The same header, chips and count work in the "Waiting for me" and "My tasks" views.
 - **Reason**: A raw filter string hides which terms are active and how many cards remain. An empty result needs a clear way out.
 
 ## G-37 — Ask before a dialog drops edited fields

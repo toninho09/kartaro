@@ -65,7 +65,7 @@ No missing items.
 - Click a tag or priority to filter (G-33): toggle `tag:x` / `priority:P<n>` in the filter box.
 - Empty columns are narrow and expand during drag (G-34): 120 px for 0 cards, 250 px over a card.
 - Filter autocomplete (G-35): suggestions under the filter box for the 9 prefixes, `↑`/`↓`, `Tab`/`Enter`, `Esc`; `Service::tags` and `Service::owners`.
-- Filter chips, count and empty result (G-36): one chip per term with `×`, `<filtered> de <total> cards`, `No card matches the filter` + `Clear filter`; `--filter` screenshot flag (`make shot FILTER=...`).
+- Filter chips, count and empty result (G-36): one chip per term with `×`, `<filtered> of <total> cards`, `No card matches the filter` + `Clear filter`; `--filter` screenshot flag (`make shot FILTER=...`).
 - Unsaved changes guard (G-37): "Discard changes?" layer in the task and New card dialogs for Esc, close button, click outside, Cancel and `j`/`k`.
 - Copy reference and Copy as Markdown in the task dialog (G-38): `app/copy.rs::task_markdown`, "…" menu, "Copied" toast.
 - Remember window bounds and the last view (G-39): `[gui]` `window_x/y/width/height` + `last_view`, saved at quit with `on_app_quit`, restored after the first frame.

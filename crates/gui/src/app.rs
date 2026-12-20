@@ -1516,7 +1516,7 @@ impl KartaroApp {
         let count_color = cx.theme().muted_foreground;
         let filter_count: Option<AnyElement> = (!terms.is_empty()).then(|| {
             let filtered: usize = self.columns.iter().map(Vec::len).sum();
-            let text = format!("{} de {} cards", format_number(filtered), format_number(self.filter_total));
+            let text = format!("{} of {} cards", format_number(filtered), format_number(self.filter_total));
             div().text_xs().text_color(count_color).child(text).into_any_element()
         });
         let suggestion_top = if terms.is_empty() { 34. } else { 64. };
@@ -2026,11 +2026,11 @@ fn dot(color: gpui::Hsla, size: f32) -> impl IntoElement {
 
 /// Adds `term` to the filter text, or removes it when it is already a term (G-33).
 fn toggle_filter_term(filter: &str, term: &str) -> String {
-    let mut terms: Vec<&str> = filter.split_whitespace().collect();
-    if terms.contains(&term) {
-        terms.retain(|t| *t != term);
+    let mut terms = filter_terms(filter);
+    if terms.iter().any(|t| t == term) {
+        terms.retain(|t| t != term);
     } else {
-        terms.push(term);
+        terms.push(term.to_string());
     }
     terms.join(" ")
 }
@@ -2111,7 +2111,7 @@ fn format_number(n: usize) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push('.');
+            out.push(',');
         }
         out.push(c);
     }
@@ -2160,12 +2160,12 @@ mod tests {
     }
 
     #[test]
-    fn formats_counts_with_dots() {
+    fn formats_counts_with_commas() {
         assert_eq!(format_number(0), "0");
         assert_eq!(format_number(999), "999");
-        assert_eq!(format_number(1234), "1.234");
-        assert_eq!(format_number(6009), "6.009");
-        assert_eq!(format_number(1234567), "1.234.567");
+        assert_eq!(format_number(1234), "1,234");
+        assert_eq!(format_number(6009), "6,009");
+        assert_eq!(format_number(1234567), "1,234,567");
     }
 
     #[test]
