@@ -648,7 +648,10 @@ mod tests {
 
     #[test]
     fn replace_mine_keeps_a_name_with_spaces_in_one_token() {
-        assert_eq!(replace_mine("is:mine -owner:me tag:x", "claude code"), "owner:\"claude code\" -owner:\"claude code\" tag:x");
+        assert_eq!(
+            replace_mine("is:mine -owner:me tag:x", "claude code"),
+            "owner:\"claude code\" -owner:\"claude code\" tag:x"
+        );
         assert_eq!(replace_mine("owner:claude", "claude"), "owner:claude");
     }
 }
