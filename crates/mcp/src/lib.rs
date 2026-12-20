@@ -226,8 +226,9 @@ fn agent_name(peer: &Peer<RoleServer>) -> String {
         .unwrap_or_else(|| "agent".into())
 }
 
-/// Replaces the `is:mine` and `owner:me` tokens with `owner:<agent>`.
+/// Replaces the `is:mine` and `owner:me` tokens with `owner:"<agent>"`.
 /// The replacement works on tokens, not on substrings: `xis:mine` does not change.
+/// The name is in double quotes, thus a name with spaces stays one token.
 fn replace_mine(query: &str, agent: &str) -> String {
     let mut tokens = Vec::new();
     let mut cur = String::new();
@@ -256,7 +257,7 @@ fn replace_mine(query: &str, agent: &str) -> String {
                 Some(rest) => ("-", rest),
                 None => ("", t.as_str()),
             };
-            if name == "is:mine" || name == "owner:me" { format!("{dash}owner:{agent}") } else { t }
+            if name == "is:mine" || name == "owner:me" { format!("{dash}owner:\"{agent}\"") } else { t }
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -643,5 +644,11 @@ mod tests {
         assert_eq!(gui_focus_at(&path), Some("api#12".into()));
         server.join().unwrap();
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn replace_mine_keeps_a_name_with_spaces_in_one_token() {
+        assert_eq!(replace_mine("is:mine -owner:me tag:x", "claude code"), "owner:\"claude code\" -owner:\"claude code\" tag:x");
+        assert_eq!(replace_mine("owner:claude", "claude"), "owner:claude");
     }
 }
