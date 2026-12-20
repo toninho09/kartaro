@@ -711,7 +711,7 @@ impl Service {
 
     fn insert_attachment(
         &mut self,
-        _actor: &Actor,
+        actor: &Actor,
         reference: &str,
         name: &str,
         mime: Option<&str>,
@@ -743,6 +743,12 @@ impl Service {
                 params![task.id, file, name, mime, bytes.len() as i64, ts],
             )?;
             let id = tx.last_insert_rowid();
+            // An attachment of the owner agent is a signal (rule 12).
+            if let Actor::Agent(me) = actor
+                && task.owner.as_deref() == Some(me.as_str())
+            {
+                tx.execute("UPDATE tasks SET lease_at = ?1 WHERE id = ?2", params![ts, task.id])?;
+            }
             record(&tx, "attachment.added", task.project_id, Some(task.id))?;
             tx.commit()?;
             Ok(Attachment {
