@@ -289,21 +289,31 @@ impl KartaroMcp {
     }
 
     /// Waits for the human answer on a separate connection, so the wait does not block other tools.
+    /// The second value is `true` when the task is still in `awaiting_human` after the wait.
     async fn wait(&self, id: String, timeout_s: Option<u64>) -> ToolResult {
         let limit = wait_time(timeout_s);
         let path = self.db_path.clone();
         let reference = id.clone();
-        let res = tokio::task::spawn_blocking(move || Service::open(&path)?.wait_for_decision(&reference, limit))
-            .await
-            .map_err(|e| format!("error: {e}"))?
-            .map_err(err)?;
+        let (res, waiting) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            let svc = Service::open(&path).map_err(err)?;
+            let answer = svc.wait_for_decision(&reference, limit).map_err(err)?;
+            let waiting = match &answer {
+                Some(_) => false,
+                None => svc.task(&reference).map_err(err)?.status == Status::AwaitingHuman,
+            };
+            Ok((answer, waiting))
+        })
+        .await
+        .map_err(|e| format!("error: {e}"))??;
         Ok(match res {
             Some((question, answer)) => format::decision(&id, &question, &answer),
             // The wait ended at the limit.
-            None => format!(
+            None if waiting => format!(
                 "no answer after {}s; {id} waits in awaiting_human; call wait_for_decision",
                 limit.unwrap_or_default().as_secs()
             ),
+            // The human moved the card out of awaiting_human without an answer.
+            None => format::left_awaiting_human(&id),
         })
     }
 

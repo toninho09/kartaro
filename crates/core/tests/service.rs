@@ -261,6 +261,33 @@ fn wait_for_decision_with_no_limit() {
 }
 
 #[test]
+fn wait_for_decision_ends_when_the_card_leaves_awaiting_human() {
+    let dir = std::env::temp_dir().join(format!("kartaro-core-wait-left-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("k.db");
+    let mut s = Service::open(&path).unwrap();
+    s.create_project("api", "").unwrap();
+    add(&mut s, "x", |_| {});
+    let t = s.next_task("claude", pid(&s), "").unwrap().unwrap();
+    let t = s.ask_human("claude", &t.reference, &[question("Use Postgres?", &["yes", "no"], false)]).unwrap();
+    let reference = t.reference.clone();
+
+    // The human moves the card to review from another connection. The wait has no limit and ends.
+    let mover = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+        Service::open(&path).unwrap().update_task(&Actor::Human, &reference, up).unwrap();
+    });
+    let started = std::time::Instant::now();
+    assert!(s.wait_for_decision(&t.reference, None).unwrap().is_none());
+    mover.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // A new wait on the same card ends at once.
+    assert!(s.wait_for_decision(&t.reference, None).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn ask_answer_round_trip() {
     let mut s = setup();
     let p = pid(&s);

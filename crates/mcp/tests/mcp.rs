@@ -633,3 +633,38 @@ async fn a_client_with_a_bad_name_gets_an_error() {
 
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_ends_when_the_card_leaves_awaiting_human() {
+    let db = temp_db("wait-left");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing]"), "{out}");
+
+    // The human moves the card to review while the agent waits with no limit.
+    let mover_db = db.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+        Service::open(&mover_db).unwrap().update_task(&Actor::Human, "api#1", up).unwrap();
+    });
+    let (e, out) =
+        call(&client, "ask_human", json!({"id": "api#1", "questions": [{"question": "Ship now?"}], "timeout_s": 0}))
+            .await;
+    assert!(!e, "{out}");
+    assert_eq!(out, "api#1 left awaiting_human without an answer");
+    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1"})).await;
+    assert!(!e && out == "api#1 left awaiting_human without an answer", "{out}");
+    assert_eq!(svc.task("api#1").unwrap().status, Status::Review);
+
+    client.cancel().await.unwrap();
+}

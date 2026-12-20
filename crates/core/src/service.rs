@@ -1675,6 +1675,8 @@ impl Service {
 
     /// Blocks until the human answers the last question. `Some(timeout)` ends the wait after
     /// the timeout. `None` waits with no limit.
+    /// The wait also ends when the task is no longer in `awaiting_human`: the human moved the
+    /// card without an answer. Then the result is `None`.
     /// It checks `PRAGMA data_version` every 100 ms, so it costs almost nothing.
     pub fn wait_for_decision(
         &self,
@@ -1689,6 +1691,9 @@ impl Service {
                 version = v;
                 if let Some(answer) = self.decision(reference)? {
                     return Ok(Some(answer));
+                }
+                if self.task(reference)?.status != Status::AwaitingHuman {
+                    return Ok(None);
                 }
             }
             if end.is_some_and(|end| std::time::Instant::now() >= end) {

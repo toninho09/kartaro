@@ -193,6 +193,11 @@ fn answer_lines(questions: &[kartaro_core::Question], answer: &Comment) -> Vec<S
         .collect()
 }
 
+/// The human moved the card out of `awaiting_human` without an answer.
+pub fn left_awaiting_human(reference: &str) -> String {
+    format!("{reference} left awaiting_human without an answer")
+}
+
 /// The answer to the last question, one line for each question:
 /// `1. [Auth] Which timeout? → 60 min; other: text`.
 pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String {

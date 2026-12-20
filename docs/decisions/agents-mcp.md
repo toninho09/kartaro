@@ -5,6 +5,8 @@
 - The core validates the name of each agent (`Actor::agent`): 1 to 64 bytes of letters, digits, `.`, `_` or `-`, without
   the spaces at the ends, with the case unchanged. `human` is reserved for the human, in any case. An empty MCP
   `clientInfo.name` stays `agent`. A bad name gives an error before the write.
+- `ask_human` and `wait_for_decision` end with no answer when the human moves the task out of `awaiting_human`.
+  The agent does not wait for the timeout.
 
 ## Review decisions — 2026-12-19
 
