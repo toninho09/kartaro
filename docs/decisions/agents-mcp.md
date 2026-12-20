@@ -23,7 +23,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `wait_for_decision(id, timeout_s)` blocks until the answer or the timeout. Default 120 s, range 1–300 s. It uses its own connection and checks `PRAGMA data_version` every 100 ms.
 - **Reason**: The agent does not spend tokens on polling. The limit keeps the call under client timeouts.
-- **Changed by**: M-13 (`timeout_s` 0 waits with no limit; the limit of the client is the responsibility of the agent).
+- **Changed by**: M-13 (`timeout_s` 0 waits with no limit; the limit of the client is the responsibility of the agent), M-14 (the tool reads an answer again).
 
 ## M-04 — Compact text replies
 
@@ -86,3 +86,9 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: `ask_human`, `wait_for_decision` and `wait_for_tasks` take `timeout_s` from 0 to 300 seconds; the default is 120. With `0`, the call waits with no limit. A value above 300 is 300. `Service::wait_for_decision(reference, None)` waits with no limit and still checks `PRAGMA data_version` every 100 ms. It changes M-03, M-07 and M-11.
 - **Reason**: The user wants that an agent can wait for the human answer for an indefinite time. The limit of the client that calls the MCP server is the responsibility of the agent: when the client ends the call, the task stays in `awaiting_human` and the agent calls `wait_for_decision`.
+
+## M-14 — `get_task` shows the answers; `wait_for_decision` reads an answer again
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: An `ANSWER` comment in `get_task` lists the value of each question, in the format of the reply of `ask_human` (`1. [Header] question → value`). `wait_for_decision` returns the answer at once when the human already answered, and its description tells the agent to use it after `ask_human` ended without the answer. The comment list and `decision()` use the same function (`answer_lines`). It changes M-03.
+- **Reason**: The user wants that the agent reads the answers of a task again, without a new question. When the client of the agent ends the call of `ask_human`, the agent needs the answer in a second call.

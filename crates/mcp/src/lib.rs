@@ -534,7 +534,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Wait for the human answer to your last ask_human. Blocks up to timeout_s (0 waits with no limit). When the answer comes, the task is back in doing."
+        description = "Wait for the human answer to your last ask_human. Returns the answer at once when the human already answered. Use it also after ask_human ended without the answer, for example when your client ended the call. Blocks up to timeout_s (0 waits with no limit). When the answer comes, the task is back in doing."
     )]
     async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult {
         self.wait(args.id, args.timeout_s).await
@@ -600,7 +600,7 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
 
 #[tool_handler(
     name = "kartaro",
-    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve). Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
+    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve). Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
 )]
 impl rmcp::ServerHandler for KartaroMcp {}
 

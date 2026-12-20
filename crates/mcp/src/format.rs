@@ -111,25 +111,45 @@ pub fn task_detail(d: &TaskDetail) -> String {
     }
     if !d.comment_list.is_empty() {
         s.push_str("\n\ncomments:");
-        for c in &d.comment_list {
+        for (i, c) in d.comment_list.iter().enumerate() {
             let kind = match c.kind {
                 CommentKind::Note => "",
                 CommentKind::Question => " QUESTION",
                 CommentKind::Answer => " ANSWER",
             };
             let edited = if c.edited_at.is_some() { " (edited)" } else { "" };
-            if c.questions.is_empty() {
+            let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}", c.id, c.author, age(c.created_at, now));
+            // The lines of the comment: the value of each question for an answer, the questions
+            // of a question comment, or only the body when there is no structured content.
+            let mut lines = Vec::new();
+            if c.kind == CommentKind::Answer && !c.answers.is_empty() {
+                let question = d.comment_list[..i].iter().rev().find(|q| q.kind == CommentKind::Question);
+                if let Some(question) = question {
+                    lines = answer_lines(&question.questions, c);
+                }
+            } else if !c.questions.is_empty() {
+                lines = c
+                    .questions
+                    .iter()
+                    .enumerate()
+                    .map(|(i, q)| {
+                        let mut line = format!("{}. {}", i + 1, question_line(q));
+                        if !q.options.is_empty() {
+                            let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
+                            let many = if q.multi_select { " (multi)" } else { "" };
+                            let _ = write!(line, " [options{many}: {}]", labels.join(" | "));
+                        }
+                        line
+                    })
+                    .collect();
+            }
+            let _ = write!(s, ":");
+            if lines.is_empty() {
                 let body = c.body.trim().replace('\n', "\n  ");
-                let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}: {body}", c.id, c.author, age(c.created_at, now));
+                let _ = write!(s, " {body}");
             } else {
-                let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}:", c.id, c.author, age(c.created_at, now));
-                for (i, q) in c.questions.iter().enumerate() {
-                    let _ = write!(s, "\n  {}. {}", i + 1, question_line(q));
-                    if !q.options.is_empty() {
-                        let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
-                        let many = if q.multi_select { " (multi)" } else { "" };
-                        let _ = write!(s, " [options{many}: {}]", labels.join(" | "));
-                    }
+                for line in lines {
+                    let _ = write!(s, "\n  {line}");
                 }
             }
         }
@@ -153,6 +173,26 @@ fn question_line(q: &kartaro_core::Question) -> String {
     if q.header.is_empty() { q.question.trim().to_string() } else { format!("[{}] {}", q.header, q.question.trim()) }
 }
 
+/// The lines of an answer, one for each question:
+/// `1. [Auth] Which timeout? → 60 min; other: text`.
+fn answer_lines(questions: &[kartaro_core::Question], answer: &Comment) -> Vec<String> {
+    questions
+        .iter()
+        .zip(&answer.answers)
+        .enumerate()
+        .map(|(i, (q, a))| {
+            let mut value = a.selected.join(", ");
+            if let Some(other) = &a.other {
+                if !value.is_empty() {
+                    value.push_str("; ");
+                }
+                let _ = write!(value, "other: {other}");
+            }
+            format!("{}. {} → {value}", i + 1, question_line(q))
+        })
+        .collect()
+}
+
 /// The answer to the last question, one line for each question:
 /// `1. [Auth] Which timeout? → 60 min; other: text`.
 pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String {
@@ -162,15 +202,8 @@ pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String
         let _ = write!(s, " {}", answer.body.trim());
         return s;
     }
-    for (i, (q, a)) in question.questions.iter().zip(&answer.answers).enumerate() {
-        let mut value = a.selected.join(", ");
-        if let Some(other) = &a.other {
-            if !value.is_empty() {
-                value.push_str("; ");
-            }
-            let _ = write!(value, "other: {other}");
-        }
-        let _ = write!(s, "\n{}. {} → {value}", i + 1, question_line(q));
+    for line in answer_lines(&question.questions, answer) {
+        let _ = write!(s, "\n{line}");
     }
     s
 }

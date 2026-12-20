@@ -87,6 +87,13 @@ async fn ask_and_wait_roundtrip() {
     assert!(out.contains("1. [Compat] Keep the old API? [options: Yes | No]"), "{out}");
     assert!(out.contains("2. What to change? [options (multi): API | Web]"), "{out}");
     assert!(out.contains("ANSWER:"), "{out}");
+    // The answer comment shows the value of each question, in the format of ask_human.
+    assert!(
+        out.contains(
+            " ANSWER:\n  1. [Compat] Keep the old API? → Yes\n  2. What to change? → API, Web; other: also mobile"
+        ),
+        "{out}"
+    );
 
     // Bad questions are refused before the task moves.
     let (e, out) = call(&client, "ask_human", json!({"id": "api#1", "questions": []})).await;
