@@ -88,7 +88,7 @@
 ## P-15 — Lease of the claim
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: A task has `tasks.lease_at`, the time of the last signal from the owner agent (migration 9; NULL when there is none). `LEASE_SECS` = 7200 (2 h). The lease is set at the claim (`next_task`) and renews on a write of the owner agent on the task (`update_task`, a comment, `ask_human`) and on `heartbeat`. `heartbeat(actor, reference)` renews only for the owner agent and records the event `task.heartbeat`; the MCP reply is `lease of <id> renews for 2h`. An expired lease (`signal_age(now) > LEASE_SECS`) only warns: the card shows a warning-colored clock icon with the tooltip `No signal from <owner> for <age>`, and `get_task` adds the line `No signal from <owner> for <age>`. Nothing moves by itself; the human uses Release.
+- **Decision**: A task has `tasks.lease_at`, the time of the last signal from the owner agent (migration 9; NULL when there is none). `LEASE_SECS` = 7200 (2 h). The lease is set at the claim (`next_task`) and renews on a write of the owner agent on the task (`update_task`, a comment, `ask_human`) and on `heartbeat`. `heartbeat(actor, reference)` renews only for the owner agent and records the event `task.heartbeat`; the MCP reply is `lease of <id> renews for 2h`. An expired lease (`signal_age(now) > LEASE_SECS`) only warns, and only while the task is in `doing`: the card shows a warning-colored clock icon with the tooltip `No signal from <owner> for <age>`, and `get_task` adds the line `No signal from <owner> for <age>`. Nothing moves by itself; the human uses Release.
 - **Reason**: A session that stops leaves a card in doing with no sign. The warning shows it, and a long task can renew the lease.
 
 ## P-16 — Work log of a task

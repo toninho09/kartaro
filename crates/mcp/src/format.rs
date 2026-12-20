@@ -77,10 +77,10 @@ pub fn task_detail(d: &TaskDetail) -> String {
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
     let _ = write!(s, "\nin {} for {}", d.task.status, age(d.task.status_at, now));
-    if let Some(owner) = &d.task.owner
-        && d.task.signal_age(now).is_some_and(|a| a > LEASE_SECS)
-        && let Some(lease) = d.task.lease_at
-    {
+    // The warning is only for a task in doing (P-15).
+    let expired =
+        (d.task.status == Status::Doing).then_some(d.task.lease_at).flatten().filter(|lease| now - *lease > LEASE_SECS);
+    if let (Some(owner), Some(lease)) = (&d.task.owner, expired) {
         let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
     }
     if !d.blocks.is_empty() {

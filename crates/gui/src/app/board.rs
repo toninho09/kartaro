@@ -582,17 +582,20 @@ fn card(
         .text_color(muted)
         .tooltip(tooltip_text(format!("{in_column_age} in {}", t.status.as_str())))
         .child(in_column_age);
-    let no_signal = t.lease_at.filter(|_| t.signal_age(now_ts).is_some_and(|a| a > LEASE_SECS)).and_then(|lease| {
-        let owner = t.owner.clone()?;
-        let warning = cx.theme().warning;
-        Some(
-            div()
-                .id(SharedString::from(format!("card-nosignal-{actions_group}")))
-                .flex_none()
-                .tooltip(tooltip_text(format!("No signal from {owner} for {}", age(lease, now_ts))))
-                .child(Icon::new(gpui_kit_assets::IconName::Clock).xsmall().text_color(warning)),
-        )
-    });
+    // The warning is only for a card in doing (P-15).
+    let no_signal = match (t.status, t.signal_age(now_ts), &t.owner, t.lease_at) {
+        (Status::Doing, Some(signal_age), Some(owner), Some(lease)) if signal_age > LEASE_SECS => {
+            let warning = cx.theme().warning;
+            Some(
+                div()
+                    .id(SharedString::from(format!("card-nosignal-{actions_group}")))
+                    .flex_none()
+                    .tooltip(tooltip_text(format!("No signal from {owner} for {}", age(lease, now_ts))))
+                    .child(Icon::new(gpui_kit_assets::IconName::Clock).xsmall().text_color(warning)),
+            )
+        }
+        _ => None,
+    };
     let steps = (!t.steps.is_empty()).then(|| {
         let done = t.steps.iter().filter(|s| s.done).count();
         h_flex()

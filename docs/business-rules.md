@@ -93,7 +93,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - A task has `lease_at`: the time of the last signal from the owner agent. `next_task` sets it at the claim.
 - The lease renews on each write of the owner agent on the task: `update_task` (also with a comment), `ask_human` and `heartbeat`. A write of another agent or of the human does not renew it.
 - `heartbeat(actor, reference)` renews `lease_at` and records the event `task.heartbeat`. Only the owner agent sends it; another actor gives `only the owner can send a heartbeat for <id>`.
-- The lease expires after `LEASE_SECS` = 7200 s (2 h) without a signal: `signal_age(now) > LEASE_SECS`. An expired lease is only a warning: the card shows a clock icon and `get_task` shows the line `No signal from <owner> for <age>`. Nothing moves by itself. The human uses Release (move to `todo`) to take the task.
+- The lease expires after `LEASE_SECS` = 7200 s (2 h) without a signal: `signal_age(now) > LEASE_SECS`. An expired lease is only a warning, and only for a task in `doing`: the card shows a clock icon and `get_task` shows the line `No signal from <owner> for <age>`. Nothing moves by itself. The human uses Release (move to `todo`) to take the task.
 
 ## 13. Work log
 

@@ -174,9 +174,7 @@ impl Task {
     pub fn signal_age(&self, now: i64) -> Option<i64> {
         self.lease_at.map(|ts| now - ts)
     }
-}
 
-impl Task {
     pub fn effective_priority(&self) -> u8 {
         self.priority.unwrap_or(DEFAULT_PRIORITY)
     }
