@@ -318,6 +318,8 @@ pub struct KartaroApp {
     prompt_inputs: Vec<(String, Entity<InputState>)>,
     /// The floating card window: handle and view (G-48).
     floating: Option<(gpui::AnyWindowHandle, Entity<floating::FloatingWindow>)>,
+    /// Done and Closed columns opened in this session (G-50).
+    open_collapsed: HashSet<Status>,
     /// The number of cards of the current view without the search filter (G-36).
     filter_total: usize,
     /// The agent CLI rows of Settings → Agents (G-40).
@@ -491,6 +493,7 @@ impl KartaroApp {
             settings_agents_first: false,
             prompt_inputs: Vec::new(),
             floating: None,
+            open_collapsed: HashSet::new(),
             filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),

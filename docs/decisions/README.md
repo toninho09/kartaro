@@ -111,6 +111,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-45 | 2026-12-19 | Accepted | Empty state with three steps: create a project, link a repository (text path), connect an agent (Settings → Agents first). |
 | G-46 | 2026-12-19 | Accepted | Prompt per agent in `[agent_prompts]`; Settings → Agents fields; "…" → "Send to agent" copies the prompt with `{ref}` replaced. |
 | G-48 | 2026-12-19 | Accepted | Floating card window (320×400 `PopUp`): title, status, owner, age, last 20 comments and log lines; one window; menu and palette entry. |
+| G-50 | 2026-12-19 | Accepted | Done and Closed collapsed to a 48 px strip in all projects and views; click opens, header click closes; drag expands; session only. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

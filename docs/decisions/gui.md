@@ -292,3 +292,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `crates/gui/src/app/floating.rs` holds one small window (`WindowKind::PopUp`, 320×400 px) that follows one card above the other apps. It shows the title, status, owner, age of the last change, and the last 20 comments and work log lines in time order. It polls `data_version` every 50 ms, as the board does. A click on the title opens the task dialog in the board window. "×" and Escape close it. There is one window: "Open in floating window" in the "…" menu of the task dialog and the command palette command with a selected card change its card or open it.
 - **Reason**: The user follows an agent in another app without the full board window.
+
+## G-50 — Collapsed Done and Closed columns
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Done and Closed show as a 48 px strip in all projects and views: status dot, count (the filtered count when a filter is active) and the name in a vertical stack of letters. A click opens the column at the normal width; a click on the column header collapses it again. The open state is kept only in memory (`KartaroApp::open_collapsed`), not in `config.toml`. During a drag, the strip expands to 250 px while a card is over it and receives the drop, as an empty column (G-34). A column hidden by G-30 stays hidden.
+- **Reason**: With many finished cards, the Done and Closed columns take screen space without daily use. The collapsed strip keeps their count visible.

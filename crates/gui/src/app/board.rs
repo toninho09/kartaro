@@ -26,6 +26,8 @@ const CARD_GAP: f32 = 6.;
 const COLUMN_MIN_W: f32 = 250.;
 /// A column with no cards shows only its header (G-34).
 const EMPTY_COLUMN_W: f32 = 120.;
+/// The width of the collapsed Done and Closed columns (G-50).
+const COLLAPSED_COLUMN_W: f32 = 48.;
 /// The number of tags a card shows.
 const CARD_TAGS: usize = 3;
 
@@ -265,8 +267,50 @@ impl KartaroApp {
         )
     }
 
-    fn render_column(&self, col: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// A thin strip for Done and Closed: status dot, count and the name in a column of letters.
+    /// A click opens the column for this session; a drag over the strip widens it for the drop (G-50).
+    fn render_collapsed_column(&self, status: Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let count = self.columns[status.index()].len();
+        let letters: Vec<String> = status.label().chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect();
+        v_flex()
+            .id(("collapsed-column", status.index()))
+            .flex_none()
+            .w(px(COLLAPSED_COLUMN_W))
+            .h_full()
+            .items_center()
+            .gap_2()
+            .pt_2()
+            .rounded(theme.radius_lg)
+            .bg(theme.muted.opacity(0.6))
+            .hover(|d| d.bg(theme.accent))
+            .cursor_pointer()
+            .tooltip(tooltip_text(format!("Open {}", status.label())))
+            .drag_over::<DraggedCard>(move |s, _, _, cx| s.w(px(COLUMN_MIN_W)).bg(cx.theme().drop_target))
+            .on_drop(
+                cx.listener(move |this, d: &DraggedCard, _, cx| {
+                    this.drop_cards(&d.reference, d.group, status, None, cx)
+                }),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_collapsed.insert(status);
+                cx.notify();
+            }))
+            .child(dot(theme::status_color(status, cx), 9.))
+            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(count.to_string()))
+            .child(
+                v_flex().items_center().children(
+                    letters.into_iter().map(|ch| div().text_xs().text_color(theme.muted_foreground).child(ch)),
+                ),
+            )
+    }
+
+    fn render_column(&self, col: usize, cx: &mut Context<Self>) -> AnyElement {
         let status = Status::ALL[col];
+        if matches!(status, Status::Done | Status::Closed) && !self.open_collapsed.contains(&status) {
+            return self.render_collapsed_column(status, cx).into_any_element();
+        }
+        let collapsible = matches!(status, Status::Done | Status::Closed);
         let count = self.columns[col].len();
         let empty = count == 0;
         let can_add = self.project().is_some();
@@ -277,6 +321,14 @@ impl KartaroApp {
         let warning = cx.theme().warning;
         let header = h_flex()
             .id(("column-header", col))
+            .when(collapsible, |d| {
+                d.cursor_pointer().tooltip(tooltip_text("Collapse column")).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.open_collapsed.remove(&status);
+                        cx.notify();
+                    },
+                ))
+            })
             .when(has_wip, |d| d.tooltip(tooltip_text(format!("WIP limit {wip_limit}"))))
             .h(px(32.))
             .px_2()
@@ -329,6 +381,7 @@ impl KartaroApp {
             )
             .child(header)
             .child(self.render_column_body(col, count, cx))
+            .into_any_element()
     }
 
     /// The cards of a column: a fast uniform list for the plain board, or the lanes when grouped.
