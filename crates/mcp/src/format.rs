@@ -15,11 +15,6 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
         .join("\n")
 }
 
-/// The reply of `next_task` when the project is paused (P-14).
-pub fn project_paused(key: &str) -> String {
-    format!("project '{key}' is paused by the human; no task")
-}
-
 /// The reply of `next_task` when the project is at its WIP limit (P-17).
 pub fn wip_limit(key: &str, doing: usize, limit: i64) -> String {
     format!("project '{key}' is at its WIP limit ({doing}/{limit})")

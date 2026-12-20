@@ -20,6 +20,9 @@ pub enum Error {
     Forbidden(String),
     #[error("{0}")]
     Invalid(String),
+    /// The project is paused: `next_task` gives no task (P-14).
+    #[error("project '{0}' is paused by the human; no task")]
+    Paused(String),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
 }

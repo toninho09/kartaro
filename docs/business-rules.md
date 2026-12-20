@@ -11,7 +11,7 @@ An actor is `Actor::Human` or `Actor::Agent(name)`. The agent name is the MCP `c
 
 A bad `query` gives the filter error and claims nothing.
 
-A paused project gives no task (P-14). The MCP `next_task` reads the project first and replies `project '<key>' is paused by the human; no task`; the card does not change. `update_task`, `ask_human` and comments on a task of the paused project continue.
+A paused project gives no task (P-14). `Service::next_task` reads `paused` in the claim transaction and gives `Error::Paused`; the MCP replies `project '<key>' is paused by the human; no task`; the card does not change. `update_task`, `ask_human` and comments on a task of the paused project continue.
 
 The claim does not expire. To take a task from an agent that stopped, a human moves it to `todo` (or uses "Release" in the palette). That clears the owner.
 

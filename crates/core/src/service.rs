@@ -1119,6 +1119,14 @@ impl Service {
             filter.sql
         );
         let tx = self.write()?;
+        // The read is in the claim transaction, so a pause stops the claims that start after it.
+        let (key, paused): (String, bool) =
+            tx.query_row("SELECT key, paused FROM projects WHERE id = ?1", params![project_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        if paused {
+            return Err(Error::Paused(key));
+        }
         let id: Option<i64> = tx.query_row(&sql, params_from_iter(filter.params.iter()), |r| r.get(0)).optional()?;
         let Some(id) = id else {
             return Ok(None);

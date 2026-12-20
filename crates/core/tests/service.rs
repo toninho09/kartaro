@@ -576,6 +576,16 @@ fn pause_project_is_human_only_and_records_event() {
     s.set_paused(&Actor::Human, "api", false).unwrap();
     assert!(!s.project("api").unwrap().paused);
     assert!(s.set_paused(&Actor::Human, "nope", true).is_err());
+
+    // A paused project gives no task to next_task (P-14).
+    let api = s.project("api").unwrap();
+    s.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+    s.set_paused(&Actor::Human, "api", true).unwrap();
+    let err = s.next_task("claude", api.id, "").unwrap_err();
+    assert!(matches!(err, Error::Paused(ref key) if key == "api"), "{err}");
+    assert_eq!(s.task("api#1").unwrap().status, Status::Todo);
+    s.set_paused(&Actor::Human, "api", false).unwrap();
+    assert_eq!(s.next_task("claude", api.id, "").unwrap().map(|t| t.status), Some(Status::Doing));
 }
 
 #[test]
