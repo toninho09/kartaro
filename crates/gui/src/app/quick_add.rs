@@ -114,10 +114,7 @@ impl QuickAddWindow {
             cx.notify();
             return;
         }
-        let key = self.project_id.and_then(|id| {
-            self.projects.iter().find(|(project_id, _)| *project_id == id).map(|(_, key)| key.to_string())
-        });
-        let Some(key) = key else {
+        let Some(key) = self.project_key().map(|k| k.to_string()) else {
             self.error = Some("No project to add the card to".into());
             cx.notify();
             return;
@@ -134,16 +131,17 @@ impl QuickAddWindow {
             Err(_) => window.remove_window(),
         }
     }
+
+    /// The key of the selected project.
+    fn project_key(&self) -> Option<SharedString> {
+        self.projects.iter().find(|(id, _)| Some(*id) == self.project_id).map(|(_, key)| key.clone())
+    }
 }
 
 impl Render for QuickAddWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme();
-        let current_key = self
-            .project_id
-            .and_then(|id| self.projects.iter().find(|(project_id, _)| *project_id == id))
-            .map(|(_, key)| key.clone())
-            .unwrap_or_else(|| "No project".into());
+        let current_key = self.project_key().unwrap_or_else(|| "No project".into());
         let weak = cx.entity().downgrade();
         let projects = self.projects.clone();
         let selector = Button::new("quick-project")
