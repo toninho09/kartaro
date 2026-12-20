@@ -314,11 +314,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             svc.add_log(&Actor::Human, &id, &body)?;
             println!("logged {id}");
         }
-        Cmd::Done { id } => {
-            let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };
-            let t = svc.update_task(&Actor::Human, &id, up)?;
-            println!("{}", kartaro_mcp::task_line(&t));
-        }
+        Cmd::Done { id } => run(Cmd::Move { id, status: "done".into(), comment: None }, svc)?,
         Cmd::Watch { project, json, task, kind } => watch(svc, project.as_deref(), json, task, kind.as_deref())?,
         Cmd::Open { id } => open_task(&id)?,
         Cmd::Connect => connect()?,
