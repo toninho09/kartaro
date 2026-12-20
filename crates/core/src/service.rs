@@ -7,7 +7,9 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::filter::{Filter, Order, SortKey, WAITING_SQL};
 use crate::model::*;
@@ -21,6 +23,7 @@ pub const LEASE_SECS: i64 = 7_200;
 
 pub struct Service {
     conn: Connection,
+    files: PathBuf,
 }
 
 const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.description, t.status, t.position, \
@@ -141,6 +144,40 @@ fn clean_tags(tags: &[String]) -> Vec<String> {
     out
 }
 
+static FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A unique stored file name with the extension of `name`.
+fn unique_file_name(name: &str) -> String {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let count = FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    match Path::new(name).extension().and_then(|e| e.to_str()) {
+        Some(ext) => format!("{nanos}-{count}.{ext}"),
+        None => format!("{nanos}-{count}"),
+    }
+}
+
+/// The MIME type from the file extension. Unknown types give `application/octet-stream`.
+fn guess_mime(name: &str) -> String {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "ico" => "image/ico",
+        "pdf" => "application/pdf",
+        "txt" | "log" => "text/plain",
+        "md" | "markdown" => "text/markdown",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    };
+    mime.to_string()
+}
+
 fn check_comment(body: &str) -> Result<(), Error> {
     if body.trim().is_empty() {
         return Err(Error::Invalid("comment cannot be empty".into()));
@@ -252,6 +289,23 @@ fn load_logs(conn: &Connection, task_id: i64) -> Result<Vec<WorkLogEntry>, Error
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+fn load_attachments(conn: &Connection, task_id: i64) -> Result<Vec<Attachment>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, file, name, mime, size, created_at FROM attachments WHERE task_id = ?1 ORDER BY id",
+    )?;
+    let rows = stmt.query_map([task_id], |r| {
+        Ok(Attachment {
+            id: r.get(0)?,
+            file: r.get(1)?,
+            name: r.get(2)?,
+            mime: r.get(3)?,
+            size: r.get(4)?,
+            created_at: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, author, author_kind, kind, body, data, created_at, edited_at FROM comments
@@ -345,11 +399,13 @@ impl Service {
     }
 
     pub fn open(path: &Path) -> Result<Service, Error> {
-        Ok(Service { conn: db::open(path)? })
+        let files = db::files_dir(path);
+        Ok(Service { conn: db::open(path)?, files })
     }
 
     pub fn open_in_memory() -> Result<Service, Error> {
-        Ok(Service { conn: db::open_in_memory()? })
+        let files = std::env::temp_dir().join(format!("kartaro-memory-files-{}", std::process::id()));
+        Ok(Service { conn: db::open_in_memory()?, files })
     }
 
     // ---------------------------------------------------------------- projects
@@ -612,12 +668,120 @@ impl Service {
         let blocks = load_blocks(&self.conn, task.id)?;
         let changes = load_changes(&self.conn, task.id)?;
         let logs = load_logs(&self.conn, task.id)?;
-        Ok(TaskDetail { task, comment_list, blocks, changes, logs })
+        let attachments = load_attachments(&self.conn, task.id)?;
+        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments })
     }
 
     /// The work log of the task `task_id`, oldest first.
     pub fn logs(&self, task_id: i64) -> Result<Vec<WorkLogEntry>, Error> {
         load_logs(&self.conn, task_id)
+    }
+
+    /// Attaches the file at `path` to the task (P-19). The file is copied to the `files/`
+    /// directory. Any file type is accepted, up to 10 MB.
+    pub fn add_attachment(&mut self, actor: &Actor, reference: &str, path: &Path) -> Result<Attachment, Error> {
+        let meta =
+            std::fs::metadata(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
+        if !meta.is_file() {
+            return Err(Error::Invalid(format!("{} is not a file", path.display())));
+        }
+        if meta.len() > MAX_ATTACHMENT_BYTES as u64 {
+            return Err(Error::Invalid("attachment is larger than 10 MB".into()));
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| Error::Invalid(format!("bad file path {}", path.display())))?;
+        let bytes = std::fs::read(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
+        self.insert_attachment(actor, reference, name, None, &bytes)
+    }
+
+    /// Attaches `bytes` with the display `name` to the task (P-19). The MIME type comes from
+    /// `mime`, or from the file extension when `mime` is `None`.
+    pub fn add_attachment_bytes(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        name: &str,
+        mime: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<Attachment, Error> {
+        self.insert_attachment(actor, reference, name, mime, bytes)
+    }
+
+    fn insert_attachment(
+        &mut self,
+        _actor: &Actor,
+        reference: &str,
+        name: &str,
+        mime: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<Attachment, Error> {
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(Error::Invalid("attachment is larger than 10 MB".into()));
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("attachment name cannot be empty".into()));
+        }
+        let mime =
+            mime.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string).unwrap_or_else(|| guess_mime(name));
+        let files = self.files.clone();
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        std::fs::create_dir_all(&files)
+            .map_err(|e| Error::Invalid(format!("cannot create {}: {e}", files.display())))?;
+        let stored = unique_file_name(name);
+        let path = files.join(stored);
+        std::fs::write(&path, bytes).map_err(|e| Error::Invalid(format!("cannot write {}: {e}", path.display())))?;
+        let ts = now();
+        let file = path.to_string_lossy().into_owned();
+        let result = (|| -> Result<Attachment, Error> {
+            tx.execute(
+                "INSERT INTO attachments (task_id, comment_id, file, name, mime, size, created_at)
+                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
+                params![task.id, file, name, mime, bytes.len() as i64, ts],
+            )?;
+            let id = tx.last_insert_rowid();
+            record(&tx, "attachment.added", task.project_id, Some(task.id))?;
+            tx.commit()?;
+            Ok(Attachment {
+                id,
+                file: file.clone(),
+                name: name.to_string(),
+                mime: mime.clone(),
+                size: bytes.len() as i64,
+                created_at: ts,
+            })
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        result
+    }
+
+    /// Removes the attachment `attachment_id` of `reference` and its file. Any actor can
+    /// delete (P-19).
+    pub fn delete_attachment(&mut self, reference: &str, attachment_id: i64) -> Result<(), Error> {
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let file: String = tx
+            .query_row(
+                "SELECT file FROM attachments WHERE id = ?1 AND task_id = ?2",
+                params![attachment_id, task.id],
+                |r| r.get(0),
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    Error::NotFound(format!("no attachment {attachment_id} in {reference}"))
+                }
+                e => Error::Db(e),
+            })?;
+        tx.execute("DELETE FROM attachments WHERE id = ?1", params![attachment_id])?;
+        record(&tx, "attachment.deleted", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        let _ = std::fs::remove_file(file);
+        Ok(())
     }
 
     /// Marks the task as seen by the human. The unread dot goes out (G-43).

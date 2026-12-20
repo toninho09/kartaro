@@ -1,6 +1,6 @@
 //! Compact text replies for agents.
 
-use kartaro_core::{Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, now};
+use kartaro_core::{Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, now, size_text};
 use std::fmt::Write;
 
 /// One line for each task of `wait_for_tasks`: `api#7 doing→review`, or `api#7 timeout`.
@@ -41,6 +41,11 @@ pub fn focus(reference: Option<&str>) -> String {
 /// The reply of `log`: `logged api#12` (P-16).
 pub fn logged(reference: &str) -> String {
     format!("logged {reference}")
+}
+
+/// The reply of `delete_attachment`: `attachment #3 deleted from api#12` (P-19).
+pub fn attachment_deleted(reference: &str, attachment_id: i64) -> String {
+    format!("attachment #{attachment_id} deleted from {reference}")
 }
 
 /// The UTC time of a timestamp as `HH:MM`.
@@ -100,6 +105,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
     }
     if !d.task.description.trim().is_empty() {
         let _ = write!(s, "\n\n{}", d.task.description.trim());
+    }
+    if !d.attachments.is_empty() {
+        s.push_str("\n\nfiles:");
+        for a in &d.attachments {
+            let _ = write!(s, "\n- #{} {} ({}, {})", a.id, a.file, a.name, size_text(a.size));
+        }
     }
     if !d.task.steps.is_empty() {
         s.push_str("\n\nsteps:");

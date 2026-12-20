@@ -119,6 +119,8 @@ pub struct UpdateArgs {
     pub waits_on: Option<Vec<String>>,
     /// Replaces the whole checklist.
     pub steps: Option<Vec<StepArg>>,
+    /// Local file paths to attach. Adds to the existing attachments. Max 10 MB each.
+    pub attachments: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -203,6 +205,14 @@ pub struct CommentIdArgs {
     pub id: String,
     /// Comment ID from `get_task`, for example `3`.
     pub comment_id: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct AttachmentArgs {
+    /// Task ID, for example `api#12`.
+    pub id: String,
+    /// Attachment ID from `get_task`, for example `3`.
+    pub attachment_id: i64,
 }
 
 fn err(e: Error) -> String {
@@ -474,7 +484,20 @@ impl KartaroMcp {
             steps: args.steps.map(|list| list.into_iter().map(Step::from).collect()),
             position: None,
         };
-        self.with(|svc| Ok(format::task_line(&svc.update_task(&actor, &args.id, up)?)))
+        self.with(|svc| {
+            let attachments = args.attachments.unwrap_or_default();
+            let task = if up.is_empty() && attachments.is_empty() {
+                return Err(Error::Invalid("nothing to change".into()));
+            } else if up.is_empty() {
+                svc.task(&args.id)?
+            } else {
+                svc.update_task(&actor, &args.id, up)?
+            };
+            for path in attachments {
+                svc.add_attachment(&actor, &args.id, std::path::Path::new(&path))?;
+            }
+            Ok(format::task_line(&task))
+        })
     }
 
     #[tool(
@@ -546,6 +569,16 @@ impl KartaroMcp {
         self.with(|svc| {
             svc.delete_comment(&actor, &args.id, args.comment_id)?;
             Ok(format::comment_changed(&args.id, args.comment_id, "deleted"))
+        })
+    }
+
+    #[tool(
+        description = "Delete an attachment of a task. Use the attachment id from get_task. Any agent can delete an attachment."
+    )]
+    async fn delete_attachment(&self, Parameters(args): Parameters<AttachmentArgs>) -> ToolResult {
+        self.with(|svc| {
+            svc.delete_attachment(&args.id, args.attachment_id)?;
+            Ok(format::attachment_deleted(&args.id, args.attachment_id))
         })
     }
 }

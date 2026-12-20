@@ -84,5 +84,6 @@ No missing items.
 - Floating window (G-48): `crates/gui/src/app/floating.rs`; 320×400 `PopUp` over other apps; title, status, owner, age, last 20 comments and log lines; menu "…" and palette command; click title opens board dialog; `×` or Escape closes; one window.
 - Collapsed Done and Closed (G-50): 48 px strips in all projects and views; click opens, header click closes; session only; drag over expands and receives the drop.
 - Filter ranges (P-18): `a..b` inclusive on `created`, `updated`, `id`, `priority`, `comments`; open sides accepted; operator plus range is an error; date end covers the day.
+- Attachments (P-19): `attachments` table, `files/` copies, 10 MB limit, MCP `update_task attachments` and `delete_attachment`, GUI paste/drop inserts Markdown and shows thumbnails.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

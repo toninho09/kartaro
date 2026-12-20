@@ -108,6 +108,7 @@ mod tests {
             blocks: Vec::new(),
             changes: Vec::new(),
             logs: Vec::new(),
+            attachments: Vec::new(),
         };
         assert_eq!(
             task_markdown(&detail),
@@ -123,8 +124,14 @@ mod tests {
         t.tags = Vec::new();
         t.waits_on = Vec::new();
         t.description = "  ".into();
-        let detail =
-            TaskDetail { task: t, comment_list: Vec::new(), blocks: Vec::new(), changes: Vec::new(), logs: Vec::new() };
+        let detail = TaskDetail {
+            task: t,
+            comment_list: Vec::new(),
+            blocks: Vec::new(),
+            changes: Vec::new(),
+            logs: Vec::new(),
+            attachments: Vec::new(),
+        };
         assert_eq!(task_markdown(&detail), "# Fix login\n\napi#12 · Doing\n");
     }
 
@@ -136,6 +143,7 @@ mod tests {
             blocks: Vec::new(),
             changes: Vec::new(),
             logs: Vec::new(),
+            attachments: Vec::new(),
         };
         assert_eq!(
             task_markdown(&detail),

@@ -61,7 +61,7 @@ The GUI and the MCP server do not contain business rules. They only call `Servic
 ## Event feed
 
 Each write adds rows to `events` with an increasing `seq`. Kinds:
-`project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `comment.added`, `comment.updated`, `comment.deleted`.
+`project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `comment.added`, `comment.updated`, `comment.deleted`, `attachment.added`, `attachment.deleted`.
 
 - `Service::last_seq()` returns the newest `seq`.
 - `Service::events_since(seq)` returns the events after `seq`. It returns `None` when the cursor is older than the oldest kept event. Then the reader must read everything again.

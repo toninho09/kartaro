@@ -145,6 +145,20 @@ ALTER TABLE projects ADD COLUMN wip_limit INTEGER NOT NULL DEFAULT 0;
     r#"
 ALTER TABLE tasks ADD COLUMN seen_at INTEGER;
 "#,
+    // 13: the files attached to a task (P-19).
+    r#"
+CREATE TABLE attachments (
+    id         INTEGER PRIMARY KEY,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+    file       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    mime       TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX attachments_task ON attachments(task_id, id);
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -159,6 +173,12 @@ pub fn home_dir() -> PathBuf {
 /// Returns the default database path.
 pub fn default_db_path() -> PathBuf {
     home_dir().join("kartaro.db")
+}
+
+/// Returns the attachment directory for the database at `db_path`: `files/` next to it.
+/// The default database gives `~/.kartaro/files`.
+pub fn files_dir(db_path: &Path) -> PathBuf {
+    db_path.parent().map(|p| p.join("files")).unwrap_or_else(|| home_dir().join("files"))
 }
 
 /// Returns the Unix socket of the board GUI: `$KARTARO_HOME/gui.sock`.

@@ -360,6 +360,36 @@ pub struct TaskDetail {
     pub changes: Vec<TaskChange>,
     /// The lines of the work log, oldest first.
     pub logs: Vec<WorkLogEntry>,
+    /// The files attached to the task, oldest first.
+    pub attachments: Vec<Attachment>,
+}
+
+/// A file attached to a task (P-19).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Attachment {
+    #[serde(skip)]
+    pub id: i64,
+    /// The local path of the file, for example `~/.kartaro/files/1700000000-0.png`.
+    pub file: String,
+    /// The display name, for example `image.png`.
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+    pub created_at: i64,
+}
+
+/// The maximum size of one attachment: 10 MB.
+pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+
+/// A short text for a file size, for example `120 KB` or `2.5 MB`.
+pub fn size_text(size: i64) -> String {
+    if size < 1024 {
+        format!("{size} B")
+    } else if size < 1024 * 1024 {
+        format!("{} KB", (size + 1023) / 1024)
+    } else {
+        format!("{:.1} MB", size as f64 / (1024.0 * 1024.0))
+    }
 }
 
 /// One line of the work log of a task. The lines are append-only.

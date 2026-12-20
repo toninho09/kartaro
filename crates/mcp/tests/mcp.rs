@@ -41,7 +41,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 15);
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
@@ -438,6 +438,62 @@ async fn log_and_get_task_block() {
     let log_block = out.split("\n\nLog:\n").nth(1).unwrap_or("");
     assert!(log_block.starts_with("- pi "), "{log_block}");
     assert!(log_block.ends_with(" make check: ok"), "{log_block}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attachments_via_mcp() {
+    let db = temp_db("attach");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+    let src = db.parent().unwrap().join("shot.png");
+    std::fs::write(&src, b"pngbytes").unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // update_task with attachments adds to the list.
+    let path = src.to_string_lossy().to_string();
+    for _ in 0..2 {
+        let (e, out) =
+            call(&client, "update_task", json!({"id": "api#1", "comment": "file", "attachments": [path]})).await;
+        assert!(!e, "{out}");
+    }
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let files = out.split("\n\nfiles:\n").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or("");
+    assert_eq!(files.lines().count(), 2, "{out}");
+    assert!(files.contains("shot.png"), "{files}");
+    assert!(files.contains("8 B"), "{files}");
+    assert!(!files.contains("image/png"), "{files}");
+
+    // Any agent deletes an attachment by id.
+    let id: i64 = files
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("- #"))
+        .and_then(|l| l.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap();
+    let (e, out) = call(&client, "delete_attachment", json!({"id": "api#1", "attachment_id": id})).await;
+    assert!(!e && out == format!("attachment #{id} deleted from api#1"), "{out}");
+    let (e, out) = call(&client, "delete_attachment", json!({"id": "api#1", "attachment_id": id})).await;
+    assert!(e && out.contains("no attachment"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    let files = out.split("\n\nfiles:\n").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or("");
+    assert_eq!(files.lines().count(), 1, "{out}");
+
+    // A file larger than 10 MB gives an error.
+    let big = db.parent().unwrap().join("big.bin");
+    std::fs::write(&big, vec![0u8; 10 * 1024 * 1024 + 1]).unwrap();
+    let (e, out) =
+        call(&client, "update_task", json!({"id": "api#1", "attachments": [big.to_string_lossy().to_string()]})).await;
+    assert!(e && out.contains("10 MB"), "{out}");
 
     client.cancel().await.unwrap();
 }

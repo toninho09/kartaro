@@ -704,6 +704,63 @@ fn unread_marks_agent_activity_and_mark_seen_clears_it() {
 }
 
 #[test]
+fn attachments_add_list_delete_and_limit() {
+    let dir = std::env::temp_dir().join(format!("kartaro-attach-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    let t = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+
+    let src = dir.join("pic.png");
+    std::fs::write(&src, b"pngbytes").unwrap();
+    let before = s.last_seq().unwrap();
+    let a = s.add_attachment(&Actor::Human, &t.reference, &src).unwrap();
+    assert_eq!(a.name, "pic.png");
+    assert_eq!(a.mime, "image/png");
+    assert_eq!(a.size, 8);
+    assert!(a.file.contains("/files/"));
+    assert_eq!(std::fs::read(&a.file).unwrap(), b"pngbytes");
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.last().unwrap().kind, "attachment.added");
+
+    // An agent adds too.
+    let src2 = dir.join("log.txt");
+    std::fs::write(&src2, b"log line").unwrap();
+    let b = s.add_attachment(&agent("claude"), &t.reference, &src2).unwrap();
+    assert_eq!(b.mime, "text/plain");
+    // Bytes store the given name and MIME.
+    let c = s.add_attachment_bytes(&Actor::Human, &t.reference, "note.bin", None, b"abc").unwrap();
+    assert_eq!((c.name.as_str(), c.mime.as_str(), c.size), ("note.bin", "application/octet-stream", 3));
+    let d = s.task_detail(&t.reference).unwrap();
+    assert_eq!(d.attachments.len(), 3);
+    assert_eq!(d.attachments[0].id, a.id);
+
+    // Any agent or human removes.
+    let before = s.last_seq().unwrap();
+    s.delete_attachment(&t.reference, a.id).unwrap();
+    assert!(!std::path::Path::new(&a.file).exists());
+    assert_eq!(s.task_detail(&t.reference).unwrap().attachments.len(), 2);
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.last().unwrap().kind, "attachment.deleted");
+    assert!(matches!(s.delete_attachment(&t.reference, 9999), Err(Error::NotFound(_))));
+    // A task in another project cannot delete the attachment of this task.
+    s.create_project("web", "Web").unwrap();
+    let other = s.create_task(&Actor::Human, "web", NewTask { title: "y".into(), ..Default::default() }).unwrap();
+    assert!(matches!(s.delete_attachment(&other.reference, b.id), Err(Error::NotFound(_))));
+
+    // The 10 MB limit.
+    let big = vec![0u8; MAX_ATTACHMENT_BYTES + 1];
+    assert!(matches!(
+        s.add_attachment_bytes(&Actor::Human, &t.reference, "big.bin", None, &big),
+        Err(Error::Invalid(_))
+    ));
+    // Missing source file.
+    assert!(s.add_attachment(&Actor::Human, &t.reference, &dir.join("nope.png")).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn activity_lists_agent_changes_and_comments_newest_first() {
     let mut s = setup();
     let t = add(&mut s, "x", |_| {});

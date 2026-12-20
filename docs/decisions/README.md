@@ -36,6 +36,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-16 | 2026-12-19 | Accepted | Work log of a task: `work_log` table, append-only lines, MCP `log`, CLI `kartaro log`, GUI Log section, `get_task` Log block. |
 | P-17 | 2026-12-19 | Accepted | WIP limit for `doing`: `projects.wip_limit`, `next_task` stops at the limit, amber `doing` header, Settings number. |
 | P-18 | 2026-12-19 | Accepted | Filter ranges `a..b` on `created`, `updated`, `id`, `priority`, `comments`; inclusive ends; open sides accepted; operator plus range is an error. |
+| P-19 | 2026-12-19 | Accepted | Attachments per task, any file type up to 10 MB, copies in `files/`, MCP `attachments` add and `delete_attachment`, GUI paste/drop adds and inserts Markdown, thumbnails in the dialog. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

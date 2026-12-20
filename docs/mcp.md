@@ -29,9 +29,9 @@ The handshake sends these instructions to the agent:
 | `focus` | — | `the human is looking at <id>` when the human has a task dialog open in the GUI, or `no card open` (GUI closed, no socket or no card dialog). A selected card on the board does not count. |
 | `next_task` | `project?`, `query?` | Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit. |
 | `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
-| `get_task` | `id` | Full task with description and comments. |
+| `get_task` | `id` | Full task with description, attachments and comments. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `project?` | The new task line. |
-| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?` | The task line. All changes run in one transaction. `steps` replaces the whole list. |
+| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `attachments?` | The task line. The task change runs in one transaction. `steps` replaces the whole list. `attachments` adds local file paths to the existing attachments (max 10 MB each). |
 | `heartbeat` | `reference` | `lease of <id> renews for 2h`. Only the owner agent. Renews the lease of the claim. |
 | `log` | `reference`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 1–300) | Blocks. The answers, or `no answer after <n>s; ...`. See [Questions](#questions). |
@@ -39,6 +39,7 @@ The handshake sends these instructions to the agent:
 | `wait_for_tasks` | `ids`, `timeout_s?` (default 120, range 1–300) | Blocks until all the tasks change status, or the timeout. One line per task: `api#7 doing→review` (status at the call → new status) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait. |
 | `update_comment` | `id`, `comment_id`, `body` | Edits one of your `note` comments. Reply: `<id> comment #<n> updated`. |
 | `delete_comment` | `id`, `comment_id` | Deletes one of your `note` comments. Reply: `<id> comment #<n> deleted`. |
+| `delete_attachment` | `id`, `attachment_id` | Deletes an attachment of the task (any agent). Reply: `attachment #<n> deleted from <id>`. |
 
 `tags` and `waits_on` replace the full list. `waits_on` takes visible IDs (`api#3`).
 
@@ -100,6 +101,8 @@ Full task (`get_task`, `next_task`): the task line, the creator and age, a line 
 Each comment line starts with `#<comment id>`: `- #12 claude 3h ago: note text`. An edited comment shows `(edited)` after the age: `- #12 claude 3h ago (edited): note text`. A question or answer comment has `QUESTION` or `ANSWER` after the age.
 
 When the task has work log lines, the reply ends with a `Log:` block, one line per entry in order: `- <author> <HH:MM UTC> <text>`, for example `- pi 14:02 make check: ok`.
+
+When the task has attachments, the reply has a `files:` block, one line per file: `- #<id> <local path> (<name>, <size>)`, for example `- #3 /Users/me/.kartaro/files/1700000000-0.png (shot.png, 120 KB)`. The agent reads the local path.
 
 Project line:
 

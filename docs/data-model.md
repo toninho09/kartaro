@@ -25,8 +25,9 @@ Add new migrations at the end. Do not edit old entries.
 | `events` | `seq` AUTOINCREMENT, `kind`, `project_id`, `task_id`, `created_at` | See [architecture.md](architecture.md#event-feed). |
 | `task_changes` | `id`, `task_id`, `field`, `old_value`, `new_value`, `actor_kind`, `actor_name`, `created_at` | The history of a task from `update_task` (A-14). `field`: `status`, `priority`, `tags`, `owner`, `title`. Values are text for display. Migration 6 added this table. |
 | `work_log` | `id`, `task_id`, `author_kind`, `author`, `body`, `created_at` | One short line of work, append-only (P-16). Migration 10 added this table. |
+| `attachments` | `id`, `task_id`, `comment_id` NULL, `file`, `name`, `mime`, `size`, `created_at` | Files attached to a task (P-19). `file` is the local path in `files/`; `name` is the display name; `size` is in bytes. `comment_id` is NULL (attachments belong to the task). Migration 13 added this table. |
 
-Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `comments(task_id, id)`, `task_changes(task_id, id)`, `work_log(task_id, id)`.
+Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `comments(task_id, id)`, `task_changes(task_id, id)`, `work_log(task_id, id)`, `attachments(task_id, id)`.
 
 Times are Unix seconds.
 
@@ -50,6 +51,8 @@ Migration 10 added the `work_log` table (P-16).
 Migration 11 added `projects.wip_limit` (0 = no limit, P-17).
 
 Migration 12 added `tasks.seen_at` (G-43).
+
+Migration 13 added the `attachments` table (P-19). The attachment files are in `files/` next to the database (`~/.kartaro/files` by default).
 
 ## Statuses
 
