@@ -562,6 +562,23 @@ pub fn parse_date(s: &str) -> Option<i64> {
     Some((era * 146_097 + doe - 719_468) * 86_400)
 }
 
+/// Converts unix seconds to the UTC civil date and time: `(year, month, day, hour, minute, second)`.
+pub fn civil_time(ts: i64) -> (i64, i64, i64, i64, i64, i64) {
+    let days = ts.div_euclid(86_400);
+    let secs = ts.rem_euclid(86_400);
+    // Civil date from days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day, secs / 3_600, (secs % 3_600) / 60, secs % 60)
+}
+
 /// Short relative age, for example `5m`, `3h`, `2d`.
 pub fn age(ts: i64, now: i64) -> String {
     let s = (now - ts).max(0);
@@ -607,6 +624,11 @@ mod tests {
         assert_eq!(parse_date("1970-01-01"), Some(0));
         assert_eq!(parse_date("2026-01-01"), Some(1_767_225_600));
         assert_eq!(parse_date("2026-13-01"), None);
+        assert_eq!(civil_time(0), (1970, 1, 1, 0, 0, 0));
+        assert_eq!(
+            civil_time(parse_date("2026-12-19").unwrap() + 12 * 3_600 + 34 * 60 + 56),
+            (2026, 12, 19, 12, 34, 56)
+        );
     }
 
     #[test]

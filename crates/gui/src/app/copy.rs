@@ -1,6 +1,6 @@
 //! The text that the task dialog copies: the reference and the task as Markdown (G-38).
 
-use kartaro_core::{Comment, TaskDetail};
+use kartaro_core::{Comment, TaskDetail, civil_time};
 
 /// The task as Markdown for a chat with an agent. Empty fields do not appear.
 pub(super) fn task_markdown(d: &TaskDetail) -> String {
@@ -38,20 +38,8 @@ pub(super) fn task_markdown(d: &TaskDetail) -> String {
 
 /// A Unix time as a UTC date and time, for example `2026-12-19 14:03 UTC`.
 fn utc_datetime(ts: i64) -> String {
-    let days = ts.div_euclid(86_400);
-    let secs = ts.rem_euclid(86_400);
-    // Civil date from days (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { year + 1 } else { year };
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02} UTC", secs / 3_600, (secs % 3_600) / 60)
+    let (year, month, day, hour, minute, _) = civil_time(ts);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
 }
 
 #[cfg(test)]
