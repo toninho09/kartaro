@@ -362,6 +362,22 @@ fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     .ok_or_else(|| Error::NotFound(format!("no task {reference}")))
 }
 
+/// The references of the tasks in `ids` that are not finished.
+fn open_refs(conn: &Connection, ids: &[i64]) -> Result<Vec<String>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT p.key || '#' || t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
+         WHERE t.id = ?1 AND t.status NOT IN ('done', 'closed')",
+    )?;
+    let mut refs = Vec::new();
+    for id in ids {
+        let reference: Option<String> = stmt.query_row([id], |r| r.get(0)).optional()?;
+        if let Some(reference) = reference {
+            refs.push(reference);
+        }
+    }
+    Ok(refs)
+}
+
 /// The tasks that wait on `task_id`, in board order.
 fn load_blocks(conn: &Connection, task_id: i64) -> Result<Vec<Blocked>, Error> {
     let mut stmt = conn.prepare_cached(&format!(
@@ -1311,7 +1327,13 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     let mut owner = task.owner.clone();
     if status != task.status {
         if let Actor::Agent(me) = actor {
-            check_agent_move(tx, &task, me, status)?;
+            // Rule 6 uses the new dependencies when the write changes them.
+            let mut moved = task.clone();
+            if let Some(ids) = &dep_ids {
+                moved.waits_on = open_refs(tx, ids)?;
+                moved.waiting = !moved.waits_on.is_empty();
+            }
+            check_agent_move(tx, &moved, me, status)?;
         }
         match status {
             Status::Todo | Status::Backlog => owner = None,

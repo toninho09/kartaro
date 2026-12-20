@@ -12,6 +12,7 @@
 
 - An agent can edit a task with no owner, subject to the human-only rule.
 - An agent can add a dependency to its task in Doing.
+  The rule that blocks a waiting task uses the dependencies of the same `update_task` write.
 - A work log line from an agent marks the task as unread.
 
 ## M-01 — MCP over stdio, from the same binary

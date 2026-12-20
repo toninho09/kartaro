@@ -22,6 +22,40 @@ fn pid(s: &Service) -> i64 {
 }
 
 #[test]
+fn update_task_to_doing_uses_the_new_dependencies() {
+    let mut s = setup();
+    add(&mut s, "Work", |n| n.priority = Some(0));
+    let open = add(&mut s, "Open", |_| {});
+    let work = s.next_task("claude", pid(&s), "").unwrap().unwrap();
+    assert_eq!(work.title, "Work");
+    // The human puts the task back to todo.
+    s.place_task(&work.reference, Status::Todo, None).unwrap();
+
+    // A dependency alone is accepted (rule 6).
+    let dep = TaskUpdate { waits_on: Some(vec![open.reference.clone()]), ..Default::default() };
+    s.update_task(&agent("claude"), &work.reference, dep).unwrap();
+    let after = s.task(&work.reference).unwrap();
+    assert_eq!((after.status, after.waits_on.clone()), (Status::Todo, vec!["api#2".to_string()]));
+
+    // The dependency and the move to doing in one write: the write fails and nothing changes.
+    // The dependency from the first write stays.
+    s.place_task(&work.reference, Status::Todo, None).unwrap();
+    let up =
+        TaskUpdate { waits_on: Some(vec![open.reference.clone()]), status: Some(Status::Doing), ..Default::default() };
+    let err = s.update_task(&agent("claude"), &work.reference, up).unwrap_err();
+    assert!(matches!(err, Error::Forbidden(ref m) if m == "api#1 waits on api#2"), "{err:?}");
+    let after = s.task(&work.reference).unwrap();
+    assert_eq!((after.status, after.owner.as_deref(), after.waits_on.len()), (Status::Todo, None, 1));
+
+    // A finished dependency does not block the move.
+    s.place_task(&open.reference, Status::Done, None).unwrap();
+    let up =
+        TaskUpdate { waits_on: Some(vec![open.reference.clone()]), status: Some(Status::Doing), ..Default::default() };
+    let after = s.update_task(&agent("claude"), &work.reference, up).unwrap();
+    assert_eq!((after.status, after.waiting), (Status::Doing, false));
+}
+
+#[test]
 fn agent_names_are_valid() {
     // The case stays. The spaces at the ends go.
     assert_eq!(Actor::agent("  Claude-Code_1.x ").unwrap(), Actor::Agent("Claude-Code_1.x".into()));

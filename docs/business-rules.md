@@ -55,6 +55,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 
 - A task waits while one of its `waits_on` tasks is not finished (`done`/`closed`).
 - `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
+- The rule also applies when one `update_task` adds a dependency and moves the task to `doing`. The write fails and nothing changes.
 - The GUI dims waiting cards.
 - A task cannot wait on itself.
 
