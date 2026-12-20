@@ -342,7 +342,8 @@ pub struct KartaroApp {
 impl KartaroApp {
     pub fn new(svc: Service, opts: RunOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // A GUI app opened from the Dock does not get the PATH of the shell (A-17).
-        let _ = kartaro_core::connect::login_shell_path();
+        // The read takes about one second, so it runs in the background.
+        cx.background_executor().spawn(async { kartaro_core::connect::login_shell_path() }).detach();
         let started = opts.started;
         let bench_scroll = opts.bench_scroll;
         let bench_poll = opts.bench_poll;

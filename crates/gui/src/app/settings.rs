@@ -1,6 +1,7 @@
 //! The body of the "Settings" dialog: appearance, the waiting statuses and the settings of the current project.
 
 use std::path::PathBuf;
+use std::process::Command;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, px};
@@ -516,25 +517,41 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Runs the registration command of the agent CLI at `index` and shows the result.
+    /// Runs the registration command of the agent CLI at `index` and shows the result (G-40).
+    /// The command runs in the background. It uses the path found on the `PATH` of the login shell,
+    /// because the `PATH` of a GUI app from the Dock is short.
     pub(super) fn connect_agent(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(row) = self.agents.get(index) else { return };
-        let output = std::process::Command::new(row.target.bin).args(&row.target.args).output();
-        let result = match output {
-            Ok(out) if out.status.success() => "Registered".to_string(),
-            Ok(out) => {
-                let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                let line = text.lines().next().unwrap_or("").to_string();
-                if line.is_empty() { format!("Failed: {}", out.status) } else { format!("Failed: {line}") }
-            }
-            Err(e) => format!("Failed: {e}"),
-        };
-        let home = connect::user_home();
+        let Some(bin) = row.path.clone() else { return };
+        let args = row.target.args.clone();
+        let target = row.target.clone();
         if let Some(row) = self.agents.get_mut(index) {
-            row.state = connect::status(&row.target, &home);
-            row.result = Some(result);
+            row.result = Some("Running…".into());
         }
         cx.notify();
+        let path = connect::login_shell_path().to_string();
+        cx.spawn(async move |this, cx| {
+            let output =
+                cx.background_spawn(async move { Command::new(bin).args(&args).env("PATH", path).output() }).await;
+            let result = match output {
+                Ok(out) if out.status.success() => "Registered".to_string(),
+                Ok(out) => {
+                    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    let line = text.lines().next().unwrap_or("").to_string();
+                    if line.is_empty() { format!("Failed: {}", out.status) } else { format!("Failed: {line}") }
+                }
+                Err(e) => format!("Failed: {e}"),
+            };
+            let _ = this.update(cx, |this, cx| {
+                let home = connect::user_home();
+                if let Some(row) = this.agents.get_mut(index) {
+                    row.state = connect::status(&target, &home);
+                    row.result = Some(result);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Copies the command of the agent CLI at `index` to the clipboard.
