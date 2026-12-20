@@ -197,11 +197,7 @@ impl KartaroApp {
                             move |this, value: &bool, _, cx| {
                                 let mut next = list.clone();
                                 if *value {
-                                    if !next.contains(&status) {
-                                        let pos =
-                                            next.iter().position(|s| s.index() > status.index()).unwrap_or(next.len());
-                                        next.insert(pos, status);
-                                    }
+                                    super::add_column(&mut next, status);
                                 } else {
                                     next.retain(|s| *s != status);
                                 }

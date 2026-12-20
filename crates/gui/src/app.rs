@@ -1373,11 +1373,7 @@ impl KartaroApp {
     pub(super) fn show_column(&mut self, status: Status, cx: &mut Context<Self>) {
         let Some(key) = self.project().map(|p| p.key.clone()) else { return };
         let mut list = self.config.gui.columns_for(&key);
-        if list.contains(&status) {
-            return;
-        }
-        let pos = list.iter().position(|s| s.index() > status.index()).unwrap_or(list.len());
-        list.insert(pos, status);
+        add_column(&mut list, status);
         self.save_columns(&key, list, cx);
     }
 
@@ -2037,6 +2033,16 @@ fn toggle_filter_term(filter: &str, term: &str) -> String {
         terms.push(term);
     }
     terms.join(" ")
+}
+
+/// Adds `status` to `list` at its default position: before the first column that comes after it (G-30).
+/// A column that is in the list does not move.
+fn add_column(list: &mut Vec<Status>, status: Status) {
+    if list.contains(&status) {
+        return;
+    }
+    let pos = list.iter().position(|s| s.index() > status.index()).unwrap_or(list.len());
+    list.insert(pos, status);
 }
 
 /// The owner of a task or the author of a comment as a chip (G-32).
