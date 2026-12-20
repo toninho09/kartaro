@@ -115,6 +115,33 @@ fn split_range(value: &str) -> Option<(Option<&str>, Option<&str>)> {
     Some(((!a.is_empty()).then_some(a), (!b.is_empty()).then_some(b)))
 }
 
+/// The SQL of the inclusive range `a..b` of `value` on `expr`, or `None` when `value` has no `..`.
+/// A side is absent in `..3` and `3..`. `parse` converts a side to a number. `last` gives the
+/// bound of the end: a number is `<=`, a day is `<` the next day. `hint` is the error text.
+fn range_sql(
+    expr: &str,
+    value: &str,
+    params: &mut Vec<Value>,
+    parse: impl Fn(&str) -> Option<i64>,
+    last: impl Fn(i64) -> (i64, &'static str),
+    hint: &str,
+) -> Result<Option<String>, Error> {
+    let Some((a, b)) = split_range(value) else { return Ok(None) };
+    if a.is_none() && b.is_none() {
+        return Err(Error::Invalid(hint.into()));
+    }
+    let mut conds = Vec::new();
+    for (i, side) in [a, b].into_iter().enumerate() {
+        let Some(side) = side else { continue };
+        let (n, op) = match i {
+            0 => (parse(side).ok_or_else(|| Error::Invalid(hint.into()))?, ">="),
+            _ => last(parse(side).ok_or_else(|| Error::Invalid(hint.into()))?),
+        };
+        conds.push(format!("{expr} {op} {}", push(params, Value::Integer(n))));
+    }
+    Ok(Some(format!("({})", conds.join(" AND "))))
+}
+
 /// Splits `<=P1` into (`<=`, `P1`).
 fn split_op(v: &str) -> (&'static str, &str) {
     for op in ["<=", ">=", "<", ">", "="] {
@@ -167,22 +194,10 @@ fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
             format!("EXISTS (SELECT 1 FROM comments c WHERE c.task_id = t.id AND c.body LIKE {p} ESCAPE '\\')")
         }
         "id" => {
-            if let Some((a, b)) = split_range(value) {
-                if a.is_none() && b.is_none() {
-                    return Err(bad("use id:1..10"));
-                }
-                let mut conds = Vec::new();
-                if let Some(a) = a {
-                    let n: i64 = a.parse().map_err(|_| bad("use id:1..10"))?;
-                    let p = push(params, Value::Integer(n));
-                    conds.push(format!("t.number >= {p}"));
-                }
-                if let Some(b) = b {
-                    let n: i64 = b.parse().map_err(|_| bad("use id:1..10"))?;
-                    let p = push(params, Value::Integer(n));
-                    conds.push(format!("t.number <= {p}"));
-                }
-                format!("({})", conds.join(" AND "))
+            let number = |v: &str| v.parse::<i64>().ok();
+            let inclusive = |n: i64| (n, "<=");
+            if let Some(sql) = range_sql("t.number", value, params, number, inclusive, "use id:1..10")? {
+                sql
             } else {
                 match value.split_once('#') {
                     Some(_) => {
@@ -200,23 +215,16 @@ fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
             }
         }
         "comments" => {
-            if let Some((a, b)) = split_range(value) {
-                if a.is_none() && b.is_none() {
-                    return Err(bad("use comments:1..3"));
-                }
-                let mut conds = Vec::new();
-                for (side, op) in [(a, ">="), (b, "<=")] {
-                    let Some(v) = side else { continue };
-                    let num: i64 = v.parse().map_err(|_| bad("use comments:1..3"))?;
-                    let p = push(params, Value::Integer(num));
-                    conds.push(format!("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) {op} {p}"));
-                }
-                format!("({})", conds.join(" AND "))
+            let count = "(SELECT count(*) FROM comments c WHERE c.task_id = t.id)";
+            let number = |v: &str| v.parse::<i64>().ok();
+            let inclusive = |n: i64| (n, "<=");
+            if let Some(sql) = range_sql(count, value, params, number, inclusive, "use comments:1..3")? {
+                sql
             } else {
                 let (op, v) = split_op(value);
                 let num: i64 = v.parse().map_err(|_| bad("use a number, for example comments:>2"))?;
                 let p = push(params, Value::Integer(num));
-                format!("(SELECT count(*) FROM comments c WHERE c.task_id = t.id) {op} {p}")
+                format!("{count} {op} {p}")
             }
         }
         "tag" => {
@@ -232,17 +240,12 @@ fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
             format!("t.status IN ({})", list.join(", "))
         }
         "priority" => {
-            if let Some((a, b)) = split_range(value) {
-                if a.is_none() && b.is_none() {
-                    return Err(bad("use priority:P0..P1"));
-                }
-                let mut conds = Vec::new();
-                for (side, op) in [(a, ">="), (b, "<=")] {
-                    let Some(v) = side else { continue };
-                    let p = push(params, Value::Integer(parse_priority(v)? as i64));
-                    conds.push(format!("COALESCE(t.priority, 2) {op} {p}"));
-                }
-                format!("({})", conds.join(" AND "))
+            let level = |v: &str| parse_priority(v).ok().map(|p| p as i64);
+            let inclusive = |n: i64| (n, "<=");
+            if let Some(sql) =
+                range_sql("COALESCE(t.priority, 2)", value, params, level, inclusive, "use priority:P0..P1")?
+            {
+                sql
             } else {
                 let (op, v) = split_op(value);
                 let p = push(params, Value::Integer(parse_priority(v)? as i64));
@@ -259,23 +262,12 @@ fn term(token: &str, params: &mut Vec<Value>) -> Result<String, Error> {
         }
         "created" | "updated" => {
             let column = if key == "created" { "t.created_at" } else { "t.updated_at" };
-            if let Some((a, b)) = split_range(value) {
-                if a.is_none() && b.is_none() {
-                    return Err(bad("use a date range like 2026-01-01..2026-01-31"));
-                }
-                let mut conds = Vec::new();
-                if let Some(a) = a {
-                    let ts = parse_date(a).ok_or_else(|| bad("use a date like 2026-01-31"))?;
-                    let p = push(params, Value::Integer(ts));
-                    conds.push(format!("{column} >= {p}"));
-                }
-                if let Some(b) = b {
-                    let ts = parse_date(b).ok_or_else(|| bad("use a date like 2026-01-31"))?;
-                    // The end covers the whole day.
-                    let p = push(params, Value::Integer(ts + 86_400));
-                    conds.push(format!("{column} < {p}"));
-                }
-                format!("({})", conds.join(" AND "))
+            // The end covers the whole day.
+            let day_end = |ts: i64| (ts + 86_400, "<");
+            if let Some(sql) =
+                range_sql(column, value, params, parse_date, day_end, "use a date range like 2026-01-01..2026-01-31")?
+            {
+                sql
             } else {
                 let (op, v) = split_op(value);
                 let ts = parse_date(v).ok_or_else(|| bad("use a date like 2026-01-31"))?;
