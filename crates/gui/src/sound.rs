@@ -56,7 +56,9 @@ pub fn sound_events(old: &[TaskState], new: &[TaskState], old_now: i64, now: i64
                 _ => {}
             }
         }
+        // The lease sound is only for a task in doing, as the warning on the card (P-15).
         if let (Some(owner), Some(lease)) = (t.owner.as_deref(), t.lease_at)
+            && t.status == Status::Doing
             && is_agent(owner)
             && now - lease > LEASE_SECS
             && !old_task.is_some_and(|o| o.lease_at == Some(lease) && old_now - lease > LEASE_SECS)
@@ -123,5 +125,8 @@ mod tests {
         assert!(sound_events(&old, &renewed, lease + LEASE_SECS + 1, lease + LEASE_SECS + 2).is_empty());
         let human = vec![state("api#1", Status::Doing, Some("human"), Some(lease))];
         assert!(sound_events(&human, &human, lease + 100, lease + LEASE_SECS + 1).is_empty());
+        // A task in review does not sound when its lease expires.
+        let review = vec![state("api#1", Status::Review, Some("claude"), Some(lease))];
+        assert!(sound_events(&review, &review, lease + 100, lease + LEASE_SECS + 1).is_empty());
     }
 }

@@ -259,7 +259,7 @@ A click on the notification does not open the task (G-26). The binary has no app
 
 ## Sounds and celebration
 
-The sounds are off by default. Settings → Appearance → "Sounds" turns them on (`[gui] sounds`, G-42). The GUI plays macOS system sounds: "Pop" when an agent moves a task to `awaiting_human`, "Glass" when an agent moves a task to `review`, and "Blow" when the lease of a task expires. A change keeps the owner: a move with no agent owner and a move that the user makes in the GUI do not play a sound. A lease expiry plays one sound. The GUI tests the lease expiry on each poll tick, without a change of the database.
+The sounds are off by default. Settings → Appearance → "Sounds" turns them on (`[gui] sounds`, G-42). The GUI plays macOS system sounds: "Pop" when an agent moves a task to `awaiting_human`, "Glass" when an agent moves a task to `review`, and "Blow" when the lease of a task in `doing` expires. A change keeps the owner: a move with no agent owner and a move that the user makes in the GUI do not play a sound. A lease expiry plays one sound. The GUI tests the lease expiry on each poll tick, without a change of the database.
 
 When a move of the user empties the `review` column of the board, the window shows 1.5 s of confetti. The confetti is drawn with a GPUI `canvas`; there is no image file and no new dependency.
 
