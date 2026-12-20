@@ -48,6 +48,7 @@ No missing items.
 
 ## Done (for reference)
 
+- Interface fixes (2026-12-20): "Celebration" switch in Settings (G-52), new look for the collapsed Done and Closed strips (G-53), activity panel closes on an outside click (G-54), task dialog title clears the close button (G-55), accent color on selected Settings buttons (G-56), shortcut record field (G-57), menu of the Done and Closed columns with a confirmation (G-58), project icon from a fixed set (G-59), app icon in the Dock (G-60), kanban icon in the menu bar (G-61), project context menu with name, icon and color (G-62), card context menu (G-63).
 - Review fixes (2026-12-20): menu bar count, drag anchor, Undo normalization, repo path spaces, `ask_human` position, date and priority validation, project key case, dialog state, tag cleanup, event cursor zero, link event, watch startup and deleted project key, atomic linked project, MCP empty priority. See A-18 and G-51.
 - Core: model, schema, rules 1–7, events, search parser, repo identity. 12 tests, with the concurrent claim test.
 - MCP: 8 tools, text replies, agent name from `clientInfo.name`, project from the git remote. Integration test with a real `rmcp` client.
@@ -81,7 +82,7 @@ No missing items.
 - Lease of the claim (P-15): `tasks.lease_at` (migration 9), `LEASE_SECS` = 7200, renews on owner writes and `heartbeat`, event `task.heartbeat`, MCP `heartbeat` tool + `get_task` no-signal line, GUI card clock icon, core and MCP tests.
 - Work log (P-16): `work_log` table (migration 10), `Service::add_log`/`logs` + event `task.log`, MCP `log` tool + `get_task` Log block, CLI `kartaro log`, GUI Log section in the task dialog, core and MCP tests.
 - WIP limit for doing (P-17): `projects.wip_limit` (migration 11), `Service::set_wip_limit` + event `project.wip_limit`, MCP `next_task` reply at the limit, Settings number, amber `doing` header, core and MCP tests.
-- Sounds and celebration (G-42): `[gui] sounds` off by default, Settings switch, `sound::sound_events` pure comparison, Pop/Glass/Blow system sounds, 1.5 s confetti canvas when a move empties review.
+- Sounds and celebration (G-42): `[gui] sounds` off by default, Settings switch, `sound::sound_events` pure comparison, Pop/Glass/Blow system sounds, 1.5 s confetti canvas when a move empties review. Settings → Appearance → "Celebration" turns the confetti off (`[gui] celebrations`, G-52).
 - Unread dot on cards (G-43): `tasks.seen_at` (migration 12), `Service::unread`/`mark_seen` + event `seen`, accent dot on the card, cleared when the task dialog opens.
 - Activity center (G-44): `Service::activity(limit)`, bell right of `⌘K` with unread count, panel with All/Needs action filter and last 100 items, `[gui] activity_seen_at`, `--activity` screenshot flag.
 - Empty state steps (G-45): three numbered steps on "No projects yet": Create a project, Link a repository (text path), Connect an agent (Settings opens with Agents first).

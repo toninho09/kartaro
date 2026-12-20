@@ -311,3 +311,75 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: The menu bar item and the Dock badge show the total count from `count_tasks`; the menu keeps at most 20 cards. A drag in the same column resolves the target row before it removes the dragged card; a drop on the card itself does nothing. Undo records the values returned by `update_task`, not the raw field text, so normalized tags, titles and dependencies revert correctly. `open_dialog` increments `dialog_seq` before it closes the old dialog, so an immediate old-dialog release does not clear the new state. The batch tag input removes every `#`.
 - **Reason**: These cases gave a capped count, a wrong drop order, false Undo conflicts and a possible empty task dialog.
+
+## G-52 — Celebration switch in Settings
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `[gui] celebrations` is `true` by default. Settings → Appearance has a "Celebration" switch that saves `config.toml`. `KartaroApp::celebrate` returns before it starts the timer when the value is `false`.
+- **Reason**: Some users do not want the confetti. The switch removes it without a change of the board.
+
+## G-53 — Collapsed Done and Closed strips
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: G-50 stays. The strip shows a status icon at the top (`circle-check` for Done, `check` for Closed), the name in a vertical stack of letters in the middle and the count in a rounded pill at the bottom. The background and the border use the status color at low opacity; the hover makes the background stronger. Closed uses `muted.foreground`, because the status color of Closed is too faint. The icons come from the default component bundle.
+- **Reason**: The old strip was a flat gray box with a small dot and a number. The new strip reads as its status and keeps the count visible.
+
+## G-54 — The activity panel closes on an outside click
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: While the activity panel is open, the window renders a transparent backdrop under the panel. A click on the backdrop sets `activity_open` to `false`. The panel stops the propagation of a click, so a click inside the panel keeps it open.
+- **Reason**: The panel stayed open after a click on the board.
+
+## G-55 — The task dialog header keeps clear of the close button
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: The title of the task dialog has 28 px of right padding. The "More" button ("…") sits left of this space.
+- **Reason**: The dialog draws its close button ("×") in the top right corner. The "…" button touched the "×" and was almost under it.
+
+## G-56 — Selected items in Settings choice groups
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: The theme group and the "Statuses that wait for you" group are rows of buttons. A selected button uses `Button::primary()` (accent background, white text); an unselected button uses `Button::outline()`. A click on a waiting status adds or removes that one status (`KartaroApp::toggle_waiting_status`).
+- **Reason**: The outline selected style of `ButtonGroup` was a gray that was too near the unselected color, and `Button::active` painted only while the button was pressed. The user could not see the active theme or the waiting statuses.
+
+## G-57 — Quick add shortcut field
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: The text input of the Quick add shortcut becomes a record field. A click starts the record. The app holds the keys with `App::intercept_keystrokes` while `shortcut_recording` is true. The next keystroke with cmd, ctrl or alt becomes `[gui] quick_add_shortcut`; `Esc` cancels; `Backspace` or `Delete` without a modifier clears it. The field shows the shortcut as key caps (`⌘ ⇧ K`). "Clear" turns it off. A key without a modifier and a key that `menubar::is_valid_shortcut` rejects do nothing.
+- **Reason**: The user had to know the text syntax `cmd-shift-k`. The record field needs no syntax.
+
+## G-58 — Menu of the Done and Closed columns
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: A right click on the Done or Closed column, open or closed, opens a context menu with one item. Done has "Send N cards to Closed": the cards of Done in the current view (after the filter) move to Closed, in one batch. Closed has "Delete N cards": the cards of Closed in the current view are deleted, in one batch. A confirmation dialog shows the count and the effect. Cancel closes the dialog. The item is disabled when the column has no cards. The actions are `KartaroApp::send_done_to_closed` and `KartaroApp::delete_closed_cards`.
+- **Reason**: The user removes the finished cards without a drag for each card. The confirmation prevents an accidental delete.
+
+## G-59 — Icon of a project
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `projects.icon` (migration 17) holds a name from `PROJECT_ICONS` in `crates/core/src/model.rs`, or an empty string. `Service::set_project_icon` accepts only a name of the list and records `project.updated`. Settings → Project has a picker: "Letter" (empty) and the 12 icons. The sidebar square shows the icon instead of the first letter; a paused project keeps the `Pause` icon. The header of a project view shows the icon, or the Kanban icon when the project has no icon. The extra icons are in `theme::ExtraIcons`.
+- **Reason**: A name or a key letter does not show the area of the project at a look. The small list keeps the picker simple and the assets in the bundle.
+
+## G-60 — Icon of the app
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `crates/gui/assets/icon.png` is a 1024×1024 PNG with the accent square and the white kanban symbol. `menubar::init` calls `set_app_icon`: the PNG is in the binary with `include_bytes!`, `NSImage` reads it from `NSData`, and `NSApplication::setApplicationIconImage` sets the Dock icon. The menu bar item has its own template PNG (G-61).
+- **Reason**: An unbundled binary shows the default executable icon in the Dock. The runtime image needs no signed app bundle.
+
+## G-61 — Icon of the menu bar item
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: The menu bar item uses `crates/gui/assets/menubar.png` (44×44, transparent, three white bars) with `NSImage::setTemplate(true)` and a size of 18×18, in place of the SF Symbol `checklist`.
+- **Reason**: The item shows the same kanban symbol as the app icon. A template image is black in the light menu bar and white in the dark menu bar.
+
+## G-62 — Context menu of a project
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: A right click on a project in the sidebar opens a menu with "Rename…", "Icon" and "Color". "Rename…" opens a dialog with the `project_name_input` and "Save"; it renames the project of the menu, not the project of the board. "Icon" lists "Letter" and the 12 names of `PROJECT_ICONS`; "Color" lists "From key" and the 8 values of `PROJECT_COLORS`. A click saves with `Service::set_project_icon`/`set_project_color`. `projects.color` (migration 18) holds a `#rrggbb` value or an empty string; `theme::project_color_of` uses the value when it is set, else the color from the key. The palette is the same 8 colors as before.
+- **Reason**: The user changes the name, the icon and the color of a project without the Settings dialog, and a color from the key was not a choice.
+
+## G-63 — Context menu of a card
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: A right click on a card opens the items of the "…" menu of the task dialog: "Copy reference", "Copy as Markdown", "Open in floating window" and the "Send to agent" submenu. `detail::fill_task_menu` builds the items for both menus. "Copy as Markdown" of a card reads the task of the menu with `task_detail`, so it works for a card that is not open in the dialog.
+- **Reason**: The same actions are available on the board without opening the dialog first. One function keeps the two menus equal.

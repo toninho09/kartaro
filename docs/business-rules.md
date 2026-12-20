@@ -65,6 +65,8 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - A new task in an archived project gives: `project '<key>' is archived`.
 - `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`. Agents cannot delete projects: `agents cannot delete projects`. Delete removes the repositories and the tasks (`ON DELETE CASCADE`).
 - A paused project gives no new task to the agents (P-14). Only a human pauses or resumes: an agent gives `agents cannot pause or resume a project`. `set_paused` records the event `project.paused`.
+- `set_project_icon` accepts a name of `PROJECT_ICONS` or an empty string (G-59). Another name gives `unknown project icon '<name>'`. The event is `project.updated`.
+- `set_project_color` accepts a value of `PROJECT_COLORS` or an empty string (G-62). Another value gives `unknown project color '<color>'`. The event is `project.updated`.
 
 ## 9. Comments
 

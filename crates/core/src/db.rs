@@ -172,6 +172,10 @@ BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
     "ALTER TABLE events ADD COLUMN human_move INTEGER NOT NULL DEFAULT 0;",
     // 16: The project key at event time, so a deleted project keeps its key.
     "ALTER TABLE events ADD COLUMN project_key TEXT;",
+    // 17: the icon of a project. Empty = the first letter (G-59).
+    "ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT '';",
+    // 18: the color of a project. Empty = the color from the key (G-62).
+    "ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '';",
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

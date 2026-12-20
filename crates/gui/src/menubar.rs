@@ -4,12 +4,12 @@
 use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, DisplayId, Global, Pixels, Size, WeakEntity, point, px};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSCellImagePosition, NSImage, NSMenu, NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton,
     NSStatusItem, NSVariableStatusItemLength, NSWindow,
 };
-use objc2_foundation::{NSNumber, NSString, ns_string};
+use objc2_foundation::{NSData, NSNumber, NSSize, NSString, ns_string};
 
 use crate::app::KartaroApp;
 use crate::app::palette::Cmd;
@@ -18,8 +18,6 @@ use kartaro_core::Status;
 
 /// The maximum number of cards in the menu.
 pub(crate) const MAX_CARDS: usize = 20;
-/// The SF Symbol of the item.
-const ICON: &str = "checklist";
 /// The tag of the "Show Kartaro" item.
 const TAG_SHOW: isize = -1;
 /// The tag of the "Quit Kartaro" item.
@@ -115,6 +113,7 @@ pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    set_app_icon(mtm);
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     let Some(button) = item.button(mtm) else {
         return;
@@ -123,10 +122,10 @@ pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
     menu.setAutoenablesItems(false);
     item.setMenu(Some(&menu));
 
-    if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str(ICON),
-        Some(&NSString::from_str("Kartaro")),
-    ) {
+    if let Some(image) = image_from_png(include_bytes!("../assets/menubar.png")) {
+        // A template image follows the light and dark menu bar (G-61).
+        image.setTemplate(true);
+        image.setSize(NSSize::new(18., 18.));
         button.setImage(Some(&image));
         button.setImagePosition(NSCellImagePosition::ImageLeft);
     }
@@ -135,6 +134,22 @@ pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
         NSApplication::sharedApplication(mtm).windows().iter().find(|w| w.class().name().to_bytes() == GPUI_WINDOW);
     let target = Target::new(mtm, cx.to_async(), app);
     cx.set_global(MenuBar { _item: item, button, menu, target, main, main_window, popup: None });
+}
+
+/// An image from the PNG bytes in the binary. `None` when the data is not a PNG.
+fn image_from_png(bytes: &'static [u8]) -> Option<Retained<NSImage>> {
+    // SAFETY: the bytes live for the whole program, and the length is the size of the array.
+    let data = unsafe { NSData::initWithBytes_length(NSData::alloc(), bytes.as_ptr().cast(), bytes.len()) };
+    NSImage::initWithData(NSImage::alloc(), &data)
+}
+
+/// Sets the Dock icon of the app from the PNG in `assets/icon.png` (G-60).
+fn set_app_icon(mtm: MainThreadMarker) {
+    let Some(image) = image_from_png(include_bytes!("../assets/icon.png")) else {
+        return;
+    };
+    // SAFETY: the caller is on the main thread, and the image lives until the call returns.
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
 }
 
 /// Hides the board window. The item in the menu bar stays (G-15).

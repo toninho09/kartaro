@@ -17,7 +17,31 @@ use super::{KartaroApp, NewCardForm, Scope, section_label};
 const SETTINGS_W: f32 = 480.;
 const PROJECT_W: f32 = 400.;
 const HELP_W: f32 = 560.;
+const CONFIRM_W: f32 = 400.;
 pub(super) const TASK_W: f32 = 640.;
+
+/// The action that the menu of the Done and Closed columns starts (G-58).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ColumnAction {
+    /// Move the cards of Done to Closed.
+    SendToClosed,
+    /// Delete the cards of Closed.
+    Delete,
+}
+
+/// The action of the menu of `status`, or `None` when the column has no action.
+pub(super) fn column_action(status: Status) -> Option<ColumnAction> {
+    match status {
+        Status::Done => Some(ColumnAction::SendToClosed),
+        Status::Closed => Some(ColumnAction::Delete),
+        _ => None,
+    }
+}
+
+/// "1 card" or "4 cards".
+pub(super) fn cards_text(count: usize) -> String {
+    format!("{count} card{}", if count == 1 { "" } else { "s" })
+}
 
 struct HelpRow {
     keys: &'static [&'static str],
@@ -186,6 +210,8 @@ impl KartaroApp {
         self.project_subs.clear();
         self.confirm_delete = false;
         self.confirm_delete_project = false;
+        self.column_action = None;
+        self.project_edit_key = None;
     }
 
     /// Asks before a new dialog replaces the current dialog.
@@ -315,6 +341,129 @@ impl KartaroApp {
         div().child(text).into_any_element()
     }
 
+    /// Opens the dialog that renames the project `key` (G-62).
+    pub(super) fn open_rename_project(
+        &mut self,
+        key: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_edit_key = Some(key);
+        self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
+        let spec = DialogSpec {
+            width: PROJECT_W,
+            title: |_, _, _| Self::title_part("Rename project"),
+            body: |app, _, cx| app.render_rename_project(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+    }
+
+    /// The body of the rename dialog: the name field and the buttons (G-62).
+    pub(super) fn render_rename_project(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .gap_3()
+            .py_1()
+            .child(div().text_sm().child("Name"))
+            .child(Input::new(&self.project_name_input))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("rename-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
+                    )
+                    .child(
+                        Button::new("rename-save")
+                            .label("Save")
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.save_renamed_project(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn save_renamed_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.project_edit_key.clone() else { return };
+        let name = self.project_name_input.read(cx).value().trim().to_string();
+        if self.write(cx, |svc| svc.rename_project(&key, &name)) {
+            window.close_dialog(cx);
+        }
+    }
+
+    /// Opens the confirmation of the action of the Done or Closed column (G-58).
+    pub(super) fn open_column_confirm(&mut self, action: ColumnAction, window: &mut Window, cx: &mut Context<Self>) {
+        self.column_action = Some(action);
+        let spec = DialogSpec {
+            width: CONFIRM_W,
+            title: |_, _, _| Self::title_part("Confirm"),
+            body: |app, _, cx| app.render_column_confirm(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+    }
+
+    /// The body of the confirmation dialog: the count, the effect and the buttons (G-58).
+    pub(super) fn render_column_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(action) = self.column_action else { return div().into_any_element() };
+        let (status, heading, note, button, danger) = match action {
+            ColumnAction::SendToClosed => (
+                Status::Done,
+                "Send the cards of Done to Closed?",
+                "The cards leave Done and go to Closed.",
+                "Send to Closed",
+                false,
+            ),
+            ColumnAction::Delete => {
+                (Status::Closed, "Delete the cards of Closed?", "This cannot be undone.", "Delete", true)
+            }
+        };
+        let count = self.columns[status.index()].len();
+        v_flex()
+            .gap_4()
+            .py_2()
+            .child(div().text_base().font_weight(FontWeight::MEDIUM).child(heading))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("{} in this column. {note}", cards_text(count))),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("column-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
+                    )
+                    .child(
+                        Button::new("column-confirm")
+                            .label(button)
+                            .when(danger, |b| b.danger())
+                            .when(!danger, |b| b.primary())
+                            .small()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                match action {
+                                    ColumnAction::SendToClosed => this.send_done_to_closed(cx),
+                                    ColumnAction::Delete => this.delete_closed_cards(cx),
+                                }
+                                window.close_dialog(cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// Opens the keyboard shortcuts dialog.
     pub(super) fn open_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_help), window, cx) {
@@ -377,8 +526,7 @@ impl KartaroApp {
         }
         let q = self.config.gui.my_tasks_query.clone();
         self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
-        let shortcut = self.config.gui.quick_add_shortcut.clone().unwrap_or_default();
-        self.quick_add_input.update(cx, |s, cx| s.set_value(shortcut, window, cx));
+        self.shortcut_recording = false;
         let spec = DialogSpec {
             width: SETTINGS_W,
             title: |_, _, _| Self::title_part("Settings"),

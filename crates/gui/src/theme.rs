@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use gpui::{App, AssetSource, Hsla, SharedString, Window, rgb};
-use gpui_component::{ActiveTheme, Theme, ThemeMode, ThemeRegistry};
+use gpui_component::{ActiveTheme, Icon, Theme, ThemeMode, ThemeRegistry};
 use kartaro_core::Status;
 use kartaro_core::config::ThemeChoice;
 
@@ -19,7 +19,10 @@ const GREEN: u32 = 0x4cb782;
 const RED: u32 = 0xeb5757;
 
 // Lucide icons that the default bundle of `gpui-kit-assets` does not have.
-gpui_kit_assets::icon_assets!(ExtraIcons, [Monitor, Tag, MessageSquare, Kanban, Link, CircleDot, ListChecks, Clock]);
+gpui_kit_assets::icon_assets!(
+    ExtraIcons,
+    [Monitor, Tag, MessageSquare, Kanban, Link, CircleDot, ListChecks, Clock, Rocket, Bug, Database, Shield]
+);
 
 /// The assets of the app: the default icon bundle of gpui-component and `ExtraIcons`.
 pub struct Assets;
@@ -90,6 +93,26 @@ pub fn agent_color(name: &str) -> Hsla {
     hex(AGENT_COLORS[hash as usize % AGENT_COLORS.len()])
 }
 
+/// The icon of a project from `projects.icon`, or `None` for the first letter (G-59).
+pub fn project_icon(name: &str) -> Option<Icon> {
+    let icon = match name {
+        "folder" => gpui_kit_assets::IconName::Folder,
+        "kanban" => gpui_kit_assets::IconName::Kanban,
+        "rocket" => gpui_kit_assets::IconName::Rocket,
+        "bug" => gpui_kit_assets::IconName::Bug,
+        "globe" => gpui_kit_assets::IconName::Globe,
+        "star" => gpui_kit_assets::IconName::Star,
+        "book-open" => gpui_kit_assets::IconName::BookOpen,
+        "bot" => gpui_kit_assets::IconName::Bot,
+        "building-2" => gpui_kit_assets::IconName::Building2,
+        "palette" => gpui_kit_assets::IconName::Palette,
+        "database" => gpui_kit_assets::IconName::Database,
+        "shield" => gpui_kit_assets::IconName::Shield,
+        _ => return None,
+    };
+    Some(Icon::new(icon))
+}
+
 /// The color of the status dot of a column, a card or the task dialog.
 pub fn status_color(status: Status, cx: &App) -> Hsla {
     match status {
@@ -119,9 +142,28 @@ pub fn question_color() -> Hsla {
 
 /// A stable color for the square of a project in the sidebar.
 pub fn project_color(key: &str) -> Hsla {
-    const COLORS: [u32; 8] = [0x5e6ad2, 0x4cb782, 0xf2994a, 0xeb5757, 0x26b5ce, 0xbb87fc, 0xf2c94c, 0x95a2b3];
+    hex(project_color_hex(key))
+}
+
+/// The color of a project: its `color` when set, else the stable color of the key (G-62).
+pub fn project_color_of(key: &str, color: &str) -> Hsla {
+    parse_hex(color).unwrap_or_else(|| project_color(key))
+}
+
+/// The color that `project_color` gives to `key`, as `#rrggbb`.
+fn project_color_hex(key: &str) -> u32 {
     let sum = key.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
-    hex(COLORS[sum % COLORS.len()])
+    parse_hex_u32(kartaro_core::PROJECT_COLORS[sum % kartaro_core::PROJECT_COLORS.len()]).unwrap_or(ACCENT)
+}
+
+/// The color of `#rrggbb`, or `None` when the text is not a color.
+pub fn parse_hex(text: &str) -> Option<Hsla> {
+    parse_hex_u32(text).map(hex)
+}
+
+fn parse_hex_u32(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix('#')?;
+    (digits.len() == 6).then(|| u32::from_str_radix(digits, 16).ok()).flatten()
 }
 
 #[cfg(test)]

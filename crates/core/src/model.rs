@@ -126,7 +126,33 @@ pub struct Project {
     pub paused: bool,
     /// Maximum cards in `doing` of the project. 0 = no limit.
     pub wip_limit: i64,
+    /// The icon of the project from `PROJECT_ICONS`. Empty = the first letter (G-59).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    /// The color of the project from `PROJECT_COLORS`. Empty = the color from the key (G-62).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color: String,
 }
+
+/// The icons that a project can use (G-59). The names match the icon assets of the GUI.
+pub const PROJECT_ICONS: [&str; 12] = [
+    "folder",
+    "kanban",
+    "rocket",
+    "bug",
+    "globe",
+    "star",
+    "book-open",
+    "bot",
+    "building-2",
+    "palette",
+    "database",
+    "shield",
+];
+
+/// The colors that a project can use (G-62), as `#rrggbb`.
+pub const PROJECT_COLORS: [&str; 8] =
+    ["#5e6ad2", "#4cb782", "#f2994a", "#eb5757", "#26b5ce", "#bb87fc", "#f2c94c", "#95a2b3"];
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Task {

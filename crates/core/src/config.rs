@@ -44,6 +44,10 @@ fn default_my_tasks_query() -> String {
     "is:human is:open".into()
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// The `[gui]` section: the theme, the statuses that wait for the user, the "My tasks" query
 /// and the Quick add shortcut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +83,9 @@ pub struct GuiConfig {
     /// Play a system sound when an agent asks a question, sends a card to review or a lease expires (G-42).
     #[serde(default)]
     pub sounds: bool,
+    /// Show the confetti when a move of the user empties the review column (G-42).
+    #[serde(default = "default_true")]
+    pub celebrations: bool,
     /// The time the user last opened the activity bell. `None` = never opened (G-44).
     #[serde(default)]
     pub activity_seen_at: Option<i64>,
@@ -98,6 +105,7 @@ impl Default for GuiConfig {
             window_height: None,
             last_view: None,
             sounds: false,
+            celebrations: true,
             activity_seen_at: None,
         }
     }
@@ -233,6 +241,16 @@ mod tests {
         cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
         assert_eq!(cfg.prompt_for("pi"), "Do {ref}");
         assert_eq!(fill_prompt("Do {ref} now", "api#1"), "Do api#1 now");
+    }
+
+    #[test]
+    fn celebration_is_on_by_default() {
+        let cfg: Config = toml::from_str("").unwrap();
+        assert!(cfg.gui.celebrations);
+        let cfg: Config = toml::from_str("[gui]\nsounds = true\n").unwrap();
+        assert!(cfg.gui.celebrations);
+        let cfg: Config = toml::from_str("[gui]\ncelebrations = false\n").unwrap();
+        assert!(!cfg.gui.celebrations);
     }
 
     #[test]

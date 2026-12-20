@@ -325,7 +325,7 @@ fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Projec
         "SELECT p.id, p.key, p.name, p.agents_can_finish,
                 (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)),
                 (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed')),
-                p.archived, p.paused, p.wip_limit
+                p.archived, p.paused, p.wip_limit, p.icon, p.color
          FROM projects p {where_sql} ORDER BY p.position, p.id"
     );
     let mut stmt = conn.prepare_cached(&sql)?;
@@ -343,6 +343,8 @@ fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Projec
             archived: r.get(6)?,
             paused: r.get(7)?,
             wip_limit: r.get(8)?,
+            icon: r.get(9)?,
+            color: r.get(10)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -691,6 +693,36 @@ impl Service {
         let p = find_project(&tx, key)?;
         tx.execute("UPDATE projects SET wip_limit = ?1 WHERE id = ?2", params![limit, p.id])?;
         record(&tx, "project.wip_limit", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets the icon of a project. An empty value gives the first letter. Returns an error
+    /// for a name that is not in `PROJECT_ICONS` (G-59).
+    pub fn set_project_icon(&mut self, key: &str, icon: &str) -> Result<(), Error> {
+        let icon = icon.trim();
+        if !icon.is_empty() && !crate::PROJECT_ICONS.contains(&icon) {
+            return Err(Error::Invalid(format!("unknown project icon '{icon}'")));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET icon = ?1 WHERE id = ?2", params![icon, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets the color of a project. An empty value gives the color from the key. Returns an
+    /// error for a value that is not in `PROJECT_COLORS` (G-62).
+    pub fn set_project_color(&mut self, key: &str, color: &str) -> Result<(), Error> {
+        let color = color.trim();
+        if !color.is_empty() && !crate::PROJECT_COLORS.contains(&color) {
+            return Err(Error::Invalid(format!("unknown project color '{color}'")));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET color = ?1 WHERE id = ?2", params![color, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
         tx.commit()?;
         Ok(())
     }

@@ -21,9 +21,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Keystroke, PathPromptOptions,
-    Pixels, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions, deferred, div, point,
-    px,
+    AnyElement, AnyView, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, Keystroke,
+    PathPromptOptions, Pixels, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions,
+    deferred, div, point, px,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
@@ -256,7 +256,6 @@ pub struct KartaroApp {
     project_name_input: Entity<InputState>,
     my_tasks_input: Entity<InputState>,
     wip_limit_input: Entity<InputState>,
-    quick_add_input: Entity<InputState>,
     title_input: Entity<InputState>,
     tags_input: Entity<InputState>,
     waits_input: Entity<InputState>,
@@ -321,6 +320,12 @@ pub struct KartaroApp {
     activity: Vec<ActivityItem>,
     activity_open: bool,
     activity_filter: activity::ActivityFilter,
+    /// `true` while the Quick add shortcut field waits for the keys (G-57).
+    shortcut_recording: bool,
+    /// The action that the confirmation dialog of a Done or Closed column runs (G-58).
+    column_action: Option<dialogs::ColumnAction>,
+    /// The project that the rename dialog changes (G-62).
+    project_edit_key: Option<String>,
     /// Show the Agents section first when Settings opens from the empty state (G-45).
     settings_agents_first: bool,
     /// One prompt field per agent of the board for "Send to agent" (G-46).
@@ -368,7 +373,6 @@ impl KartaroApp {
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
         let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
-        let quick_add_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example cmd-shift-k"));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
         let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
@@ -398,11 +402,6 @@ impl KartaroApp {
             cx.subscribe_in(&my_tasks_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_my_tasks_query(cx);
-                }
-            }),
-            cx.subscribe_in(&quick_add_input, window, |this, _, ev: &InputEvent, _, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.save_quick_add(cx);
                 }
             }),
             cx.subscribe_in(&step_input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -439,6 +438,15 @@ impl KartaroApp {
             }
         }));
 
+        // Take the next keys while the Quick add shortcut field waits for them (G-57).
+        let weak_shortcut = cx.weak_entity();
+        subs.push(cx.intercept_keystrokes(move |event, _, cx| {
+            let Some(this) = weak_shortcut.upgrade() else { return };
+            if this.update(cx, |app, cx| app.on_shortcut_key(&event.keystroke, cx)) {
+                cx.stop_propagation();
+            }
+        }));
+
         let (config, config_error) = match config {
             Ok(c) => (c, None),
             Err(e) => (Config::default(), Some(e)),
@@ -446,8 +454,6 @@ impl KartaroApp {
         let theme = opts.theme.unwrap_or(config.gui.theme);
         my_tasks_input.update(cx, |s, cx| s.set_value(config.gui.my_tasks_query.clone(), window, cx));
         let quick_add_shortcut = config.gui.quick_add_shortcut();
-        quick_add_input
-            .update(cx, |s, cx| s.set_value(config.gui.quick_add_shortcut.clone().unwrap_or_default(), window, cx));
         theme::apply(theme, Some(window), cx);
         crate::mark("theme");
 
@@ -476,7 +482,6 @@ impl KartaroApp {
             project_name_input,
             my_tasks_input,
             wip_limit_input,
-            quick_add_input,
             title_input,
             tags_input,
             waits_input,
@@ -511,6 +516,9 @@ impl KartaroApp {
             activity: Vec::new(),
             activity_open: false,
             activity_filter: activity::ActivityFilter::All,
+            shortcut_recording: false,
+            column_action: None,
+            project_edit_key: None,
             settings_agents_first: false,
             prompt_inputs: Vec::new(),
             floating: None,
@@ -803,6 +811,9 @@ impl KartaroApp {
 
     /// Starts the 1.5 s confetti after a human move that empties the review column (G-42).
     fn celebrate(&mut self, cx: &mut Context<Self>) {
+        if !self.config.gui.celebrations {
+            return;
+        }
         let start = Instant::now();
         self.celebration_start = Some(start);
         cx.notify();
@@ -1264,6 +1275,35 @@ impl KartaroApp {
         }
     }
 
+    /// Moves the visible cards of Done to Closed (G-58).
+    pub(super) fn send_done_to_closed(&mut self, cx: &mut Context<Self>) {
+        let references: Vec<String> = self.columns[Status::Done.index()].iter().map(|t| t.reference.clone()).collect();
+        if references.is_empty() {
+            return;
+        }
+        self.batch(cx, |this, cx| {
+            for reference in references {
+                this.move_task_record(&reference, Status::Closed, cx, |svc| {
+                    svc.place_task(&reference, Status::Closed, None)
+                });
+            }
+        });
+    }
+
+    /// Deletes the visible cards of Closed (G-58).
+    pub(super) fn delete_closed_cards(&mut self, cx: &mut Context<Self>) {
+        let references: Vec<String> =
+            self.columns[Status::Closed.index()].iter().map(|t| t.reference.clone()).collect();
+        if references.is_empty() {
+            return;
+        }
+        self.batch(cx, |this, cx| {
+            for reference in references {
+                this.write(cx, |svc| svc.delete_task(&Actor::Human, &reference));
+            }
+        });
+    }
+
     /// Opens the macOS folder dialog and links the git remote of that folder to the project.
     fn pick_repo_folder(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.project().map(|p| p.key.clone()) else { return };
@@ -1529,6 +1569,23 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Adds or removes `status` from the statuses that wait for the user (G-56).
+    pub(super) fn toggle_waiting_status(&mut self, status: Status, cx: &mut Context<Self>) {
+        let mut clicked: Vec<usize> = Status::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(_, s)| self.config.gui.waiting_statuses.contains(s))
+            .map(|(i, _)| i)
+            .collect();
+        match clicked.iter().position(|i| Status::ALL[*i] == status) {
+            Some(pos) => {
+                clicked.remove(pos);
+            }
+            None => clicked.push(status.index()),
+        }
+        self.set_waiting_statuses(&clicked, cx);
+    }
+
     /// Saves the "My tasks" query in `config.toml` and reloads the board.
     pub(super) fn save_my_tasks_query(&mut self, cx: &mut Context<Self>) {
         self.config.gui.my_tasks_query = self.my_tasks_input.read(cx).value().trim().to_string();
@@ -1568,21 +1625,39 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Saves the global Quick add shortcut in `config.toml` and registers it.
-    pub(super) fn save_quick_add(&mut self, cx: &mut Context<Self>) {
-        let text = self.quick_add_input.read(cx).value().trim().to_string();
-        let shortcut = (!text.is_empty()).then_some(text);
-        if let Some(s) = &shortcut
-            && !crate::menubar::is_valid_shortcut(s)
-        {
-            return self.error("Use a modifier and a key, for example cmd-shift-k", cx);
-        }
+    /// Saves the global Quick add shortcut in `config.toml` and registers it (G-57).
+    pub(super) fn set_quick_add(&mut self, shortcut: Option<String>, cx: &mut Context<Self>) {
         self.config.gui.quick_add_shortcut = shortcut;
         if let Err(e) = config::save(&db::home_dir(), &self.config) {
             self.error(e.to_string(), cx);
         }
         crate::menubar::set_quick_add(self.config.gui.quick_add_shortcut().as_deref());
         cx.notify();
+    }
+
+    /// Handles the next key while the Quick add shortcut field waits for the keys (G-57).
+    /// Returns `true` when the key belongs to the field.
+    pub(super) fn on_shortcut_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if !self.shortcut_recording {
+            return false;
+        }
+        match keystroke.key.to_ascii_lowercase().as_str() {
+            "escape" => {
+                self.shortcut_recording = false;
+                cx.notify();
+            }
+            "backspace" | "delete" if !has_shortcut_modifier(&keystroke.modifiers) => {
+                self.shortcut_recording = false;
+                self.set_quick_add(None, cx);
+            }
+            _ => {
+                if let Some(text) = shortcut_text(keystroke) {
+                    self.shortcut_recording = false;
+                    self.set_quick_add(Some(text), cx);
+                }
+            }
+        }
+        true
     }
 
     /// Adds `term` to the filter box, or removes it when it is already there, and reloads the board (G-33).
@@ -1679,10 +1754,13 @@ impl KartaroApp {
         let (icon, title): (Icon, String) = match self.scope {
             Some(Scope::Inbox) => (IconName::Inbox.into(), "Waiting for me".into()),
             Some(Scope::MyTasks) => (IconName::User.into(), "My tasks".into()),
-            _ => (
-                gpui_kit_assets::IconName::Kanban.into(),
-                self.project().map(|p| p.name.clone()).unwrap_or_else(|| "No project".into()),
-            ),
+            _ => {
+                let icon = self
+                    .project()
+                    .and_then(|p| theme::project_icon(&p.icon))
+                    .unwrap_or_else(|| Icon::new(gpui_kit_assets::IconName::Kanban));
+                (icon, self.project().map(|p| p.name.clone()).unwrap_or_else(|| "No project".into()))
+            }
         };
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
@@ -2085,6 +2163,15 @@ impl Render for KartaroApp {
                     .child(h_flex().flex_1().min_h_0().child(board)),
             )
             .children(palette)
+            .children(self.activity_open.then(|| {
+                // A click outside the panel closes it (G-54). The panel stops the propagation.
+                div().id("activity-backdrop").absolute().inset_0().on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.activity_open = false;
+                        cx.notify();
+                    },
+                ))
+            }))
             .children(self.activity_open.then(|| self.render_activity_panel(cx)))
             .children(toast)
             .children(celebration);
@@ -2329,9 +2416,49 @@ fn autocomplete_key(keystroke: &Keystroke) -> Option<&'static str> {
     }
 }
 
+/// `true` when the modifiers include one that a global shortcut needs (G-57).
+fn has_shortcut_modifier(m: &gpui::Modifiers) -> bool {
+    m.platform || m.control || m.alt
+}
+
+/// The `config.toml` text of a keystroke, for example `cmd-shift-k` (G-57). `None` when the
+/// keystroke cannot be a global shortcut.
+fn shortcut_text(keystroke: &Keystroke) -> Option<String> {
+    let m = &keystroke.modifiers;
+    if !has_shortcut_modifier(m) || keystroke.key.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    for (set, name) in [(m.platform, "cmd-"), (m.control, "ctrl-"), (m.alt, "alt-"), (m.shift, "shift-")] {
+        if set {
+            text.push_str(name);
+        }
+    }
+    text.push_str(&keystroke.key.to_ascii_lowercase());
+    crate::menubar::is_valid_shortcut(&text).then_some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn makes_the_text_of_a_shortcut() {
+        let key = Keystroke {
+            modifiers: gpui::Modifiers { platform: true, shift: true, ..Default::default() },
+            key: "k".into(),
+            key_char: None,
+        };
+        assert_eq!(shortcut_text(&key).as_deref(), Some("cmd-shift-k"));
+        let plain = Keystroke { key: "k".into(), ..Default::default() };
+        assert!(shortcut_text(&plain).is_none());
+        let no_key = Keystroke {
+            modifiers: gpui::Modifiers { platform: true, ..Default::default() },
+            key: String::new(),
+            key_char: None,
+        };
+        assert!(shortcut_text(&no_key).is_none());
+    }
 
     #[test]
     fn splits_filter_terms_with_quotes() {

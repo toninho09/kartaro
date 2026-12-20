@@ -6,17 +6,50 @@ use std::process::Command;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, px};
 use gpui_component::WindowExt;
-use gpui_component::button::{Button, ButtonGroup, ButtonVariants};
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::connect::{self, ConnectState, ConnectTarget};
 use kartaro_core::{Actor, Status};
 
 use super::{KartaroApp, section_label};
 use crate::theme;
+
+/// The keys of a shortcut for the display, for example `["⌘", "⇧", "K"]` (G-57).
+fn shortcut_caps(text: &str) -> Vec<String> {
+    text.split('-')
+        .filter(|part| !part.is_empty())
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "cmd" => "⌘".to_string(),
+            "ctrl" => "⌃".to_string(),
+            "alt" => "⌥".to_string(),
+            "shift" => "⇧".to_string(),
+            "space" => "Space".to_string(),
+            "enter" | "return" => "↩".to_string(),
+            "tab" => "⇥".to_string(),
+            "backspace" => "⌫".to_string(),
+            "escape" => "Esc".to_string(),
+            other => other.to_uppercase(),
+        })
+        .collect()
+}
+
+/// One key of the shortcut display (G-57).
+fn key_cap(text: String, cx: &gpui::App) -> impl IntoElement + use<> {
+    div()
+        .px_1p5()
+        .py_0p5()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().muted)
+        .text_xs()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child(text)
+}
 
 /// One row of Settings → Agents (G-40).
 pub(super) struct AgentRow {
@@ -30,37 +63,43 @@ pub(super) struct AgentRow {
 
 impl KartaroApp {
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut group = ButtonGroup::new("theme").outline().small();
+        let mut group = h_flex().gap_1();
         for (i, choice) in ThemeChoice::ALL.into_iter().enumerate() {
             let icon: Icon = match choice {
                 ThemeChoice::Light => IconName::Sun.into(),
                 ThemeChoice::Dark => IconName::Moon.into(),
                 ThemeChoice::System => gpui_kit_assets::IconName::Monitor.into(),
             };
-            group = group
-                .child(Button::new(("theme", i)).icon(icon).label(theme::label(choice)).selected(self.theme == choice));
+            let picked = self.theme == choice;
+            group = group.child(
+                Button::new(("theme", i))
+                    .icon(icon)
+                    .label(theme::label(choice))
+                    .when(picked, |b| b.primary())
+                    .when(!picked, |b| b.outline())
+                    .small()
+                    .on_click(cx.listener(move |this, _, window, cx| this.set_theme(choice, window, cx))),
+            );
         }
-        let group = group.on_click(cx.listener(|this, clicked: &Vec<usize>, window, cx| {
-            if let Some(choice) = clicked.first().and_then(|i| ThemeChoice::ALL.get(*i)) {
-                this.set_theme(*choice, window, cx);
-            }
-        }));
 
-        let mut waiting = ButtonGroup::new("waiting-statuses").outline().small().multiple(true);
+        let mut waiting = h_flex().gap_1();
         for (i, status) in Status::ALL.into_iter().enumerate() {
+            let picked = self.config.gui.waiting_statuses.contains(&status);
             waiting = waiting.child(
                 Button::new(("waiting", i))
                     .label(status.label())
-                    .selected(self.config.gui.waiting_statuses.contains(&status)),
+                    .when(picked, |b| b.primary())
+                    .when(!picked, |b| b.outline())
+                    .small()
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_waiting_status(status, cx))),
             );
         }
-        let waiting =
-            waiting.on_click(cx.listener(|this, clicked: &Vec<usize>, _, cx| this.set_waiting_statuses(clicked, cx)));
 
         let project = self.project().map(|p| {
             let key = p.key.clone();
             let archive_key = p.key.clone();
             let wip_key = p.key.clone();
+            let icon_key = p.key.clone();
             let archived = p.archived;
             let mut repos = v_flex().gap_1();
             if p.repos.is_empty() {
@@ -97,6 +136,41 @@ impl KartaroApp {
                                 .text_color(cx.theme().muted_foreground)
                                 .child(format!("Task IDs keep the key {}.", p.key)),
                         ),
+                )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_sm().child("Icon"))
+                        .child(
+                            h_flex().gap_1().flex_wrap().children(
+                                std::iter::once(("".to_string(), None))
+                                    .chain(
+                                        kartaro_core::PROJECT_ICONS
+                                            .into_iter()
+                                            .map(|name| (name.to_string(), theme::project_icon(name))),
+                                    )
+                                    .enumerate()
+                                    .map(|(i, (name, icon))| {
+                                        let picked = p.icon == name;
+                                        let button = Button::new(("project-icon", i))
+                                            .small()
+                                            .when(picked, |b| b.primary())
+                                            .when(!picked, |b| b.outline());
+                                        let button = match icon {
+                                            Some(icon) => button.icon(icon).tooltip(name.clone()),
+                                            None => button.label("Letter"),
+                                        };
+                                        let button_key = icon_key.clone();
+                                        let button_name = name.clone();
+                                        button.on_click(cx.listener(move |this, _, _, cx| {
+                                            this.save_project_icon(&button_key, &button_name, cx);
+                                        }))
+                                    }),
+                            ),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                            "The icon shows in the sidebar and the header. \"Letter\" shows the first letter of the key.",
+                        )),
                 )
                 .child(
                     h_flex()
@@ -358,6 +432,23 @@ impl KartaroApp {
                                 .on_click(cx.listener(move |this, value: &bool, _, cx| this.set_sounds(*value, cx))),
                         ),
                 )
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            v_flex().flex_1().child(div().text_sm().child("Celebration")).child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Show confetti when a move empties the Review column."),
+                            ),
+                        )
+                        .child(
+                            Switch::new("celebrations").checked(self.config.gui.celebrations).on_click(
+                                cx.listener(move |this, value: &bool, _, cx| this.set_celebrations(*value, cx)),
+                            ),
+                        ),
+                )
                 .into_any_element();
         let waiting_section =
             v_flex()
@@ -389,21 +480,53 @@ impl KartaroApp {
                     .child("Uses the search syntax. An empty query hides the view."),
             )
             .into_any_element();
+        let shortcut = self.config.gui.quick_add_shortcut();
+        let recording = self.shortcut_recording;
+        let accent = theme::hex(theme::ACCENT);
+        let mut recorder = h_flex()
+            .id("quick-add-shortcut")
+            .w(px(320.))
+            .h(px(32.))
+            .flex_none()
+            .px_2()
+            .gap_1()
+            .items_center()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(if recording { accent } else { cx.theme().border })
+            .bg(cx.theme().input_background())
+            .cursor_pointer()
+            .hover(|d| d.border_color(accent))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.shortcut_recording = true;
+                cx.notify();
+            }));
+        if recording {
+            recorder = recorder.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Press the keys…"));
+        } else if let Some(text) = &shortcut {
+            for cap in shortcut_caps(text) {
+                recorder = recorder.child(key_cap(cap, cx));
+            }
+        } else {
+            recorder = recorder.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Not set"));
+        }
+        let mut row = h_flex().gap_2().child(recorder);
+        if shortcut.is_some() && !recording {
+            row = row.child(
+                Button::new("clear-quick-add")
+                    .label("Clear")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.set_quick_add(None, cx))),
+            );
+        }
         let quick_add_section = v_flex()
             .gap_3()
             .child(section_label("Quick add", cx))
             .child(div().text_sm().child("Global shortcut"))
-            .child(
-                h_flex().gap_2().child(div().flex_1().child(Input::new(&self.quick_add_input))).child(
-                    Button::new("save-quick-add")
-                        .label("Save")
-                        .primary()
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.save_quick_add(cx))),
-                ),
-            )
+            .child(row)
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                "Opens a small window that adds a card to Backlog. Use a modifier and a key, for example cmd-shift-k. Empty turns it off.",
+                "Click the field and press a key combination, for example cmd-shift-k. Esc cancels. Backspace clears.",
             ))
             .into_any_element();
         let agents = agents.into_any_element();
@@ -475,6 +598,15 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Turns the celebration on or off and saves `config.toml` (G-42).
+    pub(super) fn set_celebrations(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.gui.celebrations = on;
+        if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn save_wip_limit(&mut self, key: &str, cx: &mut Context<Self>) {
         let text = self.wip_limit_input.read(cx).value().trim().to_string();
         let value: i64 = match text.parse() {
@@ -488,6 +620,16 @@ impl KartaroApp {
         let Some(key) = self.project().map(|p| p.key.clone()) else { return };
         let name = self.project_name_input.read(cx).value().trim().to_string();
         self.write(cx, |svc| svc.rename_project(&key, &name));
+    }
+
+    /// Saves the icon of the project. An empty name gives the first letter (G-59).
+    pub(super) fn save_project_icon(&mut self, key: &str, icon: &str, cx: &mut Context<Self>) {
+        self.write(cx, |svc| svc.set_project_icon(key, icon));
+    }
+
+    /// Saves the color of the project. An empty value gives the color from the key (G-62).
+    pub(super) fn save_project_color(&mut self, key: &str, color: &str, cx: &mut Context<Self>) {
+        self.write(cx, |svc| svc.set_project_color(key, color));
     }
 
     pub(super) fn delete_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {

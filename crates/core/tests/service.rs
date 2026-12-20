@@ -786,6 +786,38 @@ fn wip_limit_is_set_by_a_human() {
 }
 
 #[test]
+fn project_icon_is_from_the_list() {
+    let mut s = setup();
+    assert_eq!(s.project("api").unwrap().icon, "");
+    let before = s.last_seq().unwrap();
+    s.set_project_icon("api", "rocket").unwrap();
+    assert_eq!(s.project("api").unwrap().icon, "rocket");
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "project.updated");
+    let err = s.set_project_icon("api", "unknown").unwrap_err();
+    assert!(matches!(err, Error::Invalid(_)), "{err}");
+    s.set_project_icon("api", "").unwrap();
+    assert_eq!(s.project("api").unwrap().icon, "");
+    assert!(s.set_project_icon("nope", "rocket").is_err());
+}
+
+#[test]
+fn project_color_is_from_the_list() {
+    let mut s = setup();
+    assert_eq!(s.project("api").unwrap().color, "");
+    let before = s.last_seq().unwrap();
+    s.set_project_color("api", "#4cb782").unwrap();
+    assert_eq!(s.project("api").unwrap().color, "#4cb782");
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(s.set_project_color("api", "#123456"), Err(Error::Invalid(_))));
+    s.set_project_color("api", "").unwrap();
+    assert_eq!(s.project("api").unwrap().color, "");
+    assert!(s.set_project_color("nope", "#4cb782").is_err());
+}
+
+#[test]
 fn next_task_stops_at_the_wip_limit() {
     let mut s = setup();
     let api = s.project("api").unwrap();

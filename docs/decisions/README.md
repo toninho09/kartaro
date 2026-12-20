@@ -116,6 +116,18 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-48 | 2026-12-19 | Accepted | Floating card window (320×400 `PopUp`): title, status, owner, age, last 20 comments and log lines; one window; menu and palette entry. |
 | G-50 | 2026-12-19 | Accepted | Done and Closed collapsed to a 48 px strip in all projects and views; click opens, header click closes; drag expands; session only. |
 | G-51 | 2026-12-20 | Accepted | Review fixes in the GUI: real menu bar count, drag anchor, normalized Undo, dialog sequence and tag cleanup. |
+| G-52 | 2026-12-20 | Accepted | `[gui] celebrations` is on by default; Settings → Appearance has a switch that turns the confetti off. |
+| G-53 | 2026-12-20 | Accepted | Collapsed Done and Closed strips show a status icon, vertical letters and a count pill, with a status tint. |
+| G-54 | 2026-12-20 | Accepted | A click outside the activity panel closes it. |
+| G-55 | 2026-12-20 | Accepted | The task dialog title has 28 px of right padding, so "…" clears the "×". |
+| G-56 | 2026-12-20 | Accepted | Selected theme and waiting status buttons are `primary` (accent, white text); unselected are `outline`. |
+| G-57 | 2026-12-20 | Accepted | The Quick add shortcut is a record field with key caps; Esc cancels, Backspace clears. |
+| G-58 | 2026-12-20 | Accepted | Right click on Done sends its cards to Closed; right click on Closed deletes its cards; both ask for a confirmation. |
+| G-59 | 2026-12-20 | Accepted | `projects.icon` from a fixed set of 12; Settings picker; icon in the sidebar square and the header. |
+| G-60 | 2026-12-20 | Accepted | The Dock icon is the embedded `assets/icon.png`, set with `NSApplication::setApplicationIconImage`. |
+| G-61 | 2026-12-20 | Accepted | The menu bar item uses the template `assets/menubar.png` (kanban bars), not the SF Symbol `checklist`. |
+| G-62 | 2026-12-20 | Accepted | Right click on a project: rename dialog, icon submenu, color submenu; `projects.color` from 8 colors. |
+| G-63 | 2026-12-20 | Accepted | Right click on a card opens the items of the task dialog "…" menu. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

@@ -16,7 +16,7 @@ Add new migrations at the end. Do not edit old entries.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `projects` | `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number`, `archived`, `paused`, `wip_limit` | `next_number` gives the task numbers. `archived` hides the project from the sidebar and the lists. `paused` stops new task claims by agents (P-14). `wip_limit` is the maximum cards in `doing`, 0 = no limit (P-17). |
+| `projects` | `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number`, `archived`, `paused`, `wip_limit`, `icon`, `color` | `next_number` gives the task numbers. `archived` hides the project from the sidebar and the lists. `paused` stops new task claims by agents (P-14). `wip_limit` is the maximum cards in `doing`, 0 = no limit (P-17). `icon` is a name from `PROJECT_ICONS`; empty shows the first letter of the key (G-59). `color` is a value from `PROJECT_COLORS`; empty uses the color from the key (G-62). |
 | `project_repos` | `project_id`, `remote` UNIQUE | One project can have many repo identities. |
 | `tasks` | `id`, `project_id`, `number`, `title`, `description`, `status`, `position` REAL, `priority` NULL, `human_only`, `owner` NULL, `created_by`, `created_at`, `updated_at`, `status_at`, `steps`, `lease_at` NULL, `seen_at` NULL | UNIQUE (`project_id`, `number`). `status_at` is the time the task entered the current status. `steps` is JSON `[{text, done}]` (migration 7). `lease_at` is the time of the last signal from the owner agent (migration 9, P-15). `seen_at` is the time the human last opened the task; NULL = never opened (migration 12, G-43). |
 | `task_tags` | `task_id`, `tag` | Lowercase. No `#`. |
@@ -41,7 +41,6 @@ The visible ID is `<project key>#<number>`, for example `api#12`.
 A project key does not change after creation. `rename_project` changes only `name`. Task IDs keep the key.
 
 Migration 4 added `projects.archived` (`0` = no, `1` = yes). Old projects start as not archived.
-
 Migration 8 added `projects.paused` (`0` = no, `1` = yes). Old projects start as not paused.
 
 Migration 9 added `tasks.lease_at` (unix time, NULL = no lease). Old tasks start with NULL.
@@ -54,6 +53,8 @@ Migration 12 added `tasks.seen_at` (G-43).
 Migration 14 rejects invalid task statuses on insert and update.
 Migration 15 adds `events.human_move` so the GUI can skip notifications for human moves.
 Migration 16 adds `events.project_key`, so a `project.deleted` event keeps the project key.
+Migration 17 adds `projects.icon` (empty = the first letter, G-59).
+Migration 18 adds `projects.color` (empty = the color from the key, G-62).
 
 Migration 13 added the `attachments` table (P-19). The attachment files are in `files/` next to the database (`~/.kartaro/files` by default).
 

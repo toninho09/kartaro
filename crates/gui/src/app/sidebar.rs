@@ -3,6 +3,7 @@
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, ElementId, SharedString, Window, div, px};
+use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 
 use super::palette::Cmd;
@@ -16,11 +17,12 @@ impl KartaroApp {
         let order: Vec<String> = self.projects.iter().map(|p| p.key.clone()).collect();
         for p in &self.projects {
             let letter = p.key.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+            let icon = theme::project_icon(&p.icon);
             let mark = div()
                 .size(px(18.))
                 .flex_none()
                 .rounded(px(5.))
-                .bg(theme::project_color(&p.key))
+                .bg(theme::project_color_of(&p.key, &p.color))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -28,11 +30,17 @@ impl KartaroApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(gpui::white())
                 .when(p.paused, |d| d.child(Icon::new(IconName::Pause).xsmall().text_color(gpui::white())))
-                .when(!p.paused, |d| d.child(letter));
+                .when(!p.paused, |d| match icon {
+                    Some(icon) => d.child(icon.xsmall().text_color(gpui::white())),
+                    None => d.child(letter),
+                });
             let drag = DraggedProject { key: p.key.clone().into(), name: p.name.clone().into() };
             let target = p.key.clone();
             let drop_target = target.clone();
             let drop_order = order.clone();
+            let weak = cx.entity().downgrade();
+            let menu_key = p.key.clone();
+            let menu_name = p.name.clone();
             projects = projects.child(
                 nav_item(
                     ("project", p.id as u64).into(),
@@ -56,7 +64,10 @@ impl KartaroApp {
                     if dragged != target {
                         this.reorder_project(dragged, Some(target.as_str()), cx);
                     }
-                })),
+                }))
+                .context_menu(move |menu, window, cx| {
+                    project_menu(menu, menu_key.clone(), menu_name.clone(), weak.clone(), window, cx)
+                }),
             );
         }
         let end_drop = h_flex()
@@ -142,6 +153,72 @@ impl KartaroApp {
                     ),
             )
     }
+}
+
+/// The labels of `PROJECT_COLORS` (G-62).
+const COLOR_NAMES: [&str; 8] = ["Accent", "Green", "Orange", "Red", "Cyan", "Purple", "Yellow", "Gray"];
+
+/// The context menu of a project: rename, icon and color (G-62).
+fn project_menu(
+    mut menu: PopupMenu,
+    key: String,
+    name: String,
+    app: gpui::WeakEntity<KartaroApp>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let rename_app = app.clone();
+    let rename_key = key.clone();
+    menu = menu.item(PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
+        let rename_key = rename_key.clone();
+        let name = name.clone();
+        let _ = rename_app.update(cx, |this, cx| this.open_rename_project(rename_key, name, window, cx));
+    }));
+
+    let icon_app = app.clone();
+    let icon_key = key.clone();
+    menu = menu.submenu("Icon", window, cx, move |mut menu, _, _| {
+        let letter_app = icon_app.clone();
+        let letter_key = icon_key.clone();
+        menu = menu.item(PopupMenuItem::new("Letter").on_click(move |_, _, cx| {
+            let letter_key = letter_key.clone();
+            let _ = letter_app.update(cx, |this, cx| this.save_project_icon(&letter_key, "", cx));
+        }));
+        for name in kartaro_core::PROJECT_ICONS {
+            let item_app = icon_app.clone();
+            let item_key = icon_key.clone();
+            let mut item = PopupMenuItem::new(name);
+            if let Some(icon) = theme::project_icon(name) {
+                item = item.icon(icon);
+            }
+            menu = menu.item(item.on_click(move |_, _, cx| {
+                let item_key = item_key.clone();
+                let _ = item_app.update(cx, |this, cx| this.save_project_icon(&item_key, name, cx));
+            }));
+        }
+        menu
+    });
+
+    let color_app = app.clone();
+    let color_key = key;
+    menu = menu.submenu("Color", window, cx, move |mut menu, _, _| {
+        let auto_app = color_app.clone();
+        let auto_key = color_key.clone();
+        menu = menu.item(PopupMenuItem::new("From key").on_click(move |_, _, cx| {
+            let auto_key = auto_key.clone();
+            let _ = auto_app.update(cx, |this, cx| this.save_project_color(&auto_key, "", cx));
+        }));
+        for (name, color) in COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS) {
+            let item_app = color_app.clone();
+            let item_key = color_key.clone();
+            menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                let item_key = item_key.clone();
+                let _ = item_app.update(cx, |this, cx| this.save_project_color(&item_key, color, cx));
+            }));
+        }
+        menu
+    });
+    menu
 }
 
 /// A sidebar row: icon and label. The caller adds the click handler.

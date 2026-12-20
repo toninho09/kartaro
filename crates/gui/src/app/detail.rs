@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, Textarea};
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
@@ -69,64 +69,19 @@ impl KartaroApp {
         let status = t.status;
         let project = t.project.clone();
         let weak = cx.entity().downgrade();
-        let weak_markdown = weak.clone();
-        let weak_send = weak.clone();
-        let weak_float = weak.clone();
-        let copy_reference = reference.clone();
-        let float_reference = reference.clone();
-        let prompts: Vec<(String, String)> = self
-            .svc
-            .agents()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|agent| {
-                let text = config::fill_prompt(&self.config.prompt_for(&agent), &reference);
-                (agent, text)
-            })
-            .collect();
+        let prompts = self.task_prompts(&reference);
+        let menu_reference = reference.clone();
         let more = Button::new("detail-more").icon(IconName::Ellipsis).ghost().xsmall().tooltip("More").dropdown_menu(
-            move |mut menu, window, cx| {
-                let weak_ref = weak.clone();
-                let weak_md = weak_markdown.clone();
-                let weak_float = weak_float.clone();
-                let copy_ref = copy_reference.clone();
-                let float_ref = float_reference.clone();
-                menu = menu
-                    .item(PopupMenuItem::new("Copy reference").on_click(move |_, _, cx| {
-                        let copy_ref = copy_ref.clone();
-                        let _ = weak_ref.update(cx, |this, cx| this.copy_text(&copy_ref, cx));
-                    }))
-                    .item(PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
-                        let _ = weak_md.update(cx, |this, cx| this.copy_markdown(cx));
-                    }))
-                    .item(PopupMenuItem::new("Open in floating window").on_click(move |_, _, cx| {
-                        let reference = float_ref.clone();
-                        let _ = weak_float.update(cx, |this, cx| this.open_floating(&reference, cx));
-                    }));
-                // One item per agent of the board: copies the prompt with `{ref}` replaced (G-46).
-                if !prompts.is_empty() {
-                    let prompts = prompts.clone();
-                    let weak_send = weak_send.clone();
-                    menu = menu.submenu("Send to agent", window, cx, move |mut menu, _, _| {
-                        for (agent, text) in prompts.clone() {
-                            let weak = weak_send.clone();
-                            let agent_click = agent.clone();
-                            let text = text.clone();
-                            menu = menu.item(PopupMenuItem::new(agent).on_click(move |_, _, cx| {
-                                let agent = agent_click.clone();
-                                let text = text.clone();
-                                let _ = weak.update(cx, |this, cx| this.copy_agent_prompt(&agent, &text, cx));
-                            }));
-                        }
-                        menu
-                    });
-                }
-                menu
+            move |menu, window, cx| {
+                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), weak.clone(), window, cx)
             },
         );
         h_flex()
             .gap_2()
             .text_sm()
+            // The dialog draws its close button in the top right corner. This
+            // padding keeps the "More" button clear of it (G-55).
+            .pr(px(28.))
             .child(dot(theme::status_color(status, cx), 8.))
             .child(div().font_weight(FontWeight::MEDIUM).child(reference))
             .child(div().text_color(cx.theme().muted_foreground).child(project))
@@ -141,11 +96,28 @@ impl KartaroApp {
         self.error("Copied", cx);
     }
 
-    /// Copies the open task as Markdown (G-38).
-    fn copy_markdown(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.detail.clone() else { return };
-        let text = copy::task_markdown(&d);
-        self.copy_text(&text, cx);
+    /// Copies the task `reference` as Markdown (G-38).
+    fn copy_markdown_of(&mut self, reference: &str, cx: &mut Context<Self>) {
+        match self.svc.task_detail(reference) {
+            Ok(d) => {
+                let text = copy::task_markdown(&d);
+                self.copy_text(&text, cx);
+            }
+            Err(e) => self.error(e.to_string(), cx),
+        }
+    }
+
+    /// The "Send to agent" prompts of the task `reference`, one per agent (G-46).
+    pub(super) fn task_prompts(&self, reference: &str) -> Vec<(String, String)> {
+        self.svc
+            .agents()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|agent| {
+                let text = config::fill_prompt(&self.config.prompt_for(&agent), reference);
+                (agent, text)
+            })
+            .collect()
     }
 
     /// Copies the ready prompt of `agent` for the open task (G-46).
@@ -1177,6 +1149,51 @@ pub(super) fn rich_text(
         }
     }
     row.into_any_element()
+}
+
+/// The items of a card menu: "Copy reference", "Copy as Markdown", "Open in floating window"
+/// and "Send to agent" (G-38, G-46). The task dialog and the card context menu share it (G-63).
+pub(super) fn fill_task_menu(
+    mut menu: PopupMenu,
+    reference: String,
+    prompts: Vec<(String, String)>,
+    app: WeakEntity<KartaroApp>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let copy_app = app.clone();
+    let copy_ref = reference.clone();
+    menu = menu.item(PopupMenuItem::new("Copy reference").on_click(move |_, _, cx| {
+        let copy_ref = copy_ref.clone();
+        let _ = copy_app.update(cx, |this, cx| this.copy_text(&copy_ref, cx));
+    }));
+    let markdown_app = app.clone();
+    let markdown_ref = reference.clone();
+    menu = menu.item(PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
+        let markdown_ref = markdown_ref.clone();
+        let _ = markdown_app.update(cx, |this, cx| this.copy_markdown_of(&markdown_ref, cx));
+    }));
+    let float_app = app.clone();
+    let float_ref = reference;
+    menu = menu.item(PopupMenuItem::new("Open in floating window").on_click(move |_, _, cx| {
+        let float_ref = float_ref.clone();
+        let _ = float_app.update(cx, |this, cx| this.open_floating(&float_ref, cx));
+    }));
+    if !prompts.is_empty() {
+        menu = menu.submenu("Send to agent", window, cx, move |mut menu, _, _| {
+            for (agent, text) in prompts.clone() {
+                let send_app = app.clone();
+                let click_agent = agent.clone();
+                menu = menu.item(PopupMenuItem::new(agent).on_click(move |_, _, cx| {
+                    let click_agent = click_agent.clone();
+                    let text = text.clone();
+                    let _ = send_app.update(cx, |this, cx| this.copy_agent_prompt(&click_agent, &text, cx));
+                }));
+            }
+            menu
+        });
+    }
+    menu
 }
 
 #[cfg(test)]

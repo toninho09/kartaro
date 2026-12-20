@@ -8,11 +8,13 @@ use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, ElementId, SharedString, Window, div, px, uniform_list};
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{LEASE_SECS, Status, Task, age, now};
 
+use super::detail::fill_task_menu;
+use super::dialogs::{ColumnAction, cards_text, column_action};
 use super::palette::Cmd;
 use super::{
     GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Search, SelectCard, Undo, dot,
@@ -267,11 +269,21 @@ impl KartaroApp {
         )
     }
 
-    /// A thin strip for Done and Closed: status dot, count and the name in a column of letters.
+    /// A thin strip for Done and Closed: status icon, the name in a column of letters and a count.
     /// A click opens the column for this session; a drag over the strip widens it for the drop (G-50).
     fn render_collapsed_column(&self, status: Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let count = self.columns[status.index()].len();
+        let weak = cx.entity().downgrade();
+        let action = column_action(status).expect("Done and Closed have an action");
+        let color = match status {
+            Status::Closed => theme.muted_foreground,
+            _ => theme::status_color(status, cx),
+        };
+        let icon = match status {
+            Status::Done => IconName::CircleCheck,
+            _ => IconName::Check,
+        };
         let letters: Vec<String> = status.label().chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect();
         v_flex()
             .id(("collapsed-column", status.index()))
@@ -279,11 +291,13 @@ impl KartaroApp {
             .w(px(COLLAPSED_COLUMN_W))
             .h_full()
             .items_center()
-            .gap_2()
-            .pt_2()
+            .justify_between()
+            .py_3()
             .rounded(theme.radius_lg)
-            .bg(theme.muted.opacity(0.6))
-            .hover(|d| d.bg(theme.accent))
+            .border_1()
+            .border_color(color.opacity(0.25))
+            .bg(color.opacity(0.08))
+            .hover(|d| d.bg(color.opacity(0.16)))
             .cursor_pointer()
             .tooltip(tooltip_text(format!("Open {}", status.label())))
             .drag_over::<DraggedCard>(move |s, _, _, cx| s.w(px(COLUMN_MIN_W)).bg(cx.theme().drop_target))
@@ -296,13 +310,27 @@ impl KartaroApp {
                 this.open_collapsed.insert(status);
                 cx.notify();
             }))
-            .child(dot(theme::status_color(status, cx), 9.))
-            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(count.to_string()))
+            .child(Icon::new(icon).xsmall().text_color(color))
+            .child(v_flex().items_center().gap_0p5().children(letters.into_iter().map(|ch| {
+                div()
+                    .text_xs()
+                    .line_height(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.muted_foreground)
+                    .child(ch)
+            })))
             .child(
-                v_flex().items_center().children(
-                    letters.into_iter().map(|ch| div().text_xs().text_color(theme.muted_foreground).child(ch)),
-                ),
+                div()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(color.opacity(0.18))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .child(count.to_string()),
             )
+            .context_menu(move |menu, _, _| column_menu(menu, action, count, weak.clone()))
     }
 
     fn render_column(&self, col: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -360,6 +388,13 @@ impl KartaroApp {
                         .on_click(cx.listener(move |this, _, window, cx| this.open_new_card(status, window, cx))),
                 )
             });
+        let weak = cx.entity().downgrade();
+        let header: AnyElement = match column_action(status) {
+            Some(action) => {
+                header.context_menu(move |menu, _, _| column_menu(menu, action, count, weak.clone())).into_any_element()
+            }
+            None => header.into_any_element(),
+        };
         v_flex()
             .id(("column", col))
             .when(empty, |d| d.flex_none().w(px(EMPTY_COLUMN_W)))
@@ -474,6 +509,9 @@ impl KartaroApp {
             None => ("card", id as u64).into(),
         };
         let actions_group = SharedString::from(format!("card-actions-{id}-{}", lane.unwrap_or(usize::MAX)));
+        let weak = cx.entity().downgrade();
+        let menu_reference = t.reference.clone();
+        let prompts = self.task_prompts(&t.reference);
         div()
             .id(element_id)
             .h(px(CARD_H))
@@ -500,8 +538,22 @@ impl KartaroApp {
             .on_drop(cx.listener(move |this, d: &DraggedCard, _, cx| {
                 this.drop_cards(&d.reference, d.group, target.0, Some(target.1), cx);
             }))
+            .context_menu(move |menu, window, cx| {
+                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), weak.clone(), window, cx)
+            })
             .into_any_element()
     }
+}
+
+/// The context menu of the Done and Closed columns (G-58).
+fn column_menu(menu: PopupMenu, action: ColumnAction, count: usize, weak: gpui::WeakEntity<KartaroApp>) -> PopupMenu {
+    let (label, disabled) = match action {
+        ColumnAction::SendToClosed => (format!("Send {} to Closed", cards_text(count)), count == 0),
+        ColumnAction::Delete => (format!("Delete {}", cards_text(count)), count == 0),
+    };
+    menu.item(PopupMenuItem::new(label).disabled(disabled).on_click(move |_, window, cx| {
+        let _ = weak.update(cx, |this, cx| this.open_column_confirm(action, window, cx));
+    }))
 }
 
 /// The number of a step of the empty state (G-45).
