@@ -23,6 +23,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `wait_for_decision(id, timeout_s)` blocks until the answer or the timeout. Default 120 s, range 1–300 s. It uses its own connection and checks `PRAGMA data_version` every 100 ms.
 - **Reason**: The agent does not spend tokens on polling. The limit keeps the call under client timeouts.
+- **Changed by**: M-13 (`timeout_s` 0 waits with no limit; the limit of the client is the responsibility of the agent).
 
 ## M-04 — Compact text replies
 
@@ -47,6 +48,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `ask_human` takes 1–4 questions like the question tool of agent harnesses: optional header, text, 0–4 options with label and description, `multi_select`. The human can always type another answer. The call blocks until the answer, with a timeout (default 120 s, max 300 s). After a timeout the agent calls `wait_for_decision`. It replaces the old one-question format. Only the owner asks, in `doing`.
 - **Reason**: Agents already know this question format. One call asks all questions and gets the answers, so the agent spends fewer tokens and round trips.
+- **Changed by**: M-13 (`timeout_s` 0 waits with no limit).
 
 ## M-08 — `is:mine` and `owner:me` in the MCP server
 
@@ -71,9 +73,16 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The MCP server has `wait_for_tasks(ids, timeout_s)`. The wait ends when all the target tasks change status (any change, not only done or closed) or at the timeout. There is no restriction: any agent waits on any task ID, without an owner or `waits_on` rule. The server reads the status of each task at the call, then polls the Service in a separate connection with `data_version` and 100 ms, as `wait_for_decision` does. The reply has one line per task: `api#7 doing→review` (status at the call → new status) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait.
 - **Reason**: An agent waits for another task to change status without a lock and without polling `list_tasks` itself.
+- **Changed by**: M-13 (`timeout_s` 0 waits with no limit).
 
 ## M-12 — `focus`: the task dialog the human has open
 
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The MCP server has `focus` with no arguments. It writes `focus\n` to `$KARTARO_HOME/gui.sock` and reads one reply line with a 2 s timeout. The GUI replies with the reference of the open task dialog, or an empty line when no task dialog is open (Settings, Help, New card, New project, or no dialog). A selected card without an open dialog does not count. The tool replies `the human is looking at <id>`, or `no card open` when the socket is absent, the GUI is closed or the reply is empty. The socket protocol is now request and reply for each connection.
 - **Reason**: The human writes "what do you think?" in the chat without the task reference. The agent reads the open task dialog in one call.
+
+## M-13 — `timeout_s` 0 waits with no limit
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `ask_human`, `wait_for_decision` and `wait_for_tasks` take `timeout_s` from 0 to 300 seconds; the default is 120. With `0`, the call waits with no limit. A value above 300 is 300. `Service::wait_for_decision(reference, None)` waits with no limit and still checks `PRAGMA data_version` every 100 ms. It changes M-03, M-07 and M-11.
+- **Reason**: The user wants that an agent can wait for the human answer for an indefinite time. The limit of the client that calls the MCP server is the responsibility of the agent: when the client ends the call, the task stays in `awaiting_human` and the agent calls `wait_for_decision`.

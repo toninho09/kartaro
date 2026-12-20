@@ -23,6 +23,15 @@ const MAX_WAIT_S: u64 = 300;
 /// Default wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
 const DEFAULT_WAIT_S: u64 = 120;
 
+/// The limit of a wait from `timeout_s`: 0 waits with no limit, 1 to 300 s is the limit and
+/// the default is 120 s.
+fn wait_time(timeout_s: Option<u64>) -> Option<Duration> {
+    match timeout_s.unwrap_or(DEFAULT_WAIT_S) {
+        0 => None,
+        secs => Some(Duration::from_secs(secs.min(MAX_WAIT_S))),
+    }
+}
+
 type ToolResult = Result<String, String>;
 
 #[derive(Clone)]
@@ -129,7 +138,7 @@ pub struct AskArgs {
     pub id: String,
     /// 1 to 4 questions. The human answers all of them at once.
     pub questions: Vec<QuestionArg>,
-    /// Seconds to wait for the answer, 1 to 300. Default 120.
+    /// Seconds to wait for the answer, 0 to 300. 0 waits with no limit. Default 120.
     pub timeout_s: Option<u64>,
 }
 
@@ -177,7 +186,7 @@ impl From<QuestionArg> for Question {
 pub struct WaitArgs {
     /// Task ID.
     pub id: String,
-    /// Seconds to wait, 1 to 300. Default 120.
+    /// Seconds to wait, 0 to 300. 0 waits with no limit. Default 120.
     pub timeout_s: Option<u64>,
 }
 
@@ -185,7 +194,7 @@ pub struct WaitArgs {
 pub struct WaitTasksArgs {
     /// Task IDs to wait on, for example `["api#3", "api#7"]`.
     pub ids: Vec<String>,
-    /// Seconds to wait, 1 to 300. Default 120.
+    /// Seconds to wait, 0 to 300. 0 waits with no limit. Default 120.
     pub timeout_s: Option<u64>,
 }
 
@@ -280,27 +289,29 @@ impl KartaroMcp {
 
     /// Waits for the human answer on a separate connection, so the wait does not block other tools.
     async fn wait(&self, id: String, timeout_s: Option<u64>) -> ToolResult {
-        let secs = timeout_s.unwrap_or(DEFAULT_WAIT_S).clamp(1, MAX_WAIT_S);
+        let limit = wait_time(timeout_s);
         let path = self.db_path.clone();
         let reference = id.clone();
-        let res = tokio::task::spawn_blocking(move || {
-            Service::open(&path)?.wait_for_decision(&reference, Duration::from_secs(secs))
-        })
-        .await
-        .map_err(|e| format!("error: {e}"))?
-        .map_err(err)?;
+        let res = tokio::task::spawn_blocking(move || Service::open(&path)?.wait_for_decision(&reference, limit))
+            .await
+            .map_err(|e| format!("error: {e}"))?
+            .map_err(err)?;
         Ok(match res {
             Some((question, answer)) => format::decision(&id, &question, &answer),
-            None => format!("no answer after {secs}s; {id} waits in awaiting_human; call wait_for_decision"),
+            // The wait ended at the limit.
+            None => format!(
+                "no answer after {}s; {id} waits in awaiting_human; call wait_for_decision",
+                limit.unwrap_or_default().as_secs()
+            ),
         })
     }
 
-    /// Waits until all the tasks changed status, or the timeout. Uses a separate connection, like `wait`.
+    /// Waits until all the tasks changed status, or the limit. Uses a separate connection, like `wait`.
     async fn wait_tasks(&self, ids: Vec<String>, timeout_s: Option<u64>) -> ToolResult {
         if ids.is_empty() {
             return Err("give at least one task ID".into());
         }
-        let secs = timeout_s.unwrap_or(DEFAULT_WAIT_S).clamp(1, MAX_WAIT_S);
+        let limit = wait_time(timeout_s);
         let path = self.db_path.clone();
         let results = tokio::task::spawn_blocking(move || -> Result<Vec<(String, Status, Option<Status>)>, String> {
             let svc = Service::open(&path).map_err(err)?;
@@ -318,7 +329,7 @@ impl KartaroMcp {
                     Err(e) => return Err(err(e)),
                 }
             }
-            let end = std::time::Instant::now() + Duration::from_secs(secs);
+            let end = limit.map(|limit| std::time::Instant::now() + limit);
             let mut version = -1;
             loop {
                 if waiting.iter().all(|(_, _, new)| new.is_some()) {
@@ -333,7 +344,7 @@ impl KartaroMcp {
                         }
                     }
                 }
-                if std::time::Instant::now() >= end {
+                if end.is_some_and(|end| std::time::Instant::now() >= end) {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -513,7 +524,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Ask the human 1 to 4 questions about a task you own (status doing), like a question tool of your harness. The task moves to awaiting_human and the human answers in the Kartaro board. Blocks until the answer or timeout_s; then the task is back in doing. On timeout, call wait_for_decision."
+        description = "Ask the human 1 to 4 questions about a task you own (status doing), like a question tool of your harness. The task moves to awaiting_human and the human answers in the Kartaro board. Blocks until the answer or timeout_s (0 waits with no limit); then the task is back in doing. On timeout, call wait_for_decision."
     )]
     async fn ask_human(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<AskArgs>) -> ToolResult {
         let agent = agent_name(&peer);
@@ -523,14 +534,14 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Wait for the human answer to your last ask_human. Blocks up to timeout_s. When the answer comes, the task is back in doing."
+        description = "Wait for the human answer to your last ask_human. Blocks up to timeout_s (0 waits with no limit). When the answer comes, the task is back in doing."
     )]
     async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult {
         self.wait(args.id, args.timeout_s).await
     }
 
     #[tool(
-        description = "Wait until all the tasks change status, or timeout_s. Use it to wait on other tasks. One line for each task: `api#7 doing→review` or `api#7 timeout`."
+        description = "Wait until all the tasks change status, or timeout_s (0 waits with no limit). Use it to wait on other tasks. One line for each task: `api#7 doing→review` or `api#7 timeout`."
     )]
     async fn wait_for_tasks(&self, Parameters(args): Parameters<WaitTasksArgs>) -> ToolResult {
         self.wait_tasks(args.ids, args.timeout_s).await

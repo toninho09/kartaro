@@ -306,6 +306,61 @@ async fn steps_in_create_update_and_get() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timeout_zero_waits_with_no_limit() {
+    let db = temp_db("no-limit");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Other".into(), ..Default::default() }).unwrap();
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        server.serve(a).await.unwrap().waiting().await.unwrap();
+    });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e, "{out}");
+
+    // ask_human with timeout_s 0 waits for the answer, that comes after 300 ms.
+    let answer_db = db.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        Service::open(&answer_db)
+            .unwrap()
+            .answer("api#1", &[Answer { selected: vec!["Yes".into()], other: None }])
+            .unwrap();
+    });
+    let (e, out) = call(
+        &client,
+        "ask_human",
+        json!({"id": "api#1", "questions": [{"question": "Ship now?", "options": [{"label": "Yes"}, {"label": "No"}]}], "timeout_s": 0}),
+    )
+    .await;
+    assert!(!e, "{out}");
+    assert!(out.contains("1. Ship now? → Yes"), "{out}");
+
+    // wait_for_decision with timeout_s 0 reads the answer at once.
+    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 0})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("1. Ship now? → Yes"), "{out}");
+
+    // wait_for_tasks with timeout_s 0 ends when the status changes, after 300 ms.
+    let path = db.clone();
+    let changer = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let mut s = Service::open(&path).unwrap();
+        let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+        s.update_task(&Actor::Human, "api#2", up).unwrap();
+    });
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#2"], "timeout_s": 0})).await;
+    changer.await.unwrap();
+    assert!(!e && out == "api#2 todo→review", "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn wait_for_tasks_status_changes() {
     let db = temp_db("wait-tasks");
     let mut svc = Service::open(&db).unwrap();

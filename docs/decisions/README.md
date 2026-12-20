@@ -49,6 +49,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-10 | 2026-12-19 | Accepted | MCP `update_comment` and `delete_comment`; comment IDs and `(edited)` in `get_task`. |
 | M-11 | 2026-12-19 | Accepted | MCP `wait_for_tasks`: waits for status changes of other tasks; no owner rule; `doing→review` or `timeout`. |
 | M-12 | 2026-12-19 | Accepted | MCP `focus`: socket request and reply; returns the open task dialog reference or `no card open`. |
+| M-13 | 2026-12-20 | Accepted | MCP: `timeout_s` 0 waits with no limit in `ask_human`, `wait_for_decision` and `wait_for_tasks`. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

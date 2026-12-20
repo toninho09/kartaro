@@ -34,9 +34,9 @@ The handshake sends these instructions to the agent:
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `attachments?` | The task line. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). |
 | `heartbeat` | `reference` | `lease of <id> renews for 2h`. Only the owner agent. Renews the lease of the claim. |
 | `log` | `reference`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. |
-| `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 1–300) | Blocks. The answers, or `no answer after <n>s; ...`. See [Questions](#questions). |
-| `wait_for_decision` | `id`, `timeout_s?` (default 120, range 1–300) | The answers, or `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. |
-| `wait_for_tasks` | `ids`, `timeout_s?` (default 120, range 1–300) | Blocks until all the tasks change status, or the timeout. One line per task: `api#7 doing→review` (status at the call → first new status, even if the task moves back) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait. |
+| `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, or `no answer after <n>s; ...`. See [Questions](#questions). |
+| `wait_for_decision` | `id`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | The answers, or `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. |
+| `wait_for_tasks` | `ids`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks until all the tasks change status, or the timeout. One line per task: `api#7 doing→review` (status at the call → first new status, even if the task moves back) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait. |
 | `update_comment` | `id`, `comment_id`, `body` | Edits one of your `note` comments. Reply: `<id> comment #<n> updated`. |
 | `delete_comment` | `id`, `comment_id` | Deletes one of your `note` comments. Reply: `<id> comment #<n> deleted`. |
 | `delete_attachment` | `id`, `attachment_id` | Deletes an attachment of the task (any agent). Reply: `attachment #<n> deleted from <id>`. |
@@ -77,6 +77,8 @@ A project at its WIP limit gives no task to `next_task`: the reply is `project '
 | `question` | Required text. |
 | `options` | 0–4 items: `label` (unique, not empty), `description?`. Without options, the human types the answer. |
 | `multi_select` | Optional. The human can select many options. Needs 2 or more options. |
+
+`timeout_s` is the limit of the call: 0 to 300 seconds, the default is 120. With `0`, the call waits with no limit. When your client ends a call at its own limit, the task stays in `awaiting_human`: call `wait_for_decision` to get the answer.
 
 The human can always type another answer ("Other"). Reply:
 

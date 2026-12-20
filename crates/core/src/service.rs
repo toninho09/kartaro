@@ -1667,14 +1667,15 @@ impl Service {
         Ok(())
     }
 
-    /// Blocks until the human answers the last question or `timeout` ends.
+    /// Blocks until the human answers the last question. `Some(timeout)` ends the wait after
+    /// the timeout. `None` waits with no limit.
     /// It checks `PRAGMA data_version` every 100 ms, so it costs almost nothing.
     pub fn wait_for_decision(
         &self,
         reference: &str,
-        timeout: std::time::Duration,
+        timeout: Option<std::time::Duration>,
     ) -> Result<Option<(Comment, Comment)>, Error> {
-        let end = std::time::Instant::now() + timeout;
+        let end = timeout.map(|timeout| std::time::Instant::now() + timeout);
         let mut version = -1;
         loop {
             let v = self.data_version()?;
@@ -1684,7 +1685,7 @@ impl Service {
                     return Ok(Some(answer));
                 }
             }
-            if std::time::Instant::now() >= end {
+            if end.is_some_and(|end| std::time::Instant::now() >= end) {
                 return Ok(None);
             }
             std::thread::sleep(std::time::Duration::from_millis(100));

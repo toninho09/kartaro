@@ -206,6 +206,29 @@ fn answer(selected: &[&str], other: Option<&str>) -> Answer {
 }
 
 #[test]
+fn wait_for_decision_with_no_limit() {
+    let dir = std::env::temp_dir().join(format!("kartaro-core-wait-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("k.db");
+    let mut s = Service::open(&path).unwrap();
+    s.create_project("api", "").unwrap();
+    add(&mut s, "x", |_| {});
+    let t = s.next_task("claude", pid(&s), "").unwrap().unwrap();
+    let t = s.ask_human("claude", &t.reference, &[question("Use Postgres?", &["yes", "no"], false)]).unwrap();
+    let reference = t.reference.clone();
+
+    // The answer comes from another connection after 300 ms. The wait has no limit.
+    let answerer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        Service::open(&path).unwrap().answer(&reference, &[answer(&["yes"], None)]).unwrap();
+    });
+    let (_, a) = s.wait_for_decision(&t.reference, None).unwrap().unwrap();
+    answerer.join().unwrap();
+    assert_eq!(a.answers[0].selected, ["yes"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn ask_answer_round_trip() {
     let mut s = setup();
     let p = pid(&s);
@@ -218,7 +241,7 @@ fn ask_answer_round_trip() {
     let t = s.ask_human("claude", &t.reference, &qs).unwrap();
     assert_eq!(t.status, Status::AwaitingHuman);
     assert!(s.decision(&t.reference).unwrap().is_none());
-    assert!(s.wait_for_decision(&t.reference, Duration::from_millis(150)).unwrap().is_none());
+    assert!(s.wait_for_decision(&t.reference, Some(Duration::from_millis(150))).unwrap().is_none());
 
     // A bad answer changes nothing.
     assert!(s.answer(&t.reference, &[answer(&["yes", "no"], None), answer(&["web"], None)]).is_err());
@@ -242,7 +265,7 @@ fn ask_answer_round_trip() {
             ("status", "todo", "doing", "agent")
         ]
     );
-    let (q, a) = s.wait_for_decision(&t.reference, Duration::from_secs(1)).unwrap().unwrap();
+    let (q, a) = s.wait_for_decision(&t.reference, Some(Duration::from_secs(1))).unwrap().unwrap();
     assert_eq!(q.questions, qs);
     assert_eq!(a.answers[1].other.as_deref(), Some("mobile"));
     assert_eq!(a.body, "Use Postgres?: yes\nWhich clients?: web, cli; mobile");
