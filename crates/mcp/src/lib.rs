@@ -353,6 +353,13 @@ impl KartaroMcp {
 #[tool_router]
 impl KartaroMcp {
     #[tool(
+        description = "The task the human has open in the Kartaro GUI. Use it when the human says \"this task\" or asks what you think without a reference. Returns \"the human is looking at api#12\" or \"no card open\"."
+    )]
+    async fn focus(&self) -> ToolResult {
+        Ok(format::focus(gui_focus_at(&kartaro_core::db::gui_socket_path()).as_deref()))
+    }
+
+    #[tool(
         description = "List projects: key, open task count, linked repos. `*` marks the project of the current repo."
     )]
     async fn list_projects(&self) -> ToolResult {
@@ -543,9 +550,23 @@ impl KartaroMcp {
     }
 }
 
+/// Sends `focus` on the GUI socket `path` and reads the reply line (G-47).
+/// `None` when the GUI is closed, the socket is absent or no card dialog is open.
+fn gui_focus_at(path: &std::path::Path) -> Option<String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    let mut stream = UnixStream::connect(path).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    stream.write_all(b"focus\n").ok()?;
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).ok()?;
+    let reference = line.trim();
+    (!reference.is_empty()).then(|| reference.to_string())
+}
+
 #[tool_handler(
     name = "kartaro",
-    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve). Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`."
+    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve). Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
 )]
 impl rmcp::ServerHandler for KartaroMcp {}
 
@@ -559,4 +580,35 @@ pub fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {
         running.waiting().await?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_returns_none_when_the_socket_is_absent() {
+        let path = std::env::temp_dir().join("kartaro-test-no-socket.sock");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(gui_focus_at(&path), None);
+    }
+
+    #[test]
+    fn focus_reads_the_reply_line() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+        let path = std::env::temp_dir().join(format!("kartaro-test-focus-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), "focus");
+            stream.write_all(b"api#12\n").unwrap();
+        });
+        assert_eq!(gui_focus_at(&path), Some("api#12".into()));
+        server.join().unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
 }

@@ -80,5 +80,6 @@ No missing items.
 - Activity center (G-44): `Service::activity(limit)`, bell right of `⌘K` with unread count, panel with All/Needs action filter and last 100 items, `[gui] activity_seen_at`, `--activity` screenshot flag.
 - Empty state steps (G-45): three numbered steps on "No projects yet": Create a project, Link a repository (text path), Connect an agent (Settings opens with Agents first).
 - Send to agent (G-46): `Service::agents()`, `[agent_prompts]` in `config.toml` with default prompt, Settings → Agents prompt fields, task dialog "…" → "Send to agent" copies with `{ref}` replaced.
+- Focus (M-12): MCP `focus` sends `focus` on `gui.sock`; the GUI replies the open task dialog reference or an empty line; reply `the human is looking at <id>` or `no card open`.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

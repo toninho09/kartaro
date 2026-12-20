@@ -583,18 +583,39 @@ impl KartaroApp {
         })
         .detach();
 
-        // Receive orders from the Unix socket, for example `open api#12` from the CLI.
-        let (order_tx, order_rx) = async_channel::unbounded::<String>();
+        // Receive requests from the Unix socket, for example `open api#12` or `focus` (G-47).
+        let (order_tx, order_rx) = async_channel::unbounded::<crate::socket::Request>();
         crate::socket::listen(order_tx);
         let main = window.window_handle();
         cx.spawn(async move |this, cx| {
-            while let Ok(reference) = order_rx.recv().await {
-                cx.update(|cx| {
-                    crate::menubar::show(cx);
-                    let _ = main.update(cx, |_, window, cx| {
-                        let _ = this.update(cx, |app, cx| app.open_reference(&reference, window, cx));
-                    });
-                });
+            while let Ok(request) = order_rx.recv().await {
+                match request {
+                    crate::socket::Request::Open(reference, reply) => {
+                        cx.update(|cx| {
+                            crate::menubar::show(cx);
+                            let _ = main.update(cx, |_, window, cx| {
+                                let _ = this.update(cx, |app, cx| app.open_reference(&reference, window, cx));
+                            });
+                        });
+                        let _ = reply.send(String::new());
+                    }
+                    crate::socket::Request::Focus(reply) => {
+                        let reference = cx.update(|cx| {
+                            let active = main.update(cx, |_, window, cx| window.has_active_dialog(cx)).unwrap_or(false);
+                            if !active {
+                                return None;
+                            }
+                            main.update(cx, |_, _, cx| {
+                                this.update(cx, |app, _| app.detail.as_ref().map(|d| d.task.reference.clone()))
+                                    .ok()
+                                    .flatten()
+                            })
+                            .ok()
+                            .flatten()
+                        });
+                        let _ = reply.send(reference.unwrap_or_default());
+                    }
+                }
             }
         })
         .detach();

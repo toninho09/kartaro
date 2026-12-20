@@ -65,3 +65,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The MCP server has `wait_for_tasks(ids, timeout_s)`. The wait ends when all the target tasks change status (any change, not only done or closed) or at the timeout. There is no restriction: any agent waits on any task ID, without an owner or `waits_on` rule. The server reads the status of each task at the call, then polls the Service in a separate connection with `data_version` and 100 ms, as `wait_for_decision` does. The reply has one line per task: `api#7 doing→review` (status at the call → new status) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait.
 - **Reason**: An agent waits for another task to change status without a lock and without polling `list_tasks` itself.
+
+## M-12 — `focus`: the task dialog the human has open
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The MCP server has `focus` with no arguments. It writes `focus\n` to `$KARTARO_HOME/gui.sock` and reads one reply line with a 2 s timeout. The GUI replies with the reference of the open task dialog, or an empty line when no task dialog is open (Settings, Help, New card, New project, or no dialog). A selected card without an open dialog does not count. The tool replies `the human is looking at <id>`, or `no card open` when the socket is absent, the GUI is closed or the reply is empty. The socket protocol is now request and reply for each connection.
+- **Reason**: The human writes "what do you think?" in the chat without the task reference. The agent reads the open task dialog in one call.

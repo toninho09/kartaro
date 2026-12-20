@@ -26,6 +26,7 @@ The handshake sends these instructions to the agent:
 | Tool | Arguments | Reply |
 |---|---|---|
 | `list_projects` | — | One line per project. `*` marks the project of the current repo. Archived projects are not listed. |
+| `focus` | — | `the human is looking at <id>` when the human has a task dialog open in the GUI, or `no card open` (GUI closed, no socket or no card dialog). A selected card on the board does not count. |
 | `next_task` | `project?`, `query?` | Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit. |
 | `list_tasks` | `query?`, `project?` | One line per task. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
 | `get_task` | `id` | Full task with description and comments. |
@@ -52,6 +53,8 @@ An archived project is not in `list_projects`. `create_task` in an archived proj
 A paused project gives no task to `next_task`: the reply is `project '<key>' is paused by the human; no task` and the card does not change. `update_task`, `ask_human`, `get_task` and comments continue.
 
 A project at its WIP limit gives no task to `next_task`: the reply is `project '<key>' is at its WIP limit (<doing>/<limit>)` and the card does not change. The limit counts all cards in `doing` of the project, of all agents. `update_task` moves to `doing` continue above the limit.
+
+`focus` opens `$KARTARO_HOME/gui.sock` and sends `focus`. The GUI replies one line: the reference of the open task dialog, or an empty line. When the socket is absent or the GUI is closed, the tool replies `no card open`. Only an open task dialog counts: a card selected on the board, Settings, Help or the New card dialog give `no card open`.
 
 ## Questions
 

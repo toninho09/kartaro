@@ -30,6 +30,14 @@ pub fn heartbeat(reference: &str) -> String {
     format!("lease of {reference} renews for {}h", LEASE_SECS / 3600)
 }
 
+/// The reply of `focus` (G-47).
+pub fn focus(reference: Option<&str>) -> String {
+    match reference {
+        Some(r) => format!("the human is looking at {r}"),
+        None => "no card open".into(),
+    }
+}
+
 /// The reply of `log`: `logged api#12` (P-16).
 pub fn logged(reference: &str) -> String {
     format!("logged {reference}")
