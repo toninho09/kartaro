@@ -8,6 +8,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::{h_flex, v_flex};
 use kartaro_core::{InboxItem, Status, age, now};
 
+use super::detail::rich_text;
 use super::question::AnswerForm;
 use super::{KartaroApp, dot, owner_chip, tooltip_text};
 use crate::theme;
@@ -55,7 +56,8 @@ impl KartaroApp {
     }
 
     /// One item of the feed: the card reference, the project, the agent and the age of the
-    /// question; the title of the card (a click opens the card); then the answer form.
+    /// question; the title of the card (a click opens the card); the description of the card;
+    /// then the answer form.
     fn render_inbox_item(&self, item: &InboxItem, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let task = &item.task;
@@ -65,6 +67,15 @@ impl KartaroApp {
         let reference: SharedString = task.reference.clone().into();
         let id = format!("inbox-{}", question.id);
         let the_age = age(question.created_at, now());
+        // The description is Markdown, the same view as the task dialog.
+        let description = (!task.description.trim().is_empty()).then(|| {
+            div().w_full().text_sm().child(rich_text(
+                format!("{id}-description"),
+                &task.description,
+                cx.weak_entity(),
+                cx,
+            ))
+        });
         let header = h_flex()
             .flex_none()
             .gap_2()
@@ -103,6 +114,17 @@ impl KartaroApp {
             .overflow_hidden()
             // The strip of the cards in `awaiting_human`.
             .child(div().w(px(3.)).h_full().flex_none().bg(theme::question_color()))
-            .child(v_flex().flex_1().min_w_0().gap_2().px_3().py_2().child(header).child(title).children(form.cloned()))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .child(header)
+                    .child(title)
+                    .children(description)
+                    .children(form.cloned()),
+            )
     }
 }
