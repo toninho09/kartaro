@@ -161,7 +161,7 @@ With a filter that matches no card, the board shows "No card matches the filter"
 
 Open it with `Enter` or a click on a card.
 
-- Title: status dot, ID and project. The "…" button in this row has "Copy reference" (`api#12`) and "Copy as Markdown" (G-38). The Markdown has the title as `# Title`; a line `ID · Status · Priority · Owner`; `Tags:` and `Waits on:` when they exist; `## Description` when the description is not empty; and `## Comments` with `- author · YYYY-MM-DD HH:MM UTC: text` for each comment with text. Empty fields do not appear. After a copy, a toast shows "Copied". The same menu has "Send to agent" with one item per agent of the board (G-46): a click copies the prompt of the agent with `{ref}` replaced by the task reference and shows the toast "Prompt copied for pi".
+- Title: status dot, ID and project. The "…" button in this row has "Copy reference" (`api#12`), "Copy as Markdown" (G-38) and "Open in floating window" (G-48). The Markdown has the title as `# Title`; a line `ID · Status · Priority · Owner`; `Tags:` and `Waits on:` when they exist; `## Description` when the description is not empty; and `## Comments` with `- author · YYYY-MM-DD HH:MM UTC: text` for each comment with text. Empty fields do not appear. After a copy, a toast shows "Copied". The same menu has "Send to agent" with one item per agent of the board (G-46): a click copies the prompt of the agent with `{ref}` replaced by the task reference and shows the toast "Prompt copied for pi".
 - Title and description fields. The description has Edit and Preview: Edit shows the input; Preview shows the rendered Markdown (headings, lists, inline code, code blocks with a background, links, emphasis). Code blocks have no syntax highlight. Links open in the browser. The dialog opens in Preview when the description is not empty. The inputs stay plain text. A task reference in the text (`api#12`, pattern `[a-z][a-z0-9_-]*#[0-9]+`) is a link in the style of the `Blocks` links; a click opens that task dialog. `#12` alone stays text (G-27).
 - **Properties**: Status (menu), Priority (menu: None, P0–P3), Owner with "Release", Human only (switch), Tags, Waits on (`api#3, api#7`), Steps, Blocks (only when tasks wait on this one). The owner uses the same chip as the card (G-32). Status, priority, "Release" and "Human only" save at once. The IDs under Waits on and in Blocks are links. A click opens the dialog of that task, also when that task is not on the board.
 - **Steps**: one checkbox for each step, a field and "Add" for a new step, and an "×" button to remove a step. `Enter` in the step field adds the step. The changes save with "Save"; the GUI sends the whole list.
@@ -182,6 +182,10 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 - The same fields as the task dialog: title, description, Status, Priority, Human only, Tags, Waits on.
 - The title is required. An error shows in the dialog.
 - "Create card" or `Enter` in a one-line field creates the card. The dialog closes and the board selects the new card.
+
+## Floating window
+
+The floating window follows one card in a window of 320×400 px that stays above the other apps (G-48). Open it with "Open in floating window" in the "…" menu of the task dialog, or with the command palette command "Open in floating window" for the selected card. It shows the title, the status, the owner, the age of the last change, and the last 20 comments and log lines in time order. The list updates with the same `data_version` sync as the board. A click on the title shows the card dialog in the board. "×" or Escape closes the window. There is one window: opening another card replaces its content.
 
 ## Keyboard
 

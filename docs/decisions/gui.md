@@ -286,3 +286,9 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `Service::agents()` gives the agent names of the board: task owners and the authors of comments, task changes and work log lines with agent kind, without repetition and without `human`. `config.toml` has `[agent_prompts]`, one text per agent. `Config::prompt_for(agent)` gives the saved text, or `Work on {ref} in Kartaro. Read the task with get_task first.` when the text is missing or empty. `fill_prompt` replaces `{ref}` with the task reference. Settings → Agents has one prompt field per agent of the board, filled with the saved text or the default; "Save" writes `config.toml`. The "…" menu of the task dialog has the submenu "Send to agent" with one item per agent; a click copies the prompt with `{ref}` replaced and shows "Prompt copied for <agent>".
 - **Reason**: A prompt for an agent is ready in one click. The user changes the wording of the prompt per agent without a new build.
+
+## G-48 — Floating card window
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `crates/gui/src/app/floating.rs` holds one small window (`WindowKind::PopUp`, 320×400 px) that follows one card above the other apps. It shows the title, status, owner, age of the last change, and the last 20 comments and work log lines in time order. It polls `data_version` every 50 ms, as the board does. A click on the title opens the task dialog in the board window. "×" and Escape close it. There is one window: "Open in floating window" in the "…" menu of the task dialog and the command palette command with a selected card change its card or open it.
+- **Reason**: The user follows an agent in another app without the full board window.

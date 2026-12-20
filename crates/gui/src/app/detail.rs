@@ -43,7 +43,9 @@ impl KartaroApp {
         let weak = cx.entity().downgrade();
         let weak_markdown = weak.clone();
         let weak_send = weak.clone();
+        let weak_float = weak.clone();
         let copy_reference = reference.clone();
+        let float_reference = reference.clone();
         let prompts: Vec<(String, String)> = self
             .svc
             .agents()
@@ -58,7 +60,9 @@ impl KartaroApp {
             move |mut menu, window, cx| {
                 let weak_ref = weak.clone();
                 let weak_md = weak_markdown.clone();
+                let weak_float = weak_float.clone();
                 let copy_ref = copy_reference.clone();
+                let float_ref = float_reference.clone();
                 menu = menu
                     .item(PopupMenuItem::new("Copy reference").on_click(move |_, _, cx| {
                         let copy_ref = copy_ref.clone();
@@ -66,6 +70,10 @@ impl KartaroApp {
                     }))
                     .item(PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
                         let _ = weak_md.update(cx, |this, cx| this.copy_markdown(cx));
+                    }))
+                    .item(PopupMenuItem::new("Open in floating window").on_click(move |_, _, cx| {
+                        let reference = float_ref.clone();
+                        let _ = weak_float.update(cx, |this, cx| this.open_floating(&reference, cx));
                     }));
                 // One item per agent of the board: copies the prompt with `{ref}` replaced (G-46).
                 if !prompts.is_empty() {

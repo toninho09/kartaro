@@ -29,6 +29,7 @@ pub(crate) enum Cmd {
     Settings,
     Help,
     Undo,
+    Floating,
 }
 
 impl Cmd {
@@ -53,6 +54,7 @@ impl Cmd {
             Cmd::Settings => IconName::Settings2.into(),
             Cmd::Help => IconName::Info.into(),
             Cmd::Undo => IconName::Undo2.into(),
+            Cmd::Floating => IconName::Maximize.into(),
         }
     }
 
@@ -134,6 +136,11 @@ impl KartaroApp {
             Cmd::Settings => self.open_settings(window, cx),
             Cmd::Help => self.open_help(window, cx),
             Cmd::Undo => self.undo(window, cx),
+            Cmd::Floating => {
+                if let Some((r, _)) = selected {
+                    self.open_floating(&r, cx);
+                }
+            }
         }
     }
 
@@ -165,6 +172,7 @@ impl KartaroApp {
                 items.push((format!("Priority P{p}"), Cmd::Priority(Some(p))));
             }
             items.push(("Priority none".into(), Cmd::Priority(None)));
+            items.push(("Open in floating window".into(), Cmd::Floating));
         }
         items.push(("New card".into(), Cmd::NewCard));
         items.push(("Undo last change".into(), Cmd::Undo));

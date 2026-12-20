@@ -6,6 +6,7 @@ mod board;
 mod copy;
 mod detail;
 mod dialogs;
+mod floating;
 pub(crate) mod palette;
 pub(crate) mod question;
 pub(crate) mod quick_add;
@@ -315,6 +316,8 @@ pub struct KartaroApp {
     settings_agents_first: bool,
     /// One prompt field per agent of the board for "Send to agent" (G-46).
     prompt_inputs: Vec<(String, Entity<InputState>)>,
+    /// The floating card window: handle and view (G-48).
+    floating: Option<(gpui::AnyWindowHandle, Entity<floating::FloatingWindow>)>,
     /// The number of cards of the current view without the search filter (G-36).
     filter_total: usize,
     /// The agent CLI rows of Settings → Agents (G-40).
@@ -487,6 +490,7 @@ impl KartaroApp {
             activity_filter: activity::ActivityFilter::All,
             settings_agents_first: false,
             prompt_inputs: Vec::new(),
+            floating: None,
             filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),
