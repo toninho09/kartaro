@@ -186,7 +186,7 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 
 ## Floating window
 
-The floating window follows one card in a window of 320×400 px that stays above the other apps (G-48). Open it with "Open in floating window" in the "…" menu of the task dialog, or with the command palette command "Open in floating window" for the selected card. It shows the title, the status, the owner, the age of the last change, and the last 20 comments and log lines in time order. The list updates with the same `data_version` sync as the board. A click on the title shows the card dialog in the board. "×" or Escape closes the window. There is one window: opening another card replaces its content.
+The floating window follows one card in a window of 320×400 px that stays above the other apps (G-48). Open it with "Open in floating window" in the "…" menu of the task dialog, or with the command palette command "Open in floating window" for the selected card. It shows the title, the status, the owner, the age of the last change, and the last 20 comments and log lines in time order. The list updates with each sync of the board and after each change from the GUI. A click on the title shows the card dialog in the board. "×" or Escape closes the window. There is one window: opening another card replaces its content.
 
 ## Keyboard
 

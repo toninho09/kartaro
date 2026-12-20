@@ -290,7 +290,7 @@
 ## G-48 — Floating card window
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: `crates/gui/src/app/floating.rs` holds one small window (`WindowKind::PopUp`, 320×400 px) that follows one card above the other apps. It shows the title, status, owner, age of the last change, and the last 20 comments and work log lines in time order. It polls `data_version` every 50 ms, as the board does. A click on the title opens the task dialog in the board window. "×" and Escape close it. There is one window: "Open in floating window" in the "…" menu of the task dialog and the command palette command with a selected card change its card or open it.
+- **Decision**: `crates/gui/src/app/floating.rs` holds one small window (`WindowKind::PopUp`, 320×400 px) that follows one card above the other apps. It shows the title, status, owner, age of the last change, and the last 20 comments and work log lines in time order. `KartaroApp::reload` reads the card again, thus the window updates with each sync of the board and after each write of the GUI (a write of the GUI connection does not change `data_version`). A click on the title opens the task dialog in the board window. "×" and Escape close it. There is one window: "Open in floating window" in the "…" menu of the task dialog and the command palette command with a selected card change its card or open it.
 - **Reason**: The user follows an agent in another app without the full board window.
 
 ## G-50 — Collapsed Done and Closed columns

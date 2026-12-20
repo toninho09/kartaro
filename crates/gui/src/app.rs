@@ -934,6 +934,9 @@ impl KartaroApp {
         if let Some(d) = &self.detail {
             self.detail = self.svc.task_detail(&d.task.reference).ok();
         }
+        if let Some((_, view)) = &self.floating {
+            view.update(cx, |f, cx| f.sync(cx));
+        }
         lap("rest", &mut t, on);
         cx.notify();
     }

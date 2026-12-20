@@ -1,7 +1,5 @@
 //! The floating card window: one card in a small window above other apps (G-48).
 
-use std::time::Duration;
-
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, FocusHandle, FontWeight, WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, div,
@@ -21,8 +19,6 @@ const W: f32 = 320.;
 const H: f32 = 400.;
 /// The maximum number of comments and log lines in the list.
 const MAX_ITEMS: usize = 20;
-/// The time between two checks of `data_version`.
-const POLL: Duration = Duration::from_millis(50);
 
 /// The small window that follows one card. One window exists at a time: a new card changes
 /// its content.
@@ -30,7 +26,6 @@ pub(super) struct FloatingWindow {
     app: WeakEntity<KartaroApp>,
     reference: String,
     detail: Option<TaskDetail>,
-    data_version: i64,
     focus: FocusHandle,
 }
 
@@ -72,31 +67,13 @@ impl FloatingWindow {
     fn new(app: WeakEntity<KartaroApp>, reference: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let (detail, data_version) = app
-            .update(cx, |app, _| (app.svc.task_detail(&reference).ok(), app.svc.data_version().unwrap_or(0)))
-            .unwrap_or((None, 0));
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(POLL).await;
-                if this.update(cx, |this, cx| this.poll(cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        Self { app, reference, detail, data_version, focus }
+        let detail = app.update(cx, |app, _| app.svc.task_detail(&reference).ok()).ok().flatten();
+        Self { app, reference, detail, focus }
     }
 
-    /// Reads the card again when another connection changed the database.
-    fn poll(&mut self, cx: &mut Context<Self>) {
-        let Ok(dv) = self.app.update(cx, |app, _| app.svc.data_version().unwrap_or(0)) else { return };
-        if dv != self.data_version {
-            self.data_version = dv;
-            self.reload(cx);
-        }
-    }
-
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    /// Reads the card again. `KartaroApp::reload` calls it with each sync of the board and after
+    /// each write of the GUI: a write of this connection does not change `data_version`.
+    pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
         let detail = self.app.update(cx, |app, _| app.svc.task_detail(&self.reference).ok());
         self.detail = detail.ok().flatten();
         cx.notify();
@@ -104,8 +81,7 @@ impl FloatingWindow {
 
     fn set_reference(&mut self, reference: &str, cx: &mut Context<Self>) {
         self.reference = reference.to_string();
-        self.data_version = self.app.update(cx, |app, _| app.svc.data_version().unwrap_or(0)).unwrap_or(0);
-        self.reload(cx);
+        self.sync(cx);
     }
 
     /// Shows the board window with the dialog of the card.
