@@ -3,8 +3,8 @@
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardEntry, ClipboardItem, Context, ExternalPaths, KeyDownEvent, SharedString, WeakEntity,
-    Window, div, img, px,
+    AnyElement, App, ClipboardEntry, ClipboardItem, Context, ElementId, ExternalPaths, KeyDownEvent, SharedString,
+    WeakEntity, Window, div, img, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
@@ -985,30 +985,42 @@ fn ref_links<'a>(
     refs: impl IntoIterator<Item = (&'a str, Option<Status>)>,
     cx: &mut Context<KartaroApp>,
 ) -> AnyElement {
-    let hover_bg = cx.theme().accent;
+    let app = cx.weak_entity();
     let mut row = h_flex().flex_wrap().gap_1();
     for (reference, status) in refs {
-        let reference = reference.to_string();
         let mark = match status {
             Some(s) => dot(theme::status_color(s, cx), 8.).into_any_element(),
             None => Icon::new(gpui_kit_assets::IconName::Link).xsmall().into_any_element(),
         };
-        let target = reference.clone();
-        row = row.child(
-            div()
-                .id(reference.clone())
-                .px_1p5()
-                .py_0p5()
-                .rounded_sm()
-                .text_sm()
-                .text_color(cx.theme().primary)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .on_click(cx.listener(move |this, _, window, cx| this.open_reference(&target, window, cx)))
-                .child(h_flex().gap_1().child(mark).child(reference.clone())),
-        );
+        row = row.child(ref_chip(reference.to_string(), reference.to_string().into(), mark, app.clone(), cx));
     }
     row.into_any_element()
+}
+
+/// A link to a task: the reference and a status dot or a link icon. A click opens the dialog of the task.
+fn ref_chip(
+    id: impl Into<ElementId>,
+    reference: SharedString,
+    mark: AnyElement,
+    app: WeakEntity<KartaroApp>,
+    cx: &App,
+) -> AnyElement {
+    let hover_bg = cx.theme().accent;
+    let target = reference.to_string();
+    div()
+        .id(id)
+        .px_1p5()
+        .py_0p5()
+        .rounded_sm()
+        .text_sm()
+        .text_color(cx.theme().primary)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .on_click(move |_, window, cx| {
+            let _ = app.update(cx, |this, cx| this.open_reference(&target, window, cx));
+        })
+        .child(h_flex().gap_1().items_center().child(mark).child(reference))
+        .into_any_element()
 }
 
 /// A menu button for the status. `on_pick` runs with the selected status.
@@ -1141,8 +1153,6 @@ pub(super) fn rich_text(
     if parts.iter().all(|p| matches!(p, Segment::Text(_))) {
         return TextView::markdown(base, text.to_string()).w_full().into_any_element();
     }
-    let hover_bg = cx.theme().accent;
-    let primary = cx.theme().primary;
     let mut row = h_flex().flex_wrap().items_center().gap_1().text_sm();
     for (i, part) in parts.into_iter().enumerate() {
         match part {
@@ -1153,30 +1163,8 @@ pub(super) fn rich_text(
                 }
             }
             Segment::Reference(reference) => {
-                let target = reference.clone();
-                let app = app.clone();
-                let id = SharedString::from(format!("{base}-r{i}"));
-                row = row.child(
-                    div()
-                        .id(id)
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded_sm()
-                        .text_sm()
-                        .text_color(primary)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .on_click(move |_, window, cx| {
-                            let _ = app.update(cx, |this, cx| this.open_reference(&target, window, cx));
-                        })
-                        .child(
-                            h_flex()
-                                .gap_1()
-                                .items_center()
-                                .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall())
-                                .child(reference),
-                        ),
-                );
+                let mark = Icon::new(gpui_kit_assets::IconName::Link).xsmall().into_any_element();
+                row = row.child(ref_chip(format!("{base}-r{i}"), reference.into(), mark, app.clone(), cx));
             }
         }
     }
