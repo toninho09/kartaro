@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use kartaro_core::{LEASE_SECS, Status};
+use kartaro_core::{HUMAN, LEASE_SECS, Status};
 
 /// A sound that the board plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub struct TaskState {
 }
 
 fn is_agent(owner: &str) -> bool {
-    owner != "human"
+    owner != HUMAN
 }
 
 /// The sounds for the change from the state `old` at `old_now` to the state `new` at `now`.

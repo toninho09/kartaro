@@ -14,7 +14,7 @@ use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config;
-use kartaro_core::{Actor, Attachment, CommentKind, Status, Step, TaskUpdate, age, now, size_text};
+use kartaro_core::{Actor, Attachment, CommentKind, HUMAN, Status, Step, TaskUpdate, age, now, size_text};
 
 use super::dialogs::PendingDiscard;
 use super::{KartaroApp, copy, dot, owner_chip, question, section_label, tooltip_text};
@@ -192,11 +192,8 @@ impl KartaroApp {
         let mut activity = v_flex().gap_3();
         let now = now();
         for (i, change) in d.changes.iter().enumerate() {
-            let actor_tooltip = if change.actor_kind == "human" {
-                "Human".to_string()
-            } else {
-                format!("Agent: {}", change.actor_name)
-            };
+            let actor_tooltip =
+                if change.actor_kind == HUMAN { "Human".to_string() } else { format!("Agent: {}", change.actor_name) };
             activity = activity.child(
                 h_flex()
                     .items_start()
@@ -213,7 +210,7 @@ impl KartaroApp {
                             .justify_center()
                             .bg(cx.theme().muted)
                             .child(
-                                Icon::new(if change.actor_kind == "human" { IconName::User } else { IconName::Bot })
+                                Icon::new(if change.actor_kind == HUMAN { IconName::User } else { IconName::Bot })
                                     .xsmall()
                                     .text_color(cx.theme().muted_foreground),
                             ),
@@ -224,7 +221,7 @@ impl KartaroApp {
         let open_id = question::open_question(&d).map(|q| q.id);
         for (i, c) in d.comment_list.iter().enumerate() {
             let question = c.kind == CommentKind::Question;
-            let icon = if c.author_kind == "human" { IconName::User } else { IconName::Bot };
+            let icon = if c.author_kind == HUMAN { IconName::User } else { IconName::Bot };
             let kind = match c.kind {
                 CommentKind::Question => Some("asked"),
                 CommentKind::Answer => Some("answered"),
@@ -316,7 +313,7 @@ impl KartaroApp {
                     .child(
                         div()
                             .id(("comment-avatar", c.id as u64))
-                            .tooltip(tooltip_text(if c.author_kind == "human" {
+                            .tooltip(tooltip_text(if c.author_kind == HUMAN {
                                 "Human".to_string()
                             } else {
                                 format!("Agent: {}", c.author)

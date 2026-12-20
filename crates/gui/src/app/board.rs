@@ -11,7 +11,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{LEASE_SECS, Status, Task, age, now};
+use kartaro_core::{HUMAN, LEASE_SECS, Status, Task, age, now};
 
 use super::detail::fill_task_menu;
 use super::dialogs::{ColumnAction, cards_text, column_action};
@@ -598,7 +598,7 @@ fn card(
     let theme_popover = cx.theme().popover;
     let mut meta = h_flex().gap_1().min_w_0().overflow_hidden();
     if t.human {
-        meta = meta.child(pill("human".into(), cx));
+        meta = meta.child(pill(HUMAN.into(), cx));
     }
     for tag in t.tags.iter().take(CARD_TAGS) {
         meta = meta.child(tag_chip(&actions_group, tag, cx));
@@ -873,12 +873,12 @@ fn lanes_for(tasks: &[Task], group_by: GroupBy) -> Vec<(String, Vec<usize>)> {
                 tasks.iter().enumerate().filter(|(_, t)| t.owner.as_deref() == owner).map(|(i, _)| i).collect()
             };
             let mut lanes = Vec::new();
-            let you = rows(Some("human"));
+            let you = rows(Some(HUMAN));
             if !you.is_empty() {
                 lanes.push(("You".to_string(), you));
             }
             let mut agents: Vec<&str> =
-                tasks.iter().filter_map(|t| t.owner.as_deref()).filter(|owner| *owner != "human").collect();
+                tasks.iter().filter_map(|t| t.owner.as_deref()).filter(|owner| *owner != HUMAN).collect();
             agents.sort_unstable();
             agents.dedup();
             for agent in agents {

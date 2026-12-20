@@ -1,5 +1,11 @@
 # Agents and MCP decisions
 
+## Review decisions — 2026-12-20
+
+- The core validates the name of each agent (`Actor::agent`): 1 to 64 bytes of letters, digits, `.`, `_` or `-`, without
+  the spaces at the ends, with the case unchanged. `human` is reserved for the human, in any case. An empty MCP
+  `clientInfo.name` stays `agent`. A bad name gives an error before the write.
+
 ## Review decisions — 2026-12-19
 
 - An agent can edit a task with no owner, subject to the human-only rule.

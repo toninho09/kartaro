@@ -32,8 +32,8 @@ use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::{
-    ActivityItem, Actor, InboxItem, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, db, now,
-    repo,
+    ActivityItem, Actor, HUMAN, InboxItem, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, db,
+    now, repo,
 };
 
 use crate::{RunOptions, notify, sound, theme};
@@ -2349,7 +2349,7 @@ fn add_column(list: &mut Vec<Status>, status: Status) {
 /// the accent color. `id` gives the tooltip its element ID (G-42).
 pub(super) fn owner_chip(owner: &str, id: impl Into<gpui::ElementId>) -> AnyElement {
     let accent = theme::hex(theme::ACCENT);
-    if owner == "human" {
+    if owner == HUMAN {
         return h_flex()
             .id(id)
             .flex_none()
@@ -2357,7 +2357,7 @@ pub(super) fn owner_chip(owner: &str, id: impl Into<gpui::ElementId>) -> AnyElem
             .items_center()
             .tooltip(tooltip_text("Human"))
             .child(Icon::new(IconName::User).xsmall().text_color(accent))
-            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(accent).child("human"))
+            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(accent).child(HUMAN))
             .into_any_element();
     }
     let color = theme::agent_color(owner);

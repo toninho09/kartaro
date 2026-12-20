@@ -10,7 +10,8 @@ Register it with `kartaro connect` (see [cli.md](cli.md)), or by hand as a stdio
 
 ## Identity and project
 
-- **Agent name**: the `clientInfo.name` of the MCP handshake. It becomes the task owner.
+- **Agent name**: the `clientInfo.name` of the MCP handshake. It becomes the task owner. An empty name is `agent`.
+  A name that is not valid gives an error for each tool that uses it: `agent name ...` (see the business rules).
 - **Project**: the server resolves the project from the git remote of its working directory (the directory where the agent CLI started it).
   Each tool that needs a project takes an optional `project` argument to override this.
 - Without a linked project the error says: `no project is linked to <dir>. Pass project, or ask the human to run kartaro project link <key> in this repo`.

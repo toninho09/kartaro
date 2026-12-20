@@ -88,6 +88,12 @@ pub fn parse_priority(s: &str) -> Result<u8, Error> {
     }
 }
 
+/// The name of the human in the owner, author and actor columns.
+pub const HUMAN: &str = "human";
+
+/// The maximum size of an agent name, in bytes.
+pub const MAX_AGENT_NAME_BYTES: usize = 64;
+
 /// Who does an action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Actor {
@@ -98,15 +104,45 @@ pub enum Actor {
 impl Actor {
     pub fn name(&self) -> &str {
         match self {
-            Actor::Human => "human",
+            Actor::Human => HUMAN,
             Actor::Agent(name) => name,
         }
     }
 
     pub fn kind(&self) -> &'static str {
         match self {
-            Actor::Human => "human",
+            Actor::Human => HUMAN,
             Actor::Agent(_) => "agent",
+        }
+    }
+
+    /// Returns the agent with `name`, without the spaces at the ends. The name has 1 to
+    /// `MAX_AGENT_NAME_BYTES` bytes of letters, digits, `.`, `_` or `-`. The case stays.
+    /// `human` is not a valid name: it is the name of the human.
+    pub fn agent(name: &str) -> Result<Actor, Error> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("agent name cannot be empty".into()));
+        }
+        if name.len() > MAX_AGENT_NAME_BYTES {
+            return Err(Error::Invalid(format!("agent name is too long (max {MAX_AGENT_NAME_BYTES} bytes)")));
+        }
+        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-') {
+            return Err(Error::Invalid(format!(
+                "agent name '{name}' has invalid characters; use letters, digits, '.', '_' and '-'"
+            )));
+        }
+        if name.eq_ignore_ascii_case(HUMAN) {
+            return Err(Error::Invalid(format!("agent name '{name}' is reserved")));
+        }
+        Ok(Actor::Agent(name.to_string()))
+    }
+
+    /// Returns an error when the name of this agent is not valid (`Actor::agent`).
+    pub fn check(&self) -> Result<(), Error> {
+        match self {
+            Actor::Human => Ok(()),
+            Actor::Agent(name) => Actor::agent(name).map(|_| ()),
         }
     }
 }

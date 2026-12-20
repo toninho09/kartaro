@@ -201,7 +201,7 @@ fn record_change(
     ts: i64,
 ) -> Result<(), Error> {
     let (actor_kind, actor_name) = match actor {
-        Actor::Human => ("human", "human"),
+        Actor::Human => (HUMAN, HUMAN),
         Actor::Agent(name) => ("agent", name.as_str()),
     };
     tx.execute(
@@ -670,6 +670,7 @@ impl Service {
 
     /// Pauses or resumes the agents on the project. Only a human can do it (P-14).
     pub fn set_paused(&mut self, actor: &Actor, key: &str, paused: bool) -> Result<(), Error> {
+        actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot pause or resume a project".into()));
         }
@@ -683,6 +684,7 @@ impl Service {
 
     /// Sets the WIP limit for `doing` of the project. 0 = no limit. Only a human can do it (P-17).
     pub fn set_wip_limit(&mut self, actor: &Actor, key: &str, limit: i64) -> Result<(), Error> {
+        actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot change the WIP limit".into()));
         }
@@ -773,6 +775,7 @@ impl Service {
     /// Deletes a project and its repositories. A project with tasks needs `force = true`.
     /// Only a human can delete a project.
     pub fn delete_project(&mut self, actor: &Actor, key: &str, force: bool) -> Result<(), Error> {
+        actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot delete projects".into()));
         }
@@ -910,6 +913,7 @@ impl Service {
         mime: Option<&str>,
         bytes: &[u8],
     ) -> Result<Attachment, Error> {
+        actor.check()?;
         if bytes.len() > MAX_ATTACHMENT_BYTES {
             return Err(Error::Invalid("attachment is larger than 10 MB".into()));
         }
@@ -1089,6 +1093,7 @@ impl Service {
     // ------------------------------------------------------------------ writes
 
     pub fn create_task(&mut self, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
+        actor.check()?;
         let title = new.title.trim();
         if title.is_empty() {
             return Err(Error::Invalid("title cannot be empty".into()));
@@ -1281,6 +1286,7 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
 
 /// The body of `update_task`, in the transaction `tx`. Does not commit.
 fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
+    actor.check()?;
     let task = find_task(tx, reference)?;
     // An agent cannot remove the human-only flag.
     if let Actor::Agent(_) = actor
@@ -1420,6 +1426,8 @@ impl Service {
     /// tasks are skipped. A `query` limits the selection with the search syntax.
     /// The claim is atomic: two agents never get the same task.
     pub fn next_task(&mut self, agent: &str, project_id: i64, query: &str) -> Result<Option<Task>, Error> {
+        let actor = Actor::agent(agent)?;
+        let agent = actor.name();
         let mut filter = self.task_filter(Some(project_id), query)?;
         filter.sql = format!(
             "{} AND p.archived = 0 AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL}",
@@ -1467,7 +1475,6 @@ impl Service {
         }
         record(&tx, "task.moved", project_id, Some(id))?;
         // The claim is a change of status and owner (rule 10).
-        let actor = Actor::Agent(agent.to_string());
         record_change(&tx, id, "status", Status::Todo.as_str(), Status::Doing.as_str(), &actor, ts)?;
         record_change(&tx, id, "owner", &owner_text(None), &owner_text(Some(agent)), &actor, ts)?;
         let task = load_task(&tx, id)?;
@@ -1477,6 +1484,8 @@ impl Service {
 
     /// The owner agent asks a question. The task moves to `awaiting_human`.
     pub fn ask_human(&mut self, agent: &str, reference: &str, questions: &[Question]) -> Result<Task, Error> {
+        let actor = Actor::agent(agent)?;
+        let agent = actor.name();
         check_questions(questions)?;
         let body = questions.iter().map(|q| q.question.trim()).collect::<Vec<_>>().join("\n");
         check_comment(&body)?;
@@ -1493,7 +1502,7 @@ impl Service {
             return Err(Error::Invalid(format!("{} is {}, not doing", task.reference, task.status)));
         }
         let ts = now();
-        insert_comment(&tx, task.id, &Actor::Agent(agent.into()), CommentKind::Question, &body, Some(data), ts)?;
+        insert_comment(&tx, task.id, &actor, CommentKind::Question, &body, Some(data), ts)?;
         let pos = next_position(&tx, task.project_id, Status::AwaitingHuman)?;
         tx.execute(
             "UPDATE tasks SET status = 'awaiting_human', position = ?1, status_at = ?2, updated_at = ?2, lease_at = ?2
@@ -1502,15 +1511,7 @@ impl Service {
         )?;
         record(&tx, "comment.added", task.project_id, Some(task.id))?;
         record(&tx, "task.moved", task.project_id, Some(task.id))?;
-        record_change(
-            &tx,
-            task.id,
-            "status",
-            Status::Doing.as_str(),
-            Status::AwaitingHuman.as_str(),
-            &Actor::Agent(agent.into()),
-            ts,
-        )?;
+        record_change(&tx, task.id, "status", Status::Doing.as_str(), Status::AwaitingHuman.as_str(), &actor, ts)?;
         let task = load_task(&tx, task.id)?;
         tx.commit()?;
         Ok(task)
@@ -1518,6 +1519,7 @@ impl Service {
 
     /// Renews the lease of the task. Only the owner agent can send a heartbeat (P-15).
     pub fn heartbeat(&mut self, actor: &Actor, reference: &str) -> Result<Task, Error> {
+        actor.check()?;
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
         if matches!(actor, Actor::Human) || task.owner.as_deref() != Some(actor.name()) {
@@ -1595,6 +1597,7 @@ impl Service {
         comment_id: i64,
         body: &str,
     ) -> Result<Comment, Error> {
+        actor.check()?;
         check_comment(body)?;
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
@@ -1610,6 +1613,7 @@ impl Service {
     /// Deletes a `note` comment.
     /// A human deletes any note comment. An agent deletes only its own note comments.
     pub fn delete_comment(&mut self, actor: &Actor, reference: &str, comment_id: i64) -> Result<(), Error> {
+        actor.check()?;
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
         let comment = find_comment(&tx, task.id, comment_id)?;
@@ -1623,12 +1627,13 @@ impl Service {
     /// Adds a line to the work log of a task (P-16). The log is append-only.
     /// A line of the owner agent renews the lease.
     pub fn add_log(&mut self, actor: &Actor, reference: &str, body: &str) -> Result<WorkLogEntry, Error> {
+        actor.check()?;
         check_comment(body)?;
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
         let ts = now();
         let (author_kind, author) = match actor {
-            Actor::Human => ("human", "human"),
+            Actor::Human => (HUMAN, HUMAN),
             Actor::Agent(name) => ("agent", name.as_str()),
         };
         tx.execute(
@@ -1653,6 +1658,7 @@ impl Service {
     }
 
     pub fn delete_task(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {
+        actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot delete tasks; use status closed or review".into()));
         }

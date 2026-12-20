@@ -228,11 +228,12 @@ fn err(e: Error) -> String {
     format!("error: {e}")
 }
 
-fn agent_name(peer: &Peer<RoleServer>) -> String {
-    peer.peer_info()
-        .map(|info| info.client_info.name.clone())
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "agent".into())
+/// The name of the client agent, from `clientInfo.name`. An empty name is `agent`.
+/// A name that is not valid gives an error (`Actor::agent`).
+fn agent_name(peer: &Peer<RoleServer>) -> Result<String, String> {
+    let name = peer.peer_info().map(|info| info.client_info.name.clone()).unwrap_or_default();
+    let name = if name.trim().is_empty() { "agent".into() } else { name };
+    Actor::agent(&name).map(|actor| actor.name().to_string()).map_err(err)
 }
 
 /// Replaces the `is:mine` and `owner:me` tokens with `owner:"<agent>"`.
@@ -406,7 +407,7 @@ impl KartaroMcp {
         description = "Claim the next task and move it to doing. Order: priority, then board order. Skips human-only and waiting tasks. An optional query limits the selection with the search syntax. Returns the full task."
     )]
     async fn next_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<NextArgs>) -> ToolResult {
-        let agent = agent_name(&peer);
+        let agent = agent_name(&peer)?;
         let query = args.query.as_deref().map(str::trim).filter(|q| !q.is_empty()).unwrap_or("");
         let filter = replace_mine(query, &agent);
         self.with(|svc| {
@@ -426,7 +427,7 @@ impl KartaroMcp {
         description = "List tasks, one line each. Uses the board search syntax. `is:mine` and `owner:me` mean tasks owned by you."
     )]
     async fn list_tasks(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ListArgs>) -> ToolResult {
-        let agent = agent_name(&peer);
+        let agent = agent_name(&peer)?;
         self.with(|svc| {
             let pid = match args.project.as_deref() {
                 Some("*") => None,
@@ -449,7 +450,7 @@ impl KartaroMcp {
 
     #[tool(description = "Create a task in todo or backlog.")]
     async fn create_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CreateArgs>) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer));
+        let actor = Actor::Agent(agent_name(&peer)?);
         let status = parse_status(args.status.as_deref())?;
         let priority = match args.priority.as_deref().map(str::trim) {
             None | Some("") => None,
@@ -475,7 +476,7 @@ impl KartaroMcp {
         description = "Change a task and add a comment in one atomic call. Use status review when your work is done. Use status todo to give the task back."
     )]
     async fn update_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<UpdateArgs>) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer));
+        let actor = Actor::Agent(agent_name(&peer)?);
         let priority = match args.priority.as_deref() {
             None => None,
             Some("none") | Some("") => Some(None),
@@ -505,7 +506,7 @@ impl KartaroMcp {
         description = "Renew the lease of a task you own. Call it while you work on a long task. Without a signal for 2 hours, the task shows a no-signal warning."
     )]
     async fn heartbeat(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<HeartbeatArgs>) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer));
+        let actor = Actor::Agent(agent_name(&peer)?);
         self.with(|svc| {
             let t = svc.heartbeat(&actor, &args.reference)?;
             Ok(format::heartbeat(&t.reference))
@@ -516,7 +517,7 @@ impl KartaroMcp {
         description = "Add one short line to the work log of a task. Use it for the steps of the work, separate from comments. The log is append-only."
     )]
     async fn log(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<LogArgs>) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer));
+        let actor = Actor::Agent(agent_name(&peer)?);
         self.with(|svc| {
             svc.add_log(&actor, &args.reference, &args.text)?;
             Ok(format::logged(&args.reference))
@@ -527,7 +528,7 @@ impl KartaroMcp {
         description = "Ask the human 1 to 4 questions about a task you own (status doing), like a question tool of your harness. The task moves to awaiting_human and the human answers in the Kartaro board. Blocks until the answer or timeout_s (0 waits with no limit); then the task is back in doing. On timeout, call wait_for_decision."
     )]
     async fn ask_human(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<AskArgs>) -> ToolResult {
-        let agent = agent_name(&peer);
+        let agent = agent_name(&peer)?;
         let questions: Vec<Question> = args.questions.into_iter().map(Question::from).collect();
         let reference = self.with(|svc| Ok(svc.ask_human(&agent, &args.id, &questions)?.reference))?;
         self.wait(reference, args.timeout_s).await
@@ -555,7 +556,7 @@ impl KartaroMcp {
         peer: Peer<RoleServer>,
         Parameters(args): Parameters<UpdateCommentArgs>,
     ) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer));
+        let actor = Actor::Agent(agent_name(&peer)?);
         self.with(|svc| {
             let c = svc.update_comment(&actor, &args.id, args.comment_id, &args.body)?;
             Ok(format::comment_changed(&args.id, c.id, "updated"))
@@ -566,7 +567,7 @@ impl KartaroMcp {
         description = "Delete one of your note comments on a task. Use the comment id from get_task. Question and answer comments do not change."
     )]
     async fn delete_comment(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CommentIdArgs>) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer));
+        let actor = Actor::Agent(agent_name(&peer)?);
         self.with(|svc| {
             svc.delete_comment(&actor, &args.id, args.comment_id)?;
             Ok(format::comment_changed(&args.id, args.comment_id, "deleted"))

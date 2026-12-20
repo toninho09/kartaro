@@ -22,6 +22,38 @@ fn pid(s: &Service) -> i64 {
 }
 
 #[test]
+fn agent_names_are_valid() {
+    // The case stays. The spaces at the ends go.
+    assert_eq!(Actor::agent("  Claude-Code_1.x ").unwrap(), Actor::Agent("Claude-Code_1.x".into()));
+    assert_eq!(Actor::agent("").unwrap_err().to_string(), "agent name cannot be empty");
+    Actor::agent(&"a".repeat(64)).unwrap();
+    assert_eq!(Actor::agent(&"a".repeat(65)).unwrap_err().to_string(), "agent name is too long (max 64 bytes)");
+    assert_eq!(
+        Actor::agent("claude code").unwrap_err().to_string(),
+        "agent name 'claude code' has invalid characters; use letters, digits, '.', '_' and '-'"
+    );
+    assert_eq!(Actor::agent("Human").unwrap_err().to_string(), "agent name 'Human' is reserved");
+    assert_eq!(Actor::Human.check().unwrap(), ());
+
+    // Each write of an agent with a bad name fails and changes nothing.
+    let mut svc = setup();
+    let task = add(&mut svc, "Claim", |_| {});
+    let reserved = "agent name 'human' is reserved";
+    assert_eq!(svc.next_task("human", pid(&svc), "").unwrap_err().to_string(), reserved);
+    assert!(svc.ask_human("human", &task.reference, &[]).unwrap_err().to_string().contains(reserved));
+    assert!(svc.task(&task.reference).unwrap().owner.is_none());
+    let bad = Actor::Agent("bad name".into());
+    let up = TaskUpdate { title: Some("x".into()), ..Default::default() };
+    assert!(svc.update_task(&bad, &task.reference, up.clone()).unwrap_err().to_string().starts_with("agent name"));
+    assert!(svc.create_task(&bad, "api", NewTask { title: "x".into(), ..Default::default() }).is_err());
+    assert!(svc.add_log(&bad, &task.reference, "line").is_err());
+    assert!(svc.delete_task(&bad, &task.reference).is_err());
+    assert!(svc.set_paused(&bad, "api", true).is_err());
+    assert!(svc.task(&task.reference).unwrap().title == "Claim");
+    assert_eq!(svc.list_tasks(None, "", None).unwrap().len(), 1);
+}
+
+#[test]
 fn position_rebalances_between_close_neighbors() {
     let mut svc = setup();
     let left = add(&mut svc, "Left", |t| t.status = Some(Status::Todo));

@@ -609,3 +609,27 @@ async fn create_task_with_empty_priority_uses_default() {
 
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_with_a_bad_name_gets_an_error() {
+    let db = temp_db("bad-name");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    // `human` is the name of the human. An agent cannot use it, in any case.
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("Human", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(e && out.contains("agent name 'Human' is reserved"), "{out}");
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api"})).await;
+    assert!(e && out.contains("agent name 'Human' is reserved"), "{out}");
+    // Nothing changed.
+    assert!(svc.task("api#1").unwrap().owner.is_none());
+
+    client.cancel().await.unwrap();
+}
