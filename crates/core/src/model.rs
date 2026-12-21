@@ -231,12 +231,12 @@ pub struct Task {
     pub lease_at: Option<i64>,
 }
 
-impl Task {
-    /// The time without a signal from the owner agent.
-    pub fn signal_age(&self, now: i64) -> Option<i64> {
-        self.lease_at.map(|ts| now - ts)
-    }
+/// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).
+pub fn lease_expired(lease_at: i64, now: i64) -> bool {
+    now - lease_at > crate::LEASE_SECS
+}
 
+impl Task {
     pub fn effective_priority(&self) -> u8 {
         self.priority.unwrap_or(DEFAULT_PRIORITY)
     }
@@ -276,7 +276,20 @@ impl CommentKind {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// How `Service::wait_for_decision` ends.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WaitEnd {
+    /// The question and its answer.
+    Answer(Box<Comment>, Box<Comment>),
+    /// The task has no question comment (M-19).
+    NoQuestion,
+    /// The task left `awaiting_human` without an answer.
+    Left,
+    /// The time limit came first. The task still waits.
+    Timeout,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Comment {
     #[serde(skip)]
     pub id: i64,
@@ -672,7 +685,7 @@ pub fn parse_date(s: &str) -> Option<i64> {
     let y: i64 = parts.next()?.parse().ok()?;
     let m: i64 = parts.next()?.parse().ok()?;
     let d: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&m) {
+    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=9999).contains(&y) {
         return None;
     }
     let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;

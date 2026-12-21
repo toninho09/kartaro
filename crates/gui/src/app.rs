@@ -724,7 +724,7 @@ impl KartaroApp {
         cx.on_keyboard_layout_change(move |cx| {
             if let Some(view) = view.upgrade() {
                 let shortcut = view.read(cx).config.gui.quick_add_shortcut();
-                crate::menubar::set_quick_add(shortcut.as_deref());
+                let _ = crate::menubar::set_quick_add(shortcut.as_deref());
             }
         })
         .detach();
@@ -777,14 +777,20 @@ impl KartaroApp {
         if self.bench_poll {
             eprintln!("kartaro: change seen at {} us", unix_us());
         }
+        // The tasks that a human moved in another process (the CLI). Their moves do not sound.
+        let mut human_moved = Vec::new();
         match self.svc.events_since(self.cursor_seq) {
             Ok(Some(events)) => {
                 for ev in &events {
                     self.cursor_seq = self.cursor_seq.max(ev.seq);
-                    if ev.kind != "task.moved" || ev.human_move {
+                    if ev.kind != "task.moved" {
                         continue;
                     }
                     let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) else { continue };
+                    if ev.human_move {
+                        human_moved.push(t.reference);
+                        continue;
+                    }
                     if !self.config.gui.waiting_statuses.contains(&t.status) {
                         continue;
                     }
@@ -801,20 +807,24 @@ impl KartaroApp {
         }
         let reload = Instant::now();
         self.reload_changed(cx);
-        self.check_sounds();
+        self.check_sounds(&human_moved);
         if self.bench_poll {
             eprintln!("kartaro: reload {:.2} ms", ms(reload.elapsed()));
         }
     }
 
     /// The open tasks as the sound comparison sees them (G-42).
-    fn sound_snapshot(&self) -> Vec<TaskState> {
-        self.svc.open_task_states().unwrap_or_default()
+    /// `None` on a read error: the callers then keep the old snapshot. An empty snapshot
+    /// makes every expired lease sound again.
+    fn sound_snapshot(&self) -> Option<Vec<TaskState>> {
+        self.svc.open_task_states().ok()
     }
 
     /// Sets the sound snapshot without a sound. Human writes call this, so they never sound.
     fn reset_sound_state(&mut self) {
-        self.sound_state = Some((self.sound_snapshot(), now()));
+        if let Some(snapshot) = self.sound_snapshot() {
+            self.sound_state = Some((snapshot, now()));
+        }
     }
 
     /// Plays the system sounds of the events of the last sound check (G-42).
@@ -828,11 +838,12 @@ impl KartaroApp {
     }
 
     /// Compares the sound snapshot with the open tasks after a change of the database.
-    fn check_sounds(&mut self) {
+    /// The moves of the tasks in `human_moved` do not sound.
+    fn check_sounds(&mut self, human_moved: &[String]) {
         let at = now();
-        let new = self.sound_snapshot();
+        let Some(new) = self.sound_snapshot() else { return };
         let events = match &self.sound_state {
-            Some((old, old_at)) => sound::sound_events(old, &new, *old_at, at),
+            Some((old, old_at)) => sound::sound_events(old, &new, *old_at, at, human_moved),
             None => Vec::new(),
         };
         self.sound_state = Some((new, at));
@@ -846,7 +857,7 @@ impl KartaroApp {
         if *old_at == at {
             return;
         }
-        let events = sound::sound_events(snapshot, snapshot, *old_at, at);
+        let events = sound::sound_events(snapshot, snapshot, *old_at, at, &[]);
         let snapshot = snapshot.clone();
         self.sound_state = Some((snapshot, at));
         self.play_sounds(events);
@@ -1234,6 +1245,11 @@ impl KartaroApp {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Service) -> Result<T, kartaro_core::Error>,
     ) -> Result<T, kartaro_core::Error> {
+        // Handle the changes of other processes first. Else the sound reset after the write
+        // hides them, and their sounds are lost.
+        if self.batch.is_none() {
+            self.poll(cx);
+        }
         let res = f(&mut self.svc);
         // A batch operation reloads one time at its end.
         if self.batch.is_none() {
@@ -1819,10 +1835,18 @@ impl KartaroApp {
     }
 
     /// Saves the global Quick add shortcut in `config.toml` and registers it (G-57).
+    /// A shortcut that Carbon cannot register is not saved: the old shortcut stays active.
     pub(super) fn set_quick_add(&mut self, shortcut: Option<String>, cx: &mut Context<Self>) {
+        let old = self.config.gui.quick_add_shortcut();
+        let new = shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if !crate::menubar::set_quick_add(new) {
+            let _ = crate::menubar::set_quick_add(old.as_deref());
+            let text = new.unwrap_or_default();
+            self.error(format!("cannot use {text}: another app uses it, or the key is not on the keyboard"), cx);
+            return;
+        }
         self.config.gui.quick_add_shortcut = shortcut;
         self.save_config(cx);
-        crate::menubar::set_quick_add(self.config.gui.quick_add_shortcut().as_deref());
         cx.notify();
     }
 
@@ -2376,12 +2400,11 @@ impl Render for KartaroApp {
             .children(palette)
             .children(self.activity_open.then(|| {
                 // A click outside the panel closes it (G-54). The panel stops the propagation.
-                div().id("activity-backdrop").absolute().inset_0().on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.activity_open = false;
-                        cx.notify();
-                    },
-                ))
+                div()
+                    .id("activity-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_activity(cx)))
             }))
             .children(self.activity_open.then(|| self.render_activity_panel(cx)))
             .children(toast)

@@ -31,10 +31,21 @@ impl KartaroApp {
     /// Opens or closes the activity panel. The open and the close mark all items as read, so the
     /// items that come with the panel open are read too.
     pub(super) fn toggle_activity(&mut self, cx: &mut Context<Self>) {
-        self.activity_open = !self.activity_open;
         if self.activity_open {
-            self.activity_filter = ActivityFilter::All;
+            self.close_activity(cx);
+            return;
         }
+        self.activity_open = true;
+        self.activity_filter = ActivityFilter::All;
+        self.config.gui.activity_seen_at = Some(now());
+        self.save_config(cx);
+        cx.notify();
+    }
+
+    /// Closes the activity panel and marks all items as read: the bell, a click on an item
+    /// and a click outside the panel call this.
+    pub(super) fn close_activity(&mut self, cx: &mut Context<Self>) {
+        self.activity_open = false;
         self.config.gui.activity_seen_at = Some(now());
         self.save_config(cx);
         cx.notify();
@@ -82,7 +93,7 @@ impl KartaroApp {
                     })
                     .child(div().flex_1().min_w_0().truncate().child(item.line(now_ts)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.activity_open = false;
+                        this.close_activity(cx);
                         let reference = reference.clone();
                         let _ = this.open_reference(&reference, window, cx);
                     })),

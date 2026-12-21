@@ -1,13 +1,18 @@
 //! The Unix socket that receives requests from the CLI, the MCP server and a second GUI, for
 //! example `open api#12`, `focus` or `show`.
 
-use std::io::{BufRead, BufReader, Write};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender as ReplySender};
 use std::time::Duration;
 
 use async_channel::Sender;
+
+/// The maximum length of a request line in bytes.
+const MAX_REQUEST: u64 = 1024;
 
 /// A request from a client. The GUI sends the reply line on the channel.
 pub enum Request {
@@ -17,6 +22,28 @@ pub enum Request {
     Focus(ReplySender<String>),
     /// `show`: bring the board window to the front. The reply is `ok`.
     Show(ReplySender<String>),
+}
+
+/// Takes the lock file `$KARTARO_HOME/gui.lock`, so that only one GUI runs on a database.
+/// Returns `false` when another GUI holds the lock. The lock stays until the process ends.
+/// When the file cannot be opened, the GUI starts anyway.
+pub fn lock_instance() -> bool {
+    static LOCK: OnceLock<File> = OnceLock::new();
+    let path = kartaro_core::db::home_dir().join("gui.lock");
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let Ok(file) = OpenOptions::new().create(true).truncate(false).write(true).open(&path) else {
+        return true;
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = LOCK.set(file);
+            true
+        }
+        Err(TryLockError::WouldBlock) => false,
+        Err(_) => true,
+    }
 }
 
 /// Sends `show` to the GUI that listens on the socket. Returns `true` when a GUI replies.
@@ -71,7 +98,8 @@ fn serve(mut stream: UnixStream, tx: Sender<Request>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let Ok(reader_side) = stream.try_clone() else { return };
     let mut line = String::new();
-    if BufReader::new(reader_side).read_line(&mut line).is_err() {
+    // A request is one short line. The limit stops a client that sends a line with no end.
+    if BufReader::new(reader_side.take(MAX_REQUEST)).read_line(&mut line).is_err() {
         return;
     }
     let (reply_tx, reply_rx) = mpsc::channel();

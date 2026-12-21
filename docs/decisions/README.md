@@ -40,6 +40,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-20 | 2026-12-20 | Accepted | `update_task` rejects a `waits_on` list that makes a cycle. Error `<id> already waits on <id>`. |
 | P-21 | 2026-12-20 | Accepted | Title and description ≤ 16 KiB, each tag ≤ 64 bytes, at most 500 steps. |
 | P-22 | 2026-12-20 | Accepted | Rule 6 uses the `waits_on` list of the same write: an agent cannot move a task to `doing` in a call that adds an open dependency. |
+| P-23 | 2026-12-21 | Accepted | A date in `created:` and `updated:` is a whole day: `=` and `<=` include the day, `>` starts at the next day. |
+| P-24 | 2026-12-21 | Accepted | `kartaro list -p all` lists the project `all` when it exists, else all active projects. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -59,6 +61,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-17 | 2026-12-20 | Accepted | `list_tasks` has the argument `limit`, 200 by default; the last line gives the count of the cut. |
 | M-18 | 2026-12-20 | Accepted | `update_task` reads the attachment files before it takes the lock of the service. |
 | M-19 | 2026-12-21 | Accepted | `wait_for_decision` ends at once with no answer when the task is in `awaiting_human` with no question comment. |
+| M-20 | 2026-12-21 | Accepted | The owner agent can move a task out of `awaiting_human` with `update_task`. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -152,6 +155,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-73 | 2026-12-20 | Accepted | "Delete project" is disabled when the project has tasks; the tooltip gives the count. |
 | G-74 | 2026-12-21 | Accepted | A screenshot process does not send `show` to an open GUI. |
 | G-75 | 2026-12-21 | Accepted | The menu bar item shows one counter for each status of `waiting_statuses` that has cards. `[gui] menubar_format` gives the text: `code`, `name` or `number`. |
+| G-76 | 2026-12-21 | Accepted | A board keeps at least one visible column. |
+| G-77 | 2026-12-21 | Accepted | One GUI for each data folder: a lock on `$KARTARO_HOME/gui.lock`. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

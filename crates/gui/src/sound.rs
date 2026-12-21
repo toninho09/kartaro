@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use kartaro_core::{HUMAN, LEASE_SECS, Status, TaskState};
+use kartaro_core::{HUMAN, Status, TaskState, lease_expired};
 
 /// A sound that the board plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,8 +31,15 @@ fn is_agent(owner: &str) -> bool {
 }
 
 /// The sounds for the change from the state `old` at `old_now` to the state `new` at `now`.
-/// It does not sound for a move to `awaiting_human` or `review` that an agent did not do.
-pub fn sound_events(old: &[TaskState], new: &[TaskState], old_now: i64, now: i64) -> Vec<SoundEvent> {
+/// It does not sound for a move to `awaiting_human` or `review` that an agent did not do:
+/// a task with a human owner, or a task in `human_moved`.
+pub fn sound_events(
+    old: &[TaskState],
+    new: &[TaskState],
+    old_now: i64,
+    now: i64,
+    human_moved: &[String],
+) -> Vec<SoundEvent> {
     let old_by: HashMap<&str, &TaskState> = old.iter().map(|t| (t.reference.as_str(), t)).collect();
     let mut events = Vec::new();
     for t in new {
@@ -40,6 +47,7 @@ pub fn sound_events(old: &[TaskState], new: &[TaskState], old_now: i64, now: i64
         if let Some(o) = old_task
             && o.status != t.status
             && t.owner.as_deref().is_some_and(is_agent)
+            && !human_moved.contains(&t.reference)
         {
             match t.status {
                 Status::AwaitingHuman => events.push(SoundEvent::Question),
@@ -51,8 +59,8 @@ pub fn sound_events(old: &[TaskState], new: &[TaskState], old_now: i64, now: i64
         if let (Some(owner), Some(lease)) = (t.owner.as_deref(), t.lease_at)
             && t.status == Status::Doing
             && is_agent(owner)
-            && now - lease > LEASE_SECS
-            && !old_task.is_some_and(|o| o.lease_at == Some(lease) && old_now - lease > LEASE_SECS)
+            && lease_expired(lease, now)
+            && !old_task.is_some_and(|o| o.lease_at == Some(lease) && lease_expired(lease, old_now))
         {
             events.push(SoundEvent::Lease);
         }
@@ -78,6 +86,7 @@ pub fn play(event: SoundEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kartaro_core::LEASE_SECS;
 
     fn state(reference: &str, status: Status, owner: Option<&str>, lease_at: Option<i64>) -> TaskState {
         TaskState { reference: reference.into(), status, owner: owner.map(String::from), lease_at }
@@ -87,37 +96,39 @@ mod tests {
     fn question_and_review_from_an_agent() {
         let old = vec![state("api#1", Status::Doing, Some("claude"), None)];
         let new = vec![state("api#1", Status::AwaitingHuman, Some("claude"), None)];
-        assert_eq!(sound_events(&old, &new, 0, 0), vec![SoundEvent::Question]);
+        assert_eq!(sound_events(&old, &new, 0, 0, &[]), vec![SoundEvent::Question]);
         let new = vec![state("api#1", Status::Review, Some("claude"), None)];
-        assert_eq!(sound_events(&old, &new, 0, 0), vec![SoundEvent::Review]);
+        assert_eq!(sound_events(&old, &new, 0, 0, &[]), vec![SoundEvent::Review]);
+        // A human moved the agent task with the CLI: no sound.
+        assert!(sound_events(&old, &new, 0, 0, &["api#1".to_string()]).is_empty());
     }
 
     #[test]
     fn no_sound_for_a_human_or_without_a_change() {
         let old = vec![state("api#1", Status::Doing, None, None)];
         let new = vec![state("api#1", Status::Review, None, None)];
-        assert!(sound_events(&old, &new, 0, 0).is_empty());
+        assert!(sound_events(&old, &new, 0, 0, &[]).is_empty());
         let old = vec![state("api#1", Status::Doing, Some("human"), None)];
         let new = vec![state("api#1", Status::AwaitingHuman, Some("human"), None)];
-        assert!(sound_events(&old, &new, 0, 0).is_empty());
+        assert!(sound_events(&old, &new, 0, 0, &[]).is_empty());
         let same = vec![state("api#1", Status::Review, Some("claude"), None)];
-        assert!(sound_events(&same, &same, 0, 0).is_empty());
+        assert!(sound_events(&same, &same, 0, 0, &[]).is_empty());
         let gone = vec![state("api#1", Status::Review, Some("claude"), None)];
-        assert!(sound_events(&gone, &[], 0, 0).is_empty());
+        assert!(sound_events(&gone, &[], 0, 0, &[]).is_empty());
     }
 
     #[test]
     fn lease_sounds_when_it_expires_only_once() {
         let lease = 1000;
         let old = vec![state("api#1", Status::Doing, Some("claude"), Some(lease))];
-        assert!(sound_events(&old, &old, lease + 100, lease + LEASE_SECS + 1).contains(&SoundEvent::Lease));
-        assert!(sound_events(&old, &old, lease + LEASE_SECS + 1, lease + LEASE_SECS + 2).is_empty());
+        assert!(sound_events(&old, &old, lease + 100, lease + LEASE_SECS + 1, &[]).contains(&SoundEvent::Lease));
+        assert!(sound_events(&old, &old, lease + LEASE_SECS + 1, lease + LEASE_SECS + 2, &[]).is_empty());
         let renewed = vec![state("api#1", Status::Doing, Some("claude"), Some(lease + 500))];
-        assert!(sound_events(&old, &renewed, lease + LEASE_SECS + 1, lease + LEASE_SECS + 2).is_empty());
+        assert!(sound_events(&old, &renewed, lease + LEASE_SECS + 1, lease + LEASE_SECS + 2, &[]).is_empty());
         let human = vec![state("api#1", Status::Doing, Some("human"), Some(lease))];
-        assert!(sound_events(&human, &human, lease + 100, lease + LEASE_SECS + 1).is_empty());
+        assert!(sound_events(&human, &human, lease + 100, lease + LEASE_SECS + 1, &[]).is_empty());
         // A task in review does not sound when its lease expires.
         let review = vec![state("api#1", Status::Review, Some("claude"), Some(lease))];
-        assert!(sound_events(&review, &review, lease + 100, lease + LEASE_SECS + 1).is_empty());
+        assert!(sound_events(&review, &review, lease + 100, lease + LEASE_SECS + 1, &[]).is_empty());
     }
 }

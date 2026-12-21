@@ -52,6 +52,9 @@ fn key_cap(text: String, cx: &gpui::App) -> impl IntoElement + use<> {
         .child(text)
 }
 
+/// The result text of a registration command that runs.
+const RUNNING: &str = "Running…";
+
 /// One row of Settings → Agents (G-40).
 pub(super) struct AgentRow {
     target: ConnectTarget,
@@ -285,6 +288,8 @@ impl KartaroApp {
                 let mut row = h_flex().gap_2().items_center().child(
                     Checkbox::new(("column", status.index()))
                         .checked(position.is_some())
+                        // A board keeps at least one visible column.
+                        .disabled(position.is_some() && list.len() == 1)
                         .label(status.label())
                         .on_click(cx.listener({
                             let key = key.clone();
@@ -296,7 +301,9 @@ impl KartaroApp {
                                 } else {
                                     next.retain(|s| *s != status);
                                 }
-                                this.save_columns(&key, next, cx);
+                                if !next.is_empty() {
+                                    this.save_columns(&key, next, cx);
+                                }
                             }
                         })),
                 );
@@ -368,6 +375,7 @@ impl KartaroApp {
                         .label("Connect")
                         .outline()
                         .small()
+                        .disabled(row.result.as_deref() == Some(RUNNING))
                         .on_click(cx.listener(move |this, _, _, cx| this.connect_agent(i, cx)))
                 } else {
                     Button::new(("copy-command-agent", i))
@@ -677,12 +685,11 @@ impl KartaroApp {
             let rows = cx
                 .background_spawn(async move {
                     let path = connect::login_shell_path();
-                    let home = connect::user_home();
                     connect::targets(&exe)
                         .into_iter()
                         .map(|target| {
                             let found = connect::find_on_path(target.bin, path);
-                            let state = connect::status(&target, &home);
+                            let state = connect::state(&target);
                             AgentRow { target, path: found, state, result: None }
                         })
                         .collect::<Vec<_>>()
@@ -710,11 +717,15 @@ impl KartaroApp {
     /// because the `PATH` of a GUI app from the Dock is short.
     pub(super) fn connect_agent(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(row) = self.agents.get(index) else { return };
+        // A second click while the command runs does nothing.
+        if row.result.as_deref() == Some(RUNNING) {
+            return;
+        }
         let Some(bin) = row.path.clone() else { return };
         let args = row.target.args.clone();
         let target = row.target.clone();
         if let Some(row) = self.agents.get_mut(index) {
-            row.result = Some("Running…".into());
+            row.result = Some(RUNNING.into());
         }
         cx.notify();
         let path = connect::login_shell_path().to_string();
@@ -731,10 +742,9 @@ impl KartaroApp {
                 Err(e) => format!("Failed: {e}"),
             };
             let _ = this.update(cx, |this, cx| {
-                let home = connect::user_home();
                 // The row is found by the CLI name: the list can be new when Settings opened again.
                 if let Some(row) = this.agents.iter_mut().find(|r| r.target.bin == target.bin) {
-                    row.state = connect::status(&target, &home);
+                    row.state = connect::state(&target);
                     row.result = Some(result);
                 }
                 cx.notify();

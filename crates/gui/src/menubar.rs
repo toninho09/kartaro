@@ -513,28 +513,32 @@ pub(crate) fn quick_add_channel(shortcut: Option<&str>) -> async_channel::Receiv
     if let Ok(mut guard) = HOTKEY_TX.lock() {
         *guard = Some(tx);
     }
-    register(shortcut);
+    let _ = register(shortcut);
     rx
 }
 
 /// Registers `shortcut` for the Quick add channel. `None` or a bad shortcut unregisters.
-pub(crate) fn set_quick_add(shortcut: Option<&str>) {
-    register(shortcut);
+/// Returns `false` when the shortcut is not registered: the key is not on the keyboard layout,
+/// or another app has the shortcut. Then no shortcut is active.
+pub(crate) fn set_quick_add(shortcut: Option<&str>) -> bool {
+    register(shortcut)
 }
 
 /// Registers `shortcut` with Carbon, after it unregisters the old hotkey.
-fn register(shortcut: Option<&str>) {
+/// Returns `true` when `shortcut` is `None` or the registration succeeds.
+fn register(shortcut: Option<&str>) -> bool {
     let old = HOTKEY_REF.lock().map(|mut g| std::mem::replace(&mut *g, 0)).unwrap_or(0);
     if old != 0 {
         // SAFETY: the reference came from `register_event_hot_key` and is not unregistered before this call.
         unsafe { unregister_event_hot_key(old as EventHotKeyRef) };
     }
-    let Some(shortcut) = shortcut.and_then(parse_shortcut) else { return };
+    let Some(shortcut) = shortcut else { return true };
+    let Some(shortcut) = parse_shortcut(shortcut) else { return false };
     if MainThreadMarker::new().is_none() {
-        return;
+        return false;
     }
     let code = if shortcut.key.chars().count() == 1 && shortcut.key != " " {
-        let Some(code) = layout_key_code(&shortcut.key) else { return };
+        let Some(code) = layout_key_code(&shortcut.key) else { return false };
         code
     } else {
         shortcut.key_code
@@ -552,11 +556,13 @@ fn register(shortcut: Option<&str>) {
             0,
             &mut reference,
         );
-        if status == NO_ERR
-            && let Ok(mut guard) = HOTKEY_REF.lock()
-        {
+        if status != NO_ERR {
+            return false;
+        }
+        if let Ok(mut guard) = HOTKEY_REF.lock() {
             *guard = reference as usize;
         }
+        true
     }
 }
 

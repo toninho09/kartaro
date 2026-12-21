@@ -129,3 +129,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: When the task is in `awaiting_human` with no `question` comment (the human moved the card without `ask_human`), `Service::wait_for_decision` gives `None` at once. `Service::decision` gives `None` when the task has no question comment. `Service::has_question` tells the MCP server whether a question comment exists. The MCP reply is `<id> has no question to answer`.
 - **Reason**: Before, `decision` gave the error `<id> has no question`, and the wait failed instead of ending (M-16).
+
+## M-20 — The owner agent can move a task out of `awaiting_human`
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The owner agent can move a task from `awaiting_human` to another status with `update_task`, for example to `doing` after `ask_human` stops on timeout. The open question stays without an answer.
+- **Reason**: Decision of the human after a code review. The agent can continue the work when the human does not answer.

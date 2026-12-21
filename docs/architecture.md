@@ -118,11 +118,11 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 - `menubar_format` gives the text of the counters of the menu bar item (G-75). The item shows one counter for each status of `waiting_statuses` that has cards, in board order. `code` shows a code and the number (`A2 R5 ✓3`, the default). `name` shows the name and the number (`Awaiting human 2 · Review 5 · Done 3`). `number` shows only the numbers (`2 · 5 · 3`). The Settings window changes the format.
 - `my_tasks_query` gives the query of the "My tasks" view. The search syntax applies. An empty query hides the view. The Settings window changes the query.
 - `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.
-- `[gui.columns]` gives the visible columns and their order for each project key (G-30). A column that is not in the list is hidden. A project without a key uses all 7 columns in the default order. The Settings window and the hidden-column strip change the list.
+- `[gui.columns]` gives the visible columns and their order for each project key (G-30). A column that is not in the list is hidden. An empty list gives all 7 columns: a board keeps at least one visible column. A project without a key uses all 7 columns in the default order. The Settings window and the hidden-column strip change the list.
 - `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, size and last view (G-39). The GUI writes them at quit. It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
 - `sounds` turns the system sounds on or off (G-42). The default is `false`. The Settings window changes it.
 - `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread.
 - `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses `Work on {ref} in Kartaro. Read the task with get_task first.`. The Settings window changes the prompts.
 
 - No file: the default values.
-- A bad file: the GUI shows an error toast and uses the default values. It writes the file again only when the user changes a setting.
+- A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back.

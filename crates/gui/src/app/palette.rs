@@ -79,6 +79,8 @@ pub(super) struct PaletteState {
 
 /// The number of rows of the palette. The list does not scroll, so the selection stops at the last row.
 pub(super) const PALETTE_ROWS: usize = 14;
+/// The height of one row of the palette list.
+const ROW_H: f32 = 34.;
 
 impl KartaroApp {
     pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
@@ -246,7 +248,8 @@ impl KartaroApp {
 
     pub(super) fn render_palette(&self, p: &PaletteState, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let mut list = v_flex().max_h(px(380.)).p_1().overflow_hidden();
+        // The list is high enough for all `PALETTE_ROWS` rows (and the padding), so the selected row is visible.
+        let mut list = v_flex().max_h(px(ROW_H * PALETTE_ROWS as f32 + 8.)).p_1().overflow_hidden();
         let items = self.palette_items(cx);
         if items.is_empty() {
             list = list.child(div().p_3().text_sm().text_color(theme.muted_foreground).child("No commands"));
@@ -256,7 +259,7 @@ impl KartaroApp {
             list = list.child(
                 h_flex()
                     .id(("cmd", i))
-                    .h(px(34.))
+                    .h(px(ROW_H))
                     .px_2()
                     .gap_2()
                     .rounded(theme.radius)

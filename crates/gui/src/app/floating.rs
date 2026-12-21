@@ -103,9 +103,11 @@ impl FloatingWindow {
 
 impl super::KartaroApp {
     /// Opens the floating window for `reference` (G-48).
+    /// `open` updates this entity, so it runs after the current update. A direct call panics.
     pub(super) fn open_floating(&mut self, reference: &str, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
-        open(app, reference, cx);
+        let reference = reference.to_string();
+        cx.defer(move |cx| open(app, &reference, cx));
     }
 }
 

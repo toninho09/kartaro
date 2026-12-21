@@ -56,9 +56,11 @@ pub fn mark(label: &str) {
 
 /// Opens the board window and runs until the user quits.
 pub fn run(svc: Service, opts: RunOptions) {
-    // A second GUI shows the window of the first GUI and quits (G-65).
-    // A screenshot process does not send `show`: it only saves a PNG (G-74).
-    if opts.screenshot.is_none() && socket::show_first() {
+    // A second GUI shows the window of the first GUI and quits (G-65). The lock file decides,
+    // also when the first GUI is busy and does not reply to `show` in time.
+    // A screenshot process takes no lock and does not send `show`: it only saves a PNG (G-74).
+    if opts.screenshot.is_none() && !socket::lock_instance() {
+        let _ = socket::show_first();
         return;
     }
     if let Some(started) = opts.started {

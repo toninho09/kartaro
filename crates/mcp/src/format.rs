@@ -1,6 +1,6 @@
 //! Compact text replies for agents.
 
-use kartaro_core::{Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, now, size_text};
+use kartaro_core::{Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, lease_expired, now, size_text};
 use std::fmt::Write;
 
 /// One line for each task of `wait_for_tasks`: `api#7 doing→review`, or `api#7 timeout`.
@@ -78,8 +78,10 @@ pub fn task_detail(d: &TaskDetail) -> String {
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
     let _ = write!(s, "\nin {} for {}", d.task.status, age(d.task.status_at, now));
     // The warning is only for a task in doing (P-15).
-    let expired =
-        (d.task.status == Status::Doing).then_some(d.task.lease_at).flatten().filter(|lease| now - *lease > LEASE_SECS);
+    let expired = (d.task.status == Status::Doing)
+        .then_some(d.task.lease_at)
+        .flatten()
+        .filter(|lease| lease_expired(*lease, now));
     if let (Some(owner), Some(lease)) = (&d.task.owner, expired) {
         let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
     }
@@ -156,7 +158,8 @@ pub fn task_detail(d: &TaskDetail) -> String {
     if !d.logs.is_empty() {
         s.push_str("\n\nLog:");
         for entry in &d.logs {
-            let _ = write!(s, "\n- {} {} {}", entry.author, hhmm(entry.created_at), entry.body);
+            let body = entry.body.trim().replace('\n', "\n  ");
+            let _ = write!(s, "\n- {} {} {body}", entry.author, hhmm(entry.created_at));
         }
     }
     s

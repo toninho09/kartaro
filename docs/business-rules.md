@@ -27,6 +27,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 - The questions are one `question` comment (`data` = questions JSON).
 - The task moves to `awaiting_human`. The owner stays.
 - An agent cannot move a task to `awaiting_human` with `update_task`. It must use `ask_human`.
+- The owner agent can move the task out of `awaiting_human` with `update_task`. The open question then stays without an answer (M-20).
 
 ## 3. Answer (`answer`)
 
@@ -38,7 +39,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 - The task moves to `doing` with the same owner.
 - `ask_human` blocks until the answer (default 120 s, max 300 s). On timeout, the task stays in `awaiting_human`.
 - When the human moves the task out of `awaiting_human` without an answer, `ask_human` and `wait_for_decision` end at once with no answer.
-- When the task is in `awaiting_human` with no `question` comment (the human moved the card), `wait_for_decision` ends at once with no answer (M-19).
+- When the task has no `question` comment (the human moved the card to `awaiting_human`, or the agent never asked), `wait_for_decision` ends at once with no answer (M-19).
 - `wait_for_decision` returns the first `answer` after the last `question`.
 
 ## 4. Finish
@@ -104,7 +105,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - A task has `lease_at`: the time of the last signal from the owner agent. `next_task` sets it at the claim.
 - The lease renews on each write of the owner agent on the task: `update_task` (also with a comment), `ask_human` and `heartbeat`. A write of another agent or of the human does not renew it.
 - `heartbeat(actor, reference)` renews `lease_at` and records the event `task.heartbeat`. Only the owner agent sends it; another actor gives `only the owner can send a heartbeat for <id>`.
-- The lease expires after `LEASE_SECS` = 7200 s (2 h) without a signal: `signal_age(now) > LEASE_SECS`. An expired lease is only a warning, and only for a task in `doing`: the card shows a clock icon and `get_task` shows the line `No signal from <owner> for <age>`. Nothing moves by itself. The human uses Release (move to `todo`) to take the task.
+- The lease expires after `LEASE_SECS` = 7200 s (2 h) without a signal: `lease_expired(lease_at, now)` is `now - lease_at > LEASE_SECS`. The GUI, the sounds and `get_task` use this one function. An expired lease is only a warning, and only for a task in `doing`: the card shows a clock icon and `get_task` shows the line `No signal from <owner> for <age>`. Nothing moves by itself. The human uses Release (move to `todo`) to take the task.
 
 ## 13. Work log
 

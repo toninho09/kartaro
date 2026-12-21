@@ -90,6 +90,8 @@ impl QuickAddWindow {
                 }
             }),
         ];
+        // The window must become active: the close on a click outside needs one activation first.
+        window.activate_window();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         title.update(cx, |state, cx| state.focus(window, cx));

@@ -53,8 +53,11 @@ fn toggle_tag_adds_and_removes_one_tag() {
     assert_eq!(changes(&s).iter().filter(|c| c.field == "tags").count(), 1);
 
     // The tag is there already: no change and no row in `task_changes`.
+    let seq = s.last_seq().unwrap();
     let same = s.toggle_tag(&Actor::Human, &t.reference, "api", true).unwrap();
     assert_eq!(same.tags, t.tags);
+    assert_eq!(same.updated_at, t.updated_at);
+    assert_eq!(s.last_seq().unwrap(), seq, "no event");
     assert_eq!(changes(&s).iter().filter(|c| c.field == "tags").count(), 1);
 
     // The removal records the change from `api, ui` to `ui`. The list is newest first.
@@ -474,7 +477,7 @@ fn wait_for_decision_with_no_limit() {
         std::thread::sleep(Duration::from_millis(300));
         Service::open(&path).unwrap().answer(&reference, &[answer(&["yes"], None)]).unwrap();
     });
-    let (_, a) = s.wait_for_decision(&t.reference, None).unwrap().unwrap();
+    let WaitEnd::Answer(_, a) = s.wait_for_decision(&t.reference, None).unwrap() else { panic!("no answer") };
     answerer.join().unwrap();
     assert_eq!(a.answers[0].selected, ["yes"]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -499,11 +502,11 @@ fn wait_for_decision_ends_when_the_card_leaves_awaiting_human() {
         Service::open(&path).unwrap().update_task(&Actor::Human, &reference, up).unwrap();
     });
     let started = std::time::Instant::now();
-    assert!(s.wait_for_decision(&t.reference, None).unwrap().is_none());
+    assert_eq!(s.wait_for_decision(&t.reference, None).unwrap(), WaitEnd::Left);
     mover.join().unwrap();
     assert!(started.elapsed() < Duration::from_secs(2));
     // A new wait on the same card ends at once.
-    assert!(s.wait_for_decision(&t.reference, None).unwrap().is_none());
+    assert_eq!(s.wait_for_decision(&t.reference, None).unwrap(), WaitEnd::Left);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -515,8 +518,11 @@ fn wait_for_decision_ends_at_once_without_a_question() {
     assert!(s.decision(&t.reference).unwrap().is_none());
     assert!(!s.has_question(&t.reference).unwrap());
     let started = std::time::Instant::now();
-    assert!(s.wait_for_decision(&t.reference, None).unwrap().is_none());
+    assert_eq!(s.wait_for_decision(&t.reference, None).unwrap(), WaitEnd::NoQuestion);
     assert!(started.elapsed() < Duration::from_secs(2));
+    // A task in doing that never asked has no question too.
+    let t = add(&mut s, "never asked", |_| {});
+    assert_eq!(s.wait_for_decision(&t.reference, None).unwrap(), WaitEnd::NoQuestion);
 }
 
 #[test]
@@ -532,7 +538,7 @@ fn ask_answer_round_trip() {
     let t = s.ask_human("claude", &t.reference, &qs).unwrap();
     assert_eq!(t.status, Status::AwaitingHuman);
     assert!(s.decision(&t.reference).unwrap().is_none());
-    assert!(s.wait_for_decision(&t.reference, Some(Duration::from_millis(150))).unwrap().is_none());
+    assert_eq!(s.wait_for_decision(&t.reference, Some(Duration::from_millis(150))).unwrap(), WaitEnd::Timeout);
 
     // A bad answer changes nothing.
     assert!(s.answer(&t.reference, &[answer(&["yes", "no"], None), answer(&["web"], None)]).is_err());
@@ -556,7 +562,9 @@ fn ask_answer_round_trip() {
             ("status", "todo", "doing", "agent")
         ]
     );
-    let (q, a) = s.wait_for_decision(&t.reference, Some(Duration::from_secs(1))).unwrap().unwrap();
+    let WaitEnd::Answer(q, a) = s.wait_for_decision(&t.reference, Some(Duration::from_secs(1))).unwrap() else {
+        panic!("no answer")
+    };
     assert_eq!(q.questions, qs);
     assert_eq!(a.answers[1].other.as_deref(), Some("mobile"));
     assert_eq!(a.body, "Use Postgres?: yes\nWhich clients?: web, cli; mobile");
@@ -616,6 +624,12 @@ fn filters_and_events() {
     assert_eq!(s.list_tasks(p, "priority:<=P1", None).unwrap().len(), 1);
     assert_eq!(s.list_tasks(p, "-status:backlog", None).unwrap()[0].title, "Fix login");
     assert_eq!(s.list_tasks(p, "login", None).unwrap().len(), 1);
+    assert_eq!(s.list_tasks(p, "tag:AUTH", None).unwrap().len(), 1);
+    assert!(s.list_tasks(p, "", Some(0)).is_err());
+    assert_eq!(s.list_tasks(p, "", Some(usize::MAX)).unwrap().len(), 2);
+    assert!(s.list_tasks(p, "created:300000000000-01-01", None).is_err());
+    // A negated term keeps the tasks where the column is NULL.
+    assert_eq!(s.list_tasks(p, "-owner:claude", None).unwrap().len(), 2);
     assert_eq!(s.list_tasks(None, "project:api", None).unwrap().len(), 2);
     assert_eq!(s.list_tasks(None, "project:api", Some(1)).unwrap().len(), 1);
     let tasks = s.list_tasks(p, "", None).unwrap();
@@ -1026,7 +1040,7 @@ fn lease_renews_on_owner_writes_and_heartbeat() {
             .unwrap();
     };
     age_lease();
-    assert!(s.task("api#1").unwrap().signal_age(now()).unwrap() > LEASE_SECS);
+    assert!(lease_expired(s.task("api#1").unwrap().lease_at.unwrap(), now()));
 
     // A comment of another agent does not renew the lease.
     let up = TaskUpdate { comment: Some("hello".into()), ..Default::default() };

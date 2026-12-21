@@ -210,6 +210,20 @@ enum DevCmd {
     Seed { count: usize },
 }
 
+/// Prints one line to stdout. A closed pipe (for example `kartaro watch | head -1`) ends the
+/// process with exit code 0. `println!` panics in that case.
+macro_rules! out {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        if let Err(e) = writeln!(std::io::stdout(), $($arg)*) {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                std::process::exit(0);
+            }
+            return Err(e.into());
+        }
+    }};
+}
+
 fn main() -> Result<()> {
     let started = Instant::now();
     let cli = Cli::parse();
@@ -281,7 +295,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 steps: Vec::new(),
             };
             let t = svc.create_task(&Actor::Human, &p.key, new)?;
-            println!("{}", kartaro_mcp::task_line(&t));
+            out!("{}", kartaro_mcp::task_line(&t));
         }
         Cmd::Project { command } => project(command, svc)?,
         Cmd::List { query, project, all } => {
@@ -296,13 +310,13 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             };
             let query = query.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or("is:open");
             for t in svc.list_tasks(pid, query, None)? {
-                println!("{}", kartaro_mcp::task_line(&t));
+                out!("{}", kartaro_mcp::task_line(&t));
             }
         }
         Cmd::Move { id, status, comment } => {
             let up = TaskUpdate { status: Some(Status::parse(&status)?), comment, ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
-            println!("{}", kartaro_mcp::task_line(&t));
+            out!("{}", kartaro_mcp::task_line(&t));
         }
         Cmd::Comment { id, text } => {
             let body = if text == "-" {
@@ -314,7 +328,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             };
             let up = TaskUpdate { comment: Some(body), ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
-            println!("{}", kartaro_mcp::task_line(&t));
+            out!("{}", kartaro_mcp::task_line(&t));
         }
         Cmd::Log { id, text } => {
             let body = if text == "-" {
@@ -325,7 +339,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 text
             };
             svc.add_log(&Actor::Human, &id, &body)?;
-            println!("logged {id}");
+            out!("logged {id}");
         }
         Cmd::Done { id } => run(Cmd::Move { id, status: "done".into(), comment: None }, svc)?,
         Cmd::Watch { project, json, task, kind } => watch(svc, project.as_deref(), json, task, kind.as_deref())?,
@@ -397,12 +411,12 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
         ProjectCmd::Add { key, name, no_link } => {
             if no_link {
                 let p = svc.create_project(&key, &name)?;
-                println!("created project {}", p.key);
+                out!("created project {}", p.key);
             } else {
                 let identity = current_identity()?;
                 let (p, id) = svc.create_linked_project(&key, &name, &identity)?;
-                println!("created project {}", p.key);
-                println!("linked {id}");
+                out!("created project {}", p.key);
+                out!("linked {id}");
             }
         }
         ProjectCmd::Link { key, remote } => {
@@ -410,29 +424,29 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
                 Some(r) => r,
                 None => current_identity()?,
             };
-            println!("linked {}", svc.link_repo(&key, &remote)?);
+            out!("linked {}", svc.link_repo(&key, &remote)?);
         }
         ProjectCmd::List => {
             for p in svc.list_projects()? {
                 let finish = if p.agents_can_finish { "  agents-can-finish" } else { "" };
-                println!("{}  \"{}\"  open:{}{finish}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
+                out!("{}  \"{}\"  open:{}{finish}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
             }
         }
         ProjectCmd::AgentsCanFinish { key, value } => {
             svc.set_agents_can_finish(&key, matches!(value, OnOff::On))?;
-            println!("ok");
+            out!("ok");
         }
         ProjectCmd::Rename { key, name } => {
             svc.rename_project(&key, &name)?;
-            println!("ok");
+            out!("ok");
         }
         ProjectCmd::Archive { key, value } => {
             svc.archive_project(&key, matches!(value, OnOff::On))?;
-            println!("ok");
+            out!("ok");
         }
         ProjectCmd::Delete { key, force } => {
             svc.delete_project(&Actor::Human, &key, force)?;
-            println!("ok");
+            out!("ok");
         }
     }
     Ok(())
@@ -446,24 +460,24 @@ fn export(svc: &Service, md: bool) -> Result<()> {
         for p in &projects {
             out.push(serde_json::json!({ "project": p, "tasks": svc.list_tasks(Some(p.id), "", None)? }));
         }
-        println!("{}", serde_json::to_string_pretty(&out)?);
+        out!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
     for p in &projects {
-        println!("# {} ({})\n", p.name, p.key);
+        out!("# {} ({})\n", p.name, p.key);
         let tasks = svc.list_tasks(Some(p.id), "", None)?;
         for s in Status::ALL {
             let col: Vec<_> = tasks.iter().filter(|t| t.status == s).collect();
             if col.is_empty() {
                 continue;
             }
-            println!("## {}\n", s.label());
+            out!("## {}\n", s.label());
             for t in col {
                 let done = if s.is_finished() { "x" } else { " " };
                 let tags = if t.tags.is_empty() { String::new() } else { format!(" `{}`", t.tags.join("` `")) };
-                println!("- [{done}] **{}** {}{tags}", t.reference, t.title);
+                out!("- [{done}] **{}** {}{tags}", t.reference, t.title);
             }
-            println!();
+            out!();
         }
     }
     Ok(())
@@ -476,20 +490,28 @@ fn connect() -> Result<()> {
     // A CLI that a GUI started does not have the PATH of the login shell.
     let path = kartaro_core::connect::login_shell_path();
     let mut found = false;
+    let mut failed = 0;
     for target in kartaro_core::connect::targets(exe) {
         let Some(bin) = kartaro_core::connect::find_on_path(target.bin, path) else { continue };
         found = true;
         let status = Command::new(bin).args(&target.args).status();
         match status {
-            Ok(s) if s.success() => println!("{}: registered", target.bin),
+            Ok(s) if s.success() => out!("{}: registered", target.bin),
             Ok(_) => {
-                println!("{}: failed (maybe kartaro is registered already). Command: {}", target.bin, target.command)
+                failed += 1;
+                out!("{}: failed (maybe kartaro is registered already). Command: {}", target.bin, target.command)
             }
-            Err(e) => println!("{}: {e}", target.bin),
+            Err(e) => {
+                failed += 1;
+                out!("{}: {e}", target.bin)
+            }
         }
     }
     if !found {
         bail!("no agent CLI found (claude, codex, gemini). Register `{exe} mcp` as a stdio MCP server by hand");
+    }
+    if failed > 0 {
+        bail!("{failed} agent CLI registration(s) failed");
     }
     Ok(())
 }
@@ -510,7 +532,7 @@ fn seed(svc: &mut Service, count: usize) -> Result<()> {
         };
         svc.create_task(&Actor::Human, "seed", new)?;
     }
-    println!("created {count} tasks in {:?}", started.elapsed());
+    out!("created {count} tasks in {:?}", started.elapsed());
     Ok(())
 }
 
@@ -589,7 +611,7 @@ fn print_event(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<
             "task": task_value,
             "created_at": e.created_at,
         });
-        println!("{obj}");
+        out!("{obj}");
     } else {
         let mut line = format!("{} {}", iso_time(e.created_at), e.kind);
         match (&task, e.task_id) {
@@ -612,7 +634,7 @@ fn print_event(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<
             line.push(' ');
             line.push_str(&kartaro_mcp::task_line(t));
         }
-        println!("{line}");
+        out!("{line}");
     }
     Ok(())
 }

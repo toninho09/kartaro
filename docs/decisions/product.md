@@ -132,3 +132,15 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: `update_task` gives `check_agent_move` the new `waits_on` list when the write changes it. An agent cannot move a task to `doing` in a call that adds a dependency that is not finished. The error is `api#1 waits on api#2` and the write changes nothing.
 - **Reason**: Before, the rule read the dependencies in the database. An agent could add an open dependency and move the task to `doing` in one call. Rule 6 must be true after each write.
+
+## P-23 — A date in the search is a whole day
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: In `created:` and `updated:`, a date is a whole day (UTC). `=` and `<=` include the day. `>` starts at the next day. `<` and `>=` use the start of the day. The year is 1 to 9999.
+- **Reason**: Decision of the human after a code review. Before, `<=DAY` did not include the day, but `=DAY` did.
+
+## P-24 — `kartaro list -p all`: a project with the key `all` wins
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `kartaro list -p all` lists the project with the key `all` when it exists. Else it lists all active projects. `--all` always lists all active projects.
+- **Reason**: Decision of the human after a code review. The behaviour does not change; this records the rule.

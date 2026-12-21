@@ -68,7 +68,8 @@ fn columns_load_per_project() {
         columns: std::collections::HashMap::from([("api".to_string(), Vec::new())]),
         ..GuiConfig::default()
     };
-    assert!(cfg.columns_for("api").is_empty());
+    // A board keeps at least one visible column: an empty list gives all 7 columns (G-76).
+    assert_eq!(cfg.columns_for("api"), Status::ALL.to_vec());
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -190,6 +191,24 @@ fn bad_value_is_an_error() {
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(config::path(&d), "[gui]\ntheme = \"pink\"\n").unwrap();
     assert!(config::load(&d).is_err());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn unreadable_file_moves_to_bad() {
+    let d = dir("not-utf8");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(config::path(&d), b"[gui]\ntheme = \"\xff\"\n").unwrap();
+    assert!(config::load(&d).is_err());
+    assert!(!config::path(&d).exists());
+    assert!(d.join("config.toml.bad").exists());
+    // A second bad file does not replace the first copy.
+    std::fs::write(config::path(&d), "[gui]\ntheme = \"pink\"\n").unwrap();
+    assert!(config::load(&d).is_err());
+    let copies = std::fs::read_dir(&d)
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("config.toml.bad"));
+    assert_eq!(copies.count(), 2);
     std::fs::remove_dir_all(&d).unwrap();
 }
 

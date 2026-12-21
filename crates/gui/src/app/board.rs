@@ -14,7 +14,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{HUMAN, LEASE_SECS, Status, Task, age, now};
+use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};
 
 use super::detail::fill_task_menu;
 use super::dialogs::{ColumnAction, cards_text, column_action};
@@ -698,8 +698,8 @@ fn card(
         .tooltip(tooltip_text(format!("{in_column_age} in {}", t.status.as_str())))
         .child(in_column_age);
     // The warning is only for a card in doing (P-15).
-    let no_signal = match (t.status, t.signal_age(now_ts), &t.owner, t.lease_at) {
-        (Status::Doing, Some(signal_age), Some(owner), Some(lease)) if signal_age > LEASE_SECS => {
+    let no_signal = match (t.status, &t.owner, t.lease_at) {
+        (Status::Doing, Some(owner), Some(lease)) if lease_expired(lease, now_ts) => {
             let warning = cx.theme().warning;
             Some(
                 div()

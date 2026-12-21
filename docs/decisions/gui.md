@@ -464,3 +464,15 @@
 - **Decision**: The menu bar item shows one counter for each status of `[gui] waiting_statuses` that has cards, in board order. A status with no cards gives no counter. When no status has cards, the item shows only the symbol. The Dock badge shows the total of the counters. `[gui] menubar_format` gives the text of the counters: `code` (the default) shows a code and the number (`A2 R5 ✓3`; `✓` is Done, because `Doing` has `D`), `name` shows the name and the number (`Awaiting human 2 · Review 5 · Done 3`), `number` shows only the numbers (`2 · 5 · 3`). The tooltip of the item gives the name and the count of each status. Code: `counters` in `crates/gui/src/menubar.rs`, `KartaroApp::reload_counts` in `crates/gui/src/app.rs`, `MenuBarFormat` in `crates/core/src/config.rs`.
 - **Reason**: The user asked for one counter for each status, for example `done` and `review`, so that the user sees each status without the Kartaro window. The user asked for a choice between the three formats.
 - **Consequence**: `reload_counts` reads one count for each status of the list with `Service::count_tasks`, in place of one count of the list. The total is the sum of the counts. The menu of the item does not change: it shows the first 20 cards in board order, so the cards of a status stay together. A render runs no SQL (G-67): the counts stay in `KartaroApp::waiting_counts`. The Settings window has one button for each format in the "Waiting for me" section. A click saves the format and changes the item at once, with no read of the database (`KartaroApp::set_menubar_format`).
+
+## G-76 — A board keeps at least one visible column
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: In Settings → Columns, the checkbox of the last visible column is disabled. An empty list in `[gui.columns]` gives all 7 columns.
+- **Reason**: Decision of the human after a code review. A board with no column has no place for the cursor.
+
+## G-77 — One GUI for each data folder, with a lock file
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The GUI holds a lock on `$KARTARO_HOME/gui.lock` while it runs. A second GUI that cannot take the lock sends `show` and quits. A screenshot process takes no lock.
+- **Reason**: Before, a second GUI started when the first GUI did not reply to `show` in 2 s. Then two GUIs ran on one database.

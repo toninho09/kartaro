@@ -173,9 +173,11 @@ impl GuiConfig {
     }
 
     /// The visible columns of the project `key`, in order. `None` gives `Status::ALL`.
+    /// A board has at least one visible column: an empty list also gives `Status::ALL`.
     pub fn columns_for(&self, key: &str) -> Vec<Status> {
         match self.columns.get(key) {
             None => Status::ALL.to_vec(),
+            Some(list) if list.is_empty() => Status::ALL.to_vec(),
             Some(list) => {
                 let mut columns = Vec::new();
                 for status in list {
@@ -224,26 +226,28 @@ pub fn path(dir: &Path) -> PathBuf {
 }
 
 /// Reads `config.toml` from `dir`. A missing file gives the default config.
-/// A file with bad syntax moves to `config.toml.bad`, so that the next save does not replace it.
-/// The user can repair that copy.
+/// A file that the function cannot read or parse moves to `config.toml.bad`,
+/// so that the next save does not replace it. The user can repair that copy.
 pub fn load(dir: &Path) -> Result<Config, Error> {
     let file = path(dir);
-    match std::fs::read_to_string(&file) {
+    let error = match std::fs::read_to_string(&file) {
         Ok(text) => match toml::from_str(&text) {
-            Ok(config) => Ok(config),
-            Err(e) => {
-                let bad = file.with_extension("toml.bad");
-                let moved = std::fs::rename(&file, &bad).is_ok();
-                let note = match moved {
-                    true => format!("; the file is now {}", bad.display()),
-                    false => String::new(),
-                };
-                Err(Error::Invalid(format!("{}: {e}{note}", file.display())))
-            }
+            Ok(config) => return Ok(config),
+            Err(e) => e.to_string(),
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-        Err(e) => Err(Error::Invalid(format!("{}: {e}", file.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) => e.to_string(),
+    };
+    // Do not replace an older bad copy: the user may not have repaired it.
+    let mut bad = file.with_extension("toml.bad");
+    if bad.exists() {
+        bad = file.with_extension(format!("toml.bad.{}", crate::now()));
     }
+    let note = match std::fs::rename(&file, &bad) {
+        Ok(()) => format!("; the file is now {}", bad.display()),
+        Err(_) => String::new(),
+    };
+    Err(Error::Invalid(format!("{}: {error}{note}", file.display())))
 }
 
 /// Writes `config.toml` to `dir`. Creates `dir` if it does not exist.
@@ -253,7 +257,12 @@ pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
     let text = toml::to_string(cfg).map_err(|e| Error::Invalid(e.to_string()))?;
     let tmp = file.with_extension("toml.tmp");
     std::fs::create_dir_all(dir)
-        .and_then(|_| std::fs::write(&tmp, text))
+        .and_then(|_| {
+            let mut f = std::fs::File::create(&tmp)?;
+            std::io::Write::write_all(&mut f, text.as_bytes())?;
+            // The data must be on disk before the rename. Else a power loss can leave an empty file.
+            f.sync_all()
+        })
         .and_then(|_| std::fs::rename(&tmp, &file))
         .map_err(|e| Error::Invalid(format!("{}: {e}", file.display())))
 }

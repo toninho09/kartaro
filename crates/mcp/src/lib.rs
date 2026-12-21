@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, Error, NewTask, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate, parse_priority,
+    Actor, Error, NewTask, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate, WaitEnd,
+    parse_priority,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
@@ -294,34 +295,23 @@ impl KartaroMcp {
     }
 
     /// Waits for the human answer on a separate connection, so the wait does not block other tools.
-    /// The second value is `true` when the task is still in `awaiting_human` after the wait.
     async fn wait(&self, id: String, timeout_s: Option<u64>) -> ToolResult {
         let limit = wait_time(timeout_s);
         let path = self.db_path.clone();
         let reference = id.clone();
-        let (res, waiting, has_question) = tokio::task::spawn_blocking(move || -> Result<_, String> {
-            let svc = Service::open(&path).map_err(err)?;
-            let answer = svc.wait_for_decision(&reference, limit).map_err(err)?;
-            let waiting = match &answer {
-                Some(_) => false,
-                None => svc.task(&reference).map_err(err)?.status == Status::AwaitingHuman,
-            };
-            let has_question = waiting && svc.has_question(&reference).map_err(err)?;
-            Ok((answer, waiting, has_question))
+        let end = tokio::task::spawn_blocking(move || -> Result<WaitEnd, String> {
+            Service::open(&path).map_err(err)?.wait_for_decision(&reference, limit).map_err(err)
         })
         .await
         .map_err(|e| format!("error: {e}"))??;
-        Ok(match res {
-            Some((question, answer)) => format::decision(&id, &question, &answer),
-            // The task waits in awaiting_human but has no question comment (M-19).
-            None if waiting && !has_question => format::no_question(&id),
-            // The wait ended at the limit.
-            None if waiting => format!(
+        Ok(match end {
+            WaitEnd::Answer(question, answer) => format::decision(&id, &question, &answer),
+            WaitEnd::NoQuestion => format::no_question(&id),
+            WaitEnd::Timeout => format!(
                 "no answer after {}s; {id} waits in awaiting_human; call wait_for_decision",
                 limit.unwrap_or_default().as_secs()
             ),
-            // The human moved the card out of awaiting_human without an answer.
-            None => format::left_awaiting_human(&id),
+            WaitEnd::Left => format::left_awaiting_human(&id),
         })
     }
 
@@ -447,7 +437,7 @@ impl KartaroMcp {
     async fn list_tasks(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ListArgs>) -> ToolResult {
         let agent = agent_name(&peer)?;
         self.with(|svc| {
-            let pid = match args.project.as_deref() {
+            let pid = match args.project.as_deref().map(str::trim) {
                 Some("*") => None,
                 key => Some(self.project(svc, key)?.id),
             };
@@ -504,7 +494,7 @@ impl KartaroMcp {
     )]
     async fn update_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<UpdateArgs>) -> ToolResult {
         let actor = Actor::Agent(agent_name(&peer)?);
-        let priority = match args.priority.as_deref() {
+        let priority = match args.priority.as_deref().map(str::trim) {
             None => None,
             Some("none") | Some("") => Some(None),
             Some(p) => Some(Some(parse_priority(p).map_err(err)?)),
@@ -559,7 +549,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Ask the human 1 to 4 questions about a task you own (status doing), like a question tool of your harness. The task moves to awaiting_human and the human answers in the Kartaro board. Blocks until the answer or timeout_s (0 waits with no limit); then the task is back in doing. On timeout, call wait_for_decision."
+        description = "Ask the human 1 to 4 questions about a task you own (status doing), like a question tool of your harness. The task moves to awaiting_human and the human answers in the Kartaro board. Blocks until the answer or timeout_s (0 waits with no limit). After the answer, the task is back in doing. On timeout, the task stays in awaiting_human: call wait_for_decision."
     )]
     async fn ask_human(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<AskArgs>) -> ToolResult {
         let agent = agent_name(&peer)?;
@@ -644,11 +634,15 @@ pub fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
     let server = KartaroMcp::new(db_path, cwd)?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    rt.block_on(async move {
+    let result = rt.block_on(async move {
         let running = server.serve(rmcp::transport::stdio()).await?;
         running.waiting().await?;
         Ok(())
-    })
+    });
+    // A drop of the runtime waits for the blocking waits (`timeout_s: 0` has no limit).
+    // When the client closes stdin, the process stops after one second.
+    rt.shutdown_timeout(std::time::Duration::from_secs(1));
+    result
 }
 
 #[cfg(test)]

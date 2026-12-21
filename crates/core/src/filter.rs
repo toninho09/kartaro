@@ -62,7 +62,8 @@ impl Filter {
                 continue;
             }
             let cond = term(&token, literal, &mut params)?;
-            parts.push(if negate { format!("NOT ({cond})") } else { cond });
+            // A NULL column gives a NULL condition. COALESCE makes it false, so `-owner:x` keeps tasks with no owner.
+            parts.push(if negate { format!("NOT COALESCE(({cond}), 0)") } else { cond });
         }
         let sql = if parts.is_empty() { "1".to_string() } else { parts.join(" AND ") };
         Ok(Filter { sql, params, order })
@@ -238,7 +239,8 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
             }
         }
         "tag" => {
-            let p = push(params, Value::Text(value.to_string()));
+            // Tags are stored in lowercase.
+            let p = push(params, Value::Text(value.to_lowercase()));
             format!("EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = {p})")
         }
         "status" => {
@@ -281,14 +283,17 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
             } else {
                 let (op, v) = split_op(value);
                 let ts = parse_date(v).ok_or_else(|| bad("use a date like 2026-01-31"))?;
-                // `created:2026-01-31` means "that day".
-                if op == "=" {
-                    let a = push(params, Value::Integer(ts));
-                    let b = push(params, Value::Integer(ts + 86_400));
-                    format!("({column} >= {a} AND {column} < {b})")
-                } else {
-                    let p = push(params, Value::Integer(ts));
-                    format!("{column} {op} {p}")
+                // A date means the whole day: `created:2026-01-31` is "that day",
+                // `<=` includes the day and `>` starts at the next day.
+                match op {
+                    "=" => {
+                        let a = push(params, Value::Integer(ts));
+                        let b = push(params, Value::Integer(ts + 86_400));
+                        format!("({column} >= {a} AND {column} < {b})")
+                    }
+                    "<=" => format!("{column} < {}", push(params, Value::Integer(ts + 86_400))),
+                    ">" => format!("{column} >= {}", push(params, Value::Integer(ts + 86_400))),
+                    _ => format!("{column} {op} {}", push(params, Value::Integer(ts))),
                 }
             }
         }
@@ -325,7 +330,7 @@ mod tests {
     fn combines_terms() {
         let f = Filter::parse(r#"tag:auth -status:done,closed priority:<=P1 "login page""#).unwrap();
         assert!(f.sql.contains("g.tag = ?1"));
-        assert!(f.sql.contains("NOT (t.status IN (?2, ?3))"));
+        assert!(f.sql.contains("NOT COALESCE((t.status IN (?2, ?3)), 0)"));
         assert!(f.sql.contains("COALESCE(t.priority, 2) <= ?4"));
         assert!(f.sql.contains("t.title LIKE ?5"));
         assert_eq!(f.params.len(), 5);
@@ -391,7 +396,7 @@ mod tests {
 
         let f = Filter::parse("has:tags -has:description no:deps no:owner").unwrap();
         assert!(f.sql.contains("EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id)"));
-        assert!(f.sql.contains("NOT (trim(t.description) != '')"));
+        assert!(f.sql.contains("NOT COALESCE((trim(t.description) != ''), 0)"));
         assert!(f.sql.contains("NOT (EXISTS (SELECT 1 FROM task_deps d WHERE d.task_id = t.id))"));
         assert!(f.sql.contains("NOT (t.owner IS NOT NULL)"));
         assert!(Filter::parse("no:nope").is_err());
@@ -415,6 +420,12 @@ mod tests {
                 Value::Integer(1)
             ]
         );
+
+        // A date is a whole day: `<=` includes the day, `>` starts at the next day.
+        let day = parse_date("2026-01-31").unwrap();
+        let f = Filter::parse("created:<=2026-01-31 created:>2026-01-31 created:<2026-01-31").unwrap();
+        assert_eq!(f.sql, "t.created_at < ?1 AND t.created_at >= ?2 AND t.created_at < ?3");
+        assert_eq!(f.params, vec![Value::Integer(day + 86_400), Value::Integer(day + 86_400), Value::Integer(day)]);
 
         let f = Filter::parse("created:2026-01-01..2026-01-31 updated:..2026-02-01").unwrap();
         let start = parse_date("2026-01-01").unwrap();

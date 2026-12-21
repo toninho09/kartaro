@@ -1,8 +1,9 @@
 //! Agent CLI registration and status, shared by the CLI `connect` and the GUI Settings (A-17).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 /// The state of the Kartaro server in an agent CLI configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,15 +68,26 @@ fn quote(word: &str) -> String {
     }
 }
 
-/// The home folder of the user.
-pub fn user_home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+/// The config file of `target`. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` change the folder,
+/// as in the CLIs. Without `HOME` and without these variables, the file is not known.
+pub fn config_file(target: &ConnectTarget) -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let custom = match target.bin {
+        "claude" => var("CLAUDE_CONFIG_DIR").map(|d| d.join(".claude.json")),
+        "codex" => var("CODEX_HOME").map(|d| d.join("config.toml")),
+        _ => None,
+    };
+    custom.or_else(|| var("HOME").map(|home| home.join(target.config)))
 }
 
-/// The state of the server in the config file of `target`, under the home folder `home`.
-pub fn status(target: &ConnectTarget, home: &Path) -> ConnectState {
-    let path = home.join(target.config);
-    let text = match std::fs::read_to_string(&path) {
+/// The state of the server for `target`, from its config file (see `config_file`).
+pub fn state(target: &ConnectTarget) -> ConnectState {
+    config_file(target).map_or(ConnectState::Unknown, |file| status(target, &file))
+}
+
+/// The state of the server in the config file `path` of `target`.
+pub fn status(target: &ConnectTarget, path: &Path) -> ConnectState {
+    let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ConnectState::NotConnected,
         Err(_) => return ConnectState::Unknown,
@@ -156,9 +168,10 @@ pub fn login_shell_path() -> &'static str {
         // fish separates `$PATH` with a space. The join makes the PATH.
         let is_fish = Path::new(&shell).file_name().is_some_and(|s| s == "fish");
         let print_path = if is_fish { "(string join : $PATH)" } else { "\"$PATH\"" };
-        let output = Command::new(&shell).args(["-lc", &format!("printf '__KARTARO_PATH__%s' {print_path}")]).output();
-        let shell_path = match output {
-            Ok(out) if out.status.success() => {
+        let mut command = Command::new(&shell);
+        command.args(["-lc", &format!("printf '__KARTARO_PATH__%s' {print_path}")]);
+        let shell_path = match output_with_limit(command, Duration::from_secs(5)) {
+            Some(out) if out.status.success() => {
                 let text = String::from_utf8_lossy(&out.stdout);
                 text.rsplit_once("__KARTARO_PATH__").map(|(_, path)| path.trim().to_string()).unwrap_or_default()
             }
@@ -174,6 +187,24 @@ pub fn login_shell_path() -> &'static str {
     })
 }
 
+/// Runs `command` and returns its output. A command that runs longer than `limit` stops,
+/// for example a shell startup file that waits for the network. Then the result is `None`.
+fn output_with_limit(mut command: Command, limit: Duration) -> Option<Output> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let end = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +214,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// The state of `target` with its config file under `home`.
+    fn status(target: &ConnectTarget, home: &Path) -> ConnectState {
+        super::status(target, &home.join(target.config))
     }
 
     fn target(config: &'static str) -> ConnectTarget {

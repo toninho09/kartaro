@@ -165,6 +165,18 @@ fn insert_attachment_row(
     Ok(Attachment { id, file: file.to_string(), name: name.to_string(), mime: mime.to_string(), size, created_at: ts })
 }
 
+/// Checks the size and the name of an attachment. Returns the trimmed name.
+fn check_attachment<'a>(name: &'a str, bytes: &[u8]) -> Result<&'a str, Error> {
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err(Error::Invalid("attachment is larger than 10 MB".into()));
+    }
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::Invalid("attachment name cannot be empty".into()));
+    }
+    Ok(name)
+}
+
 /// Removes the files `names` of the `files/` directory. A file that is already gone is not an error.
 fn remove_files(files: &Path, names: impl IntoIterator<Item = impl AsRef<str>>) {
     for name in names {
@@ -1046,20 +1058,14 @@ impl Service {
         bytes: &[u8],
     ) -> Result<Attachment, Error> {
         actor.check()?;
-        if bytes.len() > MAX_ATTACHMENT_BYTES {
-            return Err(Error::Invalid("attachment is larger than 10 MB".into()));
-        }
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(Error::Invalid("attachment name cannot be empty".into()));
-        }
+        let name = check_attachment(name, bytes)?;
         let mime =
             mime.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string).unwrap_or_else(|| guess_mime(name));
         // The file goes to disk before the transaction. The write lock does not wait for the disk.
         let file = self.write_file(name, bytes)?;
         let dir = self.files.clone();
-        let tx = self.write()?;
         let result = (|| -> Result<Attachment, Error> {
+            let tx = self.write()?;
             let task = find_task(&tx, reference)?;
             let mut attachment = insert_attachment_row(&tx, actor, &task, &file, name, &mime, bytes.len() as i64)?;
             // The caller gets the path, as `task_detail` gives it.
@@ -1180,6 +1186,9 @@ impl Service {
     /// The order is board order (status, then position), or the `sort:` order of the query.
     /// `limit` is the maximum number of tasks.
     pub fn list_tasks(&self, project_id: Option<i64>, query: &str, limit: Option<usize>) -> Result<Vec<Task>, Error> {
+        if limit == Some(0) {
+            return Err(Error::Invalid("limit must be 1 or more".into()));
+        }
         let filter = self.task_filter(project_id, query)?;
         // SQLite sorts only when it must cut the list. Its sort buffer costs more than a sort here.
         let sql_order = if limit.is_some() {
@@ -1190,7 +1199,8 @@ impl Service {
         } else {
             String::new()
         };
-        let limit = limit.map(|n| format!(" LIMIT {n}")).unwrap_or_default();
+        // SQLite takes a signed 64-bit limit.
+        let limit = limit.map(|n| format!(" LIMIT {}", n.min(i64::MAX as usize))).unwrap_or_default();
         let mut stmt = self.conn.prepare(&format!("{}{limit}", select_tasks(&filter.sql, &sql_order)))?;
         let rows = stmt.query_map(params_from_iter(filter.params.iter()), task_row)?;
         let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
@@ -1333,6 +1343,7 @@ impl Service {
             tags.retain(|t| t != &tag);
         }
         tags.sort();
+        tags.dedup();
         let task = if tags == task.tags {
             task
         } else {
@@ -1421,19 +1432,24 @@ impl Service {
         up: TaskUpdate,
         files: &[(String, Vec<u8>)],
     ) -> Result<Task, Error> {
+        actor.check()?;
         if !up.is_empty() {
             check_update(&up)?;
         } else if files.is_empty() {
             return Err(Error::Invalid("nothing to change".into()));
         }
+        for (name, bytes) in files {
+            check_attachment(name, bytes)?;
+        }
         let mut written = Vec::with_capacity(files.len());
         // The files go to disk before the transaction. The write lock does not wait for the disk.
         let result = (|| -> Result<Task, Error> {
             for (name, bytes) in files {
+                let name = name.trim();
                 let mime = guess_mime(name);
                 let size = bytes.len() as i64;
                 let file = self.write_file(name, bytes)?;
-                written.push((file, name.clone(), mime, size));
+                written.push((file, name.to_string(), mime, size));
             }
             let tx = self.write()?;
             // Files without a change need no update.
@@ -1884,31 +1900,34 @@ impl Service {
     }
 
     /// Blocks until the human answers the last question. `Some(timeout)` ends the wait after
-    /// the timeout. `None` waits with no limit.
+    /// the timeout (`WaitEnd::Timeout`). `None` waits with no limit.
     /// The wait also ends when the task is no longer in `awaiting_human`: the human moved the
-    /// card without an answer. Then the result is `None`.
-    /// A task in `awaiting_human` with no question comment also gives `None` at once (M-19).
+    /// card without an answer (`WaitEnd::Left`).
+    /// A task with no question comment gives `WaitEnd::NoQuestion` at once (M-19).
     /// It checks `PRAGMA data_version` every 100 ms, so it costs almost nothing.
-    pub fn wait_for_decision(
-        &self,
-        reference: &str,
-        timeout: Option<std::time::Duration>,
-    ) -> Result<Option<(Comment, Comment)>, Error> {
+    pub fn wait_for_decision(&self, reference: &str, timeout: Option<std::time::Duration>) -> Result<WaitEnd, Error> {
         let end = timeout.map(|timeout| std::time::Instant::now() + timeout);
         let mut version = -1;
         loop {
             let v = self.data_version()?;
             if v != version {
                 version = v;
-                if let Some(answer) = self.decision(reference)? {
-                    return Ok(Some(answer));
+                // Read the status before the answer. An answer that comes between the two reads
+                // is then in the answer read, and the wait does not miss it.
+                let waiting = self.task(reference)?.status == Status::AwaitingHuman;
+                let asked = self.has_question(reference)?;
+                if let Some((question, answer)) = self.decision(reference)? {
+                    return Ok(WaitEnd::Answer(Box::new(question), Box::new(answer)));
                 }
-                if self.task(reference)?.status != Status::AwaitingHuman || !self.has_question(reference)? {
-                    return Ok(None);
+                if !asked {
+                    return Ok(WaitEnd::NoQuestion);
+                }
+                if !waiting {
+                    return Ok(WaitEnd::Left);
                 }
             }
             if end.is_some_and(|end| std::time::Instant::now() >= end) {
-                return Ok(None);
+                return Ok(WaitEnd::Timeout);
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
