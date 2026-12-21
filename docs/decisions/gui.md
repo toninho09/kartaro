@@ -4,6 +4,8 @@
 
 - **Decision**: Text in the log box or in a comment in edit of the task dialog is an unsaved change (G-37): the dialog asks before it closes. Before, that text was lost. `fill_detail` clears the log box when the dialog opens a card. The "Cancel" button of the rename dialog of a project goes through the same guard as the other dialogs.
 - **Reason**: A log line and a comment edit cost the same work as a description.
+- **Decision**: The Tag action of the selection bar calls `Service::toggle_tag`, one transaction for each card. Before, the GUI read the tags and wrote the full list with `update_task`; an edit of the tags of an agent between the two calls was lost.
+- **Reason**: A read and a write of the same field must be in one transaction (rule 2).
 - **Decision**: "Delete project" in Settings is disabled when the project has tasks. The tooltip gives the count: `<n> tasks; delete the tasks first`.
 - **Reason**: The service refuses to delete a project with tasks (rule 8). A disabled button shows the rule before the click; a toast after the click shows it too late.
 

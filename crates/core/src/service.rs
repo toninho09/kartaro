@@ -1269,6 +1269,35 @@ impl Service {
         Ok(task)
     }
 
+    /// Adds the tag to the task when `on` is `true`, or removes it. The tag has the same clean-up
+    /// as in `update_task`. The read of the tags and the write are in one transaction, so a
+    /// change of the tags that starts at the same time is not lost. When the task has the tag
+    /// already (or does not have it), the task does not change and no event is recorded.
+    pub fn toggle_tag(&mut self, actor: &Actor, reference: &str, tag: &str, on: bool) -> Result<Task, Error> {
+        let mut cleaned = clean_tags(&[tag.to_string()]);
+        if cleaned.len() != 1 {
+            return Err(Error::Invalid("give one tag".into()));
+        }
+        let tag = cleaned.swap_remove(0);
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let mut tags = task.tags.clone();
+        if on {
+            tags.push(tag);
+        } else {
+            tags.retain(|t| t != &tag);
+        }
+        tags.sort();
+        let task = if tags == task.tags {
+            task
+        } else {
+            let up = TaskUpdate { tags: Some(tags), ..Default::default() };
+            update_task_tx(&tx, actor, reference, up)?
+        };
+        tx.commit()?;
+        Ok(task)
+    }
+
     /// The current task and the ID of its last status change, in one read.
     pub fn status_checkpoint(&self, reference: &str) -> Result<(Task, i64), Error> {
         let tx = self.conn.unchecked_transaction()?;

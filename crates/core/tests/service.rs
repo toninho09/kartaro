@@ -22,6 +22,34 @@ fn pid(s: &Service) -> i64 {
 }
 
 #[test]
+fn toggle_tag_adds_and_removes_one_tag() {
+    let mut s = setup();
+    let t = add(&mut s, "Work", |n| n.tags = vec!["ui".into()]);
+
+    // The clean-up of `update_task` applies: one tag, in lower case, without `#`.
+    let t = s.toggle_tag(&Actor::Human, &t.reference, "#API", true).unwrap();
+    assert_eq!(t.tags, vec!["api", "ui"]);
+    let changes = |s: &Service| s.task_detail(&t.reference).unwrap().changes;
+    assert_eq!(changes(&s).iter().filter(|c| c.field == "tags").count(), 1);
+
+    // The tag is there already: no change and no row in `task_changes`.
+    let same = s.toggle_tag(&Actor::Human, &t.reference, "api", true).unwrap();
+    assert_eq!(same.tags, t.tags);
+    assert_eq!(changes(&s).iter().filter(|c| c.field == "tags").count(), 1);
+
+    // The removal records the change from `api, ui` to `ui`. The list is newest first.
+    let t = s.toggle_tag(&Actor::Human, &t.reference, "api", false).unwrap();
+    assert_eq!(t.tags, vec!["ui"]);
+    let last = changes(&s).into_iter().find(|c| c.field == "tags").unwrap();
+    assert_eq!((last.old_value, last.new_value), ("api, ui".to_string(), "ui".to_string()));
+
+    // An empty tag and two tags in one call are errors.
+    assert!(s.toggle_tag(&Actor::Human, &t.reference, " ", true).is_err());
+    assert!(s.toggle_tag(&Actor::Human, &t.reference, "a b", true).is_err());
+    assert_eq!(s.task(&t.reference).unwrap().tags, vec!["ui"]);
+}
+
+#[test]
 fn update_task_to_doing_uses_the_new_dependencies() {
     let mut s = setup();
     add(&mut s, "Work", |n| n.priority = Some(0));

@@ -1186,9 +1186,32 @@ impl KartaroApp {
     /// Applies a human field change to a task and records it for Undo.
     fn update_human(&mut self, reference: &str, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
         let before = self.svc.task(reference).ok();
-        let r = reference.to_string();
         let retry = up.clone();
-        match self.try_write(cx, |svc| svc.update_task(&Actor::Human, &r, retry)) {
+        let result = self.try_write(cx, |svc| svc.update_task(&Actor::Human, reference, retry));
+        self.record_human(before, result, up, cx)
+    }
+
+    /// Adds or removes one tag on a card in one transaction. An edit of the tags of an agent that
+    /// starts at the same time is not lost. Undo reverts the tags.
+    fn toggle_tag_human(&mut self, reference: &str, tag: &str, on: bool, cx: &mut Context<Self>) -> bool {
+        let before = self.svc.task(reference).ok();
+        let result = self.try_write(cx, |svc| svc.toggle_tag(&Actor::Human, reference, tag, on));
+        let up = result
+            .as_ref()
+            .map_or(TaskUpdate::default(), |after| TaskUpdate { tags: Some(after.tags.clone()), ..Default::default() });
+        self.record_human(before, result, up, cx)
+    }
+
+    /// Shows the error of a failed write. A successful write adds an entry to the Undo stack
+    /// for the fields that changed (`up`).
+    fn record_human(
+        &mut self,
+        before: Option<Task>,
+        result: Result<Task, kartaro_core::Error>,
+        up: TaskUpdate,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match result {
             Ok(after) => {
                 if let Some(before) = before
                     && let Some(mut undo) = edit_undo(&before, &after, &up)

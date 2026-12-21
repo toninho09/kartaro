@@ -221,22 +221,7 @@ impl KartaroApp {
         }
         self.batch(cx, |this, cx| {
             for reference in this.selected_references() {
-                let Ok(task) = this.svc.task(&reference) else { continue };
-                let mut tags = task.tags.clone();
-                if add {
-                    if tags.contains(&tag) {
-                        continue;
-                    }
-                    tags.push(tag.clone());
-                } else {
-                    let before = tags.len();
-                    tags.retain(|t| *t != tag);
-                    if tags.len() == before {
-                        continue;
-                    }
-                }
-                let up = TaskUpdate { tags: Some(tags), ..Default::default() };
-                this.update_human(&reference, up, cx);
+                this.toggle_tag_human(&reference, &tag, add, cx);
             }
         });
         true

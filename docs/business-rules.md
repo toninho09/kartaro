@@ -86,6 +86,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 
 - `update_task` records one row in `task_changes` for each changed field: `status`, `priority`, `tags`, `owner` and `title`. Description and `waits_on` are not recorded.
 - `create_task` does not record a row.
+- `toggle_tag(actor, reference, tag, on)` adds one tag (`on` is `true`) or removes one tag. It reads the tags and writes them in one transaction (rule 2), so a change of the tags that starts at the same time is not lost. The tag has the same clean-up as `update_task`. More than one tag in the call gives `give one tag`. When the task has the tag already (or does not have it), the task does not change and no event is recorded.
 - The rows are in the same transaction as the event (rule 7).
 - The values are text for display: status as `todo`, priority as `P1` or `none`, tags as `api, ui` or `none`, owner as the name or `none`.
 - `task_detail` returns the changes, newest first. `get_task` shows the 5 most recent changes. The task dialog shows all changes.
