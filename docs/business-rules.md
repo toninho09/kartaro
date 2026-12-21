@@ -71,7 +71,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - `next_task` and task lists without a project ignore the tasks of archived projects. A list of the project itself (`list_tasks` with its project) still returns its tasks.
 - `resolve_project` still returns an archived project.
 - A new task in an archived project gives: `project '<key>' is archived`.
-- `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`. Agents cannot delete projects: `agents cannot delete projects`. Delete removes the repositories and the tasks (`ON DELETE CASCADE`).
+- `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`. Agents cannot delete projects: `agents cannot delete projects`. Delete removes the repositories and the tasks (`ON DELETE CASCADE`) and the files of their attachments and of the copies of their code images.
 - A paused project gives no new task to the agents (P-14). Only a human pauses or resumes: an agent gives `agents cannot pause or resume a project`. `set_paused` records the event `project.paused`.
 - `set_project_icon` accepts a name of `PROJECT_ICONS` or an empty string (G-59). Another name gives `unknown project icon '<name>'`. The event is `project.updated`.
 - `set_project_color` accepts a value of `PROJECT_COLORS` or an empty string (G-62). Another value gives `unknown project color '<color>'`. The event is `project.updated`.
@@ -143,7 +143,7 @@ An update with attachments commits the task change and attachment rows in one tr
 - A line note is a `note` comment with the round, the file, the line, the side (`old` or `new`) and the quoted line. A note can be on many lines (G-82): it has the first line and its side too, and quotes all the lines, at most 50 (`a line note quotes at most 50 lines`). The notes of one update save in the same transaction, at most 200 (`too many line notes; the limit is 200`). A note body has the comment limit.
 - In the GUI, a line note saves at "Add note" (G-81). "Request changes" needs a comment, or a line note of the human with `created_at >= status_at` of the task (added since the task entered `review`).
 - `code_patches(round_id)` gives the combined patch and the patch of each commit, for the diff view.
-- A round also keeps a copy of each image of the commits (M-22): the new version only (the version in the last commit; a deleted image gives the version before). An image is a file with an `image/*` MIME type from its extension. The copy goes to `files/` with the attachments. Limits: 5 MB for one image, 20 MB for all the images of one round. An image past a limit keeps only its counts ("not shown"). Rounds sent before M-22 have no copy.
+- A round also keeps a copy of each image of the commits (M-22): the new version only (the version in the last commit; a deleted image gives the version before). An image is a file with an `image/*` MIME type from its extension. The copy goes to `files/` with the attachments. Limits: 5 MB for one image, 20 MB for all the images of one round. An image past a limit keeps only its counts ("not shown"). Rounds sent before M-22 have no copy. `delete_task` and `delete_project` also remove these files.
 
 ## Other rules
 

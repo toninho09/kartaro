@@ -189,11 +189,24 @@ fn remove_files(files: &Path, names: impl IntoIterator<Item = impl AsRef<str>>) 
     }
 }
 
-/// The file names of the attachments of the tasks that `sql` selects. `sql` has one `i64` parameter.
-fn attachment_files(conn: &Connection, sql: &str, id: i64) -> Result<Vec<String>, Error> {
+/// The text values of the first column that `sql` selects. `sql` has one `i64` parameter.
+fn column(conn: &Connection, sql: &str, id: i64) -> Result<Vec<String>, Error> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([id], |r| r.get::<_, String>(0))?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// The file names of `files/` that the tasks of `sql` point to: the attachments and the copies of
+/// the images of the code rounds (M-22). `sql` selects task ids and has one `i64` parameter.
+fn task_files(conn: &Connection, tasks: &str, id: i64) -> Result<Vec<String>, Error> {
+    let mut names = column(conn, &format!("SELECT file FROM attachments WHERE task_id IN ({tasks})"), id)?;
+    let rounds = column(conn, &format!("SELECT files FROM code_rounds WHERE task_id IN ({tasks})"), id)?;
+    for json in rounds {
+        for file in serde_json::from_str::<Vec<CodeFile>>(&json).unwrap_or_default() {
+            names.extend(file.image);
+        }
+    }
+    Ok(names)
 }
 
 fn record(tx: &Transaction, kind: &str, project_id: i64, task_id: Option<i64>) -> Result<(), Error> {
@@ -569,8 +582,8 @@ fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error>
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// The code rounds of a task, oldest first, without the patches.
-/// The code rounds of the task. `CodeFile::image` is the path of the copy in the `files/` directory.
+/// The code rounds of the task, oldest first, without the patches.
+/// `CodeFile::image` is the path of the copy in the `files/` directory.
 fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<CodeRound>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at
@@ -980,11 +993,7 @@ impl Service {
             return Err(Error::Invalid(format!("project '{}' has tasks; delete the tasks first", p.key)));
         }
         // The cascade removes the rows. The files go after the commit.
-        let files = attachment_files(
-            &tx,
-            "SELECT file FROM attachments WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?1)",
-            p.id,
-        )?;
+        let files = task_files(&tx, "SELECT id FROM tasks WHERE project_id = ?1", p.id)?;
         record(&tx, "project.deleted", p.id, None)?;
         tx.execute("DELETE FROM projects WHERE id = ?1", [p.id])?;
         tx.commit()?;
@@ -2065,7 +2074,7 @@ impl Service {
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
         // The cascade removes the rows. The files go after the commit.
-        let files = attachment_files(&tx, "SELECT file FROM attachments WHERE task_id = ?1", task.id)?;
+        let files = task_files(&tx, "SELECT id FROM tasks WHERE id = ?1", task.id)?;
         tx.execute("DELETE FROM tasks WHERE id = ?1", [task.id])?;
         record(&tx, "task.deleted", task.project_id, Some(task.id))?;
         tx.commit()?;

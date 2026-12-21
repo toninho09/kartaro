@@ -339,3 +339,21 @@ fn a_round_writes_its_images_to_the_files_directory() {
     assert_eq!(err.to_string(), "no task api#999");
     assert_eq!(std::fs::read_dir(files).unwrap().count(), before);
 }
+
+#[test]
+fn delete_task_and_delete_project_remove_the_copies_of_the_images() {
+    let (mut s, t) = setup(true);
+    let other = s.create_task(&Actor::Human, "api", NewTask { title: "Other".into(), ..Default::default() }).unwrap();
+    for (task, size) in [(&t, 50), (&other, 60)] {
+        let snap = snapshot_with_image(png(size));
+        s.update_task(&agent(), &task.reference, to_review(Some(CodeChange::Round(snap)))).unwrap();
+    }
+    let image =
+        |s: &Service, reference: &str| s.task_detail(reference).unwrap().rounds[0].files[0].image.clone().unwrap();
+    let (a, b) = (image(&s, &t.reference), image(&s, &other.reference));
+    s.delete_task(&Actor::Human, &t.reference).unwrap();
+    assert!(!Path::new(&a).exists(), "delete_task removes the copy of the image");
+    assert!(Path::new(&b).exists(), "the copy of the other task stays");
+    s.delete_project(&Actor::Human, "api", true).unwrap();
+    assert!(!Path::new(&b).exists(), "delete_project removes the copy of the image");
+}
