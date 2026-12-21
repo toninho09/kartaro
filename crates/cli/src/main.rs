@@ -627,6 +627,10 @@ fn iso_time(ts: i64) -> String {
 mod tests {
     use super::*;
     use std::io::BufRead;
+    use std::sync::Mutex;
+
+    /// The tests change `KARTARO_HOME`, so only one test runs at a time.
+    static HOME: Mutex<()> = Mutex::new(());
 
     /// A GUI that listens on the socket of a new `KARTARO_HOME`. It reads one line and sends
     /// `reply`, or closes the connection without a line when `reply` is `None`.
@@ -635,8 +639,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let listener = std::os::unix::net::UnixListener::bind(dir.join("gui.sock")).unwrap();
-        // SAFETY: the tests of this binary run one after the other and the variable is set before
-        // the thread starts.
+        // SAFETY: the caller holds `HOME`, so no other test runs. The variable is set before the
+        // thread starts.
         unsafe { std::env::set_var("KARTARO_HOME", &dir) };
         let reply = reply.map(str::to_string);
         let handle = std::thread::spawn(move || {
@@ -655,6 +659,7 @@ mod tests {
 
     #[test]
     fn open_sends_one_line_to_the_socket() {
+        let _lock = HOME.lock().unwrap_or_else(|e| e.into_inner());
         let (dir, handle) = fake_gui("open", Some("ok"));
         open_task("api#1").unwrap();
         assert_eq!(handle.join().unwrap(), "open api#1\n");
@@ -663,6 +668,7 @@ mod tests {
 
     #[test]
     fn open_without_a_reply_is_an_error() {
+        let _lock = HOME.lock().unwrap_or_else(|e| e.into_inner());
         let (dir, handle) = fake_gui("no-reply", None);
         let error = open_task("api#1").unwrap_err().to_string();
         handle.join().unwrap();
