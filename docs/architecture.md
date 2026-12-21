@@ -76,6 +76,9 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 
 - **GUI**: a timer on the GPUI foreground executor checks `data_version` every 50 ms.
   When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.
+  After a write (its own, or of another process), the GUI reads the new events again for the board (G-66).
+  When the view is one project with no filter and each event is of one task, the GUI loads only the tasks of
+  the events (`task_by_id`) and puts their cards in the columns. Each other change reads the full board.
   After its own writes, the GUI moves its cursor to `last_seq()`. So it does not notify the user about the user's own actions.
 - **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and check `data_version` every 100 ms until the answer comes or the timeout ends. Other tools of the same server keep working.
 

@@ -288,7 +288,7 @@ For `open <reference>`, the GUI shows the board window when it is hidden (G-15),
 
 ## Sync with agents
 
-See [architecture.md](architecture.md#change-detection). The GUI checks every 50 ms and reloads the projects, the menu bar item, the visible columns, and the open task.
+See [architecture.md](architecture.md#change-detection). The GUI checks every 50 ms and reloads the projects, the menu bar item, the counts, the activity, and the open task. After a write, the GUI changes only the cards of the tasks in the events of the write when the view is one project with no filter (G-66). A filter, the views "My tasks" and "Waiting for me", an event of a project, and a cursor that is too old read the full board. The result is the same. The full read costs more time.
 
 ## Screenshots
 

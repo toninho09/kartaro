@@ -135,6 +135,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-63 | 2026-12-20 | Accepted | Right click on a card opens the items of the task dialog "…" menu. |
 | G-64 | 2026-12-20 | Accepted | "Waiting for me" is a feed of the open questions of the agents; the sidebar count is the number of open questions. |
 | G-65 | 2026-12-20 | Accepted | A second `kartaro` process sends `show` to the socket and quits; the first GUI comes to the front. |
+| G-66 | 2026-12-20 | Accepted | After a write, the GUI changes only the cards of the tasks in the events when the view is one project with no filter. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

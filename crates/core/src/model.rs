@@ -562,6 +562,15 @@ pub struct Event {
     pub project_key: Option<String>,
 }
 
+/// The part of a task that the comparison of two board states uses (`Service::open_task_states`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskState {
+    pub reference: String,
+    pub status: Status,
+    pub owner: Option<String>,
+    pub lease_at: Option<i64>,
+}
+
 /// Fields for a new task.
 #[derive(Clone, Debug, Default)]
 pub struct NewTask {

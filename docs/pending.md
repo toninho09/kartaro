@@ -18,7 +18,6 @@ No missing items.
 
 | # | Item | Plan | Now | Next step |
 |---|---|---|---|---|
-| 7 | Reload only the changed cards | The GUI reads `events_since` and reloads only the tasks in the events. | The GUI reads the events (for notifications), then reloads all visible data. | Use the `task_id` of each event: load that task with `task_by_id` and replace it in its column. Reload all only when the cursor is too old (`None`). |
 | 9 | Release build | `profile.release` with LTO. | Configured, never built (the disk was full). | Free about 10 GB, then run `cargo build --release`. |
 | 24 | Click on a notification | A click on the notification opens the task (`UNUserNotificationCenter` delegate). | Not built: an unbundled binary has no bundle identifier and `UNUserNotificationCenter` aborts (G-26). | Ship a signed app bundle with a bundle identifier, then add the delegate and call `menubar::open_in_app`. |
 
@@ -47,6 +46,7 @@ No missing items.
 
 ## Done (for reference)
 
+- Reload only the changed cards (#7, 2026-12-20, G-66): after a write, the GUI changes only the cards of the events of the write (`task_by_id`) when the view is one project with no filter. The counts, the menu bar item, the activity and the open task reload each time. `Service::open_task_states` reads no title and no description for the sounds (G-42). Debug build, 6,010 cards: the reload after a write of another process went from 105 ms to 20 ms.
 - Event pruning (#8, 2026-12-20): `kartaro mcp` calls `prune_events` at start, as the GUI does. The `events` table stays at the last 5,000 events also when only agents use the database.
 - "Waiting for me" feed (2026-12-20, G-64): the view is a feed of the open questions of the agents with the answer form in each item; the sidebar count is the number of open questions; `Service::inbox`, `--open waiting`.
 - MCP wait with no limit (2026-12-20, M-13): `timeout_s: 0` in `ask_human`, `wait_for_decision` and `wait_for_tasks` waits with no limit; `Service::wait_for_decision` takes `Option<Duration>`.

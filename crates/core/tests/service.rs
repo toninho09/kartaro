@@ -22,6 +22,26 @@ fn pid(s: &Service) -> i64 {
 }
 
 #[test]
+fn open_task_states_reads_only_the_open_tasks() {
+    let mut s = setup();
+    let t = add(&mut s, "Work", |n| n.description = "A long text".into());
+    s.update_task(&agent("claude"), &t.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() })
+        .unwrap();
+    add(&mut s, "Done", |n| n.status = Some(Status::Done));
+    let states = s.open_task_states().unwrap();
+    assert_eq!(states.len(), 1);
+    assert_eq!(states[0].reference, t.reference);
+    assert_eq!(states[0].status, Status::Doing);
+    // An agent that moves a task to doing is its owner (P-15).
+    assert_eq!(states[0].owner.as_deref(), Some("claude"));
+    assert!(states[0].lease_at.is_some());
+
+    // A task of an archived project is not in the list.
+    s.archive_project("api", true).unwrap();
+    assert!(s.open_task_states().unwrap().is_empty());
+}
+
+#[test]
 fn toggle_tag_adds_and_removes_one_tag() {
     let mut s = setup();
     let t = add(&mut s, "Work", |n| n.tags = vec!["ui".into()]);

@@ -32,8 +32,8 @@ use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::{
-    ActivityItem, Actor, HUMAN, InboxItem, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, db,
-    now, repo,
+    ActivityItem, Actor, HUMAN, InboxItem, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskState,
+    TaskUpdate, db, now, repo,
 };
 
 use crate::{RunOptions, notify, sound, theme};
@@ -251,6 +251,8 @@ pub struct KartaroApp {
     message_id: u64,
     data_version: i64,
     cursor_seq: i64,
+    /// The sequence of the last sync of the board. `None` forces a full read.
+    board_seq: Option<i64>,
     activity_seq: Option<i64>,
     board_focus: FocusHandle,
     scrolls: Vec<UniformListScrollHandle>,
@@ -349,7 +351,7 @@ pub struct KartaroApp {
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
     menu_cards: Vec<crate::menubar::WaitingCard>,
     /// The open tasks at the last sound check and the time of the check (G-42).
-    sound_state: Option<(Vec<sound::TaskState>, i64)>,
+    sound_state: Option<(Vec<TaskState>, i64)>,
     /// The start of the confetti after a move that empties the review column (G-42).
     celebration_start: Option<Instant>,
     config: Config,
@@ -483,6 +485,7 @@ impl KartaroApp {
             message_id: 0,
             data_version: 0,
             cursor_seq: 0,
+            board_seq: None,
             activity_seq: None,
             board_focus: cx.focus_handle(),
             scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
@@ -767,7 +770,7 @@ impl KartaroApp {
             Err(e) => self.error(e.to_string(), cx),
         }
         let reload = Instant::now();
-        self.reload(cx);
+        self.reload_changed(cx);
         self.check_sounds();
         if self.bench_poll {
             eprintln!("kartaro: reload {:.2} ms", ms(reload.elapsed()));
@@ -775,18 +778,8 @@ impl KartaroApp {
     }
 
     /// The open tasks as the sound comparison sees them (G-42).
-    fn sound_snapshot(&self) -> Vec<sound::TaskState> {
-        self.svc
-            .list_tasks(None, "is:open", None)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|t| sound::TaskState {
-                reference: t.reference,
-                status: t.status,
-                owner: t.owner,
-                lease_at: t.lease_at,
-            })
-            .collect()
+    fn sound_snapshot(&self) -> Vec<TaskState> {
+        self.svc.open_task_states().unwrap_or_default()
     }
 
     /// Sets the sound snapshot without a sound. Human writes call this, so they never sound.
@@ -914,7 +907,47 @@ impl KartaroApp {
     }
 
     /// Reloads projects, the visible columns and the open task.
+    /// Puts the database in the GUI: the counts, then the full board.
     fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_counts(cx);
+        self.reload_board(cx);
+    }
+
+    /// Puts the database in the GUI after a write. Only the cards of the new events change
+    /// when the events permit it (G-66). The other reloads read the full board.
+    fn reload_changed(&mut self, cx: &mut Context<Self>) {
+        let changed = self.changed_cards(cx);
+        self.reload_counts(cx);
+        match changed {
+            Some(ids) => self.reload_cards(&ids, cx),
+            None => self.reload_board(cx),
+        }
+    }
+
+    /// The IDs of the tasks of the events after the last sync of the board. `None` means that
+    /// the board needs a full read: the cursor is unknown or too old, the view is not one project
+    /// with no filter, or an event is not of one task. The cursor goes to the last event.
+    fn changed_cards(&mut self, cx: &mut Context<Self>) -> Option<Vec<i64>> {
+        let seq = self.board_seq?;
+        if !matches!(self.scope, Some(Scope::Project(_))) || !self.search.read(cx).value().is_empty() {
+            return None;
+        }
+        let events = self.svc.events_since(seq).ok()??;
+        let mut ids = Vec::with_capacity(events.len());
+        for ev in &events {
+            ids.push(ev.task_id?);
+        }
+        // The cursor moves to the last event. A full read sets it again.
+        if let Some(last) = events.last() {
+            self.board_seq = Some(last.seq);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        Some(ids)
+    }
+
+    /// The sidebar, the counts, the menu bar and the activity. A reload always runs it.
+    fn reload_counts(&mut self, cx: &mut Context<Self>) {
         let on = self.bench_poll;
         let mut t = Instant::now();
         match self.svc.list_projects() {
@@ -989,11 +1022,21 @@ impl KartaroApp {
             .collect::<Vec<_>>();
         crate::menubar::update(&self.menu_cards, self.waiting_count, cx);
         lap("menu", &mut t, on);
-        let tasks = match scope {
+    }
+
+    /// Reads the full board.
+    fn reload_board(&mut self, cx: &mut Context<Self>) {
+        let on = self.bench_poll;
+        let mut t = Instant::now();
+        // Read the sequence before the tasks. The events after it come in the next sync.
+        self.board_seq = self.svc.last_seq().ok();
+        // The search box filters the board.
+        let query = self.search.read(cx).value().to_string();
+        let tasks = match self.scope {
             // The feed is not a board. It has no columns.
             None | Some(Scope::Inbox) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
-            Some(Scope::MyTasks) => match my_query {
+            Some(Scope::MyTasks) => match self.config.gui.my_tasks_query() {
                 Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
                 None => Ok(Vec::new()),
             },
@@ -1008,7 +1051,7 @@ impl KartaroApp {
                     self.columns[t.status.index()].push(t);
                 }
                 // The board uses the position order. sort: applies to the My tasks view.
-                if matches!(scope, Some(Scope::Project(_))) {
+                if matches!(self.scope, Some(Scope::Project(_))) {
                     for col in &mut self.columns {
                         col.sort_by(|a, b| a.position.total_cmp(&b.position));
                     }
@@ -1016,10 +1059,52 @@ impl KartaroApp {
             }
             Err(e) => self.error(e.to_string(), cx),
         }
-        let (c, r) = self.cursor;
-        self.cursor = (c, r.min(self.columns[c].len().saturating_sub(1)));
         let present: Vec<i64> = self.columns.iter().flatten().map(|t| t.id).collect();
         self.selection.retain(|id| present.contains(id));
+        self.finish_board(cx);
+        lap("rest", &mut t, on);
+    }
+
+    /// Puts the cards of the tasks `ids` in the columns. A card that is not in the project of
+    /// the scope, or that is deleted, leaves the board.
+    fn reload_cards(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+        let on = self.bench_poll;
+        let mut t = Instant::now();
+        let Some(Scope::Project(project_id)) = self.scope else { return };
+        let mut removed = Vec::new();
+        let mut dirty = vec![false; self.columns.len()];
+        for id in ids {
+            let task = self.svc.task_by_id(*id).ok().flatten();
+            for (c, col) in self.columns.iter_mut().enumerate() {
+                if let Some(i) = col.iter().position(|t| t.id == *id) {
+                    col.remove(i);
+                    dirty[c] = true;
+                }
+            }
+            match task {
+                Some(t) if t.project_id == project_id => {
+                    let c = t.status.index();
+                    self.columns[c].push(t);
+                    dirty[c] = true;
+                }
+                _ => removed.push(*id),
+            }
+        }
+        for (c, col) in self.columns.iter_mut().enumerate() {
+            if dirty[c] {
+                col.sort_by(|a, b| a.position.total_cmp(&b.position));
+            }
+        }
+        lap("cards", &mut t, on);
+        self.selection.retain(|id| !removed.contains(id));
+        self.finish_board(cx);
+        lap("rest", &mut t, on);
+    }
+
+    /// The end of a sync of the board: the cursor, the open dialog and the floating window.
+    fn finish_board(&mut self, cx: &mut Context<Self>) {
+        let (c, r) = self.cursor;
+        self.cursor = (c, r.min(self.columns[c].len().saturating_sub(1)));
         if self.selection.is_empty() {
             self.confirm_delete_selection = false;
         }
@@ -1029,7 +1114,6 @@ impl KartaroApp {
         if let Some((_, view)) = &self.floating {
             view.update(cx, |f, cx| f.sync(cx));
         }
-        lap("rest", &mut t, on);
         cx.notify();
     }
 
@@ -1105,7 +1189,7 @@ impl KartaroApp {
         let res = f(&mut self.svc);
         // A batch operation reloads one time at its end.
         if self.batch.is_none() {
-            self.reload(cx);
+            self.reload_changed(cx);
             self.reset_sound_state();
         }
         res
@@ -1121,7 +1205,7 @@ impl KartaroApp {
         self.batch = Some(id);
         f(self, cx);
         self.batch = None;
-        self.reload(cx);
+        self.reload_changed(cx);
         self.reset_sound_state();
     }
 

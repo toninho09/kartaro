@@ -118,6 +118,17 @@ fn select_tasks(where_sql: &str, order: &str) -> String {
     )
 }
 
+fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
+    let status = r.get_ref(1)?.as_str()?;
+    Ok(TaskState {
+        reference: r.get(0)?,
+        status: Status::parse(status)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e)))?,
+        owner: r.get(2)?,
+        lease_at: r.get(3)?,
+    })
+}
+
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
     t.waiting = r.get(20)?;
@@ -1197,6 +1208,19 @@ impl Service {
             filter.sql = format!("p.archived = 0 AND ({})", filter.sql);
         }
         Ok(filter)
+    }
+
+    /// The state of each open task in a project that is not archived, for the sounds of the
+    /// GUI (G-42). It reads no title, description or tag, so it costs less than `list_tasks`.
+    pub fn open_task_states(&self) -> Result<Vec<TaskState>, Error> {
+        let filter = self.task_filter(None, "is:open")?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT p.key || '#' || t.number, t.status, t.owner, t.lease_at \
+             FROM tasks t JOIN projects p ON p.id = t.project_id WHERE {}",
+            filter.sql
+        ))?;
+        let rows = stmt.query_map(params_from_iter(filter.params.iter()), state_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     // ------------------------------------------------------------------ writes

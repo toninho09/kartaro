@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use kartaro_core::{HUMAN, LEASE_SECS, Status};
+use kartaro_core::{HUMAN, LEASE_SECS, Status, TaskState};
 
 /// A sound that the board plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,15 +24,6 @@ impl SoundEvent {
             SoundEvent::Lease => "Blow",
         }
     }
-}
-
-/// The part of a task that the comparison of two board states uses.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskState {
-    pub reference: String,
-    pub status: Status,
-    pub owner: Option<String>,
-    pub lease_at: Option<i64>,
 }
 
 fn is_agent(owner: &str) -> bool {
