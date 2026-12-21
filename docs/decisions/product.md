@@ -126,3 +126,9 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: The title and the description of a task have the limit of the comments: 16 KiB. Each tag has at most 64 bytes. A task has at most 500 steps. `create_task` and `update_task` reject a value above the limit, and the write fails with nothing changed.
 - **Reason**: The task had no limit on these fields. The user chose the limit of the comments for the texts, 64 bytes for a tag and 500 steps.
+
+## P-22 — Rule 6 uses the dependencies of the same write
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `update_task` gives `check_agent_move` the new `waits_on` list when the write changes it. An agent cannot move a task to `doing` in a call that adds a dependency that is not finished. The error is `api#1 waits on api#2` and the write changes nothing.
+- **Reason**: Before, the rule read the dependencies in the database. An agent could add an open dependency and move the task to `doing` in one call. Rule 6 must be true after each write.

@@ -1,14 +1,5 @@
 # GUI decisions
 
-## Review fixes — 2026-12-20
-
-- **Decision**: Text in the log box or in a comment in edit of the task dialog is an unsaved change (G-37): the dialog asks before it closes. Before, that text was lost. `fill_detail` clears the log box when the dialog opens a card. The "Cancel" button of the rename dialog of a project goes through the same guard as the other dialogs.
-- **Reason**: A log line and a comment edit cost the same work as a description.
-- **Decision**: The Tag action of the selection bar calls `Service::toggle_tag`, one transaction for each card. Before, the GUI read the tags and wrote the full list with `update_task`; an edit of the tags of an agent between the two calls was lost.
-- **Reason**: A read and a write of the same field must be in one transaction (rule 2).
-- **Decision**: "Delete project" in Settings is disabled when the project has tasks. The tooltip gives the count: `<n> tasks; delete the tasks first`.
-- **Reason**: The service refuses to delete a project with tasks (rule 8). A disabled button shows the rule before the click; a toast after the click shows it too late.
-
 ## Review fixes — 2026-12-19
 
 - **Decision**: Undo groups batch moves and field edits. Each card still has its own transaction.
@@ -441,3 +432,21 @@
 - **Decision**: With a grouping, each column is a GPUI `list` with a `ListState`. `KartaroApp::lanes` holds the lanes of each column and `lane_scrolls` holds the list of each column. The rows of the list are the lane headers and the cards. The list measures only the rows in view, because a header and a card do not have the same height. The reload builds the lanes (`rebuild_lanes`); a render builds none. `select` scrolls the list to the row of the selected card in its lane (`grouped_row`). `--bench-scroll` scrolls the list of the first column when the board is grouped, and the bench starts once in a run: a render does not start it again.
 - **Reason**: The grouped column rendered each lane header and each card in each frame. Debug build, project with 10,014 cards, 2,002 cards in Todo after the filter: a render took 80–85 ms and a frame came each 400–490 ms. Now a render takes 0.21 ms and a frame comes each 17 ms (60 Hz), the same as the board with no grouping. The screenshot is pixel-equal to the screenshot before the change.
 - **Consequence**: The length of the scroll is an estimate until the list measures a row: a lane header is shorter than the size hint of a row (86 px). The gap above a card is a padding of its row, because the list stacks the sizes of the rows and a margin is not a size.
+
+## G-71 — Text in the log box or in a comment in edit is an unsaved change
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: The task dialog asks before it closes when the log box or a comment in edit has text (G-37). `fill_detail` clears the log box when the dialog opens a card. The "Cancel" button of the rename dialog of a project goes through the same guard as the other dialogs. The arrow keys of the dialog use a safe column index. The dialog clears the state of a comment edit and of the project key when it closes.
+- **Reason**: A log line and a comment edit cost the same work as a description. Before, that text was lost.
+
+## G-72 — The Tag action changes the tag in one transaction
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: The Tag action of the selection bar calls `Service::toggle_tag`, one transaction for each card.
+- **Reason**: Before, the GUI read the tags and wrote the full list with `update_task`; an edit of the tags of an agent between the two calls was lost. A read and a write of the same field must be in one transaction (rule 2).
+
+## G-73 — "Delete project" is disabled when the project has tasks
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: "Delete project" in Settings is disabled when the project has tasks. The tooltip gives the count: `<n> tasks; delete the tasks first`.
+- **Reason**: The service refuses to delete a project with tasks (rule 8). A disabled button shows the rule before the click; a toast after the click shows it too late.

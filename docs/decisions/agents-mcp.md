@@ -1,22 +1,9 @@
 # Agents and MCP decisions
 
-## Review decisions — 2026-12-20
-
-- The core validates the name of each agent (`Actor::agent`): 1 to 64 bytes of letters, digits, `.`, `_` or `-`, without
-  the spaces at the ends, with the case unchanged. `human` is reserved for the human, in any case. An empty MCP
-  `clientInfo.name` stays `agent`. A bad name gives an error before the write.
-- `ask_human` and `wait_for_decision` end with no answer when the human moves the task out of `awaiting_human`.
-  The agent does not wait for the timeout.
-- `list_tasks` has the argument `limit`, with the default 200. When the reply cuts the list, the last line is
-  `... <N> more; add a query`. Reason: a full board gives a reply too long for the context of the agent.
-- `update_task` reads the attachment files before it takes the lock of the service. The other tools do not wait
-  for the disk.
-
 ## Review decisions — 2026-12-19
 
 - An agent can edit a task with no owner, subject to the human-only rule.
 - An agent can add a dependency to its task in Doing.
-  The rule that blocks a waiting task uses the dependencies of the same `update_task` write.
 - A work log line from an agent marks the task as unread.
 
 ## M-01 — MCP over stdio, from the same binary
@@ -112,3 +99,27 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: An `ANSWER` comment in `get_task` lists the value of each question, in the format of the reply of `ask_human` (`1. [Header] question → value`). `wait_for_decision` returns the answer at once when the human already answered, and its description tells the agent to use it after `ask_human` ended without the answer. The comment list and `decision()` use the same function (`answer_lines`). It changes M-03.
 - **Reason**: The user wants that the agent reads the answers of a task again, without a new question. When the client of the agent ends the call of `ask_human`, the agent needs the answer in a second call.
+
+## M-15 — The core validates the name of each agent
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `Actor::agent` accepts 1 to 64 bytes of letters, digits, `.`, `_` or `-`, without the spaces at the ends, with the case unchanged. `human` is reserved for the human, in any case (`HUMAN`). An empty MCP `clientInfo.name` stays `agent`. A bad name gives an error before the write.
+- **Reason**: The name is a key in the `owner:` filter, in `[agent_prompts]` of `config.toml` and in the agent lists of Settings. A space or a quote in a name breaks these keys. An agent with the name of the human passes for the human.
+
+## M-16 — A wait ends when the task leaves `awaiting_human`
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `ask_human` and `wait_for_decision` end with no answer when the human moves the task out of `awaiting_human`. The agent does not wait for the timeout.
+- **Reason**: Before, the agent waited until the timeout for an answer that could not come. With `timeout_s` 0 (M-13) it waited with no limit.
+
+## M-17 — `list_tasks` has the argument `limit`, 200 by default
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `list_tasks` has the argument `limit`, with the default 200. When the reply cuts the list, the last line is `... <N> more; add a query`.
+- **Reason**: A full board gives a reply too long for the context of the agent.
+
+## M-18 — `update_task` reads the attachment files before it takes the lock
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `update_task` reads the attachment files before it takes the lock of the service. The other tools do not wait for the disk.
+- **Reason**: A read of a large file holds the lock, and the other tools wait for it.

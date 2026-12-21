@@ -1,14 +1,20 @@
 # Pending work (v1 plan)
 
-Status on 2026-12-20. Agent → GUI latency: met (G-18). The source is the v1 plan from the grill-me session.
+Status on 2026-12-21. Agent → GUI latency: met (G-18). The source is the v1 plan from the grill-me session.
 Each item has a state: **missing** (not built), **partial** (built in part), **changed** (built in a different way), or **not verified**.
 
 Items marked **Decision** need an answer from the project owner before work starts.
 
 ## Review follow-up
 
+Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
+
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
+- The GUI splits the filter into terms for the chips with its own `filter_terms` (`crates/gui/src/app.rs`). The core splits the same text with `tokenize` (`crates/core/src/filter.rs`). Use one function in the core.
+- The floating window (G-48) opens at the center of the display each time. It does not remember its position.
+- The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
+- `is:mine` and `owner:me` work in the MCP tools only (`replace_mine` in `crates/mcp/src/lib.rs`). The GUI and the CLI do not replace them. This needs a rule: the GUI is the human, and the CLI has no agent name.
 
 ## Missing
 
@@ -46,6 +52,12 @@ No missing items.
 
 ## Done (for reference)
 
+- One helper for each repeated rule (2026-12-21): `kartaro_core::answer_of` gives the answer of a question comment to the service, the Markdown copy and the task dialog. `KartaroApp::save_config` and `project_action` replace the copies in the GUI. Tests confirm that each project icon and each project color has its item in the GUI.
+- CLI integration tests (2026-12-21): the tests of the socket requests in `crates/cli/src/main.rs` run one at a time with a mutex, because they change `KARTARO_HOME`.
+- Second repository review (2026-12-20 and 2026-12-21, tasks kartaro#62 to kartaro#82):
+  - Core: the agent name validation (M-15), a wait that ends when the task leaves `awaiting_human` (M-16), rule 6 with the dependencies of the same write (P-22), no cycle in `waits_on` (P-20), the text limits (P-21), attachments with the file name only (A-19), the queries (`find_project` by key, the inbox in one query, the indexes of the activity, `ORDER BY` in `list_tasks`, `NotFound` in `next_task`), the migration in an `IMMEDIATE` transaction.
+  - MCP: `list_tasks` with `limit` (M-17); `update_task` reads the files before the lock (M-18).
+  - GUI: unsaved log and comment text (G-71), one transaction for the tag toggle (G-72), "Delete project" disabled with a hint (G-73), `kartaro open` with no reply is an error.
 - Grouped board as a virtual list (2026-12-21, G-70): with a grouping, a column is a GPUI `list` of lane headers and cards, and only the rows in view render. Debug build, 10,014 cards: a render went from 80–85 ms to 0.21 ms. `--bench-scroll` starts once in a run.
 - Interface details (2026-12-21, G-68, G-69): a confirmation toast has an information icon, "Release" has its own icon, the Quick add selector shows the name of the project, the celebration counts the cards in Review with no filter of the search box, the small answer window holds a weak reference to the board.
 - Cheap GUI caches (2026-12-20, G-67): a render runs no SQL. The reload reads the agent names, Settings reads its lists when it opens and at each reload while it is open, the menu bar item builds its menu again only on a change, and the open task is an `Rc<TaskDetail>`.

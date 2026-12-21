@@ -39,7 +39,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-19 | 2026-12-19 | Accepted | Attachments per task, any file type up to 10 MB, copies in `files/`, MCP `attachments` add and `delete_attachment`, GUI paste/drop adds and inserts Markdown, thumbnails in the dialog. |
 | P-20 | 2026-12-20 | Accepted | `update_task` rejects a `waits_on` list that makes a cycle. Error `<id> already waits on <id>`. |
 | P-21 | 2026-12-20 | Accepted | Title and description ≤ 16 KiB, each tag ≤ 64 bytes, at most 500 steps. |
-| A-19 | 2026-12-20 | Accepted | `attachments.file` holds only the file name (migration 19); the path is `files/` next to the database. |
+| P-22 | 2026-12-20 | Accepted | Rule 6 uses the `waits_on` list of the same write: an agent cannot move a task to `doing` in a call that adds an open dependency. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -54,6 +54,10 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-12 | 2026-12-19 | Accepted | MCP `focus`: socket request and reply; returns the open task dialog reference or `no card open`. |
 | M-13 | 2026-12-20 | Accepted | MCP: `timeout_s` 0 waits with no limit in `ask_human`, `wait_for_decision` and `wait_for_tasks`. |
 | M-14 | 2026-12-20 | Accepted | MCP: `get_task` shows the value of each answer; `wait_for_decision` reads an answer again. |
+| M-15 | 2026-12-20 | Accepted | The core validates the name of each agent: 1 to 64 bytes of letters, digits, `.`, `_`, `-`; `human` is reserved. |
+| M-16 | 2026-12-20 | Accepted | `ask_human` and `wait_for_decision` end with no answer when the task leaves `awaiting_human`. |
+| M-17 | 2026-12-20 | Accepted | `list_tasks` has the argument `limit`, 200 by default; the last line gives the count of the cut. |
+| M-18 | 2026-12-20 | Accepted | `update_task` reads the attachment files before it takes the lock of the service. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -72,6 +76,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-16 | 2026-12-19 | Accepted | CLI orders to the GUI by Unix socket (`$KARTARO_HOME/gui.sock`, `open <id>`); start the GUI when closed. |
 | A-17 | 2026-12-19 | Accepted | Shared agent connect module (`crates/core/src/connect.rs`); the GUI reads the login shell `PATH` one time at start. |
 | A-18 | 2026-12-20 | Accepted | Review fixes in core, search, MCP and CLI: case-insensitive keys, validation, event `project_key`, watch fixes and atomic linked project. |
+| A-19 | 2026-12-20 | Accepted | `attachments.file` holds only the file name (migration 19); the path is `files/` next to the database. |
 | A-20 | 2026-12-20 | Accepted | `kartaro add` prints `task_line`, the same line as `list`, `move`, `comment` and `done`. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
@@ -141,6 +146,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-68 | 2026-12-21 | Accepted | A toast that is not an error has an information icon (`notice`). "Release" has the icon `CornerUpLeft`. |
 | G-69 | 2026-12-21 | Accepted | The celebration counts the cards in Review with `count_tasks`; the search box does not filter the count. |
 | G-70 | 2026-12-21 | Accepted | With a grouping, a column is a GPUI `list` of lane headers and cards; only the rows in view render. |
+| G-71 | 2026-12-20 | Accepted | Text in the log box or in a comment in edit is an unsaved change of the task dialog (G-37). |
+| G-72 | 2026-12-20 | Accepted | The Tag action of the selection bar calls `Service::toggle_tag`: one transaction for each card. |
+| G-73 | 2026-12-20 | Accepted | "Delete project" is disabled when the project has tasks; the tooltip gives the count. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
