@@ -194,9 +194,11 @@ impl KartaroApp {
         }
 
         // The activity is a timeline: one avatar for each entry, on a line (G-78).
-        let mut entries: Vec<(AnyElement, AnyElement, Option<SharedString>)> = Vec::new();
+        // The activity is one timeline, oldest first: the changes, the log lines and the comments (G-84).
+        // The second key keeps the order change, log line, comment for the entries with the same time.
+        let mut entries: Vec<(i64, u8, AnyElement, AnyElement, Option<SharedString>)> = Vec::new();
         let now = now();
-        for (i, change) in d.changes.iter().enumerate() {
+        for (i, change) in d.changes.iter().rev().enumerate() {
             let (name, actor_tooltip) = if change.actor_kind == HUMAN {
                 (HUMAN, "Human".to_string())
             } else {
@@ -204,7 +206,30 @@ impl KartaroApp {
             };
             let mark = div().id(("change-avatar", i)).tooltip(tooltip_text(actor_tooltip)).child(avatar(name, 24.));
             let line = div().pt(px(3.)).text_sm().child(change.line(now));
-            entries.push((mark.into_any_element(), line.into_any_element(), None));
+            entries.push((change.created_at, 0, mark.into_any_element(), line.into_any_element(), None));
+        }
+        // The GUI only reads the work log; agents and the CLI write it (G-81).
+        for entry in &d.logs {
+            let author = if entry.author_kind == HUMAN { HUMAN } else { entry.author.as_str() };
+            let tooltip =
+                if entry.author_kind == HUMAN { "Human".to_string() } else { format!("Agent: {}", entry.author) };
+            let mark =
+                div().id(("log-avatar", entry.id as u64)).tooltip(tooltip_text(tooltip)).child(avatar(author, 24.));
+            let muted = cx.theme().muted_foreground;
+            let body = v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .text_xs()
+                        .child(owner_chip(&entry.author, ("log-author", entry.id as u64)))
+                        .child(div().text_color(muted).child("logged"))
+                        .child(div().text_color(muted).child(format!("· {} ago", age(entry.created_at, now)))),
+                )
+                .child(div().w_full().text_sm().child(entry.body.clone()));
+            entries.push((entry.created_at, 1, mark.into_any_element(), body.into_any_element(), None));
         }
         let open_id = question::open_question(&d).map(|q| q.id);
         for c in &d.comment_list {
@@ -310,12 +335,13 @@ impl KartaroApp {
                     format!("Agent: {}", c.author)
                 }))
                 .child(mark);
-            entries.push((mark.into_any_element(), body.into_any_element(), Some(group)));
+            entries.push((c.created_at, 2, mark.into_any_element(), body.into_any_element(), Some(group)));
         }
+        entries.sort_by_key(|entry| (entry.0, entry.1));
         let line_color = cx.theme().border;
         let last = entries.len().saturating_sub(1);
         let mut activity = v_flex();
-        for (i, (mark, body, group)) in entries.into_iter().enumerate() {
+        for (i, (_, _, mark, body, group)) in entries.into_iter().enumerate() {
             activity = activity.child(
                 h_flex()
                     .when_some(group, |d, g| d.group(g))
@@ -331,30 +357,9 @@ impl KartaroApp {
                     .child(div().flex_1().min_w_0().when(i < last, |d| d.pb_4()).child(body)),
             );
         }
-        if d.changes.is_empty() && d.comment_list.is_empty() {
+        if d.changes.is_empty() && d.comment_list.is_empty() && d.logs.is_empty() {
             activity = activity.child(muted("No activity yet", cx));
         }
-        let now_ts = kartaro_core::now();
-        // The GUI only reads the work log; agents and the CLI write it (G-81).
-        let mut log = v_flex().gap_2();
-        for entry in &d.logs {
-            log = log.child(
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .text_sm()
-                    .child(owner_chip(&entry.author, ("log-author", entry.id as u64)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("{} ago", age(entry.created_at, now_ts))),
-                    )
-                    .child(div().flex_1().min_w_0().child(entry.body.clone())),
-            );
-        }
-        let log_section = (!d.logs.is_empty()).then(|| v_flex().gap_2().child(section_label("Log", cx)).child(log));
 
         let created = format!("Created by {} · {} ago", t.created_by, age(t.created_at, now));
         let delete_label = if self.confirm_delete { "Click again to delete" } else { "Delete" };
@@ -416,8 +421,7 @@ impl KartaroApp {
                     .child(section_label("Activity", cx))
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(created))
                     .child(activity),
-            )
-            .children(log_section);
+            );
 
         let root = v_flex()
             .id("detail")
