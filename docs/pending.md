@@ -52,6 +52,7 @@ No missing items.
 
 ## Done (for reference)
 
+- One counter for each status in the menu bar item (2026-12-21, kartaro#90, G-75): the title of the item has one counter for each status of `waiting_statuses` that has cards, in board order. `[gui] menubar_format` gives the text: `code` (the default), `name` or `number`. The Dock badge keeps the total.
 - Review fixes (2026-12-21, tasks kartaro#83 to kartaro#89): the screenshot process does not send `show` (G-74), the CI installs `rustfmt` and `clippy`, `wait_for_decision` ends at once on a task with no question (M-19), `list_tasks` uses `saturating_sub` for the cut count, the activity panel copies no items on a render, `Service::inbox_count` counts the open questions in one query, and `get_task` uses `question_of` from the core.
 - One helper for each repeated rule (2026-12-21): `kartaro_core::answer_of` gives the answer of a question comment to the service, the Markdown copy and the task dialog. `KartaroApp::save_config` and `project_action` replace the copies in the GUI. Tests confirm that each project icon and each project color has its item in the GUI.
 - CLI integration tests (2026-12-21): the tests of the socket requests in `crates/cli/src/main.rs` run one at a time with a mutex, because they change `KARTARO_HOME`.

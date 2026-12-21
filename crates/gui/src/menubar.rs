@@ -1,4 +1,5 @@
-//! The macOS menu bar item and the Dock badge. Both show how many cards wait for the user.
+//! The macOS menu bar item and the Dock badge. The item shows one counter for each status that
+//! waits for the user (G-75). The Dock badge shows the total.
 //! A card that asks the user opens a small window under the item (`answer_window.rs`).
 
 use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, DisplayId, Global, Pixels, Size, WeakEntity, point, px};
@@ -15,6 +16,7 @@ use crate::app::KartaroApp;
 use crate::app::palette::Cmd;
 use crate::app::{answer_window, question};
 use kartaro_core::Status;
+use kartaro_core::config::MenuBarFormat;
 
 /// The maximum number of cards in the menu.
 pub(crate) const MAX_CARDS: usize = 20;
@@ -33,6 +35,10 @@ pub struct WaitingCard {
     /// The reference of the task.
     pub reference: String,
 }
+
+/// The values of one `update`: the cards of the menu, one counter for each status that waits for
+/// the user, and the format of the counters.
+type Shown = (Vec<WaitingCard>, Vec<(Status, usize)>, MenuBarFormat);
 
 /// A command of the menu. A card item has the reference of the task. The reference is in the
 /// `representedObject` of the item, so a new menu between the click and the command causes no error.
@@ -101,8 +107,9 @@ pub struct MenuBar {
     main_window: Option<Retained<NSWindow>>,
     /// The small answer window, when it is open.
     pub popup: Option<AnyWindowHandle>,
-    /// The cards and the count of the last `update`. A new call with the same values changes nothing.
-    shown: Option<(Vec<WaitingCard>, usize)>,
+    /// The cards, the counters and the format of the last `update`. A new call with the same
+    /// values changes nothing.
+    shown: Option<Shown>,
 }
 
 impl Global for MenuBar {}
@@ -166,23 +173,30 @@ pub fn hide_main(cx: &mut App) {
     }
 }
 
-/// Sets the count and makes the menu. A call with the cards and the count of the last call changes nothing.
-pub fn update(waiting: &[WaitingCard], total: usize, cx: &mut App) {
+/// Sets the counters, the Dock badge and the menu. `counts` has one counter for each status that
+/// waits for the user, in board order. A call with the values of the last call changes nothing.
+pub fn update(waiting: &[WaitingCard], counts: &[(Status, usize)], format: MenuBarFormat, cx: &mut App) {
     if !cx.has_global::<MenuBar>() {
         return;
     }
-    if cx.global::<MenuBar>().shown.as_ref().is_some_and(|(cards, count)| cards == waiting && *count == total) {
+    let same = cx
+        .global::<MenuBar>()
+        .shown
+        .as_ref()
+        .is_some_and(|(cards, shown, f)| cards == waiting && shown == counts && *f == format);
+    if same {
         return;
     }
     let bar = cx.global_mut::<MenuBar>();
-    let count = total;
+    let count: usize = counts.iter().map(|(_, status_count)| status_count).sum();
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
 
-    let count_text = count.to_string();
-    bar.button.setTitle(&NSString::from_str(if count == 0 { "" } else { &count_text }));
-    let badge = (count > 0).then(|| NSString::from_str(&count_text));
+    let (title, tooltip) = counters(counts, format);
+    bar.button.setTitle(&NSString::from_str(&title));
+    bar.button.setToolTip(Some(&NSString::from_str(&tooltip)));
+    let badge = (count > 0).then(|| NSString::from_str(&count.to_string()));
     NSApplication::sharedApplication(mtm).dockTile().setBadgeLabel(badge.as_deref());
 
     bar.menu.removeAllItems();
@@ -198,7 +212,39 @@ pub fn update(waiting: &[WaitingCard], total: usize, cx: &mut App) {
     bar.menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_item(&bar.menu, &bar.target, "Show Kartaro", TAG_SHOW, None, mtm);
     add_item(&bar.menu, &bar.target, "Quit Kartaro", TAG_QUIT, None, mtm);
-    bar.shown = Some((waiting.to_vec(), count));
+    bar.shown = Some((waiting.to_vec(), counts.to_vec(), format));
+}
+
+/// The title and the tooltip of the item. The title has one counter for each status with cards,
+/// in board order. A status with no cards gives no counter (G-75). The tooltip gives the name of
+/// each status of the title.
+fn counters(counts: &[(Status, usize)], format: MenuBarFormat) -> (String, String) {
+    let visible: Vec<(Status, usize)> = counts.iter().copied().filter(|(_, count)| *count > 0).collect();
+    let title = match format {
+        MenuBarFormat::Code => {
+            visible.iter().map(|(s, count)| format!("{}{count}", code(*s))).collect::<Vec<_>>().join(" ")
+        }
+        MenuBarFormat::Name => {
+            visible.iter().map(|(s, count)| format!("{} {count}", s.label())).collect::<Vec<_>>().join(" · ")
+        }
+        MenuBarFormat::Number => visible.iter().map(|(_, count)| count.to_string()).collect::<Vec<_>>().join(" · "),
+    };
+    let tooltip = visible.iter().map(|(s, count)| format!("{}: {count}", s.label())).collect::<Vec<_>>().join(", ");
+    (title, tooltip)
+}
+
+/// The code of a status in the `code` format. `Doing` and `Done` start with the same letter,
+/// so `Done` is a check mark.
+fn code(status: Status) -> &'static str {
+    match status {
+        Status::Backlog => "B",
+        Status::Todo => "T",
+        Status::Doing => "D",
+        Status::AwaitingHuman => "A",
+        Status::Review => "R",
+        Status::Done => "✓",
+        Status::Closed => "C",
+    }
 }
 
 /// Adds an item that sends `tag` to the target. `object` is the `representedObject` of the item.
@@ -652,6 +698,29 @@ fn key_code(key: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counters_follow_the_format_and_hide_a_zero() {
+        let counts = vec![(Status::AwaitingHuman, 2), (Status::Review, 0), (Status::Done, 5)];
+        assert_eq!(
+            counters(&counts, MenuBarFormat::Code),
+            ("A2 ✓5".to_string(), "Awaiting human: 2, Done: 5".to_string())
+        );
+        assert_eq!(counters(&counts, MenuBarFormat::Name).0, "Awaiting human 2 · Done 5");
+        assert_eq!(counters(&counts, MenuBarFormat::Number).0, "2 · 5");
+    }
+
+    #[test]
+    fn counters_are_empty_without_cards() {
+        let counts = vec![(Status::Review, 0), (Status::Done, 0)];
+        assert_eq!(counters(&counts, MenuBarFormat::Code), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn each_status_has_its_code() {
+        let codes: Vec<&str> = Status::ALL.into_iter().map(code).collect();
+        assert_eq!(codes, ["B", "T", "D", "A", "R", "✓", "C"]);
+    }
 
     #[test]
     fn parses_shortcuts() {

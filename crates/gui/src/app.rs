@@ -287,8 +287,9 @@ pub struct KartaroApp {
     inbox: Vec<InboxItem>,
     /// One answer form for each item of the feed.
     inbox_forms: Vec<Entity<AnswerForm>>,
-    /// The number of cards that match `[gui] waiting_statuses`. The menu bar shows it.
-    waiting_count: usize,
+    /// One counter for each status of `[gui] waiting_statuses`, in board order. The menu bar
+    /// shows them (G-75).
+    waiting_counts: Vec<(Status, usize)>,
     palette: Option<PaletteState>,
     /// `Some` while the "New project" dialog is open: name and key inputs.
     project_form: Option<(Entity<InputState>, Entity<InputState>)>,
@@ -521,7 +522,7 @@ impl KartaroApp {
             answer_form: None,
             inbox: Vec::new(),
             inbox_forms: Vec::new(),
-            waiting_count: 0,
+            waiting_counts: Vec::new(),
             palette: None,
             project_form: None,
             project_error: None,
@@ -583,14 +584,14 @@ impl KartaroApp {
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             crate::menubar::init(this.clone(), window.window_handle(), cx);
-            let (cards, count) = this
+            let (cards, counts, format) = this
                 .upgrade()
                 .map(|app| {
                     let app = app.read(cx);
-                    (app.menu_cards.clone(), app.waiting_count)
+                    (app.menu_cards.clone(), app.waiting_counts.clone(), app.config.gui.menubar_format)
                 })
                 .unwrap_or_default();
-            crate::menubar::update(&cards, count, cx);
+            crate::menubar::update(&cards, &counts, format, cx);
         });
         if let Some(text) = opts.filter.as_deref() {
             app.search.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -1009,18 +1010,17 @@ impl KartaroApp {
             _ => self.projects.first().map(|p| Scope::Project(p.id)),
         };
         self.scope = scope;
-        // The menu needs only the first cards. The count needs no row.
+        // The menu needs only the first cards. A counter needs no row.
         let waiting_query = self.config.gui.waiting_query();
-        let (waiting, count) = waiting_query
+        let waiting = waiting_query
             .as_deref()
-            .and_then(|q| {
-                Some((
-                    self.svc.list_tasks(None, q, Some(crate::menubar::MAX_CARDS)).ok()?,
-                    self.svc.count_tasks(None, q).ok()?,
-                ))
-            })
+            .and_then(|q| self.svc.list_tasks(None, q, Some(crate::menubar::MAX_CARDS)).ok())
             .unwrap_or_default();
-        self.waiting_count = count;
+        self.waiting_counts = Status::ALL
+            .into_iter()
+            .filter(|s| self.config.gui.waiting_statuses.contains(s))
+            .map(|s| (s, self.svc.count_tasks(None, &format!("status:{}", s.as_str())).unwrap_or_default()))
+            .collect();
         let my_query = self.config.gui.my_tasks_query();
         self.my_tasks_count = my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or_default();
         self.inbox = Vec::new();
@@ -1067,7 +1067,7 @@ impl KartaroApp {
                 reference: t.reference.clone(),
             })
             .collect::<Vec<_>>();
-        crate::menubar::update(&self.menu_cards, self.waiting_count, cx);
+        crate::menubar::update(&self.menu_cards, &self.waiting_counts, self.config.gui.menubar_format, cx);
         lap("menu", &mut t, on);
     }
 

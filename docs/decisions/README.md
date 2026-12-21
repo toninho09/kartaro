@@ -151,6 +151,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-72 | 2026-12-20 | Accepted | The Tag action of the selection bar calls `Service::toggle_tag`: one transaction for each card. |
 | G-73 | 2026-12-20 | Accepted | "Delete project" is disabled when the project has tasks; the tooltip gives the count. |
 | G-74 | 2026-12-21 | Accepted | A screenshot process does not send `show` to an open GUI. |
+| G-75 | 2026-12-21 | Accepted | The menu bar item shows one counter for each status of `waiting_statuses` that has cards. `[gui] menubar_format` gives the text: `code`, `name` or `number`. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

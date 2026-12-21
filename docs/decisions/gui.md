@@ -98,10 +98,10 @@
 
 ## G-15 — Menu bar item and Dock badge
 
-- **Date**: 2026-12-19 · **Status**: Changed (G-16, G-17, G-19)
+- **Date**: 2026-12-19 · **Status**: Changed (G-16, G-17, G-19, G-75)
 - **Decision**: Kartaro shows an item in the macOS menu bar with the number of cards that wait for the user and a menu with these cards. The Dock icon shows the same number as a badge. Code: `crates/gui/src/menubar.rs` (`NSStatusItem`, `NSDockTile`).
 - **Reason**: The user asked for the status in the menu bar, so the user sees a card that asks for interaction without the Kartaro window.
-- **Consequence**: The app needs the `objc2-app-kit` crate. The close button of the window hides the window, it does not quit the app. A click on the Dock icon shows the window again. The count is the number of cards in the statuses of G-16.
+- **Consequence**: The app needs the `objc2-app-kit` crate. The close button of the window hides the window, it does not quit the app. A click on the Dock icon shows the window again. The count is the number of cards in the statuses of G-16. G-75 changes the title of the item to one counter for each status.
 
 ## G-16 — The statuses that wait for the user
 
@@ -312,6 +312,7 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: The menu bar item and the Dock badge show the total count from `count_tasks`; the menu keeps at most 20 cards. A drag in the same column resolves the target row before it removes the dragged card; a drop on the card itself does nothing. Undo records the values returned by `update_task`, not the raw field text, so normalized tags, titles and dependencies revert correctly. `open_dialog` increments `dialog_seq` before it closes the old dialog, so an immediate old-dialog release does not clear the new state. The batch tag input removes every `#`.
 - **Reason**: These cases gave a capped count, a wrong drop order, false Undo conflicts and a possible empty task dialog.
+- **Changed by**: G-75 (the title of the item shows one counter for each status; the Dock badge keeps the total).
 
 ## G-52 — Celebration switch in Settings
 
@@ -456,3 +457,10 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: `kartaro --screenshot <path>` does not call `socket::show_first()`. It saves the PNG also when another GUI listens on `$KARTARO_HOME/gui.sock` (G-65).
 - **Reason**: Before, `make shot` and `make docs-shots` sent `show` to the open GUI, received `ok` and quit with exit code 0 without a PNG. The old PNG stayed, and nothing showed the error.
+
+## G-75 — One counter for each status in the menu bar item
+
+- **Date**: 2026-12-21 · **Status**: Accepted (changes G-15 and G-51)
+- **Decision**: The menu bar item shows one counter for each status of `[gui] waiting_statuses` that has cards, in board order. A status with no cards gives no counter. When no status has cards, the item shows only the symbol. The Dock badge shows the total of the counters. `[gui] menubar_format` gives the text of the counters: `code` (the default) shows a code and the number (`A2 R5 ✓3`; `✓` is Done, because `Doing` has `D`), `name` shows the name and the number (`Awaiting human 2 · Review 5 · Done 3`), `number` shows only the numbers (`2 · 5 · 3`). The tooltip of the item gives the name and the count of each status. Code: `counters` in `crates/gui/src/menubar.rs`, `KartaroApp::reload_counts` in `crates/gui/src/app.rs`, `MenuBarFormat` in `crates/core/src/config.rs`.
+- **Reason**: The user asked for one counter for each status, for example `done` and `review`, so that the user sees each status without the Kartaro window. The user asked for a choice between the three formats.
+- **Consequence**: `reload_counts` reads one count for each status of the list with `Service::count_tasks`, in place of one count of the list. The total is the sum of the counts. The menu of the item does not change: it shows the first 20 cards in board order, so the cards of a status stay together. A render runs no SQL (G-67): the counts stay in `KartaroApp::waiting_counts`.

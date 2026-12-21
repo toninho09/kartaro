@@ -40,6 +40,41 @@ fn default_waiting_statuses() -> Vec<Status> {
     vec![Status::AwaitingHuman, Status::Review]
 }
 
+/// The text of the counters of the menu bar item. The item shows one counter for each status
+/// of `waiting_statuses` that has cards (G-75).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MenuBarFormat {
+    /// A code and the number, for example `A2 R5 ✓3`.
+    #[default]
+    Code,
+    /// The name of the status and the number, for example `Awaiting human 2 · Review 5 · Done 3`.
+    Name,
+    /// Only the numbers, for example `2 · 5 · 3`, in board order.
+    Number,
+}
+
+impl MenuBarFormat {
+    pub const ALL: [MenuBarFormat; 3] = [MenuBarFormat::Code, MenuBarFormat::Name, MenuBarFormat::Number];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MenuBarFormat::Code => "code",
+            MenuBarFormat::Name => "name",
+            MenuBarFormat::Number => "number",
+        }
+    }
+
+    /// The text of the button in Settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            MenuBarFormat::Code => "Code and number",
+            MenuBarFormat::Name => "Name and number",
+            MenuBarFormat::Number => "Numbers",
+        }
+    }
+}
+
 fn default_my_tasks_query() -> String {
     "is:human is:open".into()
 }
@@ -48,8 +83,8 @@ fn default_true() -> bool {
     true
 }
 
-/// The `[gui]` section: the theme, the statuses that wait for the user, the "My tasks" query
-/// and the Quick add shortcut.
+/// The `[gui]` section: the theme, the statuses that wait for the user, the format of the menu bar
+/// counters, the "My tasks" query and the Quick add shortcut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GuiConfig {
     #[serde(default)]
@@ -58,6 +93,10 @@ pub struct GuiConfig {
     /// the notifications and the "Waiting for me" view use this list.
     #[serde(default = "default_waiting_statuses")]
     pub waiting_statuses: Vec<Status>,
+    /// The text of the counters of the menu bar item, one for each status of `waiting_statuses`
+    /// that has cards (G-75).
+    #[serde(default)]
+    pub menubar_format: MenuBarFormat,
     /// The search query of the "My tasks" view.
     #[serde(default = "default_my_tasks_query")]
     pub my_tasks_query: String,
@@ -96,6 +135,7 @@ impl Default for GuiConfig {
         Self {
             theme: ThemeChoice::default(),
             waiting_statuses: default_waiting_statuses(),
+            menubar_format: MenuBarFormat::default(),
             my_tasks_query: default_my_tasks_query(),
             quick_add_shortcut: None,
             columns: HashMap::new(),

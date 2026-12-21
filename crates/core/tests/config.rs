@@ -1,5 +1,5 @@
 use kartaro_core::Status;
-use kartaro_core::config::{self, Config, GuiConfig, ThemeChoice};
+use kartaro_core::config::{self, Config, GuiConfig, MenuBarFormat, ThemeChoice};
 use std::path::PathBuf;
 
 /// A new empty folder for one test.
@@ -128,6 +128,32 @@ fn unknown_waiting_status_is_an_error() {
 }
 
 #[test]
+fn menubar_format_is_code_by_default() {
+    assert_eq!(Config::default().gui.menubar_format, MenuBarFormat::Code);
+    let cfg = config::load(&dir("menubar-default")).unwrap();
+    assert_eq!(cfg.gui.menubar_format, MenuBarFormat::Code);
+}
+
+#[test]
+fn menubar_format_loads_from_the_file() {
+    let d = dir("menubar-format");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(config::path(&d), "[gui]\nmenubar_format = \"name\"\n").unwrap();
+    let cfg = config::load(&d).unwrap();
+    assert_eq!(cfg.gui.menubar_format, MenuBarFormat::Name);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn unknown_menubar_format_is_an_error() {
+    let d = dir("menubar-format-bad");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(config::path(&d), "[gui]\nmenubar_format = \"letters\"\n").unwrap();
+    assert!(config::load(&d).is_err());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
 fn save_then_load() {
     let d = dir("roundtrip");
     let mut cfg = Config::default();
@@ -139,12 +165,14 @@ fn save_then_load() {
     cfg.gui.window_width = Some(1200.0);
     cfg.gui.window_height = Some(800.0);
     cfg.gui.last_view = Some("project:api".into());
+    cfg.gui.menubar_format = MenuBarFormat::Name;
     config::save(&d, &cfg).unwrap();
     let text = std::fs::read_to_string(config::path(&d)).unwrap();
     assert!(
         text.contains("[gui]")
             && text.contains("theme = \"dark\"")
             && text.contains("waiting_statuses = [\"awaiting_human\", \"review\"]")
+            && text.contains("menubar_format = \"name\"")
             && text.contains("quick_add_shortcut = \"cmd-shift-k\"")
             && text.contains("window_x = 10.0")
             && text.contains("last_view = \"project:api\"")
