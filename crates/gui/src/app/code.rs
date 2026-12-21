@@ -132,33 +132,38 @@ impl KartaroApp {
     }
 
     /// The width of the dialog `seq`: wide when it is the task dialog and it shows the code panel.
-    pub(super) fn dialog_width(&self, seq: u64, width: f32, window: &Window) -> f32 {
-        if seq != self.code_seq || !self.code_visible() {
+    pub(super) fn dialog_width(&self, seq: u64, width: f32, window: &Window, cx: &App) -> f32 {
+        if seq != self.code_seq || !self.panel_visible(cx) {
             return width;
         }
         (f32::from(window.viewport_size().width) - 2. * DIALOG_MARGIN).clamp(width, MAX_DIALOG_W)
     }
 
-    /// `true` when the task dialog shows the code panel.
-    pub(super) fn code_visible(&self) -> bool {
-        self.code.is_some() && !self.code_hidden
+    /// `true` when the task dialog shows the right panel: the code or a terminal of the task (G-90).
+    pub(super) fn panel_visible(&self, cx: &App) -> bool {
+        !self.code_hidden && (self.code.is_some() || self.task_has_terminals(cx))
     }
 
-    /// The "Code" button of the task dialog title. It shows or hides the code panel.
+    /// The "Code" button of the task dialog title. It shows or hides the right panel. A task with
+    /// terminals and no code shows "Terminal" (G-90).
     pub(super) fn code_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let code = self.code.as_ref()?;
         let d = self.detail.as_ref()?;
-        let round = d.rounds.iter().find(|r| r.id == code.round_id)?;
-        let label = format!("+{} −{}", round.added, round.removed);
+        let round = self.code.as_ref().and_then(|code| d.rounds.iter().find(|r| r.id == code.round_id));
+        let (icon, label) = match round {
+            Some(round) => (gpui_kit_assets::IconName::Code, format!("+{} −{}", round.added, round.removed)),
+            None if self.task_has_terminals(cx) => (gpui_kit_assets::IconName::SquareTerminal, "Terminal".to_string()),
+            None => return None,
+        };
         let button = Button::new("code-toggle")
-            .icon(Icon::new(gpui_kit_assets::IconName::Code))
+            .icon(Icon::new(icon))
             .label(label)
             .xsmall()
-            .tooltip(if self.code_hidden { "Show the code" } else { "Hide the code" })
+            .tooltip(if self.code_hidden { "Show the panel" } else { "Hide the panel" })
             .when(self.code_hidden, |b| b.ghost())
             .when(!self.code_hidden, |b| b.outline())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.code_hidden = !this.code_hidden;
+                this.sync_terminal_visible(cx);
                 cx.notify();
             }));
         Some(button.into_any_element())

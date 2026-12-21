@@ -94,6 +94,9 @@ pub struct TerminalSession {
     pub exit_code: Option<i32>,
     /// The task of a "Run agent" in Kartaro (G-87). `None` for a free shell.
     pub reference: Option<String>,
+    /// The project key of a "Run agent" in Kartaro, for a task or a project (G-91). `None` for
+    /// a free shell.
+    pub project: Option<String>,
     /// The title that the program sets (OSC 0 or 2).
     pub program_title: Option<String>,
     /// The program rang the bell. Input of the user or a click on the item clears it (G-88).
@@ -170,6 +173,7 @@ impl TerminalSession {
             title: title.into(),
             exit_code: None,
             reference: None,
+            project: None,
             program_title: None,
             bell: false,
             visible: false,

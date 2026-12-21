@@ -178,6 +178,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-87 | 2026-12-21 | Accepted | Terminals in the Kartaro window: sidebar section, Run agent in Kartaro, confirmation at quit. |
 | G-88 | 2026-12-21 | Accepted | The state of a terminal in the sidebar: task status, bell, working or idle after 5 s; bells count in Waiting for me and the badge. |
 | G-89 | 2026-12-21 | Accepted | Pi, OpenCode and one custom agent in Run agent; OpenCode in Connect (JSON config). |
+| G-90 | 2026-12-21 | Accepted | Agent terminals in tabs of the task dialog, next to the code; same session as the sidebar. |
+| G-91 | 2026-12-21 | Accepted | "Run agent" for a project (no prompt, no headless); the project mark on agent terminals. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

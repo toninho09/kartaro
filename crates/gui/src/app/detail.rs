@@ -3,14 +3,15 @@
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardEntry, ClipboardItem, Context, ElementId, ExternalPaths, KeyDownEvent, SharedString,
-    WeakEntity, Window, div, img, px,
+    AnyElement, App, ClipboardEntry, ClipboardItem, Context, ElementId, ExternalPaths, KeyDownEvent, Pixels,
+    SharedString, WeakEntity, Window, div, img, px,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_component::resizable::{h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
@@ -20,6 +21,12 @@ use kartaro_core::{
 use kartaro_core::{config, run};
 
 use super::dialogs::{PendingDiscard, TASK_W};
+
+/// The smallest and the largest width of the task side of the split task dialog.
+const TASK_MIN_W: f32 = 420.;
+const TASK_MAX_W: f32 = 900.;
+/// The smallest width of the code and terminal side of the split task dialog.
+const PANEL_MIN_W: f32 = 360.;
 use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
 use crate::theme;
 use gpui_kit_assets::IconName as Lucide;
@@ -129,28 +136,39 @@ impl KartaroApp {
             .collect()
     }
 
-    /// Starts the agent CLI `bin` for the task `reference` (G-86). The command runs in the repo
-    /// folder of the project. A headless run adds a start line to the work log. A Kartaro run
-    /// opens a terminal in the window (G-87).
+    /// Starts the agent CLI `bin` for a task or a project (G-86, G-91). The command runs in the
+    /// repo folder of the project. A task run gets the prompt of the task; a project run gets no
+    /// prompt and has no headless mode. A headless run adds a start line to the work log. A
+    /// Kartaro run opens a terminal in the window (G-87): a task run in the task dialog (G-90),
+    /// a project run in the main area.
     pub(super) fn run_agent(
         &mut self,
-        reference: &str,
+        target: RunTarget,
         bin: &str,
         mode: config::RunMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let repo = match self.svc.task(reference).and_then(|t| self.svc.repo_path(&t.project)) {
+        let (project, reference) = match target {
+            RunTarget::Task(reference) => match self.svc.task(reference) {
+                Ok(t) => (t.project, Some(reference)),
+                Err(e) => return self.error(e.to_string(), cx),
+            },
+            RunTarget::Project(key) => (key.to_string(), None),
+        };
+        let repo = match self.svc.repo_path(&project) {
             Ok(Some(repo)) => repo,
             Ok(None) => return self.error("Link the repository folder first", cx),
             Err(e) => return self.error(e.to_string(), cx),
         };
+        // The name of the run: the task reference, else the project key.
+        let name = reference.unwrap_or(&project);
         let exe = std::env::current_exe().unwrap_or_else(|_| "kartaro".into());
         let template = self.config.command_for(bin, mode);
-        let prompt = config::fill_prompt(&self.config.prompt_for(bin), reference);
+        let prompt = reference.map(|r| config::fill_prompt(&self.config.prompt_for(bin), r)).unwrap_or_default();
         let runs = kartaro_core::db::home_dir().join("runs");
         let request = run::RunRequest {
-            reference,
+            reference: name,
             bin,
             mode,
             template: &template,
@@ -162,29 +180,35 @@ impl KartaroApp {
         };
         match run::start(&request) {
             Ok(started) if mode == config::RunMode::Kartaro => {
-                // Close the task dialog (through the "Discard changes?" guard), so the terminal shows.
-                if window.has_active_dialog(cx) {
-                    self.try_close_dialog(window, cx);
-                }
                 let program = ("/bin/sh".to_string(), vec![started.script.to_string_lossy().to_string()]);
-                self.start_terminal(
-                    format!("{bin} {reference}"),
-                    &repo,
-                    Some(program),
-                    Some(reference.to_string()),
-                    window,
-                    cx,
-                );
+                let title = format!("{bin} {name}");
+                let agent = (project.clone(), reference.map(str::to_string));
+                let Some(id) = self.start_terminal(title, &repo, Some(program), Some(agent), cx) else {
+                    return;
+                };
+                let Some(reference) = reference else {
+                    return self.show_terminal(id, window, cx);
+                };
+                // The terminal shows in a tab of the task dialog (G-90). Open the dialog first
+                // when it does not show this task.
+                self.detail_tab = super::terminals::DetailTab::Terminal(id);
+                let open =
+                    window.has_active_dialog(cx) && self.detail.as_ref().is_some_and(|d| d.task.reference == reference);
+                if !open && self.open_reference(reference, window, cx).is_err() {
+                    return;
+                }
+                if self.detail.as_ref().is_some_and(|d| d.task.reference == reference) {
+                    self.show_detail_terminal(id, window, cx);
+                }
             }
-            Ok(started) => match started.log {
-                Some(log) => {
+            Ok(started) => match (started.log, reference) {
+                (Some(log), Some(reference)) => {
                     let line = format!("run of {bin} started (headless), log: {}", log.display());
                     if self.write(cx, |svc| svc.add_log(&Actor::Human, reference, &line)) {
                         self.notice(format!("Started {bin} for {reference}"), cx);
                     }
                 }
-                None => self
-                    .notice(format!("Started {bin} for {reference} in {}", self.config.gui.terminal_app.label()), cx),
+                _ => self.notice(format!("Started {bin} for {name} in {}", self.config.gui.terminal_app.label()), cx),
             },
             Err(e) => self.error(e.to_string(), cx),
         }
@@ -507,29 +531,33 @@ impl KartaroApp {
             .key_context("TaskDialog")
             .track_focus(&self.task_focus)
             .on_key_down(cx.listener(Self::on_task_key));
-        if !self.code_visible() {
+        if !self.panel_visible(cx) {
             return root.child(body).into_any_element();
         }
-        // The split task dialog: the task on the left, the code on the right (G-80).
-        // Each side scrolls alone.
-        let code = self.render_code(window, cx);
+        // The split task dialog: the task on the left, the code and the terminals on the right
+        // (G-80, G-90). Each side scrolls alone. The user drags the divider to change the width
+        // of the two sides, in the limits of `TASK_MIN_W` and `PANEL_MIN_W`.
+        let code = self.render_detail_panel(window, cx);
+        // `min_h_0` and `overflow_hidden` keep both sides as tall as the dialog (G-90).
         root.size_full()
+            .min_h_0()
+            .overflow_hidden()
             .child(
-                h_flex()
-                    .size_full()
-                    .items_start()
-                    .gap_4()
+                h_resizable("detail-split")
                     .child(
-                        div()
-                            .id("detail-task")
-                            .flex_none()
-                            .w(px(TASK_W - 48.))
-                            .h_full()
-                            .overflow_y_scroll()
-                            .pr_2()
-                            .child(body),
+                        resizable_panel()
+                            .size(px(TASK_W - 48.))
+                            .size_range(px(TASK_MIN_W)..px(TASK_MAX_W))
+                            .fixed()
+                            .child(
+                                div().id("detail-task").size_full().min_h_0().overflow_y_scroll().pr_4().child(body),
+                            ),
                     )
-                    .child(div().flex_1().min_w_0().h_full().pb_2().child(code)),
+                    .child(
+                        resizable_panel()
+                            .size_range(px(PANEL_MIN_W)..Pixels::MAX)
+                            .child(div().size_full().min_w_0().min_h_0().pl_4().pb_2().child(code)),
+                    ),
             )
             .into_any_element()
     }
@@ -1362,6 +1390,15 @@ pub(super) fn can_run(t: &Task) -> bool {
     !t.human && !matches!(t.status, Status::Done | Status::Closed)
 }
 
+/// What a "Run agent" works on (G-91).
+#[derive(Clone, Copy)]
+pub(super) enum RunTarget<'a> {
+    /// A task: the agent gets the prompt of the task.
+    Task(&'a str),
+    /// A project: the agent starts with no prompt.
+    Project(&'a str),
+}
+
 /// The modes of "Run agent", in menu order (G-86, G-87).
 pub(super) const RUN_MODES: [config::RunMode; 3] =
     [config::RunMode::Terminal, config::RunMode::Kartaro, config::RunMode::Headless];
@@ -1376,7 +1413,7 @@ pub(super) fn run_label(name: &str, mode: config::RunMode) -> String {
 }
 
 /// The label of a mode in the "Run agent" submenu of an agent (G-89).
-fn mode_label(mode: config::RunMode) -> &'static str {
+pub(super) fn mode_label(mode: config::RunMode) -> &'static str {
     match mode {
         config::RunMode::Terminal => "In terminal",
         config::RunMode::Kartaro => "In Kartaro",
@@ -1426,7 +1463,8 @@ pub(super) fn fill_task_menu(
                     let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
                     let item = PopupMenuItem::new(mode_label(mode)).disabled(!runnable);
                     menu = menu.item(item.on_click(move |_, window, cx| {
-                        let _ = run_app.update(cx, |this, cx| this.run_agent(&run_ref, &bin, mode, window, cx));
+                        let _ = run_app
+                            .update(cx, |this, cx| this.run_agent(RunTarget::Task(&run_ref), &bin, mode, window, cx));
                     }));
                 }
                 menu

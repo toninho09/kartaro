@@ -129,7 +129,7 @@ impl KartaroApp {
             Cmd::ApplyFilter(i) => self.apply_view(i, window, cx),
             Cmd::RunAgent(bin, mode) => {
                 if let Some((r, _)) = selected {
-                    self.run_agent(&r, &bin, mode, window, cx);
+                    self.run_agent(super::detail::RunTarget::Task(&r), &bin, mode, window, cx);
                 }
             }
             Cmd::Terminal(id) => self.show_terminal(id, window, cx),

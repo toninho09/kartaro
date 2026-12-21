@@ -183,15 +183,22 @@ impl KartaroApp {
         let cancel_app = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, window, cx| {
             // The task dialog with the code panel is wide and as tall as the window (G-80).
-            let wide = cancel_app.upgrade().map(|a| a.read(cx).dialog_width(seq, width, window));
+            let wide = cancel_app.upgrade().map(|a| a.read(cx).dialog_width(seq, width, window, cx));
             let dialog = match wide {
                 Some(w) if w > width => {
                     let h = f32::from(window.viewport_size().height) - 2. * DIALOG_MARGIN;
-                    dialog.w(px(w)).h(px(h)).margin_top(px(DIALOG_MARGIN))
+                    // The wide body does not go in the scroll area of the dialog: there it gets the
+                    // height of its content. Its two sides scroll alone and keep the dialog height.
+                    let body = body.clone();
+                    dialog
+                        .w(px(w))
+                        .h(px(h))
+                        .margin_top(px(DIALOG_MARGIN))
+                        .title(title.clone())
+                        .content(move |content, _, _| content.min_h_0().child(body.clone()))
                 }
-                _ => dialog.w(px(width)),
+                _ => dialog.w(px(width)).title(title.clone()).child(body.clone()),
             };
-            let dialog = dialog.title(title.clone()).child(body.clone());
             let dialog = match &footer {
                 Some(f) => dialog.footer(f.clone()),
                 None => dialog,
@@ -208,6 +215,7 @@ impl KartaroApp {
             return;
         }
         self.clear_dialog_state();
+        self.sync_terminal_visible(cx);
         cx.notify();
     }
 
@@ -589,6 +597,7 @@ impl KartaroApp {
         self.code_seq = self.dialog_seq;
         // Focus the dialog body, not a field, so the arrow keys select other cards.
         self.task_focus.focus(window, cx);
+        self.sync_terminal_visible(cx);
     }
 
     /// Opens the "New card" dialog. The status is the column of the card.

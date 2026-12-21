@@ -355,6 +355,8 @@ pub struct KartaroApp {
     code_seq: u64,
     /// `true` when the human hides the code panel (session only).
     code_hidden: bool,
+    /// The tab of the right panel of the task dialog (G-90).
+    detail_tab: terminals::DetailTab,
     /// The files that the human marked as viewed: (round id, path). Session only.
     viewed: HashSet<(i64, String)>,
     /// The text of a new line note.
@@ -560,6 +562,7 @@ impl KartaroApp {
             code: None,
             code_seq: 0,
             code_hidden: false,
+            detail_tab: terminals::DetailTab::Code,
             viewed: HashSet::new(),
             code_note,
             discard: None,

@@ -39,9 +39,24 @@ pub struct Started {
     pub log: Option<PathBuf>,
 }
 
-/// The command line: the template with the quoted prompt in place of `{prompt}`.
+/// The command line: the template with the quoted prompt in place of `{prompt}`. An empty
+/// prompt (the agent of a project, G-91) removes `{prompt}` and the flag in front of it, for
+/// example `gemini -i {prompt}` becomes `gemini`.
 pub fn command_line(template: &str, prompt: &str) -> String {
-    template.replace("{prompt}", &quote(prompt))
+    if !prompt.is_empty() {
+        return template.replace("{prompt}", &quote(prompt));
+    }
+    let mut words: Vec<&str> = Vec::new();
+    for word in template.split_whitespace() {
+        if word == "{prompt}" {
+            if words.last().is_some_and(|w| w.starts_with('-')) {
+                words.pop();
+            }
+        } else {
+            words.push(word);
+        }
+    }
+    words.join(" ")
 }
 
 /// The text of the script that runs the agent.
@@ -76,6 +91,9 @@ fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
 /// terminal app does not open, the function gives an error. A headless run starts in its own
 /// process group, so it continues after the GUI quits.
 pub fn start(req: &RunRequest) -> Result<Started, Error> {
+    if req.mode == RunMode::Headless && req.prompt.is_empty() {
+        return Err(Error::Invalid("a headless run needs a prompt".into()));
+    }
     let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
     std::fs::create_dir_all(req.runs).map_err(io)?;
     let stem = format!("{}-{}", req.reference.replace('#', "-"), crate::now());
@@ -141,6 +159,23 @@ fn launch(command: &mut Command, app: TerminalApp) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_prompt_removes_the_prompt_and_its_flag() {
+        assert_eq!(command_line("claude {prompt}", ""), "claude");
+        assert_eq!(command_line("gemini -i {prompt}", ""), "gemini");
+        assert_eq!(command_line("opencode --prompt {prompt}", ""), "opencode");
+        assert_eq!(command_line("claude --model opus {prompt}", ""), "claude --model opus");
+        assert_eq!(command_line("claude {prompt}", "fix it"), "claude 'fix it'");
+    }
+
+    #[test]
+    fn a_headless_run_needs_a_prompt() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-empty-{}", std::process::id()));
+        let mut req = request(RunMode::Headless, &dir, &dir);
+        req.prompt = "";
+        assert!(start(&req).is_err());
+    }
 
     fn request<'a>(mode: RunMode, repo: &'a Path, runs: &'a Path) -> RunRequest<'a> {
         RunRequest {

@@ -8,9 +8,11 @@ use gpui::{
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 
+use super::detail::{RunTarget, mode_label};
 use super::palette::Cmd;
 use super::{KartaroApp, SIDEBAR_W, Scope, count_pill, tooltip_text};
 use crate::theme;
+use kartaro_core::config::RunMode;
 
 impl KartaroApp {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -221,7 +223,7 @@ fn project_action(
     }
 }
 
-/// The context menu of a project: rename, icon and color (G-62).
+/// The context menu of a project: rename, "Run agent" (G-91), icon and color (G-62).
 fn project_menu(
     mut menu: PopupMenu,
     key: String,
@@ -234,6 +236,29 @@ fn project_menu(
         this.open_rename_project(key.to_string(), name.clone(), window, cx)
     });
     menu = menu.item(PopupMenuItem::new("Rename…").on_click(rename));
+
+    // "Run agent" (G-91): the agent starts in the repo folder with no prompt. A headless run needs
+    // a prompt, so the menu has only the terminal modes.
+    let run_app = app.clone();
+    let run_key = key.clone();
+    let agents = app.upgrade().map(|a| a.read(cx).config.run_agents()).unwrap_or_default();
+    menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
+        for (bin, name) in &agents {
+            let (run_app, run_key, bin) = (run_app.clone(), run_key.clone(), bin.clone());
+            menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
+                for mode in [RunMode::Terminal, RunMode::Kartaro] {
+                    let bin = bin.clone();
+                    let run = project_action(&run_app, &run_key, move |this, key, window, cx| {
+                        this.run_agent(RunTarget::Project(key), &bin, mode, window, cx)
+                    });
+                    menu = menu.item(PopupMenuItem::new(mode_label(mode)).on_click(run));
+                }
+                menu
+            });
+        }
+        menu
+    });
+    menu = menu.separator();
 
     let icon_app = app.clone();
     let icon_key = key.clone();
