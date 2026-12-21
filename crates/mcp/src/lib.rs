@@ -461,7 +461,7 @@ impl KartaroMcp {
             let mut lines: Vec<String> = tasks.iter().map(format::task_line).collect();
             if lines.len() == limit {
                 // The list is cut: say how many tasks the query does not show.
-                let more = svc.count_tasks(pid, &query)? - lines.len();
+                let more = svc.count_tasks(pid, &query)?.saturating_sub(lines.len());
                 if more > 0 {
                     lines.push(format!("... {more} more; add a query"));
                 }
