@@ -64,8 +64,11 @@ Use screenshots to check the GUI and to update the docs. Agents can read the PNG
 ```sh
 make shot                          # PNG of the GUI with the data in KHOME → screenshots/kartaro.png
 make shot OPEN=api#1 OUT=/tmp/a.png  # open a task dialog first
-make docs-shots                    # sample data → docs/images/{board,task,settings,waiting}-{light,dark}.png
+make docs-shots                    # sample data → docs/images/{board,task,code,settings,waiting}-{light,dark}.png
 ```
+
+The images of `docs/images` have a width of 1400 px. `scripts/docs-shots.sh` resamples them with `sips` after the capture:
+the capture has 2800 px and up to 4.8 MB, too heavy for a page of GitHub.
 
 - The `screenshot` cargo feature (`crates/gui`, `crates/cli`) enables `gpui/test-support`, because `Window::render_to_image` is only in that feature. Do not use it for releases.
 - The first build with the feature compiles GPUI again (about 2 minutes). Cargo keeps both builds, so later builds are fast.

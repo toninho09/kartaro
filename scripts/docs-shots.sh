@@ -108,3 +108,8 @@ for theme in light dark; do
     "$bin" --theme "$theme" --screenshot "$out/settings-$theme.png" --project api --open settings
     "$bin" --theme "$theme" --screenshot "$out/waiting-$theme.png" --open waiting
 done
+
+# The docs show the images at 1400 px. A capture of 2800 px is too heavy for a page of GitHub.
+for image in "$out"/*-light.png "$out"/*-dark.png; do
+    sips --resampleWidth 1400 "$image" >/dev/null
+done
