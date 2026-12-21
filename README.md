@@ -1,132 +1,307 @@
+<img src="crates/gui/assets/icon.png" width="112" alt="Kartaro" align="right">
+
 # Kartaro
 
-A native kanban board for humans and AI agents. The GUI uses [GPUI](https://gpui.rs).
-Agents use the board through MCP. Inspired by [kanzo](https://github.com/emanuele-em/kanzo).
+**A native kanban board that humans and AI agents share.**
 
-- One binary. `kartaro` opens the board. `kartaro mcp` is the MCP server (stdio).
-- One SQLite file in `~/.kartaro/kartaro.db` (set `KARTARO_HOME` to change the folder).
-  The GUI and the agents open the same file. Agents work when the GUI is closed.
-- macOS only (v1).
+One binary. One SQLite file. No server. The GUI and the agents read and write the same board.
 
-![Board, dark theme](docs/images/board-dark.png)
-![Board, light theme](docs/images/board-light.png)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT_OR_Apache--2.0-blue.svg)](#license)
+![Platform: macOS](https://img.shields.io/badge/platform-macOS-black.svg)
+![Rust: beta](https://img.shields.io/badge/rust-beta-orange.svg)
 
-The GUI has a light and a dark theme. The default follows the macOS appearance. Change it in **Settings**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
+  <img src="docs/images/board-light.png" alt="The board of the project API, with the columns Backlog, Todo, Doing, Awaiting human and Review">
+</picture>
 
-## Columns
+## Why Kartaro
 
-`Backlog` → `Todo` → `Doing` → `Awaiting human` → `Review` → `Done` / `Closed`
+- **One binary, one file.** `kartaro` opens the board. `kartaro mcp` is the MCP server. All data is in `~/.kartaro/kartaro.db`. No account, no server, no cloud.
+- **The agents work when the GUI is closed.** Open the board when you want. The agents continue.
+- **The human keeps the control.** Agents stop at `Review` until you approve. They ask with `ask_human`. You pause them, set limits and keep the tasks that are "Human only".
+- **A native macOS app.** Rust and [GPUI](https://gpui.rs). A fast window, a menu bar item, notifications, a light and a dark theme.
+- **Works with the agents that you have.** MCP over stdio. Claude Code, Codex and Gemini CLI connect with one command. No plugin.
+- **Made for code review.** The agent sends its commits. You read the diff in the task, write line notes, approve or ask for changes.
 
-- An agent claims a task with `next_task`. The claim is atomic and does not expire.
-  To give back a task of an agent that stopped, move it to `Todo`.
-- An agent asks 1–4 questions with `ask_human` (options, multi-select, free text), like the question tool of agent harnesses. The task goes to `Awaiting human` and keeps its owner. The call blocks until you answer on the card.
-  You answer in the task dialog. The task goes back to `Doing` for the same agent.
-- Agents can move tasks to `Done`/`Closed` only if the project allows it
-  (`kartaro project agents-can-finish <key> on`). The default is off: agents stop at `Review`.
-- Agents create tasks only in `Backlog` or `Todo`.
-- A task with an open `waits_on` dependency is dimmed and `next_task` skips it.
-- A task marked "human-only" is never given to an agent.
+Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS only (v1).
+
+## How it works
+
+1. You write a task: a title, a description with the files, the rules and the criterion of done.
+2. The agent calls `next_task`. The claim is atomic. The card goes to `Doing` with its owner.
+3. The agent works and comments. When it needs a decision, it calls `ask_human`. The card goes to `Awaiting human`. You answer in the GUI. The card returns to `Doing`.
+4. The agent sends its code and moves the card to `Review`. You read the diff, approve, or ask for changes.
+5. "Approve" moves the card to `Done`. "Request changes" returns it to `Todo` with your notes.
+
+The columns: `Backlog` → `Todo` → `Doing` → `Awaiting human` → `Review` → `Done` / `Closed`
+
+## Features
+
+### The board
+
+Seven columns, drag and drop, and cards with the data that you need: the ID, the priority (P0 to P3), the tags with a fixed color, the steps count, the age in the column and the owner avatar.
+
+- A card that waits on another task is dimmed. `next_task` skips it.
+- A dot on a card shows a change by an agent that you did not see.
+- A clock icon shows an expired lease: the owner agent gave no signal for 2 hours.
+- `Done` and `Closed` are thin strips. Hide or order the columns of each project in Settings.
+- Swimlanes: group the cards of each column by priority, owner or tag.
+- Filter with the search syntax. The filter box has chips and autocompletes the values.
+- Select many cards with cmd-click, shift-click or `x`. Move, tag, set the priority or delete them together.
+
+### Questions from the agents
+
+The agent asks 1 to 4 questions with `ask_human`: options with a description, one choice or many, and a free text. The card goes to `Awaiting human` and keeps its owner.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/waiting-dark.png">
+  <img src="docs/images/waiting-light.png" alt="The feed Waiting for me with a question of an agent and the answer form">
+</picture>
+
+- The feed **Waiting for me** (`i`) shows the open questions of all projects, each one with its answer form.
+- The menu bar item counts the cards that wait for you. A click on a question opens a small answer window. The board window can stay closed.
+- A macOS notification and a sound (optional) tell you that a card waits for you.
+- **Send answer** moves the card back to `Doing` for the same agent. The answer starts a new lease.
+- When the call of `ask_human` ends before your answer, the agent calls `wait_for_decision`.
+
+### Code review
+
+In a project with a linked repository, an agent can move a card to `Review` only with a code round: its commits, or a branch and its base. The task dialog shows the round.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-dark.png">
+  <img src="docs/images/code-light.png" alt="The task dialog with the code panel: the commits of the round, the files and the diff with syntax colors">
+</picture>
+
+- The diff has syntax colors for Rust, TypeScript, TSX, JavaScript, Python, Go, TOML and Markdown, in the unified or the split view.
+- A commit chip shows the changes of one commit.
+- Write a line note on one line, or on many lines: select the lines and click `+`.
+- **Approve** moves the card to `Done`. **Request changes** needs a comment or a line note. It moves the card to `Todo` and clears the owner. The agent reads the notes in `get_task` and sends a new round.
+- The card shows `+a −r` of the latest round.
+
+### The task dialog
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/task-dark.png">
+  <img src="docs/images/task-light.png" alt="The task dialog with the description, the properties, the steps and the activity">
+</picture>
+
+- A Markdown description with Edit and Preview.
+- A steps checklist, `Waits on` and `Blocks`, tags, priority, owner and "Human only".
+- Attachments: paste or drop a file on the description or the comment box (10 MB each).
+- Comments with edit, a timeline of the activity, and the work log of the agents.
+- "Copy as Markdown" gives the task with its comments, for a prompt or a document.
+- "Send to agent" copies the prompt of an agent for the task.
+- "Open in floating window": a small window that stays above the other apps.
+- `kartaro open <id>` opens the dialog from a terminal or from an agent.
+
+### You keep the control
+
+- Agents stop at `Review`. The switch "Agents can finish" of a project lets them move a card to `Done` or `Closed`.
+- **Pause** the agents of a project from the header. `next_task` gives no task until you resume.
+- **WIP limit** for `Doing`: the column turns amber at the limit, and `next_task` gives no task.
+- **Release** a task when an agent stopped. The owner clears.
+- **Human only** tasks are never given to an agent.
+- Agents create tasks only in `Backlog` or `Todo`. Agents cannot delete tasks.
+- An agent cannot change a task that another agent owns.
+
+### Every day
+
+- **Quick add**: a global shortcut opens a small window. Type a title, select a project, press `Enter`. The card is in `Backlog`.
+- **My tasks** (`u`): a view with its own query (default `is:human is:open`).
+- The **bell** in the header shows the activity of the agents, with the filter "Needs action".
+- Menu bar counters and the Dock badge for the cards that wait for you.
+- Undo with `cmd-z`. The command palette with `cmd-k`. The shortcuts dialog with `?`.
+- A light and a dark theme. The default follows the macOS appearance.
+- The CLI, the MCP and the search box use the same search syntax.
+
+<details>
+<summary>Settings</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
+  <img src="docs/images/settings-light.png" alt="The Settings window">
+</picture>
+
+</details>
 
 ## Install
 
+Requirements: macOS, Git, and Rust with [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the `beta` channel, because GPUI 0.3 needs Rust 1.101. rustup installs the channel at the first command.
+
 ```sh
+git clone https://github.com/toninho09/kartaro
+cd kartaro
 cargo install --path crates/cli
-kartaro connect          # registers the MCP server in Claude Code, Codex and Gemini CLI, if found
+
+kartaro connect                 # registers the MCP server in Claude Code, Codex and Gemini CLI, when found
+
 cd ~/code/my-repo
-kartaro project add api  # creates project `api` and links this repo (by git remote)
-kartaro                  # opens the board
+kartaro project add api         # creates the project `api` and links this repository (by its git remote)
+kartaro                         # opens the board
 ```
 
-To register by hand, add a stdio MCP server with the command `kartaro mcp`.
+The MCP server finds the project from the git remote of the folder of the agent. Start the agent in the folder of the repository.
+
+To register the server by hand, add a stdio MCP server with the command `kartaro mcp`:
+
+```sh
+claude mcp add --scope user kartaro -- "$(command -v kartaro)" mcp
+codex  mcp add kartaro -- "$(command -v kartaro)" mcp
+gemini mcp add --scope user kartaro "$(command -v kartaro)" mcp
+```
+
+The guide [docs/guide.md](docs/guide.md) shows each flow step by step: a project, an agent, a task, an answer, a review.
 
 ## MCP tools
 
-| Tool | Use |
-|---|---|
-| `list_projects` | Projects, open task counts, linked repos. |
-| `next_task` | Claim the next ready task (priority, then board order). Optional `query`. |
-| `list_tasks` | Search with the board syntax (`is:mine` = your tasks). |
-| `get_task` | One task with description and comments. |
-| `create_task` | New task in `todo` or `backlog`. |
-| `update_task` | Status, comment, title, description, tags, priority, `waits_on`, in one atomic call. |
-| `ask_human` | Ask 1–4 questions; the task goes to `awaiting_human`. Blocks up to 300 s for the answers. |
-| `wait_for_decision` | After an `ask_human` timeout: block up to 300 s for the answers. |
-| `update_comment` | Edit one of your note comments (by comment ID). |
-| `delete_comment` | Delete one of your note comments (by comment ID). |
+The server `kartaro mcp` runs on stdio. The name of the agent (`clientInfo.name`) becomes the owner of the tasks that it claims.
 
-The project comes from the git remote of the agent's directory. Replies are compact text:
+| Tool | Arguments | Use |
+|---|---|---|
+| `list_projects` | — | One line per project. `*` marks the project of the current folder. |
+| `focus` | — | The card that the human has open in the GUI, or `no card open`. |
+| `next_task` | `project?`, `query?` | Claims the next ready task (priority, then board order). Sets the owner and the lease. |
+| `list_tasks` | `query?`, `project?`, `limit?` | One line per task, with the search syntax. `is:mine` = the tasks of the agent. |
+| `get_task` | `id` | The full task: description, attachments, comments and line notes. |
+| `create_task` | `title`, `description?`, `tags?`, `priority?`, `status?`, `waits_on?`, `steps?`, `project?` | A new task in `todo` or `backlog`. No priority = P2. |
+| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `attachments?`, `code?` | Changes the task in one transaction. `code` sends a code round. `attachments` adds local files (10 MB each). |
+| `heartbeat` | `reference` | Renews the lease of the claim for 2 h. Only the owner agent. |
+| `log` | `reference`, `text` | Adds a line to the work log of the task. The log is append-only. |
+| `ask_human` | `id`, `questions` (1–4), `timeout_s?` (0–300) | Asks the human. The card goes to `awaiting_human`. Blocks until the answer or the timeout. |
+| `wait_for_decision` | `id`, `timeout_s?` (0–300) | Waits for the answer of the last `ask_human`, also after a timeout. |
+| `wait_for_tasks` | `ids`, `timeout_s?` (0–300) | Blocks until all the tasks change status, or the timeout. |
+| `update_comment` | `id`, `comment_id`, `body` | Edits one of the `note` comments of the agent. |
+| `delete_comment` | `id`, `comment_id` | Deletes one of the `note` comments of the agent. |
+| `delete_attachment` | `id`, `attachment_id` | Deletes an attachment of the task. |
+
+The replies are short text, one line per task:
 
 ```
 api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
 ```
 
+Each error has a clear text, for example `api#12 belongs to claude-code` or `project 'api' is at its WIP limit (3/3)`. The details are in [docs/mcp.md](docs/mcp.md).
+
 ## Search syntax
 
-`tag:auth` `status:todo,doing` `priority:<=P1` `owner:claude` `project:api`
-`is:waiting` `is:human` `is:open` `is:finished` `has:deps` `has:owner`
-`title:login` `description:old` `comment:blocked` `id:12` `id:api#12` `comments:>2`
-`has:tags` `has:description` `no:tags`
-`created:>2026-01-01` `updated:<2026-02-01`, free text, and `-` to negate (`-is:human`).
-`sort:updated` `sort:created` `sort:priority` `sort:id` (a leading `-` in the value reverses the order).
+The search box of the GUI, the tool `list_tasks`, the CLI `list` and the queries of "My tasks" and `next_task` use one parser.
 
-## Mouse and keyboard
+| Term | Matches |
+|---|---|
+| `tag:auth` | The tag. |
+| `status:todo,doing` | One of the statuses. |
+| `priority:P1`, `priority:<=P1`, `priority:P0..P1` | Priority compare or range. No priority counts as P2. |
+| `owner:claude`, `project:api` | Owner name, project key. |
+| `id:12`, `id:api#12`, `id:1..10` | Task number, full reference, or a range of numbers. |
+| `title:login`, `description:old`, `comment:blocked` | The field contains the text. |
+| `comments:2`, `comments:>2`, `comments:1..3` | Comment count compare or range. |
+| `created:>2026-01-01`, `updated:2026-01-01..2026-01-31` | Date compare or range. |
+| `is:waiting`, `is:human`, `is:open`, `is:finished` | Flags. `is:mine` = the tasks of the agent (MCP only). |
+| `has:deps`, `has:owner`, `has:priority`, `has:tags`, `has:description` | The field has a value. `no:` is the opposite. |
+| `sort:updated`, `sort:created`, `sort:priority`, `sort:id` | Order of `list_tasks`. A `-` in the value reverses the order. |
+| `login page` | Free text in the title or the description. |
 
-All work is possible with the mouse: buttons, fields and drag and drop. See [docs/gui.md](docs/gui.md#mouse). The keys below are shortcuts.
+Put `-` before a term to negate it. Use double quotes for text with spaces (`"login page"`). All the terms must match. Details: [docs/search.md](docs/search.md).
+
+```
+tag:auth is:open priority:<=P1
+status:review owner:claude-code
+-is:human -has:deps login
+```
+
+## Keyboard
+
+All the work is possible with the mouse: buttons, fields and drag and drop ([docs/gui.md](docs/gui.md#mouse)). The keys are shortcuts.
 
 | Key | Action |
 |---|---|
-| `h` `j` `k` `l` / arrows | Move the selection |
-| `Enter` | Open the task dialog |
-| `n` | New card |
-| `/` | Search |
-| `m` | Move the card (palette) |
-| `i` | "Waiting for me": the feed of the open questions (all projects) |
-| `u` | "My tasks" (all projects) |
-| `cmd-z` | Undo the last move or field edit of a card |
-| `x` | Select or unselect the focused card |
-| `cmd-k` | Command palette |
-| `?` / `cmd-/` | Keyboard shortcuts |
-| `Esc` | Close the dialog or palette, or clear the selection |
+| `h` `j` `k` `l` or arrows | Move the selection. |
+| `Enter` | Open the task dialog. |
+| `n` | Open the New card dialog (status `todo`). |
+| `/` | Focus the search box. |
+| `m` | Palette with "Move to ..." commands. |
+| `i` | Show "Waiting for me". |
+| `u` | Show "My tasks". |
+| `x` | Add or remove the focused card from the batch selection. |
+| `cmd-z` | Undo the last human change of a card (move or field edit). |
+| `cmd-k` | Command palette. |
+| `?` or `cmd-/` | Keyboard shortcuts dialog. |
+| `Esc` | Close the palette or the dialog, or clear the batch selection. |
+| `cmd-q` | Quit. |
 
-You can also drag cards between and inside columns.
-Cmd-click or Shift-click cards to select several. The header bar moves, tags, sets the priority or deletes the selected cards; drag a selected card to move the group.
-You get a macOS notification when an agent asks a question or sends a task to review.
+In the task dialog, `j`/`k` or the arrows show the next or the previous card of the column.
 
 ## CLI
 
+The CLI is the same binary as the GUI. No command opens the board. `KARTARO_HOME` changes the data folder (default `~/.kartaro`).
+
 ```sh
-kartaro add "Fix login" --tags auth,api --priority P1 [--status backlog] [--waits-on api#3] [--human]
-kartaro list [query] [-p <key> | --all]
-kartaro move <id> <status> [-c "comment"]
-kartaro comment <id> "text"     # "-" reads the text from stdin
+kartaro                                   # opens the board
+kartaro --project api --theme dark        # open the board of a project, in a theme for this run
+kartaro --timing                          # print the time to the first frame
+
+kartaro add "Fix login" --tags auth,api --priority P1 [--status backlog] [--waits-on api#3] [--human] [-d "description"]
+kartaro list [query] [-p <key> | --all]   # one line per task; default query: is:open
+kartaro move <id> <status> [-c "comment"] # status: backlog, todo, doing, awaiting_human, review, done, closed
 kartaro done <id>
-kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]
-kartaro project add <key> [--name "Name"] | link <key> [remote] | list | agents-can-finish <key> on|off
-kartaro export [--json | --md]
-kartaro --timing         # prints the time to the first frame
-kartaro dev seed 5000    # performance test data in project `seed`
+kartaro comment <id> "text"               # "-" reads the text from stdin
+kartaro log <id> "text"                   # adds a line to the work log
+kartaro code <id> [--commits <sha>...] [--branch <branch> --base <base>]   # send a code round for the review
+kartaro open <id>                         # opens the task dialog in the GUI; starts the GUI when it is not running
+kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]   # one line per event as the board changes
+kartaro export [--json | --md]            # all projects and tasks, also archived
+
+kartaro project add <key> [--name "Name"]         # creates the project and links the current repository
+kartaro project link <key> [remote]               # links the current repository, or the given remote
+kartaro project list
+kartaro project rename <key> <name>               # the key does not change
+kartaro project agents-can-finish <key> on|off    # lets agents move tasks to done or closed
+kartaro project archive <key> on|off              # the tasks stay
+kartaro project delete <key> [--force]            # the project needs no tasks, unless --force
+
+kartaro connect                           # registers the MCP server in the agent CLIs found on this machine
+kartaro mcp                                # the MCP server on stdio (the agents start it)
 ```
+
+Details: [docs/cli.md](docs/cli.md).
 
 ## Development
 
 ```sh
-make check   # format, clippy, tests
-make         # list all targets
+make check    # format, clippy and tests: run it before you finish
+make          # lists all the targets
+make seed run # opens the GUI with test data (KARTARO_HOME=/tmp/kartaro-dev)
+make shot     # a PNG of the GUI that an agent can read
 ```
 
-Crates: `kartaro-core` (model, SQLite, rules, events, search; no GPUI),
-`kartaro-mcp` (rmcp server), `kartaro-gui` (GPUI), `kartaro` (binary).
-Every write goes through `kartaro_core::Service` in one transaction and records an event.
-The GUI follows the event feed (`PRAGMA data_version` every 100 ms).
-A future share mode can serve the same feed over HTTP.
+| Crate | Content |
+|---|---|
+| `kartaro-core` | The model, SQLite, the business rules in `Service`, the events and the search parser. No GPUI. |
+| `kartaro-mcp` | The MCP server on stdio (rmcp). |
+| `kartaro-gui` | The GUI (GPUI). |
+| `kartaro` | The binary: the GUI and the CLI. |
 
-GPUI 0.3 needs Rust 1.101, so `rust-toolchain.toml` uses the `beta` channel.
-Change it to `stable` when Rust 1.101 is released.
-The GUI compiles its Metal shaders at run time (`runtime_shaders`), so the build does not need Xcode.
+Each write goes through `kartaro_core::Service` in one `IMMEDIATE` transaction and records an event. The GUI follows the event feed. GPUI 0.3 needs Rust 1.101, so the toolchain is `beta`. More: [docs/development.md](docs/development.md) and [docs/architecture.md](docs/architecture.md).
 
 ## Documentation
 
-See [docs/](docs/README.md): architecture, data model, rules, MCP, search, GUI, CLI, development, and [pending work](docs/pending.md).
+| Doc | Content |
+|---|---|
+| [docs/guide.md](docs/guide.md) | The user guide: each flow step by step, with a table of problems and fixes. |
+| [docs/mcp.md](docs/mcp.md) | The MCP server: the tools, the questions, the code rounds, the reply format, the agent loop. |
+| [docs/search.md](docs/search.md) | The search syntax, the autocomplete and the examples. |
+| [docs/gui.md](docs/gui.md) | The GUI: layout, themes, dialogs, code review, keyboard, notifications. |
+| [docs/cli.md](docs/cli.md) | The CLI commands. |
+| [docs/architecture.md](docs/architecture.md) | The crates, the processes, the IPC, the write path, the events, the config file. |
+| [docs/business-rules.md](docs/business-rules.md) | The rules of the claim, the questions, the lease, the WIP limit, the code review, and the error texts. |
+| [docs/data-model.md](docs/data-model.md) | The schema and the migrations. |
+| [docs/development.md](docs/development.md) | The toolchain, the checks, the CI, the tests, the screenshots. |
+| [docs/decisions/](docs/decisions/README.md) | The decisions with their date. |
+| [docs/pending.md](docs/pending.md) | The open work. |
+
+Questions and ideas: [issues](https://github.com/toninho09/kartaro/issues).
 
 ## License
 
