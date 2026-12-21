@@ -1178,16 +1178,22 @@ fn attachments_add_list_delete_and_limit() {
     // Missing source file.
     assert!(s.add_attachment(&Actor::Human, &t.reference, &dir.join("nope.png")).is_err());
 
-    // A change with files is one transaction. A bad file changes nothing.
-    let good = dir.join("good.txt");
-    std::fs::write(&good, b"good").unwrap();
-    let up = TaskUpdate { title: Some("new title".into()), ..Default::default() };
-    let paths = vec![good.clone(), dir.join("nope.txt")];
-    assert!(s.update_task_with_files(&Actor::Human, &t.reference, up.clone(), &paths).is_err());
+    // The caller reads the file before it takes a lock.
+    let good_path = dir.join("good.txt");
+    std::fs::write(&good_path, b"good").unwrap();
+    let good = Service::read_attachment(&good_path).unwrap();
+    assert_eq!(good, ("good.txt".to_string(), b"good".to_vec()));
+    assert!(Service::read_attachment(&dir.join("nope.txt")).is_err());
+    // A change with files is one transaction. A bad change changes nothing.
+    let bad = TaskUpdate { title: Some("  ".into()), ..Default::default() };
+    assert!(s.update_task_with_files(&Actor::Human, &t.reference, bad, std::slice::from_ref(&good)).is_err());
     assert_eq!(s.task(&t.reference).unwrap().title, "x");
     assert_eq!(s.task_detail(&t.reference).unwrap().attachments.len(), 2);
     assert_eq!(std::fs::read_dir(dir.join("files")).unwrap().count(), 2, "the file of the bad call is gone");
+    let up = TaskUpdate { title: Some("new title".into()), ..Default::default() };
     let t = s.update_task_with_files(&Actor::Human, &t.reference, up, &[good]).unwrap();
+    // Nothing to change.
+    assert!(s.update_task_with_files(&Actor::Human, &t.reference, TaskUpdate::default(), &[]).is_err());
     assert_eq!(t.title, "new title");
     assert_eq!(s.task_detail(&t.reference).unwrap().attachments.len(), 3);
 

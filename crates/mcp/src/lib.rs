@@ -5,7 +5,7 @@
 
 mod format;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,7 +55,12 @@ pub struct ListArgs {
     pub query: Option<String>,
     /// Project key. Leave empty for the current repo. Use `*` for all projects.
     pub project: Option<String>,
+    /// Maximum number of tasks in the reply. The default is 200.
+    pub limit: Option<usize>,
 }
+
+/// The default maximum number of tasks of `list_tasks`.
+const LIST_LIMIT: usize = 200;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct IdArg {
@@ -445,11 +450,20 @@ impl KartaroMcp {
             };
             let query = args.query.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or("is:open");
             let query = replace_mine(query, &agent);
-            let tasks = svc.list_tasks(pid, &query, None)?;
+            let limit = args.limit.unwrap_or(LIST_LIMIT);
+            let tasks = svc.list_tasks(pid, &query, Some(limit))?;
             if tasks.is_empty() {
                 return Ok("no tasks".into());
             }
-            Ok(tasks.iter().map(format::task_line).collect::<Vec<_>>().join("\n"))
+            let mut lines: Vec<String> = tasks.iter().map(format::task_line).collect();
+            if lines.len() == limit {
+                // The list is cut: say how many tasks the query does not show.
+                let more = svc.count_tasks(pid, &query)? - lines.len();
+                if more > 0 {
+                    lines.push(format!("... {more} more; add a query"));
+                }
+            }
+            Ok(lines.join("\n"))
         })
     }
 
@@ -504,10 +518,17 @@ impl KartaroMcp {
             steps: args.steps.map(|list| list.into_iter().map(Step::from).collect()),
             position: None,
         };
+        // The service lock does not wait for the disk: read the files before the lock.
+        let files = args
+            .attachments
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| Service::read_attachment(Path::new(&p)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(err)?;
         self.with(|svc| {
-            // The change and the files go in one transaction. A bad file changes nothing.
-            let paths: Vec<PathBuf> = args.attachments.unwrap_or_default().into_iter().map(PathBuf::from).collect();
-            let task = svc.update_task_with_files(&actor, &args.id, up, &paths)?;
+            // The change and the files go in one transaction. A bad change changes nothing.
+            let task = svc.update_task_with_files(&actor, &args.id, up, &files)?;
             Ok(format::task_line(&task))
         })
     }

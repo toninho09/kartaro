@@ -7,6 +7,10 @@
   `clientInfo.name` stays `agent`. A bad name gives an error before the write.
 - `ask_human` and `wait_for_decision` end with no answer when the human moves the task out of `awaiting_human`.
   The agent does not wait for the timeout.
+- `list_tasks` has the argument `limit`, with the default 200. When the reply cuts the list, the last line is
+  `... <N> more; add a query`. Reason: a full board gives a reply too long for the context of the agent.
+- `update_task` reads the attachment files before it takes the lock of the service. The other tools do not wait
+  for the disk.
 
 ## Review decisions — 2026-12-19
 

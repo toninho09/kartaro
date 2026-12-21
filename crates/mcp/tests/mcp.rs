@@ -668,3 +668,40 @@ async fn wait_ends_when_the_card_leaves_awaiting_human() {
 
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn list_tasks_cuts_the_list_at_the_limit() {
+    let db = temp_db("list-limit");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    for i in 1..=201 {
+        svc.create_task(&Actor::Human, "api", NewTask { title: format!("Task {i}"), ..Default::default() }).unwrap();
+    }
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // The default limit is 200. The last line gives the number of the tasks that the reply does not show.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api"})).await;
+    assert!(!e, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 201, "{out}");
+    assert!(lines[..200].iter().all(|l| l.starts_with("api#")), "{out}");
+    assert_eq!(lines[200], "... 1 more; add a query");
+
+    // A limit that does not cut the list adds no line.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "limit": 300})).await;
+    assert!(!e && out.lines().count() == 201 && !out.contains("more"), "{out}");
+
+    // A smaller limit.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "limit": 5})).await;
+    assert!(!e, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 6, "{out}");
+    assert_eq!(lines[5], "... 196 more; add a query");
+
+    client.cancel().await.unwrap();
+}

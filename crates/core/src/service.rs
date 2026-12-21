@@ -125,23 +125,6 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
 }
 
 /// Reads the file at `path` for an attachment (P-19). Returns the file name and the bytes.
-/// Any file type is accepted, up to 10 MB.
-fn read_attachment_file(path: &Path) -> Result<(String, Vec<u8>), Error> {
-    let meta = std::fs::metadata(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
-    if !meta.is_file() {
-        return Err(Error::Invalid(format!("{} is not a file", path.display())));
-    }
-    if meta.len() > MAX_ATTACHMENT_BYTES as u64 {
-        return Err(Error::Invalid("attachment is larger than 10 MB".into()));
-    }
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| Error::Invalid(format!("bad file path {}", path.display())))?;
-    let bytes = std::fs::read(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
-    Ok((name.to_string(), bytes))
-}
-
 /// Inserts the row of the file `file` that is already in the `files/` directory. The row holds
 /// only the file name, so the data directory can move. The result has the file name in `file`.
 /// Does not commit.
@@ -984,8 +967,28 @@ impl Service {
 
     /// Attaches the file at `path` to the task (P-19). The file is copied to the `files/`
     /// directory. Any file type is accepted, up to 10 MB.
+    /// Reads the file `path` for an attachment. Returns the display name and the bytes.
+    /// Any file type is accepted, up to 10 MB. A caller that holds a lock reads the file before
+    /// the lock, so the lock does not wait for the disk.
+    pub fn read_attachment(path: &Path) -> Result<(String, Vec<u8>), Error> {
+        let meta =
+            std::fs::metadata(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
+        if !meta.is_file() {
+            return Err(Error::Invalid(format!("{} is not a file", path.display())));
+        }
+        if meta.len() > MAX_ATTACHMENT_BYTES as u64 {
+            return Err(Error::Invalid("attachment is larger than 10 MB".into()));
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| Error::Invalid(format!("bad file path {}", path.display())))?;
+        let bytes = std::fs::read(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
+        Ok((name.to_string(), bytes))
+    }
+
     pub fn add_attachment(&mut self, actor: &Actor, reference: &str, path: &Path) -> Result<Attachment, Error> {
-        let (name, bytes) = read_attachment_file(path)?;
+        let (name, bytes) = Self::read_attachment(path)?;
         self.insert_attachment(actor, reference, &name, None, &bytes)
     }
 
@@ -1333,42 +1336,43 @@ impl Service {
         Ok(task)
     }
 
-    /// Changes a task and attaches the files in one transaction.
-    /// A bad file or a bad change leaves the task and the files as they are.
+    /// Changes a task and attaches the `files` (display name, bytes) in one transaction.
+    /// The caller reads each file with [`Service::read_attachment`] before it takes a lock, so
+    /// the lock does not wait for the disk. A bad change leaves the task and the files as they
+    /// are.
     pub fn update_task_with_files(
         &mut self,
         actor: &Actor,
         reference: &str,
         up: TaskUpdate,
-        paths: &[PathBuf],
+        files: &[(String, Vec<u8>)],
     ) -> Result<Task, Error> {
         if !up.is_empty() {
             check_update(&up)?;
-        } else if paths.is_empty() {
+        } else if files.is_empty() {
             return Err(Error::Invalid("nothing to change".into()));
         }
-        let mut files = Vec::with_capacity(paths.len());
+        let mut written = Vec::with_capacity(files.len());
         // The files go to disk before the transaction. The write lock does not wait for the disk.
         let result = (|| -> Result<Task, Error> {
-            for path in paths {
-                let (name, bytes) = read_attachment_file(path)?;
-                let mime = guess_mime(&name);
+            for (name, bytes) in files {
+                let mime = guess_mime(name);
                 let size = bytes.len() as i64;
-                let file = self.write_file(&name, &bytes)?;
-                files.push((file, name, mime, size));
+                let file = self.write_file(name, bytes)?;
+                written.push((file, name.clone(), mime, size));
             }
             let tx = self.write()?;
             // Files without a change need no update.
             let task =
                 if up.is_empty() { find_task(&tx, reference)? } else { update_task_tx(&tx, actor, reference, up)? };
-            for (file, name, mime, size) in &files {
+            for (file, name, mime, size) in &written {
                 insert_attachment_row(&tx, actor, &task, file, name, mime, *size)?;
             }
             tx.commit()?;
             Ok(task)
         })();
         if result.is_err() {
-            remove_files(&self.files, files.iter().map(|(file, ..)| file));
+            remove_files(&self.files, written.iter().map(|(file, ..)| file));
         }
         result
     }
