@@ -4,8 +4,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, FocusHandle, FontWeight, SharedString, Subscription, Window, WindowBounds, WindowKind,
-    WindowOptions, div, px, size,
+    App, Context, Entity, FocusHandle, FontWeight, SharedString, Subscription, WeakEntity, Window, WindowBounds,
+    WindowKind, WindowOptions, div, px, size,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Root, Sizable, h_flex, v_flex};
@@ -22,7 +22,7 @@ const H: f32 = 560.;
 /// The small window: a header, then the answer form of the open question.
 pub(super) struct AnswerWindow {
     /// The board view. It writes the answer.
-    app: Entity<KartaroApp>,
+    app: WeakEntity<KartaroApp>,
     reference: SharedString,
     project: SharedString,
     status: Status,
@@ -37,7 +37,7 @@ pub(super) struct AnswerWindow {
 
 /// Opens the small window for the open question `c` of the task `d`. The window replaces the
 /// small window that is open. `Err` has the reason when the window cannot open.
-pub(crate) fn open(app: &Entity<KartaroApp>, d: &TaskDetail, c: &Comment, cx: &mut App) -> Result<(), String> {
+pub(crate) fn open(app: WeakEntity<KartaroApp>, d: &TaskDetail, c: &Comment, cx: &mut App) -> Result<(), String> {
     menubar::close_popup(cx);
     let bounds = match cx.has_global::<menubar::MenuBar>() {
         true => cx.global::<menubar::MenuBar>().popup_bounds(size(px(W), px(H)), cx),
@@ -57,7 +57,6 @@ pub(crate) fn open(app: &Entity<KartaroApp>, d: &TaskDetail, c: &Comment, cx: &m
         is_movable: false,
         ..Default::default()
     };
-    let app = app.clone();
     let (t, c) = (d.task.clone(), c.clone());
     cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| AnswerWindow::new(app.clone(), &t, &c, window, cx));
@@ -69,8 +68,8 @@ pub(crate) fn open(app: &Entity<KartaroApp>, d: &TaskDetail, c: &Comment, cx: &m
 }
 
 impl AnswerWindow {
-    fn new(app: Entity<KartaroApp>, t: &Task, c: &Comment, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let form = cx.new(|cx| AnswerForm::new(app.downgrade(), &t.reference, c, window, cx));
+    fn new(app: WeakEntity<KartaroApp>, t: &Task, c: &Comment, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let form = cx.new(|cx| AnswerForm::new(app.clone(), &t.reference, c, window, cx));
         let subs = vec![
             // The answer is in the database: close.
             cx.subscribe_in(&form, window, |_, _, AnswerFormEvent::Sent, window, _| window.remove_window()),
@@ -122,7 +121,7 @@ impl Render for AnswerWindow {
                     .child(Button::new("open").label("Open in Kartaro").small().ghost().on_click(cx.listener(
                         |this, _, window, cx| {
                             window.remove_window();
-                            menubar::open_in_app(this.app.downgrade(), Some(this.reference.to_string()), cx);
+                            menubar::open_in_app(this.app.clone(), Some(this.reference.to_string()), cx);
                         },
                     ))),
             )

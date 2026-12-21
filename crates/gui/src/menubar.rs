@@ -258,8 +258,8 @@ fn dispatch(cmd: MenuCmd, app: WeakEntity<KartaroApp>, cx: &mut App) {
 
 /// Opens the small answer window for the open question of the task `reference`.
 /// Returns `false` when the task has no open question or when the window cannot open.
-fn open_answer(app: &WeakEntity<KartaroApp>, reference: &str, cx: &mut App) -> bool {
-    let Some(app) = app.upgrade() else {
+fn open_answer(weak: &WeakEntity<KartaroApp>, reference: &str, cx: &mut App) -> bool {
+    let Some(app) = weak.upgrade() else {
         return false;
     };
     let Some(d) = app.read_with(cx, |app, _| app.detail_of(reference)) else {
@@ -268,7 +268,7 @@ fn open_answer(app: &WeakEntity<KartaroApp>, reference: &str, cx: &mut App) -> b
     let Some(c) = question::open_question(&d) else {
         return false;
     };
-    answer_window::open(&app, &d, c, cx).is_ok()
+    answer_window::open(weak.clone(), &d, c, cx).is_ok()
 }
 
 /// Closes the small answer window, when it is open.

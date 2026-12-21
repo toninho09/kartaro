@@ -420,3 +420,17 @@
 - **Decision**: A render function of the GUI calls no `Service` function that reads the database. The reload reads the agent names of the board; the "Send to agent" prompts of each card use that list. Settings reads its lists of projects when it opens and at each reload while it is open. The menu bar item builds its menu again only when its cards or its count change. The task dialog and the floating window read the open task from an `Rc<TaskDetail>`, so a render makes no copy of it.
 - **Reason**: Each card ran `Service::agents` in each frame to build the prompts of its menu, and a render of the task dialog made a copy of the task with its comments. With 6,010 cards, the reload after a write went from 21.8 ms to 18.8 ms, and a frame does less work when the board has many cards. The result on the screen is the same.
 - **Consequence**: A change of the agents, of the projects, or of the count of tasks of a project shows in the GUI at the next reload (50 ms), not in the same frame.
+
+## G-68 — A toast that is not an error has an information icon
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `KartaroApp::error` shows a toast with the warning icon in the danger color. `KartaroApp::notice` shows the same toast with the information icon in the accent color. "Copied", "Prompt copied for …" and the messages of Undo ("Moved back `api#3` to todo", "Restored `api#3`") use `notice`. The palette command "Release task" and the button "Release" of the task dialog have the icon `CornerUpLeft` (Lucide). "Release" moves the card to `todo` and clears the owner. The icon of Undo made the user think that "Release" reverts the last change.
+- **Reason**: A confirmation with a warning icon looks like an error. A user who copies a reference looks at the bottom right to know that the copy is good.
+- **Consequence**: A message that says that an action was not done stays an error toast, for example "Nothing to undo".
+
+## G-69 — The celebration counts the cards in Review with no filter of the search box
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: After a move of the user from `review`, the GUI starts the confetti when the count of the tasks in `review` is 0. `KartaroApp::review_count` reads the count with `Service::count_tasks` and the query `status:review` (and the query of "My tasks" in that view). The search box does not filter the count.
+- **Reason**: Before, the GUI looked at the Review column on the screen. With a filter in the search box, the column was empty although cards were still in `review`, and the confetti came for a column that was not empty.
+- **Consequence**: A card that the search box hides stops the confetti. The count is one SQL read after each move from `review`.

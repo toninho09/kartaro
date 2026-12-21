@@ -10,7 +10,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Root, Sizable, h_flex, v_flex};
-use kartaro_core::{Actor, NewTask, Status};
+use kartaro_core::{Actor, NewTask, Project, Status};
 
 use super::{Close, KartaroApp};
 use crate::menubar;
@@ -53,8 +53,8 @@ pub(crate) fn open(app: WeakEntity<KartaroApp>, cx: &mut App) {
 struct QuickAddWindow {
     app: WeakEntity<KartaroApp>,
     title: Entity<InputState>,
-    /// The visible projects: ID and key.
-    projects: Vec<(i64, SharedString)>,
+    /// The projects that are not archived.
+    projects: Vec<Project>,
     project_id: Option<i64>,
     error: Option<SharedString>,
     focus: FocusHandle,
@@ -71,8 +71,7 @@ impl QuickAddWindow {
                 let default = current
                     .filter(|id| projects.iter().any(|p| p.id == *id))
                     .or_else(|| projects.first().map(|p| p.id));
-                let list = projects.iter().map(|p| (p.id, SharedString::from(p.key.clone()))).collect();
-                (list, default)
+                (projects, default)
             })
             .unwrap_or_default();
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Task title"));
@@ -114,7 +113,7 @@ impl QuickAddWindow {
             cx.notify();
             return;
         }
-        let Some(key) = self.project_key().map(|k| k.to_string()) else {
+        let Some(key) = self.project().map(|p| p.key.clone()) else {
             self.error = Some("No project to add the card to".into());
             cx.notify();
             return;
@@ -134,27 +133,35 @@ impl QuickAddWindow {
         }
     }
 
-    /// The key of the selected project.
-    fn project_key(&self) -> Option<SharedString> {
-        self.projects.iter().find(|(id, _)| Some(*id) == self.project_id).map(|(_, key)| key.clone())
+    /// The selected project.
+    fn project(&self) -> Option<&Project> {
+        self.projects.iter().find(|p| Some(p.id) == self.project_id)
     }
 }
 
 impl Render for QuickAddWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme();
-        let current_key = self.project_key().unwrap_or_else(|| "No project".into());
+        // The selector shows the name of each project (the key is the value).
+        let current_name =
+            self.project().map(|p| SharedString::from(p.name.clone())).unwrap_or_else(|| "No project".into());
         let weak = cx.entity().downgrade();
         let projects = self.projects.clone();
         let selector = Button::new("quick-project")
-            .child(h_flex().gap_1().child(current_key).child(Icon::new(IconName::ChevronDown).xsmall()))
+            .child(
+                // A long name stops with an ellipsis, so the title "Quick add" stays visible.
+                h_flex()
+                    .gap_1()
+                    .child(div().max_w(px(220.)).truncate().child(current_name))
+                    .child(Icon::new(IconName::ChevronDown).xsmall()),
+            )
             .outline()
             .small()
             .dropdown_menu(move |mut menu, _, _| {
-                for (id, key) in &projects {
+                for p in &projects {
                     let weak = weak.clone();
-                    let id = *id;
-                    menu = menu.item(PopupMenuItem::new(key.clone()).on_click(move |_, _, cx| {
+                    let id = p.id;
+                    menu = menu.item(PopupMenuItem::new(p.name.clone()).on_click(move |_, _, cx| {
                         let _ = weak.update(cx, |this, cx| {
                             this.project_id = Some(id);
                             cx.notify();

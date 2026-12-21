@@ -40,7 +40,7 @@ impl Cmd {
             Cmd::Inbox => IconName::Inbox.into(),
             Cmd::MyTasks => IconName::User.into(),
             Cmd::NewCard => IconName::Plus.into(),
-            Cmd::Release => IconName::Undo2.into(),
+            Cmd::Release => gpui_kit_assets::IconName::CornerUpLeft.into(),
             Cmd::ToggleHuman => IconName::User.into(),
             Cmd::Priority(_) => IconName::ArrowUp.into(),
             Cmd::ToggleAgentsFinish => IconName::Bot.into(),

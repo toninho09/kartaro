@@ -253,8 +253,8 @@ pub struct KartaroApp {
     dialog_seq: u64,
     /// The focus of the task dialog body. With this focus, the arrow keys select other cards.
     task_focus: FocusHandle,
-    /// The text of the toast. `None` hides it.
-    message: Option<SharedString>,
+    /// The text of the toast and `true` when it is an error. `None` hides the toast.
+    message: Option<(SharedString, bool)>,
     /// Counts the toasts, so an old timer does not close a new toast.
     message_id: u64,
     data_version: i64,
@@ -733,9 +733,19 @@ impl KartaroApp {
 
     /// Shows an error toast. The toast closes after `TOAST`.
     fn error(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.toast(text.into(), true, cx);
+    }
+
+    /// Shows a toast with an information icon, for example "Copied" (G-68). The toast closes after `TOAST`.
+    fn notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.toast(text.into(), false, cx);
+    }
+
+    /// Shows a toast. `error` is `true` for an error and `false` for information.
+    fn toast(&mut self, text: SharedString, error: bool, cx: &mut Context<Self>) {
         self.message_id += 1;
         let id = self.message_id;
-        self.message = Some(text.into());
+        self.message = Some((text, error));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TOAST).await;
             let _ = this.update(cx, |this, cx| {
@@ -832,6 +842,19 @@ impl KartaroApp {
         let snapshot = snapshot.clone();
         self.sound_state = Some((snapshot, at));
         self.play_sounds(events);
+    }
+
+    /// The number of cards in Review in the view. The search box does not filter the count (G-69):
+    /// a card that the search box hides is still in Review.
+    fn review_count(&self) -> Option<usize> {
+        match self.scope {
+            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "status:review").ok(),
+            Some(Scope::MyTasks) => {
+                let query = self.config.gui.my_tasks_query().map(|q| format!("{q} status:review"))?;
+                self.svc.count_tasks(None, &query).ok()
+            }
+            None | Some(Scope::Inbox) => None,
+        }
     }
 
     /// Starts the 1.5 s confetti after a human move that empties the review column (G-42).
@@ -1376,13 +1399,13 @@ impl KartaroApp {
         };
         if entries.len() == 1 {
             match entry.status {
-                Some(label) => self.error(format!("Moved back {} to {label}", entry.reference), cx),
-                None => self.error(format!("Restored {}", entry.reference), cx),
+                Some(label) => self.notice(format!("Moved back {} to {label}", entry.reference), cx),
+                None => self.notice(format!("Restored {}", entry.reference), cx),
             }
         } else {
             match entry.status {
-                Some(label) => self.error(format!("Moved back {} cards to {label}{skipped}", entries.len()), cx),
-                None => self.error(format!("Restored {} cards{skipped}", entries.len()), cx),
+                Some(label) => self.notice(format!("Moved back {} cards to {label}{skipped}", entries.len()), cx),
+                None => self.notice(format!("Restored {} cards{skipped}", entries.len()), cx),
             }
         }
         if let Some((col, row)) = self.find_card(&entry.reference) {
@@ -1589,7 +1612,7 @@ impl KartaroApp {
                 batch: self.batch,
             });
         }
-        if ok && from_review && status != Status::Review && self.columns[Status::Review.index()].is_empty() {
+        if ok && from_review && status != Status::Review && self.review_count() == Some(0) {
             self.celebrate(cx);
         }
         ok
@@ -2223,8 +2246,14 @@ impl KartaroApp {
         cx.notify();
     }
 
-    fn render_toast(&self, text: SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_toast(&self, message: (SharedString, bool), cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
+        let (text, error) = message;
+        // An error shows the warning icon. Information shows the info icon in the accent color (G-68).
+        let icon = match error {
+            true => Icon::new(IconName::TriangleAlert).small().text_color(theme.danger),
+            false => Icon::new(IconName::Info).small().text_color(theme.primary),
+        };
         div().absolute().bottom(px(16.)).right(px(16.)).child(
             h_flex()
                 .max_w(px(420.))
@@ -2238,7 +2267,7 @@ impl KartaroApp {
                 .bg(theme.popover)
                 .shadow_lg()
                 .text_sm()
-                .child(Icon::new(IconName::TriangleAlert).small().text_color(theme.danger))
+                .child(icon)
                 .child(div().flex_1().child(text))
                 .child(Button::new("toast-close").icon(IconName::Close).ghost().xsmall().on_click(cx.listener(
                     |this, _, _, cx| {

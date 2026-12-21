@@ -90,10 +90,10 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// Copies the text `text` to the clipboard and shows the "Copied" toast (G-38).
+    /// Copies the text `text` to the clipboard and shows the "Copied" toast (G-38, G-68).
     fn copy_text(&mut self, text: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-        self.error("Copied", cx);
+        self.notice("Copied", cx);
     }
 
     /// Copies the task `reference` as Markdown (G-38).
@@ -122,7 +122,7 @@ impl KartaroApp {
     /// Copies the ready prompt of `agent` for the open task (G-46).
     fn copy_agent_prompt(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-        self.error(format!("Prompt copied for {agent}"), cx);
+        self.notice(format!("Prompt copied for {agent}"), cx);
     }
 
     pub(super) fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -157,7 +157,7 @@ impl KartaroApp {
                 .child(owner_chip(o, "detail-owner"))
                 .child(
                     Button::new("release")
-                        .icon(IconName::Undo2)
+                        .icon(gpui_kit_assets::IconName::CornerUpLeft)
                         .label("Release")
                         .ghost()
                         .xsmall()

@@ -46,6 +46,7 @@ No missing items.
 
 ## Done (for reference)
 
+- Interface details (2026-12-21, G-68, G-69): a confirmation toast has an information icon, "Release" has its own icon, the Quick add selector shows the name of the project, the celebration counts the cards in Review with no filter of the search box, the small answer window holds a weak reference to the board.
 - Cheap GUI caches (2026-12-20, G-67): a render runs no SQL. The reload reads the agent names, Settings reads its lists when it opens and at each reload while it is open, the menu bar item builds its menu again only on a change, and the open task is an `Rc<TaskDetail>`.
 - Reload only the changed cards (#7, 2026-12-20, G-66): after a write, the GUI changes only the cards of the events of the write (`task_by_id`) when the view is one project with no filter. The counts, the menu bar item, the activity and the open task reload each time. `Service::open_task_states` reads no title and no description for the sounds (G-42). Debug build, 6,010 cards: the reload after a write of another process went from 105 ms to 20 ms.
 - Event pruning (#8, 2026-12-20): `kartaro mcp` calls `prune_events` at start, as the GUI does. The `events` table stays at the last 5,000 events also when only agents use the database.

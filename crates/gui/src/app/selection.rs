@@ -114,7 +114,7 @@ impl KartaroApp {
             }
         });
         // The columns were not new during the batch, so the test of the celebration runs now.
-        if from_review && status != Status::Review && self.columns[Status::Review.index()].is_empty() {
+        if from_review && status != Status::Review && self.review_count() == Some(0) {
             self.celebrate(cx);
         }
         if let Some(row) = self.columns[col].iter().position(|t| t.reference == first) {
