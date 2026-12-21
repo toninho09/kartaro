@@ -312,8 +312,7 @@ impl KartaroApp {
     }
 
     /// The large view of an image file of the round, in the place of the diff. `path` is the path in
-    /// the repository, `file` the copy in `files/`. The image has the full width and scrolls when
-    /// it is tall (G-83).
+    /// the repository, `file` the copy in `files/`. The image fits the area and does not scroll (G-83).
     fn code_image_view(&self, path: &str, file: &str, cx: &mut Context<Self>) -> AnyElement {
         let weak = cx.entity().downgrade();
         let theme = cx.theme();
