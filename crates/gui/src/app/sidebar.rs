@@ -158,6 +158,23 @@ impl KartaroApp {
 /// The labels of `PROJECT_COLORS` (G-62).
 const COLOR_NAMES: [&str; 8] = ["Accent", "Green", "Orange", "Red", "Cyan", "Purple", "Yellow", "Gray"];
 
+// Each color of the core has a label.
+const _: () = assert!(COLOR_NAMES.len() == kartaro_core::PROJECT_COLORS.len());
+
+/// The click handler of an item of the menu of a project: it runs `action` on the app with
+/// the key of the project.
+fn project_action(
+    app: &gpui::WeakEntity<KartaroApp>,
+    key: &str,
+    action: impl Fn(&mut KartaroApp, &str, &mut Window, &mut Context<KartaroApp>) + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    let app = app.clone();
+    let key = key.to_string();
+    move |_, window, cx| {
+        let _ = app.update(cx, |this, cx| action(this, key.as_str(), window, cx));
+    }
+}
+
 /// The context menu of a project: rename, icon and color (G-62).
 fn project_menu(
     mut menu: PopupMenu,
@@ -167,34 +184,24 @@ fn project_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let rename_app = app.clone();
-    let rename_key = key.clone();
-    menu = menu.item(PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
-        let rename_key = rename_key.clone();
-        let name = name.clone();
-        let _ = rename_app.update(cx, |this, cx| this.open_rename_project(rename_key, name, window, cx));
-    }));
+    let rename = project_action(&app, &key, move |this, key, window, cx| {
+        this.open_rename_project(key.to_string(), name.clone(), window, cx)
+    });
+    menu = menu.item(PopupMenuItem::new("Rename…").on_click(rename));
 
     let icon_app = app.clone();
     let icon_key = key.clone();
     menu = menu.submenu("Icon", window, cx, move |mut menu, _, _| {
-        let letter_app = icon_app.clone();
-        let letter_key = icon_key.clone();
-        menu = menu.item(PopupMenuItem::new("Letter").on_click(move |_, _, cx| {
-            let letter_key = letter_key.clone();
-            let _ = letter_app.update(cx, |this, cx| this.save_project_icon(&letter_key, "", cx));
-        }));
+        let letter = project_action(&icon_app, &icon_key, |this, key, _, cx| this.save_project_icon(key, "", cx));
+        menu = menu.item(PopupMenuItem::new("Letter").on_click(letter));
         for name in kartaro_core::PROJECT_ICONS {
-            let item_app = icon_app.clone();
-            let item_key = icon_key.clone();
-            let mut item = PopupMenuItem::new(name);
-            if let Some(icon) = theme::project_icon(name) {
-                item = item.icon(icon);
-            }
-            menu = menu.item(item.on_click(move |_, _, cx| {
-                let item_key = item_key.clone();
-                let _ = item_app.update(cx, |this, cx| this.save_project_icon(&item_key, name, cx));
-            }));
+            let run =
+                project_action(&icon_app, &icon_key, move |this, key, _, cx| this.save_project_icon(key, name, cx));
+            let item = match theme::project_icon(name) {
+                Some(icon) => PopupMenuItem::new(name).icon(icon),
+                None => PopupMenuItem::new(name),
+            };
+            menu = menu.item(item.on_click(run));
         }
         menu
     });
@@ -202,19 +209,12 @@ fn project_menu(
     let color_app = app.clone();
     let color_key = key;
     menu = menu.submenu("Color", window, cx, move |mut menu, _, _| {
-        let auto_app = color_app.clone();
-        let auto_key = color_key.clone();
-        menu = menu.item(PopupMenuItem::new("From key").on_click(move |_, _, cx| {
-            let auto_key = auto_key.clone();
-            let _ = auto_app.update(cx, |this, cx| this.save_project_color(&auto_key, "", cx));
-        }));
+        let from_key = project_action(&color_app, &color_key, |this, key, _, cx| this.save_project_color(key, "", cx));
+        menu = menu.item(PopupMenuItem::new("From key").on_click(from_key));
         for (name, color) in COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS) {
-            let item_app = color_app.clone();
-            let item_key = color_key.clone();
-            menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
-                let item_key = item_key.clone();
-                let _ = item_app.update(cx, |this, cx| this.save_project_color(&item_key, color, cx));
-            }));
+            let run =
+                project_action(&color_app, &color_key, move |this, key, _, cx| this.save_project_color(key, color, cx));
+            menu = menu.item(PopupMenuItem::new(name).on_click(run));
         }
         menu
     });

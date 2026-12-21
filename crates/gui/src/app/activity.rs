@@ -36,9 +36,7 @@ impl KartaroApp {
             self.activity_filter = ActivityFilter::All;
         }
         self.config.gui.activity_seen_at = Some(now());
-        if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
-        }
+        self.save_config(cx);
         cx.notify();
     }
 

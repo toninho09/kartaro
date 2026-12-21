@@ -1728,14 +1728,19 @@ impl KartaroApp {
         self.desc_preview = desc_preview;
     }
 
+    /// Saves `config.toml`. An error goes to the toast.
+    fn save_config(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = config::save(&db::home_dir(), &self.config) {
+            self.error(e.to_string(), cx);
+        }
+    }
+
     /// Applies a theme and saves it in `config.toml`.
     fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
         self.theme = choice;
         theme::apply(choice, Some(window), cx);
         self.config.gui.theme = choice;
-        if let Err(e) = config::save(&db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
-        }
+        self.save_config(cx);
         cx.notify();
     }
 
@@ -1747,9 +1752,7 @@ impl KartaroApp {
             .filter(|(i, _)| clicked.contains(i))
             .map(|(_, status)| status)
             .collect();
-        if let Err(e) = config::save(&db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
-        }
+        self.save_config(cx);
         self.reload(cx);
         cx.notify();
     }
@@ -1774,9 +1777,7 @@ impl KartaroApp {
     /// Saves the "My tasks" query in `config.toml` and reloads the board.
     pub(super) fn save_my_tasks_query(&mut self, cx: &mut Context<Self>) {
         self.config.gui.my_tasks_query = self.my_tasks_input.read(cx).value().trim().to_string();
-        if let Err(e) = config::save(&db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
-        }
+        self.save_config(cx);
         self.reload(cx);
         cx.notify();
     }
@@ -1797,9 +1798,7 @@ impl KartaroApp {
         } else {
             self.config.gui.columns.insert(key.to_string(), list);
         }
-        if let Err(e) = config::save(&db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
-        }
+        self.save_config(cx);
         let (visible, _) = self.board_columns();
         if !visible.iter().any(|s| s.index() == self.cursor.0)
             && let Some(status) = visible.first()
@@ -1813,9 +1812,7 @@ impl KartaroApp {
     /// Saves the global Quick add shortcut in `config.toml` and registers it (G-57).
     pub(super) fn set_quick_add(&mut self, shortcut: Option<String>, cx: &mut Context<Self>) {
         self.config.gui.quick_add_shortcut = shortcut;
-        if let Err(e) = config::save(&db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
-        }
+        self.save_config(cx);
         crate::menubar::set_quick_add(self.config.gui.quick_add_shortcut().as_deref());
         cx.notify();
     }

@@ -69,13 +69,7 @@ pub(super) fn task_markdown(d: &TaskDetail) -> String {
             };
             out.push_str(&format!("\n- {} · {}: {text}", c.author, utc_datetime(c.created_at)));
             // A question shows its options; the answer comment after it marks the selected options.
-            let answer = d
-                .comment_list
-                .iter()
-                .skip_while(|o| o.id != c.id)
-                .skip(1)
-                .take_while(|comment| comment.kind != CommentKind::Question)
-                .find(|a| a.kind == CommentKind::Answer);
+            let answer = kartaro_core::answer_of(&d.comment_list, c.id);
             for (qi, q) in c.questions.iter().enumerate() {
                 let header = match q.header.is_empty() {
                     true => String::new(),
@@ -154,7 +148,7 @@ fn utc_datetime(ts: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kartaro_core::{CommentKind, Status, Task};
+    use kartaro_core::{Answer, CommentKind, Question, QuestionOption, Status, Task};
 
     fn task() -> Task {
         Task {
@@ -245,6 +239,45 @@ mod tests {
         assert_eq!(
             task_markdown(&detail),
             "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\n\n## Description\n\nUsers see a timeout.\n\n## Comments\n\n- claude · 1970-01-01 00:00 UTC: Hello\n- human · 1970-01-01 01:01 UTC: Hi\n"
+        );
+    }
+
+    #[test]
+    fn markdown_marks_the_answer_of_each_question() {
+        let question = |id: i64, created_at: i64| Comment {
+            id,
+            kind: CommentKind::Question,
+            body: String::new(),
+            questions: vec![Question {
+                header: "Auth".into(),
+                question: "Which?".into(),
+                options: ["a", "b"]
+                    .into_iter()
+                    .map(|label| QuestionOption { label: label.into(), description: String::new() })
+                    .collect(),
+                multi_select: false,
+            }],
+            ..comment("pi", "", created_at)
+        };
+        let answer = Comment {
+            id: 2,
+            kind: CommentKind::Answer,
+            body: String::new(),
+            answers: vec![Answer { selected: vec!["a".into()], other: None }],
+            ..comment("human", "", 60)
+        };
+        // The second question has no answer.
+        let detail = TaskDetail {
+            task: task(),
+            comment_list: vec![question(1, 0), answer, question(3, 120)],
+            blocks: Vec::new(),
+            changes: Vec::new(),
+            logs: Vec::new(),
+            attachments: Vec::new(),
+        };
+        assert_eq!(
+            task_markdown(&detail),
+            "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\n\n## Description\n\nUsers see a timeout.\n\n## Comments\n\n- pi · 1970-01-01 00:00 UTC: \n  - Auth: Which?\n    - [x] a\n    - [ ] b\n- human · 1970-01-01 00:01 UTC: Answer: a\n- pi · 1970-01-01 00:02 UTC: \n  - Auth: Which?\n    - [ ] a\n    - [ ] b\n"
         );
     }
 }

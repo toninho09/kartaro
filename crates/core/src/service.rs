@@ -1722,7 +1722,7 @@ impl Service {
         let Some(index) = comments.iter().rposition(|c| c.kind == CommentKind::Question) else {
             return Err(Error::Invalid(format!("{} has no question", task.reference)));
         };
-        if comments[index + 1..].iter().any(|c| c.kind == CommentKind::Answer) {
+        if answer_of(&comments, comments[index].id).is_some() {
             return Err(Error::Invalid(format!("{} already has an answer", task.reference)));
         }
         let question = &comments[index];
@@ -1761,7 +1761,7 @@ impl Service {
         let Some(q) = comments.iter().rposition(|c| c.kind == CommentKind::Question) else {
             return Err(Error::Invalid(format!("{} has no question", task.reference)));
         };
-        let answer = comments[q + 1..].iter().find(|c| c.kind == CommentKind::Answer).cloned();
+        let answer = answer_of(&comments, comments[q].id).cloned();
         Ok(answer.map(|a| (comments[q].clone(), a)))
     }
 

@@ -295,6 +295,15 @@ pub struct Comment {
     pub edited_at: Option<i64>,
 }
 
+/// The answer of the question comment `question_id`: the first `answer` comment after it
+/// and before the next question comment.
+pub fn answer_of(comments: &[Comment], question_id: i64) -> Option<&Comment> {
+    let index = comments.iter().position(|c| c.id == question_id)?;
+    let rest = &comments[index + 1..];
+    let end = rest.iter().position(|c| c.kind == CommentKind::Question).unwrap_or(rest.len());
+    rest[..end].iter().find(|c| c.kind == CommentKind::Answer)
+}
+
 /// The question of `comments` that waits for an answer, when the task has the status `status`.
 /// It is the last `question` comment, with no `answer` comment after it, and with at least one question.
 pub fn open_question(status: Status, comments: &[Comment]) -> Option<&Comment> {
@@ -302,7 +311,7 @@ pub fn open_question(status: Status, comments: &[Comment]) -> Option<&Comment> {
         return None;
     }
     let last = comments.iter().rposition(|c| c.kind == CommentKind::Question)?;
-    if comments[last + 1..].iter().any(|c| c.kind == CommentKind::Answer) {
+    if answer_of(comments, comments[last].id).is_some() {
         return None;
     }
     let c = &comments[last];
@@ -812,5 +821,37 @@ mod tests {
         assert_eq!(a[0].other.as_deref(), Some("mine"));
         assert_eq!(answer_text(&qs, &a), "Auth: mine\nAuth: x, y; z");
         assert_eq!(answer_text(&qs[..1], &[ok(&["a"], None)]), "a");
+    }
+
+    fn comment(id: i64, kind: CommentKind) -> Comment {
+        Comment {
+            id,
+            author: "pi".into(),
+            author_kind: "agent".into(),
+            kind,
+            body: String::new(),
+            questions: Vec::new(),
+            answers: Vec::new(),
+            created_at: id,
+            edited_at: None,
+        }
+    }
+
+    #[test]
+    fn answer_of_a_question() {
+        let comments = [
+            comment(1, CommentKind::Note),
+            comment(2, CommentKind::Question),
+            comment(3, CommentKind::Note),
+            comment(4, CommentKind::Answer),
+            comment(5, CommentKind::Question),
+        ];
+        // A note between a question and its answer is not a problem.
+        assert_eq!(answer_of(&comments, 2).map(|c| c.id), Some(4));
+        // The answer before the second question is the answer of the first question.
+        assert_eq!(answer_of(&comments, 5).map(|c| c.id), None);
+        // A note and a question that is not in the list have no answer.
+        assert!(answer_of(&comments, 1).is_none());
+        assert!(answer_of(&comments, 9).is_none());
     }
 }

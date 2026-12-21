@@ -597,27 +597,21 @@ impl KartaroApp {
         } else {
             self.config.agent_prompts.insert(agent.to_string(), text);
         }
-        if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
-        }
+        self.save_config(cx);
         cx.notify();
     }
 
     /// Turns the system sounds on or off and saves `config.toml` (G-42).
     pub(super) fn set_sounds(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.gui.sounds = on;
-        if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
-        }
+        self.save_config(cx);
         cx.notify();
     }
 
     /// Turns the celebration on or off and saves `config.toml` (G-42).
     pub(super) fn set_celebrations(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.gui.celebrations = on;
-        if let Err(e) = kartaro_core::config::save(&kartaro_core::db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
-        }
+        self.save_config(cx);
         cx.notify();
     }
 

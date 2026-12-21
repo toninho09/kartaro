@@ -185,6 +185,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_project_icon_has_an_icon() {
+        for name in kartaro_core::PROJECT_ICONS {
+            assert!(project_icon(name).is_some(), "{name} has no icon");
+        }
+    }
+
+    #[test]
     fn agent_color_is_stable_and_distinct() {
         let names = ["pi", "codex", "claude", "gemini", "commandcode"];
         for name in names {

@@ -218,7 +218,7 @@ impl KartaroApp {
             );
         }
         let open_id = question::open_question(&d).map(|q| q.id);
-        for (i, c) in d.comment_list.iter().enumerate() {
+        for c in &d.comment_list {
             let question = c.kind == CommentKind::Question;
             let icon = if c.author_kind == HUMAN { IconName::User } else { IconName::Bot };
             let kind = match c.kind {
@@ -291,10 +291,7 @@ impl KartaroApp {
             } else if open {
                 body = body.children(self.answer_form.clone().map(IntoElement::into_any_element));
             } else if question && !c.questions.is_empty() {
-                let answer = d.comment_list[i + 1..]
-                    .iter()
-                    .take_while(|comment| comment.kind != CommentKind::Question)
-                    .find(|a| a.kind == CommentKind::Answer);
+                let answer = kartaro_core::answer_of(&d.comment_list, c.id);
                 body = body.child(question::render_answered(c, answer, cx));
             } else if c.kind == CommentKind::Answer && !c.answers.is_empty() {
                 // The question above shows the selected options.
