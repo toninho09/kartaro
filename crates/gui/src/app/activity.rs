@@ -46,14 +46,13 @@ impl KartaroApp {
         let now_ts = now();
         let seen = self.config.gui.activity_seen_at;
         let filter = self.activity_filter;
-        let items: Vec<ActivityItem> = self
+        let items: Vec<&ActivityItem> = self
             .activity
             .iter()
             .filter(|a| match filter {
                 ActivityFilter::All => true,
                 ActivityFilter::NeedsAction => matches!(a.status, Status::AwaitingHuman | Status::Review),
             })
-            .cloned()
             .collect();
         let all_active = filter == ActivityFilter::All;
         let needs_active = filter == ActivityFilter::NeedsAction;
