@@ -350,12 +350,12 @@ impl KartaroApp {
                     .child(div().flex_none().text_xs().text_color(theme.muted_foreground).child("Esc")),
             )
             .child(
+                // The image fits the area, with no scroll: a tall image shows whole, in the center.
                 div()
                     .flex_1()
                     .min_h_0()
                     .p_4()
-                    .overflow_y_scrollbar()
-                    .child(gpui::img(std::path::PathBuf::from(file)).w_full()),
+                    .child(gpui::img(std::path::PathBuf::from(file)).size_full().object_fit(gpui::ObjectFit::Contain)),
             )
             .into_any_element()
     }
