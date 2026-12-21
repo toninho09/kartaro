@@ -137,6 +137,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-64 | 2026-12-20 | Accepted | "Waiting for me" is a feed of the open questions of the agents; the sidebar count is the number of open questions. |
 | G-65 | 2026-12-20 | Accepted | A second `kartaro` process sends `show` to the socket and quits; the first GUI comes to the front. |
 | G-66 | 2026-12-20 | Accepted | After a write, the GUI changes only the cards of the tasks in the events when the view is one project with no filter. |
+| G-67 | 2026-12-20 | Accepted | A render runs no SQL: the reload reads the agent names, Settings reads its lists when it opens and at each reload, the menu bar item builds again only on a change. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

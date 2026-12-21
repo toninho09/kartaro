@@ -107,15 +107,14 @@ impl KartaroApp {
         }
     }
 
-    /// The "Send to agent" prompts of the task `reference`, one per agent (G-46).
+    /// The "Send to agent" prompts of the task `reference`, one per agent (G-46). It reads the
+    /// agent names of the last reload: a card calls it at each render.
     pub(super) fn task_prompts(&self, reference: &str) -> Vec<(String, String)> {
-        self.svc
-            .agents()
-            .unwrap_or_default()
-            .into_iter()
+        self.agent_names
+            .iter()
             .map(|agent| {
-                let text = config::fill_prompt(&self.config.prompt_for(&agent), reference);
-                (agent, text)
+                let text = config::fill_prompt(&self.config.prompt_for(agent), reference);
+                (agent.clone(), text)
             })
             .collect()
     }

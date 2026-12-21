@@ -99,7 +99,7 @@ impl KartaroApp {
             let key = p.key.clone();
             let archive_key = p.key.clone();
             // A project with tasks stays. The rule is in `Service::delete_project`.
-            let task_count = self.svc.count_tasks(Some(p.id), "").unwrap_or_default();
+            let task_count = self.project_task_counts.get(&p.id).copied().unwrap_or_default();
             let wip_key = p.key.clone();
             let icon_key = p.key.clone();
             let archived = p.archived;
@@ -536,9 +536,8 @@ impl KartaroApp {
             ))
             .into_any_element();
         let agents = agents.into_any_element();
-        let archived_projects = self.svc.list_archived_projects().unwrap_or_default();
-        let archived_section = (!archived_projects.is_empty()).then(|| {
-            v_flex().gap_2().child(section_label("Archived projects", cx)).children(archived_projects.into_iter().map(
+        let archived_section = (!self.archived_projects.is_empty()).then(|| {
+            v_flex().gap_2().child(section_label("Archived projects", cx)).children(self.archived_projects.iter().map(
                 |p| {
                     let key = p.key.clone();
                     let id = p.id as u64;
@@ -566,9 +565,18 @@ impl KartaroApp {
         body.children(project).children(columns).children(archived_section).into_any_element()
     }
 
+    /// Reads the lists of the Settings dialog: the archived projects and the count of tasks of each
+    /// project. `open_settings_dialog` and the reload (while the dialog is open) call it. Thus a
+    /// render of the dialog reads no SQL.
+    pub(super) fn reload_settings_lists(&mut self) {
+        self.archived_projects = self.svc.list_archived_projects().unwrap_or_default();
+        self.project_task_counts =
+            self.projects.iter().map(|p| (p.id, self.svc.count_tasks(Some(p.id), "").unwrap_or_default())).collect();
+    }
+
     /// Loads one prompt field per agent of the board (G-46).
     pub(super) fn refresh_prompt_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let agents = self.svc.agents().unwrap_or_default();
+        let agents = self.agent_names.clone();
         self.prompt_inputs = agents
             .into_iter()
             .map(|agent| {

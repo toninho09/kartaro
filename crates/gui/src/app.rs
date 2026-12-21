@@ -15,8 +15,9 @@ mod selection;
 mod settings;
 mod sidebar;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::FontWeight;
@@ -233,12 +234,19 @@ impl GroupBy {
 pub struct KartaroApp {
     svc: Service,
     projects: Vec<Project>,
+    /// The agent names of the board (`Service::agents`). The reload reads them (G-46).
+    agent_names: Vec<String>,
+    /// The data of the Settings dialog. A reload reads them only while the dialog is open.
+    archived_projects: Vec<Project>,
+    project_task_counts: HashMap<i64, usize>,
+    settings_open: bool,
     scope: Option<Scope>,
     group_by: GroupBy,
     columns: Vec<Vec<Task>>,
     cursor: (usize, usize),
     /// The task of the task dialog.
-    detail: Option<TaskDetail>,
+    /// The task of the open dialog. `Rc` stops a copy of the task at each render.
+    detail: Option<Rc<TaskDetail>>,
     /// `Some` while the "New card" dialog is open.
     new_card: Option<NewCardForm>,
     /// Counts the opened dialogs, so a closed dialog does not clear the state of a newer one.
@@ -470,6 +478,10 @@ impl KartaroApp {
         let mut app = KartaroApp {
             svc,
             projects: Vec::new(),
+            agent_names: Vec::new(),
+            archived_projects: Vec::new(),
+            project_task_counts: HashMap::new(),
+            settings_open: false,
             scope: None,
             group_by: GroupBy::None,
             columns: vec![Vec::new(); Status::ALL.len()],
@@ -954,6 +966,11 @@ impl KartaroApp {
             Ok(p) => self.projects = p,
             Err(e) => self.error(e.to_string(), cx),
         }
+        self.agent_names = self.svc.agents().unwrap_or_default();
+        // The Settings dialog reads no SQL at each render: a reload reads its lists while it is open.
+        if self.settings_open {
+            self.reload_settings_lists();
+        }
         lap("projects", &mut t, on);
         let scope = match self.scope {
             Some(Scope::Project(id)) if self.projects.iter().any(|p| p.id == id) => Some(Scope::Project(id)),
@@ -1109,7 +1126,7 @@ impl KartaroApp {
             self.confirm_delete_selection = false;
         }
         if let Some(d) = &self.detail {
-            self.detail = self.svc.task_detail(&d.task.reference).ok();
+            self.detail = self.svc.task_detail(&d.task.reference).ok().map(Rc::new);
         }
         if let Some((_, view)) = &self.floating {
             view.update(cx, |f, cx| f.sync(cx));
@@ -1666,7 +1683,7 @@ impl KartaroApp {
         self.answer_form = None;
         let reference = d.task.reference.clone();
         let id = d.task.id;
-        self.detail = Some(d);
+        self.detail = Some(Rc::new(d));
         self.detail_baseline = Some(baseline);
         if let Err(e) = self.svc.mark_seen(&reference) {
             self.error(e.to_string(), cx);

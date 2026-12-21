@@ -26,7 +26,7 @@ const TAG_QUIT: isize = -2;
 const GPUI_WINDOW: &[u8] = b"GPUIWindow";
 
 /// A card of the menu.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WaitingCard {
     /// The text of the item: the reference, the reason and the title.
     pub text: String,
@@ -101,6 +101,8 @@ pub struct MenuBar {
     main_window: Option<Retained<NSWindow>>,
     /// The small answer window, when it is open.
     pub popup: Option<AnyWindowHandle>,
+    /// The cards and the count of the last `update`. A new call with the same values changes nothing.
+    shown: Option<(Vec<WaitingCard>, usize)>,
 }
 
 impl Global for MenuBar {}
@@ -133,7 +135,7 @@ pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
     let main_window =
         NSApplication::sharedApplication(mtm).windows().iter().find(|w| w.class().name().to_bytes() == GPUI_WINDOW);
     let target = Target::new(mtm, cx.to_async(), app);
-    cx.set_global(MenuBar { _item: item, button, menu, target, main, main_window, popup: None });
+    cx.set_global(MenuBar { _item: item, button, menu, target, main, main_window, popup: None, shown: None });
 }
 
 /// An image from the PNG bytes in the binary. `None` when the data is not a PNG.
@@ -164,9 +166,12 @@ pub fn hide_main(cx: &mut App) {
     }
 }
 
-/// Sets the count and makes the menu.
+/// Sets the count and makes the menu. A call with the cards and the count of the last call changes nothing.
 pub fn update(waiting: &[WaitingCard], total: usize, cx: &mut App) {
     if !cx.has_global::<MenuBar>() {
+        return;
+    }
+    if cx.global::<MenuBar>().shown.as_ref().is_some_and(|(cards, count)| cards == waiting && *count == total) {
         return;
     }
     let bar = cx.global_mut::<MenuBar>();
@@ -193,6 +198,7 @@ pub fn update(waiting: &[WaitingCard], total: usize, cx: &mut App) {
     bar.menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_item(&bar.menu, &bar.target, "Show Kartaro", TAG_SHOW, None, mtm);
     add_item(&bar.menu, &bar.target, "Quit Kartaro", TAG_QUIT, None, mtm);
+    bar.shown = Some((waiting.to_vec(), count));
 }
 
 /// Adds an item that sends `tag` to the target. `object` is the `representedObject` of the item.

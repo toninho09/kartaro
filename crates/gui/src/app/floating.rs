@@ -115,7 +115,6 @@ impl Render for FloatingWindow {
         let foreground = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
-        let detail = self.detail.clone();
         let mut root = v_flex()
             .id("floating-card")
             .track_focus(&self.focus)
@@ -123,7 +122,7 @@ impl Render for FloatingWindow {
             .size_full()
             .bg(background)
             .text_color(foreground);
-        let Some(d) = detail else {
+        let Some(d) = self.detail.as_ref() else {
             return root
                 .p_4()
                 .child(div().text_sm().text_color(muted).child("This task does not exist anymore."))
@@ -176,10 +175,10 @@ impl Render for FloatingWindow {
         }
         root = root.child(meta);
         let mut items: Vec<(i64, String, String)> = Vec::new();
-        for c in &comment_list {
+        for c in comment_list {
             items.push((c.created_at, c.author.clone(), super::copy::comment_text(c)));
         }
-        for l in &logs {
+        for l in logs {
             items.push((l.created_at, l.author.clone(), l.body.clone()));
         }
         items.sort_by_key(|(ts, _, _)| *ts);

@@ -290,6 +290,8 @@ For `open <reference>`, the GUI shows the board window when it is hidden (G-15),
 
 See [architecture.md](architecture.md#change-detection). The GUI checks every 50 ms and reloads the projects, the menu bar item, the counts, the activity, and the open task. After a write, the GUI changes only the cards of the tasks in the events of the write when the view is one project with no filter (G-66). A filter, the views "My tasks" and "Waiting for me", an event of a project, and a cursor that is too old read the full board. The result is the same. The full read costs more time.
 
+A render runs no SQL (G-67). The reload reads the agent names for the "Send to agent" prompts. Settings reads its lists of projects when it opens and at each reload while it is open. The menu bar item changes only when its cards or its count change.
+
 ## Screenshots
 
 Builds with the `screenshot` feature can save a PNG of the window. GPUI draws the frame to an image (`Window::render_to_image`), so macOS screen recording permission is not necessary.

@@ -201,6 +201,7 @@ impl KartaroApp {
     }
 
     fn clear_dialog_state(&mut self) {
+        self.settings_open = false;
         self.detail = None;
         self.detail_baseline = None;
         self.discard = None;
@@ -517,6 +518,8 @@ impl KartaroApp {
     }
 
     fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_open = true;
+        self.reload_settings_lists();
         self.detail_baseline = None;
         self.discard = None;
         self.refresh_agents(cx);
