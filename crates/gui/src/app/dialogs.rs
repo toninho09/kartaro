@@ -251,6 +251,10 @@ impl KartaroApp {
             self.keep_editing(window, cx);
             return false;
         }
+        // The large image of the code panel closes before the dialog (G-83).
+        if self.close_code_image(cx) {
+            return false;
+        }
         if self.has_unsaved_changes(cx) {
             self.open_discard(PendingDiscard::Close, window, cx);
             return false;

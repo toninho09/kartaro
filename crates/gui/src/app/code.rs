@@ -46,6 +46,8 @@ pub(super) struct CodeView {
     error: Option<String>,
     /// The line that gets a new note. The note text is in `KartaroApp::code_note`.
     adding: Option<LineRef>,
+    /// The index in `CodeRound::files` of the image that shows large, when any (G-83).
+    image: Option<usize>,
 }
 
 /// What one annotation of the diff shows.
@@ -93,6 +95,7 @@ impl KartaroApp {
             state,
             error: None,
             adding: None,
+            image: None,
         });
         self.show_code(newest, None, cx);
     }
@@ -114,6 +117,7 @@ impl KartaroApp {
         code.round_id = round_id;
         code.commit = commit;
         code.adding = None;
+        code.image = None;
         let text = match commit {
             Some(i) => code.patches.commits.get(i).cloned().unwrap_or_default(),
             None => code.patches.combined.clone().unwrap_or_else(|| code.patches.commits.concat()),
@@ -172,6 +176,10 @@ impl KartaroApp {
         let error = code.error.clone();
         let header = self.code_header(&d.rounds, &round, commit, split, cx);
         let files = self.file_list(&round, cx);
+        let image = code
+            .image
+            .and_then(|i| round.files.get(i))
+            .and_then(|f| f.image.as_ref().map(|file| (f.path.clone(), file.clone())));
 
         // The notes: the saved notes of the round and the note in edit.
         let all = commit.is_none();
@@ -242,9 +250,10 @@ impl KartaroApp {
                 let _ = weak.update(cx, |this, cx| this.start_note(range, window, cx));
             });
         }
-        let body = match error {
-            Some(e) => div().p_4().text_sm().text_color(cx.theme().danger).child(e).into_any_element(),
-            None => diff.into_any_element(),
+        let body = match (error, image) {
+            (Some(e), _) => div().p_4().text_sm().text_color(cx.theme().danger).child(e).into_any_element(),
+            (None, Some((path, file))) => self.code_image_view(&path, &file, cx),
+            (None, None) => diff.into_any_element(),
         };
         let _ = window;
         v_flex()
@@ -262,6 +271,77 @@ impl KartaroApp {
                     .items_stretch()
                     .child(files)
                     .child(div().flex_1().min_w_0().h_full().child(body)),
+            )
+            .into_any_element()
+    }
+
+    /// A click on a file of the list. An image file shows large in the place of the diff (G-83).
+    /// A file of the diff scrolls the diff to it. A file that does not show does nothing.
+    fn open_code_file(&mut self, i: usize, shown: bool, image: bool, path: &str, cx: &mut Context<Self>) {
+        let Some(code) = &mut self.code else { return };
+        if image {
+            code.image = Some(i);
+        } else if shown {
+            code.image = None;
+            code.state.update(cx, |s, cx| s.scroll_to_file(path, cx));
+        }
+        cx.notify();
+    }
+
+    /// Closes the large image of the code panel. Returns `true` when an image was open.
+    pub(super) fn close_code_image(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.code.as_mut().is_some_and(|c| c.image.take().is_some());
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// The large view of an image file of the round, in the place of the diff. `path` is the path in
+    /// the repository, `file` the copy in `files/`. The image has the full width and scrolls when
+    /// it is tall (G-83).
+    fn code_image_view(&self, path: &str, file: &str, cx: &mut Context<Self>) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        let theme = cx.theme();
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        Button::new("back-to-diff")
+                            .icon(Icon::new(gpui_kit_assets::IconName::ArrowLeft))
+                            .label("Back to the diff")
+                            .xsmall()
+                            .ghost()
+                            .on_click(move |_, _, cx| {
+                                let _ = weak.update(cx, |this, cx| this.close_code_image(cx));
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(path.to_string()),
+                    )
+                    .child(div().flex_none().text_xs().text_color(theme.muted_foreground).child("Esc")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .p_4()
+                    .overflow_y_scrollbar()
+                    .child(gpui::img(std::path::PathBuf::from(file)).w_full()),
             )
             .into_any_element()
     }
@@ -366,12 +446,14 @@ impl KartaroApp {
 
     /// The file list: each file with its counts and its "viewed" mark. A click scrolls to it.
     fn file_list(&self, round: &CodeRound, cx: &mut Context<Self>) -> AnyElement {
-        let Some(code) = &self.code else { return div().into_any_element() };
-        let state = code.state.clone();
+        if self.code.is_none() {
+            return div().into_any_element();
+        }
         let muted = cx.theme().muted_foreground;
         let hover = cx.theme().list_hover;
         let viewed_count = round.files.iter().filter(|f| self.viewed.contains(&(round.id, f.path.clone()))).count();
         let mut list = v_flex().gap_px().p_1();
+        let weak = cx.entity().downgrade();
         for (i, f) in round.files.iter().enumerate() {
             let viewed = self.viewed.contains(&(round.id, f.path.clone()));
             let (dir, name) = match f.path.rsplit_once('/') {
@@ -379,10 +461,13 @@ impl KartaroApp {
                 None => (String::new(), f.path.clone()),
             };
             let path = f.path.clone();
-            let state = state.clone();
             let shown = f.shown;
+            let image = f.image.clone();
+            let w = weak.clone();
+            let open = image.is_some();
             let row = h_flex()
                 .id(("code-file", i))
+                .items_start()
                 .gap_1p5()
                 .px_2()
                 .py_1()
@@ -390,31 +475,43 @@ impl KartaroApp {
                 .text_xs()
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover))
-                .when(!shown, |d| d.opacity(0.55))
+                .when(!shown && !open, |d| d.opacity(0.55))
                 .tooltip(tooltip_text(if shown {
                     f.path.clone()
                 } else {
                     format!("{} — not shown (binary, large, lock file or past the size limit)", f.path)
                 }))
                 .on_click(move |_, _, cx| {
-                    if shown {
-                        state.update(cx, |s, cx| s.scroll_to_file(&path, cx));
-                    }
+                    let path = path.clone();
+                    let _ = w.update(cx, |this, cx| this.open_code_file(i, shown, open, &path, cx));
                 })
                 .child(
-                    Icon::new(if viewed { IconName::CircleCheck } else { IconName::File })
-                        .xsmall()
-                        .text_color(if viewed { theme::status_color(kartaro_core::Status::Done, cx) } else { muted }),
+                    (if viewed {
+                        Icon::new(IconName::CircleCheck)
+                    } else if open {
+                        gpui_kit_assets::IconName::Image.into()
+                    } else {
+                        Icon::new(IconName::File)
+                    })
+                    .xsmall()
+                    .text_color(if viewed {
+                        theme::status_color(kartaro_core::Status::Done, cx)
+                    } else {
+                        muted
+                    }),
                 )
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
-                        .when(!dir.is_empty(), |d| d.child(div().truncate().text_color(muted).child(dir))),
+                        .when(!dir.is_empty(), |d| d.child(div().truncate().text_color(muted).child(dir)))
+                        .when_some(image, |d, path| d.child(thumbnail(&path, cx))),
                 )
                 .child(if shown {
                     stat(f.added, f.removed, cx).into_any_element()
+                } else if open {
+                    div().text_color(muted).child("image").into_any_element()
                 } else {
                     div().text_color(muted).child("not shown").into_any_element()
                 });
@@ -524,6 +621,21 @@ impl KartaroApp {
     pub(super) fn has_note_text(&self, cx: &Context<Self>) -> bool {
         self.code.as_ref().is_some_and(|c| c.adding.is_some()) && !self.code_note.read(cx).value().trim().is_empty()
     }
+}
+
+/// The thumbnail of an image file of the list, as the thumbnails of the attachments (P-19, G-83).
+fn thumbnail(path: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex_none()
+        .mt_1()
+        .size(px(72.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(theme.border)
+        .rounded(theme.radius)
+        .child(gpui::img(std::path::PathBuf::from(path)).size_full().object_fit(gpui::ObjectFit::Contain))
+        .into_any_element()
 }
 
 /// A commit chip of the code header. `commit` is `None` for "All".

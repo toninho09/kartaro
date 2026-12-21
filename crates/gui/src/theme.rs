@@ -45,7 +45,9 @@ gpui_kit_assets::icon_assets!(
         Keyboard,
         Archive,
         Code,
-        GitBranch
+        GitBranch,
+        Image,
+        ArrowLeft
     ]
 );
 
