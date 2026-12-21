@@ -27,7 +27,7 @@ Add new migrations at the end. Do not edit old entries.
 | `work_log` | `id`, `task_id`, `author_kind`, `author`, `body`, `created_at` | One short line of work, append-only (P-16). Migration 10 added this table. |
 | `attachments` | `id`, `task_id`, `comment_id` NULL, `file`, `name`, `mime`, `size`, `created_at` | Files attached to a task (P-19). `file` is the file name in the `files/` directory (not the path); `name` is the display name; `size` is in bytes. `comment_id` is NULL (attachments belong to the task). Migration 13 added this table. |
 
-Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `comments(task_id, id)`, `task_changes(task_id, id)`, `work_log(task_id, id)`, `attachments(task_id, id)`.
+Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `comments(task_id, id)`, `comments(created_at)`, `task_changes(task_id, id)`, `task_changes(created_at)`, `work_log(task_id, id)`, `attachments(task_id, id)`.
 
 Times are Unix seconds.
 
@@ -56,6 +56,7 @@ Migration 16 adds `events.project_key`, so a `project.deleted` event keeps the p
 Migration 17 adds `projects.icon` (empty = the first letter, G-59).
 Migration 18 adds `projects.color` (empty = the color from the key, G-62).
 Migration 19 removes the directory from `attachments.file`: the row holds only the file name, so the data directory can move.
+Migration 20 adds the indexes `task_changes(created_at)` and `comments(created_at)` for the activity feed (G-44).
 
 Migration 13 added the `attachments` table (P-19). The attachment files are in `files/` next to the database (`~/.kartaro/files` by default). The services join the directory and the file name when they read or write the files.
 

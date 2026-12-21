@@ -6,7 +6,7 @@
 //! - The business rules live here, not in the GUI, MCP or CLI.
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -339,43 +339,44 @@ fn check_task_text(title: &str, description: &str, tags: &[String], steps: &[Ste
     Ok(())
 }
 
+const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
+     (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
+     (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed')), \
+     p.archived, p.paused, p.wip_limit, p.icon, p.color";
+
+fn project_row(r: &Row) -> rusqlite::Result<Project> {
+    Ok(Project {
+        id: r.get(0)?,
+        key: r.get(1)?,
+        name: r.get(2)?,
+        agents_can_finish: r.get(3)?,
+        repos: r
+            .get::<_, Option<String>>(4)?
+            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+            .unwrap_or_default(),
+        open_tasks: r.get(5)?,
+        archived: r.get(6)?,
+        paused: r.get(7)?,
+        wip_limit: r.get(8)?,
+        icon: r.get(9)?,
+        color: r.get(10)?,
+    })
+}
+
+/// The project with the key `key`, with or without the archive.
 fn find_project(conn: &Connection, key: &str) -> Result<Project, Error> {
     // The keys are in lower case (create_project).
     let key = key.trim().to_lowercase();
-    list_projects(conn, true)?
-        .into_iter()
-        .find(|p| p.key == key)
+    conn.query_row(&format!("SELECT {PROJECT_COLUMNS} FROM projects p WHERE p.key = ?1"), [&key], project_row)
+        .optional()?
         .ok_or_else(|| Error::NotFound(format!("no project '{key}'")))
 }
 
 fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Project>, Error> {
     let where_sql = if include_archived { "" } else { "WHERE p.archived = 0" };
-    let sql = format!(
-        "SELECT p.id, p.key, p.name, p.agents_can_finish,
-                (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)),
-                (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed')),
-                p.archived, p.paused, p.wip_limit, p.icon, p.color
-         FROM projects p {where_sql} ORDER BY p.position, p.id"
-    );
+    let sql = format!("SELECT {PROJECT_COLUMNS} FROM projects p {where_sql} ORDER BY p.position, p.id");
     let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map([], |r| {
-        Ok(Project {
-            id: r.get(0)?,
-            key: r.get(1)?,
-            name: r.get(2)?,
-            agents_can_finish: r.get(3)?,
-            repos: r
-                .get::<_, Option<String>>(4)?
-                .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
-                .unwrap_or_default(),
-            open_tasks: r.get(5)?,
-            archived: r.get(6)?,
-            paused: r.get(7)?,
-            wip_limit: r.get(8)?,
-            icon: r.get(9)?,
-            color: r.get(10)?,
-        })
-    })?;
+    let rows = stmt.query_map([], project_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -507,32 +508,34 @@ fn load_attachments(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
+    let kind = CommentKind::parse(&r.get::<_, String>(3)?);
+    let data: Option<String> = r.get(5)?;
+    let data = data.as_deref().unwrap_or("[]");
+    let (questions, answers) = match kind {
+        CommentKind::Question => (serde_json::from_str(data).unwrap_or_default(), Vec::new()),
+        CommentKind::Answer => (Vec::new(), serde_json::from_str(data).unwrap_or_default()),
+        CommentKind::Note => (Vec::new(), Vec::new()),
+    };
+    Ok(Comment {
+        id: r.get(0)?,
+        author: r.get(1)?,
+        author_kind: r.get(2)?,
+        kind,
+        body: r.get(4)?,
+        questions,
+        answers,
+        created_at: r.get(6)?,
+        edited_at: r.get(7)?,
+    })
+}
+
 fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, author, author_kind, kind, body, data, created_at, edited_at FROM comments
          WHERE task_id = ?1 ORDER BY id",
     )?;
-    let rows = stmt.query_map([task_id], |r| {
-        let kind = CommentKind::parse(&r.get::<_, String>(3)?);
-        let data: Option<String> = r.get(5)?;
-        let data = data.as_deref().unwrap_or("[]");
-        let (questions, answers) = match kind {
-            CommentKind::Question => (serde_json::from_str(data).unwrap_or_default(), Vec::new()),
-            CommentKind::Answer => (Vec::new(), serde_json::from_str(data).unwrap_or_default()),
-            CommentKind::Note => (Vec::new(), Vec::new()),
-        };
-        Ok(Comment {
-            id: r.get(0)?,
-            author: r.get(1)?,
-            author_kind: r.get(2)?,
-            kind,
-            body: r.get(4)?,
-            questions,
-            answers,
-            created_at: r.get(6)?,
-            edited_at: r.get(7)?,
-        })
-    })?;
+    let rows = stmt.query_map([task_id], comment_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -948,8 +951,24 @@ impl Service {
     pub fn inbox(&self, query: &str) -> Result<Vec<InboxItem>, Error> {
         let tasks = self.list_tasks(None, &format!("status:awaiting_human {query}"), None)?;
         let mut items = Vec::new();
+        if tasks.is_empty() {
+            return Ok(items);
+        }
+        // One query loads the questions and the answers of all the tasks.
+        let marks = vec!["?"; tasks.len()].join(",");
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT id, author, author_kind, kind, body, data, created_at, edited_at, task_id FROM comments
+             WHERE task_id IN ({marks}) AND kind IN ('question', 'answer') ORDER BY id"
+        ))?;
+        let ids = tasks.iter().map(|t| t.id);
+        let rows = stmt.query_map(params_from_iter(ids), |r| Ok((comment_row(r)?, r.get::<_, i64>(8)?)))?;
+        let mut by_task: HashMap<i64, Vec<Comment>> = HashMap::new();
+        for row in rows {
+            let (comment, task_id) = row?;
+            by_task.entry(task_id).or_default().push(comment);
+        }
         for task in tasks {
-            let comments = load_comments(&self.conn, task.id)?;
+            let comments = by_task.remove(&task.id).unwrap_or_default();
             if let Some(question) = open_question(task.status, &comments) {
                 items.push(InboxItem { task, question: question.clone() });
             }
@@ -1143,8 +1162,14 @@ impl Service {
         if sql_order.is_empty() {
             match &filter.order {
                 Some(order) => sort_tasks(&mut tasks, order),
-                None => tasks
-                    .sort_by(|a, b| a.status.index().cmp(&b.status.index()).then(a.position.total_cmp(&b.position))),
+                // The board order ends with the id, as `BOARD_ORDER`.
+                None => tasks.sort_by(|a, b| {
+                    a.status
+                        .index()
+                        .cmp(&b.status.index())
+                        .then(a.position.total_cmp(&b.position))
+                        .then(a.id.cmp(&b.id))
+                }),
             }
         }
         Ok(tasks)
@@ -1534,10 +1559,12 @@ impl Service {
         let tx = self.write()?;
         // The reads are in the claim transaction, so a pause or a new limit stops the claims
         // that start after them.
-        let (key, paused, wip_limit): (String, bool, i64) =
-            tx.query_row("SELECT key, paused, wip_limit FROM projects WHERE id = ?1", params![project_id], |r| {
+        let (key, paused, wip_limit): (String, bool, i64) = tx
+            .query_row("SELECT key, paused, wip_limit FROM projects WHERE id = ?1", params![project_id], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })?;
+            })
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("no project with id {project_id}")))?;
         if paused {
             return Err(Error::Paused(key));
         }

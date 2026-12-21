@@ -600,6 +600,8 @@ fn next_task_with_query() {
     assert_eq!(t.owner.as_deref(), Some("claude"));
     assert!(s.next_task("claude", p, "tag:missing").unwrap().is_none());
     assert!(s.next_task("claude", p, "foo:bar").is_err());
+    // A project that does not exist is not found.
+    assert_eq!(s.next_task("claude", p + 100, "").unwrap_err().to_string(), format!("no project with id {}", p + 100));
     // The untagged task stays in todo.
     let first = s.task("api#1").unwrap();
     assert_eq!(first.status, Status::Todo);

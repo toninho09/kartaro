@@ -189,6 +189,11 @@ UPDATE attachments
 SET file = substr(file, (SELECT max(i) FROM slashes WHERE slashes.id = attachments.id) + 1)
 WHERE file LIKE '%/%';
 "#,
+    // 20: the activity feed orders by time (G-44).
+    r#"
+CREATE INDEX IF NOT EXISTS task_changes_created_at ON task_changes(created_at);
+CREATE INDEX IF NOT EXISTS comments_created_at ON comments(created_at);
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
