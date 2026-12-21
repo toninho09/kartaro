@@ -23,7 +23,18 @@ pub const LEASE_SECS: i64 = 7_200;
 
 pub struct Service {
     conn: Connection,
+    /// The `files/` directory of the attachments.
     files: PathBuf,
+    /// `true` when `files` is temporary and goes away with the service (`open_in_memory`).
+    own_files: bool,
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        if self.own_files {
+            let _ = std::fs::remove_dir_all(&self.files);
+        }
+    }
 }
 
 const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.description, t.status, t.position, \
@@ -131,7 +142,9 @@ fn read_attachment_file(path: &Path) -> Result<(String, Vec<u8>), Error> {
     Ok((name.to_string(), bytes))
 }
 
-/// Inserts the row of a file that is already in the `files/` directory. Does not commit.
+/// Inserts the row of the file `file` that is already in the `files/` directory. The row holds
+/// only the file name, so the data directory can move. The result has the file name in `file`.
+/// Does not commit.
 fn insert_attachment_row(
     tx: &Transaction,
     actor: &Actor,
@@ -158,14 +171,14 @@ fn insert_attachment_row(
     Ok(Attachment { id, file: file.to_string(), name: name.to_string(), mime: mime.to_string(), size, created_at: ts })
 }
 
-/// Removes the files. A file that is already gone is not an error.
-fn remove_files<'a>(files: impl IntoIterator<Item = &'a str>) {
-    for file in files {
-        let _ = std::fs::remove_file(file);
+/// Removes the files `names` of the `files/` directory. A file that is already gone is not an error.
+fn remove_files(files: &Path, names: impl IntoIterator<Item = impl AsRef<str>>) {
+    for name in names {
+        let _ = std::fs::remove_file(files.join(name.as_ref()));
     }
 }
 
-/// The paths of the attachment files of the tasks that `sql` selects. `sql` has one `i64` parameter.
+/// The file names of the attachments of the tasks that `sql` selects. `sql` has one `i64` parameter.
 fn attachment_files(conn: &Connection, sql: &str, id: i64) -> Result<Vec<String>, Error> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([id], |r| r.get::<_, String>(0))?;
@@ -476,14 +489,15 @@ fn load_logs(conn: &Connection, task_id: i64) -> Result<Vec<WorkLogEntry>, Error
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn load_attachments(conn: &Connection, task_id: i64) -> Result<Vec<Attachment>, Error> {
+/// The attachments of the task, oldest first. `file` is the path in the `files/` directory.
+fn load_attachments(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<Attachment>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, file, name, mime, size, created_at FROM attachments WHERE task_id = ?1 ORDER BY id",
     )?;
     let rows = stmt.query_map([task_id], |r| {
         Ok(Attachment {
             id: r.get(0)?,
-            file: r.get(1)?,
+            file: files.join(r.get::<_, String>(1)?).to_string_lossy().into_owned(),
             name: r.get(2)?,
             mime: r.get(3)?,
             size: r.get(4)?,
@@ -587,12 +601,19 @@ impl Service {
 
     pub fn open(path: &Path) -> Result<Service, Error> {
         let files = db::files_dir(path);
-        Ok(Service { conn: db::open(path)?, files })
+        Ok(Service { conn: db::open(path)?, files, own_files: false })
     }
 
+    /// A service with a database in memory. The `files/` directory is temporary and goes away
+    /// with the service.
     pub fn open_in_memory() -> Result<Service, Error> {
-        let files = std::env::temp_dir().join(format!("kartaro-memory-files-{}", std::process::id()));
-        Ok(Service { conn: db::open_in_memory()?, files })
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let files = std::env::temp_dir().join(format!(
+            "kartaro-memory-files-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        Ok(Service { conn: db::open_in_memory()?, files, own_files: true })
     }
 
     // ---------------------------------------------------------------- projects
@@ -851,7 +872,7 @@ impl Service {
         record(&tx, "project.deleted", p.id, None)?;
         tx.execute("DELETE FROM projects WHERE id = ?1", [p.id])?;
         tx.commit()?;
-        remove_files(files.iter().map(String::as_str));
+        remove_files(&self.files, files);
         Ok(())
     }
 
@@ -917,7 +938,7 @@ impl Service {
         let blocks = load_blocks(&self.conn, task.id)?;
         let changes = load_changes(&self.conn, task.id)?;
         let logs = load_logs(&self.conn, task.id)?;
-        let attachments = load_attachments(&self.conn, task.id)?;
+        let attachments = load_attachments(&self.conn, task.id, &self.files)?;
         Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments })
     }
 
@@ -981,28 +1002,31 @@ impl Service {
         let mime =
             mime.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string).unwrap_or_else(|| guess_mime(name));
         // The file goes to disk before the transaction. The write lock does not wait for the disk.
-        let path = self.write_file(name, bytes)?;
-        let file = path.to_string_lossy().into_owned();
+        let file = self.write_file(name, bytes)?;
+        let dir = self.files.clone();
         let tx = self.write()?;
         let result = (|| -> Result<Attachment, Error> {
             let task = find_task(&tx, reference)?;
-            let attachment = insert_attachment_row(&tx, actor, &task, &file, name, &mime, bytes.len() as i64)?;
+            let mut attachment = insert_attachment_row(&tx, actor, &task, &file, name, &mime, bytes.len() as i64)?;
+            // The caller gets the path, as `task_detail` gives it.
+            attachment.file = dir.join(&attachment.file).to_string_lossy().into_owned();
             tx.commit()?;
             Ok(attachment)
         })();
         if result.is_err() {
-            remove_files([file.as_str()]);
+            remove_files(&self.files, [&file]);
         }
         result
     }
 
-    /// Writes `bytes` to the `files/` directory with a unique name.
-    fn write_file(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, Error> {
+    /// Writes `bytes` to the `files/` directory with a unique name. Returns the file name.
+    fn write_file(&self, name: &str, bytes: &[u8]) -> Result<String, Error> {
         std::fs::create_dir_all(&self.files)
             .map_err(|e| Error::Invalid(format!("cannot create {}: {e}", self.files.display())))?;
-        let path = self.files.join(unique_file_name(name));
+        let file = unique_file_name(name);
+        let path = self.files.join(&file);
         std::fs::write(&path, bytes).map_err(|e| Error::Invalid(format!("cannot write {}: {e}", path.display())))?;
-        Ok(path)
+        Ok(file)
     }
 
     /// Removes the attachment `attachment_id` of `reference` and its file. Any actor can
@@ -1025,7 +1049,7 @@ impl Service {
         tx.execute("DELETE FROM attachments WHERE id = ?1", params![attachment_id])?;
         record(&tx, "attachment.deleted", task.project_id, Some(task.id))?;
         tx.commit()?;
-        remove_files([file.as_str()]);
+        remove_files(&self.files, [file]);
         Ok(())
     }
 
@@ -1305,8 +1329,8 @@ impl Service {
                 let (name, bytes) = read_attachment_file(path)?;
                 let mime = guess_mime(&name);
                 let size = bytes.len() as i64;
-                let path = self.write_file(&name, &bytes)?;
-                files.push((path.to_string_lossy().into_owned(), name, mime, size));
+                let file = self.write_file(&name, &bytes)?;
+                files.push((file, name, mime, size));
             }
             let tx = self.write()?;
             // Files without a change need no update.
@@ -1319,7 +1343,7 @@ impl Service {
             Ok(task)
         })();
         if result.is_err() {
-            remove_files(files.iter().map(|(file, ..)| file.as_str()));
+            remove_files(&self.files, files.iter().map(|(file, ..)| file));
         }
         result
     }
@@ -1738,7 +1762,7 @@ impl Service {
         tx.execute("DELETE FROM tasks WHERE id = ?1", [task.id])?;
         record(&tx, "task.deleted", task.project_id, Some(task.id))?;
         tx.commit()?;
-        remove_files(files.iter().map(String::as_str));
+        remove_files(&self.files, files);
         Ok(())
     }
 

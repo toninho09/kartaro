@@ -107,3 +107,9 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: Project keys are case-insensitive in task references and in the search terms `project:` and `id:<key>#<number>`. The Service checks priority P0–P3 and `parse_date` rejects dates that do not exist. `clean_tags` removes every `#`. `link_repo` to the same project records no event. `ask_human` moves the task to the end of the `awaiting_human` column. `events_since(0)` returns `None` after event retention removes old events. Events store `project_key` (migration 16), so `kartaro watch` prints the key of a deleted project. `kartaro watch` reads `data_version` before `last_seq`. `Service::create_linked_project` creates a project and its repo link in one transaction; the CLI `project add` uses it. The MCP `create_task` accepts an empty priority as P2.
 - **Reason**: These cases gave wrong counts, order, validation or lost events in normal use.
+
+## A-19 — Attachments store only the file name
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `attachments.file` holds only the file name (migration 19). `Service` joins `files/` next to the database when it reads, writes or removes a file. `task_detail` and `get_task` give the absolute path. The `files/` directory of `Service::open_in_memory` is unique for each service and goes away with it.
+- **Reason**: An absolute path in the row breaks the attachments when the human moves the data directory. A temporary directory per process let one test remove the files of another test.

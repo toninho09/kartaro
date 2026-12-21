@@ -124,10 +124,10 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 ## 15. Attachments
 
 - A file attached to a task is in the `attachments` table (`comment_id` is NULL) and in the `files/` directory next to the database (P-19).
-- `add_attachment(actor, reference, path)` copies the file to `files/` with a unique name and records the display name, MIME type (from the file extension), size and local path. Any file type is accepted, up to `MAX_ATTACHMENT_BYTES` = 10 MB. A larger file gives `attachment is larger than 10 MB`. A missing file gives `cannot read <path>: ...`. The write is one `IMMEDIATE` transaction with the event `attachment.added`. An attachment of the owner agent renews the lease (rule 12), as a line of the work log.
+- `add_attachment(actor, reference, path)` copies the file to `files/` with a unique name and records the display name, MIME type (from the file extension), size and file name. The row has no path: the path is `files/` next to the database, so the human can move the data directory. Any file type is accepted, up to `MAX_ATTACHMENT_BYTES` = 10 MB. A larger file gives `attachment is larger than 10 MB`. A missing file gives `cannot read <path>: ...`. The write is one `IMMEDIATE` transaction with the event `attachment.added`. An attachment of the owner agent renews the lease (rule 12), as a line of the work log.
 - `add_attachment_bytes(actor, reference, name, mime, bytes)` stores clipboard data with the same rules.
 - `delete_attachment(reference, attachment_id)` removes the row and the file. Any human or agent can delete. An attachment of another task or a missing ID gives `no attachment <id> in <reference>`. The write is one `IMMEDIATE` transaction with the event `attachment.deleted`.
-- `task_detail` returns the attachments, oldest first. `get_task` shows a `files:` block with one line per attachment: `- #<id> <path> (<name>, <size>)`.
+- `task_detail` returns the attachments, oldest first. `file` is the path of the file in `files/` next to the database. `get_task` shows a `files:` block with one line per attachment: `- #<id> <path> (<name>, <size>)`.
 - In the MCP server, `update_task` with `attachments` adds the files to the existing attachments. `delete_attachment(id, attachment_id)` deletes one.
 - In the task dialog, a pasted or dropped file is attached and its Markdown reference goes into the description or the comment box: `![name](path)` for an image and `[name](path)` for another file.
 

@@ -145,6 +145,55 @@ fn text_limits() {
 }
 
 #[test]
+fn attachments_follow_the_data_directory() {
+    let root = std::env::temp_dir().join(format!("kartaro-core-move-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let path = home.join("kartaro.db");
+    let source = root.join("shot.png");
+    std::fs::write(&source, [1, 2, 3]).unwrap();
+    {
+        let mut svc = Service::open(&path).unwrap();
+        svc.create_project("api", "API").unwrap();
+        svc.create_task(&Actor::Human, "api", NewTask { title: "Shot".into(), ..Default::default() }).unwrap();
+        let a = svc.add_attachment(&Actor::Human, "api#1", &source).unwrap();
+        assert!(a.file.starts_with(home.to_string_lossy().as_ref()), "{}", a.file);
+        assert!(std::path::Path::new(&a.file).exists());
+    }
+    // The row holds only the file name.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let file: String = conn.query_row("SELECT file FROM attachments", [], |r| r.get(0)).unwrap();
+    assert!(!file.contains('/'), "{file}");
+
+    // The human moves the data directory. The attachment follows.
+    let moved = root.join("moved");
+    std::fs::rename(&home, &moved).unwrap();
+    let mut svc = Service::open(&moved.join("kartaro.db")).unwrap();
+    let a = svc.task_detail("api#1").unwrap().attachments.remove(0);
+    assert!(a.file.starts_with(moved.to_string_lossy().as_ref()), "{}", a.file);
+    assert!(std::path::Path::new(&a.file).exists());
+    svc.delete_attachment("api#1", a.id).unwrap();
+    assert!(!std::path::Path::new(&a.file).exists());
+    drop(svc);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn memory_service_removes_its_files() {
+    let dir = {
+        let mut svc = Service::open_in_memory().unwrap();
+        svc.create_project("api", "API").unwrap();
+        svc.create_task(&Actor::Human, "api", NewTask { title: "T".into(), ..Default::default() }).unwrap();
+        let a = svc.add_attachment_bytes(&Actor::Human, "api#1", "a.txt", None, b"hi").unwrap();
+        let dir = std::path::PathBuf::from(&a.file).parent().unwrap().to_path_buf();
+        assert!(std::path::Path::new(&a.file).exists());
+        dir
+    };
+    assert!(!dir.exists());
+}
+
+#[test]
 fn agent_names_are_valid() {
     // The case stays. The spaces at the ends go.
     assert_eq!(Actor::agent("  Claude-Code_1.x ").unwrap(), Actor::Agent("Claude-Code_1.x".into()));

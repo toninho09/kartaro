@@ -176,6 +176,19 @@ BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
     "ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT '';",
     // 18: the color of a project. Empty = the color from the key (G-62).
     "ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '';",
+    // 19: `attachments.file` holds only the file name. The path is `files/` next to the database.
+    // The recursive CTE gives the position of the last `/` of each old absolute path.
+    r#"
+WITH RECURSIVE slashes(id, file, i) AS (
+    SELECT id, file, instr(file, '/') FROM attachments WHERE file LIKE '%/%'
+    UNION ALL
+    SELECT id, file, i + instr(substr(file, i + 1), '/') FROM slashes
+    WHERE instr(substr(file, i + 1), '/') > 0
+)
+UPDATE attachments
+SET file = substr(file, (SELECT max(i) FROM slashes WHERE slashes.id = attachments.id) + 1)
+WHERE file LIKE '%/%';
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -303,6 +316,30 @@ mod tests {
         migrate(&mut conn).unwrap();
         let status_at: i64 = conn.query_row("SELECT status_at FROM tasks WHERE id = 1", [], |r| r.get(0)).unwrap();
         assert_eq!(status_at, 123);
+    }
+
+    #[test]
+    fn migration_19_keeps_only_the_file_name() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..18].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 18).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO attachments (task_id, comment_id, file, name, mime, size, created_at) VALUES
+               (1, NULL, '/Users/x/.kartaro/files/12-0.png', 'shot.png', 'image/png', 3, 0),
+               (2, NULL, '/a/ab/abc/abc.png', 'abc.png', 'image/png', 3, 0),
+               (3, NULL, 'plain.txt', 'plain.txt', 'text/plain', 3, 0);"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let files: Vec<String> = conn
+            .prepare("SELECT file FROM attachments ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(files, ["12-0.png", "abc.png", "plain.txt"]);
     }
 
     #[test]
