@@ -58,6 +58,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-16 | 2026-12-20 | Accepted | `ask_human` and `wait_for_decision` end with no answer when the task leaves `awaiting_human`. |
 | M-17 | 2026-12-20 | Accepted | `list_tasks` has the argument `limit`, 200 by default; the last line gives the count of the cut. |
 | M-18 | 2026-12-20 | Accepted | `update_task` reads the attachment files before it takes the lock of the service. |
+| M-19 | 2026-12-21 | Accepted | `wait_for_decision` ends at once with no answer when the task is in `awaiting_human` with no question comment. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

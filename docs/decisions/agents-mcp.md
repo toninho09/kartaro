@@ -123,3 +123,9 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: `update_task` reads the attachment files before it takes the lock of the service. The other tools do not wait for the disk.
 - **Reason**: A read of a large file holds the lock, and the other tools wait for it.
+
+## M-19 — `wait_for_decision` ends at once when the task has no question
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: When the task is in `awaiting_human` with no `question` comment (the human moved the card without `ask_human`), `Service::wait_for_decision` gives `None` at once. `Service::decision` gives `None` when the task has no question comment. `Service::has_question` tells the MCP server whether a question comment exists. The MCP reply is `<id> has no question to answer`.
+- **Reason**: Before, `decision` gave the error `<id> has no question`, and the wait failed instead of ending (M-16).

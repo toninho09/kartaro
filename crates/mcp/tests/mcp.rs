@@ -670,6 +670,26 @@ async fn wait_ends_when_the_card_leaves_awaiting_human() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_for_decision_without_a_question_ends_at_once() {
+    let db = temp_db("wait-no-question");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let up = NewTask { title: "Moved by the human".into(), status: Some(Status::AwaitingHuman), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", up).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 0})).await;
+    assert!(!e && out == "api#1 has no question to answer", "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn list_tasks_cuts_the_list_at_the_limit() {
     let db = temp_db("list-limit");
     let mut svc = Service::open(&db).unwrap();

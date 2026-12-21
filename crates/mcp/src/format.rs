@@ -198,6 +198,11 @@ pub fn left_awaiting_human(reference: &str) -> String {
     format!("{reference} left awaiting_human without an answer")
 }
 
+/// The task is in `awaiting_human` but has no question comment (M-19).
+pub fn no_question(reference: &str) -> String {
+    format!("{reference} has no question to answer")
+}
+
 /// The answer to the last question, one line for each question:
 /// `1. [Auth] Which timeout? → 60 min; other: text`.
 pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String {

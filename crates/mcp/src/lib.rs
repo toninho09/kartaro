@@ -299,19 +299,22 @@ impl KartaroMcp {
         let limit = wait_time(timeout_s);
         let path = self.db_path.clone();
         let reference = id.clone();
-        let (res, waiting) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let (res, waiting, has_question) = tokio::task::spawn_blocking(move || -> Result<_, String> {
             let svc = Service::open(&path).map_err(err)?;
             let answer = svc.wait_for_decision(&reference, limit).map_err(err)?;
             let waiting = match &answer {
                 Some(_) => false,
                 None => svc.task(&reference).map_err(err)?.status == Status::AwaitingHuman,
             };
-            Ok((answer, waiting))
+            let has_question = waiting && svc.has_question(&reference).map_err(err)?;
+            Ok((answer, waiting, has_question))
         })
         .await
         .map_err(|e| format!("error: {e}"))??;
         Ok(match res {
             Some((question, answer)) => format::decision(&id, &question, &answer),
+            // The task waits in awaiting_human but has no question comment (M-19).
+            None if waiting && !has_question => format::no_question(&id),
             // The wait ended at the limit.
             None if waiting => format!(
                 "no answer after {}s; {id} waits in awaiting_human; call wait_for_decision",

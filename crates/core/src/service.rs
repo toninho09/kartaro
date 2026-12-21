@@ -1755,14 +1755,26 @@ impl Service {
     }
 
     /// Returns the last question and its human answer, if there is one.
+    /// A task with no question comment gives `None`.
     pub fn decision(&self, reference: &str) -> Result<Option<(Comment, Comment)>, Error> {
         let task = self.task(reference)?;
         let comments = load_comments(&self.conn, task.id)?;
         let Some(q) = comments.iter().rposition(|c| c.kind == CommentKind::Question) else {
-            return Err(Error::Invalid(format!("{} has no question", task.reference)));
+            return Ok(None);
         };
         let answer = answer_of(&comments, comments[q].id).cloned();
         Ok(answer.map(|a| (comments[q].clone(), a)))
+    }
+
+    /// Returns `true` when the task has a `question` comment.
+    pub fn has_question(&self, reference: &str) -> Result<bool, Error> {
+        let task = self.task(reference)?;
+        let found: i64 = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM comments WHERE task_id = ?1 AND kind = 'question' AND data IS NOT NULL AND data != '[]')",
+            [task.id],
+            |r| r.get(0),
+        )?;
+        Ok(found != 0)
     }
 
     /// Changes the text of a `note` comment and sets `edited_at`.
@@ -1854,6 +1866,7 @@ impl Service {
     /// the timeout. `None` waits with no limit.
     /// The wait also ends when the task is no longer in `awaiting_human`: the human moved the
     /// card without an answer. Then the result is `None`.
+    /// A task in `awaiting_human` with no question comment also gives `None` at once (M-19).
     /// It checks `PRAGMA data_version` every 100 ms, so it costs almost nothing.
     pub fn wait_for_decision(
         &self,
@@ -1869,7 +1882,7 @@ impl Service {
                 if let Some(answer) = self.decision(reference)? {
                     return Ok(Some(answer));
                 }
-                if self.task(reference)?.status != Status::AwaitingHuman {
+                if self.task(reference)?.status != Status::AwaitingHuman || !self.has_question(reference)? {
                     return Ok(None);
                 }
             }

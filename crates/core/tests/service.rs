@@ -508,6 +508,18 @@ fn wait_for_decision_ends_when_the_card_leaves_awaiting_human() {
 }
 
 #[test]
+fn wait_for_decision_ends_at_once_without_a_question() {
+    let mut s = setup();
+    let t = add(&mut s, "no question", |n| n.status = Some(Status::AwaitingHuman));
+    // The human moved the card to awaiting_human without ask_human.
+    assert!(s.decision(&t.reference).unwrap().is_none());
+    assert!(!s.has_question(&t.reference).unwrap());
+    let started = std::time::Instant::now();
+    assert!(s.wait_for_decision(&t.reference, None).unwrap().is_none());
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
 fn ask_answer_round_trip() {
     let mut s = setup();
     let p = pid(&s);

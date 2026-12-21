@@ -38,6 +38,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 - The task moves to `doing` with the same owner.
 - `ask_human` blocks until the answer (default 120 s, max 300 s). On timeout, the task stays in `awaiting_human`.
 - When the human moves the task out of `awaiting_human` without an answer, `ask_human` and `wait_for_decision` end at once with no answer.
+- When the task is in `awaiting_human` with no `question` comment (the human moved the card), `wait_for_decision` ends at once with no answer (M-19).
 - `wait_for_decision` returns the first `answer` after the last `question`.
 
 ## 4. Finish
