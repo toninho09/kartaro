@@ -5,12 +5,13 @@
 
 mod format;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, Error, NewTask, Project, Question, QuestionOption, Service, Status, TaskUpdate, parse_priority,
+    Actor, CodeChange, CodeSpec, Error, NewTask, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
+    WaitEnd, check, parse_priority, repo,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
@@ -18,10 +19,19 @@ use serde::Deserialize;
 
 pub use format::{task_detail, task_line};
 
-/// Maximum wait for one `ask_human` or `wait_for_decision` call.
+/// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
 const MAX_WAIT_S: u64 = 300;
-/// Default wait for one `ask_human` or `wait_for_decision` call.
+/// Default wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
 const DEFAULT_WAIT_S: u64 = 120;
+
+/// The limit of a wait from `timeout_s`: 0 waits with no limit, 1 to 300 s is the limit and
+/// the default is 120 s.
+fn wait_time(timeout_s: Option<u64>) -> Option<Duration> {
+    match timeout_s.unwrap_or(DEFAULT_WAIT_S) {
+        0 => None,
+        secs => Some(Duration::from_secs(secs.min(MAX_WAIT_S))),
+    }
+}
 
 type ToolResult = Result<String, String>;
 
@@ -33,7 +43,9 @@ pub struct KartaroMcp {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct ProjectArg {
+pub struct NextArgs {
+    /// Search that limits the claim. Examples: `tag:auth`, `priority:<=P1`, `is:mine`. Empty = any ready task.
+    pub query: Option<String>,
     /// Project key. Leave empty to use the project of the current repo.
     pub project: Option<String>,
 }
@@ -44,12 +56,31 @@ pub struct ListArgs {
     pub query: Option<String>,
     /// Project key. Leave empty for the current repo. Use `*` for all projects.
     pub project: Option<String>,
+    /// Maximum number of tasks in the reply. The default is 200.
+    pub limit: Option<usize>,
 }
+
+/// The default maximum number of tasks of `list_tasks`.
+const LIST_LIMIT: usize = 200;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct IdArg {
     /// Task ID, for example `api#12`.
     pub id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct HeartbeatArgs {
+    /// Task ID, for example `api#12`.
+    pub reference: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct LogArgs {
+    /// Task ID, for example `api#12`.
+    pub reference: String,
+    /// One short line of work, for example `make check: ok`.
+    pub text: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -64,15 +95,34 @@ pub struct CreateArgs {
     pub status: Option<String>,
     /// Task IDs this task waits on, for example `["api#3"]`.
     pub waits_on: Option<Vec<String>>,
+    /// The checklist steps.
+    pub steps: Option<Vec<StepArg>>,
+    /// The parent task, for example `api#3`. The new task is a subtask of it.
+    pub parent: Option<String>,
     /// Project key. Leave empty for the current repo.
     pub project: Option<String>,
+}
+
+/// One step of the checklist of a task.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct StepArg {
+    pub text: String,
+    /// `true` when the step is done.
+    #[serde(default)]
+    pub done: bool,
+}
+
+impl From<StepArg> for Step {
+    fn from(s: StepArg) -> Self {
+        Step { text: s.text, done: s.done }
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct UpdateArgs {
     /// Task ID, for example `api#12`.
     pub id: String,
-    /// backlog, todo, doing, review, done, closed. `todo` gives the task back.
+    /// backlog, todo, doing, review, done, archived. `todo` gives the task back.
     pub status: Option<String>,
     /// Comment added in the same change. Max 16 KiB.
     pub comment: Option<String>,
@@ -84,6 +134,44 @@ pub struct UpdateArgs {
     pub priority: Option<String>,
     /// Replaces all dependencies.
     pub waits_on: Option<Vec<String>>,
+    /// Replaces the whole checklist.
+    pub steps: Option<Vec<StepArg>>,
+    /// The parent task, for example `api#3`. An empty text removes the parent.
+    pub parent: Option<String>,
+    /// Local file paths to attach. Adds to the existing attachments. Max 10 MB each.
+    pub attachments: Option<Vec<String>>,
+    /// The code of the task for the human review. Send it with or before status review.
+    pub code: Option<CodeArg>,
+}
+
+/// The code of a task: give `commits`, or `branch` with `base`, or `none: true`.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct CodeArg {
+    /// Only the commits of this task (SHAs, oldest or newest first). Use it when the branch has
+    /// other work.
+    pub commits: Option<Vec<String>>,
+    /// A branch whose commits after `base` are all the work of this task.
+    pub branch: Option<String>,
+    /// The base of `branch`, for example `main`. Needed with `branch`.
+    pub base: Option<String>,
+    /// `true` when the task has no code (docs, research).
+    pub none: Option<bool>,
+}
+
+impl CodeArg {
+    /// The spec to read, or `None` for `none: true`. Exactly one form is allowed.
+    fn spec(self) -> Result<Option<CodeSpec>, Error> {
+        let none = self.none == Some(true);
+        match (self.commits, self.branch, none) {
+            (Some(commits), None, false) if self.base.is_none() => Ok(Some(CodeSpec::Commits(commits))),
+            (None, Some(branch), false) => match self.base {
+                Some(base) => Ok(Some(CodeSpec::Branch { branch, base })),
+                None => Err(Error::Invalid("code with a branch needs base, for example main".into())),
+            },
+            (None, None, true) if self.base.is_none() => Ok(None),
+            _ => Err(Error::Invalid("give code as commits, or branch and base, or none: true".into())),
+        }
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -92,7 +180,7 @@ pub struct AskArgs {
     pub id: String,
     /// 1 to 4 questions. The human answers all of them at once.
     pub questions: Vec<QuestionArg>,
-    /// Seconds to wait for the answer, 1 to 300. Default 120.
+    /// Seconds to wait for the answer, 0 to 300. 0 waits with no limit. Default 120.
     pub timeout_s: Option<u64>,
 }
 
@@ -140,19 +228,91 @@ impl From<QuestionArg> for Question {
 pub struct WaitArgs {
     /// Task ID.
     pub id: String,
-    /// Seconds to wait, 1 to 300. Default 120.
+    /// Seconds to wait, 0 to 300. 0 waits with no limit. Default 120.
     pub timeout_s: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct WaitTasksArgs {
+    /// Task IDs to wait on, for example `["api#3", "api#7"]`.
+    pub ids: Vec<String>,
+    /// Seconds to wait, 0 to 300. 0 waits with no limit. Default 120.
+    pub timeout_s: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct UpdateCommentArgs {
+    /// Task ID, for example `api#12`.
+    pub id: String,
+    /// Comment ID from `get_task`, for example `3`.
+    pub comment_id: i64,
+    /// New text. Max 16 KiB.
+    pub body: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct CommentIdArgs {
+    /// Task ID, for example `api#12`.
+    pub id: String,
+    /// Comment ID from `get_task`, for example `3`.
+    pub comment_id: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct AttachmentArgs {
+    /// Task ID, for example `api#12`.
+    pub id: String,
+    /// Attachment ID from `get_task`, for example `3`.
+    pub attachment_id: i64,
 }
 
 fn err(e: Error) -> String {
     format!("error: {e}")
 }
 
-fn agent_name(peer: &Peer<RoleServer>) -> String {
-    peer.peer_info()
-        .map(|info| info.client_info.name.clone())
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "agent".into())
+/// The name of the client agent, from `clientInfo.name`. An empty name is `agent`.
+/// A name that is not valid gives an error (`Actor::agent`).
+fn agent_name(peer: &Peer<RoleServer>) -> Result<String, String> {
+    let name = peer.peer_info().map(|info| info.client_info.name.clone()).unwrap_or_default();
+    let name = if name.trim().is_empty() { "agent".into() } else { name };
+    Actor::agent(&name).map(|actor| actor.name().to_string()).map_err(err)
+}
+
+/// Replaces the `is:mine` and `owner:me` tokens with `owner:"<agent>"`.
+/// The replacement works on tokens, not on substrings: `xis:mine` does not change.
+/// The name is in double quotes, thus a name with spaces stays one token.
+fn replace_mine(query: &str, agent: &str) -> String {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in query.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                cur.push(c);
+            }
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    tokens.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+        .into_iter()
+        .map(|t| {
+            let (dash, name) = match t.strip_prefix('-') {
+                Some(rest) => ("-", rest),
+                None => ("", t.as_str()),
+            };
+            if name == "is:mine" || name == "owner:me" { format!("{dash}owner:\"{agent}\"") } else { t }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn parse_status(s: Option<&str>) -> Result<Option<Status>, String> {
@@ -161,7 +321,9 @@ fn parse_status(s: Option<&str>) -> Result<Option<Status>, String> {
 
 impl KartaroMcp {
     pub fn new(db_path: PathBuf, cwd: PathBuf) -> Result<KartaroMcp, Error> {
-        let svc = Service::open(&db_path)?;
+        let mut svc = Service::open(&db_path)?;
+        // Save the folder of the agent as the repo folder of its project, for "Run agent" (A-21).
+        svc.remember_repo_path(&cwd)?;
         Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)) })
     }
 
@@ -172,19 +334,73 @@ impl KartaroMcp {
 
     /// Waits for the human answer on a separate connection, so the wait does not block other tools.
     async fn wait(&self, id: String, timeout_s: Option<u64>) -> ToolResult {
-        let secs = timeout_s.unwrap_or(DEFAULT_WAIT_S).clamp(1, MAX_WAIT_S);
+        let limit = wait_time(timeout_s);
         let path = self.db_path.clone();
         let reference = id.clone();
-        let res = tokio::task::spawn_blocking(move || {
-            Service::open(&path)?.wait_for_decision(&reference, Duration::from_secs(secs))
+        let end = tokio::task::spawn_blocking(move || -> Result<WaitEnd, String> {
+            Service::open(&path).map_err(err)?.wait_for_decision(&reference, limit).map_err(err)
         })
         .await
-        .map_err(|e| format!("error: {e}"))?
-        .map_err(err)?;
-        Ok(match res {
-            Some((question, answer)) => format::decision(&id, &question, &answer),
-            None => format!("no answer after {secs}s; {id} waits in awaiting_human; call wait_for_decision"),
+        .map_err(|e| format!("error: {e}"))??;
+        Ok(match end {
+            WaitEnd::Answer(question, answer) => format::decision(&id, &question, &answer),
+            WaitEnd::NoQuestion => format::no_question(&id),
+            WaitEnd::Timeout => format!(
+                "no answer after {}s; {id} waits in awaiting_human; call wait_for_decision",
+                limit.unwrap_or_default().as_secs()
+            ),
+            WaitEnd::Left => format::left_awaiting_human(&id),
         })
+    }
+
+    /// Waits until all the tasks changed status, or the limit. Uses a separate connection, like `wait`.
+    async fn wait_tasks(&self, ids: Vec<String>, timeout_s: Option<u64>) -> ToolResult {
+        if ids.is_empty() {
+            return Err("give at least one task ID".into());
+        }
+        let limit = wait_time(timeout_s);
+        let path = self.db_path.clone();
+        let results = tokio::task::spawn_blocking(move || -> Result<Vec<(String, Status, Option<Status>)>, String> {
+            let svc = Service::open(&path).map_err(err)?;
+            let mut waiting = Vec::new();
+            let mut checkpoints = Vec::new();
+            for id in &ids {
+                match svc.status_checkpoint(id) {
+                    Ok((t, cursor)) => {
+                        if !checkpoints.iter().any(|&(id, _)| id == t.id) {
+                            checkpoints.push((t.id, cursor));
+                            waiting.push((t.reference, t.status, None));
+                        }
+                    }
+                    Err(Error::NotFound(_)) => return Err(format!("{id} not found")),
+                    Err(e) => return Err(err(e)),
+                }
+            }
+            let end = limit.map(|limit| std::time::Instant::now() + limit);
+            let mut version = -1;
+            loop {
+                if waiting.iter().all(|(_, _, new)| new.is_some()) {
+                    break;
+                }
+                let v = svc.data_version().map_err(err)?;
+                if v != version {
+                    version = v;
+                    for ((_, _, new), &(id, cursor)) in waiting.iter_mut().zip(&checkpoints) {
+                        if new.is_none() {
+                            *new = svc.status_after(id, cursor).map_err(err)?;
+                        }
+                    }
+                }
+                if end.is_some_and(|end| std::time::Instant::now() >= end) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(waiting)
+        })
+        .await
+        .map_err(|e| format!("error: {e}"))??;
+        Ok(format::waited_tasks(&results))
     }
 
     fn project(&self, svc: &Service, key: Option<&str>) -> Result<Project, Error> {
@@ -202,6 +418,16 @@ impl KartaroMcp {
 
 #[tool_router]
 impl KartaroMcp {
+    #[tool(
+        description = "The task the human has open in the Kartaro GUI. Use it when the human says \"this task\" or asks what you think without a reference. Returns \"the human is looking at api#12\" or \"no card open\"."
+    )]
+    async fn focus(&self) -> ToolResult {
+        // The socket read blocks. It runs on a thread, so the other tools continue.
+        let path = kartaro_core::db::gui_socket_path();
+        let reference = tokio::task::spawn_blocking(move || gui_focus_at(&path)).await.unwrap_or(None);
+        Ok(format::focus(reference.as_deref()))
+    }
+
     #[tool(
         description = "List projects: key, open task count, linked repos. `*` marks the project of the current repo."
     )]
@@ -224,32 +450,51 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Claim the next task and move it to doing. Order: priority, then board order. Skips human-only and waiting tasks. Returns the full task."
+        description = "Claim the next task and move it to doing. Order: priority, then board order. Skips human-only and waiting tasks. An optional query limits the selection with the search syntax. Returns the full task."
     )]
-    async fn next_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ProjectArg>) -> ToolResult {
-        let agent = agent_name(&peer);
+    async fn next_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<NextArgs>) -> ToolResult {
+        let agent = agent_name(&peer)?;
+        let query = args.query.as_deref().map(str::trim).filter(|q| !q.is_empty()).unwrap_or("");
+        let filter = replace_mine(query, &agent);
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
-            match svc.next_task(&agent, p.id)? {
-                Some(t) => Ok(format::task_detail(&svc.task_detail(&t.reference)?)),
-                None => Ok(format!("no task ready in {}", p.key)),
+            match svc.next_task(&agent, p.id, &filter) {
+                Ok(Some(t)) => Ok(format::task_detail(&svc.task_detail(&t.reference)?)),
+                Ok(None) if query.is_empty() => Ok(format!("no task ready in {}", p.key)),
+                Ok(None) => Ok(format!("no task ready in {} for {query}", p.key)),
+                // A paused project and the WIP limit are replies, not errors, for the agent.
+                Err(e @ (Error::Paused(_) | Error::WipLimit { .. })) => Ok(e.to_string()),
+                Err(e) => Err(e),
             }
         })
     }
 
-    #[tool(description = "List tasks, one line each. Uses the board search syntax.")]
-    async fn list_tasks(&self, Parameters(args): Parameters<ListArgs>) -> ToolResult {
+    #[tool(
+        description = "List tasks, one line each. Uses the board search syntax. `is:mine` and `owner:me` mean tasks owned by you."
+    )]
+    async fn list_tasks(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ListArgs>) -> ToolResult {
+        let agent = agent_name(&peer)?;
         self.with(|svc| {
-            let pid = match args.project.as_deref() {
+            let pid = match args.project.as_deref().map(str::trim) {
                 Some("*") => None,
                 key => Some(self.project(svc, key)?.id),
             };
             let query = args.query.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or("is:open");
-            let tasks = svc.list_tasks(pid, query)?;
+            let query = replace_mine(query, &agent);
+            let limit = args.limit.unwrap_or(LIST_LIMIT);
+            let tasks = svc.list_tasks(pid, &query, Some(limit))?;
             if tasks.is_empty() {
                 return Ok("no tasks".into());
             }
-            Ok(tasks.iter().map(format::task_line).collect::<Vec<_>>().join("\n"))
+            let mut lines: Vec<String> = tasks.iter().map(format::task_line).collect();
+            if lines.len() == limit {
+                // The list is cut: say how many tasks the query does not show.
+                let more = svc.count_tasks(pid, &query)?.saturating_sub(lines.len());
+                if more > 0 {
+                    lines.push(format!("... {more} more; add a query"));
+                }
+            }
+            Ok(lines.join("\n"))
         })
     }
 
@@ -260,9 +505,12 @@ impl KartaroMcp {
 
     #[tool(description = "Create a task in todo or backlog.")]
     async fn create_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CreateArgs>) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer));
+        let actor = Actor::Agent(agent_name(&peer)?);
         let status = parse_status(args.status.as_deref())?;
-        let priority = args.priority.as_deref().map(parse_priority).transpose().map_err(err)?;
+        let priority = match args.priority.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(p) => Some(parse_priority(p).map_err(err)?),
+        };
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
             let new = NewTask {
@@ -273,17 +521,19 @@ impl KartaroMcp {
                 status,
                 waits_on: args.waits_on.unwrap_or_default(),
                 human: false,
+                steps: args.steps.unwrap_or_default().into_iter().map(Step::from).collect(),
+                parent: args.parent.filter(|p| !p.trim().is_empty()),
             };
             Ok(format!("created {}", format::task_line(&svc.create_task(&actor, &p.key, new)?)))
         })
     }
 
     #[tool(
-        description = "Change a task and add a comment in one atomic call. Use status review when your work is done. Use status todo to give the task back."
+        description = "Change a task and add a comment in one atomic call. Use status review when your work is done, with code: the commits of this task (also on a branch with other work), or branch and base. In a project linked to a repo, review needs new code or code none: true. When the project has a check command, the move to review runs it in your folder first; on a failure the task does not move and you get the end of the output. Use status todo to give the task back."
     )]
     async fn update_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<UpdateArgs>) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer));
-        let priority = match args.priority.as_deref() {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let priority = match args.priority.as_deref().map(str::trim) {
             None => None,
             Some("none") | Some("") => Some(None),
             Some(p) => Some(Some(parse_priority(p).map_err(err)?)),
@@ -297,32 +547,154 @@ impl KartaroMcp {
             priority,
             waits_on: args.waits_on,
             human: None,
+            steps: args.steps.map(|list| list.into_iter().map(Step::from).collect()),
             position: None,
+            code: None,
+            notes: Vec::new(),
+            parent: args.parent.map(|p| Some(p).filter(|p| !p.trim().is_empty())),
+            check: None,
         };
-        self.with(|svc| Ok(format::task_line(&svc.update_task(&actor, &args.id, up)?)))
+        // The service lock does not wait for git: read the code before the lock.
+        let code = match args.code.map(CodeArg::spec).transpose().map_err(err)? {
+            None => None,
+            Some(None) => Some(CodeChange::None),
+            Some(Some(spec)) => {
+                let dir = self.cwd.clone();
+                let snap = tokio::task::spawn_blocking(move || repo::snapshot(&dir, &spec))
+                    .await
+                    .map_err(|e| format!("error: {e}"))?
+                    .map_err(err)?;
+                Some(CodeChange::Round(snap))
+            }
+        };
+        let mut up = TaskUpdate { code, ..up };
+        // The check of the project runs before the lock (P-29). A failure does not move the card.
+        if let Some((command, timeout)) = self.with(|svc| svc.check_for(&actor, &args.id, &up))? {
+            let dir = self.cwd.clone();
+            let outcome = tokio::task::spawn_blocking(move || check::run(&dir, &command, timeout))
+                .await
+                .map_err(|e| format!("error: {e}"))?;
+            if !outcome.passed {
+                self.with(|svc| svc.record_check_failure(&actor, &args.id, &outcome))?;
+                return Err(format!("error: {}", outcome.report()));
+            }
+            up.check = Some(outcome.secs);
+        }
+        // The service lock does not wait for the disk: read the files before the lock.
+        let files = args
+            .attachments
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| Service::read_attachment(Path::new(&p)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(err)?;
+        self.with(|svc| {
+            // The change and the files go in one transaction. A bad change changes nothing.
+            let task = svc.update_task_with_files(&actor, &args.id, up, &files)?;
+            Ok(format::task_line(&task))
+        })
     }
 
     #[tool(
-        description = "Ask the human 1 to 4 questions about a task you own (status doing), like a question tool of your harness. The task moves to awaiting_human and the human answers in the Kartaro board. Blocks until the answer or timeout_s; then the task is back in doing. On timeout, call wait_for_decision."
+        description = "Renew the lease of a task you own. Call it while you work on a long task. Without a signal for 2 hours, the task shows a no-signal warning."
+    )]
+    async fn heartbeat(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<HeartbeatArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        self.with(|svc| {
+            let t = svc.heartbeat(&actor, &args.reference)?;
+            Ok(format::heartbeat(&t.reference))
+        })
+    }
+
+    #[tool(
+        description = "Add one short line to the work log of a task. Use it for the steps of the work, separate from comments. The log is append-only."
+    )]
+    async fn log(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<LogArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        self.with(|svc| {
+            svc.add_log(&actor, &args.reference, &args.text)?;
+            Ok(format::logged(&args.reference))
+        })
+    }
+
+    #[tool(
+        description = "Ask the human 1 to 4 questions about a task you own (status doing), like a question tool of your harness. The task moves to awaiting_human and the human answers in the Kartaro board. Blocks until the answer or timeout_s (0 waits with no limit). After the answer, the task is back in doing. On timeout, the task stays in awaiting_human: call wait_for_decision."
     )]
     async fn ask_human(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<AskArgs>) -> ToolResult {
-        let agent = agent_name(&peer);
+        let agent = agent_name(&peer)?;
         let questions: Vec<Question> = args.questions.into_iter().map(Question::from).collect();
         let reference = self.with(|svc| Ok(svc.ask_human(&agent, &args.id, &questions)?.reference))?;
         self.wait(reference, args.timeout_s).await
     }
 
     #[tool(
-        description = "Wait for the human answer to your last ask_human. Blocks up to timeout_s. When the answer comes, the task is back in doing."
+        description = "Wait for the human answer to your last ask_human. Returns the answer at once when the human already answered. Use it also after ask_human ended without the answer, for example when your client ended the call. Blocks up to timeout_s (0 waits with no limit). When the answer comes, the task is back in doing."
     )]
     async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult {
         self.wait(args.id, args.timeout_s).await
     }
+
+    #[tool(
+        description = "Wait until all the tasks change status, or timeout_s (0 waits with no limit). Use it to wait on other tasks. One line for each task: `api#7 doing→review` or `api#7 timeout`."
+    )]
+    async fn wait_for_tasks(&self, Parameters(args): Parameters<WaitTasksArgs>) -> ToolResult {
+        self.wait_tasks(args.ids, args.timeout_s).await
+    }
+
+    #[tool(
+        description = "Edit one of your note comments on a task. Use the comment id from get_task. Question and answer comments do not change."
+    )]
+    async fn update_comment(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<UpdateCommentArgs>,
+    ) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        self.with(|svc| {
+            let c = svc.update_comment(&actor, &args.id, args.comment_id, &args.body)?;
+            Ok(format::comment_changed(&args.id, c.id, "updated"))
+        })
+    }
+
+    #[tool(
+        description = "Delete one of your note comments on a task. Use the comment id from get_task. Question and answer comments do not change."
+    )]
+    async fn delete_comment(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CommentIdArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        self.with(|svc| {
+            svc.delete_comment(&actor, &args.id, args.comment_id)?;
+            Ok(format::comment_changed(&args.id, args.comment_id, "deleted"))
+        })
+    }
+
+    #[tool(
+        description = "Delete an attachment of a task. Use the attachment id from get_task. Any agent can delete an attachment."
+    )]
+    async fn delete_attachment(&self, Parameters(args): Parameters<AttachmentArgs>) -> ToolResult {
+        self.with(|svc| {
+            svc.delete_attachment(&args.id, args.attachment_id)?;
+            Ok(format::attachment_deleted(&args.id, args.attachment_id))
+        })
+    }
+}
+
+/// Sends `focus` on the GUI socket `path` and reads the reply line (G-47).
+/// `None` when the GUI is closed, the socket is absent or no card dialog is open.
+fn gui_focus_at(path: &std::path::Path) -> Option<String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    let mut stream = UnixStream::connect(path).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    stream.write_all(b"focus\n").ok()?;
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).ok()?;
+    let reference = line.trim();
+    (!reference.is_empty()).then(|| reference.to_string())
 }
 
 #[tool_handler(
     name = "kartaro",
-    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve). Never take tasks marked human. The project comes from the current git repo; pass project only to override."
+    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
 )]
 impl rmcp::ServerHandler for KartaroMcp {}
 
@@ -331,9 +703,53 @@ pub fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
     let server = KartaroMcp::new(db_path, cwd)?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    rt.block_on(async move {
+    let result = rt.block_on(async move {
         let running = server.serve(rmcp::transport::stdio()).await?;
         running.waiting().await?;
         Ok(())
-    })
+    });
+    // A drop of the runtime waits for the blocking waits (`timeout_s: 0` has no limit).
+    // When the client closes stdin, the process stops after one second.
+    rt.shutdown_timeout(std::time::Duration::from_secs(1));
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_returns_none_when_the_socket_is_absent() {
+        let path = std::env::temp_dir().join("kartaro-test-no-socket.sock");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(gui_focus_at(&path), None);
+    }
+
+    #[test]
+    fn focus_reads_the_reply_line() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+        let path = std::env::temp_dir().join(format!("kartaro-test-focus-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), "focus");
+            stream.write_all(b"api#12\n").unwrap();
+        });
+        assert_eq!(gui_focus_at(&path), Some("api#12".into()));
+        server.join().unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn replace_mine_keeps_a_name_with_spaces_in_one_token() {
+        assert_eq!(
+            replace_mine("is:mine -owner:me tag:x", "claude code"),
+            "owner:\"claude code\" -owner:\"claude code\" tag:x"
+        );
+        assert_eq!(replace_mine("owner:claude", "claude"), "owner:claude");
+    }
 }

@@ -66,3 +66,123 @@
 - **Decision**: The "New project" dialog asks for the name first. The name is required in the GUI. The GUI suggests the key as a slug of the full name: lowercase ASCII words joined with `-`, accents removed ("Public API Gateway" → `public-api-gateway`). The user can change the key.
 - **Reason**: The user asked for it and chose the full slug and a required name.
 - **Consequence**: The CLI does not change: `kartaro project add <key> [--name]` still takes the key, and the name is optional there.
+
+## P-12 — Rename a project
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `rename_project` changes only the name of a project. The key does not change, so task IDs (`key#n`) stay the same. The GUI has a Name field and "Save" in Settings. The CLI has `kartaro project rename <key> <name>`. The MCP server has no rename tool.
+- **Reason**: A wrong name is easy to fix. Agents do not need to change project names.
+
+## P-13 — Archive and delete a project
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: An archived project leaves the sidebar and `list_projects` (Service and MCP) always. Its tasks stay. `next_task` and task lists across all projects ignore archived projects. `resolve_project` still returns an archived project. `create_task` in an archived project gives `project '<key>' is archived`. `delete_project` needs no tasks, or `--force`; only a human deletes a project. The GUI Settings has "Archive"/"Unarchive", "Delete project" with two clicks, and an "Archived projects" list with "Unarchive". The CLI has `project archive <key> on|off` and `project delete <key> [--force]`.
+- **Reason**: An old project does not fill the sidebar. Its tasks are not lost. A project with tasks needs a clear second step to delete.
+
+## P-14 — Pause the agents of a project
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A project has `paused` (`projects.paused`, default 0). A paused project gives no new task: `Service::next_task` reads `paused` in the claim transaction, so a pause also stops the claims that start after it; it gives `Error::Paused` and the MCP replies `project '<key>' is paused by the human; no task`; the card does not change. An agent that has a task can still use `update_task`, `ask_human` and comments on that task. Only a human pauses or resumes the project; an agent gives `agents cannot pause or resume a project`. `Service::set_paused(actor, key, value)` runs in one `IMMEDIATE` transaction and records the event `project.paused`. The GUI header has a pause button (Pause when active, Play when paused, tooltips "Pause agents" / "Resume agents"), the palette has "Pause agents in <project>" and "Resume agents in <project>", and the sidebar project row shows a pause icon in place of the letter.
+- **Reason**: A human stops the agents for one project with one click, without closing the project or stopping the running work.
+
+## P-15 — Lease of the claim
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A task has `tasks.lease_at`, the time of the last signal from the owner agent (migration 9; NULL when there is none). `LEASE_SECS` = 7200 (2 h). The lease is set at the claim (`next_task`) and renews on a write of the owner agent on the task (`update_task`, a comment, `ask_human`) and on `heartbeat`. `heartbeat(actor, reference)` renews only for the owner agent and records the event `task.heartbeat`; the MCP reply is `lease of <id> renews for 2h`. An expired lease (`signal_age(now) > LEASE_SECS`) only warns, and only while the task is in `doing`: the card shows a warning-colored clock icon with the tooltip `No signal from <owner> for <age>`, and `get_task` adds the line `No signal from <owner> for <age>`. Nothing moves by itself; the human uses Release.
+- **Reason**: A session that stops leaves a card in doing with no sign. The warning shows it, and a long task can renew the lease.
+
+## P-16 — Work log of a task
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A task has a work log: short lines of what was done, separate from the comments (table `work_log`, migration 10). A human and an agent write a line with `Service::add_log(actor, reference, body)`; each line stores its author (`author_kind`, `author`). The log is append-only: no edit and no delete. A line uses the comment rules (`check_comment`: not empty, at most 16 KiB); an agent writes by the comment rules of `update_task`. `add_log` is one `IMMEDIATE` transaction with the event `task.log`; a line of the owner agent renews the lease (P-15). `get_task` shows all lines at the end in a `Log:` block as `- <author> <HH:MM UTC> <text>`. The MCP tool is `log(reference, text)` (`logged <id>`); the CLI command is `kartaro log <id> <text>`; the task dialog shows a "Log" section after Activity with a field and "Add log". **Changed by G-81**: the task dialog only shows the log; the GUI does not write it.
+- **Reason**: The human sees the steps of the work without reading a large comment. Separate lines stay short and in order.
+
+## P-17 — WIP limit for doing
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A project has `wip_limit`, the maximum number of cards in `doing` (migration 11; 0 = no limit). The count is all cards in `doing` of the project, of all agents. Only a human sets it with `Service::set_wip_limit(actor, key, limit)`: an agent gives `agents cannot change the WIP limit`, a negative value gives `WIP limit cannot be negative`; the write is one `IMMEDIATE` transaction with the event `project.wip_limit`. At the limit (`doing >= wip_limit > 0`), `next_task` gives no card: `Service::next_task` counts `doing` in the claim transaction and gives `Error::WipLimit`; the MCP replies `project '<key>' is at its WIP limit (<doing>/<limit>)`; `update_task` moves to `doing` continue above the limit. The board shows the `doing` column header in amber when the project is at the limit, with the tooltip `WIP limit <n>`. Settings has the "WIP limit for doing" number with "Save".
+- **Reason**: Ten agents in `doing` at the same time cost tokens and do not go faster. The limit stops new claims and shows that the project is full.
+
+## P-18 — Filter ranges with `..`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A filter value `a..b` is an inclusive range on `created`, `updated`, `id`, `priority` and `comments`. The date end `<b>` covers the whole day (`created_at < <b> + 86400`). An open side is accepted: `..3` (up to 3) and `3..` (from 3). `..` with no side is an error. An operator and a range together (`comments:>1..3`) is an error.
+- **Reason**: A date range such as a week or a month is one term, not two terms with an operator on each side. The inclusive ends match what the user reads.
+
+## P-19 — Images and attachments
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: An attachment belongs to a task (`attachments` table, migration 13; `comment_id` is NULL). Any file type is accepted, up to 10 MB. `Service::add_attachment(actor, reference, path)` copies the file to `files/` next to the database with a unique name and records the path, name, MIME type (from the extension), size and time; the event is `attachment.added`. `Service::add_attachment_bytes` does the same for clipboard data. Any human or agent removes an attachment with `Service::delete_attachment(reference, attachment_id)`: the row and the file go; the event is `attachment.deleted`. `task_detail` lists the attachments; `get_task` shows a `files:` block with `- #<id> <path> (<name>, <size>)`; the agent reads the local path. In MCP, `update_task` with `attachments` adds paths to the existing list and `delete_attachment(id, attachment_id)` removes one. In the GUI, pasting or dropping an image or file on the description or the comment box adds the attachment and inserts `![name](path)` for an image or `[name](path)` for another file at the cursor in that field; the task dialog shows the attachments with thumbnails and "Delete".
+- **Reason**: The human shows a screenshot to the agent and the agent reads the file. A separate list with local paths keeps the text short, and the Markdown reference shows the image where the user wrote it.
+
+## P-20 — No cycle in the dependencies
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `update_task` rejects a `waits_on` list that makes a cycle. The error is `<id> already waits on <id>`: the task that closes the cycle, then the task you change. The write fails and nothing changes. `create_task` has no check: a new task has no task that waits on it.
+- **Reason**: A cycle stops each task of the cycle with no way to finish them from the board. The user asked to reject the cycle with an error.
+
+## P-21 — Text limits of a task
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: The title and the description of a task have the limit of the comments: 16 KiB. Each tag has at most 64 bytes. A task has at most 500 steps. `create_task` and `update_task` reject a value above the limit, and the write fails with nothing changed.
+- **Reason**: The task had no limit on these fields. The user chose the limit of the comments for the texts, 64 bytes for a tag and 500 steps.
+
+## P-22 — Rule 6 uses the dependencies of the same write
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `update_task` gives `check_agent_move` the new `waits_on` list when the write changes it. An agent cannot move a task to `doing` in a call that adds a dependency that is not finished. The error is `api#1 waits on api#2` and the write changes nothing.
+- **Reason**: Before, the rule read the dependencies in the database. An agent could add an open dependency and move the task to `doing` in one call. Rule 6 must be true after each write.
+
+## P-23 — A date in the search is a whole day
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: In `created:` and `updated:`, a date is a whole day (UTC). `=` and `<=` include the day. `>` starts at the next day. `<` and `>=` use the start of the day. The year is 1 to 9999.
+- **Reason**: Decision of the human after a code review. Before, `<=DAY` did not include the day, but `=DAY` did.
+
+## P-24 — `kartaro list -p all`: a project with the key `all` wins
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `kartaro list -p all` lists the project with the key `all` when it exists. Else it lists all active projects. `--all` always lists all active projects.
+- **Reason**: Decision of the human after a code review. The behaviour does not change; this records the rule.
+
+## P-25 — Code review of a task in Kartaro
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: A task can have code rounds (M-21). The human reads the diff in the task dialog and writes notes on lines (G-80). A note saves at "Add note" (G-81). "Request changes" needs a comment, or a line note of the human added since the task entered `review`. The human cannot change the code. `kartaro code <id>` sends a round from the current folder as the human.
+- **Reason**: Decision of the human (grill of 2026-12-21). Before, the human opened the repo in another tool to read the diff of a task.
+
+## P-26 — The README is the showcase of the project
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `README.md` shows the main features of Kartaro with the screenshots of `docs/images`, static badges (license, platform, Rust channel) and one picture for the dark theme and one for the light theme (`prefers-color-scheme`). The README has no decision IDs.
+- **Reason**: The README was a summary of v1. A user who opens the repository must see the features at once: the code review, the questions of the agents, the control of the human. The user chose the scope (README, guide, index, review of the gaps) and static badges only.
+
+## P-27 — `docs/guide.md` is the user guide
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `docs/guide.md` shows the main flows step by step: the install, a project, an agent, a task, the work loop, an answer, a review, the control, the daily use, and a table of problems and fixes. The reference docs (`gui.md`, `mcp.md`, `cli.md`, `search.md`, `business-rules.md`) stay the source of the details. The guide links to them and quotes their error texts.
+- **Reason**: The reference docs describe the parts, not the flows. A new user needs the order of the steps. One source for the details prevents two texts that disagree.
+
+## P-28 — The reference docs keep the decision IDs
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The reference docs keep the decision IDs (`P-xx`, `M-xx`, `A-xx`, `G-xx`, `T-xx`). The review of the documentation closes only the gaps between the docs and the code. It does not change the style of the docs.
+- **Reason**: Each ID connects a rule to its date and its reason in `docs/decisions/`. The user did not choose a full rewrite of the reference docs. The README and the guide, for new users, have no IDs.
+
+## P-29 — A check command blocks an agent move to review
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: A project has `check_command` and `check_timeout_s` (default 300, range 1 to 3600). Only a human sets them (GUI Settings, `kartaro project check`). `kartaro mcp` runs the command with `sh -c` in its folder when an agent moves a task into `review` with code (not `none: true`). Fail or time limit: the move fails, the agent gets the last 40 lines of the output, and the work log gets one line. Pass: the latest code round keeps the run time (`check_secs`). `Service::update_task` refuses an agent move to `review` without a passed check. A human move skips the check.
+- **Reason**: Decision of the human (2026-12-21). The human wants to review only code that passes the checks of the project. The MCP server runs in the folder of the agent, with the code of the agent, so it runs the check and not the GUI.
+
+## P-30 — Subtasks with one level; the parent waits on them
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: A task has an optional `parent` in the same project (`tasks.parent_id`, migration 23). One level only: a subtask cannot have subtasks. A parent waits while a subtask is not finished (rule 6); nothing moves by itself. Delete of a parent deletes its subtasks (`ON DELETE CASCADE`, and `delete_task` removes their files and records their events). Humans and agents set `parent`; the edit rules apply. The search term `parent:<id>` gives the subtasks.
+- **Reason**: Decision of the human (2026-12-21). Agents and humans split large tasks. One level keeps the board and the rules simple.
+
+## P-31 — The status `closed` is now `archived`
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The last status is `archived` (label "Archived") in the database, MCP, the CLI and the search (`status:archived`). Migration 24 changes the tasks and the status history, and makes the status triggers again. The input accepts only `archived`; `closed` gives `unknown status`. Only the load of `config.toml` accepts `closed` (a serde alias), and the load changes `status:closed` in the saved filters to `status:archived`. Without the alias, an old `config.toml` becomes `config.toml.bad` and the user loses the settings.
+- **Reason**: Decision of the human (2026-12-21). The last column is an archive of old cards, not a second Done.

@@ -29,6 +29,26 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-09 | 2026-12-19 | Accepted | License MIT OR Apache-2.0. |
 | P-10 | 2026-12-19 | Accepted | Delete a task in the task panel (two clicks). |
 | P-11 | 2026-12-19 | Accepted | GUI: name first and required, key suggested as a slug of the name. |
+| P-12 | 2026-12-19 | Accepted | Rename a project: name only, key stable; GUI and CLI, not MCP. |
+| P-13 | 2026-12-19 | Accepted | Archive and delete a project; archived projects are hidden; delete needs no tasks or `--force`. |
+| P-14 | 2026-12-19 | Accepted | Pause a project: `projects.paused`; `next_task` gives no task; only a human pauses; GUI button, palette and sidebar mark. |
+| P-15 | 2026-12-19 | Accepted | Lease of the claim: `tasks.lease_at`, 2 h, renews on owner writes and `heartbeat`; expired lease only warns. |
+| P-16 | 2026-12-19 | Accepted | Work log of a task: `work_log` table, append-only lines, MCP `log`, CLI `kartaro log`, GUI Log section, `get_task` Log block. |
+| P-17 | 2026-12-19 | Accepted | WIP limit for `doing`: `projects.wip_limit`, `next_task` stops at the limit, amber `doing` header, Settings number. |
+| P-18 | 2026-12-19 | Accepted | Filter ranges `a..b` on `created`, `updated`, `id`, `priority`, `comments`; inclusive ends; open sides accepted; operator plus range is an error. |
+| P-19 | 2026-12-19 | Accepted | Attachments per task, any file type up to 10 MB, copies in `files/`, MCP `attachments` add and `delete_attachment`, GUI paste/drop adds and inserts Markdown, thumbnails in the dialog. |
+| P-20 | 2026-12-20 | Accepted | `update_task` rejects a `waits_on` list that makes a cycle. Error `<id> already waits on <id>`. |
+| P-21 | 2026-12-20 | Accepted | Title and description ≤ 16 KiB, each tag ≤ 64 bytes, at most 500 steps. |
+| P-22 | 2026-12-20 | Accepted | Rule 6 uses the `waits_on` list of the same write: an agent cannot move a task to `doing` in a call that adds an open dependency. |
+| P-23 | 2026-12-21 | Accepted | A date in `created:` and `updated:` is a whole day: `=` and `<=` include the day, `>` starts at the next day. |
+| P-24 | 2026-12-21 | Accepted | `kartaro list -p all` lists the project `all` when it exists, else all active projects. |
+| P-25 | 2026-12-21 | Accepted | Code review of a task in Kartaro: code rounds, diff in the dialog, line notes; "Request changes" needs a comment or a note. |
+| P-26 | 2026-12-21 | Accepted | `README.md` is the showcase of the project: features, screenshots dark and light, static badges; no decision IDs. |
+| P-27 | 2026-12-21 | Accepted | `docs/guide.md` is the user guide: the main flows step by step; the reference docs stay the source of the details. |
+| P-28 | 2026-12-21 | Accepted | The reference docs keep the decision IDs; the review closes only the gaps with the code. |
+| P-29 | 2026-12-21 | Accepted | A check command per project blocks an agent move to review when it fails. |
+| P-30 | 2026-12-21 | Accepted | Subtasks with one level; the parent waits on them; delete of the parent deletes them. |
+| P-31 | 2026-12-21 | Accepted | The status `closed` is now `archived`; migration 24; `config.toml` keeps an alias. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -36,19 +56,49 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-05 | 2026-12-19 | Accepted | Project from the git remote of the agent directory. |
 | M-06 | 2026-12-19 | Accepted | Agent name from MCP `clientInfo.name`. |
 | M-07 | 2026-12-19 | Accepted | Structured questions (1–4, options, multi-select, other); `ask_human` blocks with a timeout. |
+| M-08 | 2026-12-19 | Accepted | `is:mine` and `owner:me` in MCP `list_tasks`. |
+| M-09 | 2026-12-19 | Accepted | `next_task` takes an optional query; a bad query is an error. |
+| M-10 | 2026-12-19 | Accepted | MCP `update_comment` and `delete_comment`; comment IDs and `(edited)` in `get_task`. |
+| M-11 | 2026-12-19 | Accepted | MCP `wait_for_tasks`: waits for status changes of other tasks; no owner rule; `doing→review` or `timeout`. |
+| M-12 | 2026-12-19 | Accepted | MCP `focus`: socket request and reply; returns the open task dialog reference or `no card open`. |
+| M-13 | 2026-12-20 | Accepted | MCP: `timeout_s` 0 waits with no limit in `ask_human`, `wait_for_decision` and `wait_for_tasks`. |
+| M-14 | 2026-12-20 | Accepted | MCP: `get_task` shows the value of each answer; `wait_for_decision` reads an answer again. |
+| M-15 | 2026-12-20 | Accepted | The core validates the name of each agent: 1 to 64 bytes of letters, digits, `.`, `_`, `-`; `human` is reserved. |
+| M-16 | 2026-12-20 | Accepted | `ask_human` and `wait_for_decision` end with no answer when the task leaves `awaiting_human`. |
+| M-17 | 2026-12-20 | Accepted | `list_tasks` has the argument `limit`, 200 by default; the last line gives the count of the cut. |
+| M-18 | 2026-12-20 | Accepted | `update_task` reads the attachment files before it takes the lock of the service. |
+| M-19 | 2026-12-21 | Accepted | `wait_for_decision` ends at once with no answer when the task is in `awaiting_human` with no question comment. |
+| M-20 | 2026-12-21 | Accepted | The owner agent can move a task out of `awaiting_human` with `update_task`. |
+| M-21 | 2026-12-21 | Accepted | The agent sends the code of a task to review (`update_task` with `code`, `kartaro code`); a move to review needs a round. |
+| M-22 | 2026-12-21 | Accepted | The snapshot of a code round copies the images to `files/`: one version, 5 MB per image, 20 MB per round. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
 | A-04 | 2026-12-19 | Accepted | Change detection with `PRAGMA data_version`. |
 | A-05 | 2026-12-19 | Changed | Migrations with `user_version`, not `rusqlite_migration`. |
 | A-06 | 2026-12-19 | Accepted | `config.toml` holds the GUI theme. |
+| A-07 | 2026-12-19 | Accepted | `list_tasks` sorts in Rust, not in SQLite. |
+| A-08 | 2026-12-19 | Accepted | `tasks.status_at` gives the time in the current column. |
+| A-09 | 2026-12-19 | Accepted | Search qualifiers: `title:`, `description:`, `comment:`, `id:`, `comments:`, `has:tags`, `has:description`, `no:`. |
+| A-10 | 2026-12-19 | Accepted | CLI commands `list`, `move`, `comment`, `done`. |
+| A-11 | 2026-12-19 | Accepted | CLI `watch`: one event per line, `--json`, `-p`, `--kind`, `--task`. |
+| A-12 | 2026-12-19 | Accepted | `sort:` orders search results; the board keeps the position order. |
+| A-13 | 2026-12-19 | Accepted | Edit and delete `note` comments; `edited_at`; events `comment.updated` and `comment.deleted`. |
+| A-14 | 2026-12-19 | Accepted | Task change history in `task_changes` from `update_task`; `get_task` shows 5, the dialog shows all. |
+| A-15 | 2026-12-19 | Accepted | Task steps as a JSON list; replace as a whole; `get_task` shows a steps block; card shows count. |
+| A-16 | 2026-12-19 | Accepted | CLI orders to the GUI by Unix socket (`$KARTARO_HOME/gui.sock`, `open <id>`); start the GUI when closed. |
+| A-17 | 2026-12-19 | Accepted | Shared agent connect module (`crates/core/src/connect.rs`); the GUI reads the login shell `PATH` one time at start. |
+| A-18 | 2026-12-20 | Accepted | Review fixes in core, search, MCP and CLI: case-insensitive keys, validation, event `project_key`, watch fixes and atomic linked project. |
+| A-19 | 2026-12-20 | Accepted | `attachments.file` holds only the file name (migration 19); the path is `files/` next to the database. |
+| A-20 | 2026-12-20 | Accepted | `kartaro add` prints `task_line`, the same line as `list`, `move`, `comment` and `done`. |
+| A-21 | 2026-12-21 | Accepted | A linked repo keeps its local folder (`project_repos.path`). |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
 | G-04 | 2026-12-19 | Accepted | Sidebar with projects and "Waiting for me". |
 | G-05 | 2026-12-19 | Changed | Watcher on the GPUI foreground executor, not a thread. |
 | G-06 | 2026-12-19 | Changed | `app.rs` for state and actions, views in `app/*.rs`. |
-| G-07 | 2026-12-19 | Open | Description: render markdown, or keep plain text. |
+| G-07 | 2026-12-19 | Accepted | Markdown in the description (Edit/Preview) and in comments; links open in the browser. |
 | G-08 | 2026-12-19 | Accepted | All work with the mouse: buttons and fields for each action. |
 | G-09 | 2026-12-19 | Accepted | Linear style. Light, Dark and System themes. Status and priority colors. |
 | G-10 | 2026-12-19 | Accepted | Integrated title bar. |
@@ -56,6 +106,84 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-12 | 2026-12-19 | Accepted | Errors as toasts that close after 6 s. |
 | G-13 | 2026-12-19 | Accepted | Settings and New project as modal dialogs. |
 | G-14 | 2026-12-19 | Accepted | Board always visible. Task and New card as dialogs, one dialog at a time. |
+| G-15 | 2026-12-19 | Changed | Menu bar item with the count and a menu, Dock badge, close button hides the board window. |
+| G-16 | 2026-12-19 | Accepted | The statuses that wait for the user are in `[gui] waiting_statuses`. |
+| G-17 | 2026-12-19 | Accepted | Small answer window from the menu bar item. |
+| G-18 | 2026-12-19 | Accepted | The GUI checks `data_version` every 50 ms. |
+| G-19 | 2026-12-19 | Accepted | The menu bar reads 20 cards and a count. |
+| G-20 | 2026-12-19 | Accepted | The task dialog shows "Blocks". The dependency IDs are links. |
+| G-21 | 2026-12-19 | Accepted | Reorder projects by drag in the sidebar and with palette commands. |
+| G-22 | 2026-12-19 | Accepted | Keyboard shortcuts dialog with `?` and `cmd-/`. |
+| G-23 | 2026-12-19 | Accepted | "My tasks" view with `[gui] my_tasks_query`, key `u` and Settings field. |
+| G-24 | 2026-12-19 | Accepted | Undo stack with `cmd-z` for moves and field edits; no undo when an agent changed the card since. |
+| G-25 | 2026-12-19 | Accepted | Batch selection (cmd-click, Shift-click, `x`) with Move to, Tag, Priority, Delete and group drag. |
+| G-26 | 2026-12-19 | Accepted | Notification click does not open the task: `UNUserNotificationCenter` needs an app bundle. |
+| G-27 | 2026-12-19 | Accepted | Task references `key#number` in the description and comments are links (G-27). |
+| G-28 | 2026-12-19 | Accepted | Quick add window and global shortcut `[gui] quick_add_shortcut`; new cards go to `backlog`. |
+| G-29 | 2026-12-19 | Accepted | Swimlanes in each column: group by Priority, Owner or Tag from the header menu; not saved. |
+| G-30 | 2026-12-19 | Accepted | Hide and order columns per project in `[gui.columns]`; a hidden column is a thin strip; click to show it. |
+| G-31 | 2026-12-19 | Accepted | Approve (done) and Request changes (todo + comment focus) in review, in the dialog and on the card. |
+| G-32 | 2026-12-19 | Accepted | Agent name chip with a fixed color from `theme::agent_color`; `human` keeps the `User` icon in accent. |
+| G-33 | 2026-12-19 | Accepted | Click a card tag or priority to add or remove `tag:x` / `priority:P<n>` in the filter box. |
+| G-34 | 2026-12-19 | Accepted | An empty column is 120 px wide and expands to 250 px while a card is dragged over it. |
+| G-35 | 2026-12-19 | Accepted | Autocomplete list under the filter box for `tag:`, `owner:`, `project:`, `status:`, `priority:`, `is:`, `has:`, `no:`, `sort:`. |
+| G-36 | 2026-12-19 | Accepted | Filter term chips under the header, `N de M cards` count next to the box, and `No card matches the filter` + `Clear filter` empty state. |
+| G-37 | 2026-12-19 | Accepted | Ask "Discard changes?" before a dialog or `j`/`k` drops edited fields. |
+| G-38 | 2026-12-19 | Accepted | "…" menu in the task dialog: copy the reference or the task as Markdown (title, fields, description, comments). |
+| G-39 | 2026-12-19 | Accepted | `[gui]` window bounds and `last_view` saved at quit and restored at start when the bounds cross a display. |
+| G-40 | 2026-12-19 | Accepted | Settings → Agents: shared connect module, config-file state, Connect or Copy command. |
+| G-41 | 2026-12-19 | Accepted | Tooltips on icons, age, `+`, `⌘K`, tag and priority chips, and a cut card title. |
+| G-42 | 2026-12-19 | Accepted | Off-by-default system sounds (Pop question, Glass review, Blow lease) and 1.5 s confetti when review empties. |
+| G-43 | 2026-12-19 | Accepted | Unread accent dot on cards with agent changes or comments; `seen_at` and `mark_seen` clear it on open. |
+| G-44 | 2026-12-19 | Accepted | Activity bell in the header: last 100 agent changes and comments, All/Needs action filter, unread count with `activity_seen_at`. |
+| G-45 | 2026-12-19 | Accepted | Empty state with three steps: create a project, link a repository (text path), connect an agent (Settings → Agents first). |
+| G-46 | 2026-12-19 | Accepted | Prompt per agent in `[agent_prompts]`; Settings → Agents fields; "…" → "Send to agent" copies the prompt with `{ref}` replaced. |
+| G-48 | 2026-12-19 | Accepted | Floating card window (320×400 `PopUp`): title, status, owner, age, last 20 comments and log lines; one window; menu and palette entry. |
+| G-50 | 2026-12-19 | Accepted | Done and Closed collapsed to a 48 px strip in all projects and views; click opens, header click closes; drag expands; session only. |
+| G-51 | 2026-12-20 | Accepted | Review fixes in the GUI: real menu bar count, drag anchor, normalized Undo, dialog sequence and tag cleanup. |
+| G-52 | 2026-12-20 | Accepted | `[gui] celebrations` is on by default; Settings → Appearance has a switch that turns the confetti off. |
+| G-53 | 2026-12-20 | Accepted | Collapsed Done and Closed strips show a status icon, vertical letters and a count pill, with a status tint. |
+| G-54 | 2026-12-20 | Accepted | A click outside the activity panel closes it. |
+| G-55 | 2026-12-20 | Accepted | The task dialog title has 28 px of right padding, so "…" clears the "×". |
+| G-56 | 2026-12-20 | Accepted | Selected theme and waiting status buttons are `primary` (accent, white text); unselected are `outline`. |
+| G-57 | 2026-12-20 | Accepted | The Quick add shortcut is a record field with key caps; Esc cancels, Backspace clears. |
+| G-58 | 2026-12-20 | Accepted | Right click on Done sends its cards to Closed; right click on Closed deletes its cards; both ask for a confirmation. |
+| G-59 | 2026-12-20 | Accepted | `projects.icon` from a fixed set of 12; Settings picker; icon in the sidebar square and the header. |
+| G-60 | 2026-12-20 | Accepted | The Dock icon is the embedded `assets/icon.png`, set with `NSApplication::setApplicationIconImage`. |
+| G-61 | 2026-12-20 | Accepted | The menu bar item uses the template `assets/menubar.png` (kanban bars), not the SF Symbol `checklist`. |
+| G-62 | 2026-12-20 | Accepted | Right click on a project: rename dialog, icon submenu, color submenu; `projects.color` from 8 colors. |
+| G-63 | 2026-12-20 | Accepted | Right click on a card opens the items of the task dialog "…" menu. |
+| G-64 | 2026-12-20 | Accepted | "Waiting for me" is a feed of the open questions of the agents; the sidebar count is the number of open questions. |
+| G-65 | 2026-12-20 | Accepted | A second `kartaro` process sends `show` to the socket and quits; the first GUI comes to the front. |
+| G-66 | 2026-12-20 | Accepted | After a write, the GUI changes only the cards of the tasks in the events when the view is one project with no filter. |
+| G-67 | 2026-12-20 | Accepted | A render runs no SQL: the reload reads the agent names, Settings reads its lists when it opens and at each reload, the menu bar item builds again only on a change. |
+| G-68 | 2026-12-21 | Accepted | A toast that is not an error has an information icon (`notice`). "Release" has the icon `CornerUpLeft`. |
+| G-69 | 2026-12-21 | Accepted | The celebration counts the cards in Review with `count_tasks`; the search box does not filter the count. |
+| G-70 | 2026-12-21 | Accepted | With a grouping, a column is a GPUI `list` of lane headers and cards; only the rows in view render. |
+| G-71 | 2026-12-20 | Accepted | Text in the log box or in a comment in edit is an unsaved change of the task dialog (G-37). |
+| G-72 | 2026-12-20 | Accepted | The Tag action of the selection bar calls `Service::toggle_tag`: one transaction for each card. |
+| G-73 | 2026-12-20 | Accepted | "Delete project" is disabled when the project has tasks; the tooltip gives the count. |
+| G-74 | 2026-12-21 | Accepted | A screenshot process does not send `show` to an open GUI. |
+| G-75 | 2026-12-21 | Accepted | The menu bar item shows one counter for each status of `waiting_statuses` that has cards. `[gui] menubar_format` gives the text: `code`, `name` or `number`. |
+| G-76 | 2026-12-21 | Accepted | A board keeps at least one visible column. |
+| G-77 | 2026-12-21 | Accepted | One GUI for each data folder: a lock on `$KARTARO_HOME/gui.lock`. |
+| G-78 | 2026-12-21 | Accepted | Visual refresh: layers, status icons, priority bars, tag colors, avatars. |
+| G-79 | 2026-12-21 | Accepted | An empty column is as wide as its header. |
+| G-80 | 2026-12-21 | Accepted | The task dialog shows the code of the task: rounds, commits, files, diff. |
+| G-81 | 2026-12-21 | Accepted | Line notes save at once; the GUI does not write the work log. |
+| G-82 | 2026-12-21 | Accepted | A line note can be on many lines. |
+| G-83 | 2026-12-21 | Accepted | An image file of a round shows a thumbnail in the file list and a large view in the place of the diff. |
+| G-84 | 2026-12-21 | Accepted | Activity is one timeline: the changes, the comments and the log lines, oldest first. |
+| G-85 | 2026-12-21 | Accepted | Saved filters: one list `[[gui.views]]` for the sidebar views and the filter menu. |
+| G-86 | 2026-12-21 | Accepted | Run agent from the board: in a terminal or headless, editable commands, the agent claims the task. |
+| G-87 | 2026-12-21 | Accepted | Terminals in the Kartaro window: sidebar section, Run agent in Kartaro, confirmation at quit. |
+| G-88 | 2026-12-21 | Accepted | The state of a terminal in the sidebar: task status, bell, working or idle after 5 s; bells count in Waiting for me and the badge. |
+| G-89 | 2026-12-21 | Accepted | Pi, OpenCode and one custom agent in Run agent; OpenCode in Connect (JSON config). |
+| G-90 | 2026-12-21 | Accepted | Agent terminals in tabs of the task dialog, next to the code; same session as the sidebar. |
+| G-91 | 2026-12-21 | Accepted | "Run agent" for a project (no prompt, no headless); the project mark on agent terminals. |
+| G-92 | 2026-12-21 | Accepted | Archived column: the last 10 cards, a search, "Archive N cards" and "Delete all archived cards". |
+| G-93 | 2026-12-21 | Accepted | Organize many projects: pins, groups, sidebar search, full delete with the typed key. |
+| G-94 | 2026-12-21 | Accepted | Settings with pages; notifications, Dock badge, menu bar counters and terminal settings. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -63,3 +191,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-05 | 2026-12-19 | Accepted | `make` targets with short output for agents. |
 | T-06 | 2026-12-19 | Accepted | `font-kit` feature: GPUI draws no text without it. |
 | T-07 | 2026-12-19 | Accepted | `screenshot` feature with `render_to_image`. |
+| T-08 | 2026-12-19 | Accepted | Global shortcut with the Carbon framework FFI (`RegisterEventHotKey`), no hotkey crate. |
+| T-09 | 2026-12-20 | Accepted | CI: GitHub Actions runs `make check` on `macos-latest` on each push and pull request. |
+| T-10 | 2026-12-21 | Accepted | The screenshots of `docs/images` have a width of 1400 px; `scripts/docs-shots.sh` resamples them with `sips`. |
+| T-11 | 2026-12-21 | Accepted | `alacritty_terminal` for the embedded terminals. |
+| T-12 | 2026-12-21 | Accepted | `make coverage`: each file of core, MCP and CLI has at least 90% line coverage; the GUI is not in the measure. |
+| T-13 | 2026-12-21 | Accepted | A `v*` tag builds the macOS arm64 binary and publishes a GitHub Release (`release.yml`). |

@@ -1,0 +1,259 @@
+//! The organization of many projects (G-93): pins, groups, the sidebar search and the full delete
+//! of a project. The pins and the groups are in `config.toml` (`gui.pinned`, `[[gui.groups]]`).
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, FontWeight, Window, div};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::Input;
+use gpui_component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
+
+use kartaro_core::{Actor, Project};
+
+use super::KartaroApp;
+use super::dialogs::DialogSpec;
+use super::palette::Cmd;
+
+const DIALOG_W: f32 = 420.;
+
+/// A section of the projects in the sidebar.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Section {
+    Pinned,
+    Group(String),
+    /// The projects with no group (PROJECTS).
+    Ungrouped,
+}
+
+/// The project that the delete dialog deletes.
+pub(super) struct DeleteProject {
+    key: String,
+    name: String,
+    tasks: usize,
+}
+
+impl KartaroApp {
+    /// The text of the sidebar search, in lower case. Empty = no search.
+    pub(super) fn project_query(&self, cx: &gpui::App) -> String {
+        self.project_search.read(cx).value().trim().to_lowercase()
+    }
+
+    /// The projects of the sidebar in display order: PINNED, each group, then PROJECTS.
+    /// A collapsed group and a search hide projects. A section with no project is in the list.
+    pub(super) fn project_sections(&self, cx: &gpui::App) -> Vec<(Section, Vec<&Project>)> {
+        let query = self.project_query(cx);
+        let gui = &self.config.gui;
+        let found = |p: &&Project| {
+            query.is_empty() || p.name.to_lowercase().contains(&query) || p.key.to_lowercase().contains(&query)
+        };
+        let pick = |keep: &dyn Fn(&Project) -> bool| -> Vec<&Project> {
+            self.projects.iter().filter(|p| keep(p)).filter(found).collect()
+        };
+        let mut sections = vec![(Section::Pinned, pick(&|p| gui.is_pinned(&p.key)))];
+        for g in &gui.groups {
+            let members = pick(&|p| !gui.is_pinned(&p.key) && g.projects.contains(&p.key));
+            sections.push((Section::Group(g.name.clone()), members));
+        }
+        sections.push((Section::Ungrouped, pick(&|p| !gui.is_pinned(&p.key) && gui.group_of(&p.key).is_none())));
+        sections
+    }
+
+    /// Opens the first project that the sidebar search finds.
+    pub(super) fn open_first_found(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.project_sections(cx).into_iter().flat_map(|(_, list)| list).next().map(|p| p.id);
+        if let Some(id) = first {
+            self.run_cmd(Cmd::Project(id), window, cx);
+        }
+    }
+
+    /// Puts the project `key` in `section`. A move to a group or to PROJECTS also unpins it.
+    pub(super) fn place_project(&mut self, key: &str, section: &Section, cx: &mut Context<Self>) {
+        let gui = &mut self.config.gui;
+        match section {
+            Section::Pinned => {
+                if !gui.is_pinned(key) {
+                    gui.toggle_pin(key);
+                }
+            }
+            Section::Group(name) => {
+                gui.pinned.retain(|k| k != key);
+                gui.set_group(key, Some(name));
+            }
+            Section::Ungrouped => {
+                gui.pinned.retain(|k| k != key);
+                gui.set_group(key, None);
+            }
+        }
+        self.config_changed(cx);
+    }
+
+    pub(super) fn toggle_pin(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.config.gui.toggle_pin(key);
+        self.config_changed(cx);
+    }
+
+    pub(super) fn toggle_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(g) = self.config.gui.groups.iter_mut().find(|g| g.name == name) {
+            g.collapsed = !g.collapsed;
+        }
+        self.config_changed(cx);
+    }
+
+    pub(super) fn move_group(&mut self, name: &str, delta: i32, cx: &mut Context<Self>) {
+        self.config.gui.move_group(name, delta);
+        self.config_changed(cx);
+    }
+
+    pub(super) fn remove_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.config.gui.remove_group(name);
+        self.config_changed(cx);
+    }
+
+    fn config_changed(&mut self, cx: &mut Context<Self>) {
+        self.save_config(cx);
+        cx.notify();
+    }
+
+    /// Opens the dialog of a group name. `old` is the group to rename; `None` adds a group.
+    /// `project` goes in the new group after the save.
+    pub(super) fn open_group_dialog(
+        &mut self,
+        old: Option<String>,
+        project: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = old.clone().unwrap_or_default();
+        self.group_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
+        self.group_edit = Some((old, project));
+        let spec = DialogSpec {
+            width: DIALOG_W,
+            title: |app, _, _| {
+                let text = if matches!(app.group_edit, Some((Some(_), _))) { "Rename group" } else { "New group" };
+                div().child(text).into_any_element()
+            },
+            body: |app, _, cx| app.render_group_dialog(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+        self.group_name_input.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    fn render_group_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .gap_3()
+            .py_1()
+            .child(div().text_sm().child("Name"))
+            .child(Input::new(&self.group_name_input))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("group-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.try_close_dialog(window, cx))),
+                    )
+                    .child(
+                        Button::new("group-save")
+                            .label("Save")
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.save_group(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Saves the group of the dialog in `config.toml`. An error goes to the toast.
+    pub(super) fn save_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((old, project)) = self.group_edit.clone() else { return };
+        let name = self.group_name_input.read(cx).value().trim().to_string();
+        if let Err(e) = self.config.gui.save_group(old.as_deref(), &name) {
+            self.error(e.to_string(), cx);
+            return;
+        }
+        if let Some(key) = project {
+            self.config.gui.pinned.retain(|k| *k != key);
+            self.config.gui.set_group(&key, Some(&name));
+        }
+        self.group_edit = None;
+        self.close_dialog_to_settings(window, cx);
+        self.config_changed(cx);
+    }
+
+    /// Opens the dialog that deletes the project `key` with its tasks (G-93).
+    pub(super) fn open_delete_project(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.projects.iter().chain(&self.archived_projects).find(|p| p.key == key) else { return };
+        let tasks = self.svc.count_tasks(Some(p.id), "").unwrap_or_default();
+        self.delete_project = Some(DeleteProject { key: p.key.clone(), name: p.name.clone(), tasks });
+        self.delete_key_input.update(cx, |s, cx| s.set_value("", window, cx));
+        let spec = DialogSpec {
+            width: DIALOG_W,
+            title: |_, _, _| div().child("Delete project").into_any_element(),
+            body: |app, _, cx| app.render_delete_project(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+        self.delete_key_input.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// `true` when the typed text is the key of the project of the delete dialog.
+    fn delete_key_typed(&self, cx: &gpui::App) -> bool {
+        let Some(d) = &self.delete_project else { return false };
+        self.delete_key_input.read(cx).value().trim() == d.key
+    }
+
+    fn render_delete_project(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(d) = &self.delete_project else { return div().into_any_element() };
+        let tasks = match d.tasks {
+            0 => "The project has no tasks.".to_string(),
+            1 => "1 task, its comments and its files go away.".to_string(),
+            n => format!("{n} tasks, their comments and their files go away."),
+        };
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .gap_3()
+            .py_1()
+            .child(div().text_base().font_weight(FontWeight::MEDIUM).child(format!("Delete project {}?", d.name)))
+            .child(div().text_sm().text_color(muted).child(format!("{tasks} This cannot be undone.")))
+            .child(div().text_sm().child(format!("Type {} to confirm.", d.key)))
+            .child(Input::new(&self.delete_key_input))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("delete-project-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
+                    )
+                    .child(
+                        Button::new("delete-project-confirm")
+                            .label("Delete project")
+                            .danger()
+                            .small()
+                            .disabled(!self.delete_key_typed(cx))
+                            .on_click(cx.listener(|this, _, window, cx| this.delete_project_now(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Deletes the project of the dialog with its tasks, when the typed key is correct.
+    pub(super) fn delete_project_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.delete_key_typed(cx) {
+            return;
+        }
+        let Some(d) = self.delete_project.take() else { return };
+        if self.write(cx, |svc| svc.delete_project(&Actor::Human, &d.key, true)) {
+            self.config.gui.forget_project(&d.key);
+            self.save_config(cx);
+            window.close_dialog(cx);
+            cx.notify();
+        }
+    }
+}

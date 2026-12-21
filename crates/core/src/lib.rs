@@ -1,15 +1,19 @@
 //! kartaro-core: the data model, the SQLite store and the business rules.
 //! The GUI, the MCP server and the CLI use only this crate to read and write.
 
+pub mod check;
 pub mod config;
+pub mod connect;
 pub mod db;
+pub mod diff;
 pub mod filter;
 pub mod model;
 pub mod repo;
+pub mod run;
 mod service;
 
 pub use model::*;
-pub use service::Service;
+pub use service::{LEASE_SECS, Service};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -19,6 +23,12 @@ pub enum Error {
     Forbidden(String),
     #[error("{0}")]
     Invalid(String),
+    /// The project is paused: `next_task` gives no task (P-14).
+    #[error("project '{0}' is paused by the human; no task")]
+    Paused(String),
+    /// The project has its WIP limit: `next_task` gives no task (P-17).
+    #[error("project '{key}' is at its WIP limit ({doing}/{limit})")]
+    WipLimit { key: String, doing: i64, limit: i64 },
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
 }

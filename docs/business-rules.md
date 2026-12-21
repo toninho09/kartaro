@@ -2,12 +2,20 @@
 
 All rules are in `crates/core/src/service.rs`. The GUI and the MCP server do not check rules.
 An actor is `Actor::Human` or `Actor::Agent(name)`. The agent name is the MCP `clientInfo.name` (for example `claude-code`).
+`Actor::agent(name)` validates the name. It removes the spaces at the ends and keeps the case. The name has 1 to 64 bytes of
+letters, digits, `.`, `_` or `-`. `human` is the name of the human, in any case: an agent cannot use it.
+Each write of `Service` checks the name of the actor before the transaction. The MCP server checks the name of the client
+before each tool that needs it.
 
 ## 1. Claim (`next_task`)
 
-1. Select tasks in `todo` of the project, with no owner, not human-only, and not waiting.
+1. Select tasks in `todo` of the project, with no owner, not human-only, and not waiting. When the agent gives a `query`, the selection also matches the search filter.
 2. Order by priority (no priority = P2), then by position.
-3. Move the first task to `doing` and set the owner to the agent, in the same `IMMEDIATE` transaction.
+3. Move the first task to `doing` and set the owner to the agent, in the same `IMMEDIATE` transaction. The claim sets `lease_at` (see rule 12).
+
+A bad `query` gives the filter error and claims nothing.
+
+A paused project gives no task (P-14). `Service::next_task` reads `paused` in the claim transaction and gives `Error::Paused`; the MCP replies `project '<key>' is paused by the human; no task`; the card does not change. `update_task`, `ask_human` and comments on a task of the paused project continue.
 
 The claim does not expire. To take a task from an agent that stopped, a human moves it to `todo` (or uses "Release" in the palette). That clears the owner.
 
@@ -19,20 +27,24 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 - The questions are one `question` comment (`data` = questions JSON).
 - The task moves to `awaiting_human`. The owner stays.
 - An agent cannot move a task to `awaiting_human` with `update_task`. It must use `ask_human`.
+- The owner agent can move the task out of `awaiting_human` with `update_task`. The open question then stays without an answer (M-20).
 
 ## 3. Answer (`answer`)
 
 - Only the human answers (GUI). The task must be in `awaiting_human`.
 - The answer has one item for each question: the selected labels and an optional "other" text.
 - Each item needs a selected label or other text. A single-select question takes max 1 label. Labels must exist in the question.
-- The answer is an `answer` comment (`data` = answers JSON, body = readable text).
+- The answer is an `answer` comment (`data` = answers JSON, body = readable text). The human cannot answer the same question twice.
+- The answer starts a new lease for the task owner.
 - The task moves to `doing` with the same owner.
 - `ask_human` blocks until the answer (default 120 s, max 300 s). On timeout, the task stays in `awaiting_human`.
+- When the human moves the task out of `awaiting_human` without an answer, `ask_human` and `wait_for_decision` end at once with no answer.
+- When the task has no `question` comment (the human moved the card to `awaiting_human`, or the agent never asked), `wait_for_decision` ends at once with no answer (M-19).
 - `wait_for_decision` returns the first `answer` after the last `question`.
 
 ## 4. Finish
 
-- An agent can move a task to `done` or `closed` only if the project has `agents_can_finish = true`.
+- An agent can move a task to `done` or `archived` only if the project has `agents_can_finish = true`.
 - The default is `false`. Then the error is: `agents cannot finish tasks in project '<key>'; use status review`.
 - Humans can always move a task to any status.
 
@@ -43,16 +55,123 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 
 ## 6. Dependencies (`waits_on`)
 
-- A task waits while one of its `waits_on` tasks is not finished (`done`/`closed`).
+- A task waits while one of its `waits_on` tasks is not finished (`done`/`archived`).
+- A parent task also waits while one of its subtasks is not finished (rule 18, P-30).
 - `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
+- The rule also applies when one `update_task` adds a dependency and moves the task to `doing`. The write fails and nothing changes.
 - The GUI dims waiting cards.
-- A task cannot wait on itself.
+- A task cannot wait on itself. The dependencies cannot form a cycle. `create_task` cannot make a cycle: a new task has no task that waits on it.
 
 ## 7. Events
 
 Every write adds an event in the same transaction (see [architecture.md](architecture.md#event-feed)).
 
+## 8. Projects
+
+- An archived project is not in `list_projects` (Service and MCP) and not in the sidebar. Its tasks stay in the database.
+- `next_task` and task lists without a project ignore the tasks of archived projects. A list of the project itself (`list_tasks` with its project) still returns its tasks.
+- `resolve_project` still returns an archived project.
+- A new task in an archived project gives: `project '<key>' is archived`.
+- `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`. Agents cannot delete projects: `agents cannot delete projects`. Delete removes the repositories and the tasks (`ON DELETE CASCADE`) and the files of their attachments and of the copies of their code images.
+- A paused project gives no new task to the agents (P-14). Only a human pauses or resumes: an agent gives `agents cannot pause or resume a project`. `set_paused` records the event `project.paused`.
+- `set_project_icon` accepts a name of `PROJECT_ICONS` or an empty string (G-59). Another name gives `unknown project icon '<name>'`. The event is `project.updated`.
+- `set_project_color` accepts a value of `PROJECT_COLORS` or an empty string (G-62). Another value gives `unknown project color '<color>'`. The event is `project.updated`.
+
+## 9. Comments
+
+- Only `note` comments can be edited or deleted. `question` and `answer` comments do not change: `question and answer comments cannot be changed`.
+- A human can edit or delete any `note` comment, also a note of an agent. An agent can edit or delete only its own `note` comments: `comment <id> belongs to <author>`.
+- There is no time limit.
+- An edit sets `comments.edited_at` to the time of the edit. A delete removes the row. Each edit and delete records an event (`comment.updated`, `comment.deleted`).
+- The comment text cannot be empty and has the limit of 16 KiB.
+
+## 10. Task history
+
+- `update_task` records one row in `task_changes` for each changed field: `status`, `priority`, `tags`, `owner`, `title` and `parent`. Description and `waits_on` are not recorded.
+- `create_task` does not record a row.
+- `toggle_tag(actor, reference, tag, on)` adds one tag (`on` is `true`) or removes one tag. It reads the tags and writes them in one transaction (rule 2), so a change of the tags that starts at the same time is not lost. The tag has the same clean-up as `update_task`. More than one tag in the call gives `give one tag`. When the task has the tag already (or does not have it), the task does not change and no event is recorded.
+- The rows are in the same transaction as the event (rule 7).
+- The values are text for display: status as `todo`, priority as `P1` or `none`, tags as `api, ui` or `none`, owner as the name or `none`.
+- `task_detail` returns the changes, newest first. `get_task` shows the 5 most recent changes. The task dialog shows all changes.
+
+## 11. Steps
+
+- A task has a checklist: a list of steps with `text` and `done`. `create_task` and `update_task` set the list as a whole (`steps`). An empty list clears the steps.
+- A task has at most 500 steps. There is no other validation.
+- Steps are not in the task history (`task_changes`, A-14).
+- `list_tasks` and `task_detail` return the steps.
+
+## 12. Lease (signal of the agent)
+
+- A task has `lease_at`: the time of the last signal from the owner agent. `next_task` sets it at the claim.
+- The lease renews on each write of the owner agent on the task: `update_task` (also with a comment), `ask_human` and `heartbeat`. A write of another agent or of the human does not renew it.
+- `heartbeat(actor, reference)` renews `lease_at` and records the event `task.heartbeat`. Only the owner agent sends it; another actor gives `only the owner can send a heartbeat for <id>`.
+- The lease expires after `LEASE_SECS` = 7200 s (2 h) without a signal: `lease_expired(lease_at, now)` is `now - lease_at > LEASE_SECS`. The GUI, the sounds and `get_task` use this one function. An expired lease is only a warning, and only for a task in `doing`: the card shows a clock icon and `get_task` shows the line `No signal from <owner> for <age>`. Nothing moves by itself. The human uses Release (move to `todo`) to take the task.
+
+## 13. Work log
+
+- A task has a work log: short lines of what was done, separate from the comments (P-16).
+- A human and an agent add a line with `add_log(actor, reference, body)`. The author is stored in each line (`author_kind` and `author`).
+- The log is append-only. No one edits or deletes a line. A deleted task deletes its lines (`ON DELETE CASCADE`).
+- A line has the comment rules: `check_comment` (not empty, at most 16 KiB). An agent follows the comment rules of `update_task`: any agent adds a line to any task.
+- `add_log` runs in one `IMMEDIATE` transaction and records the event `task.log`. A line of the owner agent renews the lease (rule 12).
+- `logs(task_id)` and `task_detail` return the lines, oldest first.
+
+## 14. WIP limit for doing
+
+- A project has `wip_limit`: the maximum number of cards in `doing`. 0 = no limit (P-17).
+- The count is all cards in `doing` of the project, of all agents.
+- Only a human sets the limit with `set_wip_limit(actor, key, limit)`. An agent gives `agents cannot change the WIP limit`. A negative value gives `WIP limit cannot be negative`. The write is one `IMMEDIATE` transaction with the event `project.wip_limit`.
+- At the limit (`doing >= wip_limit > 0`), `next_task` gives no card: `Service::next_task` counts the cards in `doing` in the claim transaction and gives `Error::WipLimit`; the MCP reply is `project '<key>' is at its WIP limit (<doing>/<limit>)`. `update_task` moves to `doing` continue above the limit.
+- The board shows the `doing` column header in amber when `doing >= wip_limit`, with the tooltip `WIP limit <n>`.
+
+## 15. Attachments
+
+- A file attached to a task is in the `attachments` table (`comment_id` is NULL) and in the `files/` directory next to the database (P-19).
+- `add_attachment(actor, reference, path)` copies the file to `files/` with a unique name and records the display name, MIME type (from the file extension), size and file name. The row has no path: the path is `files/` next to the database, so the human can move the data directory. Any file type is accepted, up to `MAX_ATTACHMENT_BYTES` = 10 MB. A larger file gives `attachment is larger than 10 MB`. A missing file gives `cannot read <path>: ...`. The write is one `IMMEDIATE` transaction with the event `attachment.added`. An attachment of the owner agent renews the lease (rule 12), as a line of the work log.
+- `add_attachment_bytes(actor, reference, name, mime, bytes)` stores clipboard data with the same rules.
+- `delete_attachment(reference, attachment_id)` removes the row and the file. Any human or agent can delete. An attachment of another task or a missing ID gives `no attachment <id> in <reference>`. The write is one `IMMEDIATE` transaction with the event `attachment.deleted`.
+- `task_detail` returns the attachments, oldest first. `file` is the path of the file in `files/` next to the database. `get_task` shows a `files:` block with one line per attachment: `- #<id> <path> (<name>, <size>)`.
+- In the MCP server, `update_task` with `attachments` adds the files to the existing attachments. `delete_attachment(id, attachment_id)` deletes one.
+- In the task dialog, a pasted or dropped file is attached and its Markdown reference goes into the description or the comment box: `![name](path)` for an image and `[name](path)` for another file.
+
+An update with attachments commits the task change and attachment rows in one transaction. If an attachment fails, the task change does not commit.
+
+## 16. Code review
+
+- `update_task` with `code` adds a code round to the task (M-21): the round number, the author, the branch and base or the commit list, the files with their counts, and the patches. A round is an edit: the owner rule applies. The history line is `code round <n>`, in the event of the update (`task.updated`, or `task.moved` when the status changes in the same call).
+- In a project with at least one linked repo, an agent move to `review` needs a round sent after the last time the task left `review`. Else the error is: `<id> needs code: send code with commits, or branch and base, or none: true`. `code` with `none: true` skips the rule. A human move is free.
+- A line note is a `note` comment with the round, the file, the line, the side (`old` or `new`) and the quoted line. A note can be on many lines (G-82): it has the first line and its side too, and quotes all the lines, at most 50 (`a line note quotes at most 50 lines`). The notes of one update save in the same transaction, at most 200 (`too many line notes; the limit is 200`). A note body has the comment limit.
+- In the GUI, a line note saves at "Add note" (G-81). "Request changes" needs a comment, or a line note of the human with `created_at >= status_at` of the task (added since the task entered `review`).
+- In a project with a check command, an agent move to `review` also needs a passed check (rule 17).
+- `code_patches(round_id)` gives the combined patch and the patch of each commit, for the diff view.
+- A round also keeps a copy of each image of the commits (M-22): the new version only (the version in the last commit; a deleted image gives the version before). An image is a file with an `image/*` MIME type from its extension. The copy goes to `files/` with the attachments. Limits: 5 MB for one image, 20 MB for all the images of one round. An image past a limit keeps only its counts ("not shown"). Rounds sent before M-22 have no copy. `delete_task` and `delete_project` also remove these files.
+
+## 17. Check command
+
+- A project has `check_command` (empty = no check) and `check_timeout_s` (default 300) (P-29).
+- Only a human sets them with `set_check(actor, key, command, timeout_s)`. An agent gives `agents cannot change the check command`. A time limit out of 1 to 3600 gives `the check time limit must be 1 to 3600 seconds`. The write is one `IMMEDIATE` transaction with the event `project.check`.
+- `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`. The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`). The server does not hold the database lock while the check runs.
+- Fail (exit code not 0, or the time limit): the card does not move. The work log gets one line from the agent: `check failed (exit <code>, <n> s)` or `check timed out after <n> s`, and the last 40 lines of the output. The reply to the agent is `error: ` and the same text.
+- Pass: the update continues. The latest code round of the task keeps the run time (`check_secs`). `get_task` shows `check passed (<n> s)` on the round line. The card in Review shows a check mark next to the line counts.
+- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. Only the MCP server runs the check. A human move skips the check.
+
+## 18. Subtasks
+
+- A task has an optional `parent` in the same project (P-30). There is one level: a subtask cannot have subtasks, and a task with subtasks cannot get a parent.
+- Humans and agents set `parent` with `create_task` and `update_task`. An agent follows the edit rules (owner, human-only). An empty value in `update_task` removes the parent.
+- A parent waits while a subtask is not finished (rule 6). Nothing moves by itself.
+- `delete_task` of a parent also deletes its subtasks and their files. Each subtask records `task.deleted`.
+- `task_detail` returns the subtasks. The search term `parent:<id>` gives the subtasks of a task.
+
 ## Other rules
+
+- An agent can edit a task with no owner, subject to the human-only rule.
+- An agent can add a dependency to its own task in Doing.
+- A work log line from an agent marks the task as unread.
+- A linked repository keeps its local folder (`project_repos.path`, A-21). The GUI and `kartaro project link` save the folder at the link. `kartaro mcp` saves its folder when the repo has no folder. "Run agent" uses the first saved folder that exists.
+- A repository cannot link to a second project. Linking it to the same project does not change the link and records no event.
+- A project key is case-insensitive in task references and in the search terms `project:` and `id:<key>#<number>`.
 
 | Rule | Error text |
 |---|---|
@@ -60,7 +179,22 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 | An agent cannot take a human-only task. | `<id> is for humans only` |
 | Moving a task to `todo` or `backlog` clears the owner. | — |
 | An agent that moves a task to `doing` becomes the owner. | — |
-| Agents cannot delete tasks. | `agents cannot delete tasks; use status closed or review` |
+| Agents cannot delete tasks. | `agents cannot delete tasks; use status archived or review` |
 | Title cannot be empty. | `title cannot be empty` |
 | `update_task` needs at least one change. | `nothing to change` |
 | Comment body limit is 16 KiB. | — |
+| Title and description limit is 16 KiB. | `title is larger than 16 KiB`, `description is larger than 16 KiB` |
+| Each tag has at most 64 bytes. | `tag '<tag>' is longer than 64 bytes` |
+| A task has at most 500 steps. | `a task has at most 500 steps` |
+| Priority must be P0, P1, P2 or P3. | `unknown priority 'P4'; use P0, P1, P2 or P3` |
+| A date in the search must exist in the calendar. | — |
+| An agent name cannot be empty. | `agent name cannot be empty` |
+| An agent name has at most 64 bytes. | `agent name is too long (max 64 bytes)` |
+| An agent name has only letters, digits, `.`, `_` and `-`. | `agent name '<name>' has invalid characters; use letters, digits, '.', '_' and '-'` |
+| An agent name is not `human`. | `agent name '<name>' is reserved` |
+| The parent is in the same project. | `the parent must be in project '<key>'` |
+| A task is not its own parent. | `a task cannot be its own parent` |
+| A subtask cannot have subtasks. | `<id> is a subtask; a subtask cannot have subtasks` |
+| A task with subtasks cannot get a parent. | `<id> has subtasks; a task with subtasks cannot have a parent` |
+| An agent move to `review` needs a passed check (rule 17). | `<id> needs a passed check` |
+| The dependencies of a task cannot form a cycle. | `<id> already waits on <id>` (the task that closes the cycle, then the task you change) |

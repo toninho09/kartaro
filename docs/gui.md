@@ -5,11 +5,13 @@
 Code:
 - `crates/gui/src/lib.rs`: window start, assets, themes.
 - `crates/gui/src/app.rs`: state, data, actions, header and toast.
-- `crates/gui/src/app/`: views. `sidebar.rs`, `board.rs` (columns and cards), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`.
+- `crates/gui/src/app/`: views. `sidebar.rs`, `projects.rs` (pins, groups, project search and delete, G-93), `board.rs` (columns and cards), `inbox.rs` (the "Waiting for me" feed), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`, `answer_window.rs` (the small answer window of the menu bar item), `quick_add.rs` (the small Quick add window).
 - `crates/gui/src/theme.rs`: themes, status and priority colors, extra icons. Colors: `crates/gui/themes/kartaro.json`.
+- `crates/gui/src/menubar.rs`: the menu bar item and the Dock badge.
 - `crates/gui/src/notify.rs`: notifications.
+- `crates/gui/src/terminal.rs`: the terminal view (PTY, grid drawing, keys, paste, selection, scroll). `crates/gui/src/app/terminals.rs`: the terminals in the sidebar, the main area and the dialogs (G-87).
 
-Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime_shaders`), `gpui-component` 1.0.0 (inputs, buttons, menus, theme), `gpui-kit-assets` 1.0.0 (Lucide icons).
+Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime_shaders`), `gpui-component` 1.0.0 (inputs, buttons, menus, theme), `gpui-kit-assets` 1.0.0 (Lucide icons), `objc2-app-kit` 0.3.2 (menu bar item, Dock badge).
 
 ## Layout
 
@@ -25,14 +27,21 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 ```
 
 - **Title bar**: integrated (G-10). The macOS window buttons sit on the sidebar. The header row moves the window.
-- **Header**: the view icon and name, the search box, "New card" and "⌘K".
-- **Sidebar** (220 px): "Waiting for me" with a count, the projects (colored square with the first letter, open task count), "New project", and "Settings" at the bottom.
-- **Waiting for me**: tasks in `awaiting_human` or `review` of all projects (`status:awaiting_human,review`).
-- The board is always visible. All work on an item happens in a dialog over the board (see [Dialogs](#dialogs)).
-- **Column header**: status dot, name, count and a "+" button. "+" opens the New card dialog with the status of that column.
-- **Columns**: the 7 fixed statuses, minimum 250 px wide. The board scrolls to the side. Each column is a `uniform_list` (virtual list, row height 86 px). Only visible cards render.
-- **Card**: line 1 the ID and the priority, line 2 the title, line 3 the tags and the owner (`Bot` or `User` icon). The selected card has an accent border. `Awaiting human` cards have an orange bar on the left. Cards that wait on unfinished tasks are dimmed and show a link icon.
-- **Errors**: a toast at the bottom right. It closes after 6 s (G-12).
+- **Header**: the view mark (the project mark on a project view) and name, on a project view the count of open cards in a pill, the search box (with the `/` key hint when it is empty), the bookmark menu of the saved filters, the "Group" menu, "New card", the pause button, "⌘K" as a key cap and the bell with a bubble that shows the count of unread activity (G-78). On a project view the mark is the colored square of the sidebar (G-59). On a project view the pause button sits left of "⌘K": it shows the `Pause` icon when the agents run and the `Play` icon when the project is paused, with the tooltip "Pause agents" or "Resume agents" (P-14). With the caret right after a prefix (for example `tag:` or `status:`), the search box shows up to 8 matching values under it (G-35, [search.md](search.md#autocomplete)). `↑`/`↓` move in the list, `Tab` or `Enter` complete the value and add a space, `Esc` closes the list (a second `Esc` clears the focus). With terms in the filter, a row under the header shows one chip per term with an `×` that removes the term, and a count next to the search box shows `"<filtered> of <total> cards"` (G-36). The total is the cards of the view without the filter.
+- **Sidebar** (220 px): the counts are pills (G-78); the active item has an accent tint and a bar on the left. "Waiting for me" with the count of the open questions in the question color (G-64), "My tasks" with a count, one item for each saved filter with a bookmark icon and a count (G-85), the projects (not archived; square with a gradient of the project color with the icon of the project, or with the first letter of the key when it has no icon; open task count; a paused project shows a `Pause` icon in place of the icon or the letter, tooltip "Agents paused"), "New project", and "Settings" at the bottom. Under the projects, the section TERMINALS lists the open terminals and "New terminal" (G-87). A right click on a project opens a menu (G-62): "Rename…" (a dialog with the name field), "Run agent" (G-91), "Icon" (Letter and the 12 icons) and "Color" (From key and the 8 colors), "Pin" or "Unpin", "Move to group" (each group, "New group…", "No group") and "Delete project…" (G-93).
+- **Organize the projects** (G-93): above the projects a field "Find a project" filters the project rows by name or key (no case). With text, a section with no match hides and a collapsed group shows its matches. `Enter` opens the first match; the `×` clears the field. The projects show in sections: PINNED (only when a project is pinned), one section for each group, then PROJECTS (the projects with no group). A pinned project leaves its group while it is pinned. The header of a group has a chevron, the name and the count of its projects; a click opens or closes the group. A right click on the header opens "Rename…", "Move up", "Move down" and "Delete group" (its projects go to PROJECTS). A drop of a project on a section header puts the project in that section; a drop on a group or on PROJECTS also unpins it. A drop on a project row reorders the projects and puts the dragged project in the section of the row. In a section, the projects keep the order of the board. The pins and the groups are in `config.toml`: `[gui] pinned = ["api"]` and `[[gui.groups]]` with `name`, `projects` (keys) and `collapsed`. A group name cannot be empty and is unique (`the group name cannot be empty`, `a group with the name '<name>' exists`). A key of an archived or deleted project does not show. The sidebar list scrolls when it is longer than the window; "Settings" stays at the bottom.
+- **Delete project** (G-93): "Delete project…" in the project menu or in Settings → Project opens a dialog: `Delete project <name>?`, the count of tasks (`N tasks, their comments and their files go away. This cannot be undone.`) and `Type <key> to confirm.` with a field. The "Delete project" button is enabled only when the field text is the key. The delete removes the project, its tasks and their files (`Service::delete_project` with `force`), and removes the key from the pins, the groups and the columns of `config.toml`. When the deleted project was open, the view goes to the first project.
+- **Waiting for me**: a feed of the open questions of the agents in all projects (G-64). Only the cards in `awaiting_human` with a question that has no answer are in the feed. The newest question is first. Each item shows the reference, the project, the agent, the age of the question, the title of the card, the description of the card (Markdown) and the answer form, the same form as the task dialog ([Answer form](#task-dialog)). **Send answer** writes the answer and the item leaves the feed. A click on the title opens the task dialog. The search box filters the feed by the card (title, tags, status and the other card fields, not the text of the question). The feed is a centered column, at most 760 px wide (G-78). The feed has no columns, no "Group" menu and no "New card" button. When no question is open, the feed shows "All clear" and "No question waits for you." under a green check.
+
+![Waiting for me feed](images/waiting-light.png)
+- **My tasks**: tasks of all projects that match `[gui] my_tasks_query` (default: `is:human is:open`). The sidebar shows the count. An empty query hides the view: no cards and no count.
+- **Saved filters** (G-85): `[[gui.views]]` in `config.toml`, each with `name` and `query`. Each saved filter is a view of all projects in the sidebar, as "My tasks", with the count of its tasks and the query as tooltip. A right click on the item opens a menu: "Edit…" (a dialog with the name and the query) and "Delete". The bookmark button next to the search box opens a menu: "Save current filter…" (a dialog that asks the name; disabled when the search box is empty) and one item for each saved filter. A click on an item puts its query in the search box of the current board. The name cannot be empty and is unique (`the filter name cannot be empty`, `a filter with the name '<name>' exists`).
+- The board, or the feed in "Waiting for me", is always visible. All work on an item happens in a dialog over it (see [Dialogs](#dialogs)).
+- **Column header**: status icon (G-78), name, count in a pill and a "+" button. The column has a gradient of the status color at the top. "+" opens the New card dialog with the status of that column. In a project view with a WIP limit, a 3 px bar under the `doing` header shows the number of cards against the limit, and the count pill is amber when the number of cards in `doing` of the project is at or above the limit; the tooltip is `WIP limit <n>` (P-17). The color uses all cards in `doing` of the project, not only the visible cards after the filter.
+- **Columns**: the 7 statuses, minimum 250 px wide. A column with no cards after the filter shows only its header (icon, name, count, `+`). The header sets the width, at least 120 px, so the name shows in full (G-34, G-79); during a drag, an empty column expands to 250 px while a card is over it. Done and Archived are collapsed to a 48 px strip in all projects and views: a status icon, the name in a vertical stack of letters and the count (the filtered count with a filter; for Archived, all archived cards of the view) in a small pill at the bottom (G-50). The strip has a soft background and a border in the status color. A click opens the column at the normal width; a click on its header closes it again. Archived shows only the last 10 cards that went into it, newest first (by `status_at`). Under its header, a search field finds older cards: the text matches the title, the ID or a tag (no case), and the column then shows all the matches. The board shortcuts (`j`, `n`, `x`…) do not work while this field has the focus. A hint under the field tells how it works: `The last 10 archived cards. Search to find older cards.` (more than 10), `Archived cards, newest first.` (10 or less) or `N of M archived cards match.` (with a search) (G-92). A right click on Done or Archived, open or collapsed, opens a menu: Done has "Archive N cards" (in a project view, all Done cards of the project, also the cards that the filter hides; in other views, the cards of the column). Archived has "Delete N cards" (the cards that the column shows) and, in a project view, "Delete all archived cards (N)" (all archived cards of the project). A confirmation dialog shows the count before the action runs (G-58, G-92). The cursor keys also open the column when the selection goes into it. The choice is only for the session and is not saved. During a drag, the strip expands to 250 px while a card is over it, and it receives the drop. The board scrolls to the side. Each column is a `uniform_list` (virtual list, row height 92 px). Only visible cards render. With a grouping, a column shows lanes in a virtual list of lane headers and cards: only the rows in view render (see [Swimlanes](#swimlanes)). The project board shows the visible columns in the order of `[gui.columns]` for the project (default: all 7 in the default order). A hidden column shows as a thin strip with the status icon, the count and the name in a vertical stack of letters; a click shows the column again and saves `config.toml` (G-30). A column hidden in `config.toml` stays hidden. The "My tasks" view shows all 7 columns. The "Waiting for me" feed has no columns (G-64). Hidden columns are skipped by the left/right cursor keys.
+- **Card**: a raised surface with a soft shadow; the hover adds a larger shadow (G-78). Line 1 the ID (mono font) and the priority bars (P0 is a red square with `!`), line 2 the title, line 3 the tags (each tag has a fixed color from its name), the steps count (for example `2/5` with a checklist icon, only when the task has steps), the subtasks count (for example `1/3` with a tree icon, only for a parent, P-30), the parent of a subtask (for example `api#1` with an arrow icon), the age in the current column (for example `3h`) and the owner. A click on a tag or on the priority adds `tag:<tag>` or `priority:P<n>` to the filter box, or removes the term when it is already there (G-33). An agent owner shows as a round avatar with the first letter and its name, in a fixed color from a hash of the name (G-32, G-78). The owner `human` shows the `User` icon in the accent color. The selected card has a ring and a glow. `Awaiting human` cards have an orange bar on the left and an orange tint. Cards that wait on unfinished tasks or subtasks are dimmed and show a link icon. A card with a code round whose check passed shows a check icon next to the line counts (P-29). A card in `review` shows Approve and Request changes (check and comment icons) on hover or when it is the selected card: Approve moves it to Done without opening the dialog; Request changes opens the dialog and puts the focus in the comment box (G-31). A card with an agent change, comment or work log line newer than the last time you opened it shows a small accent dot before the ID, tooltip "Changed by an agent" (G-43). A change of the user does not show the dot. Opening the task dialog clears the dot and saves `seen_at`. A card in `doing` whose lease is expired (more than 2 h without a signal from the owner agent, P-15) shows a warning-colored clock icon before the age; the tooltip is `No signal from <owner> for <age>`. A right click on a card opens the same menu as the "…" of the task dialog: "Copy reference", "Copy as Markdown", "Open in floating window", "Run agent" and "Send to agent" (G-63, G-86). Nothing moves by itself.
+- **Errors**: a toast at the bottom right with a warning icon in a tinted circle. It closes after 6 s (G-12). A confirmation shows the same toast with an information icon, for example "Copied" after a copy or "Moved back `api#3` to todo" after Undo (G-68).
+- **Window state**: the position and size of the board window and the last view (`project:<key>`, `waiting`, `my-tasks` or `view:<name>`) are in `[gui]` in `config.toml` (G-39). The GUI writes them at quit and uses the bounds at the next start when they cross a display. The last view applies after the first frame; `--project` and `--open` win over it. The scroll of the columns is not kept.
 
 ## Themes
 
@@ -43,19 +52,57 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 
 ![Board, light theme](images/board-light.png)
 
+## Swimlanes
+
+The "Group" menu of the header groups the cards of each column into lanes (G-29):
+
+- **None** (default): no lanes.
+- **Priority**: P0, P1, P2, P3, No priority.
+- **Owner**: You (owner `human`), then each agent in alphabetical order, then Unassigned.
+- **Tag**: each tag of the visible cards in alphabetical order, then No tag. A card with two tags shows in the two lanes.
+
+A lane that has no card does not show. The lane header has the name and the count of the cards in the lane. A card with two tags counts in each of its lanes. Cards keep the order of the column inside a lane. Drag and drop still works in the column. The choice is not saved: the next start shows None. The grouped column is one virtual list (G-70): the lane headers and the cards are its rows, and only the rows in view render. The cursor keys scroll to the selected card in its lane.
+
+![Swimlanes by priority](images/group-light.png)
+
 ## Dialogs
 
 The task, "New card", "Settings" and "New project" open as modal dialogs over the board (G-13, G-14).
 
 - Only one dialog shows at a time. A new dialog closes the open dialog first. The palette does not open while a dialog shows.
-- `Esc`, the close button or a click outside closes a dialog. A closed dialog does not save its fields: click "Save" first.
+- `Esc`, the close button or a click outside closes a dialog. A closed dialog does not save its fields; click "Save" first to keep the changes. When a field is edited, the dialog asks first (G-37).
+- When a field differs from its loaded value, the dialog does not close at once (G-37). The task dialog fields are title, description, tags, `waits_on` and steps. Text in the reply box, in the log box or in a comment in edit also counts. The "New card" dialog shows the question only when the title or the description has text. A field edit is a difference from the loaded value; the immediate property changes (status, priority, owner, human only) are not fields here.
+- The question is a "Discard changes?" layer inside the same dialog, with "Discard" and "Keep editing". "Keep editing" is the default button and `Enter` keeps editing. `Esc` closes the layer and keeps editing. "Discard" closes the dialog and drops the fields. The `Cancel` button of the "New card" dialog uses the same rule.
+- With edited fields, `j`/`k` or the up/down arrows show the same layer before they show another card of the column. "Discard" shows the other card at the new selection.
 
 ### Settings
 
-Sidebar "Settings" or the palette command "Settings" opens it.
+Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog has a list of pages on the left and the page on the right. The page body scrolls. Each section of a page is a rounded group with an icon and a title (G-78). Each change saves at once in `config.toml` or in the database, except the fields with a "Save" button.
 
-- **Appearance**: Light / Dark / System.
-- **Project** (when a project board shows): the "Agents can finish" switch, the linked repositories and "Link repository folder…".
+- **General**
+  - **My tasks**: the query field and "Save". Kartaro saves the query in `config.toml` (`[gui] my_tasks_query`). The view "My tasks" uses this query. The query uses the [search syntax](search.md).
+  - **Quick add**: the global shortcut record field (G-28, G-57). Kartaro saves the shortcut in `config.toml` (`[gui] quick_add_shortcut`). A click on the field starts the record: press a modifier and a key, for example `cmd-shift-k`, `ctrl-alt-space` or `cmd-f2`. At least one of `cmd`, `ctrl` or `alt` is necessary. The field shows the keys as key caps. `Esc` cancels the record, `Backspace` clears the shortcut and "Clear" turns it off. When macOS cannot register the shortcut (another app has it, or the key is not on the keyboard layout), an error toast shows, Kartaro does not save it and the old shortcut stays active.
+  - **Data**: the data folder (`KARTARO_HOME`) with "Open in Finder", the settings file `config.toml` with "Open config.toml" (Kartaro reads it at start), and the path of the database.
+  - **About**: the version of Kartaro.
+- **Appearance**: Light / Dark / System, and the "Celebration" switch for the confetti (default on, G-52, `[gui] celebrations`).
+- **Notifications**
+  - **Waiting for me**: one button for each status (G-16). The selected statuses are the statuses that wait for you. Kartaro saves the list in `config.toml` (`[gui] waiting_statuses`). The notifications, the Dock badge and the menu bar counters use this list. The view "Waiting for me" is a feed of open questions and does not use this list (G-64).
+  - **Alerts**: "Notifications" turns the macOS notifications on or off (default on, `[gui] notifications`). "Dock badge" turns the badge of the Dock icon on or off (default on, `[gui] dock_badge`). "Sounds" turns the system sounds on or off (default off, G-42, `[gui] sounds`).
+  - **Menu bar**: "Counters" shows or hides the counters next to the icon (default on, `[gui] menubar_counters`). The icon and its menu always stay. "Format" has one button for each format of the counters (G-75): "Code and number", "Name and number" and "Numbers" (`[gui] menubar_format`). The item of the menu bar changes at once.
+- **Agents**
+  - **Connect** (G-40): one line for each of `claude`, `codex`, `gemini` and `opencode` (G-89): the CLI name, its path when it is on the `PATH`, and the state from its config file (`Connected`, `Not connected` or `Unknown`). The config file is under `HOME`; `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME` change the folder, as in the CLIs. OpenCode has no `mcp add` command: "Connect" adds the entry `mcp.kartaro` (`{"type": "local", "command": [<kartaro>, "mcp"], "enabled": true}`) to `~/.config/opencode/opencode.json` and keeps the other keys. A file that is not plain JSON (for example with comments) does not change, and the line shows the error. Pi has no MCP, thus it has no line. Without `HOME`, the state is `Unknown`. "Connect" runs the command of `kartaro connect`. When the CLI is not on the `PATH`, the button is "Copy command" and copies the command to the clipboard. The result of the command, or "Copied", shows in the line. The GUI reads the `PATH` of the login shell one time at start (A-17). After 5 s the read stops and the GUI uses its own `PATH`.
+  - **Send to agent**: one prompt field for each agent of the board (`Service::agents()`): the empty field shows the default `Work on {ref} in Kartaro. Read the task with get_task, then move it to doing.` and "Save" writes the text in `[agent_prompts]` in `config.toml` (G-46). `{ref}` becomes the task reference.
+  - **Run agent** (G-86): three buttons for the terminal app (Terminal, iTerm2, Ghostty; `[gui] terminal_app`, default Terminal) and, for each CLI (Claude Code, Codex, Gemini CLI, OpenCode, Pi and the custom agent, G-89), two command fields: "In terminal" and "Headless". An empty field shows the default (`claude {prompt}` / `claude -p {prompt}`, `codex {prompt}` / `codex exec {prompt}`, `gemini -i {prompt}` / `gemini -p {prompt}`, `opencode --prompt {prompt}` / `opencode run {prompt}`, `pi {prompt}` / `pi -p {prompt}`, `<name> {prompt}` for the custom agent). "Save" writes `[agent_commands.<bin>]` in `config.toml`. `{prompt}` becomes the quoted prompt of the agent. The last line is "Custom agent": a name field and "Save". The name is the binary of the CLI, for example `aider`. "Save" writes `custom_agent` in `config.toml`, and the agent gets command fields and items in "Run agent". An empty name removes it. A name of a known CLI adds nothing.
+- **Terminals**: "Font size" (10 to 20 points, default 13, `[gui] terminal_font_size`) and "Idle after" (2 to 60 seconds, default 5, `[gui] terminal_idle_s`): after this time with no output, a terminal shows as idle, not as working (G-88). "Save" applies the value to the open terminals at once. A value out of the range gives an error and does not save.
+- **Sidebar**: the saved filters (G-85) and the project groups (G-93). Each line has "Move up", "Move down", "Change…" or "Rename…" and "Delete". A deleted group does not delete its projects. "New group…" adds a group. A dialog that this page opens goes back to Settings when you save.
+- **Project** (when a project board shows):
+  - **Look**: the Name field with "Save" (changes the name only; the key does not change), the Icon picker ("Letter" plus 12 icons; a click saves the icon in `projects.icon`, G-59) and the color swatches ("From key" plus 8 colors, G-62).
+  - **Sidebar**: "Place in the sidebar": Pinned, No group or a group (G-93).
+  - **Agents**: the "Pause agents" switch (P-14: `next_task` gives no task of the project), the "Agents can finish" switch, the "WIP limit for Doing" number with "Save" (0 = no limit, P-17), and the "Check command" field with the time limit in seconds and "Save" (empty command = no check, P-29).
+  - **Repositories**: the linked repositories and "Link repository folder…".
+  - **Archive and delete**: "Archive" (the project leaves the sidebar and the lists; the tasks stay) and "Delete project…", which opens the delete dialog of G-93 (type the key to confirm; the tasks go away too).
+- **Columns** (when a project board shows): one checkbox for each of the 7 statuses and up/down arrows for the visible columns. A checked column is visible; the list order is the board order. A board keeps at least one visible column: the checkbox of the last visible column is disabled. A hidden column shows as a thin strip on the board (G-30). Each change saves `[gui.columns]` in `config.toml` for the project. The full default order removes the project key.
+- **Archived projects** (when a project is archived): each line shows the name and an "Unarchive" button.
 
 ![Settings](images/settings-light.png)
 
@@ -67,6 +114,20 @@ Sidebar "New project" or the empty state button opens it.
 - **Key**: the GUI makes it from the name (`key_from_name` in `crates/core/src/model.rs`): lowercase ASCII words joined with `-`, accents removed. For example "Public API Gateway" gives `public-api-gateway`. The user can change it. After a change, the key does not follow the name. When the user clears the key, it follows the name again. Task IDs use the key, for example `public-api-gateway#12`.
 - `Enter` in a field or "Create project" creates the project, closes the dialog and shows the new board. An error (for example a key that exists) shows in the dialog.
 
+## Tooltips
+
+A hover over some parts of the board and the task dialog shows a short text (G-41):
+
+- The bot icon of a comment or of a change row of an agent: `Agent: claude`. The user icon: `Human`.
+- The link icon of a card that waits: `Waits on api#3, api#7`.
+- The age in the column: `3h in doing`.
+- A card with an expired lease: `No signal from claude for 3h`.
+- The `doing` column header in a project with a WIP limit: `WIP limit 3`.
+- The unread dot on a card: `Changed by an agent`.
+- "+" on a column and "New card": `New card`. "⌘K": `Command palette`.
+- A tag chip: `Filter by tag:api`. The priority: `Priority P1`.
+- The card title: the full title, only when the line is cut.
+
 ## Mouse
 
 The user can do all work with the mouse. The keyboard and the palette are shortcuts.
@@ -76,22 +137,48 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Create a project | Sidebar "New project": type the name (the key comes from the name), then "Create project". |
 | Link a repository | Settings → "Link repository folder…": the macOS folder dialog. The GUI links the git remote of that folder (or `path:<folder>` when it has no remote). |
 | Let agents finish tasks | Settings → "Agents can finish" switch. |
+| Set the WIP limit | Settings → "WIP limit for doing" number, then "Save". 0 = no limit. |
 | Change the theme | Settings → Light / Dark / System. |
+| Show the views | Sidebar "Waiting for me" or "My tasks"; the palette has "Go to Waiting for me" and "Go to My tasks". |
+| Change the "My tasks" query | Settings → "My tasks" query field, then "Save". |
+| Set the Quick add shortcut | Settings → "Quick add" shortcut field, then "Save". |
 | Add a card | "+" on a column or "New card": the New card dialog. |
-| Open a task | Click the card. |
+| Open a task | Click the card (a plain click also clears the selection). |
+| See the activity of the agents | Bell in the header, to the right of `⌘K`. |
+| Select several cards | Cmd-click a card to add or remove it. Shift-click a card selects the range in the column from the cursor. Press `x` to add or remove the focused card. `Esc` or "×" in the selection bar clears the selection. |
+| Batch actions | Header selection bar: "Move to", "Tag", "Priority", "Delete" (two clicks), "×" to clear. Drag a selected card to move all selected cards. |
 | Move a task | Drag the card, or the Status menu in the task dialog. |
 | Release a task | "Release" next to the owner in the task dialog. |
 | Edit a task | Task dialog fields, then "Save". |
+| Filter by tag or priority | Click a tag or the priority of a card: the filter box gets `tag:<tag>` or `priority:P<n>`, or loses the term when it is already there (G-33). |
+| Approve a review task | Task dialog "Approve", or the check button on the card (hover or selected). The task goes to Done. |
+| Request changes on a review task | Enter a comment in the task dialog. Select "Request changes" to save the comment and move the task to Todo. |
 | Priority, human only | Priority menu and "Human only" switch. They save at once. |
 | Delete a task | Task dialog "Delete", then "Click again to delete". |
-| Answer a question | The form in Activity: options, "Other answer…", then "Send answer". |
+| Answer a question | The form in the feed "Waiting for me", in the task dialog, or in Activity: options, "Other answer…", then "Send answer". |
 | Comment | The text area at the bottom, then "Comment". |
 | Close a dialog | "×" at the top, `Esc` or a click outside. |
 | Close an error | "×" on the toast. |
 
+### Selection
+
+Cmd-click a card to add or remove it from the batch selection. Shift-click a card selects the range in that column from the cursor to the clicked card. The key `x` adds or removes the focused card. `Esc` or the "×" button of the selection bar clears the selection. A plain click clears the selection and opens the task.
+
+![Selection bar](images/select-light.png)
+
+A selected card has a blue border and a check mark. While there is a selection, the header shows the selection bar: "N selected", "Move to" (status menu), "Tag", "Priority" (None, P0–P3), "Delete" and "×". The search box and "New card" hide while the selection is active.
+
+- **Move to** moves all selected cards to the end of the column of the status. A drag of a selected card moves all selected cards as one block to the drop place, in board order. The drop clears the selection.
+- **Tag** opens a dialog with one tag field and "Add tag" / "Remove tag". It adds the tag to or removes the tag from all selected cards. Each card is one `Service::toggle_tag` transaction, so an edit of the tags of an agent at the same time is not lost. The input stays plain text.
+- **Priority** sets the priority of all selected cards.
+- **Delete** needs two clicks ("Click again to delete N"). Then it deletes the selected cards.
+- Each card of a batch is one `Service::update_task` or `delete_task` call with `Actor::Human`: one transaction and one event per card (A-03). A batch action is not atomic as a whole. One `cmd-z` reverts the last batch move or field edit. It skips cards that changed since the batch.
+
 ## Empty state
 
-With no projects, the board shows "No projects yet" and a "New project" button.
+With no projects, the board shows "No projects yet" and three steps (G-45): (1) "Create a project" with a button that opens the New project dialog; (2) "Link a repository" with the path `Settings → Project → "Link repository folder…"` and no button, because the step needs a project; (3) "Connect an agent" with a button that opens Settings with the "Agents" section first.
+
+With a filter that matches no card, the board shows "No card matches the filter" and a "Clear filter" button in the center. "Clear filter" empties the search box (G-36). The same message shows in the "Waiting for me" feed when the filter matches no item.
 
 ## Task dialog
 
@@ -99,16 +186,34 @@ With no projects, the board shows "No projects yet" and a "New project" button.
 
 Open it with `Enter` or a click on a card.
 
-- Title: status dot, ID and project.
-- Title and description fields. The description shows as plain text.
-- **Properties**: Status (menu), Priority (menu: None, P0–P3), Owner with "Release", Human only (switch), Tags, Waits on (`api#3, api#7`). Status, priority, "Release" and "Human only" save at once.
-- "Save" saves title, tags, waits on and description. `Enter` in a one-line field also saves.
-- "Delete" needs two clicks. Then the dialog closes.
-- **Activity**: who created the task, then the comments, oldest first, with a `Bot` or `User` icon and the age. A question has an orange mark.
-- **Answer form**: when the task is in `awaiting_human`, the last question shows a form. Each question shows its header, the text, radios (one choice) or checkboxes (many choices) with the option descriptions, and an "Other answer…" field. "Send answer" sends all answers. The task goes back to `doing`. A rule error shows under the form.
-- Answered questions show the options. The selected options have the accent color and a check.
+- Title: status pill (icon and name in the status color, G-78), ID and project. The "…" button in this row has "Copy reference" (`api#12`), "Copy as Markdown" (G-38) and "Open in floating window" (G-48). The Markdown has the title as `# Title`; a line `ID · Status · Priority · Owner`; `Tags:` and `Waits on:` when they exist; `## Description` when the description is not empty; and `## Comments` with `- author · YYYY-MM-DD HH:MM UTC: text` for each comment. The export includes steps, questions, answers and the work log. Empty fields do not appear. After a copy, a toast shows "Copied". The same menu has "Run agent" (G-86) with one submenu for each agent: Claude Code, Codex, Gemini CLI, OpenCode, Pi and the custom agent of Settings (G-89). The submenu of an agent has "In terminal", "In Kartaro" (G-87) and "Headless". The items are disabled for a human-only or finished task. A click writes a script in `runs/` of the data folder and starts the command in the linked repo folder (A-21); without a folder, the toast is `Link the repository folder first`. A terminal run opens a window of the terminal app. A Kartaro run opens a terminal with the title `<bin> <ref>` in a tab of the task dialog (G-90); it uses the "In terminal" command. From the card menu or the palette, the task dialog opens first. When the app is not installed, the toast shows the error of the launcher, for example `cannot open Ghostty: …`. A headless run has no window and continues after the GUI quits: the output goes to `runs/<id>-<time>.log`, the work log gets `run of <bin> started (headless), log: <path>`, and at the end `kartaro log` adds `run of <bin> ended (exit <code>), log: <path>`. The agent claims the task itself. "Run agent" in the right-click menu of a project in the sidebar (G-91) has the same submenu for each agent, with "In terminal" and "In Kartaro" only. The agent starts in the repo folder with no prompt: `{prompt}` and the flag in front of it go out of the command (`gemini -i {prompt}` runs `gemini`). A headless run needs a prompt, thus the project menu has no "Headless". A Kartaro run opens the terminal `<bin> <key>` in the main area. The same menu has "Send to agent" with one item per agent of the board (G-46): a click copies the prompt of the agent with `{ref}` replaced by the task reference and shows the toast "Prompt copied for pi".
+- Title (large text) and description fields. The description has Edit and Preview, as a segmented control: Edit shows the input; Preview shows the rendered Markdown (headings, lists, inline code, code blocks with a background, links, emphasis). Code blocks have no syntax highlight. Links open in the browser. The dialog opens in Preview when the description is not empty. The inputs stay plain text. A task reference in the text (`api#12`, pattern `[a-z][a-z0-9_-]*#[0-9]+`) is a link in the style of the `Blocks` links; a click opens that task dialog. `#12` alone stays text (G-27).
+- **Attachments**: under the description, the attached files, oldest first, with a 72 px thumbnail for images (or a file icon), the name, the size and the local path (tooltip with the full path) and "Delete". A paste or a drop of an image or file on the description or the comment box copies the file to `files/` and inserts `![name](path)` for an image or `[name](path)` for another file at the cursor in that field. A file larger than 10 MB shows a toast (P-19).
+- **Properties**: each label has an icon (G-78). Status (menu with the status icons), Priority (menu: None, P0–P3; the value shows the priority bars), Owner with "Release", Human only (switch), Tags, Waits on (`api#3, api#7`), Steps, Parent (`api#3`; only for a task with no subtasks, P-30), Subtasks (only for a task with no parent: the finished count, one link with the status icon for each subtask, and "Add subtask", which opens the New card dialog for a subtask), Blocks (only when tasks wait on this one). The owner uses the same chip as the card (G-32). Status, priority, "Release" and "Human only" save at once. The IDs under Waits on and in Blocks are links. A click opens the dialog of that task, also when that task is not on the board.
+- **Steps**: one checkbox for each step, a field and "Add" for a new step, and an "×" button to remove a step. `Enter` in the step field adds the step. The changes save with "Save"; the GUI sends the whole list.
+- "Save" saves title, tags, waits on, parent, description and steps. `Enter` in a one-line field also saves.
+- "Delete" needs two clicks. Then the dialog closes. For a parent, the second click says `Click again to delete with <n> subtasks`: the subtasks go too.
+- A task in `review` has "Approve" and "Request changes" next to "Save" (G-31). "Approve" moves the task to `done` and closes the dialog. "Request changes" requires a comment, or a line note of the human added since the task entered `review` (G-81). It saves the comment and moves the task to `todo` in one transaction. The move clears the owner; the agent reads the reason in `get_task`. Without a comment and a line note, the toast is `Enter a comment or add a line note, then select Request changes.` Both use `Service::update_task` with `Actor::Human`.
+- **Activity**: one timeline with an avatar for each entry on a vertical line (G-78). The entries are the changes from `update_task`, the lines of the work log and the comments, in the order of the events, oldest first (G-84). The first line tells who created the task and when. Each entry has the avatar of the author and the age. The author of a comment or of a log line uses the same chip as the owner (G-32). A change line has the format `status todo→doing by claude · 2h ago`. A log line has the chip, the word "logged", the age and the text. A question has an orange avatar. The text of a note and of a question renders Markdown and task references are links (G-27). A `note` comment shows "Edit" and "Delete" on hover. "Edit" shows an input with "Save" and "Cancel". "Delete" needs two clicks ("Click again to delete"). An edited comment shows `(edited)` next to the age. Question and answer comments do not change. A log line has no edit and no delete: the log is append-only. The GUI does not write the log; agents (MCP `log`) and the CLI (`kartaro log`) write it (P-16, G-81).
 - The reply box is at the bottom of the dialog. It does not scroll with the body. It adds a comment.
 - With the focus on the dialog (not in a field), `j`/`k` or the up/down arrows show the next or the previous card of the same column. Click an empty part of the dialog to move the focus out of a field.
+
+### Code panel
+
+![Code panel](images/code-light.png)
+
+When the task has a code round (M-21) or a terminal (G-90), the dialog is wide and the right panel shows (G-80). The button in the dialog title (`+a −r`, or `Terminal` when the task has no code) hides and shows it. The wide dialog has the full window height. Its two sides scroll alone: many comments in the activity do not make the right panel taller, and the panel keeps the dialog height. Drag the line between the two sides to change their width: the task side is 420 to 900 px wide, and the right panel is at least 360 px wide. Kartaro does not save the width.
+
+The right panel has tabs (G-90): `Code` (when the task has a code round), then one tab for each terminal of the task (a terminal of "Run agent … In Kartaro"), with the state icon of G-88. The `+` at the end of the tab bar has one item for each agent: a click runs the agent in Kartaro for the task and selects its tab. It is disabled for a human-only or finished task. A terminal tab has a header (state, "Close") and the terminal. The terminal is the same as in the sidebar TERMINALS: closing the dialog does not stop it, and the task dialog shows it again. When the main area shows the same terminal, the main area shows `Shown in the task dialog`, because a terminal draws in one place only. The chosen tab stays when the task opens again; when its terminal is closed, the panel shows `Code`, else the first terminal, else it hides.
+
+- Header: the round menu (`Round 2 · claude-code · 1h ago`, newest first), the source (`feat/x → main` or `3 commits`), the counts and Unified / Split. Under it, the commit chips: "All" and one chip for each commit (`a1b2c3d subject`).
+- File list: each file with its counts. A click scrolls the diff to the file. An image file shows a 72 px thumbnail with the label "image"; a click shows the image large in the place of the diff: it fits the area, with "Back to the diff", its path and `Esc` to return (G-83). A file that does not show (binary, large, lock file or past 2 MB) is dimmed with "not shown". The "Viewed" check in the file header folds the file and adds a check in the list (session only).
+- Diff: syntax colors for Rust, TypeScript, TSX, JavaScript, Python, Go, TOML and Markdown.
+- Line notes: only in "All". A click on the `+` of a line opens a note box with "Add note" and "Cancel". For a note on many lines, select text over the lines with the mouse, then click the `+` at the end of the selection (G-82). The lines stay selected while the note box is open. A selection of more than 50 lines gives the toast "Select at most 50 lines for one note." The note shows under the last line with `lines 10-14`; Activity shows `on <file>:10-14` and all the quoted lines. "Add note" saves the note as a comment at once (G-81). It shows under its line and in Activity, where "Edit" and "Delete" work as for other comments. A note box with text counts as an unsaved change.
+- In Activity, a line note shows `on <file>:<line> · round <n>` and the quoted line with a green (new side) or red (old side) bar.
+- A card shows `+a −r` of the latest round.
+
+![An image of the round, large](images/code-image-light.png)
 
 ## New card dialog
 
@@ -116,7 +221,12 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 
 - The same fields as the task dialog: title, description, Status, Priority, Human only, Tags, Waits on.
 - The title is required. An error shows in the dialog.
+- "Add subtask" in the task dialog opens it with the title "New subtask of `<id>`". The card goes to the project of the parent.
 - "Create card" or `Enter` in a one-line field creates the card. The dialog closes and the board selects the new card.
+
+## Floating window
+
+The floating window follows one card in a window of 320×400 px that stays above the other apps (G-48). Open it with "Open in floating window" in the "…" menu of the task dialog, or with the command palette command "Open in floating window" for the selected card. It shows the title, the status, the owner, the age of the last change, and the last 20 comments and log lines in time order. The list updates with each sync of the board and after each change from the GUI. A click on the title shows the card dialog in the board. "×" or Escape closes the window. There is one window: opening another card replaces its content.
 
 ## Keyboard
 
@@ -128,9 +238,19 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 | `/` | Focus the search box. |
 | `m` | Palette with "Move to ..." commands. |
 | `i` | Show "Waiting for me". |
+| `u` | Show "My tasks". |
+| `cmd-z` | Undo the last human change of a card (move or field edit). |
+| `x` | Add or remove the focused card from the batch selection. |
 | `cmd-k` | Command palette. |
-| `Esc` | Close the palette or the dialog. |
-| `cmd-q` | Quit. |
+| `?` or `cmd-/` | Keyboard shortcuts dialog. |
+| `Esc` | Close the palette or the dialog, or clear the batch selection. |
+| `cmd-q` | Quit. With running terminals, a dialog asks first (G-87). |
+
+In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, `Enter`, `m` and `x`. `n` shows the toast "select a project first" (G-64).
+
+`?` or `cmd-/` opens the "Keyboard shortcuts" dialog. It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card), Palette (`up`/`down` and `Enter`) and General. The palette also has the item "Keyboard shortcuts". `Esc` closes the dialog.
+
+![Keyboard shortcuts dialog](images/help-light.png)
 
 ## Command palette
 
@@ -140,11 +260,19 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - Release the card (move to `todo`, clear the owner).
 - Toggle human-only.
 - Set or clear the priority.
-- Go to a project or to "Waiting for me".
+- Go to a project, to "Waiting for me" or to "My tasks".
+- Open view `<name>` and Apply filter `<name>` for each saved filter (G-85).
+- Run agent: `<CLI> in terminal`, `<CLI> in Kartaro` or `<CLI> headless` for the selected card (G-86, G-87).
+- New terminal, and Go to terminal `<name>` for each open terminal (G-87).
+- Move project up / Move project down (the current project).
 - New card.
+- Undo last change.
 - Toggle `agents_can_finish` of the current project.
+- Pause agents in `<project>` or Resume agents in `<project>` (the current project).
 - Theme: Light, Dark or System.
 - Settings.
+
+![Command palette](images/palette-light.png)
 
 ## Drag and drop
 
@@ -152,22 +280,101 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - A drop on a card puts the dragged card before it. A line above the card shows the drop place.
 - A drop on the empty part of a column moves the card to that column.
 - The new `position` is the middle value between the neighbours.
+- Drag a project row in the sidebar to reorder the projects. A drop on a row puts the project before it. A drop below the last project moves it to the end. Archived projects do not count in the order.
+
+## Undo
+
+`cmd-z` or "Undo last change" in the palette reverts the last human change of a card: a move (status and position) or a field edit (title, description, tags, priority, waits on, human-only). The stack keeps all changes of the session, newest last. Each undo is a normal `Service::update_task` with `Actor::Human` and records an event.
+
+An undo runs only when the card still has the values that the change set. If an agent moved the card or changed the same field since, the undo does nothing and shows "api#12 moved since; nothing to undo" (or "changed since"). A move undo shows "Moved back api#12 to Todo"; an edit undo shows "Restored api#12".
+
+## Quick add
+
+The global shortcut from `[gui] quick_add_shortcut` opens a small window in the style of the answer window (G-28). It has a title field, a project selector and an "Add" button. `Enter` or "Add" makes the card in the project and closes the window. The new card has the status `backlog`. `Esc` or a click outside of the window closes it without a card.
+
+![Quick add window](images/quick-add-light.png)
+
+The default project is the project of the current board. The selector shows the name of each project and changes it for this window. An error shows in the window and the window stays open. The shortcut is off by default. Settings → "Quick add" sets it. The field shows the keys as key caps (for example ⌘ ⇧ K). A click on the field starts the record: the field shows "Press the keys…" and the next key combination with cmd, ctrl or alt becomes the shortcut. `Esc` cancels the record. `Backspace` clears the shortcut. "Clear" turns it off (G-57).
+
+## Activity
+
+The bell in the header, to the right of `⌘K`, opens the activity panel (G-44). It shows the unread count. The items are the recent agent activity of all projects: changes from `task_changes` with `actor_kind = 'agent'` and comments with `author_kind = 'agent'`. Changes of the user do not show. The panel shows the last 100 items, newest first, for example `pi moved api#12 todo→doing · 2h ago`, `codex commented on api#7 · 1h ago` or `pi asks you on api#9`.
+
+The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or `review`). A click on an item opens the task dialog of that task. A click outside the panel closes it (G-54). Opening and closing the panel (the bell, a click on an item or a click outside) mark all items as read and save the time in `[gui] activity_seen_at` in `config.toml`. `make shot ACTIVITY=1` shows the open panel.
+
+![Activity panel](images/activity-light.png)
 
 ## Notifications
 
-When the event feed shows a task that moved to `awaiting_human` ("<id> asks you") or `review` ("<id> is ready for review"), the GUI sends a macOS notification.
+When the event feed shows a task that moved to a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`), the GUI sends a macOS notification. For `awaiting_human`, the title is "<id> asks you" and the text is the first open question. For `review`, the title is "<id> is ready for review" and the text is the title of the task. For each other status, the title is "<id> is <status>" and the text is the title of the task.
 The GUI does not notify about changes that the user made in the same window.
+Settings → Notifications → "Notifications" turns them off (`[gui] notifications`, G-94).
+A click on the notification does not open the task (G-26). The binary has no app bundle; `UNUserNotificationCenter` needs a bundle identifier and aborts without one. Use the menu bar item to open a task.
+
+## Sounds and celebration
+
+The sounds are off by default. Settings → Notifications → "Sounds" turns them on (`[gui] sounds`, G-42). The GUI plays macOS system sounds: "Pop" when an agent moves a task to `awaiting_human`, "Glass" when an agent moves a task to `review`, and "Blow" when the lease of a task in `doing` expires. A change keeps the owner: a move with no agent owner and a move that the user makes in the GUI do not play a sound. A lease expiry plays one sound. The GUI tests the lease expiry on each poll tick, without a change of the database.
+
+When a move of the user empties the `review` column of the board, the window shows 1.5 s of confetti. The count of the column has no filter from the search box: a card that the search box hides is still in `review` (G-69). The confetti is drawn with a GPUI `canvas`; there is no image file and no new dependency. The celebration is on by default. Settings → Appearance → "Celebration" turns it off (`[gui] celebrations`, G-42).
+
+## Terminals
+
+The sidebar section TERMINALS has one item for each open terminal and "New terminal" (G-87).
+
+- "New terminal" starts the login shell of the user. The folder is the linked repo folder of the current project, else the home folder. The name is the name of the folder.
+- A click on an item shows the terminal in the main area, in the place of the board. The header shows the state icon, the name, the state (see below) and "Close". A click on a project or a view shows the board again. The process continues when the terminal is not visible.
+- The terminal gets all keys except the cmd shortcuts of the app. Escape, tab and shift-tab go to the program (completion in the shell), not to the focus of the window. cmd-c copies the selection and cmd-v pastes.
+- When the process ends, the item shows `exited` and the terminal stays open with its text. "Close" removes it.
+- Each item shows the state of its terminal (G-88). The first state that applies is used:
+  1. **Exited**: a muted terminal icon and `exited`.
+  2. **Waits for your answer**: the task of a "Run agent" in Kartaro is in `awaiting_human`. A bell icon in the question color that pulses.
+  3. **Needs you**: the program rang the bell (`BEL`). A bell icon in the question color. The bell pulses. Input in the terminal or a click on the item clears it.
+  4. **Working**: output in the last 5 s. A green loader icon that turns.
+  5. **Idle**: no output for 5 s. A muted terminal icon that does not move.
+- An accent dot shows when a terminal that is not visible has new output.
+- The item of a "Run agent" in Kartaro also shows the mark of its project (G-91), tooltip the project name. A free shell from "New terminal" shows no project mark.
+- The item of a "Run agent" in Kartaro for a task also shows the status icon of its task. A `doing` task with an expired lease (P-15) shows a warning clock. Kartaro reads the status at each reload of the board.
+- The tooltip of the item and the header of the terminal show the state, the task status and the title that the program sets (OSC 0 or 2).
+- A terminal that rang the bell counts in "Waiting for me" and in the Dock badge. "Waiting for me" shows it at the top of the feed with "Open terminal". The menu bar item has `<name> · needs you`, and a click shows the terminal. A terminal whose task waits for an answer counts only one time, as the question.
+- Claude Code rings the bell when it waits for you only with the setting `preferredNotifChannel` set to `terminal_bell` (`claude config set --global preferredNotifChannel terminal_bell`).
+- A right click on an item has "Rename…" and "Close". "Close" on a running terminal asks first, then sends SIGHUP to the process.
+- The terminal has the keyboard: the shortcuts of the board do not work in it. `cmd-c` copies the selection, `cmd-v` pastes (bracketed paste when the program asks for it). The other `cmd` shortcuts (`cmd-k`, `cmd-q`) stay with the app. Option is Meta (`option-b` sends `ESC b`).
+- Mouse: drag selects, a double click selects a word, a triple click selects a line. The wheel scrolls the history (10,000 lines). In a full screen program (`less`, `vim`), the wheel sends arrow keys.
+- Colors: the 16 ANSI colors come from the theme; 256 colors and true color work. The font is the mono font of the theme, 13 px.
+- `cmd-q` or "Quit Kartaro" with running terminals shows "Quit Kartaro?" with the count. "Quit" stops the processes (SIGHUP) and waits for at most 1 s. The terminals do not open again after a restart.
+- `--screenshot --open terminal` opens a new terminal before the capture (`make shot OPEN=terminal`).
+
+## Menu bar and Dock
+
+Kartaro has an item in the macOS menu bar (G-15): the kanban symbol and one counter for each status of `[gui] waiting_statuses` that has cards, in board order (G-75). A status with no cards gives no counter. The tooltip of the item gives the name of each status, for example "Awaiting human: 2, Review: 5". `[gui] menubar_format` gives the text of the counters: `code` (the default) shows a code and the number, for example `A2 R5 ✓3` (`B`, `T`, `D`, `A`, `R` and `X` for Backlog, Todo, Doing, Awaiting human, Review and Archived, and `✓` for Done); `name` shows the name and the number, for example `Awaiting human 2 · Review 5 · Done 3`; `number` shows only the numbers, for example `2 · 5 · 3`. The symbol is the template PNG in `crates/gui/assets/menubar.png`, so it follows the light and dark menu bar (G-61). The total of the counters is the badge of the Dock icon. Settings → Notifications turns off the counters (`[gui] menubar_counters`; the symbol stays) and the badge (`[gui] dock_badge`) (G-94). Kartaro makes the item after the first frame of the board window. The Dock icon is the PNG in `crates/gui/assets/icon.png` (G-60): the accent square with the kanban symbol. The binary has no app bundle, so `menubar::set_app_icon` sets the icon with `NSApplication::setApplicationIconImage`.
+
+The menu of the item shows the cards that wait for you, up to 20. Each line has the reference, the reason ("asks you", "is ready for review") and the title. A click on a card with the status `awaiting_human` opens a small window under the item (G-17). A click on a card of another status opens the "Waiting for me" view and the task dialog of that card.
+
+- **Show Kartaro**: shows the window.
+- **Quit Kartaro**: quits the app (the same as ⌘Q). With running terminals, the board window shows and asks first (G-87).
+
+The small answer window has the reference, the project, the title and the answer form of the first open question of the card, the same form as the task dialog. **Send answer** writes the answer and closes the window. `Esc` or a click outside of the window closes it. **Open in Kartaro** closes the window and opens the "Waiting for me" view with the task dialog. The window does not need the board window: the board window can stay hidden.
+
+The close button hides the board window. It does not quit the app and the app stays active. The item in the menu bar stays. A click on the Dock icon or on **Show Kartaro** shows the window again. When the list `waiting_statuses` is empty, or when no status of the list has cards, the item shows only the symbol. The view "Waiting for me" does not use the list (G-64).
+
+## Orders from the CLI
+
+The GUI binds `$KARTARO_HOME/gui.sock` at start with mode 0600 (A-16). The socket takes one text line per connection and replies one line: `open <reference>`, `focus` and `show`. A request line has a maximum of 1024 bytes. The GUI holds a lock on `$KARTARO_HOME/gui.lock` while it runs. A second `kartaro` process cannot take the lock: it sends `show` on the socket and quits, also when the first GUI does not reply in time. The first GUI does the same as for a click on the Dock icon: it comes to the front (G-65).
+
+For `open <reference>`, the GUI shows the board window when it is hidden (G-15), opens the task dialog through `open_reference` (a task outside the board included), and brings the window to the front. An old socket file gives a failed connection: the CLI then starts the GUI.
 
 ## Sync with agents
 
-See [architecture.md](architecture.md#change-detection). The GUI checks every 100 ms and reloads the projects, the visible columns, and the open task.
+See [architecture.md](architecture.md#change-detection). The GUI checks every 50 ms and reloads the projects, the menu bar item, the counts, the activity, and the open task. After a write, the GUI changes only the cards of the tasks in the events of the write when the view is one project with no filter (G-66). A filter, the views "My tasks" and "Waiting for me", an event of a project, and a cursor that is too old read the full board. The result is the same. The full read costs more time.
+
+A render runs no SQL (G-67). The reload reads the agent names for the "Send to agent" prompts. Settings reads its lists of projects when it opens and at each reload while it is open. The menu bar item changes only when its cards, its counters or its format change.
 
 ## Screenshots
 
 Builds with the `screenshot` feature can save a PNG of the window. GPUI draws the frame to an image (`Window::render_to_image`), so macOS screen recording permission is not necessary.
 
 - `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
-- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|new-project] [--theme <theme>]` saves one PNG, then quits.
+- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|new-project|help|quick-add|my-tasks|waiting|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
 - `make shot`, `make docs-shots`: see [development.md](development.md#screenshots).
 
 ## Start time

@@ -1,7 +1,50 @@
 //! Compact text replies for agents.
 
-use kartaro_core::{Comment, CommentKind, Task, TaskDetail, age, now};
+use kartaro_core::{
+    CodeRound, Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, lease_expired, now, size_text,
+};
 use std::fmt::Write;
+
+/// One line for each task of `wait_for_tasks`: `api#7 doing→review`, or `api#7 timeout`.
+pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
+    results
+        .iter()
+        .map(|(reference, old, new)| match new {
+            Some(new) => format!("{reference} {}→{}", old.as_str(), new.as_str()),
+            None => format!("{reference} timeout"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The reply of `heartbeat`: `lease of api#12 renews for 2h` (P-15).
+pub fn heartbeat(reference: &str) -> String {
+    format!("lease of {reference} renews for {}h", LEASE_SECS / 3600)
+}
+
+/// The reply of `focus` (G-47).
+pub fn focus(reference: Option<&str>) -> String {
+    match reference {
+        Some(r) => format!("the human is looking at {r}"),
+        None => "no card open".into(),
+    }
+}
+
+/// The reply of `log`: `logged api#12` (P-16).
+pub fn logged(reference: &str) -> String {
+    format!("logged {reference}")
+}
+
+/// The reply of `delete_attachment`: `attachment #3 deleted from api#12` (P-19).
+pub fn attachment_deleted(reference: &str, attachment_id: i64) -> String {
+    format!("attachment #{attachment_id} deleted from {reference}")
+}
+
+/// The UTC time of a timestamp as `HH:MM`.
+fn hhmm(ts: i64) -> String {
+    let secs = ts.rem_euclid(86_400);
+    format!("{:02}:{:02}", secs / 3600, (secs % 3600) / 60)
+}
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
 /// Fields with default values are left out.
@@ -24,10 +67,36 @@ pub fn task_line(t: &Task) -> String {
         let state = if t.waiting { "waiting" } else { "ready" };
         let _ = write!(s, "  waits_on:{} ({state})", t.waits_on.join(","));
     }
+    if let Some(p) = &t.parent {
+        let _ = write!(s, "  parent:{p}");
+    }
+    if t.children.1 > 0 {
+        let _ = write!(s, "  subtasks:{}/{}", t.children.0, t.children.1);
+    }
     if t.comments > 0 {
         let _ = write!(s, "  comments:{}", t.comments);
     }
     s
+}
+
+/// One code round: `round 2 · branch feat/x (base main) · 3 commits · 5 files +120 −30`.
+pub fn round_line(r: &CodeRound) -> String {
+    let source = match (&r.branch, &r.base) {
+        (Some(branch), Some(base)) => format!("branch {branch} (base {base})"),
+        _ => {
+            let shas: Vec<&str> = r.commits.iter().map(|c| c.sha.get(..7).unwrap_or(&c.sha)).collect();
+            format!("commits {}", shas.join(" "))
+        }
+    };
+    let n = r.commits.len();
+    let commits = if n == 1 { "1 commit".to_string() } else { format!("{n} commits") };
+    let files = r.files.len();
+    let files = if files == 1 { "1 file".to_string() } else { format!("{files} files") };
+    let mut line = format!("round {} · {source} · {commits} · {files} +{} −{}", r.round, r.added, r.removed);
+    if let Some(secs) = r.check_secs {
+        let _ = write!(line, " · check passed ({secs} s)");
+    }
+    line
 }
 
 /// The task line, the description and the comments.
@@ -35,8 +104,52 @@ pub fn task_detail(d: &TaskDetail) -> String {
     let now = now();
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
+    let _ = write!(s, "\nin {} for {}", d.task.status, age(d.task.status_at, now));
+    // The warning is only for a task in doing (P-15).
+    let expired = (d.task.status == Status::Doing)
+        .then_some(d.task.lease_at)
+        .flatten()
+        .filter(|lease| lease_expired(*lease, now));
+    if let (Some(owner), Some(lease)) = (&d.task.owner, expired) {
+        let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
+    }
+    if !d.blocks.is_empty() {
+        let list: Vec<String> = d.blocks.iter().map(|b| format!("{} ({})", b.reference, b.status)).collect();
+        let _ = write!(s, "\nblocks: {}", list.join(", "));
+    }
+    if !d.subtasks.is_empty() {
+        s.push_str("\nsubtasks:");
+        for t in &d.subtasks {
+            let _ = write!(s, "\n- {} [{}] {}", t.reference, t.status, t.title);
+        }
+    }
+    if !d.changes.is_empty() {
+        s.push_str("\nchanges:");
+        for c in d.changes.iter().take(5) {
+            let _ = write!(s, "\n- {}", c.line(now));
+        }
+    }
     if !d.task.description.trim().is_empty() {
         let _ = write!(s, "\n\n{}", d.task.description.trim());
+    }
+    if !d.attachments.is_empty() {
+        s.push_str("\n\nfiles:");
+        for a in &d.attachments {
+            let _ = write!(s, "\n- #{} {} ({}, {})", a.id, a.file, a.name, size_text(a.size));
+        }
+    }
+    if !d.rounds.is_empty() {
+        s.push_str("\n\ncode:");
+        for r in &d.rounds {
+            let _ = write!(s, "\n- {}", round_line(r));
+        }
+    }
+    if !d.task.steps.is_empty() {
+        s.push_str("\n\nsteps:");
+        for step in &d.task.steps {
+            let mark = if step.done { "x" } else { " " };
+            let _ = write!(s, "\n- [{mark}] {}", step.text);
+        }
     }
     if !d.comment_list.is_empty() {
         s.push_str("\n\ncomments:");
@@ -46,28 +159,99 @@ pub fn task_detail(d: &TaskDetail) -> String {
                 CommentKind::Question => " QUESTION",
                 CommentKind::Answer => " ANSWER",
             };
-            if c.questions.is_empty() {
+            let edited = if c.edited_at.is_some() { " (edited)" } else { "" };
+            let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}", c.id, c.author, age(c.created_at, now));
+            // A line note: the place, then each quoted code line, then the body on its own line.
+            if let Some(at) = &c.note {
+                let _ = write!(s, " on {}:{} (round {}):", at.path, at.lines(), at.round);
+                for line in at.code.lines() {
+                    let _ = write!(s, "\n  > {}", line.trim_end());
+                }
+                let _ = write!(s, "\n  {}", c.body.trim().replace('\n', "\n  "));
+                continue;
+            }
+            // The lines of the comment: the value of each question for an answer, the questions
+            // of a question comment, or only the body when there is no structured content.
+            let mut lines = Vec::new();
+            if c.kind == CommentKind::Answer && !c.answers.is_empty() {
+                if let Some(question) = kartaro_core::question_of(&d.comment_list, c.id) {
+                    lines = answer_lines(&question.questions, c);
+                }
+            } else if !c.questions.is_empty() {
+                lines = c
+                    .questions
+                    .iter()
+                    .enumerate()
+                    .map(|(i, q)| {
+                        let mut line = format!("{}. {}", i + 1, question_line(q));
+                        if !q.options.is_empty() {
+                            let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
+                            let many = if q.multi_select { " (multi)" } else { "" };
+                            let _ = write!(line, " [options{many}: {}]", labels.join(" | "));
+                        }
+                        line
+                    })
+                    .collect();
+            }
+            let _ = write!(s, ":");
+            if lines.is_empty() {
                 let body = c.body.trim().replace('\n', "\n  ");
-                let _ = write!(s, "\n- {} {} ago{kind}: {body}", c.author, age(c.created_at, now));
+                let _ = write!(s, " {body}");
             } else {
-                let _ = write!(s, "\n- {} {} ago{kind}:", c.author, age(c.created_at, now));
-                for (i, q) in c.questions.iter().enumerate() {
-                    let _ = write!(s, "\n  {}. {}", i + 1, question_line(q));
-                    if !q.options.is_empty() {
-                        let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
-                        let many = if q.multi_select { " (multi)" } else { "" };
-                        let _ = write!(s, " [options{many}: {}]", labels.join(" | "));
-                    }
+                for line in lines {
+                    let _ = write!(s, "\n  {line}");
                 }
             }
+        }
+    }
+    if !d.logs.is_empty() {
+        s.push_str("\n\nLog:");
+        for entry in &d.logs {
+            let body = entry.body.trim().replace('\n', "\n  ");
+            let _ = write!(s, "\n- {} {} {body}", entry.author, hhmm(entry.created_at));
         }
     }
     s
 }
 
+/// `api#3 comment #12 updated` (or another verb).
+pub fn comment_changed(reference: &str, comment_id: i64, verb: &str) -> String {
+    format!("{reference} comment #{comment_id} {verb}")
+}
+
 /// `[Header] question`, or only the question when it has no header.
 fn question_line(q: &kartaro_core::Question) -> String {
     if q.header.is_empty() { q.question.trim().to_string() } else { format!("[{}] {}", q.header, q.question.trim()) }
+}
+
+/// The lines of an answer, one for each question:
+/// `1. [Auth] Which timeout? → 60 min; other: text`.
+fn answer_lines(questions: &[kartaro_core::Question], answer: &Comment) -> Vec<String> {
+    questions
+        .iter()
+        .zip(&answer.answers)
+        .enumerate()
+        .map(|(i, (q, a))| {
+            let mut value = a.selected.join(", ");
+            if let Some(other) = &a.other {
+                if !value.is_empty() {
+                    value.push_str("; ");
+                }
+                let _ = write!(value, "other: {other}");
+            }
+            format!("{}. {} → {value}", i + 1, question_line(q))
+        })
+        .collect()
+}
+
+/// The human moved the card out of `awaiting_human` without an answer.
+pub fn left_awaiting_human(reference: &str) -> String {
+    format!("{reference} left awaiting_human without an answer")
+}
+
+/// The task is in `awaiting_human` but has no question comment (M-19).
+pub fn no_question(reference: &str) -> String {
+    format!("{reference} has no question to answer")
 }
 
 /// The answer to the last question, one line for each question:
@@ -79,15 +263,8 @@ pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String
         let _ = write!(s, " {}", answer.body.trim());
         return s;
     }
-    for (i, (q, a)) in question.questions.iter().zip(&answer.answers).enumerate() {
-        let mut value = a.selected.join(", ");
-        if let Some(other) = &a.other {
-            if !value.is_empty() {
-                value.push_str("; ");
-            }
-            let _ = write!(value, "other: {other}");
-        }
-        let _ = write!(s, "\n{}. {} → {value}", i + 1, question_line(q));
+    for line in answer_lines(&question.questions, answer) {
+        let _ = write!(s, "\n{line}");
     }
     s
 }

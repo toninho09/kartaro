@@ -1,89 +1,78 @@
-//! Agent questions in the task dialog: the answer form for the open question,
+//! Agent questions: the answer form for the open question (a view that the task dialog shows),
 //! and the read-only view of answered questions.
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::Input;
+use gpui_component::input::{Input, InputState};
 use gpui_component::radio::Radio;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{Answer, Comment, Question};
+use kartaro_core::{Answer, Comment, Question, TaskDetail};
 
 use super::KartaroApp;
+use super::detail::rich_text;
+use crate::theme;
 
-/// The selections of the answer form. It belongs to one question comment.
+/// The events of the answer form.
+pub(super) enum AnswerFormEvent {
+    /// The core accepted the answers.
+    Sent,
+}
+
+/// The form for the open question of one task: for each question, radios or checkboxes and an
+/// "Other" field, then "Send answer". The core checks the answers.
 pub(super) struct AnswerForm {
-    comment_id: i64,
+    /// The board view. It sends the answers to the core.
+    app: WeakEntity<KartaroApp>,
+    reference: SharedString,
+    /// The id of the question comment.
+    pub(super) comment_id: i64,
+    questions: Vec<Question>,
     /// For each question, the indexes of the selected options.
     selected: Vec<Vec<usize>>,
+    /// The "Other" field of each question.
+    others: Vec<Entity<InputState>>,
+    /// The last error of "Send answer".
     error: Option<SharedString>,
 }
 
-impl KartaroApp {
-    /// The form for the open question: radios or checkboxes, an "Other" field for each question,
-    /// and "Send answer".
-    pub(super) fn render_answer_form(&mut self, c: &Comment, cx: &mut Context<Self>) -> AnyElement {
-        let form = self.answer_form.as_ref().filter(|f| f.comment_id == c.id);
-        let error = form.and_then(|f| f.error.clone());
-        let mut list = v_flex().gap_3().pt_1();
-        for (qi, q) in c.questions.iter().enumerate() {
-            let selected = form.and_then(|f| f.selected.get(qi)).cloned().unwrap_or_default();
-            let mut options = v_flex().gap_1p5();
-            for (oi, o) in q.options.iter().enumerate() {
-                let checked = selected.contains(&oi);
-                let id = ("answer", qi * 10 + oi);
-                let multi = q.multi_select;
-                let n = c.questions.len();
-                let cid = c.id;
-                let on_click = cx.listener(move |this, _: &bool, _, cx| this.toggle_option(cid, n, qi, oi, multi, cx));
-                let description = (!o.description.is_empty())
-                    .then(|| div().text_xs().text_color(cx.theme().muted_foreground).child(o.description.clone()));
-                options = if multi {
-                    options.child(
-                        Checkbox::new(id)
-                            .label(o.label.clone())
-                            .checked(checked)
-                            .children(description)
-                            .on_click(on_click),
-                    )
-                } else {
-                    options.child(
-                        Radio::new(id).label(o.label.clone()).checked(checked).children(description).on_click(on_click),
-                    )
-                };
-            }
-            list = list.child(
-                v_flex()
-                    .gap_2()
-                    .child(question_title(q, cx))
-                    .child(options)
-                    .child(Input::new(&self.answer_others[qi]).small()),
-            );
+impl AnswerForm {
+    /// Makes the form for the questions of the comment `c` of the task `reference`.
+    pub(super) fn new(
+        app: WeakEntity<KartaroApp>,
+        reference: &str,
+        c: &Comment,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let others =
+            c.questions.iter().map(|_| cx.new(|cx| InputState::new(window, cx).placeholder("Other answer…"))).collect();
+        Self {
+            app,
+            reference: reference.to_string().into(),
+            comment_id: c.id,
+            questions: c.questions.clone(),
+            selected: vec![Vec::new(); c.questions.len()],
+            others,
+            error: None,
         }
-        list.children(error.map(|e| div().text_sm().text_color(cx.theme().danger).child(e)))
-            .child(
-                h_flex().child(
-                    Button::new("send-answer")
-                        .icon(IconName::Check)
-                        .label("Send answer")
-                        .primary()
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| this.send_answer(window, cx))),
-                ),
-            )
-            .into_any_element()
     }
 
-    fn toggle_option(&mut self, comment_id: i64, n: usize, qi: usize, oi: usize, multi: bool, cx: &mut Context<Self>) {
-        if self.answer_form.as_ref().is_none_or(|f| f.comment_id != comment_id) {
-            self.answer_form = Some(AnswerForm { comment_id, selected: vec![Vec::new(); n], error: None });
-        }
-        let Some(form) = &mut self.answer_form else { return };
-        let sel = &mut form.selected[qi];
+    /// `true` when an "Other" field has text. The board asks before it closes the form.
+    pub(super) fn has_text(&self, cx: &gpui::App) -> bool {
+        self.others.iter().any(|i| !i.read(cx).value().trim().is_empty())
+    }
+
+    /// Selects the option `oi` of the question `qi`, or clears it. A question with one choice
+    /// keeps one selected option.
+    fn toggle_option(&mut self, qi: usize, oi: usize, multi: bool, cx: &mut Context<Self>) {
+        let sel = &mut self.selected[qi];
         if let Some(p) = sel.iter().position(|&s| s == oi) {
-            sel.remove(p);
+            if multi {
+                sel.remove(p);
+            }
         } else {
             if !multi {
                 sel.clear();
@@ -91,53 +80,130 @@ impl KartaroApp {
             sel.push(oi);
             sel.sort_unstable();
         }
-        form.error = None;
+        self.error = None;
         cx.notify();
     }
 
-    /// Sends the answers of the form. The core checks them against the question.
-    fn send_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(d) = &self.detail else { return };
-        let Some(c) = d.comment_list.iter().rev().find(|c| c.kind == kartaro_core::CommentKind::Question) else {
-            return;
-        };
-        let (reference, cid) = (d.task.reference.clone(), c.id);
-        let form = self.answer_form.as_ref().filter(|f| f.comment_id == cid);
-        let answers: Vec<Answer> = c
+    /// Sends the answers. The core checks them against the questions.
+    fn send_answer(&mut self, cx: &mut Context<Self>) {
+        let answers: Vec<Answer> = self
             .questions
             .iter()
             .enumerate()
             .map(|(qi, q)| {
-                let selected = form
-                    .and_then(|f| f.selected.get(qi))
-                    .map(|s| s.iter().filter_map(|&oi| q.options.get(oi).map(|o| o.label.clone())).collect())
-                    .unwrap_or_default();
-                let other = self.answer_others[qi].read(cx).value().trim().to_string();
+                let selected =
+                    self.selected[qi].iter().filter_map(|&oi| q.options.get(oi).map(|o| o.label.clone())).collect();
+                let other = self.others[qi].read(cx).value().trim().to_string();
                 Answer { selected, other: (!other.is_empty()).then_some(other) }
             })
             .collect();
-        match self.try_write(cx, |svc| svc.answer(&reference, &answers)) {
-            Ok(_) => self.clear_answer_form(window, cx),
+        let result = match self.app.update(cx, |app, cx| app.submit_answer(&self.reference, &answers, cx)) {
+            Ok(result) => result,
+            // The board view is released. The app is closing.
+            Err(_) => return,
+        };
+        match result {
+            Ok(()) => cx.emit(AnswerFormEvent::Sent),
             Err(e) => {
-                let n = answers.len();
-                let form = self.answer_form.get_or_insert(AnswerForm {
-                    comment_id: cid,
-                    selected: vec![Vec::new(); n],
-                    error: None,
-                });
-                form.error = Some(e.to_string().into());
+                self.error = Some(e.to_string().into());
                 cx.notify();
             }
         }
     }
+}
 
-    /// Clears the selections and the "Other" fields.
-    pub(super) fn clear_answer_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.answer_form = None;
-        for input in &self.answer_others {
-            input.update(cx, |s, cx| s.set_value("", window, cx));
+impl EventEmitter<AnswerFormEvent> for AnswerForm {}
+
+impl Render for AnswerForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = v_flex().gap_4().pt_1();
+        let (border, hover, accent) = (cx.theme().border, cx.theme().muted, theme::hex(theme::ACCENT));
+        for (qi, q) in self.questions.iter().enumerate() {
+            let mut options = v_flex().gap_1p5();
+            for (oi, o) in q.options.iter().enumerate() {
+                let checked = self.selected[qi].contains(&oi);
+                let id = format!("answer-{qi}-{oi}");
+                let multi = q.multi_select;
+                let on_click = cx.listener(move |this, _: &bool, _, cx| this.toggle_option(qi, oi, multi, cx));
+                let description = (!o.description.is_empty())
+                    .then(|| div().text_xs().text_color(cx.theme().muted_foreground).child(o.description.clone()));
+                let control = if multi {
+                    Checkbox::new(id)
+                        .label(o.label.clone())
+                        .checked(checked)
+                        .children(description)
+                        .on_click(on_click)
+                        .into_any_element()
+                } else {
+                    Radio::new(id)
+                        .label(o.label.clone())
+                        .checked(checked)
+                        .children(description)
+                        .on_click(on_click)
+                        .into_any_element()
+                };
+                // Each option is a tile. The selected tile has the accent color (G-78).
+                options = options.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .when(checked, |d| d.border_color(accent.opacity(0.6)).bg(accent.opacity(0.08)))
+                        .when(!checked, |d| d.border_color(border).hover(move |d| d.bg(hover.opacity(0.6))))
+                        .child(control),
+                );
+            }
+            list = list.child(
+                v_flex()
+                    .gap_2()
+                    .child(question_title(q, SharedString::from(format!("answer-q-{qi}")), self.app.clone(), cx))
+                    .child(options)
+                    .child(Input::new(&self.others[qi]).small()),
+            );
+        }
+        list.children(self.error.clone().map(|e| div().text_sm().text_color(cx.theme().danger).child(e))).child(
+            h_flex().child(
+                Button::new("send-answer")
+                    .icon(IconName::Check)
+                    .label("Send answer")
+                    .primary()
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx))),
+            ),
+        )
+    }
+}
+
+impl KartaroApp {
+    /// Sends the answers of a task to the core. The board and the open task dialog reload.
+    pub(super) fn submit_answer(
+        &mut self,
+        reference: &str,
+        answers: &[Answer],
+        cx: &mut Context<Self>,
+    ) -> Result<(), kartaro_core::Error> {
+        self.try_write(cx, |svc| svc.answer(reference, answers)).map(|_| ())
+    }
+
+    /// Makes the answer form agree with the open question of `d`. A new question makes a new
+    /// form. No open question removes the form.
+    pub(super) fn sync_answer_form(&mut self, d: &TaskDetail, window: &mut Window, cx: &mut Context<Self>) {
+        let app = cx.weak_entity();
+        match open_question(d) {
+            Some(c) if self.answer_form.as_ref().is_none_or(|f| f.read(cx).comment_id != c.id) => {
+                self.answer_form = Some(cx.new(|cx| AnswerForm::new(app, &d.task.reference, c, window, cx)));
+            }
+            Some(_) => {}
+            None => self.answer_form = None,
         }
     }
+}
+
+/// The last question of the task when it has no answer. `None` when the task does not ask.
+/// The rule is in the core.
+pub(crate) fn open_question(d: &TaskDetail) -> Option<&Comment> {
+    kartaro_core::open_question(d.task.status, &d.comment_list)
 }
 
 /// An answered question: the questions with the options, and the selected options marked.
@@ -153,29 +219,58 @@ pub(super) fn render_answered(q: &Comment, answer: Option<&Comment>, cx: &Contex
         if let Some(other) = a.and_then(|a| a.other.clone()) {
             pills = pills.child(pill(other, true, cx));
         }
-        list = list.child(v_flex().gap_1().child(question_title(question, cx)).child(pills));
+        let id = SharedString::from(format!("answered-q-{}-{qi}", q.id));
+        list = list.child(v_flex().gap_1().child(question_title(question, id, cx.weak_entity(), cx)).child(pills));
     }
     list.into_any_element()
 }
 
-/// The header chip and the question text.
-fn question_title(q: &Question, cx: &Context<KartaroApp>) -> impl IntoElement + use<> {
+/// The header chip and the question text, with Markdown and clickable task references.
+pub(super) fn question_title(
+    q: &Question,
+    id: SharedString,
+    app: WeakEntity<KartaroApp>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let color = theme::question_color();
     h_flex()
         .gap_2()
         .items_start()
+        // The question badge (G-78).
+        .child(
+            div()
+                .size(px(18.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(color)
+                .text_size(px(11.))
+                .line_height(px(18.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(gpui::white())
+                .child("?"),
+        )
         .when(!q.header.is_empty(), |d| {
             d.child(
                 div()
                     .flex_none()
-                    .px_1p5()
-                    .rounded(px(4.))
+                    .px_2()
+                    .rounded_full()
                     .text_xs()
-                    .bg(cx.theme().muted)
-                    .text_color(cx.theme().muted_foreground)
+                    .font_weight(FontWeight::MEDIUM)
+                    .bg(color.opacity(0.14))
+                    .text_color(color)
                     .child(q.header.clone()),
             )
         })
-        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(q.question.clone()))
+        .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(rich_text(
+            id,
+            &q.question,
+            app,
+            cx,
+        )))
 }
 
 /// An option label. A chosen option has the accent color and a check icon.

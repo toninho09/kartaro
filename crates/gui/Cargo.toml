@@ -10,11 +10,39 @@ gpui = "=0.3.0"
 # font-kit: the macOS text system. Without it GPUI uses NoopTextSystem and draws no text.
 # runtime_shaders: no Xcode `metal` tool needed at build time.
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
-gpui-component = "=1.0.0"
+# The tree-sitter grammars give the syntax colors of the code panel (G-80). Other files show plain text.
+gpui-component = { version = "=1.0.0", features = [
+    "tree-sitter-rust",
+    "tree-sitter-typescript",
+    "tree-sitter-tsx",
+    "tree-sitter-javascript",
+    "tree-sitter-python",
+    "tree-sitter-go",
+    "tree-sitter-toml",
+    "tree-sitter-markdown",
+] }
 # The Lucide icons. `theme.rs` embeds only the icons it names.
 gpui-kit-assets = "=1.0.0"
 mac-notification-sys = "0.6"
+# The menu bar item and the Dock badge.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", features = [
+    "NSApplication",
+    "NSButton",
+    "NSCell",
+    "NSDockTile",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSSound",
+    "NSStatusBar",
+    "NSStatusItem",
+    "NSStatusBarButton",
+] }
+objc2-foundation = { version = "0.3.2", features = ["NSString", "NSGeometry", "NSData"] }
 anyhow.workspace = true
+async-channel = "2.5"
+alacritty_terminal = "0.26"
 
 [features]
 # Screenshots of the window with `Window::render_to_image`. This GPUI API is only in `test-support`.

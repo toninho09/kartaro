@@ -1,5 +1,11 @@
 # Agents and MCP decisions
 
+## Review decisions — 2026-12-19
+
+- An agent can edit a task with no owner, subject to the human-only rule.
+- An agent can add a dependency to its task in Doing.
+- A work log line from an agent marks the task as unread.
+
 ## M-01 — MCP over stdio, from the same binary
 
 - **Date**: 2026-12-19 · **Status**: Accepted
@@ -17,6 +23,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `wait_for_decision(id, timeout_s)` blocks until the answer or the timeout. Default 120 s, range 1–300 s. It uses its own connection and checks `PRAGMA data_version` every 100 ms.
 - **Reason**: The agent does not spend tokens on polling. The limit keeps the call under client timeouts.
+- **Changed by**: M-13 (`timeout_s` 0 waits with no limit; the limit of the client is the responsibility of the agent), M-14 (the tool reads an answer again).
 
 ## M-04 — Compact text replies
 
@@ -41,3 +48,95 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `ask_human` takes 1–4 questions like the question tool of agent harnesses: optional header, text, 0–4 options with label and description, `multi_select`. The human can always type another answer. The call blocks until the answer, with a timeout (default 120 s, max 300 s). After a timeout the agent calls `wait_for_decision`. It replaces the old one-question format. Only the owner asks, in `doing`.
 - **Reason**: Agents already know this question format. One call asks all questions and gets the answers, so the agent spends fewer tokens and round trips.
+- **Changed by**: M-13 (`timeout_s` 0 waits with no limit).
+
+## M-08 — `is:mine` and `owner:me` in the MCP server
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: In `list_tasks`, the MCP server replaces the tokens `is:mine` and `owner:me` with `owner:<agent name>` (`clientInfo.name`). `-is:mine` becomes `-owner:<agent name>`. The server replaces tokens only, not substrings. The service parser does not know the term; the error for `is:` cites `is:mine`. `get_task` and `update_task` do not change.
+- **Reason**: An agent lists its own tasks without the project or the owner name in the query. The Service stays without knowledge of who asks.
+
+## M-09 — `next_task` takes a query
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `next_task` takes an optional `query` with the search syntax. The Service applies the filter before the claim rules. An invalid query gives an error and claims nothing. The no-task reply names the query: `no task ready in <key> for <query>`. `is:mine` and `owner:me` work in the query as in `list_tasks`.
+- **Reason**: An agent claims only the work it can do, for example a tag or a priority.
+
+## M-10 — MCP `update_comment` and `delete_comment`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The MCP server has `update_comment(id, comment_id, body)` and `delete_comment(id, comment_id)`. Each returns `<id> comment #<n> updated` or `deleted`. An agent changes only its own `note` comments. The comment lines of `get_task` start with `#<comment id>` and show `(edited)` after an edit.
+- **Reason**: An agent corrects its progress notes without a new note. The comment ID is the target of the two tools.
+
+## M-11 — `wait_for_tasks`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The MCP server has `wait_for_tasks(ids, timeout_s)`. The wait ends when all the target tasks change status (any change, not only done or closed) or at the timeout. There is no restriction: any agent waits on any task ID, without an owner or `waits_on` rule. The server reads the status of each task at the call, then polls the Service in a separate connection with `data_version` and 100 ms, as `wait_for_decision` does. The reply has one line per task: `api#7 doing→review` (status at the call → new status) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait.
+- **Reason**: An agent waits for another task to change status without a lock and without polling `list_tasks` itself.
+- **Changed by**: M-13 (`timeout_s` 0 waits with no limit).
+
+## M-12 — `focus`: the task dialog the human has open
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The MCP server has `focus` with no arguments. It writes `focus\n` to `$KARTARO_HOME/gui.sock` and reads one reply line with a 2 s timeout. The GUI replies with the reference of the open task dialog, or an empty line when no task dialog is open (Settings, Help, New card, New project, or no dialog). A selected card without an open dialog does not count. The tool replies `the human is looking at <id>`, or `no card open` when the socket is absent, the GUI is closed or the reply is empty. The socket protocol is now request and reply for each connection.
+- **Reason**: The human writes "what do you think?" in the chat without the task reference. The agent reads the open task dialog in one call.
+
+## M-13 — `timeout_s` 0 waits with no limit
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `ask_human`, `wait_for_decision` and `wait_for_tasks` take `timeout_s` from 0 to 300 seconds; the default is 120. With `0`, the call waits with no limit. A value above 300 is 300. `Service::wait_for_decision(reference, None)` waits with no limit and still checks `PRAGMA data_version` every 100 ms. It changes M-03, M-07 and M-11.
+- **Reason**: The user wants that an agent can wait for the human answer for an indefinite time. The limit of the client that calls the MCP server is the responsibility of the agent: when the client ends the call, the task stays in `awaiting_human` and the agent calls `wait_for_decision`.
+
+## M-14 — `get_task` shows the answers; `wait_for_decision` reads an answer again
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: An `ANSWER` comment in `get_task` lists the value of each question, in the format of the reply of `ask_human` (`1. [Header] question → value`). `wait_for_decision` returns the answer at once when the human already answered, and its description tells the agent to use it after `ask_human` ended without the answer. The comment list and `decision()` use the same function (`answer_lines`). It changes M-03.
+- **Reason**: The user wants that the agent reads the answers of a task again, without a new question. When the client of the agent ends the call of `ask_human`, the agent needs the answer in a second call.
+
+## M-15 — The core validates the name of each agent
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `Actor::agent` accepts 1 to 64 bytes of letters, digits, `.`, `_` or `-`, without the spaces at the ends, with the case unchanged. `human` is reserved for the human, in any case (`HUMAN`). An empty MCP `clientInfo.name` stays `agent`. A bad name gives an error before the write.
+- **Reason**: The name is a key in the `owner:` filter, in `[agent_prompts]` of `config.toml` and in the agent lists of Settings. A space or a quote in a name breaks these keys. An agent with the name of the human passes for the human.
+
+## M-16 — A wait ends when the task leaves `awaiting_human`
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `ask_human` and `wait_for_decision` end with no answer when the human moves the task out of `awaiting_human`. The agent does not wait for the timeout.
+- **Reason**: Before, the agent waited until the timeout for an answer that could not come. With `timeout_s` 0 (M-13) it waited with no limit.
+
+## M-17 — `list_tasks` has the argument `limit`, 200 by default
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `list_tasks` has the argument `limit`, with the default 200. When the reply cuts the list, the last line is `... <N> more; add a query`.
+- **Reason**: A full board gives a reply too long for the context of the agent.
+
+## M-18 — `update_task` reads the attachment files before it takes the lock
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `update_task` reads the attachment files before it takes the lock of the service. The other tools do not wait for the disk.
+- **Reason**: A read of a large file holds the lock, and the other tools wait for it.
+
+## M-19 — `wait_for_decision` ends at once when the task has no question
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: When the task is in `awaiting_human` with no `question` comment (the human moved the card without `ask_human`), `Service::wait_for_decision` gives `None` at once. `Service::decision` gives `None` when the task has no question comment. `Service::has_question` tells the MCP server whether a question comment exists. The MCP reply is `<id> has no question to answer`.
+- **Reason**: Before, `decision` gave the error `<id> has no question`, and the wait failed instead of ending (M-16).
+
+## M-20 — The owner agent can move a task out of `awaiting_human`
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The owner agent can move a task from `awaiting_human` to another status with `update_task`, for example to `doing` after `ask_human` stops on timeout. The open question stays without an answer.
+- **Reason**: Decision of the human after a code review. The agent can continue the work when the human does not answer.
+
+## M-21 — The agent sends the code of a task to review
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `update_task` has the argument `code`: `{"commits": [sha, ...]}`, `{"branch": "x", "base": "main"}` (`base` is required) or `{"none": true}`. The MCP server runs `git` in its own folder (the repo of the agent) before it takes the service lock, and saves a snapshot of the patch in the database as a new code round (1, 2, …). Old rounds stay. With `commits`, only those commits are in the round, also when the branch has other work. A round has at most 2 MB of patch. A binary file, a file with more than 5,000 changed lines, a lock file (`*.lock`, `*-lock.json`, `*-lock.yaml`, `go.sum`) and the files after the 2 MB cap keep only the name and the counts. In a project linked to a repo, an agent move to `review` needs a round sent after the last time the task left `review`, in the same call or before. `{"none": true}` skips the rule. A human move is free. `get_task` shows one line for each round and the line notes with `file:line`, but no patch text.
+- **Reason**: Decision of the human (grill of 2026-12-21). A snapshot works after a rebase, a squash or a deleted worktree. The human must see the code of the task, not the whole branch.
+
+## M-22 — The snapshot of a code round copies the images
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `repo::snapshot` copies each image file of the round (a path with an `image/*` MIME type) to `files/`, the directory of the attachments (A-19). It copies one version only: the version in the last commit of the round. A deleted image gives the version before the first commit. The limit is 5 MB for one image and 20 MB for all the images of one round; an image past a limit stays "not shown". `CodeFile.image` has the file name in `files/`. The rounds before this decision have no copy: their images stay "not shown". No migration: the `files` column of `code_rounds` is JSON.
+- **Reason**: Decision of the human (2026-12-21). The human wants to see the image of a commit in the task dialog. The GUI does not run git. A copy works after a rebase or a squash.

@@ -15,7 +15,7 @@ CARGO_SHORT := --quiet --message-format short
 # awk always exits 0, so `pipefail` keeps the exit code of `cargo test`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
-.PHONY: help check fmt fmt-check lint test test-core test-mcp build release run timing seed perf shot docs-shots clean
+.PHONY: help check fmt fmt-check lint test test-core test-mcp test-cli build release run timing seed perf shot docs-shots coverage clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -41,6 +41,14 @@ test-core: ## Core tests only (no GPUI build, fast)
 test-mcp: ## MCP tests only (no GPUI build)
 	@cargo test --quiet -p kartaro-mcp 2>&1 | $(TEST_FILTER)
 
+test-cli: ## CLI tests only (builds the binary, thus the GUI)
+	@cargo test --quiet -p kartaro 2>&1 | $(TEST_FILTER)
+
+coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
+	@cargo llvm-cov --quiet --workspace --summary-only --ignore-filename-regex 'crates/gui/' 2>/dev/null \
+	  | awk '$$1 ~ /\.rs$$/ || $$1 == "TOTAL" { gsub("%", "", $$10); if ($$10 + 0 < 90) { print $$1 ": " $$10 "%"; bad = 1 } total = $$10 } \
+	    END { if (bad) { print "coverage: under 90%"; exit 1 } print "coverage: ok (" total "% of lines)" }'
+
 build: ## Debug build of the binary
 	@cargo build $(CARGO_SHORT) -p kartaro && echo "build: ok (target/debug/kartaro)"
 
@@ -64,10 +72,11 @@ perf: release ## Seed N tasks in a new folder, then print the release start time
 # Output and options for `make shot`.
 OUT ?= screenshots/kartaro.png
 OPEN ?=
+ACTIVITY ?=
 SHOT := cargo build $(CARGO_SHORT) -p kartaro --features screenshot
 
-shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a task dialog)
-	@$(SHOT) && KARTARO_HOME=$(KHOME) target/debug/kartaro --screenshot $(OUT) $(if $(OPEN),--open $(OPEN))
+shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a task dialog, FILTER=tag:api sets the filter, ACTIVITY=1 opens the activity panel)
+	@$(SHOT) && KARTARO_HOME=$(KHOME) target/debug/kartaro --screenshot $(OUT) $(if $(OPEN),--open $(OPEN)) $(if $(FILTER),--filter "$(FILTER)") $(if $(ACTIVITY),--activity)
 
 docs-shots: ## Make the screenshots in docs/images from sample data
 	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) scripts/docs-shots.sh target/debug/kartaro docs/images

@@ -11,14 +11,15 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 |---|---|
 | All checks (run before you finish) | `make check` |
 | Format | `make fmt` |
-| Fast tests while you work on core or MCP | `make test-core`, `make test-mcp` |
+| Fast tests while you work on core, MCP or the CLI | `make test-core`, `make test-mcp`, `make test-cli` |
+| Line coverage (core, MCP, CLI ≥ 90% for each file) | `make coverage` |
 | Build the binary | `make build` |
 | Open the GUI with test data | `make seed run` |
 | See the GUI (PNG you can read) | `make shot` (`OPEN=api#1` opens a task dialog) |
 | Update the doc screenshots | `make docs-shots` |
 | List all targets | `make` |
 
-`make test-core` and `make test-mcp` do not build GPUI. Use them first. Run `make check` at the end.
+`make test-core` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
 
 ## Map
 
@@ -30,7 +31,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
 | `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies. |
 | `crates/gui/src/app.rs` | GUI state, data and actions, header, toast. |
-| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`. |
+| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `answer_window` (small window of the menu bar item). |
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
 | `crates/core/src/config.rs` | `config.toml` (the theme). |
 | `crates/cli/src/main.rs` | CLI commands. |

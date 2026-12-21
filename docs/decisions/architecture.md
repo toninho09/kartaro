@@ -35,3 +35,94 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `config.toml` in the data folder holds the GUI theme: `[gui]` `theme = "light" | "dark" | "system"`. The default is `system`. Code: `crates/core/src/config.rs`.
 - **Reason**: The theme choice must stay after a restart. The database is for board data, not for settings of one user.
+
+## A-07 — `list_tasks` sorts in Rust
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `Service::list_tasks` with no limit reads the rows with no SQL `ORDER BY`, then sorts them in Rust: status (board order), then position. With a limit, SQLite sorts and cuts the list.
+- **Reason**: The sort buffer of SQLite allocates memory for each row. For 5,000 cards it costs 2.5 ms more than the sort in Rust. The result has the same order.
+
+## A-08 — `status_at` gives the time in the current column
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: Migration 3 adds `tasks.status_at` and sets it to `updated_at` for old tasks. A new task sets `status_at = created_at`. A status change sets `status_at = now()`. Other writes do not change it. The GUI card shows the age in the column for all cards, in the footer with the tags and the owner. The MCP `task_detail` adds the line `in <status> for <age>`. The `task_line` reply does not change.
+- **Reason**: `updated_at` changes on every write (comments, tags), so it cannot give the time in the column. The age in the column shows an agent that stopped. The short `task_line` stays small.
+
+## A-09 — More search qualifiers
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The search parser adds `title:`, `description:`, `comment:`, `id:`, `comments:`, `has:tags`, `has:description` and `no:`. `id:12` matches the task number in the project of the filter; `id:api#12` matches the full reference. `comments:2` without an operator means exactly 2 comments. `no:<value>` is the same as `-has:<value>` for all values of `has:`.
+- **Reason**: The qualifiers follow the kanzo syntax. `title:` and `description:` limit the text search to one field. `id:` finds one task. `no:` is easier to read than `-has:`.
+
+## A-10 — CLI commands for tasks
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The CLI adds `list`, `move`, `comment` and `done`. The names are full words. The commands call `Service` directly with `Actor::Human`. `list` without a query shows `is:open` of the current project, in board order. `-p all` shows all projects. `move` takes no position option. An error gives exit code 1 and the message of the Service on stderr.
+- **Reason**: Humans and scripts use the board without the MCP server. No option until a task needs it.
+
+## A-11 — `kartaro watch`
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `kartaro watch` prints one event per line. The default is text; `--json` prints one JSON object per line (`seq`, `kind`, `project`, `task`, `created_at`). `-p <key>` and `--kind <kind>` filter the events. `--task` adds the task line. A `task.deleted` event prints the task row ID. It checks `data_version` every 100 ms. Ctrl-C stops it. No daemon.
+- **Reason**: A script starts an agent when a task enters `todo`. Text is easy in a shell loop and JSON is easy in a program.
+
+## A-12 — `sort:` orders the search result
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The search parser has `sort:updated`, `sort:created`, `sort:priority` and `sort:id`. `sort:` gives an order (`Filter::order`) and adds no SQL condition. The default is descending for `updated`, `created` and `id`; `sort:priority` puts P0 first. A leading `-` in the value reverses the order. An invalid key gives an error. `list_tasks`, the MCP `list_tasks`, the CLI `list` and the "My tasks" view use the order. The project board ignores `sort:` and keeps the position order. The "Waiting for me" feed puts the newest question first (G-64). `next_task` also ignores `sort:`.
+- **Reason**: Agents and scripts sort the result without a second tool. The board stays a kanban: the position of a card in its column does not change.
+
+## A-13 — Edit and delete comments
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `Service::update_comment` and `delete_comment` change only `note` comments. `question` and `answer` comments do not change. A human changes any note comment, also a note of an agent. An agent changes only its own note comments. There is no time limit. An edit sets `comments.edited_at` (migration 5). Each edit and delete records an event (`comment.updated`, `comment.deleted`).
+- **Reason**: A note is not a decision record. The author corrects a note without a new note. A human can also correct a note of an agent.
+
+## A-14 — Task change history
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The table `task_changes` (migration 6) holds the history of a task. `update_task` writes one row for each changed field: `status`, `priority`, `tags`, `owner`, `title`. Description and `waits_on` do not write a row. `create_task` does not write a row. The rows are in the same transaction as the event (A-03). The values are text for display (`todo`, `P1` or `none`, `api, ui` or `none`, owner name or `none`). The history is not read from `events`, because `events` is pruned (5,000 rows) and has no actor. `task_detail` returns the changes newest first. `get_task` shows the 5 most recent; the task dialog shows all.
+- **Reason**: The human and the agent see who changed what and when, for example `status todo→doing by claude · 2h ago`.
+
+## A-15 — Steps of a task
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: A task has a list of steps (`text`, `done`) in `tasks.steps` as JSON (migration 7). `create_task` and `update_task` set the whole list. An empty list clears it. There is no extra validation. Steps are not in `task_changes`. `list_tasks` and `task_detail` return the steps. `get_task` shows a `steps:` block with `- [ ]` or `- [x]`. The card shows `done/total` with a checklist icon when the task has steps. The task dialog edits the list and saves it with "Save".
+- **Reason**: Agents and humans mark the steps of a task. The task line stays short; `get_task` gives the details.
+
+## A-16 — CLI orders to the GUI by Unix socket
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The CLI sends `open <reference>` to the GUI over a Unix socket at `$KARTARO_HOME/gui.sock` (mode 0600), one text line per connection. No app bundle and no URL scheme. When the connection fails (no GUI, or an old file), `kartaro open` starts the same binary with no arguments, waits up to 5 s for the socket and sends the line. The GUI creates the listener at start, gives the order to the foreground executor, shows the hidden board window, opens the task dialog with `open_reference`, and brings the window to the front.
+- **Reason**: An agent prints `kartaro open <id>` so the human sees the task. A socket works for the bare binary.
+
+## A-17 — Shared agent connect module and login shell PATH
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: `crates/core/src/connect.rs` holds the three agent targets (binary, arguments, command and config file), the config file state (`Connected`, `Not connected`, `Unknown`) and the `PATH` lookup. The CLI `connect` and the GUI Settings → Agents use it. A GUI opened from the Dock or the menu bar does not inherit the `PATH` of the shell, so the GUI reads the `PATH` of the login shell (`$SHELL -ilc`) one time at start, in the background, and caches it. A config file with a bad format or a wrong type at the expected key gives `Unknown`.
+- **Reason**: One source for the agent list and the status in the CLI and the GUI. An agent CLI installed by Homebrew or npm is not found with the short `PATH` of a Dock app.
+
+## A-18 — Review fixes in core, search, MCP and CLI
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: Project keys are case-insensitive in task references and in the search terms `project:` and `id:<key>#<number>`. The Service checks priority P0–P3 and `parse_date` rejects dates that do not exist. `clean_tags` removes every `#`. `link_repo` to the same project records no event. `ask_human` moves the task to the end of the `awaiting_human` column. `events_since(0)` returns `None` after event retention removes old events. Events store `project_key` (migration 16), so `kartaro watch` prints the key of a deleted project. `kartaro watch` reads `data_version` before `last_seq`. `Service::create_linked_project` creates a project and its repo link in one transaction; the CLI `project add` uses it. The MCP `create_task` accepts an empty priority as P2.
+- **Reason**: These cases gave wrong counts, order, validation or lost events in normal use.
+
+## A-19 — Attachments store only the file name
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `attachments.file` holds only the file name (migration 19). `Service` joins `files/` next to the database when it reads, writes or removes a file. `task_detail` and `get_task` give the absolute path. The `files/` directory of `Service::open_in_memory` is unique for each service and goes away with it.
+- **Reason**: An absolute path in the row breaks the attachments when the human moves the data directory. A temporary directory per process let one test remove the files of another test.
+
+## A-20 — `kartaro add` prints the task line
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `kartaro add` prints `task_line` of the new task, the same line as `list`, `move`, `comment` and `done`: the reference, the status, the priority, the title, the tags, the owner, `human-only`, the dependencies and the count of comments. Before, it printed only the reference, the status and the title.
+- **Reason**: The output of `add` did not show the priority and the tags that the command received. One format for all the commands is easier to read and to parse. The integration tests of the CLI (`crates/cli/tests/cli.rs`) found the difference.
+- **Consequence**: A script that reads the output of `add` and expects only the title after the status must read the rest of the line. The tags in the line are sorted.
+
+## A-21 — A linked repo keeps its local folder
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `project_repos.path` keeps the local folder of a linked repo (migration 23). "Link repository folder…" in the GUI and `kartaro project link <key>` (without a remote) save the folder at the link. A new link of the same repo with another folder changes the folder and records `project.updated`. `kartaro mcp` saves its folder at start when the repo has no folder. `Service::repo_path(key)` gives the first saved folder that exists.
+- **Reason**: Decision of the human (2026-12-21). "Run agent" (G-86) must start the agent in the repo folder. The GUI does not know the folder from the remote only.

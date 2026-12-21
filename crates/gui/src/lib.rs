@@ -1,16 +1,22 @@
 //! kartaro-gui: the native board window (GPUI).
 
 mod app;
+mod menubar;
 mod notify;
+mod socket;
+mod sound;
+mod terminal;
 mod theme;
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Instant;
 
-use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, Pixels, WindowBounds, WindowId, WindowOptions, point, prelude::*, px, size};
 use gpui_component::{Root, TitleBar};
 use kartaro_core::Service;
-use kartaro_core::config::ThemeChoice;
+use kartaro_core::config::{self, Config, GuiConfig, ThemeChoice};
+use kartaro_core::db;
 
 /// Options for `run`.
 #[derive(Default)]
@@ -21,30 +27,120 @@ pub struct RunOptions {
     pub screenshot: Option<PathBuf>,
     /// Open the panel of this task (for example `api#3`) before the screenshot.
     pub open: Option<String>,
+    /// Select these task IDs before the screenshot (for example `api#1,api#2`).
+    pub select: Vec<String>,
+    /// Group the board before the screenshot: `priority`, `owner` or `tag`.
+    pub group: Option<String>,
+    /// Put this text in the filter box before the screenshot.
+    pub filter: Option<String>,
+    /// Open the activity panel before the screenshot.
+    pub activity: bool,
     /// Show the board of this project key.
     pub project: Option<String>,
     /// Use this theme for this run only. The GUI does not save it.
     pub theme: Option<ThemeChoice>,
+    /// Scroll the first column for 3 s after the first frame, then print the frame intervals.
+    pub bench_scroll: bool,
+    /// Print the time of each change of the database and of the reload that follows.
+    pub bench_poll: bool,
+}
+
+/// The start of the process, when `--timing` is on.
+static START: OnceLock<Instant> = OnceLock::new();
+
+/// Prints the time from the start of the process. It prints only when `--timing` is on.
+pub fn mark(label: &str) {
+    if let Some(started) = START.get() {
+        eprintln!("kartaro: {label} after {} ms", started.elapsed().as_millis());
+    }
 }
 
 /// Opens the board window and runs until the user quits.
 pub fn run(svc: Service, opts: RunOptions) {
-    gpui_platform::application().with_assets(theme::Assets).run(move |cx: &mut App| {
+    // A second GUI shows the window of the first GUI and quits (G-65). The lock file decides,
+    // also when the first GUI is busy and does not reply to `show` in time.
+    // A screenshot process takes no lock and does not send `show`: it only saves a PNG (G-74).
+    if opts.screenshot.is_none() && !socket::lock_instance() {
+        let _ = socket::show_first();
+        return;
+    }
+    if let Some(started) = opts.started {
+        let _ = START.set(started);
+    }
+    let application = gpui_platform::application().with_assets(theme::Assets);
+    mark("application");
+    // A click on the Dock icon shows the window again (G-15).
+    application.on_reopen(menubar::show);
+    application.run(move |cx: &mut App| {
         gpui_component::init(cx);
+        mark("gpui_component::init");
         theme::init(cx);
+        mark("theme::init");
         cx.bind_keys(app::bindings());
-        let bounds = Bounds::centered(None, size(px(1400.), px(860.)), cx);
+        // The config loads one time. `KartaroApp::new` shows an error of the config.
+        let loaded = config::load(&db::home_dir());
+        let default = Config::default();
+        app::set_terminal_prefs(&loaded.as_ref().unwrap_or(&default).gui, cx);
+        let bounds = remembered_bounds(&loaded.as_ref().unwrap_or(&default).gui, cx)
+            .unwrap_or_else(|| Bounds::centered(None, size(px(1400.), px(860.)), cx));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(900.), px(560.))),
             ..TitleBar::window_options()
         };
+        let screenshot = opts.screenshot.is_some();
         cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| app::KartaroApp::new(svc, opts, window, cx));
+            let view = cx.new(|cx| app::KartaroApp::new(svc, loaded.map_err(|e| e.to_string()), opts, window, cx));
+            // Save the window bounds and the last view at quit (G-39).
+            let handle = window.window_handle();
+            let weak = view.downgrade();
+            cx.on_app_quit(move |cx| {
+                if !screenshot {
+                    let bounds = handle.update(cx, |_, window, _| window.bounds()).ok();
+                    let _ = weak.update(cx, |app, _| app.save_window_state(bounds));
+                }
+                // Stop the processes of the terminals (G-87).
+                let threads = weak.update(cx, |app, cx| app.shutdown_terminals(cx)).unwrap_or_default();
+                terminal::shutdown_all(threads);
+                std::future::ready(())
+            })
+            .detach();
+            // The close button hides the board window. The app stays active and the item in
+            // the menu bar stays, so the user opens the window again (G-15).
+            window.on_window_should_close(cx, |_, cx| {
+                cx.defer(menubar::hide_main);
+                false
+            });
             cx.new(|cx| Root::new(view, window, cx))
         })
         .detach();
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        mark("open_window");
+        // The app quits when the board window closes. The small window closes alone (G-17).
+        cx.on_window_closed(|cx, id: WindowId| {
+            if !cx.has_global::<menubar::MenuBar>() {
+                return cx.quit();
+            }
+            let bar = cx.global_mut::<menubar::MenuBar>();
+            if bar.popup.is_some_and(|p| p.window_id() == id) {
+                bar.popup = None;
+            }
+            let quit = bar.main.window_id() == id;
+            if quit {
+                cx.quit();
+            }
+        })
+        .detach();
         cx.activate(true);
     });
+}
+
+/// The window bounds of the last run, when all four values exist and the bounds cross a
+/// display. `None` gives the default bounds.
+fn remembered_bounds(gui: &GuiConfig, cx: &App) -> Option<Bounds<Pixels>> {
+    let bounds =
+        Bounds::new(point(px(gui.window_x?), px(gui.window_y?)), size(px(gui.window_width?), px(gui.window_height?)));
+    if f32::from(bounds.size.width) < 200. || f32::from(bounds.size.height) < 200. {
+        return None;
+    }
+    cx.displays().iter().any(|display| display.bounds().intersects(&bounds)).then_some(bounds)
 }

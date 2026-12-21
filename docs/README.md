@@ -1,14 +1,42 @@
 # Kartaro documentation
 
+This folder has the reference of Kartaro: the rules, the tools, the GUI, the data and the code. [README.md](../README.md) shows the features. This index guides the reader.
+
+## Start here
+
+| Document | Reader | Content |
+|---|---|---|
+| [README.md](../README.md) | All | The features with screenshots, the install, the MCP tools, the search syntax, the keyboard, the CLI. |
+| [guide.md](guide.md) | Users | The main flows step by step: a project, an agent, a task, an answer, a review. A table of problems and fixes. |
+| [mcp.md](mcp.md) | Agents and users | The MCP server: the tools, the questions, the code rounds, the reply format, the agent loop. |
+| [search.md](search.md) | All | The search syntax of the GUI, the MCP and the CLI. |
+| [cli.md](cli.md) | Users | The commands of the `kartaro` binary. |
+
+## Reference
+
 | Document | Content |
 |---|---|
-| [architecture.md](architecture.md) | Crates, process model, write path, event feed, GUI sync. |
-| [data-model.md](data-model.md) | SQLite schema, statuses, IDs, positions, events. |
-| [business-rules.md](business-rules.md) | Claim, questions, permissions, dependencies. |
-| [mcp.md](mcp.md) | MCP server: tools, arguments, replies, errors. |
-| [search.md](search.md) | Search syntax for the GUI, MCP and CLI. |
-| [gui.md](gui.md) | Board layout, keyboard, drag and drop, notifications. |
-| [cli.md](cli.md) | Commands of the `kartaro` binary. |
-| [development.md](development.md) | Toolchain, build, checks, tests, performance runs. |
-| [decisions/](decisions/README.md) | Decisions with dates, grouped by area. |
-| [pending.md](pending.md) | Work from the v1 plan that is not done or not verified. |
+| [architecture.md](architecture.md) | Crates, processes, IPC socket, write path, event feed, change detection, config file. |
+| [data-model.md](data-model.md) | SQLite schema, migrations, statuses, IDs, positions, events. |
+| [business-rules.md](business-rules.md) | The claim, the questions, the answers, the finish, the dependencies, the lease, the WIP limit, the attachments, the code review. Each rule with its error text. |
+| [gui.md](gui.md) | Board layout, themes, swimlanes, dialogs, Settings, task dialog, code panel, floating window, keyboard, palette, drag and drop, undo, Quick add, activity, notifications, sounds, menu bar and Dock. |
+| [mcp.md](mcp.md) | The MCP server: the tools, the arguments, the replies, the errors. |
+| [search.md](search.md) | Search syntax, autocomplete, examples. |
+| [cli.md](cli.md) | Commands of the `kartaro` binary, the options of `add`, the registration of the agents. |
+
+## For contributors
+
+| Document | Content |
+|---|---|
+| [development.md](development.md) | Toolchain, build profiles, checks, CI, tests, screenshots, performance runs. How to add a migration or an MCP tool. |
+| [architecture.md](architecture.md) | The crates, the modules and the rules of the write path. |
+| [data-model.md](data-model.md) | The schema and the migrations. |
+| [business-rules.md](business-rules.md) | The rules that only `Service` applies. |
+| [decisions/](decisions/README.md) | The decisions with their date, by group. Each decision has an ID. |
+| [pending.md](pending.md) | The open work and the work that is not verified. |
+
+## Rules of the documentation
+
+1. Write the docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
+2. When a doc states a decision, give its ID from [decisions/](decisions/README.md).
+3. When you change a behaviour, update the doc of that area in the same change (rule 9 of `AGENTS.md`).

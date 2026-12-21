@@ -5,7 +5,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: First frame < 100 ms. 120 fps with 5,000 cards. An agent change shows in the GUI in < 250 ms. Idle RAM < 60 MB.
 - **Reason**: Performance is a product requirement. The numbers come from kanzo-like use.
-- **Note**: Not verified yet. See `docs/pending.md`.
+- **Note**: Measured on 2026-12-19 with `scripts/perf.py` (release, 5,000 cards): first frame 170–200 ms (target not met); agent change visible in 43–51 ms (met); idle 96 MB RSS (target not met); 60 fps on a 60 Hz display (120 Hz not tested). See `docs/pending.md`.
 
 ## T-02 — Toolchain `beta` (Rust 1.101)
 
@@ -44,3 +44,42 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: An optional cargo feature `screenshot` adds `kartaro --screenshot <path>`, `--open <id>` and `cmd-shift-s`. It uses GPUI `Window::render_to_image`. `make shot` and `make docs-shots` use it.
 - **Reason**: The user asked for screenshots for docs and development. `render_to_image` needs no macOS screen recording permission, so agents can use it too. The API is only in `gpui/test-support`, so the feature is off by default.
+
+## T-08 — Global shortcut with the Carbon framework
+
+- **Date**: 2026-12-19 · **Status**: Accepted
+- **Decision**: The global shortcut uses `RegisterEventHotKey` and `InstallEventHandler` from the Carbon framework through a small `extern "C"` block in `crates/gui/src/menubar.rs`. No hotkey crate. The key codes are the US ANSI virtual key codes.
+- **Reason**: `objc2` does not cover the C API of Carbon, and no `objc2-carbon` crate is in the local cargo cache. A direct framework link needs no new dependency. The pattern `cmd`/`ctrl`/`alt`/`shift` + key is the common one.
+
+## T-09 — CI: GitHub Actions runs `make check`
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `.github/workflows/check.yml` runs `make check` (format, clippy, tests) on each push and each pull request. The job runs on `macos-latest`, because the GUI uses AppKit and the tests of the CLI start the binary. The toolchain is the channel of `rust-toolchain.toml` (`beta`) with `rustfmt` and `clippy` (`dtolnay/rust-toolchain`). `Swatinem/rust-cache` caches the build. The CI only checks: it does not push, make a release or publish.
+- **Reason**: The review found no CI. A check on each push finds a format error, a clippy warning or a test that fails before a merge. One workflow with `make check` keeps the same checks locally and in the CI (T-05).
+- **Consequence**: A change of the channel in `rust-toolchain.toml` needs a change of the `toolchain` input in the workflow. The action `dtolnay/rust-toolchain` reads only its inputs: the workflow uses `@master` with `toolchain: beta` and `components: rustfmt, clippy`. The job takes minutes because it builds the GUI. Change the channel of the action to `stable` when Rust 1.101 is stable (T-02).
+
+## T-10 — The screenshots of the docs have a width of 1400 px
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `scripts/docs-shots.sh` resamples each screenshot of `docs/images` to a width of 1400 px with `sips` after the capture. The 10 files keep their names (`board`, `task`, `code`, `settings`, `waiting`; `-light` and `-dark`).
+- **Reason**: A capture has 2800 px and up to 4.8 MB. The 10 files had 26.4 MB in total, and GitHub loaded them slowly. At 1400 px, the total is 1.9 MB and the text of a diff stays readable.
+
+## T-11 — `alacritty_terminal` for the embedded terminals
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The GUI uses `alacritty_terminal` 0.26 (Apache-2.0) for the PTY, the VT parser and the grid of the terminals (G-87). Kartaro draws the grid with GPUI (`crates/gui/src/terminal.rs`). Only the GUI crate has the dependency.
+- **Reason**: A VT parser and a PTY are much work and have many edge cases. Zed and other GPUI apps use the same crate. The core, the MCP server and the CLI do not need it.
+
+## T-12 — Line coverage of 90% for core, MCP and CLI
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `make coverage` runs `cargo llvm-cov` on the workspace and fails when a source file of `crates/core`, `crates/mcp` or `crates/cli` has less than 90% of its lines covered. The GUI crate is not in the measure. The GUI tests cover its pure logic (Markdown copy, theme colors, sounds, terminal keys, menu bar text). `make check` does not run `make coverage`, because the instrumented build is slow.
+- **Reason**: Decision of the human (2026-12-21). The GUI code is mostly GPUI views. A test of the views needs a window and is large and fragile. The core, the MCP server and the CLI have the business rules.
+
+## T-13 — Release workflow for macOS arm64
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `.github/workflows/release.yml` builds `cargo build --release --locked -p kartaro` for `aarch64-apple-darwin` on `macos-15` with the `beta` toolchain. It packages `kartaro-<version>-aarch64-apple-darwin.tar.gz` (the binary, `README.md`, the two licenses and `BUILD-INFO.txt`) and a `.sha256` file. A push of a `v*` tag publishes a GitHub Release with these files and generated notes. A manual run only builds the archive. The tag must agree with the version in `Cargo.toml`, else the job fails. The binary has no Apple signature and no notarization.
+- **Build time**: `check.yml` and `release.yml` use `sccache` (GitHub Actions cache) and `rust-cache`. `check.yml` runs once for each push: a pull request runs it only for a branch of a fork. A new push stops the old run of the same branch.
+- **Reason**: Decision of the human (2026-12-21): the same model as the release workflow of the project `sqln`. The GUI uses AppKit, thus there is no Linux build. A signature needs a paid Developer ID certificate.
+

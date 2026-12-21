@@ -1,0 +1,195 @@
+# User guide
+
+This guide shows the main flows of Kartaro step by step. The reference docs give the details: [gui.md](gui.md), [mcp.md](mcp.md), [cli.md](cli.md), [search.md](search.md) and [business-rules.md](business-rules.md).
+
+The columns of the board: `Backlog` → `Todo` → `Doing` → `Awaiting human` → `Review` → `Done` / `Archived`.
+
+## 1. Install
+
+On a Mac with Apple silicon, you can download the binary from the GitHub Releases. See [README, From a release](../README.md#from-a-release). To build from source:
+
+1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`; rustup installs it at the first command.
+2. Clone the repository and go into it: `git clone https://github.com/toninho09/kartaro && cd kartaro`.
+3. Install the binary: `cargo install --path crates/cli`. The first build compiles GPUI and takes some minutes.
+4. Verify: `kartaro --version` prints the version.
+
+Requirements: macOS and Git. See also [README, Install](../README.md#install).
+
+## 2. Set up a project
+
+1. Open the board: `kartaro`.
+2. Create the project: click "New project" in the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
+3. Link the repository, when you made the project in the GUI: Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
+4. Set the rules of the project in Settings → Project: "Agents can finish" (default off), "WIP limit for doing" (0 = no limit) and the visible columns.
+5. Check: `kartaro project list` shows the project with its open count and its repository.
+
+A link is necessary because the MCP server finds the project from the git remote of the folder of the agent. Without a link, the agent gets this error: `no project is linked to <dir>. Pass project, or ask the human to run kartaro project link <key> in this repo`.
+
+Later, `kartaro project rename <key> <name>` changes the name (the key does not change) and `kartaro project archive <key> on|off` hides or shows the project in the sidebar. The tasks stay.
+
+## 3. Connect an agent
+
+1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Gemini CLI and OpenCode, when they are on the `PATH`.
+2. When a command fails, `connect` prints the command. Run it by hand:
+
+   ```sh
+   claude mcp add --scope user kartaro -- "$(command -v kartaro)" mcp
+   codex  mcp add kartaro -- "$(command -v kartaro)" mcp
+   gemini mcp add --scope user kartaro "$(command -v kartaro)" mcp
+   ```
+
+3. Or use the GUI: Settings → Agents shows each CLI, its path and its state (`Connected`, `Not connected` or `Unknown`). "Connect" runs the same command. When the CLI is not on the `PATH`, "Copy command" copies the command.
+4. Start the agent in the folder of the repository. The agent starts `kartaro mcp` on stdio.
+5. Check: ask the agent to call `list_projects`. The reply has one line per project. `*` marks the project of the folder.
+
+The name of the agent is the `clientInfo.name` of the MCP handshake, for example `claude-code`. It becomes the owner of the tasks that the agent claims. The name has only letters, digits, `.`, `_` and `-`, at most 64 bytes, and is not `human`. The errors are `agent name cannot be empty`, `agent name is too long (max 64 bytes)` and `agent name '<name>' has invalid characters; use letters, digits, '.', '_' and '-'`.
+
+## 4. Write tasks for agents
+
+1. Write a title that gives the result, for example "Add rate limit to the public endpoints".
+2. Write the description in Markdown: the files to change, the rules to keep and the criterion of done. The agent reads it in `get_task`.
+3. Set the priority: P0 (urgent) to P3. No priority counts as P2. `next_task` takes the lowest number first, then the position on the board.
+4. Set tags, for example `auth`, `infra`. A click on a tag on a card filters the board.
+5. Set an order with "Waits on", for example `api#3, api#7`. The card is dimmed and `next_task` skips it until the tasks are finished. The task dialog of `api#3` shows "Blocks".
+6. Turn on "Human only" for the tasks that are yours. An agent gets `<id> is for humans only`.
+7. Add the steps as a checklist. The card shows the count, for example `2/5`.
+8. Split a large task into subtasks: "Add subtask" in the task dialog, `--parent api#3` in `kartaro add`, or `parent` in `create_task`. The parent waits until all its subtasks are finished. The card of the parent shows the count, for example `1/3`. Delete of the parent deletes the subtasks.
+9. Make the card: `n`, the "+" of a column, "New card" in the header, or Quick add (status `backlog`). You can use any status. Agents create tasks only in `Backlog` or `Todo`.
+
+From a terminal:
+
+```sh
+kartaro add "Add rate limit" --tags auth,infra --priority P1 --waits-on api#3 --human -d "Files: server.rs. Limit: 100 requests per minute."
+```
+
+"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex, Gemini CLI, OpenCode, Pi or your custom agent (Settings → Agents) for the task: in a terminal window, in a terminal inside Kartaro (a tab of the task dialog, next to the code), or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. The right click on a project in the sidebar has "Run agent" too: the agent starts in the repo folder with no prompt, in a terminal window or in a terminal inside Kartaro. "Send to agent" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
+
+"New terminal" in the sidebar opens a shell inside Kartaro, in the repo folder of the current project. Click a terminal in the sidebar to show it; click a project to go back to the board. The shell continues to run. When terminals run, Kartaro asks before it quits.
+
+The sidebar shows the state of each terminal: a green icon while it works, a muted icon after 5 s without output, and a bell when it needs you. For a "Run agent" terminal, the bell also shows when the task waits for your answer, and the icon of the task status shows on the right. The terminal of an agent also shows the mark of its project. A terminal that rang the bell counts in "Waiting for me" and in the Dock badge. For Claude Code, run `claude config set --global preferredNotifChannel terminal_bell` so that it rings the bell when it waits for you.
+
+## 5. The work loop
+
+The agent does this:
+
+1. `next_task` claims a task in `Todo`: no owner, not human-only, not waiting. The card goes to `Doing` with its owner. The claim is atomic.
+2. `update_task` with a comment reports the progress. `log` adds a line to the work log. The human sees the comment, the log line and each change in one timeline in the task dialog, oldest first.
+3. Each write of the owner renews the lease of the claim. `heartbeat` renews it without a change.
+
+You see this on the board:
+
+1. The card in `Doing` with the avatar of the owner and the age in the column, for example `3h`.
+2. A dot on the card: an agent changed it and you did not see the change.
+3. A clock icon before the age: the lease expired. The owner agent gave no signal for 2 hours. The tooltip is `No signal from <owner> for <age>`. An expired lease is only a warning: the claim does not expire.
+4. The bell in the header: the activity of the agents. The filter "Needs action" shows the cards in `Awaiting human` and `Review`.
+
+When an agent stopped and the card stays in `Doing`: click "Release" next to the owner in the task dialog, or move the card to `Todo`. The owner clears and an agent can claim the task again.
+
+## 6. When an agent asks you
+
+The agent calls `ask_human` with 1 to 4 questions: options with a description (one choice or many) and a free text. The card goes to `Awaiting human` and keeps its owner.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/waiting-dark.png">
+  <img src="images/waiting-light.png" alt="The feed Waiting for me with a question of an agent and the answer form">
+</picture>
+
+1. See that a card waits for you: the count of "Waiting for me" in the sidebar, the counter of the menu bar item, a macOS notification with the title `<id> asks you`, and a sound (when the sounds are on).
+2. Press `i`, or click "Waiting for me". The feed shows the open questions of all projects, the newest first.
+3. Answer each question: select the options, or write in "Other answer…". Each question needs one answer at least.
+4. Click "Send answer". The item leaves the feed. The card goes back to `Doing` for the same agent, and the lease starts again. The agent gets the answers from `ask_human` or `wait_for_decision`.
+
+Other places to answer:
+
+- The task dialog, in the "Answer form".
+- The Activity panel (the bell), with the same form.
+- The menu bar item: a click on a question opens a small answer window. The board window can stay closed. "Open in Kartaro" opens the board on the task.
+
+The timeout: `ask_human` blocks 120 s by default (maximum 300 s). On a timeout, the card stays in `Awaiting human`. The agent calls `wait_for_decision` or works on another task. When you move the card out of `Awaiting human` without an answer, the agent gets `<id> left awaiting_human without an answer`.
+
+## 7. Review the work
+
+In a project with a linked repository, an agent can move a card to `Review` only with a code round: its commits, or a branch and its base.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/code-dark.png">
+  <img src="images/code-light.png" alt="The task dialog with the code panel: the commits of the round, the files and the diff with syntax colors">
+</picture>
+
+1. The agent sends the round and moves the card: `update_task(id, status: "review", comment: "summary", code: {"commits": ["a1b2c3d"]})`, or `code: {"branch": "feat/x", "base": "main"}`. Without a round, the move fails: `<id> needs code: send code with commits, or branch and base, or none: true`.
+2. You see the card in `Review` with `+a −r` of the round. The notification has the title `<id> is ready for review`.
+3. Open the card with `Enter`. The dialog is wide: the task at the left, the code panel at the right. The "Code" button hides and shows the panel.
+4. Read the round: the menu of the rounds (the newest first), the commit chips ("All" and one chip per commit), the list of the files with the counts, and the diff in Unified or Split view. "Viewed" folds a file. An image file shows a thumbnail; a click shows the image large, and "Back to the diff" returns.
+5. Write a line note: in "All", click the `+` at the end of a line. For a note on many lines, select the lines with the mouse, then click the `+` at the end of the selection (50 lines at most). "Add note" saves the note. Activity shows it as `on <file>:<line> · round <n>`.
+6. Approve: click "Approve". The card goes to `Done` and the dialog closes.
+7. Ask for changes: write a comment or a line note, then click "Request changes". The card goes to `Todo` and the owner clears. "Request changes" needs a comment or a line note added since the card entered `Review`.
+8. An agent claims the task again with `next_task`, reads the notes in `get_task`, changes the code and sends a new round. The menu of the rounds shows "Round 2".
+
+With "Agents can finish" on, an agent can also move a card to `Done` or `Archived` without your review.
+
+Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`.
+
+## 8. Keep control
+
+| Action | Where | Effect |
+|---|---|---|
+| Agents can finish (default off) | Settings → Project, the palette, or `kartaro project agents-can-finish <key> on\|off` | Agents can move a card to `Done` or `Archived`. Off, the agent gets `agents cannot finish tasks in project '<key>'; use status review`. |
+| Pause the agents | The pause button of the header, or the palette | `next_task` gives `project '<key>' is paused by the human; no task`. The changes, the questions and the comments on a card continue. |
+| Check command | Settings → Project, or `kartaro project check <key> "<command>"` | An agent move to `Review` must pass the command. |
+| WIP limit for `Doing` | Settings → Project | At the limit, the header of `Doing` turns amber and `next_task` gives `project '<key>' is at its WIP limit (<doing>/<limit>)`. |
+| Release a task | "Release" next to the owner, or the palette | The card goes to `Todo` and the owner clears. |
+| Human only | The switch in the task dialog, or the palette | An agent gets `<id> is for humans only`. |
+
+What an agent cannot do:
+
+- Delete a task: `agents cannot delete tasks; use status archived or review`.
+- Change a task that another agent owns: `<id> belongs to <owner>`. It can still add a comment.
+- Create a task in another status than `Backlog` or `Todo`: `agents create tasks only in backlog or todo`.
+- Pause a project or change the WIP limit: `agents cannot pause or resume a project`, `agents cannot change the WIP limit`.
+
+## 9. Every day
+
+| To do this | Do this |
+|---|---|
+| Add a card from any app | Settings → General → "Quick add": record a shortcut, for example `cmd-shift-k`. The shortcut opens a small window: a title, a project, `Enter`. The card is in `Backlog`. |
+| See your tasks | Press `u`. The view "My tasks" uses the query of Settings → General → "My tasks" (default `is:human is:open`). |
+| Set the statuses that wait for you | Settings → Notifications: select the statuses and the format of the menu bar counters. The menu bar counters, the Dock badge and the notifications use this list. Switches turn off the notifications, the Dock badge, the sounds and the menu bar counters. |
+| Change the terminals | Settings → Terminals: the font size (10 to 20) and the idle time (2 to 60 s). The open terminals change at once. |
+| Filter the board | Type in the search box (`/`), for example `tag:auth is:open priority:<=P1` or `-is:human -has:deps`. The box suggests the values. |
+| Save a filter | The bookmark button next to the search box → "Save current filter…". The filter shows in the sidebar as a view of all projects, and in the bookmark menu for the current board. |
+| Group the cards | The "Group" menu of the header: Priority, Owner or Tag. |
+| Organize many projects | Right-click a project → "Pin", or "Move to group" → "New group…". Drag a project onto a group header. Type in "Find a project" above the projects and press `Enter`. |
+| Delete a project and its tasks | Right-click the project → "Delete project…", type the key of the project, then "Delete project". This cannot be undone. |
+| Move, tag or delete many cards | Cmd-click or Shift-click the cards, or press `x`. The selection bar of the header has the actions. |
+| Undo | `cmd-z` undoes the last change of a card. |
+| Run a command | `cmd-k` opens the palette: move, release, pause, theme, Settings, and more. |
+| Keep a task visible | "…" → "Open in floating window": a small window that stays above the other apps. |
+| Open a task from a terminal or an agent | `kartaro open <id>`. The command starts the GUI when it is not running. |
+| Follow the board in a script | `kartaro watch --json` prints one event per line. |
+| Export | `kartaro export --md` prints all the tasks as Markdown. |
+| See the keys | Press `?`. The list is in [gui.md, Keyboard](gui.md#keyboard). |
+
+## 10. Troubleshoot
+
+| Problem | Cause | Fix |
+|---|---|---|
+| The agent gets `no project is linked to <dir>. Pass project, or ask the human to run kartaro project link <key> in this repo` | The folder of the agent is not linked to a project. | Run `kartaro project link <key>` in the repository, or link the folder in Settings → Project. |
+| The agent gets `agent name '<name>' has invalid characters; use letters, digits, '.', '_' and '-'` | The name of the agent client has other characters. | Change the name of the client, or start the agent with a valid name. |
+| `kartaro connect` exits with code 1 | One registration failed, for example because `kartaro` is registered already. | `connect` prints the command. Run it by hand, or ignore it when the server is registered. |
+| `kartaro open <id>` gives `cannot reach the kartaro gui` | The GUI does not run or does not answer. | Start the board with `kartaro`, then run the command again. |
+| A card is dimmed | The card waits on a task that is not finished. The link icon shows `Waits on api#3`. | Finish the task, or remove the dependency in the task dialog. |
+| `next_task` gives `project '<key>' is at its WIP limit (<doing>/<limit>)` | `Doing` has the maximum number of cards. | Wait for a review, or change the limit in Settings → Project. |
+| `next_task` gives `project '<key>' is paused by the human; no task` | The project is paused. | Click the play button of the header, or the palette command "Resume agents in `<project>`". |
+| The agent gets `<id> needs code: send code with commits, or branch and base, or none: true` | The move to `Review` had no code round. | The agent sends `code` in the same `update_task`, or `code: {"none": true}` when the task has no code. |
+| The agent gets `<id> belongs to <owner>` | Another agent owns the task. | Only the owner changes the task. Release the task when the owner stopped. |
+| The toast `Enter a comment or add a line note, then select Request changes.` | The card in `Review` has no comment and no line note since it entered `Review`. | Write a comment or a line note, then click the button again. |
+| A card stays in `Doing` with a clock icon | The owner agent gave no signal for 2 hours. | Check the agent. When it stopped, click "Release" or move the card to `Todo`. |
+
+## 11. Learn more
+
+- [README](../README.md): the features, the MCP tools, the search syntax, the CLI.
+- [mcp.md](mcp.md): the questions, the code rounds, the reply format, the agent loop.
+- [gui.md](gui.md): the layout, the dialogs, the code panel, the notifications, the menu bar.
+- [cli.md](cli.md): all the commands and the options.
+- [search.md](search.md): all the terms of the search syntax.
+- [business-rules.md](business-rules.md): each rule with its error text.

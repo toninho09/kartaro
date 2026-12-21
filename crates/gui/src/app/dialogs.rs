@@ -1,19 +1,105 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div, px,
+};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::kbd::Kbd;
 use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
 
 use kartaro_core::{Status, key_from_name};
 
-use super::{KartaroApp, NewCardForm, Scope};
+use super::code::DIALOG_MARGIN;
+use super::{KartaroApp, NewCardForm, Scope, section_label};
 
-const SETTINGS_W: f32 = 480.;
+const SETTINGS_W: f32 = 820.;
 const PROJECT_W: f32 = 400.;
+const HELP_W: f32 = 560.;
+const CONFIRM_W: f32 = 400.;
 pub(super) const TASK_W: f32 = 640.;
+
+/// The action that the menu of the Done and Archived columns starts (G-58, G-92).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ColumnAction {
+    /// Move the cards of Done to Archived.
+    Archive,
+    /// Delete the archived cards that the column shows.
+    Delete,
+    /// Delete all archived cards of the project.
+    DeleteAll,
+}
+
+/// "1 card" or "4 cards".
+pub(super) fn cards_text(count: usize) -> String {
+    format!("{count} card{}", if count == 1 { "" } else { "s" })
+}
+
+struct HelpRow {
+    keys: &'static [&'static str],
+    desc: &'static str,
+}
+
+struct HelpSection {
+    title: &'static str,
+    rows: &'static [HelpRow],
+}
+
+/// The shortcut table of the help dialog. The doc `docs/gui.md` is the reference.
+const HELP: &[HelpSection] = &[
+    HelpSection {
+        title: "Board",
+        rows: &[
+            HelpRow { keys: &["h j k l", "↑ ↓ ← →"], desc: "Move the selection" },
+            HelpRow { keys: &["enter"], desc: "Open the task dialog" },
+            HelpRow { keys: &["n"], desc: "Open the New card dialog (status todo)" },
+            HelpRow { keys: &["/"], desc: "Focus the search box" },
+            HelpRow { keys: &["m"], desc: "Palette with \"Move to …\" commands" },
+            HelpRow { keys: &["i"], desc: "Show \"Waiting for me\"" },
+            HelpRow { keys: &["u"], desc: "Show \"My tasks\"" },
+            HelpRow { keys: &["cmd-z"], desc: "Undo the last change" },
+            HelpRow { keys: &["x"], desc: "Select or unselect the focused card" },
+            HelpRow { keys: &["?"], desc: "Show this help" },
+        ],
+    },
+    HelpSection {
+        title: "Task dialog",
+        rows: &[
+            HelpRow { keys: &["j", "k", "up", "down"], desc: "Next or previous card of the same column" },
+            HelpRow { keys: &["escape"], desc: "Close the dialog" },
+        ],
+    },
+    HelpSection {
+        title: "Palette",
+        rows: &[
+            HelpRow { keys: &["up", "down"], desc: "Select a command" },
+            HelpRow { keys: &["enter"], desc: "Run the command" },
+            HelpRow { keys: &["escape"], desc: "Close the palette" },
+        ],
+    },
+    HelpSection {
+        title: "General",
+        rows: &[
+            HelpRow { keys: &["cmd-k"], desc: "Command palette" },
+            HelpRow { keys: &["cmd-/", "?"], desc: "Keyboard shortcuts" },
+            HelpRow { keys: &["cmd-q"], desc: "Quit" },
+        ],
+    },
+];
+
+/// A key label as a `Kbd` tag. A string with spaces is a label as it is.
+fn kbd(key: &'static str) -> Kbd {
+    if key.contains(' ') {
+        Kbd::label(key)
+    } else {
+        match Keystroke::parse(key) {
+            Ok(stroke) => Kbd::new(stroke),
+            Err(_) => Kbd::label(key),
+        }
+    }
+}
 
 /// Renders one part of a dialog (title, body or footer) from the app state.
 pub(super) type PartFn = fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>) -> AnyElement;
@@ -47,16 +133,30 @@ pub(super) struct DialogSpec {
     pub footer: Option<PartFn>,
 }
 
+/// The action that waits for the answer of the "Discard changes?" layer.
+#[derive(Clone)]
+pub(super) enum PendingDiscard {
+    /// Close the dialog.
+    Close,
+    /// Show another card of the board (column and row).
+    Switch(usize, usize),
+    /// Close the dialog, then open the task dialog of the reference. It comes from the socket.
+    OpenTask(String),
+    OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
+    /// Open the "New card" dialog: the status and the parent of a subtask (P-30).
+    NewCard(Status, Option<String>),
+}
+
 impl KartaroApp {
     /// Opens a dialog. It first closes the open dialog: a dialog never opens on top of another one.
     /// When the dialog closes (any way), `dialog_closed` clears the dialog state.
     pub(super) fn open_dialog(&mut self, spec: DialogSpec, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog_seq += 1;
+        let seq = self.dialog_seq;
         if window.has_active_dialog(cx) {
             window.close_all_dialogs(cx);
         }
         self.palette = None;
-        self.dialog_seq += 1;
-        let seq = self.dialog_seq;
         let app = cx.entity();
         let part = |f: PartFn, cx: &mut Context<Self>| {
             let app = app.clone();
@@ -73,12 +173,32 @@ impl KartaroApp {
             .detach();
         });
         let width = spec.width;
-        window.open_dialog(cx, move |dialog, _, _| {
-            let dialog = dialog.title(title.clone()).w(px(width)).child(body.clone());
-            match &footer {
+        let cancel_app = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            // The task dialog with the code panel is wide and as tall as the window (G-80).
+            let wide = cancel_app.upgrade().map(|a| a.read(cx).dialog_width(seq, width, window, cx));
+            let dialog = match wide {
+                Some(w) if w > width => {
+                    let h = f32::from(window.viewport_size().height) - 2. * DIALOG_MARGIN;
+                    // The wide body does not go in the scroll area of the dialog: there it gets the
+                    // height of its content. Its two sides scroll alone and keep the dialog height.
+                    let body = body.clone();
+                    dialog
+                        .w(px(w))
+                        .h(px(h))
+                        .margin_top(px(DIALOG_MARGIN))
+                        .title(title.clone())
+                        .content(move |content, _, _| content.min_h_0().child(body.clone()))
+                }
+                _ => dialog.w(px(width)).title(title.clone()).child(body.clone()),
+            };
+            let dialog = match &footer {
                 Some(f) => dialog.footer(f.clone()),
                 None => dialog,
-            }
+            };
+            let app = cancel_app.clone();
+            dialog
+                .on_cancel(move |_, window, cx| app.update(cx, |app, cx| app.dialog_cancel(window, cx)).unwrap_or(true))
         });
     }
 
@@ -87,12 +207,156 @@ impl KartaroApp {
         if seq != self.dialog_seq {
             return;
         }
+        self.clear_dialog_state();
+        self.sync_terminal_visible(cx);
+        cx.notify();
+    }
+
+    fn clear_dialog_state(&mut self) {
+        self.settings_open = false;
+        self.settings_return = false;
         self.detail = None;
+        self.detail_baseline = None;
+        self.code = None;
+        self.discard = None;
+        self.answer_form = None;
         self.new_card = None;
         self.project_form = None;
         self.project_subs.clear();
         self.confirm_delete = false;
+        self.group_edit = None;
+        self.delete_project = None;
+        self.column_action = None;
+        self.project_edit_key = None;
+        self.editing_comment = None;
+        self.confirm_delete_comment = None;
+        self.key_suggestion.clear();
+    }
+
+    /// Asks before a new dialog replaces the current dialog.
+    pub(super) fn prepare_dialog(
+        &mut self,
+        pending: PendingDiscard,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
+            self.open_discard(pending, window, cx);
+            return false;
+        }
+        self.clear_dialog_state();
+        true
+    }
+
+    /// Called when the dialog asks to close (Esc, the close button, a click outside).
+    /// It shows the "Discard changes?" layer when a field is edited and vetoes the close.
+    pub(super) fn dialog_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.discard.is_some() {
+            self.keep_editing(window, cx);
+            return false;
+        }
+        // The large image of the code panel closes before the dialog (G-83).
+        if self.close_code_image(cx) {
+            return false;
+        }
+        if self.has_unsaved_changes(cx) {
+            self.open_discard(PendingDiscard::Close, window, cx);
+            return false;
+        }
+        true
+    }
+
+    /// Closes the dialog through the "Discard changes?" guard.
+    pub(super) fn try_close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog_cancel(window, cx) {
+            window.close_dialog(cx);
+        }
+    }
+
+    /// Shows the "Discard changes?" layer for the action `pending`.
+    pub(super) fn open_discard(&mut self, pending: PendingDiscard, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard = Some(pending);
+        self.discard_focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Hides the "Discard changes?" layer and puts the focus back in the dialog.
+    pub(super) fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard = None;
+        if self.detail.is_some() {
+            self.task_focus.focus(window, cx);
+        } else if self.new_card.is_some() {
+            self.title_input.update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Closes the dialog or shows the other card after the user discards the fields.
+    pub(super) fn discard_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.discard.take() else { return };
+        match pending {
+            PendingDiscard::Close => window.close_dialog(cx),
+            PendingDiscard::Switch(col, row) => {
+                self.select(col, row, window, cx);
+                self.task_focus.focus(window, cx);
+            }
+            PendingDiscard::OpenTask(reference) => {
+                window.close_dialog(cx);
+                self.clear_dialog_state();
+                let _ = self.open_reference(&reference, window, cx);
+            }
+            PendingDiscard::OpenDialog(open) => {
+                self.clear_dialog_state();
+                open(self, window, cx);
+            }
+            PendingDiscard::NewCard(status, parent) => {
+                self.clear_dialog_state();
+                self.open_new_card(status, parent, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The "Discard changes?" layer. "Keep editing" is the default button; `Enter` keeps editing.
+    pub(super) fn render_discard(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .id("discard")
+            .track_focus(&self.discard_focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "enter" && !ev.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    this.keep_editing(window, cx);
+                }
+            }))
+            .gap_4()
+            .py_2()
+            .child(div().text_base().font_weight(FontWeight::MEDIUM).child("Discard changes?"))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("The fields of this dialog have changes that are not saved."),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("discard-changes")
+                            .label("Discard")
+                            .danger()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.discard_changes(window, cx))),
+                    )
+                    .child(
+                        Button::new("keep-editing")
+                            .label("Keep editing")
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.keep_editing(window, cx))),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// Static dialog title.
@@ -100,7 +364,215 @@ impl KartaroApp {
         div().child(text).into_any_element()
     }
 
+    /// Opens the dialog that renames the project `key` (G-62).
+    pub(super) fn open_rename_project(
+        &mut self,
+        key: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_edit_key = Some(key);
+        self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
+        let spec = DialogSpec {
+            width: PROJECT_W,
+            title: |_, _, _| Self::title_part("Rename project"),
+            body: |app, _, cx| app.render_rename_project(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+    }
+
+    /// The body of the rename dialog: the name field and the buttons (G-62).
+    pub(super) fn render_rename_project(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .gap_3()
+            .py_1()
+            .child(div().text_sm().child("Name"))
+            .child(Input::new(&self.project_name_input))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("rename-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.try_close_dialog(window, cx))),
+                    )
+                    .child(
+                        Button::new("rename-save")
+                            .label("Save")
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.save_renamed_project(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn save_renamed_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.project_edit_key.clone() else { return };
+        let name = self.project_name_input.read(cx).value().trim().to_string();
+        if self.write(cx, |svc| svc.rename_project(&key, &name)) {
+            window.close_dialog(cx);
+        }
+    }
+
+    /// Opens the confirmation of the action of the Done or Archived column (G-58).
+    /// `count` is the number of cards that the action changes.
+    pub(super) fn open_column_confirm(
+        &mut self,
+        action: ColumnAction,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.column_action = Some((action, count));
+        let spec = DialogSpec {
+            width: CONFIRM_W,
+            title: |_, _, _| Self::title_part("Confirm"),
+            body: |app, _, cx| app.render_column_confirm(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+    }
+
+    /// The body of the confirmation dialog: the count, the effect and the buttons (G-58).
+    pub(super) fn render_column_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some((action, count)) = self.column_action else { return div().into_any_element() };
+        let cards = cards_text(count);
+        let (heading, note, button, danger) = match action {
+            ColumnAction::Archive => {
+                ("Archive the cards of Done?", format!("{cards} in Done. The cards go to Archived."), "Archive", false)
+            }
+            ColumnAction::Delete => (
+                "Delete the archived cards that you see?",
+                format!("{cards} in the column. This cannot be undone."),
+                "Delete",
+                true,
+            ),
+            ColumnAction::DeleteAll => (
+                "Delete all archived cards?",
+                format!("{cards} in Archived, also the cards that the column does not show. This cannot be undone."),
+                "Delete all",
+                true,
+            ),
+        };
+        v_flex()
+            .gap_4()
+            .py_2()
+            .child(div().text_base().font_weight(FontWeight::MEDIUM).child(heading))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(note))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("column-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
+                    )
+                    .child(
+                        Button::new("column-confirm")
+                            .label(button)
+                            .when(danger, |b| b.danger())
+                            .when(!danger, |b| b.primary())
+                            .small()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                match action {
+                                    ColumnAction::Archive => this.archive_done(cx),
+                                    ColumnAction::Delete => this.delete_archived_cards(cx),
+                                    ColumnAction::DeleteAll => this.delete_all_archived(cx),
+                                }
+                                window.close_dialog(cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Opens the keyboard shortcuts dialog.
+    pub(super) fn open_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_help), window, cx) {
+            return;
+        }
+        let spec = DialogSpec {
+            width: HELP_W,
+            title: |_, _, _| Self::title_part("Keyboard shortcuts"),
+            body: |app, _, cx| app.render_help(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+    }
+
+    fn render_help(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let mut sections = v_flex().gap_3();
+        for section in HELP {
+            let mut list = v_flex().gap_1();
+            for row in section.rows {
+                let tags = row.keys.iter().map(|k| kbd(k)).collect::<Vec<_>>();
+                list = list.child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(h_flex().w(px(150.)).flex_none().gap_1().children(tags))
+                        .child(div().text_sm().text_color(muted).child(row.desc)),
+                );
+            }
+            sections = sections.child(v_flex().gap_1().child(section_label(section.title, cx)).child(list));
+        }
+        v_flex().gap_2().pb_2().child(sections).into_any_element()
+    }
+
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_settings), window, cx) {
+            self.open_settings_dialog(window, cx);
+        }
+    }
+
+    /// Opens Settings at the Agents page (G-45, G-94).
+    pub(super) fn open_settings_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_settings_agents), window, cx) {
+            self.settings_page = super::settings::SettingsPage::Agents;
+            self.open_settings_dialog(window, cx);
+        }
+    }
+
+    /// Opens the Settings dialog at `settings_page`. A page that the board does not have gives General.
+    pub(super) fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_open = true;
+        self.settings_return = false;
+        self.reload_settings_lists();
+        self.detail_baseline = None;
+        self.discard = None;
+        self.refresh_agents(cx);
+        self.refresh_prompt_inputs(window, cx);
+        self.refresh_command_inputs(window, cx);
+        if let Some(name) = self.project().map(|p| p.name.clone()) {
+            self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
+        }
+        if let Some(p) = self.project() {
+            let (limit, command, timeout) =
+                (p.wip_limit.to_string(), p.check_command.clone(), p.check_timeout_s.to_string());
+            self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
+            self.check_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
+            self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
+        }
+        let q = self.config.gui.my_tasks_query.clone();
+        self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
+        let (font, idle) =
+            (self.config.gui.terminal_font_size().to_string(), self.config.gui.terminal_idle().as_secs().to_string());
+        self.terminal_font_input.update(cx, |s, cx| s.set_value(font, window, cx));
+        self.terminal_idle_input.update(cx, |s, cx| s.set_value(idle, window, cx));
+        if !self.settings_pages().contains(&self.settings_page) {
+            self.settings_page = super::settings::SettingsPage::General;
+        }
+        self.shortcut_recording = false;
         let spec = DialogSpec {
             width: SETTINGS_W,
             title: |_, _, _| Self::title_part("Settings"),
@@ -112,34 +584,61 @@ impl KartaroApp {
 
     /// Opens the task dialog of the selected card.
     pub(super) fn open_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
+            if let Some(reference) = self.selected().map(|task| task.reference.clone()) {
+                self.open_discard(PendingDiscard::OpenTask(reference), window, cx);
+            }
+            return;
+        }
         if !self.load_detail(window, cx) {
             return;
         }
+        self.open_detail_dialog(window, cx);
+    }
+
+    /// Opens the task dialog with the task in `self.detail`.
+    pub(super) fn open_detail_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let spec = DialogSpec {
             width: TASK_W,
             title: |app, _, cx| app.render_detail_title(cx),
-            body: |app, _, cx| app.render_detail(cx),
+            body: |app, window, cx| app.render_detail(window, cx),
             footer: Some(|app, _, cx| app.render_detail_footer(cx)),
         };
         self.open_dialog(spec, window, cx);
+        self.code_seq = self.dialog_seq;
         // Focus the dialog body, not a field, so the arrow keys select other cards.
         self.task_focus.focus(window, cx);
+        self.sync_terminal_visible(cx);
     }
 
     /// Opens the "New card" dialog. The status is the column of the card.
-    pub(super) fn open_new_card(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project().is_none() {
+    /// Opens the "New card" dialog. `parent` makes the new card a subtask of that task (P-30).
+    pub(super) fn open_new_card(
+        &mut self,
+        status: Status,
+        parent: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project().is_none() && parent.is_none() {
             return self.error("select a project first", cx);
+        }
+        if !self.prepare_dialog(PendingDiscard::NewCard(status, parent.clone()), window, cx) {
+            return;
         }
         for input in [&self.title_input, &self.tags_input, &self.waits_input] {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.description.update(cx, |s, cx| s.set_value("", window, cx));
+        self.desc_preview = false;
         let spec = DialogSpec {
             width: TASK_W,
             title: |app, _, _| {
-                let name = app.project().map(|p| p.name.clone()).unwrap_or_default();
-                div().child(SharedString::from(format!("New card in {name}"))).into_any_element()
+                let text = match app.new_card.as_ref().and_then(|n| n.parent.as_deref()) {
+                    Some(parent) => format!("New subtask of {parent}"),
+                    None => format!("New card in {}", app.project().map(|p| p.name.as_str()).unwrap_or_default()),
+                };
+                div().child(SharedString::from(text)).into_any_element()
             },
             body: |app, _, cx| app.render_new_card(cx),
             footer: Some(|app, _, cx| app.render_new_card_footer(cx)),
@@ -147,11 +646,16 @@ impl KartaroApp {
         self.open_dialog(spec, window, cx);
         // Set the state after `open_dialog`, which can close an old dialog.
         self.detail = None;
-        self.new_card = Some(NewCardForm { status, priority: None, human: false, error: None });
+        self.detail_baseline = None;
+        self.discard = None;
+        self.new_card = Some(NewCardForm { status, priority: None, human: false, parent, error: None });
         self.title_input.update(cx, |s, cx| s.focus(window, cx));
     }
 
     pub(super) fn show_project_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.prepare_dialog(PendingDiscard::OpenDialog(Self::show_project_form), window, cx) {
+            return;
+        }
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("For example Public API"));
         let key = cx.new(|cx| InputState::new(window, cx).placeholder("For example public-api"));
         let mut subs: Vec<Subscription> = Vec::new();
@@ -185,6 +689,8 @@ impl KartaroApp {
         // Set the state after `open_dialog`, which can close an old dialog.
         self.project_subs = subs;
         self.project_form = Some((name.clone(), key));
+        self.detail_baseline = None;
+        self.discard = None;
         self.key_suggestion.clear();
         self.project_error = None;
         // `open_dialog` focuses the dialog. Focus the name input after it.
@@ -194,13 +700,16 @@ impl KartaroApp {
     fn create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((name, key)) = &self.project_form else { return };
         let name = name.read(cx).value().trim().to_string();
+        // An empty key comes from the name.
         let key = key.read(cx).value().trim().to_string();
+        let key = if key.is_empty() { key_from_name(&name) } else { key };
         if name.is_empty() {
             self.project_error = Some("Enter a name.".into());
             return cx.notify();
         }
         match self.try_write(cx, |svc| svc.create_project(&key, &name)) {
             Ok(p) => {
+                self.hide_terminal(cx);
                 self.scope = Some(Scope::Project(p.id));
                 self.reload(cx);
                 window.close_dialog(cx);

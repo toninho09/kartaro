@@ -1,13 +1,18 @@
 //! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
 
+use std::io::Read;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
-use kartaro_core::{Actor, NewTask, Project, Service, Status, db, parse_priority, repo};
+use kartaro_core::{
+    Actor, CodeChange, CodeSpec, Event, NewTask, Project, Service, Status, TaskUpdate, civil_time, db, parse_priority,
+    repo,
+};
 
 #[derive(Parser)]
 #[command(name = "kartaro", version, about = "Kanban board for humans and AI agents. No command opens the board.")]
@@ -19,16 +24,38 @@ struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "PATH")]
     screenshot: Option<std::path::PathBuf>,
-    /// With --screenshot: open a dialog first: a task (for example api#3), `new-card`, `settings` or `new-project`.
+    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette`, `terminal` (a new terminal), or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
     open: Option<String>,
+    /// With --screenshot: select these tasks first, for example api#1,api#2.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_delimiter = ',', value_name = "IDS")]
+    select: Vec<String>,
+    /// With --screenshot: group the board by `priority`, `owner` or `tag` (G-29).
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "GROUP")]
+    group: Option<String>,
+    /// With --screenshot: put this text in the filter box first.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "TEXT")]
+    filter: Option<String>,
+    /// With --screenshot: open the activity panel first.
+    #[cfg(feature = "screenshot")]
+    #[arg(long)]
+    activity: bool,
     /// Show the board of this project key.
     #[arg(long, value_name = "KEY")]
     project: Option<String>,
     /// Use this theme for this run only: light, dark or system. The saved choice does not change.
     #[arg(long, value_name = "THEME", value_parser = parse_theme)]
     theme: Option<ThemeChoice>,
+    /// Scroll the first column for 3 s after the first frame, then print the frame intervals (performance tests).
+    #[arg(long, hide = true)]
+    bench_scroll: bool,
+    /// Print the time of each change of the database and of the reload that follows (performance tests).
+    #[arg(long, hide = true)]
+    bench_poll: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -49,7 +76,7 @@ enum Cmd {
         /// P0 (highest) to P3.
         #[arg(long)]
         priority: Option<String>,
-        /// backlog, todo (default), review, done, closed.
+        /// backlog, todo (default), review, done, archived.
         #[arg(long)]
         status: Option<String>,
         /// Comma-separated task IDs this task waits on.
@@ -58,6 +85,9 @@ enum Cmd {
         /// Only a human can take this task.
         #[arg(long)]
         human: bool,
+        /// The parent task, for example api#3. The new task is a subtask of it.
+        #[arg(long)]
+        parent: Option<String>,
         /// Description (markdown).
         #[arg(short, long, default_value = "")]
         description: String,
@@ -66,6 +96,80 @@ enum Cmd {
     Project {
         #[command(subcommand)]
         command: ProjectCmd,
+    },
+    /// List tasks, one line each.
+    List {
+        /// Search query. Default: is:open.
+        query: Option<String>,
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long, conflicts_with = "all")]
+        project: Option<String>,
+        /// List tasks from all active projects.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Move a task to another status.
+    Move {
+        /// Task ID, for example api#12.
+        id: String,
+        /// backlog, todo, doing, awaiting_human, review, done, archived.
+        status: String,
+        /// Comment added in the same change.
+        #[arg(short, long)]
+        comment: Option<String>,
+    },
+    /// Send the code of a task for the review, from the repository in the current folder.
+    Code {
+        /// Task ID, for example api#12.
+        id: String,
+        /// Only these commits (SHAs), also on a branch with other work.
+        #[arg(long, num_args = 1.., conflicts_with = "branch", required_unless_present = "branch")]
+        commits: Vec<String>,
+        /// A branch whose commits after --base are the work of the task.
+        #[arg(long, requires = "base")]
+        branch: Option<String>,
+        /// The base of --branch, for example main.
+        #[arg(long, requires = "branch")]
+        base: Option<String>,
+    },
+    /// Add a comment to a task.
+    Comment {
+        /// Task ID, for example api#12.
+        id: String,
+        /// Comment text. Use `-` to read the text from stdin.
+        text: String,
+    },
+    /// Add a line to the work log of a task.
+    Log {
+        /// Task ID, for example api#12.
+        id: String,
+        /// Log text. Use `-` to read the text from stdin.
+        text: String,
+    },
+    /// Move a task to done.
+    Done {
+        /// Task ID, for example api#12.
+        id: String,
+    },
+    /// Print one event per line as the board changes.
+    Watch {
+        /// Project key. Default: all projects.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// Print one JSON object per line.
+        #[arg(long)]
+        json: bool,
+        /// Add the task line after each task event.
+        #[arg(long)]
+        task: bool,
+        /// Only print events of this kind, for example task.moved.
+        #[arg(long)]
+        kind: Option<String>,
+    },
+    /// Open the dialog of a task in the board GUI. Starts the GUI when it is not running.
+    Open {
+        /// Task ID, for example api#12.
+        id: String,
     },
     /// Register the kartaro MCP server in the agent CLIs found on this machine.
     Connect,
@@ -99,8 +203,28 @@ enum ProjectCmd {
     Link { key: String, remote: Option<String> },
     /// List projects.
     List,
-    /// Let agents move tasks to done/closed in a project (on/off).
+    /// Let agents move tasks to done/archived in a project (on/off).
     AgentsCanFinish { key: String, value: OnOff },
+    /// Change the name of a project. The key does not change.
+    Rename { key: String, name: String },
+    /// Set the check that an agent move to review must pass. An empty command removes it.
+    Check {
+        key: String,
+        /// The shell command, for example "make check". It runs in the folder of the agent.
+        command: String,
+        /// The time limit, in seconds.
+        #[arg(long, default_value_t = 300)]
+        timeout: i64,
+    },
+    /// Archive or unarchive a project (on/off). The tasks stay.
+    Archive { key: String, value: OnOff },
+    /// Delete a project. It needs no tasks, unless --force is given.
+    Delete {
+        key: String,
+        /// Delete the tasks of the project too.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -115,6 +239,20 @@ enum DevCmd {
     Seed { count: usize },
 }
 
+/// Prints one line to stdout. A closed pipe (for example `kartaro watch | head -1`) ends the
+/// process with exit code 0. `println!` panics in that case.
+macro_rules! out {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        if let Err(e) = writeln!(std::io::stdout(), $($arg)*) {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                std::process::exit(0);
+            }
+            return Err(e.into());
+        }
+    }};
+}
+
 fn main() -> Result<()> {
     let started = Instant::now();
     let cli = Cli::parse();
@@ -126,16 +264,29 @@ fn main() -> Result<()> {
                 started: cli.timing.then_some(started),
                 project: cli.project,
                 theme: cli.theme,
+                bench_scroll: cli.bench_scroll,
+                bench_poll: cli.bench_poll,
                 ..Default::default()
             };
             #[cfg(feature = "screenshot")]
             {
                 opts.screenshot = cli.screenshot;
                 opts.open = cli.open;
+                opts.select = cli.select;
+                opts.group = cli.group;
+                opts.filter = cli.filter;
+                opts.activity = cli.activity;
             }
-            kartaro_gui::run(Service::open(&path)?, opts)
+            let svc = Service::open(&path)?;
+            kartaro_gui::mark("db open");
+            kartaro_gui::run(svc, opts)
         }
-        Some(Cmd::Mcp) => kartaro_mcp::serve_stdio(path)?,
+        Some(Cmd::Mcp) => {
+            // The event table stays small also when only agents use the database (rule 7).
+            let mut svc = Service::open(&path)?;
+            let _ = svc.prune_events();
+            kartaro_mcp::serve_stdio(path)?
+        }
         Some(cmd) => run(cmd, &mut Service::open(&path)?)?,
     }
     Ok(())
@@ -160,7 +311,7 @@ fn current_identity() -> Result<String> {
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
         Cmd::Mcp => unreachable!(),
-        Cmd::Add { title, project, tags, priority, status, waits_on, human, description } => {
+        Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {
                 title,
@@ -170,118 +321,262 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 status: status.as_deref().map(Status::parse).transpose()?,
                 waits_on,
                 human,
+                steps: Vec::new(),
+                parent,
             };
             let t = svc.create_task(&Actor::Human, &p.key, new)?;
-            println!("{} [{}] {}", t.reference, t.status, t.title);
+            out!("{}", kartaro_mcp::task_line(&t));
         }
         Cmd::Project { command } => project(command, svc)?,
+        Cmd::List { query, project, all } => {
+            let pid = match project.as_deref() {
+                None if all => None,
+                Some("all") => match svc.project("all") {
+                    Ok(project) => Some(project.id),
+                    Err(kartaro_core::Error::NotFound(_)) => None,
+                    Err(error) => return Err(error.into()),
+                },
+                key => Some(current_project(svc, key)?.id),
+            };
+            let query = query.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or("is:open");
+            for t in svc.list_tasks(pid, query, None)? {
+                out!("{}", kartaro_mcp::task_line(&t));
+            }
+        }
+        Cmd::Move { id, status, comment } => {
+            let up = TaskUpdate { status: Some(Status::parse(&status)?), comment, ..Default::default() };
+            let t = svc.update_task(&Actor::Human, &id, up)?;
+            out!("{}", kartaro_mcp::task_line(&t));
+        }
+        Cmd::Code { id, commits, branch, base } => {
+            let spec = match (branch, base) {
+                (Some(branch), Some(base)) => CodeSpec::Branch { branch, base },
+                _ => CodeSpec::Commits(commits),
+            };
+            let snap = repo::snapshot(&std::env::current_dir()?, &spec)?;
+            let up = TaskUpdate { code: Some(CodeChange::Round(snap)), ..Default::default() };
+            let t = svc.update_task(&Actor::Human, &id, up)?;
+            out!("{}", kartaro_mcp::task_line(&t));
+        }
+        Cmd::Comment { id, text } => {
+            let body = if text == "-" {
+                let mut s = String::new();
+                std::io::stdin().read_to_string(&mut s).context("cannot read the comment from stdin")?;
+                s
+            } else {
+                text
+            };
+            let up = TaskUpdate { comment: Some(body), ..Default::default() };
+            let t = svc.update_task(&Actor::Human, &id, up)?;
+            out!("{}", kartaro_mcp::task_line(&t));
+        }
+        Cmd::Log { id, text } => {
+            let body = if text == "-" {
+                let mut s = String::new();
+                std::io::stdin().read_to_string(&mut s).context("cannot read the log text from stdin")?;
+                s
+            } else {
+                text
+            };
+            svc.add_log(&Actor::Human, &id, &body)?;
+            out!("logged {id}");
+        }
+        Cmd::Done { id } => run(Cmd::Move { id, status: "done".into(), comment: None }, svc)?,
+        Cmd::Watch { project, json, task, kind } => watch(svc, project.as_deref(), json, task, kind.as_deref())?,
+        Cmd::Open { id } => open_task(&id)?,
         Cmd::Connect => connect()?,
-        Cmd::Export { md, .. } => export(svc, md)?,
+        Cmd::Export { md, json } => export(svc, md && !json)?,
         Cmd::Dev { command: DevCmd::Seed { count } } => seed(svc, count)?,
     }
     Ok(())
 }
 
+/// Sends `open <id>` to the GUI socket. Starts the GUI and waits up to 5 s when it is closed.
+fn open_task(id: &str) -> Result<()> {
+    let path = db::gui_socket_path();
+    let line = format!("open {id}\n");
+    let mut reply = send_open(&path, &line);
+    if reply == Sent::NoGui {
+        Command::new(std::env::current_exe()?).spawn().context("cannot start the kartaro gui")?;
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) && reply == Sent::NoGui {
+            reply = send_open(&path, &line);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    match reply {
+        // The reply of the GUI is `ok` or an error text.
+        Sent::Reply(reply) if reply == "ok" => Ok(()),
+        Sent::Reply(reply) if reply.is_empty() => bail!("the gui did not reply"),
+        Sent::Reply(error) => bail!("{error}"),
+        Sent::NoGui => bail!("cannot reach the kartaro gui"),
+        Sent::NoReply => bail!("the gui did not reply"),
+    }
+}
+
+/// The result of one request to the GUI socket.
+#[derive(PartialEq)]
+enum Sent {
+    /// The reply line of the GUI.
+    Reply(String),
+    /// No GUI listens on the socket.
+    NoGui,
+    /// A GUI listens on the socket, but it sends no line in 2 s.
+    NoReply,
+}
+
+/// Sends the request `line` to the GUI socket and reads the reply line.
+fn send_open(path: &Path, line: &str) -> Sent {
+    use std::io::{BufRead, BufReader, Write};
+    let mut stream = match UnixStream::connect(path) {
+        Ok(stream) => stream,
+        Err(_) => return Sent::NoGui,
+    };
+    if stream.set_read_timeout(Some(Duration::from_secs(2))).is_err() {
+        return Sent::NoGui;
+    }
+    if stream.write_all(line.as_bytes()).is_err() {
+        return Sent::NoReply;
+    }
+    let mut reply = String::new();
+    // A timeout is an error. The end of the stream (0 bytes) is also no reply.
+    match BufReader::new(stream).read_line(&mut reply) {
+        Ok(n) if n > 0 => Sent::Reply(reply.trim().to_string()),
+        _ => Sent::NoReply,
+    }
+}
+
 fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
     match cmd {
         ProjectCmd::Add { key, name, no_link } => {
-            let p = svc.create_project(&key, &name)?;
-            println!("created project {}", p.key);
-            if !no_link {
-                let id = svc.link_repo(&p.key, &current_identity()?)?;
-                println!("linked {id}");
+            if no_link {
+                let p = svc.create_project(&key, &name)?;
+                out!("created project {}", p.key);
+            } else {
+                let identity = current_identity()?;
+                let (p, id) = svc.create_linked_project(&key, &name, &identity)?;
+                svc.remember_repo_path(&std::env::current_dir()?)?;
+                out!("created project {}", p.key);
+                out!("linked {id}");
             }
         }
         ProjectCmd::Link { key, remote } => {
-            let remote = match remote {
-                Some(r) => r,
-                None => current_identity()?,
+            // The current folder is the repo folder only when the link uses its identity (A-21).
+            let (remote, path) = match remote {
+                Some(r) => (r, None),
+                None => (current_identity()?, Some(std::env::current_dir()?)),
             };
-            println!("linked {}", svc.link_repo(&key, &remote)?);
+            out!("linked {}", svc.link_repo(&key, &remote, path.as_deref())?);
         }
         ProjectCmd::List => {
             for p in svc.list_projects()? {
                 let finish = if p.agents_can_finish { "  agents-can-finish" } else { "" };
-                println!("{}  \"{}\"  open:{}{finish}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
+                let check = if p.check_command.is_empty() {
+                    String::new()
+                } else {
+                    format!("  check:\"{}\" ({} s)", p.check_command, p.check_timeout_s)
+                };
+                out!("{}  \"{}\"  open:{}{finish}{check}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
             }
         }
         ProjectCmd::AgentsCanFinish { key, value } => {
             svc.set_agents_can_finish(&key, matches!(value, OnOff::On))?;
-            println!("ok");
+            out!("ok");
+        }
+        ProjectCmd::Check { key, command, timeout } => {
+            svc.set_check(&Actor::Human, &key, &command, timeout)?;
+            out!("ok");
+        }
+        ProjectCmd::Rename { key, name } => {
+            svc.rename_project(&key, &name)?;
+            out!("ok");
+        }
+        ProjectCmd::Archive { key, value } => {
+            svc.archive_project(&key, matches!(value, OnOff::On))?;
+            out!("ok");
+        }
+        ProjectCmd::Delete { key, force } => {
+            svc.delete_project(&Actor::Human, &key, force)?;
+            out!("ok");
         }
     }
     Ok(())
 }
 
 fn export(svc: &Service, md: bool) -> Result<()> {
-    let projects = svc.list_projects()?;
+    let mut projects = svc.list_projects()?;
+    projects.extend(svc.list_archived_projects()?);
     if !md {
         let mut out = Vec::new();
         for p in &projects {
-            out.push(serde_json::json!({ "project": p, "tasks": svc.list_tasks(Some(p.id), "")? }));
+            out.push(serde_json::json!({ "project": p, "tasks": svc.list_tasks(Some(p.id), "", None)? }));
         }
-        println!("{}", serde_json::to_string_pretty(&out)?);
+        out!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
     for p in &projects {
-        println!("# {} ({})\n", p.name, p.key);
-        let tasks = svc.list_tasks(Some(p.id), "")?;
+        out!("# {} ({})\n", p.name, p.key);
+        let tasks = svc.list_tasks(Some(p.id), "", None)?;
         for s in Status::ALL {
             let col: Vec<_> = tasks.iter().filter(|t| t.status == s).collect();
             if col.is_empty() {
                 continue;
             }
-            println!("## {}\n", s.label());
+            out!("## {}\n", s.label());
             for t in col {
                 let done = if s.is_finished() { "x" } else { " " };
                 let tags = if t.tags.is_empty() { String::new() } else { format!(" `{}`", t.tags.join("` `")) };
-                println!("- [{done}] **{}** {}{tags}", t.reference, t.title);
+                out!("- [{done}] **{}** {}{tags}", t.reference, t.title);
             }
-            println!();
+            out!();
         }
     }
     Ok(())
 }
 
-/// Agent CLIs and the arguments that register a stdio MCP server in each.
+/// Registers the MCP server in each agent CLI on the PATH of the login shell.
 fn connect() -> Result<()> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let exe = exe.to_str().context("the binary path is not UTF-8")?;
-    let targets: [(&str, Vec<&str>); 3] = [
-        ("claude", vec!["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
-        ("codex", vec!["mcp", "add", "kartaro", "--", exe, "mcp"]),
-        ("gemini", vec!["mcp", "add", "--scope", "user", "kartaro", exe, "mcp"]),
-    ];
-    let mut found = false;
-    for (bin, args) in targets {
-        if !on_path(bin) {
-            continue;
-        }
-        found = true;
-        let status = Command::new(bin).args(&args).status();
-        match status {
-            Ok(s) if s.success() => println!("{bin}: registered"),
-            Ok(_) => println!("{bin}: failed (maybe kartaro is registered already). Command: {bin} {}", args.join(" ")),
-            Err(e) => println!("{bin}: {e}"),
-        }
+    // A CLI that a GUI started does not have the PATH of the login shell.
+    let (lines, failed) = connect_on(exe, kartaro_core::connect::login_shell_path())?;
+    for line in lines {
+        out!("{line}");
     }
-    if !found {
-        bail!("no agent CLI found (claude, codex, gemini). Register `{exe} mcp` as a stdio MCP server by hand");
+    if failed > 0 {
+        bail!("{failed} agent CLI registration(s) failed");
     }
     Ok(())
 }
 
-fn on_path(bin: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|dir| Path::new(&dir).join(bin).is_file()))
-        .unwrap_or(false)
+/// Registers the server `exe` in each agent CLI on `path`. Returns one line for each CLI and
+/// the number of failures. No CLI on `path` is an error.
+fn connect_on(exe: &str, path: &str) -> Result<(Vec<String>, usize)> {
+    let mut lines = Vec::new();
+    let mut failed = 0;
+    for target in kartaro_core::connect::targets(exe) {
+        let Some(bin) = kartaro_core::connect::find_on_path(target.bin, path) else { continue };
+        match kartaro_core::connect::register(&target, &bin, exe, path) {
+            Ok(()) => lines.push(format!("{}: registered", target.bin)),
+            Err(e) => {
+                failed += 1;
+                lines.push(format!("{}: failed ({e}). Command: {}", target.bin, target.command));
+            }
+        }
+    }
+    if lines.is_empty() {
+        bail!(
+            "no agent CLI found (claude, codex, gemini, opencode). Register `{exe} mcp` as a stdio MCP server by hand"
+        );
+    }
+    Ok((lines, failed))
 }
 
 fn seed(svc: &mut Service, count: usize) -> Result<()> {
     if svc.project("seed").is_err() {
         svc.create_project("seed", "Seed (performance test)")?;
     }
-    let statuses = [Status::Backlog, Status::Todo, Status::Review, Status::Done, Status::Closed];
+    let statuses = [Status::Backlog, Status::Todo, Status::Review, Status::Done, Status::Archived];
     let started = Instant::now();
     for i in 0..count {
         let new = NewTask {
@@ -293,10 +588,298 @@ fn seed(svc: &mut Service, count: usize) -> Result<()> {
         };
         svc.create_task(&Actor::Human, "seed", new)?;
     }
-    println!("created {count} tasks in {:?}", started.elapsed());
+    out!("created {count} tasks in {:?}", started.elapsed());
     Ok(())
 }
 
 fn parse_theme(s: &str) -> Result<ThemeChoice, String> {
     ThemeChoice::parse(s).ok_or_else(|| format!("unknown theme {s:?}; use light, dark or system"))
+}
+
+/// The filters and the format of `kartaro watch`.
+struct WatchSpec<'a> {
+    project_id: Option<i64>,
+    kind: Option<&'a str>,
+    json: bool,
+    with_task: bool,
+}
+
+/// Prints one event per line until the process stops (Ctrl-C).
+fn watch(svc: &mut Service, project: Option<&str>, json: bool, with_task: bool, kind: Option<&str>) -> Result<()> {
+    let project_id = project.map(|key| svc.project(key).map(|p| p.id)).transpose()?;
+    let spec = WatchSpec { project_id, kind, json, with_task };
+    let mut version = svc.data_version()?;
+    let mut cursor = svc.last_seq()?;
+    loop {
+        let v = svc.data_version()?;
+        if v != version {
+            version = v;
+            for line in event_lines(svc, &mut cursor, &spec)? {
+                out!("{line}");
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The lines of the events after `cursor` that match `spec`. Moves `cursor` to the last event.
+fn event_lines(svc: &Service, cursor: &mut i64, spec: &WatchSpec) -> Result<Vec<String>> {
+    let Some(events) = svc.events_since(*cursor)? else {
+        eprintln!("the event cursor is too old; some events were lost");
+        *cursor = svc.last_seq()?;
+        return Ok(Vec::new());
+    };
+    let mut lines = Vec::new();
+    for e in &events {
+        if spec.project_id.is_some_and(|pid| e.project_id != Some(pid)) || spec.kind.is_some_and(|k| e.kind != k) {
+            continue;
+        }
+        lines.push(event_line(svc, e, spec.json, spec.with_task)?);
+    }
+    if let Some(last) = events.last() {
+        *cursor = last.seq;
+    }
+    Ok(lines)
+}
+
+/// One line of `kartaro watch`: text, or a JSON object.
+fn event_line(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<String> {
+    let task = match e.task_id {
+        Some(id) => svc.task_by_id(id)?,
+        None => None,
+    };
+    let project = match &task {
+        Some(t) => Some(t.project.clone()),
+        None => match e.project_key.clone() {
+            Some(key) => Some(key),
+            None => match e.project_id {
+                Some(pid) => svc
+                    .list_projects()?
+                    .into_iter()
+                    .chain(svc.list_archived_projects()?)
+                    .find(|p| p.id == pid)
+                    .map(|p| p.key),
+                None => None,
+            },
+        },
+    };
+    if json {
+        let task_value = match (&task, e.task_id) {
+            (Some(t), _) => serde_json::Value::String(t.reference.clone()),
+            (None, Some(id)) => serde_json::json!(id),
+            (None, None) => serde_json::Value::Null,
+        };
+        let obj = serde_json::json!({
+            "seq": e.seq,
+            "kind": e.kind,
+            "project": project,
+            "task": task_value,
+            "created_at": e.created_at,
+        });
+        return Ok(obj.to_string());
+    }
+    let mut line = format!("{} {}", iso_time(e.created_at), e.kind);
+    let subject = match (&task, e.task_id) {
+        (Some(t), _) => Some(t.reference.clone()),
+        (None, Some(id)) => Some(id.to_string()),
+        (None, None) => project,
+    };
+    if let Some(subject) = subject {
+        line.push(' ');
+        line.push_str(&subject);
+    }
+    if with_task && let Some(t) = &task {
+        line.push(' ');
+        line.push_str(&kartaro_mcp::task_line(t));
+    }
+    Ok(line)
+}
+
+/// Unix time to UTC ISO 8601, for example `2026-12-19T12:34:56Z`.
+fn iso_time(ts: i64) -> String {
+    let (y, m, d, hh, mm, ss) = civil_time(ts);
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufRead;
+    use std::sync::Mutex;
+
+    /// The tests change `KARTARO_HOME`, so only one test runs at a time.
+    static HOME: Mutex<()> = Mutex::new(());
+
+    /// A GUI that listens on the socket of a new `KARTARO_HOME`. It reads one line and sends
+    /// `reply`, or closes the connection without a line when `reply` is `None`.
+    fn fake_gui(name: &str, reply: Option<&str>) -> (std::path::PathBuf, std::thread::JoinHandle<String>) {
+        let dir = std::env::temp_dir().join(format!("kartaro-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("gui.sock")).unwrap();
+        // SAFETY: the caller holds `HOME`, so no other test runs. The variable is set before the
+        // thread starts.
+        unsafe { std::env::set_var("KARTARO_HOME", &dir) };
+        let reply = reply.map(str::to_string);
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+            if let Some(reply) = reply {
+                use std::io::Write;
+                let mut stream = stream;
+                writeln!(stream, "{reply}").unwrap();
+            }
+            line
+        });
+        (dir, handle)
+    }
+
+    #[test]
+    fn open_sends_one_line_to_the_socket() {
+        let _lock = HOME.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, handle) = fake_gui("open", Some("ok"));
+        open_task("api#1").unwrap();
+        assert_eq!(handle.join().unwrap(), "open api#1\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_without_a_reply_is_an_error() {
+        let _lock = HOME.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, handle) = fake_gui("no-reply", None);
+        let error = open_task("api#1").unwrap_err().to_string();
+        handle.join().unwrap();
+        assert_eq!(error, "the gui did not reply");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_gives_the_error_text_of_the_gui() {
+        let _lock = HOME.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, handle) = fake_gui("error", Some("task api#9 not found"));
+        assert_eq!(open_task("api#9").unwrap_err().to_string(), "task api#9 not found");
+        handle.join().unwrap();
+        let (_, handle) = fake_gui("error", Some(""));
+        assert_eq!(open_task("api#9").unwrap_err().to_string(), "the gui did not reply");
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new database in a temporary folder.
+    fn temp_service(name: &str) -> (std::path::PathBuf, Service) {
+        let dir = std::env::temp_dir().join(format!("kartaro-cli-unit-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let svc = Service::open(&dir.join("kartaro.db")).unwrap();
+        (dir, svc)
+    }
+
+    #[test]
+    fn event_lines_filter_and_format_the_events() {
+        let (dir, mut svc) = temp_service("events");
+        let api = svc.create_project("api", "API").unwrap();
+        svc.create_project("web", "Web").unwrap();
+        let mut cursor = svc.last_seq().unwrap();
+        svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+        svc.create_task(&Actor::Human, "web", NewTask { title: "Fix page".into(), ..Default::default() }).unwrap();
+
+        let all = WatchSpec { project_id: None, kind: None, json: false, with_task: true };
+        let lines = event_lines(&svc, &mut cursor, &all).unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].ends_with("task.created api#1 api#1 [todo] Fix login"), "{}", lines[0]);
+        assert_eq!(cursor, svc.last_seq().unwrap());
+        // No new event: no line, the cursor stays.
+        assert!(event_lines(&svc, &mut cursor, &all).unwrap().is_empty());
+
+        // The project and kind filters, and the JSON format.
+        let mut start = 0;
+        let spec = WatchSpec { project_id: Some(api.id), kind: Some("task.created"), json: true, with_task: false };
+        let lines = event_lines(&svc, &mut start, &spec).unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let value: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(value["task"], "api#1");
+        assert_eq!(value["project"], "api");
+        assert_eq!(value["kind"], "task.created");
+
+        // A deleted task gives its number. An event of a project gives the project key.
+        svc.delete_task(&Actor::Human, "web#1").unwrap();
+        let deleted = svc
+            .events_since(0)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.kind == "task.created" && e.project_id != Some(api.id))
+            .unwrap();
+        let id = deleted.task_id.unwrap();
+        assert!(event_line(&svc, &deleted, false, true).unwrap().ends_with(&format!("task.created {id}")));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&event_line(&svc, &deleted, true, false).unwrap()).unwrap()["task"],
+            id
+        );
+        let mut by_id = Event {
+            seq: 1,
+            kind: "project.changed".into(),
+            project_id: Some(api.id),
+            task_id: None,
+            created_at: 0,
+            human_move: false,
+            project_key: None,
+        };
+        assert_eq!(event_line(&svc, &by_id, false, false).unwrap(), "1970-01-01T00:00:00Z project.changed api");
+        by_id.project_id = None;
+        assert_eq!(event_line(&svc, &by_id, false, false).unwrap(), "1970-01-01T00:00:00Z project.changed");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&event_line(&svc, &by_id, true, false).unwrap()).unwrap()["task"],
+            serde_json::Value::Null
+        );
+        by_id.project_key = Some("old".into());
+        assert_eq!(event_line(&svc, &by_id, false, false).unwrap(), "1970-01-01T00:00:00Z project.changed old");
+
+        // A cursor older than the oldest event gives no line and moves to the end.
+        let mut old = -10;
+        assert!(event_lines(&svc, &mut old, &all).unwrap().is_empty());
+        assert_eq!(old, svc.last_seq().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seed_adds_tasks_to_the_seed_project() {
+        let (dir, mut svc) = temp_service("seed");
+        seed(&mut svc, 6).unwrap();
+        seed(&mut svc, 1).unwrap();
+        let p = svc.project("seed").unwrap();
+        assert_eq!(svc.count_tasks(Some(p.id), "").unwrap(), 7);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn connect_registers_the_clis_on_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("kartaro-cli-connect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(
+            connect_on("/bin/kartaro", &dir.display().to_string())
+                .unwrap_err()
+                .to_string()
+                .contains("no agent CLI found")
+        );
+        for (bin, body) in [("claude", "exit 0"), ("codex", "echo 'already there' >&2; exit 1")] {
+            let file = dir.join(bin);
+            std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (lines, failed) = connect_on("/bin/kartaro", &dir.display().to_string()).unwrap();
+        assert_eq!(failed, 1);
+        assert_eq!(lines[0], "claude: registered");
+        assert!(lines[1].starts_with("codex: failed (already there). Command: codex mcp add"), "{}", lines[1]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_theme_is_an_error() {
+        assert!(parse_theme("dark").is_ok());
+        assert!(parse_theme("pink").unwrap_err().contains("light, dark or system"));
+    }
 }

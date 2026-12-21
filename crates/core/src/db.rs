@@ -1,6 +1,6 @@
 //! SQLite connection setup and schema migrations.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};
 
 use crate::Error;
@@ -86,11 +86,181 @@ UPDATE comments SET data = json_array(json_object(
     'multi_select', json('false')
 )) WHERE kind = 'question';
 "#,
+    // 3: the time the task entered its current status.
+    r#"
+ALTER TABLE tasks ADD COLUMN status_at INTEGER;
+UPDATE tasks SET status_at = updated_at;
+"#,
+    // 4: an archived project is hidden from the board and the lists.
+    r#"
+ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 5: the time a comment was edited. NULL when the comment is not edited.
+    r#"
+ALTER TABLE comments ADD COLUMN edited_at INTEGER;
+"#,
+    // 6: the history of the changes of each task.
+    r#"
+CREATE TABLE task_changes (
+    id         INTEGER PRIMARY KEY,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    field      TEXT NOT NULL,
+    old_value  TEXT NOT NULL,
+    new_value  TEXT NOT NULL,
+    actor_kind TEXT NOT NULL,
+    actor_name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX task_changes_task ON task_changes(task_id, id);
+"#,
+    // 7: the checklist steps of a task, as JSON `[{text, done}]`.
+    r#"
+ALTER TABLE tasks ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+"#,
+    // 8: a paused project gives no new task to the agents (P-14).
+    r#"
+ALTER TABLE projects ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 9: the time of the last signal from the owner agent (P-15).
+    r#"
+ALTER TABLE tasks ADD COLUMN lease_at INTEGER;
+"#,
+    // 10: the work log of a task: short lines, append-only (P-16).
+    r#"
+CREATE TABLE work_log (
+    id          INTEGER PRIMARY KEY,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    author_kind TEXT NOT NULL,
+    author      TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX work_log_task ON work_log(task_id, id);
+"#,
+    // 11: the WIP limit for doing of a project. 0 = no limit (P-17).
+    r#"
+ALTER TABLE projects ADD COLUMN wip_limit INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 12: the time the human last opened the task. NULL = never opened (G-43).
+    r#"
+ALTER TABLE tasks ADD COLUMN seen_at INTEGER;
+"#,
+    // 13: the files attached to a task (P-19).
+    r#"
+CREATE TABLE attachments (
+    id         INTEGER PRIMARY KEY,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+    file       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    mime       TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX attachments_task ON attachments(task_id, id);
+"#,
+    // 14: Reject invalid task statuses on writes.
+    r#"
+CREATE TRIGGER tasks_status_insert BEFORE INSERT ON tasks
+WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'closed')
+BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
+CREATE TRIGGER tasks_status_update BEFORE UPDATE OF status ON tasks
+WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'closed')
+BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
+"#,
+    // 15: Identify human moves in the GUI event feed.
+    "ALTER TABLE events ADD COLUMN human_move INTEGER NOT NULL DEFAULT 0;",
+    // 16: The project key at event time, so a deleted project keeps its key.
+    "ALTER TABLE events ADD COLUMN project_key TEXT;",
+    // 17: the icon of a project. Empty = the first letter (G-59).
+    "ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT '';",
+    // 18: the color of a project. Empty = the color from the key (G-62).
+    "ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '';",
+    // 19: `attachments.file` holds only the file name. The path is `files/` next to the database.
+    // The recursive CTE gives the position of the last `/` of each old absolute path.
+    r#"
+WITH RECURSIVE slashes(id, file, i) AS (
+    SELECT id, file, instr(file, '/') FROM attachments WHERE file LIKE '%/%'
+    UNION ALL
+    SELECT id, file, i + instr(substr(file, i + 1), '/') FROM slashes
+    WHERE instr(substr(file, i + 1), '/') > 0
+)
+UPDATE attachments
+SET file = substr(file, (SELECT max(i) FROM slashes WHERE slashes.id = attachments.id) + 1)
+WHERE file LIKE '%/%';
+"#,
+    // 20: the activity feed orders by time (G-44).
+    r#"
+CREATE INDEX IF NOT EXISTS task_changes_created_at ON task_changes(created_at);
+CREATE INDEX IF NOT EXISTS comments_created_at ON comments(created_at);
+"#,
+    // 21: code rounds and line notes (M-21).
+    r#"
+CREATE TABLE code_rounds (
+    id          INTEGER PRIMARY KEY,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    round       INTEGER NOT NULL,
+    author_kind TEXT NOT NULL,
+    author      TEXT NOT NULL,
+    branch      TEXT,
+    base        TEXT,
+    files       TEXT NOT NULL,
+    added       INTEGER NOT NULL,
+    removed     INTEGER NOT NULL,
+    patch       TEXT,
+    created_at  INTEGER NOT NULL,
+    UNIQUE (task_id, round)
+);
+CREATE TABLE code_commits (
+    round_id     INTEGER NOT NULL REFERENCES code_rounds(id) ON DELETE CASCADE,
+    ord          INTEGER NOT NULL,
+    sha          TEXT NOT NULL,
+    subject      TEXT NOT NULL,
+    author       TEXT NOT NULL,
+    committed_at INTEGER NOT NULL,
+    patch        TEXT NOT NULL,
+    PRIMARY KEY (round_id, ord)
+);
+ALTER TABLE comments ADD COLUMN round_id INTEGER REFERENCES code_rounds(id) ON DELETE SET NULL;
+ALTER TABLE comments ADD COLUMN path TEXT;
+ALTER TABLE comments ADD COLUMN line INTEGER;
+ALTER TABLE comments ADD COLUMN side TEXT;
+ALTER TABLE comments ADD COLUMN code TEXT;
+"#,
+    // 22: the first line of a line note on many lines. NULL means the note is on one line.
+    r#"
+ALTER TABLE comments ADD COLUMN start_line INTEGER;
+ALTER TABLE comments ADD COLUMN start_side TEXT;
+"#,
+    // 23: the folder of a linked repo (A-21), the check of a project (P-29) and subtasks (P-30).
+    r#"
+ALTER TABLE project_repos ADD COLUMN path TEXT;
+ALTER TABLE projects ADD COLUMN check_command TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN check_timeout_s INTEGER NOT NULL DEFAULT 300;
+ALTER TABLE code_rounds ADD COLUMN check_secs INTEGER;
+ALTER TABLE tasks ADD COLUMN parent_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE;
+CREATE INDEX tasks_parent ON tasks(parent_id);
+"#,
+    // 24: the status `closed` is now `archived` (P-31).
+    r#"
+DROP TRIGGER tasks_status_insert;
+DROP TRIGGER tasks_status_update;
+UPDATE tasks SET status = 'archived' WHERE status = 'closed';
+UPDATE task_changes SET old_value = 'archived' WHERE field = 'status' AND old_value = 'closed';
+UPDATE task_changes SET new_value = 'archived' WHERE field = 'status' AND new_value = 'closed';
+CREATE TRIGGER tasks_status_insert BEFORE INSERT ON tasks
+WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'archived')
+BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
+CREATE TRIGGER tasks_status_update BEFORE UPDATE OF status ON tasks
+WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'archived')
+BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
 pub fn home_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("KARTARO_HOME") {
+    // An empty value is the same as no value.
+    if let Some(dir) = std::env::var_os("KARTARO_HOME").filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);
     }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -100,6 +270,17 @@ pub fn home_dir() -> PathBuf {
 /// Returns the default database path.
 pub fn default_db_path() -> PathBuf {
     home_dir().join("kartaro.db")
+}
+
+/// Returns the attachment directory for the database at `db_path`: `files/` next to it.
+/// The default database gives `~/.kartaro/files`.
+pub fn files_dir(db_path: &Path) -> PathBuf {
+    db_path.parent().map(|p| p.join("files")).unwrap_or_else(|| home_dir().join("files"))
+}
+
+/// Returns the Unix socket of the board GUI: `$KARTARO_HOME/gui.sock`.
+pub fn gui_socket_path() -> PathBuf {
+    home_dir().join("gui.sock")
 }
 
 /// Opens the database, sets the PRAGMAs and runs the migrations.
@@ -133,17 +314,23 @@ fn configure(conn: &Connection) -> Result<(), Error> {
 }
 
 fn migrate(conn: &mut Connection) -> Result<(), Error> {
-    let version: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
-    if version > MIGRATIONS.len() {
-        return Err(Error::Invalid(format!("database version {version} is newer than this kartaro; update kartaro")));
-    }
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+    // Each migration is one IMMEDIATE transaction, and the read of the version is in it.
+    // Two processes that start together do not run the same migration.
+    loop {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: usize = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+        if version > MIGRATIONS.len() {
+            return Err(Error::Invalid(format!(
+                "database version {version} is newer than this kartaro; update kartaro"
+            )));
+        }
+        if version == MIGRATIONS.len() {
+            return Ok(());
+        }
+        tx.execute_batch(MIGRATIONS[version])?;
+        tx.pragma_update(None, "user_version", (version + 1) as i64)?;
         tx.commit()?;
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -179,5 +366,141 @@ mod tests {
         let q: Vec<crate::Question> = serde_json::from_str(data[1].as_deref().unwrap()).unwrap();
         assert!(q[0].options.is_empty());
         assert_eq!(data[2], None);
+    }
+
+    #[test]
+    fn migration_3_fills_status_at() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..2].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO tasks (project_id, number, title, status, position, created_by, created_at, updated_at)
+               VALUES (1, 1, 'old', 'doing', 1, 'human', 0, 123);"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let status_at: i64 = conn.query_row("SELECT status_at FROM tasks WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(status_at, 123);
+    }
+
+    #[test]
+    fn migration_19_keeps_only_the_file_name() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..18].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 18).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO attachments (task_id, comment_id, file, name, mime, size, created_at) VALUES
+               (1, NULL, '/Users/x/.kartaro/files/12-0.png', 'shot.png', 'image/png', 3, 0),
+               (2, NULL, '/a/ab/abc/abc.png', 'abc.png', 'image/png', 3, 0),
+               (3, NULL, 'plain.txt', 'plain.txt', 'text/plain', 3, 0);"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let files: Vec<String> = conn
+            .prepare("SELECT file FROM attachments ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(files, ["12-0.png", "abc.png", "plain.txt"]);
+    }
+
+    #[test]
+    fn migration_22_keeps_line_notes_on_one_line() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..21].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 21).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, path, line, side)
+             VALUES (1, 'human', 'human', 'note', 'hi', 0, 'a.rs', 7, 'new');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let start: Option<i64> = conn.query_row("SELECT start_line FROM comments", [], |r| r.get(0)).unwrap();
+        assert_eq!(start, None);
+    }
+
+    #[test]
+    fn migration_23_keeps_projects_and_tasks() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..22].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 22).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 0);
+             INSERT INTO project_repos (project_id, remote) VALUES (1, 'github.com/a/b');
+             INSERT INTO tasks (project_id, number, title, status, position, created_by, created_at, updated_at)
+             VALUES (1, 1, 'old', 'todo', 1, 'human', 0, 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let (command, timeout): (String, i64) = conn
+            .query_row("SELECT check_command, check_timeout_s FROM projects", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((command.as_str(), timeout), ("", 300));
+        let path: Option<String> = conn.query_row("SELECT path FROM project_repos", [], |r| r.get(0)).unwrap();
+        assert_eq!(path, None);
+        let parent: Option<i64> = conn.query_row("SELECT parent_id FROM tasks", [], |r| r.get(0)).unwrap();
+        assert_eq!(parent, None);
+    }
+
+    #[test]
+    fn migration_24_renames_closed_to_archived() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..23].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 23).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 0);
+             INSERT INTO tasks (id, project_id, number, title, status, position, created_by, created_at, updated_at)
+             VALUES (1, 1, 1, 'old', 'closed', 1, 'human', 0, 0);
+             INSERT INTO task_changes (task_id, field, old_value, new_value, actor_kind, actor_name, created_at)
+             VALUES (1, 'status', 'done', 'closed', 'human', 'human', 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let status: String = conn.query_row("SELECT status FROM tasks", [], |r| r.get(0)).unwrap();
+        assert_eq!(status, "archived");
+        let new_value: String = conn.query_row("SELECT new_value FROM task_changes", [], |r| r.get(0)).unwrap();
+        assert_eq!(new_value, "archived");
+        assert!(conn.execute("UPDATE tasks SET status = 'closed'", []).is_err());
+        conn.execute("UPDATE tasks SET status = 'done'", []).unwrap();
+    }
+
+    #[test]
+    fn migration_21_adds_code_rounds_and_keeps_comments() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..21].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 21).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at) VALUES (1, 'human', 'human', 'note', 'hi', 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let (body, path): (String, Option<String>) =
+            conn.query_row("SELECT body, path FROM comments", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((body.as_str(), path), ("hi", None));
+        let rounds: i64 = conn.query_row("SELECT count(*) FROM code_rounds", [], |r| r.get(0)).unwrap();
+        assert_eq!(rounds, 0);
+    }
+
+    #[test]
+    fn migration_5_adds_edited_at() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..4].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO comments (task_id, author_kind, author, kind, body, created_at)
+               VALUES (1, 'human', 'human', 'note', 'hi', 0);"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let edited_at: Option<i64> =
+            conn.query_row("SELECT edited_at FROM comments WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(edited_at, None);
     }
 }

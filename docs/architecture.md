@@ -11,7 +11,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 |---|---|---|---|
 | `kartaro-core` | `crates/core` | Model, SQLite, business rules, events, search, repo identity. | `rusqlite` (bundled), `serde` |
 | `kartaro-mcp` | `crates/mcp` | MCP server over stdio (`rmcp`), text replies. | core |
-| `kartaro-gui` | `crates/gui` | GPUI app, macOS notifications. | core, `gpui`, `gpui-component` |
+| `kartaro-gui` | `crates/gui` | GPUI app, macOS notifications, menu bar item, Dock badge. | core, `gpui`, `gpui-component`, `objc2-app-kit` |
 | `kartaro` | `crates/cli` | The binary. `clap` commands. | core, mcp, gui |
 
 `kartaro-core` has no GPUI dependency. The core and MCP tests compile without the GUI.
@@ -44,6 +44,10 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 - There is no server process. The GUI can be closed. Agents still work.
 - Set `KARTARO_HOME` to use a different data folder.
 
+## IPC
+
+The CLI and the MCP server talk to the running GUI through a Unix socket: `$KARTARO_HOME/gui.sock` (A-16). The protocol is request and reply, one text line each way per connection: the client writes one line and reads one line. `open <reference>` opens the task dialog; the reply is `ok` or the error text. `focus` gives the reference of the open task dialog, or an empty line when no task dialog is open (M-12). `show` comes from a second GUI process, that quits at once: the first GUI brings its window to the front and replies `ok` (G-65). The GUI handles each connection in its own thread. There is no server process: when the socket does not accept a connection, the CLI starts `kartaro` with no arguments and tries for 5 s, and the MCP `focus` tool replies `no card open`.
+
 ## Write path
 
 1. A caller (GUI, MCP, CLI) calls one `Service` method.
@@ -57,11 +61,14 @@ The GUI and the MCP server do not contain business rules. They only call `Servic
 ## Event feed
 
 Each write adds rows to `events` with an increasing `seq`. Kinds:
-`project.created`, `project.updated`, `task.created`, `task.moved`, `task.updated`, `task.deleted`, `comment.added`.
+`project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `seen`, `comment.added`, `comment.updated`, `comment.deleted`, `attachment.added`, `attachment.deleted`.
+
+`seen` is the event of `mark_seen`: the human saw the changes of the agents on a task (G-43).
 
 - `Service::last_seq()` returns the newest `seq`.
 - `Service::events_since(seq)` returns the events after `seq`. It returns `None` when the cursor is older than the oldest kept event. Then the reader must read everything again.
-- `Service::prune_events()` keeps the last 5,000 events (`EVENT_RETENTION`). Only the GUI calls it, at start.
+- `Service::prune_events()` keeps the last 5,000 events (`EVENT_RETENTION`). The GUI and `kartaro mcp` call it at start.
+- Each event stores `project_key` (migration 16), the key of the project at event time. A `project.deleted` event keeps the key after the project row is removed.
 
 A future share mode can serve this feed over HTTP. No other change is necessary for that.
 
@@ -69,8 +76,11 @@ A future share mode can serve this feed over HTTP. No other change is necessary 
 
 SQLite changes `PRAGMA data_version` when another connection commits. The check costs microseconds.
 
-- **GUI**: a timer on the GPUI foreground executor checks `data_version` every 100 ms.
+- **GUI**: a timer on the GPUI foreground executor checks `data_version` every 50 ms.
   When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.
+  After a write (its own, or of another process), the GUI reads the new events again for the board (G-66).
+  When the view is one project with no filter and each event is of one task, the GUI loads only the tasks of
+  the events (`task_by_id`) and puts their cards in the columns. Each other change reads the full board.
   After its own writes, the GUI moves its cursor to `last_seq()`. So it does not notify the user about the user's own actions.
 - **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and check `data_version` every 100 ms until the answer comes or the timeout ends. Other tools of the same server keep working.
 
@@ -86,8 +96,36 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 
 ```toml
 [gui]
-theme = "system"   # light, dark or system
+theme = "system"                                # light, dark or system
+waiting_statuses = ["awaiting_human", "review"]  # the statuses that wait for the user
+menubar_format = "code"                          # text of the menu bar counters: code, name or number (G-75)
+my_tasks_query = "is:human is:open"             # the query of the "My tasks" view
+quick_add_shortcut = "cmd-shift-k"              # global Quick add shortcut; absent = off
+window_x = 100.0                                # board window from the last run
+window_y = 80.0
+window_width = 1400.0
+window_height = 860.0
+last_view = "project:api"                       # project:<key>, waiting or my-tasks
+sounds = false                                  # system sounds for agent events (G-42)
+celebrations = true                             # confetti when a move empties the review column (G-52)
+activity_seen_at = 1766000000                   # time the user last opened the activity bell (G-44)
+
+[gui.columns]
+api = ["backlog", "todo", "doing"]              # visible columns of project `api`, in order
+
+[agent_prompts]                                 # prompt per agent for "Send to agent" (G-46)
+pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 ```
 
+- `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the Dock badge and the notifications use this list. The Settings window changes the list. The view "Waiting for me" does not use the list: it is a feed of the open questions of the agents (G-64).
+- `menubar_format` gives the text of the counters of the menu bar item (G-75). The item shows one counter for each status of `waiting_statuses` that has cards, in board order. `code` shows a code and the number (`A2 R5 ✓3`, the default). `name` shows the name and the number (`Awaiting human 2 · Review 5 · Done 3`). `number` shows only the numbers (`2 · 5 · 3`). The Settings window changes the format.
+- `my_tasks_query` gives the query of the "My tasks" view. The search syntax applies. An empty query hides the view. The Settings window changes the query.
+- `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.
+- `[gui.columns]` gives the visible columns and their order for each project key (G-30). A column that is not in the list is hidden. An empty list gives all 7 columns: a board keeps at least one visible column. A project without a key uses all 7 columns in the default order. The Settings window and the hidden-column strip change the list.
+- `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, size and last view (G-39). The GUI writes them at quit. It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
+- `sounds` turns the system sounds on or off (G-42). The default is `false`. The Settings window changes it.
+- `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread.
+- `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses `Work on {ref} in Kartaro. Read the task with get_task first.`. The Settings window changes the prompts.
+
 - No file: the default values.
-- A bad file: the GUI shows an error toast and uses the default values. It writes the file again only when the user changes a setting.
+- A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back.

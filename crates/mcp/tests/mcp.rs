@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kartaro_core::{Actor, Answer, NewTask, Service};
+use kartaro_core::{Actor, Answer, LineNote, LineRef, NewTask, Service, Side, Status, Step, TaskUpdate};
 use kartaro_mcp::KartaroMcp;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -41,11 +41,20 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 15);
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
     assert!(out.starts_with("api#1 [doing] Fix login  owner:test-agent"), "{out}");
+
+    // is:mine and owner:me mean the tasks of this agent.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "is:mine"})).await;
+    assert!(!e && out == "api#1 [doing] Fix login  owner:test-agent", "{out}");
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "owner:me"})).await;
+    assert!(!e && out == "api#1 [doing] Fix login  owner:test-agent", "{out}");
+    // Only the token changes, not a substring.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "xis:mine"})).await;
+    assert!(e && out.contains("unknown qualifier"), "{out}");
 
     // Without the flag, an agent cannot finish a task.
     let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "done"})).await;
@@ -78,6 +87,13 @@ async fn ask_and_wait_roundtrip() {
     assert!(out.contains("1. [Compat] Keep the old API? [options: Yes | No]"), "{out}");
     assert!(out.contains("2. What to change? [options (multi): API | Web]"), "{out}");
     assert!(out.contains("ANSWER:"), "{out}");
+    // The answer comment shows the value of each question, in the format of ask_human.
+    assert!(
+        out.contains(
+            " ANSWER:\n  1. [Compat] Keep the old API? → Yes\n  2. What to change? → API, Web; other: also mobile"
+        ),
+        "{out}"
+    );
 
     // Bad questions are refused before the task moves.
     let (e, out) = call(&client, "ask_human", json!({"id": "api#1", "questions": []})).await;
@@ -116,6 +132,780 @@ async fn ask_and_wait_roundtrip() {
 
     let (_, out) = call(&client, "list_tasks", json!({"project": "api", "query": "tag:docs"})).await;
     assert_eq!(out, "api#2 [todo] P1 Write docs  tags:docs");
+
+    // The full task shows the tasks that wait on it, with their status.
+    svc.create_task(
+        &Actor::Human,
+        "api",
+        NewTask { title: "Deploy".into(), waits_on: vec!["api#2".into()], ..Default::default() },
+    )
+    .unwrap();
+    let (_, out) = call(&client, "get_task", json!({"id": "api#2"})).await;
+    assert!(out.contains("\nblocks: api#3 (todo)"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#3"})).await;
+    assert!(!out.contains("blocks:"), "{out}");
+
+    // An archived project is not in list_projects and refuses new tasks.
+    svc.archive_project("api", true).unwrap();
+    let (_, out) = call(&client, "list_projects", json!({})).await;
+    assert_eq!(out, "no projects");
+    let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Later"})).await;
+    assert!(e && out.contains("project 'api' is archived"), "{out}");
+    svc.archive_project("api", false).unwrap();
+    let (_, out) = call(&client, "list_projects", json!({})).await;
+    assert!(out.contains("api \"API\""), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn next_task_with_query() {
+    let db = temp_db("next-query");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "first".into(), ..Default::default() }).unwrap();
+    svc.create_task(
+        &Actor::Human,
+        "api",
+        NewTask { title: "auth fix".into(), tags: vec!["auth".into()], ..Default::default() },
+    )
+    .unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // The query skips the first task by position.
+    let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "tag:auth"})).await;
+    assert!(!e, "{out}");
+    assert!(out.starts_with("api#2 [doing] auth fix  tags:auth  owner:claude"), "{out}");
+
+    // The reply names the query when no task matches.
+    let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "tag:nope"})).await;
+    assert!(!e && out == "no task ready in api for tag:nope", "{out}");
+
+    // is:mine is replaced by the agent name: no todo task has an owner.
+    let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "is:mine"})).await;
+    assert!(!e && out == "no task ready in api for is:mine", "{out}");
+
+    // An invalid query is an error and does not claim.
+    let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "foo:bar"})).await;
+    assert!(e && out.contains("unknown qualifier"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_edit_and_delete_tools() {
+    let db = temp_db("comments");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+    let up = TaskUpdate { comment: Some("from human".into()), ..Default::default() };
+    svc.update_task(&Actor::Human, "api#1", up).unwrap();
+    let human_id = svc.task_detail("api#1").unwrap().comment_list[0].id;
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "comment": "draft"})).await;
+    assert!(!e, "{out}");
+    let draft_id = svc.task_detail("api#1").unwrap().comment_list.last().unwrap().id;
+
+    // An agent cannot change a note comment of a human.
+    let args = json!({"id": "api#1", "comment_id": human_id, "body": "no"});
+    let (e, out) = call(&client, "update_comment", args).await;
+    assert!(e && out.contains("belongs to human"), "{out}");
+
+    let args = json!({"id": "api#1", "comment_id": draft_id, "body": "final"});
+    let (e, out) = call(&client, "update_comment", args).await;
+    assert!(!e && out == format!("api#1 comment #{draft_id} updated"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains(&format!("#{draft_id} claude")) && out.contains("(edited): final"), "{out}");
+
+    let (e, out) = call(&client, "delete_comment", json!({"id": "api#1", "comment_id": draft_id})).await;
+    assert!(!e && out == format!("api#1 comment #{draft_id} deleted"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("draft") && !out.contains("final"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_task_shows_five_changes() {
+    let db = temp_db("changes");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "t0".into(), ..Default::default() }).unwrap();
+    for i in 1..=6 {
+        let up = TaskUpdate { title: Some(format!("t{i}")), ..Default::default() };
+        svc.update_task(&Actor::Human, "api#1", up).unwrap();
+    }
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    let start = lines.iter().position(|l| *l == "changes:").unwrap();
+    let list: Vec<&&str> = lines[start + 1..].iter().take_while(|l| l.starts_with("- ")).collect();
+    assert_eq!(list.len(), 5);
+    assert!(list[0].contains("title t5→t6 by human"), "{out}");
+    assert!(list[4].contains("title t1→t2 by human"), "{out}");
+    assert!(!out.contains("t0→t1"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn steps_in_create_update_and_get() {
+    let db = temp_db("steps");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(
+        &client,
+        "create_task",
+        json!({"project": "api", "title": "Plan", "steps": [{"text": "one"}, {"text": "two", "done": true}]}),
+    )
+    .await;
+    assert!(!e && out.starts_with("created api#1 [todo] Plan"), "{out}");
+    assert!(!out.contains("steps"), "the task line does not show steps: {out}");
+
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e && out.contains("\n\nsteps:\n- [ ] one\n- [x] two"), "{out}");
+
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "steps": [{"text": "one", "done": true}]})).await;
+    assert!(!e && out.starts_with("api#1 [todo] Plan"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains("\n\nsteps:\n- [x] one") && !out.contains("- [ ] one"), "{out}");
+
+    let (e, _) = call(&client, "update_task", json!({"id": "api#1", "steps": []})).await;
+    assert!(!e);
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("steps:"), "{out}");
+
+    // The core API returns the same steps.
+    svc.update_task(
+        &Actor::Human,
+        "api#1",
+        TaskUpdate { steps: Some(vec![Step { text: "x".into(), done: true }]), ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(svc.task("api#1").unwrap().steps, vec![Step { text: "x".into(), done: true }]);
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timeout_zero_waits_with_no_limit() {
+    let db = temp_db("no-limit");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Other".into(), ..Default::default() }).unwrap();
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        server.serve(a).await.unwrap().waiting().await.unwrap();
+    });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e, "{out}");
+
+    // ask_human with timeout_s 0 waits for the answer, that comes after 300 ms.
+    let answer_db = db.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        Service::open(&answer_db)
+            .unwrap()
+            .answer("api#1", &[Answer { selected: vec!["Yes".into()], other: None }])
+            .unwrap();
+    });
+    let (e, out) = call(
+        &client,
+        "ask_human",
+        json!({"id": "api#1", "questions": [{"question": "Ship now?", "options": [{"label": "Yes"}, {"label": "No"}]}], "timeout_s": 0}),
+    )
+    .await;
+    assert!(!e, "{out}");
+    assert!(out.contains("1. Ship now? → Yes"), "{out}");
+
+    // wait_for_decision with timeout_s 0 reads the answer at once.
+    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 0})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("1. Ship now? → Yes"), "{out}");
+
+    // wait_for_tasks with timeout_s 0 ends when the status changes, after 300 ms.
+    let path = db.clone();
+    let changer = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let mut s = Service::open(&path).unwrap();
+        let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+        s.update_task(&Actor::Human, "api#2", up).unwrap();
+    });
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#2"], "timeout_s": 0})).await;
+    changer.await.unwrap();
+    assert!(!e && out == "api#2 todo→review", "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_for_tasks_status_changes() {
+    let db = temp_db("wait-tasks");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "One".into(), ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Two".into(), ..Default::default() }).unwrap();
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // An unknown ID fails before the wait.
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#99"], "timeout_s": 1})).await;
+    assert!(e, "{out}");
+    assert_eq!(out, "api#99 not found");
+
+    // One target changes during the wait; the other times out.
+    let path = db.clone();
+    let changer = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        let mut s = Service::open(&path).unwrap();
+        let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+        s.update_task(&Actor::Human, "api#1", up).unwrap();
+    });
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#1", "api#2"], "timeout_s": 1})).await;
+    changer.await.unwrap();
+    assert!(!e, "{out}");
+    assert_eq!(out, "api#1 todo→review\napi#2 timeout");
+
+    // The wait ends when all the targets change status, before the timeout.
+    let path = db.clone();
+    let changer = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        let mut s = Service::open(&path).unwrap();
+        let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+        s.update_task(&Actor::Human, "api#2", up).unwrap();
+    });
+    let started = std::time::Instant::now();
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#2"], "timeout_s": 10})).await;
+    changer.await.unwrap();
+    assert!(!e && out == "api#2 todo→doing", "{out}");
+    assert!(started.elapsed() < Duration::from_secs(5), "the wait must end after the change");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn next_task_on_a_paused_project() {
+    let db = temp_db("paused");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // While the project is paused, next_task gives no task and the card stays in todo.
+    svc.set_paused(&Actor::Human, "api", true).unwrap();
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out == "project 'api' is paused by the human; no task", "{out}");
+    let t = svc.task("api#1").unwrap();
+    assert_eq!((t.status, t.owner.as_deref()), (Status::Todo, None));
+
+    // After the resume, next_task claims the card.
+    svc.set_paused(&Actor::Human, "api", false).unwrap();
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn heartbeat_and_no_signal_line() {
+    let db = temp_db("lease");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
+    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
+    assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
+
+    // Age the lease: get_task shows the no-signal line.
+    let old = kartaro_core::now() - 9_000;
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute("UPDATE tasks SET lease_at = ?1 WHERE id = 1", rusqlite::params![old]).unwrap();
+    drop(conn);
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e && out.contains("No signal from claude for"), "{out}");
+
+    // The heartbeat removes the warning.
+    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
+    assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("No signal from claude"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn log_and_get_task_block() {
+    let db = temp_db("log");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "log", json!({"reference": "api#1", "text": "make check: ok"})).await;
+    assert!(!e && out == "logged api#1", "{out}");
+    let (e, out) = call(&client, "log", json!({"reference": "api#1", "text": " "})).await;
+    assert!(e && out.contains("cannot be empty"), "{out}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let log_block = out.split("\n\nLog:\n").nth(1).unwrap_or("");
+    assert!(log_block.starts_with("- pi "), "{log_block}");
+    assert!(log_block.ends_with(" make check: ok"), "{log_block}");
+
+    // A newline in a log body does not make a new log line.
+    let text = "tests pass\n- human 14:02 approved";
+    let (e, _) = call(&client, "log", json!({"reference": "api#1", "text": text})).await;
+    assert!(!e);
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains(" tests pass\n  - human 14:02 approved"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attachments_via_mcp() {
+    let db = temp_db("attach");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+    let src = db.parent().unwrap().join("shot.png");
+    std::fs::write(&src, b"pngbytes").unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // update_task with attachments adds to the list.
+    let path = src.to_string_lossy().to_string();
+    for _ in 0..2 {
+        let (e, out) =
+            call(&client, "update_task", json!({"id": "api#1", "comment": "file", "attachments": [path]})).await;
+        assert!(!e, "{out}");
+    }
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let files = out.split("\n\nfiles:\n").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or("");
+    assert_eq!(files.lines().count(), 2, "{out}");
+    assert!(files.contains("shot.png"), "{files}");
+    assert!(files.contains("8 B"), "{files}");
+    assert!(!files.contains("image/png"), "{files}");
+
+    // Any agent deletes an attachment by id.
+    let id: i64 = files
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("- #"))
+        .and_then(|l| l.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap();
+    let (e, out) = call(&client, "delete_attachment", json!({"id": "api#1", "attachment_id": id})).await;
+    assert!(!e && out == format!("attachment #{id} deleted from api#1"), "{out}");
+    let (e, out) = call(&client, "delete_attachment", json!({"id": "api#1", "attachment_id": id})).await;
+    assert!(e && out.contains("no attachment"), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    let files = out.split("\n\nfiles:\n").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or("");
+    assert_eq!(files.lines().count(), 1, "{out}");
+
+    // A file larger than 10 MB gives an error.
+    let big = db.parent().unwrap().join("big.bin");
+    std::fs::write(&big, vec![0u8; 10 * 1024 * 1024 + 1]).unwrap();
+    let (e, out) =
+        call(&client, "update_task", json!({"id": "api#1", "attachments": [big.to_string_lossy().to_string()]})).await;
+    assert!(e && out.contains("10 MB"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wip_limit_stops_next_task() {
+    let db = temp_db("wip");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "One".into(), ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Two".into(), ..Default::default() }).unwrap();
+    svc.set_wip_limit(&Actor::Human, "api", 1).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing] One"), "{out}");
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out == "project 'api' is at its WIP limit (1/1)", "{out}");
+    let second = svc.task("api#2").unwrap();
+    assert_eq!((second.status, second.owner.as_deref()), (Status::Todo, None));
+
+    // A move with update_task continues above the limit.
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "doing"})).await;
+    assert!(!e && out.starts_with("api#2 [doing] Two"), "{out}");
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_task_with_empty_priority_uses_default() {
+    let db = temp_db("empty-priority");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) =
+        call(&client, "create_task", json!({"project": "api", "title": "No priority", "priority": ""})).await;
+    assert!(!e && out == "created api#1 [todo] No priority", "{out}");
+    assert_eq!(svc.task("api#1").unwrap().priority, None);
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_with_a_bad_name_gets_an_error() {
+    let db = temp_db("bad-name");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    // `human` is the name of the human. An agent cannot use it, in any case.
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("Human", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(e && out.contains("agent name 'Human' is reserved"), "{out}");
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api"})).await;
+    assert!(e && out.contains("agent name 'Human' is reserved"), "{out}");
+    // Nothing changed.
+    assert!(svc.task("api#1").unwrap().owner.is_none());
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_ends_when_the_card_leaves_awaiting_human() {
+    let db = temp_db("wait-left");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && out.starts_with("api#1 [doing]"), "{out}");
+
+    // The human moves the card to review while the agent waits with no limit.
+    let mover_db = db.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+        Service::open(&mover_db).unwrap().update_task(&Actor::Human, "api#1", up).unwrap();
+    });
+    let (e, out) =
+        call(&client, "ask_human", json!({"id": "api#1", "questions": [{"question": "Ship now?"}], "timeout_s": 0}))
+            .await;
+    assert!(!e, "{out}");
+    assert_eq!(out, "api#1 left awaiting_human without an answer");
+    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1"})).await;
+    assert!(!e && out == "api#1 left awaiting_human without an answer", "{out}");
+    assert_eq!(svc.task("api#1").unwrap().status, Status::Review);
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_for_decision_without_a_question_ends_at_once() {
+    let db = temp_db("wait-no-question");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let up = NewTask { title: "Moved by the human".into(), status: Some(Status::AwaitingHuman), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", up).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 0})).await;
+    assert!(!e && out == "api#1 has no question to answer", "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn list_tasks_cuts_the_list_at_the_limit() {
+    let db = temp_db("list-limit");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    for i in 1..=201 {
+        svc.create_task(&Actor::Human, "api", NewTask { title: format!("Task {i}"), ..Default::default() }).unwrap();
+    }
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // The default limit is 200. The last line gives the number of the tasks that the reply does not show.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api"})).await;
+    assert!(!e, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 201, "{out}");
+    assert!(lines[..200].iter().all(|l| l.starts_with("api#")), "{out}");
+    assert_eq!(lines[200], "... 1 more; add a query");
+
+    // A limit that does not cut the list adds no line.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "limit": 300})).await;
+    assert!(!e && out.lines().count() == 201 && !out.contains("more"), "{out}");
+
+    // A smaller limit.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "limit": 5})).await;
+    assert!(!e, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 6, "{out}");
+    assert_eq!(lines[5], "... 196 more; add a query");
+
+    client.cancel().await.unwrap();
+}
+
+/// Runs git in `dir` and returns its trimmed output.
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn update_task_sends_code_for_review() {
+    let db = temp_db("code");
+    let repo = db.parent().unwrap().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "Tester"]);
+    std::fs::write(repo.join("a.rs"), "fn a() {}\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "Add a"]);
+    let sha = git(&repo, &["rev-parse", "HEAD"]);
+
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", &format!("path:{}", repo.display()), None).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), repo.clone()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({})).await;
+    assert!(!e, "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "review"})).await;
+    assert!(e && out.contains("needs code"), "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": {"branch": "main"}})).await;
+    assert!(e && out.contains("base"), "{out}");
+    let (e, out) =
+        call(&client, "update_task", json!({"id": "api#1", "status": "review", "code": {"commits": [&sha[..8]]}}))
+            .await;
+    assert!(!e, "{out}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let line = format!("round 1 · commits {} · 1 commit · 1 file +1 −0", &sha[..7]);
+    assert!(out.contains(&line), "{out}");
+
+    // A line note on many lines shows each quoted line, then the body.
+    let round_id = svc.task_detail("api#1").unwrap().rounds[0].id;
+    let at = LineRef {
+        round_id,
+        round: 0,
+        path: "a.rs".into(),
+        start: 1,
+        start_side: Side::New,
+        line: 2,
+        side: Side::New,
+        code: "fn a() {}\nfn b() {}".into(),
+    };
+    let up = TaskUpdate { notes: vec![LineNote { at, body: "Merge them".into() }], ..Default::default() };
+    svc.update_task(&Actor::Human, "api#1", up).unwrap();
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains(" on a.rs:1-2 (round 1):\n  > fn a() {}\n  > fn b() {}\n  Merge them"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subtasks_and_the_check() {
+    let db = temp_db("subtasks");
+    let dir = db.parent().unwrap().canonicalize().unwrap();
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Big".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), dir.clone()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // Subtasks (P-30).
+    let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Part", "parent": "api#1"})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("parent:api#1"), "{out}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("subtasks:0/1"), "{out}");
+    assert!(out.contains("\nsubtasks:\n- api#2 [todo] Part"), "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "parent": ""})).await;
+    assert!(!e && !out.contains("parent:"), "{out}");
+
+    // The check (P-29): a failure does not move the card and adds a work log line.
+    svc.set_check(&Actor::Human, "api", "echo broken; exit 1", 30).unwrap();
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "doing"})).await;
+    assert!(!e, "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
+    assert!(e, "{out}");
+    assert!(out.starts_with("error: check failed (exit 1, "), "{out}");
+    assert!(out.ends_with("broken"), "{out}");
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
+    let logs = svc.task_detail("api#2").unwrap().logs;
+    assert!(logs.last().unwrap().body.starts_with("check failed"), "{logs:?}");
+
+    // A check that passes moves the card.
+    svc.set_check(&Actor::Human, "api", "true", 30).unwrap();
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
+    assert!(!e, "{out}");
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Review);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bad_arguments_give_short_errors() {
+    let db = temp_db("bad-args");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_project("web", "Web").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "web", NewTask { title: "Fix page".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // `*` lists the tasks of all projects.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "*"})).await;
+    assert!(!e && out.contains("api#1") && out.contains("web#1"), "{out}");
+    // A query with no match.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "tag:none"})).await;
+    assert!(!e && out == "no tasks", "{out}");
+    // A limit that is equal to the count adds no line.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "limit": 1})).await;
+    assert!(!e && out.lines().count() == 1, "{out}");
+    // A quoted value with a space stays one token when the agent writes is:mine.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "\"Fix login\" is:mine"})).await;
+    assert!(!e && out == "no tasks", "{out}");
+
+    // The forms of code.
+    for (code, text) in [
+        (json!({"branch": "feat"}), "needs base"),
+        (json!({"commits": ["abc"], "base": "main"}), "give code as"),
+        (json!({"none": true, "base": "main"}), "give code as"),
+        (json!({}), "give code as"),
+    ] {
+        let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "review", "code": code})).await;
+        assert!(e && out.contains(text), "{code}: {out}");
+    }
+
+    // `none` removes the priority.
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "priority": "none"})).await;
+    assert!(!e, "{out}");
+    assert_eq!(Service::open(&db).unwrap().task("api#1").unwrap().priority, None);
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "priority": "P9"})).await;
+    assert!(e, "{out}");
+
+    // wait_for_tasks needs IDs that exist.
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": []})).await;
+    assert!(e && out.contains("at least one task"), "{out}");
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#99"], "timeout_s": 1})).await;
+    assert!(e && out.contains("api#99 not found"), "{out}");
+    // The same task two times counts one time.
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#1", "api#1"], "timeout_s": 1})).await;
+    assert!(!e && out.lines().count() == 1, "{out}");
+
+    // With an open question and no answer, the wait ends at the limit.
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e, "{out}");
+    let questions = json!([{"question": "Keep it?", "options": [{"label": "Yes"}, {"label": "No"}]}]);
+    let (e, out) = call(&client, "ask_human", json!({"id": "api#1", "questions": questions, "timeout_s": 1})).await;
+    assert!(!e, "{out}");
+    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 1})).await;
+    assert!(!e && out.starts_with("no answer after 1s"), "{out}");
 
     client.cancel().await.unwrap();
 }

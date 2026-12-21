@@ -1,0 +1,275 @@
+//! "Run agent" (G-86): starts an agent CLI for a task, in a terminal window or with no window.
+//! In `RunMode::Kartaro` (G-87) it only writes the script. The GUI runs it in its own terminal.
+//! The agent claims the task itself. Kartaro only starts the command.
+
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::Error;
+use crate::config::{RunMode, TerminalApp};
+use crate::connect::quote;
+
+/// One start of an agent.
+pub struct RunRequest<'a> {
+    /// The task reference, for example `api#3`.
+    pub reference: &'a str,
+    /// The CLI, for example `claude`.
+    pub bin: &'a str,
+    pub mode: RunMode,
+    /// The command template. `{prompt}` becomes the quoted prompt.
+    pub template: &'a str,
+    /// The prompt, with the reference in it.
+    pub prompt: &'a str,
+    /// The repo folder. The command runs in it.
+    pub repo: &'a Path,
+    /// The folder of the scripts and the logs (`<home>/runs`).
+    pub runs: &'a Path,
+    /// The `kartaro` binary. A headless run calls `kartaro log` at the end.
+    pub exe: &'a Path,
+    pub terminal: TerminalApp,
+}
+
+/// The files of a start.
+#[derive(Debug)]
+pub struct Started {
+    pub script: PathBuf,
+    /// The output of a headless run. `None` in terminal mode.
+    pub log: Option<PathBuf>,
+}
+
+/// The command line: the template with the quoted prompt in place of `{prompt}`. An empty
+/// prompt (the agent of a project, G-91) removes `{prompt}` and the flag in front of it, for
+/// example `gemini -i {prompt}` becomes `gemini`.
+pub fn command_line(template: &str, prompt: &str) -> String {
+    if !prompt.is_empty() {
+        return template.replace("{prompt}", &quote(prompt));
+    }
+    let mut words: Vec<&str> = Vec::new();
+    for word in template.split_whitespace() {
+        if word == "{prompt}" {
+            if words.last().is_some_and(|w| w.starts_with('-')) {
+                words.pop();
+            }
+        } else {
+            words.push(word);
+        }
+    }
+    words.join(" ")
+}
+
+/// The text of the script that runs the agent.
+fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
+    let mut text = String::from("#!/bin/sh\n");
+    text += &format!("export PATH={}\n", quote(crate::connect::login_shell_path()));
+    // The agent and `kartaro log` must open the same board as the GUI.
+    if let Some(home) = std::env::var_os("KARTARO_HOME") {
+        text += &format!("export KARTARO_HOME={}\n", quote(&home.to_string_lossy()));
+    }
+    text += &format!("cd {} || exit 1\n", quote(&req.repo.to_string_lossy()));
+    let command = command_line(req.template, req.prompt);
+    match log {
+        None => text += &format!("{command}\n"),
+        Some(log) => {
+            let log = log.to_string_lossy();
+            text += &format!("{command} < /dev/null > {} 2>&1\n", quote(&log));
+            text += "code=$?\n";
+            let end = format!("run of {} ended (exit $code), log: {log}", req.bin);
+            text += &format!(
+                "{} log {} \"{}\"\n",
+                quote(&req.exe.to_string_lossy()),
+                quote(req.reference),
+                end.replace('"', "\\\"")
+            );
+        }
+    }
+    text
+}
+
+/// Writes the script and starts it. A Kartaro run only writes the script. A terminal run opens a window of `req.terminal`; when the
+/// terminal app does not open, the function gives an error. A headless run starts in its own
+/// process group, so it continues after the GUI quits.
+pub fn start(req: &RunRequest) -> Result<Started, Error> {
+    if req.mode == RunMode::Headless && req.prompt.is_empty() {
+        return Err(Error::Invalid("a headless run needs a prompt".into()));
+    }
+    let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
+    std::fs::create_dir_all(req.runs).map_err(io)?;
+    let stem = format!("{}-{}", req.reference.replace('#', "-"), crate::now());
+    let script = req.runs.join(format!("{stem}.sh"));
+    let log = (req.mode == RunMode::Headless).then(|| req.runs.join(format!("{stem}.log")));
+    std::fs::write(&script, script_text(req, log.as_deref())).map_err(io)?;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).map_err(io)?;
+    let mut command = match (req.mode, req.terminal) {
+        (RunMode::Kartaro, _) => return Ok(Started { script, log }),
+        (RunMode::Headless, _) => {
+            let mut c = Command::new("/bin/sh");
+            c.arg(&script).process_group(0);
+            c
+        }
+        (RunMode::Terminal, TerminalApp::Terminal) => {
+            let mut c = Command::new("open");
+            c.args(["-a", "Terminal"]).arg(&script);
+            c
+        }
+        (RunMode::Terminal, TerminalApp::Iterm2) => {
+            let path = script.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+            let mut c = Command::new("osascript");
+            c.args([
+                "-e",
+                &format!("tell application \"iTerm2\" to create window with default profile command \"{path}\""),
+            ]);
+            c
+        }
+        (RunMode::Terminal, TerminalApp::Ghostty) => {
+            let mut c = Command::new("open");
+            c.args(["-na", "Ghostty", "--args", "-e"]).arg(&script);
+            c
+        }
+    };
+    match req.mode {
+        // The launcher tells when the terminal app is missing.
+        RunMode::Terminal | RunMode::Kartaro => launch(&mut command, req.terminal)?,
+        RunMode::Headless => {
+            let mut child =
+                command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(io)?;
+            // Collect the exit status, so the process does not stay as a zombie while the GUI runs.
+            std::thread::spawn(move || child.wait());
+        }
+    }
+    Ok(Started { script, log })
+}
+
+/// Starts the launcher of a terminal run (`open` or `osascript`) and waits for its end. The
+/// launcher exits with 0 when the terminal app opens. Else the error has the text of the launcher.
+fn launch(command: &mut Command, app: TerminalApp) -> Result<(), Error> {
+    let cannot = |text: String| Error::Invalid(format!("cannot open {}: {text}", app.label()));
+    let out = command.output().map_err(|e| cannot(e.to_string()))?;
+    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if out.status.success() {
+        Ok(())
+    } else if text.is_empty() {
+        Err(cannot(out.status.to_string()))
+    } else {
+        Err(cannot(text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_prompt_removes_the_prompt_and_its_flag() {
+        assert_eq!(command_line("claude {prompt}", ""), "claude");
+        assert_eq!(command_line("gemini -i {prompt}", ""), "gemini");
+        assert_eq!(command_line("opencode --prompt {prompt}", ""), "opencode");
+        assert_eq!(command_line("claude --model opus {prompt}", ""), "claude --model opus");
+        assert_eq!(command_line("claude {prompt}", "fix it"), "claude 'fix it'");
+    }
+
+    #[test]
+    fn a_headless_run_needs_a_prompt() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-empty-{}", std::process::id()));
+        let mut req = request(RunMode::Headless, &dir, &dir);
+        req.prompt = "";
+        assert!(start(&req).is_err());
+    }
+
+    fn request<'a>(mode: RunMode, repo: &'a Path, runs: &'a Path) -> RunRequest<'a> {
+        RunRequest {
+            reference: "api#3",
+            bin: "claude",
+            mode,
+            template: "claude -p {prompt}",
+            prompt: "Work on api#3 in Kartaro. Don't wait.",
+            repo,
+            runs,
+            exe: Path::new("/Applications/Kartaro.app/Contents/MacOS/kartaro"),
+            terminal: TerminalApp::Terminal,
+        }
+    }
+
+    #[test]
+    fn command_line_quotes_the_prompt() {
+        assert_eq!(command_line("claude {prompt}", "Do api#1"), "claude 'Do api#1'");
+        assert_eq!(command_line("x {prompt}", "it's"), "x 'it'\\''s'");
+    }
+
+    #[test]
+    fn script_of_both_modes() {
+        let repo = Path::new("/Users/me/My Project");
+        let runs = Path::new("/tmp/runs");
+        let text = script_text(&request(RunMode::Terminal, repo, runs), None);
+        assert!(text.contains("cd '/Users/me/My Project' || exit 1\n"), "{text}");
+        assert!(text.ends_with("claude -p 'Work on api#3 in Kartaro. Don'\\''t wait.'\n"), "{text}");
+        let log = Path::new("/tmp/runs/api-3-1.log");
+        let text = script_text(&request(RunMode::Headless, repo, runs), Some(log));
+        assert!(text.contains("< /dev/null > /tmp/runs/api-3-1.log 2>&1\ncode=$?\n"), "{text}");
+        assert!(
+            text.ends_with(
+                "/Applications/Kartaro.app/Contents/MacOS/kartaro log 'api#3' \"run of claude ended (exit $code), log: /tmp/runs/api-3-1.log\"\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn headless_run_writes_the_log() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let runs = dir.join("runs");
+        let mut req = request(RunMode::Headless, &dir, &runs);
+        std::fs::create_dir_all(&dir).unwrap();
+        req.template = "echo {prompt}";
+        req.exe = Path::new("/usr/bin/true");
+        let started = start(&req).unwrap();
+        let log = started.log.unwrap();
+        let mut text = String::new();
+        for _ in 0..100 {
+            text = std::fs::read_to_string(&log).unwrap_or_default();
+            if !text.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(text.trim(), "Work on api#3 in Kartaro. Don't wait.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kartaro_run_only_writes_the_script() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-k-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let runs = dir.join("runs");
+        let mut req = request(RunMode::Kartaro, &dir, &runs);
+        // A spawn of this command would make the file.
+        let marker = dir.join("spawned");
+        let template = format!("touch {} {{prompt}}", marker.display());
+        req.template = &template;
+        let started = start(&req).unwrap();
+        assert!(started.log.is_none());
+        let text = std::fs::read_to_string(&started.script).unwrap();
+        assert!(text.contains("touch "), "{text}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!marker.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launcher_error_has_its_text() {
+        let mut ok = Command::new("/usr/bin/true");
+        launch(&mut ok, TerminalApp::Ghostty).unwrap();
+        // A launcher that fails gives its stderr, for example when the app is not installed.
+        let mut bad = Command::new("/bin/sh");
+        bad.args(["-c", "echo 'no such app' >&2; exit 1"]);
+        let err = launch(&mut bad, TerminalApp::Ghostty).unwrap_err();
+        assert_eq!(err.to_string(), "cannot open Ghostty: no such app");
+        // A launcher with no output gives its exit status.
+        let mut quiet = Command::new("/bin/sh");
+        quiet.args(["-c", "exit 3"]);
+        let err = launch(&mut quiet, TerminalApp::Iterm2).unwrap_err();
+        assert_eq!(err.to_string(), "cannot open iTerm2: exit status: 3");
+    }
+}

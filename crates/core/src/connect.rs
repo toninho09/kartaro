@@ -1,0 +1,495 @@
+//! Agent CLI registration and status, shared by the CLI `connect` and the GUI Settings (A-17).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// The state of the Kartaro server in an agent CLI configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectState {
+    /// The config file has the `kartaro` server.
+    Connected,
+    /// The config file does not exist or has no `kartaro` server.
+    NotConnected,
+    /// The config file has an unexpected format.
+    Unknown,
+}
+
+impl ConnectState {
+    /// The text of the state, for example `Connected`.
+    pub fn label(self) -> &'static str {
+        match self {
+            ConnectState::Connected => "Connected",
+            ConnectState::NotConnected => "Not connected",
+            ConnectState::Unknown => "Unknown",
+        }
+    }
+}
+
+/// One agent CLI: the binary, the registration arguments and the config file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectTarget {
+    /// The binary name, for example `claude`.
+    pub bin: &'static str,
+    /// The name in the UI, for example `Claude Code`.
+    pub name: &'static str,
+    /// The arguments after the binary that register the server. Empty for OpenCode: Kartaro
+    /// writes its config file (G-89).
+    pub args: Vec<String>,
+    /// The command to copy and run in a terminal. For OpenCode, the JSON entry to paste.
+    pub command: String,
+    /// The config file of the CLI, relative to the home folder.
+    pub config: &'static str,
+}
+
+/// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi has no MCP, so it
+/// is not here (G-89).
+pub fn targets(exe: &str) -> Vec<ConnectTarget> {
+    let specs: [(&'static str, &'static str, &'static str, &[&str]); 3] = [
+        ("claude", "Claude Code", ".claude.json", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
+        ("codex", "Codex", ".codex/config.toml", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
+        ("gemini", "Gemini CLI", ".gemini/settings.json", &["mcp", "add", "--scope", "user", "kartaro", exe, "mcp"]),
+    ];
+    specs
+        .into_iter()
+        .map(|(bin, name, config, args)| {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+            let command = format!("{bin} {}", args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" "));
+            ConnectTarget { bin, name, args, command, config }
+        })
+        .chain(std::iter::once(ConnectTarget {
+            bin: "opencode",
+            name: "OpenCode",
+            args: Vec::new(),
+            command: format!("\"kartaro\": {}", opencode_entry(exe)),
+            config: ".config/opencode/opencode.json",
+        }))
+        .collect()
+}
+
+/// The entry of the Kartaro server in the `mcp` object of the OpenCode config.
+fn opencode_entry(exe: &str) -> serde_json::Value {
+    serde_json::json!({ "type": "local", "command": [exe, "mcp"], "enabled": true })
+}
+
+/// Registers the Kartaro server in `target`. `bin` is the path of the CLI and `path` the PATH
+/// for it. A CLI with arguments runs them. For OpenCode, Kartaro adds the server to the config
+/// file and keeps the other keys (G-89). The error is one short line.
+pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Result<(), String> {
+    if target.args.is_empty() {
+        let file = config_file(target).ok_or("the config file is not known (no HOME)")?;
+        return add_opencode_server(&file, exe);
+    }
+    let out = Command::new(bin).args(&target.args).env("PATH", path).output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    match text.trim().lines().next() {
+        Some(line) if !line.is_empty() => Err(line.to_string()),
+        _ => Err(out.status.to_string()),
+    }
+}
+
+/// Adds the Kartaro server to the OpenCode config `file`. A missing file is created. A file
+/// that is not plain JSON (for example with comments) does not change.
+fn add_opencode_server(file: &Path, exe: &str) -> Result<(), String> {
+    let mut root = match std::fs::read_to_string(file) {
+        Ok(text) => serde_json::from_str::<serde_json::Value>(&text)
+            .map_err(|_| format!("{} is not plain JSON; add the server by hand", file.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            serde_json::json!({ "$schema": "https://opencode.ai/config.json" })
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let not_object = || format!("{} has an unexpected format", file.display());
+    let mcp = root.as_object_mut().ok_or_else(not_object)?.entry("mcp").or_insert_with(|| serde_json::json!({}));
+    mcp.as_object_mut().ok_or_else(not_object)?.insert("kartaro".into(), opencode_entry(exe));
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    std::fs::write(file, text + "\n").map_err(|e| e.to_string())
+}
+
+/// Quotes a shell word when it has characters that are not plain.
+pub(crate) fn quote(word: &str) -> String {
+    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@+".contains(c)) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// The config file of `target`. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` change the folder,
+/// as in the CLIs. Without `HOME` and without these variables, the file is not known.
+pub fn config_file(target: &ConnectTarget) -> Option<PathBuf> {
+    config_file_with(target, |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from))
+}
+
+/// `config_file` with `var` to read the environment variables.
+fn config_file_with(target: &ConnectTarget, var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let custom = match target.bin {
+        "claude" => var("CLAUDE_CONFIG_DIR").map(|d| d.join(".claude.json")),
+        "codex" => var("CODEX_HOME").map(|d| d.join("config.toml")),
+        "opencode" => var("XDG_CONFIG_HOME").map(|d| d.join("opencode/opencode.json")),
+        _ => None,
+    };
+    custom.or_else(|| var("HOME").map(|home| home.join(target.config)))
+}
+
+/// The state of the server for `target`, from its config file (see `config_file`).
+pub fn state(target: &ConnectTarget) -> ConnectState {
+    config_file(target).map_or(ConnectState::Unknown, |file| status(target, &file))
+}
+
+/// The state of the server in the config file `path` of `target`.
+pub fn status(target: &ConnectTarget, path: &Path) -> ConnectState {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ConnectState::NotConnected,
+        Err(_) => return ConnectState::Unknown,
+    };
+    match target.bin {
+        "codex" => status_toml(&text),
+        "opencode" => status_json(&text, "mcp"),
+        _ => status_json(&text, "mcpServers"),
+    }
+}
+
+/// The state from a JSON config whose servers are in the object `key`.
+fn status_json(text: &str, key: &str) -> ConnectState {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return ConnectState::Unknown;
+    };
+    let Some(root) = value.as_object() else {
+        return ConnectState::Unknown;
+    };
+    match root.get(key) {
+        None => ConnectState::NotConnected,
+        Some(serde_json::Value::Object(servers)) => {
+            if servers.contains_key("kartaro") {
+                ConnectState::Connected
+            } else {
+                ConnectState::NotConnected
+            }
+        }
+        Some(_) => ConnectState::Unknown,
+    }
+}
+
+fn status_toml(text: &str) -> ConnectState {
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
+        return ConnectState::Unknown;
+    };
+    let Some(root) = value.as_table() else {
+        return ConnectState::Unknown;
+    };
+    match root.get("mcp_servers") {
+        None => ConnectState::NotConnected,
+        Some(toml::Value::Table(servers)) => {
+            if servers.contains_key("kartaro") {
+                ConnectState::Connected
+            } else {
+                ConnectState::NotConnected
+            }
+        }
+        Some(_) => ConnectState::Unknown,
+    }
+}
+
+/// Finds the file `bin` in the folders of `path`. Returns its path when it exists.
+pub fn find_on_path(bin: &str, path: &str) -> Option<PathBuf> {
+    path.split(':')
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| Path::new(dir).join(bin))
+        .find(|candidate| is_executable(candidate))
+}
+
+/// `true` when `path` is a file that the user can run.
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+static LOGIN_PATH: OnceLock<String> = OnceLock::new();
+
+/// The PATH of the login shell, merged with the PATH of the process.
+/// A GUI app opened from the Dock does not get the PATH of the shell (A-17).
+/// The value is read one time and kept.
+pub fn login_shell_path() -> &'static str {
+    LOGIN_PATH.get_or_init(|| {
+        let current = std::env::var("PATH").unwrap_or_default();
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+        // fish separates `$PATH` with a space. The join makes the PATH.
+        let is_fish = Path::new(&shell).file_name().is_some_and(|s| s == "fish");
+        let print_path = if is_fish { "(string join : $PATH)" } else { "\"$PATH\"" };
+        let mut command = Command::new(&shell);
+        command.args(["-lc", &format!("printf '__KARTARO_PATH__%s' {print_path}")]);
+        let shell_path = match output_with_limit(command, Duration::from_secs(5)) {
+            Some(out) if out.status.success() => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                text.rsplit_once("__KARTARO_PATH__").map(|(_, path)| path.trim().to_string()).unwrap_or_default()
+            }
+            _ => String::new(),
+        };
+        let mut parts: Vec<&str> = Vec::new();
+        for part in shell_path.split(':').chain(current.split(':')) {
+            if !part.is_empty() && !parts.contains(&part) {
+                parts.push(part);
+            }
+        }
+        parts.join(":")
+    })
+}
+
+/// Runs `command` and returns its output. A command that runs longer than `limit` stops,
+/// for example a shell startup file that waits for the network. Then the result is `None`.
+fn output_with_limit(mut command: Command, limit: Duration) -> Option<Output> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let end = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kartaro-connect-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The state of `target` with its config file under `home`.
+    fn status(target: &ConnectTarget, home: &Path) -> ConnectState {
+        super::status(target, &home.join(target.config))
+    }
+
+    fn target(config: &'static str) -> ConnectTarget {
+        targets("/usr/local/bin/kartaro").into_iter().find(|t| t.config == config).unwrap()
+    }
+
+    #[test]
+    fn commands_for_the_clis() {
+        let all = targets("/Applications/Kartaro App/kartaro");
+        assert_eq!(all.len(), 4);
+        assert!(all[3].args.is_empty());
+        assert_eq!(
+            all[3].command,
+            r#""kartaro": {"type":"local","command":["/Applications/Kartaro App/kartaro","mcp"],"enabled":true}"#
+        );
+        assert_eq!(all[0].bin, "claude");
+        assert_eq!(all[0].command, "claude mcp add --scope user kartaro -- '/Applications/Kartaro App/kartaro' mcp");
+        assert_eq!(all[1].command, "codex mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
+        assert_eq!(all[2].command, "gemini mcp add --scope user kartaro '/Applications/Kartaro App/kartaro' mcp");
+    }
+
+    #[test]
+    fn detects_the_state_of_each_config_file() {
+        let home = dir("states");
+        let claude = target(".claude.json");
+        let codex = target(".codex/config.toml");
+        let gemini = target(".gemini/settings.json");
+
+        // No files: not connected.
+        assert_eq!(status(&claude, &home), ConnectState::NotConnected);
+        // Claude: JSON `mcpServers`.
+        std::fs::write(home.join(".claude.json"), r#"{"numStartups": 3, "mcpServers": {"other": {}}}"#).unwrap();
+        assert_eq!(status(&claude, &home), ConnectState::NotConnected);
+        std::fs::write(
+            home.join(".claude.json"),
+            r#"{"numStartups": 3, "mcpServers": {"kartaro": {"command": "kartaro"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(status(&claude, &home), ConnectState::Connected);
+        std::fs::write(home.join(".claude.json"), "{bad json").unwrap();
+        assert_eq!(status(&claude, &home), ConnectState::Unknown);
+        std::fs::write(home.join(".claude.json"), r#"{"mcpServers": []}"#).unwrap();
+        assert_eq!(status(&claude, &home), ConnectState::Unknown);
+
+        // Codex: TOML `mcp_servers`.
+        let codex_dir = home.join(".codex");
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        std::fs::write(codex_dir.join("config.toml"), "model = \"gpt-5\"\n").unwrap();
+        assert_eq!(status(&codex, &home), ConnectState::NotConnected);
+        std::fs::write(codex_dir.join("config.toml"), "[mcp_servers.kartaro]\ncommand = \"/bin/kartaro\"\n").unwrap();
+        assert_eq!(status(&codex, &home), ConnectState::Connected);
+        std::fs::write(codex_dir.join("config.toml"), "not = [valid").unwrap();
+        assert_eq!(status(&codex, &home), ConnectState::Unknown);
+        std::fs::write(codex_dir.join("config.toml"), "mcp_servers = \"oops\"\n").unwrap();
+        assert_eq!(status(&codex, &home), ConnectState::Unknown);
+
+        // Gemini: JSON `mcpServers` in settings.json.
+        let gemini_dir = home.join(".gemini");
+        std::fs::create_dir_all(&gemini_dir).unwrap();
+        std::fs::write(gemini_dir.join("settings.json"), r#"{"mcpServers": {"kartaro": {}}}"#).unwrap();
+        assert_eq!(status(&gemini, &home), ConnectState::Connected);
+        std::fs::write(gemini_dir.join("settings.json"), "[mcp_servers]\nkartaro = {}\n").unwrap();
+        assert_eq!(status(&gemini, &home), ConnectState::Unknown);
+
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn opencode_registration_keeps_the_other_keys() {
+        let home = dir("opencode");
+        let opencode = target(".config/opencode/opencode.json");
+        let file = home.join(opencode.config);
+        assert_eq!(status(&opencode, &home), ConnectState::NotConnected);
+        // A missing file is created.
+        add_opencode_server(&file, "/bin/kartaro").unwrap();
+        assert_eq!(status(&opencode, &home), ConnectState::Connected);
+        // The other keys and servers stay, in their order.
+        std::fs::write(&file, r#"{"theme": "dark", "mcp": {"other": {"type": "remote"}}}"#).unwrap();
+        assert_eq!(status(&opencode, &home), ConnectState::NotConnected);
+        add_opencode_server(&file, "/bin/kartaro").unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.find("theme").unwrap() < text.find("other").unwrap());
+        assert!(text.contains("\"command\": [\n        \"/bin/kartaro\""));
+        assert_eq!(status(&opencode, &home), ConnectState::Connected);
+        // A file with comments does not change.
+        std::fs::write(&file, "{ // comment\n}").unwrap();
+        assert!(add_opencode_server(&file, "/bin/kartaro").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ // comment\n}");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn finds_a_binary_on_a_path() {
+        let home = dir("path");
+        let bin = home.join("tool");
+        std::fs::write(&bin, "").unwrap();
+        assert_eq!(find_on_path("tool", &home.display().to_string()), None, "a file without the run bit");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!("{}:/nonexistent", home.display());
+        assert_eq!(find_on_path("tool", &path), Some(bin));
+        assert_eq!(find_on_path("other", &path), None);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn state_labels() {
+        assert_eq!(ConnectState::Connected.label(), "Connected");
+        assert_eq!(ConnectState::NotConnected.label(), "Not connected");
+        assert_eq!(ConnectState::Unknown.label(), "Unknown");
+    }
+
+    #[test]
+    fn config_file_follows_the_variables() {
+        let vars = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| PathBuf::from(v))
+        };
+        let claude = target(".claude.json");
+        let codex = target(".codex/config.toml");
+        let gemini = target(".gemini/settings.json");
+        let opencode = target(".config/opencode/opencode.json");
+        let home = vars(&[("HOME", "/h")]);
+        assert_eq!(config_file_with(&claude, home), Some(PathBuf::from("/h/.claude.json")));
+        assert_eq!(config_file_with(&gemini, home), Some(PathBuf::from("/h/.gemini/settings.json")));
+        let custom =
+            vars(&[("HOME", "/h"), ("CLAUDE_CONFIG_DIR", "/c"), ("CODEX_HOME", "/x"), ("XDG_CONFIG_HOME", "/g")]);
+        assert_eq!(config_file_with(&claude, custom), Some(PathBuf::from("/c/.claude.json")));
+        assert_eq!(config_file_with(&codex, custom), Some(PathBuf::from("/x/config.toml")));
+        assert_eq!(config_file_with(&opencode, custom), Some(PathBuf::from("/g/opencode/opencode.json")));
+        assert_eq!(config_file_with(&gemini, custom), Some(PathBuf::from("/h/.gemini/settings.json")));
+        assert_eq!(config_file_with(&claude, vars(&[])), None);
+    }
+
+    #[test]
+    fn a_folder_as_config_file_is_unknown() {
+        let home = dir("folder");
+        let claude = target(".claude.json");
+        std::fs::create_dir_all(home.join(".claude.json")).unwrap();
+        assert_eq!(status(&claude, &home), ConnectState::Unknown);
+        // A config file that is not a JSON object.
+        std::fs::remove_dir_all(home.join(".claude.json")).unwrap();
+        std::fs::write(home.join(".claude.json"), "[1]").unwrap();
+        assert_eq!(status(&claude, &home), ConnectState::Unknown);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn opencode_config_with_an_unexpected_format() {
+        let home = dir("opencode-format");
+        let file = home.join("opencode.json");
+        std::fs::write(&file, "[]").unwrap();
+        assert!(add_opencode_server(&file, "/bin/kartaro").unwrap_err().contains("unexpected format"));
+        std::fs::write(&file, r#"{"mcp": []}"#).unwrap();
+        assert!(add_opencode_server(&file, "/bin/kartaro").unwrap_err().contains("unexpected format"));
+        // A folder in the place of the file cannot be read.
+        let folder = home.join("folder.json");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(add_opencode_server(&folder, "/bin/kartaro").is_err());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Writes an executable shell script `name` in `dir`.
+    #[cfg(unix)]
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let file = dir.join(name);
+        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn register_runs_the_cli_and_gives_its_error() {
+        let home = dir("register");
+        let claude = target(".claude.json");
+        let ok = script(&home, "ok", "exit 0");
+        assert_eq!(register(&claude, &ok, "/bin/kartaro", "/usr/bin:/bin"), Ok(()));
+        let failed = script(&home, "failed", "echo 'kartaro exists' >&2\necho 'second line' >&2\nexit 1");
+        assert_eq!(register(&claude, &failed, "/bin/kartaro", "/usr/bin:/bin"), Err("kartaro exists".into()));
+        let silent = script(&home, "silent", "exit 3");
+        assert!(register(&claude, &silent, "/bin/kartaro", "/usr/bin:/bin").unwrap_err().contains('3'));
+        assert!(register(&claude, &home.join("missing"), "/bin/kartaro", "").is_err());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn output_with_limit_stops_a_slow_command() {
+        let mut slow = Command::new("/bin/sleep");
+        slow.arg("5");
+        let started = Instant::now();
+        assert!(output_with_limit(slow, Duration::from_millis(50)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let mut fast = Command::new("/bin/echo");
+        fast.arg("hi");
+        assert_eq!(output_with_limit(fast, Duration::from_secs(5)).unwrap().stdout, b"hi\n");
+    }
+
+    #[test]
+    fn login_shell_path_keeps_the_process_path() {
+        let path = login_shell_path();
+        for part in std::env::var("PATH").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
+            assert!(path.split(':').any(|p| p == part), "{part} is not in {path}");
+        }
+        assert_eq!(path.split(':').count(), path.split(':').collect::<std::collections::HashSet<_>>().len());
+    }
+}
