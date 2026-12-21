@@ -196,3 +196,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-10 | 2026-12-21 | Accepted | The screenshots of `docs/images` have a width of 1400 px; `scripts/docs-shots.sh` resamples them with `sips`. |
 | T-11 | 2026-12-21 | Accepted | `alacritty_terminal` for the embedded terminals. |
 | T-12 | 2026-12-21 | Accepted | `make coverage`: each file of core, MCP and CLI has at least 90% line coverage; the GUI is not in the measure. |
+| T-13 | 2026-12-21 | Accepted | A `v*` tag builds the macOS arm64 binary and publishes a GitHub Release (`release.yml`). |

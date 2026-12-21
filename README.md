@@ -195,6 +195,19 @@ In a project with a linked repository, an agent can move a card to `Review` only
 
 ## Install
 
+### From a release
+
+Download `kartaro-<version>-aarch64-apple-darwin.tar.gz` from [Releases](https://github.com/toninho09/kartaro/releases) (macOS on Apple silicon). The binary has no Apple signature. Remove the quarantine flag before the first start:
+
+```sh
+tar -xzf kartaro-*-aarch64-apple-darwin.tar.gz
+cd kartaro-*-aarch64-apple-darwin
+xattr -d com.apple.quarantine kartaro
+mv kartaro /usr/local/bin/      # or another folder in your PATH
+```
+
+### From source
+
 Requirements: macOS, Git, and Rust with [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the `beta` channel, because GPUI 0.3 needs Rust 1.101. rustup installs the channel at the first command.
 
 ```sh

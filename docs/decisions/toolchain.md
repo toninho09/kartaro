@@ -76,3 +76,9 @@
 - **Decision**: `make coverage` runs `cargo llvm-cov` on the workspace and fails when a source file of `crates/core`, `crates/mcp` or `crates/cli` has less than 90% of its lines covered. The GUI crate is not in the measure. The GUI tests cover its pure logic (Markdown copy, theme colors, sounds, terminal keys, menu bar text). `make check` does not run `make coverage`, because the instrumented build is slow.
 - **Reason**: Decision of the human (2026-12-21). The GUI code is mostly GPUI views. A test of the views needs a window and is large and fragile. The core, the MCP server and the CLI have the business rules.
 
+## T-13 — Release workflow for macOS arm64
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `.github/workflows/release.yml` builds `cargo build --release --locked -p kartaro` for `aarch64-apple-darwin` on `macos-15` with the `beta` toolchain. It packages `kartaro-<version>-aarch64-apple-darwin.tar.gz` (the binary, `README.md`, the two licenses and `BUILD-INFO.txt`) and a `.sha256` file. A push of a `v*` tag publishes a GitHub Release with these files and generated notes. A manual run only builds the archive. The tag must agree with the version in `Cargo.toml`, else the job fails. The binary has no Apple signature and no notarization.
+- **Reason**: Decision of the human (2026-12-21): the same model as the release workflow of the project `sqln`. The GUI uses AppKit, thus there is no Linux build. A signature needs a paid Developer ID certificate.
+

@@ -6,6 +6,8 @@ The columns of the board: `Backlog` → `Todo` → `Doing` → `Awaiting human` 
 
 ## 1. Install
 
+On a Mac with Apple silicon, you can download the binary from the GitHub Releases. See [README, From a release](../README.md#from-a-release). To build from source:
+
 1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`; rustup installs it at the first command.
 2. Clone the repository and go into it: `git clone https://github.com/toninho09/kartaro && cd kartaro`.
 3. Install the binary: `cargo install --path crates/cli`. The first build compiles GPUI and takes some minutes.

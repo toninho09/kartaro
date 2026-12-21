@@ -24,7 +24,7 @@ No missing items.
 
 | # | Item | Plan | Now | Next step |
 |---|---|---|---|---|
-| 9 | Release build | `profile.release` with LTO. | Configured, never built (the disk was full). | Free about 10 GB, then run `cargo build --release`. |
+| 9 | Release build | `profile.release` with LTO. | `.github/workflows/release.yml` builds it on a `v*` tag (T-13). Not run yet. | Push the tag `v0.2.0` after the merge, then check the GitHub Release. |
 | 24 | Click on a notification | A click on the notification opens the task (`UNUserNotificationCenter` delegate). | Not built: an unbundled binary has no bundle identifier and `UNUserNotificationCenter` aborts (G-26). | Ship a signed app bundle with a bundle identifier, then add the delegate and call `menubar::open_in_app`. |
 
 ## Changed
@@ -61,6 +61,7 @@ No missing items.
 
 ## Done (for reference)
 
+- Release workflow (2026-12-21, T-13): a `v*` tag builds `kartaro-<version>-aarch64-apple-darwin.tar.gz` with its `.sha256` and publishes a GitHub Release. The version is 0.2.0. README has "From a release".
 - Test coverage (2026-12-21, T-12): `make coverage`; new tests for `connect.rs` (register, config folders, time limit), MCP argument errors, CLI `watch` lines (`event_lines`, `event_line`), `connect_on`, `seed`, stdin for `comment`/`log`, `list -p all`, `kartaro mcp`; GUI tests of the Markdown copy, theme and sounds. Core, MCP and CLI: 93.9% of lines.
 - Settings with pages (2026-12-21, G-94): `crates/gui/src/app/settings/` (pages General, Appearance, Notifications, Agents, Terminals, Sidebar, Project, Columns, Archived projects), `[gui] notifications`, `dock_badge`, `menubar_counters`, `terminal_font_size`, `terminal_idle_s`, `menubar::Look`, `terminal::TerminalPrefs`, `move_view`, `close_dialog_to_settings`.
 - Organize many projects (2026-12-21, G-93): `gui.pinned` and `[[gui.groups]]` in `config.toml`, sidebar sections PINNED/groups/PROJECTS, "Find a project", project menu "Pin", "Move to group", "Delete project…" (dialog with the typed key, `delete_project` with `force`), group menu, scroll of the sidebar list.
