@@ -59,6 +59,8 @@ The "Group" menu of the header groups the cards of each column into lanes (G-29)
 
 A lane that has no card does not show. The lane header has the name and the count of the cards in the lane. A card with two tags counts in each of its lanes. Cards keep the order of the column inside a lane. Drag and drop still works in the column. The choice is not saved: the next start shows None. The grouped column is one virtual list (G-70): the lane headers and the cards are its rows, and only the rows in view render. The cursor keys scroll to the selected card in its lane.
 
+![Swimlanes by priority](images/group-light.png)
+
 ## Dialogs
 
 The task, "New card", "Settings" and "New project" open as modal dialogs over the board (G-13, G-14).
@@ -142,6 +144,8 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 
 Cmd-click a card to add or remove it from the batch selection. Shift-click a card selects the range in that column from the cursor to the clicked card. The key `x` adds or removes the focused card. `Esc` or the "×" button of the selection bar clears the selection. A plain click clears the selection and opens the task.
 
+![Selection bar](images/select-light.png)
+
 A selected card has a blue border and a check mark. While there is a selection, the header shows the selection bar: "N selected", "Move to" (status menu), "Tag", "Priority" (None, P0–P3), "Delete" and "×". The search box and "New card" hide while the selection is active.
 
 - **Move to** moves all selected cards to the end of the column of the status. A drag of a selected card moves all selected cards as one block to the drop place, in board order. The drop clears the selection.
@@ -190,6 +194,8 @@ When the task has a code round (M-21), the dialog is wide and the code panel is 
 - In Activity, a line note shows `on <file>:<line> · round <n>` and the quoted line with a green (new side) or red (old side) bar.
 - A card shows `+a −r` of the latest round.
 
+![An image of the round, large](images/code-image-light.png)
+
 ## New card dialog
 
 Open it with "+" on a column (that status), "New card" in the header, `n`, or the palette (status `todo`). It needs a project board.
@@ -224,6 +230,8 @@ In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, 
 
 `?` or `cmd-/` opens the "Keyboard shortcuts" dialog. It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card), Palette (`up`/`down` and `Enter`) and General. The palette also has the item "Keyboard shortcuts". `Esc` closes the dialog.
 
+![Keyboard shortcuts dialog](images/help-light.png)
+
 ## Command palette
 
 Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette closes it.
@@ -240,6 +248,8 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - Pause agents in `<project>` or Resume agents in `<project>` (the current project).
 - Theme: Light, Dark or System.
 - Settings.
+
+![Command palette](images/palette-light.png)
 
 ## Drag and drop
 
@@ -259,6 +269,8 @@ An undo runs only when the card still has the values that the change set. If an 
 
 The global shortcut from `[gui] quick_add_shortcut` opens a small window in the style of the answer window (G-28). It has a title field, a project selector and an "Add" button. `Enter` or "Add" makes the card in the project and closes the window. The new card has the status `backlog`. `Esc` or a click outside of the window closes it without a card.
 
+![Quick add window](images/quick-add-light.png)
+
 The default project is the project of the current board. The selector shows the name of each project and changes it for this window. An error shows in the window and the window stays open. The shortcut is off by default. Settings → "Quick add" sets it. The field shows the keys as key caps (for example ⌘ ⇧ K). A click on the field starts the record: the field shows "Press the keys…" and the next key combination with cmd, ctrl or alt becomes the shortcut. `Esc` cancels the record. `Backspace` clears the shortcut. "Clear" turns it off (G-57).
 
 ## Activity
@@ -266,6 +278,8 @@ The default project is the project of the current board. The selector shows the 
 The bell in the header, to the right of `⌘K`, opens the activity panel (G-44). It shows the unread count. The items are the recent agent activity of all projects: changes from `task_changes` with `actor_kind = 'agent'` and comments with `author_kind = 'agent'`. Changes of the user do not show. The panel shows the last 100 items, newest first, for example `pi moved api#12 todo→doing · 2h ago`, `codex commented on api#7 · 1h ago` or `pi asks you on api#9`.
 
 The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or `review`). A click on an item opens the task dialog of that task. A click outside the panel closes it (G-54). Opening and closing the panel (the bell, a click on an item or a click outside) mark all items as read and save the time in `[gui] activity_seen_at` in `config.toml`. `make shot ACTIVITY=1` shows the open panel.
+
+![Activity panel](images/activity-light.png)
 
 ## Notifications
 

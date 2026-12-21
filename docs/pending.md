@@ -52,7 +52,7 @@ No missing items.
 
 ## Done (for reference)
 
-- Documentation (2026-12-21, P-26, P-27, P-28, T-10): the README is the showcase of the project (features, screenshots dark and light, MCP tools, search, keyboard, CLI); `docs/guide.md` is the user guide; `docs/README.md` guides the reader; the review of the reference docs closed 7 gaps (`make shot ACTIVITY=1`, `[--activity]`, `celebrations`, event `seen`, the event of a code round, the toast of "Request changes", 8 decisions absent from the index); the screenshots have 1400 px (26.4 MB -> 1.9 MB).
+- Documentation (2026-12-21, P-26, P-27, P-28, T-10): the README is the showcase of the project (features, screenshots dark and light, MCP tools, search, keyboard, CLI); `docs/guide.md` is the user guide; `docs/README.md` guides the reader; the review of the reference docs closed 7 gaps (`make shot ACTIVITY=1`, `[--activity]`, `celebrations`, event `seen`, the event of a code round, the toast of "Request changes", 8 decisions absent from the index); the screenshots have 1400 px (26.4 MB -> 1.9 MB). The same day, `docs/images` got nine new pairs (group, filter, select, quick-add, help, my-tasks, palette, activity, code-image) for the README, `gui.md` and `search.md`.
 
 - Line notes on many lines (G-82): select the lines, then `+`; at most 50 lines; migration 22.
 - Images of a code round (2026-12-21, M-22, G-83): the snapshot copies the images to `files/` (one version, 5 MB per image, 20 MB per round); the file list shows a thumbnail and a click shows the image large.

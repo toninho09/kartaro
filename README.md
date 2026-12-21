@@ -50,6 +50,26 @@ Seven columns, drag and drop, and cards with the data that you need: the ID, the
 - Filter with the search syntax. The filter box has chips and autocompletes the values.
 - Select many cards with cmd-click, shift-click or `x`. Move, tag, set the priority or delete them together.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/group-dark.png">
+  <img src="docs/images/group-light.png" alt="The board with swimlanes by priority in each column">
+</picture>
+
+<details>
+<summary>Filter and selection</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/filter-dark.png">
+  <img src="docs/images/filter-light.png" alt="The filter box with the terms tag:ux and is:open, a chip for each term, the count of the cards and the two cards that match">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/select-dark.png">
+  <img src="docs/images/select-light.png" alt="Two selected cards with a check mark, and the selection bar in the header: Move to, Tag, Priority and Delete">
+</picture>
+
+</details>
+
 ### Questions from the agents
 
 The agent asks 1 to 4 questions with `ask_human`: options with a description, one choice or many, and a free text. The card goes to `Awaiting human` and keeps its owner.
@@ -81,6 +101,11 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - **Approve** moves the card to `Done`. **Request changes** needs a comment or a line note. It moves the card to `Todo` and clears the owner. The agent reads the notes in `get_task` and sends a new round.
 - The card shows `+a −r` of the latest round.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-image-dark.png">
+  <img src="docs/images/code-image-light.png" alt="The code panel with an image of the commits: a thumbnail in the file list and the image large in the place of the diff">
+</picture>
+
 ### The task dialog
 
 <picture>
@@ -107,6 +132,16 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - Agents create tasks only in `Backlog` or `Todo`. Agents cannot delete tasks.
 - An agent cannot change a task that another agent owns.
 
+<details>
+<summary>Activity</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/activity-dark.png">
+  <img src="docs/images/activity-light.png" alt="The activity panel of the bell: the recent changes of the agents, with the filter Needs action">
+</picture>
+
+</details>
+
 ### Every day
 
 - **Quick add**: a global shortcut opens a small window. Type a title, select a project, press `Enter`. The card is in `Backlog`.
@@ -116,6 +151,31 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - Undo with `cmd-z`. The command palette with `cmd-k`. The shortcuts dialog with `?`.
 - A light and a dark theme. The default follows the macOS appearance.
 - The CLI, the MCP and the search box use the same search syntax.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/palette-dark.png">
+  <img src="docs/images/palette-light.png" alt="The command palette over the board: the search field and the commands, for example Move to Backlog and Priority P0">
+</picture>
+
+<details>
+<summary>Quick add, shortcuts and My tasks</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/quick-add-dark.png">
+  <img src="docs/images/quick-add-light.png" alt="The quick add window: a title field, a project selector and the button Add">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/help-dark.png">
+  <img src="docs/images/help-light.png" alt="The Keyboard shortcuts dialog over the board: the keys of the board, of the task dialog, of the palette and the general keys">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/my-tasks-dark.png">
+  <img src="docs/images/my-tasks-light.png" alt="The view My tasks: the human-only open cards of all projects">
+</picture>
+
+</details>
 
 <details>
 <summary>Settings</summary>

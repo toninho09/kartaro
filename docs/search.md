@@ -55,6 +55,10 @@ The filter box of the board suggests values for these prefixes (G-35):
 
 There is no list for `title:`, `description:`, `comment:`, `id:`, `comments:` and the dates. The list shows when the caret is right after `prefix:` (no space). It has at most 8 values, filtered by the text after the colon. `↑`/`↓` move, `Tab` or `Enter` complete the value and add a space, `Esc` closes the list (a second `Esc` clears the focus).
 
+The filter box shows one chip for each term of the filter, with the count of the cards that match (G-36):
+
+![Filter box with chips](images/filter-light.png)
+
 ## Examples
 
 ```
