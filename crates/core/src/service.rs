@@ -521,7 +521,7 @@ fn load_attachments(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec
 
 /// The columns and the tables that `comment_row` reads. The task ID is the column 14.
 const COMMENT_COLUMNS: &str = "c.id, c.author, c.author_kind, c.kind, c.body, c.data, c.created_at, c.edited_at, \
-     c.round_id, c.path, c.line, c.side, c.code, r.round, c.task_id \
+     c.round_id, c.path, c.line, c.side, c.code, r.round, c.task_id, c.start_line, c.start_side \
      FROM comments c LEFT JOIN code_rounds r ON r.id = c.round_id";
 
 fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
@@ -544,14 +544,20 @@ fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
         created_at: r.get(6)?,
         edited_at: r.get(7)?,
         note: match (r.get::<_, Option<i64>>(8)?, r.get::<_, Option<String>>(9)?) {
-            (Some(round_id), Some(path)) => Some(LineRef {
-                round_id,
-                round: r.get::<_, Option<i64>>(13)?.unwrap_or(0),
-                path,
-                line: r.get(10)?,
-                side: Side::parse(&r.get::<_, String>(11)?),
-                code: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
-            }),
+            (Some(round_id), Some(path)) => {
+                let line: u32 = r.get(10)?;
+                let side = Side::parse(&r.get::<_, String>(11)?);
+                Some(LineRef {
+                    round_id,
+                    round: r.get::<_, Option<i64>>(13)?.unwrap_or(0),
+                    path,
+                    start: r.get::<_, Option<u32>>(15)?.unwrap_or(line),
+                    start_side: r.get::<_, Option<String>>(16)?.map_or(side, |s| Side::parse(&s)),
+                    line,
+                    side,
+                    code: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
+                })
+            }
             _ => None,
         },
     })
@@ -1592,6 +1598,9 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
         if note.at.path.trim().is_empty() || note.at.code.len() > MAX_TEXT_BYTES {
             return Err(Error::Invalid("a line note needs a file and a short code line".into()));
         }
+        if note.at.code.lines().count() > MAX_NOTE_LINES {
+            return Err(Error::Invalid(format!("a line note quotes at most {MAX_NOTE_LINES} lines")));
+        }
     }
     check_priority(up.priority.flatten())?;
     if let Some(title) = &up.title
@@ -2128,8 +2137,9 @@ fn insert_note(tx: &Transaction, task_id: i64, actor: &Actor, note: &LineNote, t
         return Err(Error::Invalid("a line note is for a code round of another task".into()));
     }
     tx.execute(
-        "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, round_id, path, line, side, code)
-         VALUES (?1, ?2, ?3, ?11, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, round_id, path, line, side, code,
+                               start_line, start_side)
+         VALUES (?1, ?2, ?3, ?11, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?12, ?13)",
         params![
             task_id,
             actor.kind(),
@@ -2141,7 +2151,9 @@ fn insert_note(tx: &Transaction, task_id: i64, actor: &Actor, note: &LineNote, t
             at.line,
             at.side.as_str(),
             at.code,
-            CommentKind::Note.as_str()
+            CommentKind::Note.as_str(),
+            at.start,
+            at.start_side.as_str()
         ],
     )?;
     Ok(())

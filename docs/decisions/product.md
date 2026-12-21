@@ -94,7 +94,7 @@
 ## P-16 — Work log of a task
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: A task has a work log: short lines of what was done, separate from the comments (table `work_log`, migration 10). A human and an agent write a line with `Service::add_log(actor, reference, body)`; each line stores its author (`author_kind`, `author`). The log is append-only: no edit and no delete. A line uses the comment rules (`check_comment`: not empty, at most 16 KiB); an agent writes by the comment rules of `update_task`. `add_log` is one `IMMEDIATE` transaction with the event `task.log`; a line of the owner agent renews the lease (P-15). `get_task` shows all lines at the end in a `Log:` block as `- <author> <HH:MM UTC> <text>`. The MCP tool is `log(reference, text)` (`logged <id>`); the CLI command is `kartaro log <id> <text>`; the task dialog shows a "Log" section after Activity with a field and "Add log".
+- **Decision**: A task has a work log: short lines of what was done, separate from the comments (table `work_log`, migration 10). A human and an agent write a line with `Service::add_log(actor, reference, body)`; each line stores its author (`author_kind`, `author`). The log is append-only: no edit and no delete. A line uses the comment rules (`check_comment`: not empty, at most 16 KiB); an agent writes by the comment rules of `update_task`. `add_log` is one `IMMEDIATE` transaction with the event `task.log`; a line of the owner agent renews the lease (P-15). `get_task` shows all lines at the end in a `Log:` block as `- <author> <HH:MM UTC> <text>`. The MCP tool is `log(reference, text)` (`logged <id>`); the CLI command is `kartaro log <id> <text>`; the task dialog shows a "Log" section after Activity with a field and "Add log". **Changed by G-81**: the task dialog only shows the log; the GUI does not write it.
 - **Reason**: The human sees the steps of the work without reading a large comment. Separate lines stay short and in order.
 
 ## P-17 — WIP limit for doing
@@ -148,5 +148,5 @@
 ## P-25 — Code review of a task in Kartaro
 
 - **Date**: 2026-12-21 · **Status**: Accepted
-- **Decision**: A task can have code rounds (M-21). The human reads the diff in the task dialog and writes notes on lines (G-80). The notes save with Approve, Request changes or Save. "Request changes" needs a comment or at least one line note. The human cannot change the code. `kartaro code <id>` sends a round from the current folder as the human.
+- **Decision**: A task can have code rounds (M-21). The human reads the diff in the task dialog and writes notes on lines (G-80). A note saves at "Add note" (G-81). "Request changes" needs a comment, or a line note of the human added since the task entered `review`. The human cannot change the code. `kartaro code <id>` sends a round from the current folder as the human.
 - **Reason**: Decision of the human (grill of 2026-12-21). Before, the human opened the repo in another tool to read the diff of a task.

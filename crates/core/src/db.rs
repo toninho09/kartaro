@@ -227,6 +227,11 @@ ALTER TABLE comments ADD COLUMN line INTEGER;
 ALTER TABLE comments ADD COLUMN side TEXT;
 ALTER TABLE comments ADD COLUMN code TEXT;
 "#,
+    // 22: the first line of a line note on many lines. NULL means the note is on one line.
+    r#"
+ALTER TABLE comments ADD COLUMN start_line INTEGER;
+ALTER TABLE comments ADD COLUMN start_side TEXT;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -378,6 +383,22 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(files, ["12-0.png", "abc.png", "plain.txt"]);
+    }
+
+    #[test]
+    fn migration_22_keeps_line_notes_on_one_line() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..21].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 21).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, path, line, side)
+             VALUES (1, 'human', 'human', 'note', 'hi', 0, 'a.rs', 7, 'new');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let start: Option<i64> = conn.query_row("SELECT start_line FROM comments", [], |r| r.get(0)).unwrap();
+        assert_eq!(start, None);
     }
 
     #[test]

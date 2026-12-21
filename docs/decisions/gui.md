@@ -507,3 +507,16 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: When a task has a code round (M-21), the task dialog is wide (up to 1500 px) and as tall as the window: the task on the left, the code panel on the right. Each side scrolls alone. The "Code" button in the dialog title (`+a −r`) hides and shows the panel (session only). The panel has the round menu (newest first), the commit chips ("All" and each commit), Unified or Split, a file list with the counts and a "viewed" mark (session only; a viewed file folds), and the diff of gpui-component with syntax colors (tree-sitter: Rust, TypeScript, TSX, JavaScript, Python, Go, TOML, Markdown). Line notes are only in the "All" view: a click on the `+` of a line opens a note box. A note is a draft until Approve, Request changes or Save, and counts as an unsaved change (G-37). Saved notes of the round show under their line. In Activity a line note shows `on <file>:<line> · round <n>` and the quoted line. A card with code shows `+a −r` of the latest round. The Kartaro themes have their own syntax colors with no pure red or green, so the text stays readable on the colors of the removed and added lines.
 - **Reason**: Decision of the human (grill of 2026-12-21). The patch loads when the round or the commit changes, never in render (G-67). The card height does not change (G-70).
+- **Changed by**: G-81. A line note saves at once; there are no drafts.
+
+## G-81 — Line notes save at once; the GUI does not write the work log
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: "Add note" in the code panel saves the line note as a comment at once (`update_task` with one note). The note shows under its line and in Activity. There are no drafts and no "Remove": the note is a `note` comment, so Activity has "Edit" and "Delete" for it. Only a note box with text counts as an unsaved change. "Request changes" needs a comment in the box, or a line note of the human with a time at or after `status_at` of the task (the time it entered `review`). The task dialog shows the work log as read-only lines; the field and "Add log" are gone. The "Log" section shows only when the task has log lines. Agents (MCP `log`) and the CLI (`kartaro log`) still write the log.
+- **Reason**: Decision of the human after use of G-80: the draft flow was strange, and the human does not write the work log.
+
+## G-82 — A line note can be on many lines
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: In the code panel, select text over many lines, then click the `+` at the end of the selection (the gesture of the gpui-component diff). The note quotes all the selected lines, at most 50; `Service` rejects more. The lines stay selected while the note box is open. The `+` of one line still makes a note on one line. The note shows under its last line with `lines <a>-<b>`. Activity shows `on <file>:<a>-<b> · round <n>` and all the quoted lines. `get_task` shows `on <file>:<a>-<b> (round <n>):`, then each quoted line with `> `, then the body on its own line. The table `comments` keeps the first line in `start_line` and `start_side` (migration 22).
+- **Reason**: Decision of the human (2026-12-21). A review comment is often about a block of code, not one line.

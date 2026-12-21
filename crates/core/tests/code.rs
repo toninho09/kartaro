@@ -211,6 +211,8 @@ fn line_notes_save_as_comments_with_the_code_line() {
         round_id: round.id,
         round: 0,
         path: "lib.rs".into(),
+        start: 1,
+        start_side: Side::New,
         line: 1,
         side: Side::New,
         code: "fn a() {}".into(),
@@ -225,6 +227,20 @@ fn line_notes_save_as_comments_with_the_code_line() {
 
     // A note for a round of another task is an error.
     let other = s.create_task(&Actor::Human, "api", NewTask { title: "Other".into(), ..Default::default() }).unwrap();
-    let up = TaskUpdate { notes: vec![LineNote { at, body: "x".into() }], ..Default::default() };
+    let up = TaskUpdate { notes: vec![LineNote { at: at.clone(), body: "x".into() }], ..Default::default() };
     assert!(s.update_task(&Actor::Human, &other.reference, up).is_err());
+
+    // A note on many lines keeps its first line and all its code lines.
+    let range = LineRef { start: 1, line: 3, code: "fn a() {}\n\nfn b() {}".into(), ..at.clone() };
+    let up = TaskUpdate { notes: vec![LineNote { at: range.clone(), body: "Both".into() }], ..Default::default() };
+    s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    let saved = s.task_detail(&t.reference).unwrap().comment_list.last().unwrap().note.clone().unwrap();
+    assert_eq!(saved, LineRef { round: 1, ..range });
+    assert_eq!(saved.lines(), "1-3");
+
+    // A note quotes at most MAX_NOTE_LINES lines.
+    let long = LineRef { start: 1, line: 51, code: vec!["x"; 51].join("\n"), ..at };
+    let up = TaskUpdate { notes: vec![LineNote { at: long, body: "x".into() }], ..Default::default() };
+    let err = s.update_task(&Actor::Human, &t.reference, up).unwrap_err().to_string();
+    assert!(err.contains("at most 50 lines"), "{err}");
 }

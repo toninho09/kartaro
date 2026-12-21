@@ -12,13 +12,13 @@ use gpui::{AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::diff::{
-    Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffMode, DiffParseOptions, DiffSide, DiffState,
+    Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffParseOptions, DiffSide, DiffState,
 };
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{CodePatches, CodeRound, HUMAN, LineNote, LineRef, Side, age, now};
+use kartaro_core::{CodePatches, CodeRound, HUMAN, LineNote, LineRef, MAX_NOTE_LINES, Side, TaskUpdate, age, now};
 
 use super::detail::segment;
 use super::{KartaroApp, avatar, tooltip_text};
@@ -44,8 +44,6 @@ pub(super) struct CodeView {
     state: Entity<DiffState>,
     /// The parse error of the patch, if any.
     error: Option<String>,
-    /// The line notes that are not saved yet, of all the rounds of the task.
-    drafts: Vec<LineNote>,
     /// The line that gets a new note. The note text is in `KartaroApp::code_note`.
     adding: Option<LineRef>,
 }
@@ -53,14 +51,20 @@ pub(super) struct CodeView {
 /// What one annotation of the diff shows.
 #[derive(Clone)]
 enum Note {
-    Saved { author: String, author_kind: String, body: String, created_at: i64 },
-    Draft(usize),
+    /// `lines` is the range of a note on many lines, for example `10-14`.
+    Saved {
+        author: String,
+        author_kind: String,
+        body: String,
+        created_at: i64,
+        lines: Option<String>,
+    },
     Editor,
 }
 
 impl KartaroApp {
     /// Loads the code panel for the task in `self.detail`. It keeps the panel when the task and
-    /// its newest round do not change, so the drafts, the mode and the scroll stay.
+    /// its newest round do not change, so the note in edit, the mode and the scroll stay.
     pub(super) fn sync_code(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.detail.clone() else {
             self.code = None;
@@ -88,7 +92,6 @@ impl KartaroApp {
             patches: CodePatches::default(),
             state,
             error: None,
-            drafts: Vec::new(),
             adding: None,
         });
         self.show_code(newest, None, cx);
@@ -170,7 +173,7 @@ impl KartaroApp {
         let header = self.code_header(&d.rounds, &round, commit, split, cx);
         let files = self.file_list(&round, cx);
 
-        // The notes: the saved notes of the round, the drafts and the note in edit.
+        // The notes: the saved notes of the round and the note in edit.
         let all = commit.is_none();
         let mut notes: HashMap<ElementId, Note> = HashMap::new();
         let mut annotations = Vec::new();
@@ -188,37 +191,22 @@ impl KartaroApp {
                         author_kind: c.author_kind.clone(),
                         body: c.body.clone(),
                         created_at: c.created_at,
+                        lines: at.is_range().then(|| at.lines()),
                     };
                     add(ElementId::NamedInteger("note".into(), c.id as u64), at, note);
-                }
-            }
-            for (i, draft) in code.drafts.iter().enumerate() {
-                if draft.at.round_id == round.id {
-                    add(ElementId::NamedInteger("draft".into(), i as u64), &draft.at, Note::Draft(i));
                 }
             }
             if let Some(at) = &code.adding {
                 add(ElementId::Name("note-editor".into()), at, Note::Editor);
             }
         }
-        let drafts: Vec<String> = code.drafts.iter().map(|n| n.body.clone()).collect();
         let notes = Rc::new(notes);
         let weak = cx.entity().downgrade();
         let note_input = self.code_note.clone();
         let render_note = move |a: &DiffAnnotation, _: &mut Window, cx: &mut App| -> AnyElement {
             match notes.get(a.id()) {
-                Some(Note::Saved { author, author_kind, body, created_at }) => {
-                    note_card(author, author_kind, body, *created_at, None, cx)
-                }
-                Some(Note::Draft(i)) => {
-                    let i = *i;
-                    let weak = weak.clone();
-                    let remove =
-                        Button::new(("remove-draft", i)).label("Remove").ghost().xsmall().on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |this, cx| this.remove_draft(i, cx));
-                        });
-                    let body = drafts.get(i).cloned().unwrap_or_default();
-                    note_card(HUMAN, HUMAN, &body, now(), Some(remove.into_any_element()), cx)
+                Some(Note::Saved { author, author_kind, body, created_at, lines }) => {
+                    note_card(author, author_kind, body, *created_at, lines.as_deref(), cx)
                 }
                 Some(Note::Editor) => note_editor(&note_input, weak.clone(), cx),
                 None => div().into_any_element(),
@@ -247,10 +235,11 @@ impl KartaroApp {
                 },
             );
         if all {
+            // The `+` of a line gives that line. The `+` at the end of a selection gives the
+            // selected lines (G-82).
             diff = diff.on_add_annotation(move |range, window, cx| {
-                let side = if range.end_side() == DiffSide::Original { Side::Old } else { Side::New };
-                let (path, line) = (range.path().to_string(), range.end());
-                let _ = weak.update(cx, |this, cx| this.start_note(path, line, side, window, cx));
+                let range = range.clone();
+                let _ = weak.update(cx, |this, cx| this.start_note(range, window, cx));
             });
         }
         let body = match error {
@@ -471,20 +460,36 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Opens the note editor under a line.
-    fn start_note(&mut self, path: String, line: usize, side: Side, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(code) = &mut self.code else { return };
-        let diff_side = if side == Side::Old { DiffSide::Original } else { DiffSide::Modified };
-        let pos = DiffLinePosition::new(path.clone(), diff_side, line);
-        let text = code
-            .state
-            .read(cx)
-            .files()
-            .iter()
-            .find(|f| f.path().as_ref() == path)
-            .and_then(|f| f.source_lines().find(|(p, _)| *p == pos).map(|(_, t)| t.to_string()))
-            .unwrap_or_default();
-        code.adding = Some(LineRef { round_id: code.round_id, round: 0, path, line: line as u32, side, code: text });
+    /// Opens the note editor under the last line of `range`. The lines of the range stay
+    /// selected while the editor is open, and the note quotes all of them (G-82).
+    fn start_note(&mut self, range: DiffLineRange, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(code) = &self.code else { return };
+        let (state, round_id) = (code.state.clone(), code.round_id);
+        // The diff clips the range to the lines of the patch and puts its ends in order.
+        let (range, text) = state.update(cx, |s, cx| {
+            s.set_selected_lines(Some(range), cx);
+            (s.selected_lines(), s.selected_text(cx))
+        });
+        let Some(range) = range else { return };
+        let text = text.trim_end_matches(['\n', '\r']).to_string();
+        if text.lines().count() > MAX_NOTE_LINES {
+            state.update(cx, |s, cx| s.set_selected_lines(None, cx));
+            return self.error(format!("Select at most {MAX_NOTE_LINES} lines for one note."), cx);
+        }
+        let side = |s: DiffSide| if s == DiffSide::Original { Side::Old } else { Side::New };
+        let at = LineRef {
+            round_id,
+            round: 0,
+            path: range.path().to_string(),
+            start: range.start() as u32,
+            start_side: side(range.side()),
+            line: range.end() as u32,
+            side: side(range.end_side()),
+            code: text,
+        };
+        if let Some(code) = &mut self.code {
+            code.adding = Some(at);
+        }
         self.code_note.update(cx, |s, cx| {
             s.set_value("", window, cx);
             s.focus(window, cx);
@@ -492,53 +497,32 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Adds the text of the note editor as a draft.
-    fn add_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Saves the text of the note editor as a line note comment of the task (G-81).
+    /// The editor stays open with its text when the write fails.
+    fn add_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let body = self.code_note.read(cx).value().trim().to_string();
-        let Some(code) = &mut self.code else { return };
-        let Some(at) = code.adding.take() else { return };
+        let Some(at) = self.code.as_ref().and_then(|c| c.adding.clone()) else { return };
         if !body.is_empty() {
-            code.drafts.push(LineNote { at, body });
+            let up = TaskUpdate { notes: vec![LineNote { at, body }], ..Default::default() };
+            if !self.update_selected(up, cx) {
+                return;
+            }
         }
-        self.code_note.update(cx, |s, cx| s.set_value("", window, cx));
-        cx.notify();
+        self.cancel_note(window, cx);
     }
 
     fn cancel_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(code) = &mut self.code {
             code.adding = None;
+            code.state.update(cx, |s, cx| s.set_selected_lines(None, cx));
         }
         self.code_note.update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
     }
 
-    fn remove_draft(&mut self, i: usize, cx: &mut Context<Self>) {
-        if let Some(code) = &mut self.code
-            && i < code.drafts.len()
-        {
-            code.drafts.remove(i);
-        }
-        cx.notify();
-    }
-
-    /// `true` when the code panel has a draft or a note in edit.
-    pub(super) fn has_code_drafts(&self, cx: &Context<Self>) -> bool {
-        self.code.as_ref().is_some_and(|c| {
-            !c.drafts.is_empty() || (c.adding.is_some() && !self.code_note.read(cx).value().trim().is_empty())
-        })
-    }
-
-    /// The line notes that are not saved yet.
-    pub(super) fn code_drafts(&self) -> Vec<LineNote> {
-        self.code.as_ref().map(|c| c.drafts.clone()).unwrap_or_default()
-    }
-
-    /// Removes the drafts after a write saved them.
-    pub(super) fn clear_code_drafts(&mut self) {
-        if let Some(code) = &mut self.code {
-            code.drafts.clear();
-            code.adding = None;
-        }
+    /// `true` when the note editor is open with text.
+    pub(super) fn has_note_text(&self, cx: &Context<Self>) -> bool {
+        self.code.as_ref().is_some_and(|c| c.adding.is_some()) && !self.code_note.read(cx).value().trim().is_empty()
     }
 }
 
@@ -590,11 +574,10 @@ fn note_card(
     author_kind: &str,
     body: &str,
     created_at: i64,
-    action: Option<AnyElement>,
+    lines: Option<&str>,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let draft = action.is_some();
     let name = if author_kind == HUMAN { HUMAN } else { author };
     let label = if author_kind == HUMAN { "You".to_string() } else { author.to_string() };
     h_flex()
@@ -605,7 +588,7 @@ fn note_card(
         .p_2()
         .rounded(theme.radius)
         .border_1()
-        .border_color(if draft { theme.primary.opacity(0.5) } else { theme.border })
+        .border_color(theme.border)
         .bg(theme.popover)
         .shadow(theme::card_shadow(cx))
         .font_family(theme.font_family.clone())
@@ -615,16 +598,20 @@ fn note_card(
                 .flex_1()
                 .min_w_0()
                 .gap_0p5()
-                .child(h_flex().gap_1().text_xs().child(div().font_weight(FontWeight::SEMIBOLD).child(label)).child(
-                    div().text_color(theme.muted_foreground).child(if draft {
-                        "· draft, sends with your decision".to_string()
-                    } else {
-                        format!("· {} ago", age(created_at, now()))
-                    }),
-                ))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .text_xs()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+                        .when_some(lines, |d, lines| {
+                            d.child(div().text_color(theme.muted_foreground).child(format!("· lines {lines}")))
+                        })
+                        .child(
+                            div().text_color(theme.muted_foreground).child(format!("· {} ago", age(created_at, now()))),
+                        ),
+                )
                 .child(div().text_sm().whitespace_normal().child(body.to_string())),
         )
-        .children(action)
         .into_any_element()
 }
 
@@ -652,7 +639,7 @@ fn note_editor(input: &Entity<TextareaState>, app: gpui::WeakEntity<KartaroApp>,
                     let _ = cancel_app.update(cx, |this, cx| this.cancel_note(window, cx));
                 }))
                 .child(Button::new("add-note").label("Add note").primary().xsmall().on_click(move |_, window, cx| {
-                    let _ = add_app.update(cx, |this, cx| this.add_draft(window, cx));
+                    let _ = add_app.update(cx, |this, cx| this.add_note(window, cx));
                 })),
         )
         .into_any_element()

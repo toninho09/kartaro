@@ -108,9 +108,17 @@ code:
 - round 2 · branch feat/x (base main) · 3 commits · 5 files +120 −30
 
 comments:
-- #14 human 2m ago on src/a.rs:42 (round 2): > let x = parse(input);
+- #14 human 2m ago on src/a.rs:42 (round 2):
+  > let x = parse(input);
   Handle the error here.
+- #15 human 1m ago on src/a.rs:50-52 (round 2):
+  > for item in items {
+  >     total += item.price;
+  > }
+  Use iter().sum() here.
 ```
+
+A note on many lines (`50-52`) quotes all its code lines, at most 50.
 
 ## Reply format
 

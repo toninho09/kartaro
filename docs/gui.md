@@ -135,7 +135,6 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Delete a task | Task dialog "Delete", then "Click again to delete". |
 | Answer a question | The form in the feed "Waiting for me", in the task dialog, or in Activity: options, "Other answer…", then "Send answer". |
 | Comment | The text area at the bottom, then "Comment". |
-| Add a log line | Task dialog "Log" section: the field, then "Add log". |
 | Close a dialog | "×" at the top, `Esc` or a click outside. |
 | Close an error | "×" on the toast. |
 
@@ -170,11 +169,11 @@ Open it with `Enter` or a click on a card.
 - **Steps**: one checkbox for each step, a field and "Add" for a new step, and an "×" button to remove a step. `Enter` in the step field adds the step. The changes save with "Save"; the GUI sends the whole list.
 - "Save" saves title, tags, waits on, description and steps. `Enter` in a one-line field also saves.
 - "Delete" needs two clicks. Then the dialog closes.
-- A task in `review` has "Approve" and "Request changes" next to "Save" (G-31). "Approve" moves the task to `done` and closes the dialog. "Request changes" requires a comment or a line note. It saves the comment, the line notes and moves the task to `todo` in one transaction. The move clears the owner; the agent reads the reason in `get_task`. Both use `Service::update_task` with `Actor::Human`.
+- A task in `review` has "Approve" and "Request changes" next to "Save" (G-31). "Approve" moves the task to `done` and closes the dialog. "Request changes" requires a comment, or a line note of the human added since the task entered `review` (G-81). It saves the comment and moves the task to `todo` in one transaction. The move clears the owner; the agent reads the reason in `get_task`. Both use `Service::update_task` with `Actor::Human`.
 - **Activity**: a timeline with an avatar for each entry on a vertical line (G-78). Who created the task, then the changes from `update_task` (newest first, all of them), then the comments, oldest first, with the avatar of the author and the age. The author of a comment uses the same chip as the owner (G-32). A change line has the format `status todo→doing by claude · 2h ago`. A question has an orange avatar. The text of a note and of a question renders Markdown and task references are links (G-27). A `note` comment shows "Edit" and "Delete" on hover. "Edit" shows an input with "Save" and "Cancel". "Delete" needs two clicks ("Click again to delete"). An edited comment shows `(edited)` next to the age. Question and answer comments do not change.
 - **Answer form**: when the task is in `awaiting_human`, the last question shows a form. Each question shows an orange `?` badge, its header, the text, radios (one choice) or checkboxes (many choices) with the option descriptions in tiles (the selected tile has the accent color), and an "Other answer…" field. "Send answer" sends all answers. The task goes back to `doing`. A rule error shows under the form.
 - Answered questions show the options. The selected options have the accent color and a check.
-- **Log**: after Activity, the lines of the work log, oldest first, with the author chip (G-32) and the age. The lines are append-only: there is no edit or delete. A field and "Add log" add a line with `Service::add_log` and `Actor::Human` (P-16).
+- **Log**: after Activity, the lines of the work log, oldest first, with the author chip (G-32) and the age. The lines are append-only: there is no edit or delete. The section shows only when the task has log lines. The GUI does not write the log; agents (MCP `log`) and the CLI (`kartaro log`) write it (P-16, G-81).
 - The reply box is at the bottom of the dialog. It does not scroll with the body. It adds a comment.
 - With the focus on the dialog (not in a field), `j`/`k` or the up/down arrows show the next or the previous card of the same column. Click an empty part of the dialog to move the focus out of a field.
 
@@ -187,7 +186,7 @@ When the task has a code round (M-21), the dialog is wide and the code panel is 
 - Header: the round menu (`Round 2 · claude-code · 1h ago`, newest first), the source (`feat/x → main` or `3 commits`), the counts and Unified / Split. Under it, the commit chips: "All" and one chip for each commit (`a1b2c3d subject`).
 - File list: each file with its counts. A click scrolls the diff to the file. A file that does not show (binary, large, lock file or past 2 MB) is dimmed with "not shown". The "Viewed" check in the file header folds the file and adds a check in the list (session only).
 - Diff: syntax colors for Rust, TypeScript, TSX, JavaScript, Python, Go, TOML and Markdown.
-- Line notes: only in "All". A click on the `+` of a line opens a note box with "Add note" and "Cancel". The note is a draft ("draft, sends with your decision") with "Remove". "Approve", "Request changes" and "Save" send the drafts. The actions row shows "N line notes to send". The drafts count as unsaved changes. Saved notes of the round show under their line.
+- Line notes: only in "All". A click on the `+` of a line opens a note box with "Add note" and "Cancel". For a note on many lines, select text over the lines with the mouse, then click the `+` at the end of the selection (G-82). The lines stay selected while the note box is open. A selection of more than 50 lines gives the toast "Select at most 50 lines for one note." The note shows under the last line with `lines 10-14`; Activity shows `on <file>:10-14` and all the quoted lines. "Add note" saves the note as a comment at once (G-81). It shows under its line and in Activity, where "Edit" and "Delete" work as for other comments. A note box with text counts as an unsaved change.
 - In Activity, a line note shows `on <file>:<line> · round <n>` and the quoted line with a green (new side) or red (old side) bar.
 - A card shows `+a −r` of the latest round.
 

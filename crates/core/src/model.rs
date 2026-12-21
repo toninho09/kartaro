@@ -613,7 +613,7 @@ impl Side {
     }
 }
 
-/// The code line of a line note.
+/// The code lines of a line note: one line, or a range from `start` to `line`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct LineRef {
     #[serde(skip)]
@@ -621,10 +621,26 @@ pub struct LineRef {
     /// The number of the round. A write ignores it and reads it from `round_id`.
     pub round: i64,
     pub path: String,
+    /// The first line of the range. It is `line` for a note on one line.
+    pub start: u32,
+    pub start_side: Side,
+    /// The last line. The note shows under it.
     pub line: u32,
     pub side: Side,
-    /// The text of the code line.
+    /// The text of the code lines, one line for each code line.
     pub code: String,
+}
+
+impl LineRef {
+    /// `true` when the note is on more than one code line.
+    pub fn is_range(&self) -> bool {
+        self.start != self.line || self.start_side != self.side
+    }
+
+    /// The lines of the note: `42` for one line, `10-14` for a range.
+    pub fn lines(&self) -> String {
+        if self.is_range() { format!("{}-{}", self.start, self.line) } else { self.line.to_string() }
+    }
 }
 
 /// A note on one code line, before it is saved.
@@ -636,6 +652,9 @@ pub struct LineNote {
 
 /// The limit of the line notes in one update.
 pub const MAX_NOTES: usize = 200;
+
+/// The limit of the code lines that one line note quotes.
+pub const MAX_NOTE_LINES: usize = 50;
 
 /// The maximum size of one attachment: 10 MB.
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;

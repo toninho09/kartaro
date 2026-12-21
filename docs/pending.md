@@ -52,6 +52,8 @@ No missing items.
 
 ## Done (for reference)
 
+- Line notes on many lines (G-82): select the lines, then `+`; at most 50 lines; migration 22.
+- Line notes save at once and the work log is read-only in the GUI (G-81): no drafts, Request changes accepts a recent line note, no "Add log" field.
 - Code review of tasks (M-21, P-25, G-80): `code_rounds` and `code_commits` tables and line note columns (migration 21), `repo::snapshot`, MCP `update_task code`, CLI `kartaro code`, review rule for linked projects, split task dialog with the diff, line notes, card badge.
 - Visual refresh (2026-12-21, G-78): layered theme with shadows, status icons in place of the dots, priority bars, tag colors, avatars, column gradients, a WIP bar, a new header (project mark, `/` hint, bell bubble), a new sidebar (gradient marks, active bar, count pills), a task dialog with a status pill, property icons, a segmented Edit/Preview and an activity timeline, option tiles in the answer form, grouped Settings sections, and the same look in the palette, the Activity panel and the small windows. Only the look changed.
 - Third review fixes (2026-12-21): a `config.toml` that Kartaro cannot read moves to `config.toml.bad`, so the save at quit does not replace it. A negated search term keeps the tasks with a NULL column (`-owner:claude` shows the tasks with no owner). `get_task` indents the next lines of a log entry, so a log text cannot make a false log line. "Open in floating window" runs after the update of the board, so GPUI does not panic. The owner agent can move a task out of `awaiting_human` (M-20).

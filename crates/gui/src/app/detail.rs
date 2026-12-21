@@ -226,7 +226,7 @@ impl KartaroApp {
                     d.child(div().text_color(cx.theme().muted_foreground).child("(edited)"))
                 })
                 .when_some(c.note.as_ref(), |d, n| {
-                    let place = format!("on {}:{} · round {}", n.path, n.line, n.round);
+                    let place = format!("on {}:{} · round {}", n.path, n.lines(), n.round);
                     d.child(div().text_color(cx.theme().muted_foreground).truncate().child(place))
                 });
             if c.kind == CommentKind::Note && !editing {
@@ -335,10 +335,8 @@ impl KartaroApp {
             activity = activity.child(muted("No activity yet", cx));
         }
         let now_ts = kartaro_core::now();
+        // The GUI only reads the work log; agents and the CLI write it (G-81).
         let mut log = v_flex().gap_2();
-        if d.logs.is_empty() {
-            log = log.child(muted("No log lines yet", cx));
-        }
         for entry in &d.logs {
             log = log.child(
                 h_flex()
@@ -356,21 +354,11 @@ impl KartaroApp {
                     .child(div().flex_1().min_w_0().child(entry.body.clone())),
             );
         }
-        let log_section =
-            v_flex().gap_2().child(section_label("Log", cx)).child(log).child(Textarea::new(&self.log_text)).child(
-                h_flex().justify_end().child(
-                    Button::new("add-log")
-                        .label("Add log")
-                        .outline()
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| this.send_log(window, cx))),
-                ),
-            );
+        let log_section = (!d.logs.is_empty()).then(|| v_flex().gap_2().child(section_label("Log", cx)).child(log));
 
         let created = format!("Created by {} · {} ago", t.created_by, age(t.created_at, now));
         let delete_label = if self.confirm_delete { "Click again to delete" } else { "Delete" };
 
-        let drafts = self.code_drafts().len();
         let body = v_flex()
             .gap_4()
             .pb_2()
@@ -412,20 +400,15 @@ impl KartaroApp {
                                 })),
                         );
                 }
-                actions
-                    .child(
-                        Button::new("delete")
-                            .icon(IconName::Delete)
-                            .label(delete_label)
-                            .danger()
-                            .when(!self.confirm_delete, |b| b.ghost())
-                            .small()
-                            .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
-                    )
-                    .when(drafts > 0, |d| {
-                        let text = format!("{drafts} line note{} to send", if drafts == 1 { "" } else { "s" });
-                        d.child(div().text_xs().text_color(cx.theme().primary).child(text))
-                    })
+                actions.child(
+                    Button::new("delete")
+                        .icon(IconName::Delete)
+                        .label(delete_label)
+                        .danger()
+                        .when(!self.confirm_delete, |b| b.ghost())
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
+                )
             })
             .child(
                 v_flex()
@@ -434,7 +417,7 @@ impl KartaroApp {
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(created))
                     .child(activity),
             )
-            .child(log_section);
+            .children(log_section);
 
         let root = v_flex()
             .id("detail")
@@ -682,10 +665,9 @@ impl KartaroApp {
     }
 
     /// `true` when a field of the open dialog differs from the value it was loaded with.
-    /// The text of a reply, of a log line, of a comment in edit or of an answer form also counts.
+    /// The text of a reply, of a line note, of a comment in edit or of an answer form also counts.
     pub(super) fn has_unsaved_changes(&self, cx: &Context<Self>) -> bool {
         let reply = !self.reply.read(cx).value().trim().is_empty();
-        let log = !self.log_text.read(cx).value().trim().is_empty();
         // The edit box keeps its text after a cancel, so only a comment in edit counts.
         let comment = self.editing_comment.is_some() && !self.comment_edit.read(cx).value().trim().is_empty();
         let answer = self.answer_form.as_ref().is_some_and(|f| f.read(cx).has_text(cx));
@@ -700,10 +682,9 @@ impl KartaroApp {
                 || base.waits.as_str() != &*waits
                 || base.steps != self.steps
                 || reply
-                || log
                 || comment
                 || answer
-                || self.has_code_drafts(cx);
+                || self.has_note_text(cx);
         }
         if self.new_card.is_some() {
             return !self.title_input.read(cx).value().trim().is_empty()
@@ -876,14 +857,6 @@ impl KartaroApp {
     fn cancel_edit_comment(&mut self, cx: &mut Context<Self>) {
         self.editing_comment = None;
         cx.notify();
-    }
-
-    fn send_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
-        let body = self.log_text.read(cx).value().trim().to_string();
-        if self.write(cx, |svc| svc.add_log(&Actor::Human, &reference, &body)) {
-            self.log_text.update(cx, |s, cx| s.set_value("", window, cx));
-        }
     }
 
     fn save_edit_comment(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -1135,32 +1108,35 @@ fn status_pill(status: Status, cx: &App) -> impl IntoElement + use<> {
         .child(status.label())
 }
 
-/// One button of a segmented control. The selected button is a raised surface (G-78).
-/// The code line of a line note, in mono, with a bar in the color of its side (G-80).
+/// The code lines of a line note, in mono, with a bar in the color of its side (G-80). A note on
+/// one line shows its line number; a note on many lines shows all its lines (G-82).
 fn quoted_line(n: &kartaro_core::LineRef, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let color = if n.side == kartaro_core::Side::Old { theme.red } else { theme.green };
+    let number = (!n.is_range()).then(|| {
+        div().flex_none().w(px(36.)).px_1().text_right().text_color(theme.muted_foreground).child(n.line.to_string())
+    });
+    let lines = v_flex()
+        .flex_1()
+        .min_w_0()
+        .px_1()
+        .py_0p5()
+        .children(n.code.lines().map(|line| div().truncate().child(line.trim_end().to_string())));
     h_flex()
         .w_full()
+        .items_stretch()
         .rounded(px(4.))
         .overflow_hidden()
         .bg(theme.muted)
         .text_xs()
         .font_family(theme.mono_font_family.clone())
-        .child(div().flex_none().w(px(3.)).h_full().min_h(px(20.)).bg(color))
-        .child(
-            div()
-                .flex_none()
-                .w(px(36.))
-                .px_1()
-                .text_right()
-                .text_color(theme.muted_foreground)
-                .child(n.line.to_string()),
-        )
-        .child(div().flex_1().min_w_0().px_1().py_0p5().truncate().child(n.code.trim().to_string()))
+        .child(div().flex_none().w(px(3.)).min_h(px(20.)).bg(color))
+        .children(number)
+        .child(lines)
         .into_any_element()
 }
 
+/// One button of a segmented control. The selected button is a raised surface (G-78).
 pub(super) fn segment(id: &'static str, label: &'static str, selected: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
     let surface = theme.popover;

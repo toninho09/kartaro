@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kartaro_core::{Actor, Answer, NewTask, Service, Status, Step, TaskUpdate};
+use kartaro_core::{Actor, Answer, LineNote, LineRef, NewTask, Service, Side, Status, Step, TaskUpdate};
 use kartaro_mcp::KartaroMcp;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -779,4 +779,22 @@ async fn update_task_sends_code_for_review() {
     assert!(!e, "{out}");
     let line = format!("round 1 · commits {} · 1 commit · 1 file +1 −0", &sha[..7]);
     assert!(out.contains(&line), "{out}");
+
+    // A line note on many lines shows each quoted line, then the body.
+    let round_id = svc.task_detail("api#1").unwrap().rounds[0].id;
+    let at = LineRef {
+        round_id,
+        round: 0,
+        path: "a.rs".into(),
+        start: 1,
+        start_side: Side::New,
+        line: 2,
+        side: Side::New,
+        code: "fn a() {}\nfn b() {}".into(),
+    };
+    let up = TaskUpdate { notes: vec![LineNote { at, body: "Merge them".into() }], ..Default::default() };
+    svc.update_task(&Actor::Human, "api#1", up).unwrap();
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains(" on a.rs:1-2 (round 1):\n  > fn a() {}\n  > fn b() {}\n  Merge them"), "{out}");
 }

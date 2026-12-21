@@ -145,8 +145,14 @@ pub fn task_detail(d: &TaskDetail) -> String {
             };
             let edited = if c.edited_at.is_some() { " (edited)" } else { "" };
             let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}", c.id, c.author, age(c.created_at, now));
+            // A line note: the place, then each quoted code line, then the body on its own line.
             if let Some(at) = &c.note {
-                let _ = write!(s, " on {}:{} (round {}): > {}", at.path, at.line, at.round, at.code.trim());
+                let _ = write!(s, " on {}:{} (round {}):", at.path, at.lines(), at.round);
+                for line in at.code.lines() {
+                    let _ = write!(s, "\n  > {}", line.trim_end());
+                }
+                let _ = write!(s, "\n  {}", c.body.trim().replace('\n', "\n  "));
+                continue;
             }
             // The lines of the comment: the value of each question for an answer, the questions
             // of a question comment, or only the body when there is no structured content.

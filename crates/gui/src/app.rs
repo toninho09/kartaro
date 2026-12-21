@@ -282,7 +282,6 @@ pub struct KartaroApp {
     /// The text of the comment that is in edit mode.
     comment_edit: Entity<TextareaState>,
     /// The text of a new line of the work log.
-    log_text: Entity<TextareaState>,
     /// The answer form for the open question of the task dialog.
     answer_form: Option<Entity<AnswerForm>>,
     /// The items of the "Waiting for me" feed, newest first (G-64).
@@ -415,7 +414,6 @@ impl KartaroApp {
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14).placeholder("Add a description…"));
         let reply = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a comment…"));
         let comment_edit = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Edit comment…"));
-        let log_text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Add a log line…"));
         let selection_tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example backend"));
         let step_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a step"));
         let code_note = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a line note…"));
@@ -536,7 +534,6 @@ impl KartaroApp {
             description,
             reply,
             comment_edit,
-            log_text,
             answer_form: None,
             inbox: Vec::new(),
             inbox_forms: Vec::new(),
@@ -1470,7 +1467,6 @@ impl KartaroApp {
             tags: (split_list(&base.tags) != tags).then_some(tags),
             waits_on: (split_list(&base.waits) != waits).then_some(waits),
             steps: (base.steps != self.steps).then_some(self.steps.clone()),
-            notes: self.code_drafts(),
             ..Default::default()
         };
         if up.is_empty() {
@@ -1479,7 +1475,6 @@ impl KartaroApp {
         if !self.update_selected(up, cx) {
             return false;
         }
-        self.clear_code_drafts();
         self.detail_baseline = Some(self.baseline_from_fields(cx));
         true
     }
@@ -1589,32 +1584,36 @@ impl KartaroApp {
 
     /// Approves a review task: moves it to Done and closes the task dialog (G-31).
     /// The dialog stays open when the move fails.
-    /// The line notes of the code panel go in the same write (G-80).
     fn approve_task(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let up = TaskUpdate { status: Some(Status::Done), notes: self.code_drafts(), ..Default::default() };
-        if self.move_task_with(reference, up, cx) {
-            self.clear_code_drafts();
+        if self.move_task_to(reference, Status::Done, None, cx) {
             window.close_dialog(cx);
         }
     }
 
-    /// Adds the review comment and the line notes and moves the task to Todo in one write (G-31,
-    /// G-80). It needs a comment or at least one line note.
+    /// Adds the review comment and moves the task to Todo in one write (G-31). It needs a comment,
+    /// or a line note of the human since the task entered review (G-81).
     fn request_changes(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let comment = self.reply.read(cx).value().trim().to_string();
-        let notes = self.code_drafts();
-        if comment.is_empty() && notes.is_empty() {
-            self.error("Enter a comment or a line note, then select Request changes.", cx);
+        if comment.is_empty() && !self.has_review_note() {
+            self.error("Enter a comment or add a line note, then select Request changes.", cx);
             self.reply.update(cx, |s, cx| s.focus(window, cx));
             return;
         }
         let comment = (!comment.is_empty()).then_some(comment);
-        let up = TaskUpdate { status: Some(Status::Todo), comment, notes, ..Default::default() };
+        let up = TaskUpdate { status: Some(Status::Todo), comment, ..Default::default() };
         if self.move_task_with(reference, up, cx) {
-            self.clear_code_drafts();
             self.reply.update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.reply.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// `true` when the open task has a line note of the human since it entered its status.
+    fn has_review_note(&self) -> bool {
+        self.detail.as_ref().is_some_and(|d| {
+            d.comment_list
+                .iter()
+                .any(|c| c.note.is_some() && c.author_kind == HUMAN && c.created_at >= d.task.status_at)
+        })
     }
 
     /// Opens the review dialog and puts the focus in the comment box.
@@ -1751,7 +1750,6 @@ impl KartaroApp {
         self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
         self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
         self.reply.update(cx, |s, cx| s.set_value("", window, cx));
-        self.log_text.update(cx, |s, cx| s.set_value("", window, cx));
         self.step_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.steps = d.task.steps.clone();
         // The next render makes a new form with empty fields.
