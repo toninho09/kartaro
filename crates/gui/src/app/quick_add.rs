@@ -4,7 +4,7 @@
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, FontWeight, SharedString, Subscription, WeakEntity, Window,
-    WindowBounds, WindowKind, WindowOptions, div, px, size,
+    WindowBounds, WindowKind, WindowOptions, div, linear_color_stop, linear_gradient, px, size,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -13,7 +13,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Root, Sizable, h_flex, v_flex}
 use kartaro_core::{Actor, NewTask, Project, Status};
 
 use super::{Close, KartaroApp};
-use crate::menubar;
+use crate::{menubar, theme};
 
 /// The width of the window.
 const W: f32 = 420.;
@@ -184,7 +184,21 @@ impl Render for QuickAddWindow {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Quick add"))
+                    .child(
+                        div()
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .bg(linear_gradient(
+                                135.,
+                                linear_color_stop(theme::hex(theme::ACCENT), 0.),
+                                linear_color_stop(theme::hex(theme::VIOLET), 1.),
+                            ))
+                            .child(Icon::new(IconName::Plus).xsmall().text_color(gpui::white())),
+                    )
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Quick add"))
                     .child(div().flex_1())
                     .child(selector),
             )

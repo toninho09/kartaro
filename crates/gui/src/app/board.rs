@@ -7,8 +7,8 @@ use std::rc::Rc;
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, ListAlignment, ListState, SharedString, Window, div, list, px,
-    uniform_list,
+    AnyElement, ClickEvent, Context, ElementId, ListAlignment, ListState, SharedString, Window, div, linear_color_stop,
+    linear_gradient, list, px, relative, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
@@ -21,13 +21,15 @@ use super::dialogs::{ColumnAction, cards_text, column_action};
 use super::palette::Cmd;
 use super::{
     GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Scope, Search, SelectCard, Undo,
-    dot, owner_chip, tooltip_text,
+    count_pill, owner_chip, priority_bars, tooltip_text,
 };
 use crate::theme;
 
 /// The height of one card row, with the gap below the card. `uniform_list` needs a fixed height.
-const CARD_H: f32 = 86.;
-const CARD_GAP: f32 = 6.;
+const CARD_H: f32 = 92.;
+const CARD_GAP: f32 = 8.;
+/// The space around a card in its row. The list clips its rows, thus the shadow of a card needs it.
+const CARD_INSET: f32 = 3.;
 const COLUMN_MIN_W: f32 = 250.;
 /// A column with no cards shows only its header (G-34).
 const EMPTY_COLUMN_W: f32 = 120.;
@@ -49,6 +51,7 @@ struct DragPreview(SharedString);
 
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shadow = theme::lifted_shadow(cx);
         div()
             .w(px(240.))
             .px_3()
@@ -57,9 +60,10 @@ impl Render for DragPreview {
             .border_1()
             .border_color(cx.theme().drag_border)
             .bg(cx.theme().popover)
-            .shadow_lg()
+            .shadow(shadow)
             .text_sm()
-            .opacity(0.95)
+            .font_weight(FontWeight::MEDIUM)
+            .opacity(0.97)
             .child(self.0.clone())
     }
 }
@@ -127,7 +131,7 @@ impl KartaroApp {
         (visible, hidden)
     }
 
-    /// A thin strip for a hidden column: status dot, count and the name in a column of letters.
+    /// A thin strip for a hidden column: status icon, count and the name in a column of letters.
     /// A click shows the column again and saves `config.toml`.
     fn render_hidden_column(&self, status: Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -142,12 +146,12 @@ impl KartaroApp {
             .gap_2()
             .pt_2()
             .rounded(theme.radius_lg)
-            .bg(theme.muted.opacity(0.6))
+            .bg(theme.muted)
             .hover(|d| d.bg(theme.accent))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.show_column(status, cx)))
-            .child(dot(theme::status_color(status, cx), 9.))
-            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(count.to_string()))
+            .child(theme::status_icon(status, cx).xsmall())
+            .child(count_pill(count, theme.muted_foreground))
             .child(
                 v_flex().items_center().children(
                     letters.into_iter().map(|ch| div().text_xs().text_color(theme.muted_foreground).child(ch)),
@@ -162,22 +166,25 @@ impl KartaroApp {
             .items_center()
             .justify_center()
             .gap_3()
+            .child(hero_icon(Icon::new(gpui_kit_assets::IconName::Kanban)))
+            .child(div().mt_2().text_lg().font_weight(FontWeight::SEMIBOLD).child("No projects yet"))
             .child(
                 div()
-                    .size(px(48.))
-                    .rounded(theme.radius_lg)
-                    .bg(theme.muted)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::new(gpui_kit_assets::IconName::Kanban).large().text_color(theme.muted_foreground)),
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child("One board for you and your agents. Start in three steps."),
             )
-            .child(div().text_base().font_weight(FontWeight::MEDIUM).child("No projects yet"))
             .child(
                 v_flex()
                     .w(px(470.))
                     .gap_4()
                     .mt_4()
+                    .p_5()
+                    .rounded(theme.radius_lg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .shadow(theme::card_shadow(cx))
                     .child(
                         h_flex().items_start().gap_3().child(step_badge(1, cx)).child(
                             v_flex()
@@ -248,7 +255,8 @@ impl KartaroApp {
             .items_center()
             .justify_center()
             .gap_3()
-            .child(div().text_base().font_weight(FontWeight::MEDIUM).child("No card matches the filter"))
+            .child(hero_icon(Icon::new(IconName::Search)))
+            .child(div().mt_2().text_base().font_weight(FontWeight::SEMIBOLD).child("No card matches the filter"))
             .child(
                 Button::new("clear-filter")
                     .icon(IconName::Close)
@@ -336,10 +344,6 @@ impl KartaroApp {
             Status::Closed => theme.muted_foreground,
             _ => theme::status_color(status, cx),
         };
-        let icon = match status {
-            Status::Done => IconName::CircleCheck,
-            _ => IconName::Check,
-        };
         let letters: Vec<String> = status.label().chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect();
         v_flex()
             .id(("collapsed-column", status.index()))
@@ -366,7 +370,7 @@ impl KartaroApp {
                 this.open_collapsed.insert(status);
                 cx.notify();
             }))
-            .child(Icon::new(icon).xsmall().text_color(color))
+            .child(theme::status_icon(status, cx).small().text_color(color))
             .child(v_flex().items_center().gap_0p5().children(letters.into_iter().map(|ch| {
                 div()
                     .text_xs()
@@ -375,17 +379,7 @@ impl KartaroApp {
                     .text_color(theme.muted_foreground)
                     .child(ch)
             })))
-            .child(
-                div()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_full()
-                    .bg(color.opacity(0.18))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color)
-                    .child(count.to_string()),
-            )
+            .child(count_pill(count, color))
             .context_menu(move |menu, _, _| column_menu(menu, action, count, weak.clone()))
     }
 
@@ -403,6 +397,8 @@ impl KartaroApp {
         let has_wip = status == Status::Doing && wip_limit > 0;
         let wip_full = has_wip && self.doing_count as i64 >= wip_limit;
         let warning = cx.theme().warning;
+        let status_color = theme::status_color(status, cx);
+        let count_color = if wip_full { warning } else { theme.muted_foreground };
         let header = h_flex()
             .id(("column-header", col))
             .when(collapsible, |d| {
@@ -414,26 +410,22 @@ impl KartaroApp {
                 ))
             })
             .when(has_wip, |d| d.tooltip(tooltip_text(format!("WIP limit {wip_limit}"))))
-            .h(px(32.))
-            .px_2()
+            .h(px(34.))
+            .pl_2()
+            .pr_1()
             .gap_2()
             .text_sm()
-            .child(dot(theme::status_color(status, cx), 9.))
+            .child(theme::status_icon(status, cx).small())
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .when(wip_full, |d| d.text_color(warning))
                     .child(status.label()),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(if wip_full { warning } else { theme.muted_foreground })
-                    .child(count.to_string()),
-            )
+            .child(count_pill(count, count_color))
+            .child(div().flex_1())
             .when(can_add, |d| {
                 d.child(
                     Button::new(("add", col))
@@ -444,6 +436,25 @@ impl KartaroApp {
                         .on_click(cx.listener(move |this, _, window, cx| this.open_new_card(status, window, cx))),
                 )
             });
+        // The WIP bar of Doing: the share of the limit that the cards in doing use (G-78).
+        let wip_bar = has_wip.then(|| {
+            let share = (self.doing_count as f32 / wip_limit as f32).min(1.);
+            let fill = if wip_full { warning } else { status_color };
+            div()
+                .mx_2()
+                .mb_1()
+                .h(px(3.))
+                .rounded_full()
+                .bg(theme.muted_foreground.opacity(0.15))
+                .child(div().h_full().w(relative(share)).rounded_full().bg(fill))
+        });
+        // The column has a light of its status color at the top (G-78).
+        let base = theme.muted;
+        let background = linear_gradient(
+            180.,
+            linear_color_stop(base.blend(status_color.opacity(0.11)), 0.),
+            linear_color_stop(base, 0.3),
+        );
         let weak = cx.entity().downgrade();
         let header: AnyElement = match column_action(status) {
             Some(action) => {
@@ -458,9 +469,10 @@ impl KartaroApp {
             .h_full()
             .min_h_0()
             .p_1()
-            .gap_1()
             .rounded(cx.theme().radius_lg)
-            .bg(cx.theme().muted.opacity(0.6))
+            .border_1()
+            .border_color(cx.theme().border.opacity(0.5))
+            .bg(background)
             .drag_over::<DraggedCard>(move |s, _, _, cx| {
                 let s = s.bg(cx.theme().drop_target);
                 if empty { s.w(px(COLUMN_MIN_W)) } else { s }
@@ -471,6 +483,7 @@ impl KartaroApp {
                 }),
             )
             .child(header)
+            .children(wip_bar)
             .child(self.render_column_body(col, count, cx))
             .into_any_element()
     }
@@ -495,9 +508,9 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// One row of the lane list of a column: the header of a lane, or a card. A card has a
-    /// padding above it, and the lanes after the first also have one: the gap of the old layout.
-    /// The list stacks the sizes of the rows, thus the gap is a padding and not a margin.
+    /// One row of the lane list of a column: the header of a lane, or a card. The lanes after the
+    /// first have a padding above them. The list stacks the sizes of the rows, thus the gap is a
+    /// padding and not a margin.
     fn render_lane_row(&self, col: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let mut ix = ix;
         for (lane, (name, rows)) in self.lanes[col].iter().enumerate() {
@@ -506,8 +519,7 @@ impl KartaroApp {
             }
             ix -= 1;
             if let Some(&row) = rows.get(ix) {
-                let card = self.render_card_row(col, row, Some(lane), cx);
-                return div().pt_1().child(card).into_any_element();
+                return self.render_card_row(col, row, Some(lane), cx).into_any_element();
             }
             ix -= rows.len();
         }
@@ -524,14 +536,15 @@ impl KartaroApp {
     ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         h_flex()
-            .gap_1()
-            .px_1()
+            .gap_1p5()
+            .px(px(CARD_INSET + 2.))
             .pt_1()
-            .when(lane > 0, |el| el.pt_2())
+            .when(lane > 0, |el| el.pt_3())
+            .pb_0p5()
             .text_xs()
             .text_color(muted)
-            .child(div().font_weight(FontWeight::MEDIUM).child(name.to_string()))
-            .child(div().child(count.to_string()))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(name.to_uppercase()))
+            .child(count_pill(count, muted))
     }
 
     fn render_cards(
@@ -578,7 +591,9 @@ impl KartaroApp {
         div()
             .id(element_id)
             .h(px(CARD_H))
-            .pb(px(CARD_GAP))
+            .px(px(CARD_INSET))
+            .pt(px(CARD_INSET))
+            .pb(px(CARD_GAP - CARD_INSET))
             .child(card(t, selected, in_selection, self.unread.contains(&t.id), actions_group, cx))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 this.board_focus.focus(window, cx);
@@ -620,19 +635,54 @@ fn column_menu(menu: PopupMenu, action: ColumnAction, count: usize, weak: gpui::
 }
 
 /// The number of a step of the empty state (G-45).
-fn step_badge(n: u32, cx: &gpui::App) -> impl IntoElement + use<> {
-    let theme = cx.theme();
+fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + use<> {
+    let accent = theme::hex(theme::ACCENT);
     div()
         .size(px(24.))
         .flex_none()
         .rounded_full()
-        .bg(theme.muted)
+        .bg(accent.opacity(0.15))
+        .border_1()
+        .border_color(accent.opacity(0.35))
         .flex()
         .items_center()
         .justify_center()
         .text_xs()
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(accent)
         .child(n.to_string())
+}
+
+/// A large icon on a gradient of the accent color, in two rings, for the empty states (G-78).
+fn hero_icon(icon: Icon) -> impl IntoElement {
+    let accent = theme::hex(theme::ACCENT);
+    let ring = |size: f32, alpha: f32| {
+        div()
+            .size(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(accent.opacity(alpha))
+    };
+    ring(112., 0.1).child(
+        ring(84., 0.22).child(
+            div()
+                .size(px(56.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(16.))
+                .bg(linear_gradient(
+                    135.,
+                    linear_color_stop(accent, 0.),
+                    linear_color_stop(theme::hex(theme::VIOLET), 1.),
+                ))
+                .shadow(theme::focus_glow(accent))
+                .child(icon.large().text_color(gpui::white())),
+        ),
+    )
 }
 
 /// One card: ID and priority, the title, then tags and the owner.
@@ -651,9 +701,14 @@ fn card(
     let theme_ring = cx.theme().ring;
     let theme_border = cx.theme().border;
     let theme_popover = cx.theme().popover;
+    let mono = cx.theme().mono_font_family.clone();
+    let accent = theme::hex(theme::ACCENT);
+    let rest_shadow = theme::card_shadow(cx);
+    let hover_shadow = theme::lifted_shadow(cx);
+    let hover_border = muted.opacity(0.4);
     let mut meta = h_flex().gap_1().min_w_0().overflow_hidden();
     if t.human {
-        meta = meta.child(pill(HUMAN.into(), cx));
+        meta = meta.child(pill(HUMAN.into(), accent));
     }
     for tag in t.tags.iter().take(CARD_TAGS) {
         meta = meta.child(tag_chip(&actions_group, tag, cx));
@@ -672,22 +727,20 @@ fn card(
         div()
             .id(id)
             .flex_none()
-            .px_1()
+            .p_0p5()
             .rounded(px(4.))
             .cursor_pointer()
             .hover(move |d| d.bg(hover))
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::priority_color(Some(p), cx))
             .tooltip(tooltip_text(format!("Priority P{p}")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 let term = term.clone();
                 this.filter_by_term(&term, window, cx);
             }))
-            .child(format!("P{p}"))
+            .child(priority_bars(p, cx))
     });
     let awaiting = t.status == Status::AwaitingHuman;
+    let question = theme::question_color();
     let now_ts = now();
     let in_column_age = age(t.status_at, now_ts);
     let in_column = div()
@@ -713,12 +766,13 @@ fn card(
     };
     let steps = (!t.steps.is_empty()).then(|| {
         let done = t.steps.iter().filter(|s| s.done).count();
+        let all_done = done == t.steps.len();
         h_flex()
             .flex_none()
             .gap_1()
             .items_center()
             .text_xs()
-            .text_color(muted)
+            .text_color(if all_done { theme::hex(theme::GREEN) } else { muted })
             .child(Icon::new(gpui_kit_assets::IconName::ListChecks).xsmall())
             .child(div().child(format!("{done}/{}", t.steps.len())))
     });
@@ -784,37 +838,35 @@ fn card(
 
     let waiting_id = SharedString::from(format!("card-waiting-{actions_group}"));
     let unread_id = SharedString::from(format!("card-unread-{actions_group}"));
+    let background = if in_selection {
+        theme_popover.blend(accent.opacity(0.12))
+    } else if awaiting {
+        theme_popover.blend(question.opacity(0.06))
+    } else {
+        theme_popover
+    };
+    let border = if selected {
+        theme_ring
+    } else if in_selection {
+        accent.opacity(0.7)
+    } else if awaiting {
+        question.opacity(0.35)
+    } else {
+        theme_border
+    };
     h_flex()
         .group(actions_group)
         .size_full()
         .rounded(theme_radius)
         .border_1()
-        .border_color(if selected {
-            theme_ring
-        } else if in_selection {
-            crate::theme::hex(crate::theme::ACCENT)
-        } else {
-            theme_border
-        })
-        .bg(if in_selection { accent_color } else { theme_popover })
-        .hover(move |d| d.bg(accent_color))
+        .border_color(border)
+        .bg(background)
+        .shadow(if selected { theme::focus_glow(theme_ring) } else { rest_shadow })
+        .when(!selected, |d| d.hover(move |d| d.border_color(hover_border).shadow(hover_shadow.clone())))
         .cursor_pointer()
         .overflow_hidden()
-        .when(unread, |d| {
-            d.child(
-                div()
-                    .id(unread_id)
-                    .tooltip(tooltip_text("Changed by an agent"))
-                    .absolute()
-                    .top(px(6.))
-                    .right(px(6.))
-                    .size(px(7.))
-                    .rounded_full()
-                    .bg(crate::theme::hex(crate::theme::ACCENT)),
-            )
-        })
         .when(t.waiting, |d| d.opacity(0.55))
-        .when(awaiting, |d| d.child(div().w(px(3.)).h_full().flex_none().bg(theme::question_color())))
+        .when(awaiting, |d| d.child(div().w(px(3.)).h_full().flex_none().bg(question)))
         .child(
             v_flex()
                 .flex_1()
@@ -822,15 +874,26 @@ fn card(
                 .h_full()
                 .px_3()
                 .py_2()
-                .gap_1()
+                .justify_between()
                 .child(
                     h_flex()
-                        .gap_2()
+                        .gap_1p5()
+                        .h(px(18.))
                         .text_xs()
                         .text_color(muted)
-                        .when(in_selection, |d| {
+                        .when(in_selection, |d| d.child(Icon::new(IconName::Check).xsmall().text_color(accent)))
+                        .when(unread, |d| {
                             d.child(
-                                Icon::new(IconName::Check).xsmall().text_color(crate::theme::hex(crate::theme::ACCENT)),
+                                div()
+                                    .id(unread_id)
+                                    .tooltip(tooltip_text("Changed by an agent"))
+                                    .flex_none()
+                                    .size(px(7.))
+                                    .rounded_full()
+                                    .bg(accent)
+                                    .shadow(vec![
+                                        gpui::BoxShadow::new(px(0.), px(0.), accent.opacity(0.8)).blur_radius(px(5.)),
+                                    ]),
                             )
                         })
                         .when(t.waiting, |d| {
@@ -846,14 +909,15 @@ fn card(
                                     .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall()),
                             )
                         })
-                        .child(div().flex_1().truncate().child(t.reference.clone()))
-                        .children(priority)
-                        .children(review),
+                        .child(div().flex_1().truncate().font_family(mono).child(t.reference.clone()))
+                        .children(review)
+                        .children(priority),
                 )
                 .child(title)
                 .child(
                     h_flex()
                         .gap_2()
+                        .h(px(18.))
                         .child(div().flex_1().min_w_0().child(meta))
                         .children(steps)
                         .children(no_signal)
@@ -863,28 +927,31 @@ fn card(
         )
 }
 
-/// A small rounded label, for tags.
-fn pill(text: SharedString, cx: &Context<KartaroApp>) -> gpui::Div {
+/// A small rounded label in `color` on a tint of `color`, for tags (G-78).
+fn pill(text: SharedString, color: gpui::Hsla) -> gpui::Div {
     div()
         .flex_none()
         .px_1p5()
-        .rounded(px(4.))
-        .border_1()
-        .border_color(cx.theme().border)
+        .h(px(18.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .bg(color.opacity(0.14))
         .text_xs()
-        .text_color(cx.theme().muted_foreground)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
         .child(text)
 }
 
-/// A tag chip of a card. A click toggles `tag:<tag>` in the filter box (G-33).
+/// A tag chip of a card, in the color of the tag. A click toggles `tag:<tag>` in the filter box (G-33).
 fn tag_chip(base: &SharedString, tag: &str, cx: &mut Context<KartaroApp>) -> gpui::Stateful<gpui::Div> {
     let term = format!("tag:{tag}");
-    let hover = cx.theme().accent;
+    let color = theme::tag_color(tag);
     let id = SharedString::from(format!("tag-filter-{base}-{tag}"));
-    pill(tag.to_string().into(), cx)
+    pill(tag.to_string().into(), color)
         .id(id)
         .cursor_pointer()
-        .hover(move |d| d.bg(hover))
+        .hover(move |d| d.bg(color.opacity(0.26)))
         .tooltip(tooltip_text(format!("Filter by tag:{tag}")))
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();

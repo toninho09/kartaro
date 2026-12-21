@@ -3,14 +3,14 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, Window, div, px};
-use gpui_component::ActiveTheme;
+use gpui::{AnyElement, Context, SharedString, Window, div, linear_color_stop, linear_gradient, px};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_component::{h_flex, v_flex};
 use kartaro_core::{InboxItem, Status, age, now};
 
 use super::detail::rich_text;
 use super::question::AnswerForm;
-use super::{KartaroApp, dot, owner_chip, tooltip_text};
+use super::{KartaroApp, owner_chip, tooltip_text};
 use crate::theme;
 
 impl KartaroApp {
@@ -33,25 +33,48 @@ impl KartaroApp {
     pub(super) fn render_inbox(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         if self.inbox.is_empty() {
+            let green = theme::hex(theme::GREEN);
             return v_flex()
                 .flex_1()
                 .h_full()
                 .items_center()
                 .justify_center()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child("No question waits for you.")
+                .gap_3()
+                .child(
+                    div()
+                        .size(px(56.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(green.opacity(0.14))
+                        .border_1()
+                        .border_color(green.opacity(0.3))
+                        .child(Icon::new(IconName::CircleCheck).large().text_color(green)),
+                )
+                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("All clear"))
+                .child(div().text_sm().text_color(theme.muted_foreground).child("No question waits for you."))
                 .into_any_element();
         }
-        v_flex()
-            .id("inbox")
+        // The feed is a centered column (G-78).
+        h_flex()
             .flex_1()
-            .max_w(px(760.))
             .h_full()
             .min_h_0()
-            .gap_2()
-            .overflow_y_scroll()
-            .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx)))
+            .justify_center()
+            .child(
+                v_flex()
+                    .id("inbox")
+                    .w_full()
+                    .max_w(px(760.))
+                    .h_full()
+                    .min_h_0()
+                    .gap_3()
+                    .px_1()
+                    .py_1()
+                    .overflow_y_scroll()
+                    .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx))),
+            )
             .into_any_element()
     }
 
@@ -63,7 +86,9 @@ impl KartaroApp {
         let task = &item.task;
         let question = &item.question;
         let form = self.inbox_forms.iter().find(|f| f.read(cx).comment_id == question.id);
-        let color = theme::status_color(Status::AwaitingHuman, cx);
+        let question_color = theme::question_color();
+        let status_icon = theme::status_icon(Status::AwaitingHuman, cx).xsmall();
+        let mono = theme.mono_font_family.clone();
         let reference: SharedString = task.reference.clone().into();
         let id = format!("inbox-{}", question.id);
         let the_age = age(question.created_at, now());
@@ -82,8 +107,8 @@ impl KartaroApp {
             .items_center()
             .text_xs()
             .text_color(theme.muted_foreground)
-            .child(dot(color, 8.))
-            .child(div().font_weight(FontWeight::MEDIUM).child(task.reference.clone()))
+            .child(status_icon)
+            .child(div().font_weight(FontWeight::MEDIUM).font_family(mono).child(task.reference.clone()))
             .child(div().child(task.project.clone()))
             .child(owner_chip(&question.author, format!("{id}-owner")))
             .child(div().flex_1())
@@ -95,8 +120,8 @@ impl KartaroApp {
             );
         let title = div()
             .id(SharedString::from(format!("{id}-title")))
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
+            .text_base()
+            .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
             .hover(move |d| d.text_color(theme.primary))
             .tooltip(tooltip_text("Open the card"))
@@ -110,17 +135,22 @@ impl KartaroApp {
             .rounded(theme.radius_lg)
             .border_1()
             .border_color(theme.border)
-            .bg(theme.popover)
+            .bg(linear_gradient(
+                90.,
+                linear_color_stop(theme.popover.blend(question_color.opacity(0.07)), 0.),
+                linear_color_stop(theme.popover, 0.35),
+            ))
+            .shadow(theme::card_shadow(cx))
             .overflow_hidden()
             // The strip of the cards in `awaiting_human`.
-            .child(div().w(px(3.)).h_full().flex_none().bg(theme::question_color()))
+            .child(div().w(px(3.)).h_full().flex_none().bg(question_color))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_2()
-                    .px_3()
-                    .py_2()
+                    .px_4()
+                    .py_3()
                     .child(header)
                     .child(title)
                     .children(description)

@@ -16,7 +16,7 @@ use kartaro_core::config::{MenuBarFormat, ThemeChoice};
 use kartaro_core::connect::{self, ConnectState, ConnectTarget};
 use kartaro_core::{Actor, Status};
 
-use super::{KartaroApp, section_label};
+use super::KartaroApp;
 use crate::theme;
 
 /// The keys of a shortcut for the display, for example `["⌘", "⇧", "K"]` (G-57).
@@ -86,7 +86,7 @@ impl KartaroApp {
             );
         }
 
-        let mut waiting = h_flex().gap_1();
+        let mut waiting = h_flex().flex_wrap().gap_1();
         for (i, status) in Status::ALL.into_iter().enumerate() {
             let picked = self.config.gui.waiting_statuses.contains(&status);
             waiting = waiting.child(
@@ -99,7 +99,7 @@ impl KartaroApp {
             );
         }
 
-        let mut formats = h_flex().gap_1();
+        let mut formats = h_flex().flex_wrap().gap_1();
         for (i, format) in MenuBarFormat::ALL.into_iter().enumerate() {
             let picked = self.config.gui.menubar_format == format;
             formats = formats.child(
@@ -135,7 +135,6 @@ impl KartaroApp {
             }
             v_flex()
                 .gap_3()
-                .child(section_label("Project", cx))
                 .child(
                     v_flex()
                         .gap_1()
@@ -195,7 +194,7 @@ impl KartaroApp {
                     h_flex()
                         .gap_3()
                         .child(
-                            v_flex().flex_1().child(div().text_sm().child("Agents can finish")).child(
+                            v_flex().flex_1().min_w_0().child(div().text_sm().child("Agents can finish")).child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
@@ -213,7 +212,7 @@ impl KartaroApp {
                     h_flex()
                         .gap_3()
                         .child(
-                            v_flex().flex_1().child(div().text_sm().child("WIP limit for doing")).child(
+                            v_flex().flex_1().min_w_0().child(div().text_sm().child("WIP limit for doing")).child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
@@ -278,7 +277,7 @@ impl KartaroApp {
         let columns = self.project().map(|p| {
             let key = p.key.clone();
             let list = self.config.gui.columns_for(&key);
-            let mut section = v_flex().gap_2().child(section_label("Columns", cx)).child(
+            let mut section = v_flex().gap_2().child(
                 div().text_xs().text_color(cx.theme().muted_foreground).child(
                     "The visible columns in their order. A hidden column shows as a thin strip on the board; a click on the strip shows it again.",
                 ),
@@ -354,11 +353,9 @@ impl KartaroApp {
             section.into_any_element()
         });
         let agents = self.agents.iter().enumerate().fold(
-            v_flex().gap_3().child(section_label("Agents", cx)).child(
-                div().text_xs().text_color(cx.theme().muted_foreground).child(
-                    "Connect the MCP server of Kartaro to the agent CLIs. The status comes from the CLI config files.",
-                ),
-            ),
+            v_flex().gap_3().child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                "Connect the MCP server of Kartaro to the agent CLIs. The status comes from the CLI config files.",
+            )),
             |section, (i, row)| {
                 let found = row.path.is_some();
                 let state_color = match row.state {
@@ -443,13 +440,12 @@ impl KartaroApp {
         let appearance =
             v_flex()
                 .gap_3()
-                .child(section_label("Appearance", cx))
                 .child(div().text_sm().child("Theme"))
                 .child(group)
                 .child(
                     h_flex()
                         .gap_3()
-                        .child(v_flex().flex_1().child(div().text_sm().child("Sounds")).child(
+                        .child(v_flex().flex_1().min_w_0().child(div().text_sm().child("Sounds")).child(
                             div().text_xs().text_color(cx.theme().muted_foreground).child(
                                 "Play a sound when an agent asks you, sends a card to review or a lease expires.",
                             ),
@@ -464,7 +460,7 @@ impl KartaroApp {
                     h_flex()
                         .gap_3()
                         .child(
-                            v_flex().flex_1().child(div().text_sm().child("Celebration")).child(
+                            v_flex().flex_1().min_w_0().child(div().text_sm().child("Celebration")).child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
@@ -481,7 +477,6 @@ impl KartaroApp {
         let waiting_section =
             v_flex()
                 .gap_3()
-                .child(section_label("Waiting for me", cx))
                 .child(div().text_sm().child("Statuses that wait for you"))
                 .child(waiting)
                 .child(div().text_sm().child("Menu bar counters"))
@@ -492,7 +487,6 @@ impl KartaroApp {
                 .into_any_element();
         let my_tasks_section = v_flex()
             .gap_3()
-            .child(section_label("My tasks", cx))
             .child(div().text_sm().child("Query for \"My tasks\""))
             .child(
                 h_flex().gap_2().child(div().flex_1().child(Input::new(&self.my_tasks_input))).child(
@@ -552,7 +546,6 @@ impl KartaroApp {
         }
         let quick_add_section = v_flex()
             .gap_3()
-            .child(section_label("Quick add", cx))
             .child(div().text_sm().child("Global shortcut"))
             .child(row)
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
@@ -561,32 +554,40 @@ impl KartaroApp {
             .into_any_element();
         let agents = agents.into_any_element();
         let archived_section = (!self.archived_projects.is_empty()).then(|| {
-            v_flex().gap_2().child(section_label("Archived projects", cx)).children(self.archived_projects.iter().map(
-                |p| {
-                    let key = p.key.clone();
-                    let id = p.id as u64;
-                    h_flex()
-                        .gap_2()
-                        .child(div().flex_1().text_sm().truncate().child(format!("{} ({})", p.name, p.key)))
-                        .child(Button::new(("unarchive", id)).label("Unarchive").outline().small().on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                let key = key.clone();
-                                this.write(cx, |svc| svc.archive_project(&key, false));
-                            }),
-                        ))
-                },
-            ))
+            v_flex().gap_2().children(self.archived_projects.iter().map(|p| {
+                let key = p.key.clone();
+                let id = p.id as u64;
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().text_sm().truncate().child(format!("{} ({})", p.name, p.key)))
+                    .child(Button::new(("unarchive", id)).label("Unarchive").outline().small().on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let key = key.clone();
+                            this.write(cx, |svc| svc.archive_project(&key, false));
+                        },
+                    )))
+            }))
         });
-        let mut agents = Some(agents);
-        let mut body = v_flex().gap_6().pb_2();
+        let mut agents = Some(settings_group(IconName::Bot.into(), "Agents", agents, cx));
+        let mut body = v_flex().gap_5().pb_2();
         if self.settings_agents_first {
             body = body.children(agents.take());
         }
-        body = body.child(appearance).child(waiting_section).child(my_tasks_section).child(quick_add_section);
+        body = body
+            .child(settings_group(IconName::Palette.into(), "Appearance", appearance, cx))
+            .child(settings_group(IconName::Inbox.into(), "Waiting for me", waiting_section, cx))
+            .child(settings_group(IconName::User.into(), "My tasks", my_tasks_section, cx))
+            .child(settings_group(Icon::new(gpui_kit_assets::IconName::Keyboard), "Quick add", quick_add_section, cx));
         if let Some(agents) = agents.take() {
             body = body.child(agents);
         }
-        body.children(project).children(columns).children(archived_section).into_any_element()
+        body.children(project.map(|p| settings_group(IconName::Folder.into(), "Project", p, cx)))
+            .children(columns.map(|c| settings_group(Icon::new(gpui_kit_assets::IconName::Kanban), "Columns", c, cx)))
+            .children(
+                archived_section
+                    .map(|a| settings_group(Icon::new(gpui_kit_assets::IconName::Archive), "Archived projects", a, cx)),
+            )
+            .into_any_element()
     }
 
     /// Reads the lists of the Settings dialog: the archived projects and the count of tasks of each
@@ -760,4 +761,37 @@ impl KartaroApp {
         row.result = Some("Copied".to_string());
         cx.notify();
     }
+}
+
+/// A section of the Settings dialog: an icon and a title, then the content in a rounded group (G-78).
+fn settings_group(icon: Icon, title: &'static str, content: impl IntoElement, cx: &gpui::App) -> AnyElement {
+    let theme = cx.theme();
+    let accent = theme::hex(theme::ACCENT);
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .size(px(22.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.))
+                        .bg(accent.opacity(0.14))
+                        .child(icon.xsmall().text_color(accent)),
+                )
+                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title)),
+        )
+        .child(
+            div()
+                .p_3()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.muted.opacity(0.5))
+                .child(content),
+        )
+        .into_any_element()
 }

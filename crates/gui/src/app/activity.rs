@@ -4,9 +4,10 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
-use kartaro_core::{ActivityItem, Status, now};
+use kartaro_core::{Status, now};
 
-use super::KartaroApp;
+use super::{KartaroApp, avatar};
+use crate::theme;
 
 /// The filter of the activity panel.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -57,7 +58,7 @@ impl KartaroApp {
         let now_ts = now();
         let seen = self.config.gui.activity_seen_at;
         let filter = self.activity_filter;
-        let items: Vec<&ActivityItem> = self
+        let items: Vec<_> = self
             .activity
             .iter()
             .filter(|a| match filter {
@@ -72,6 +73,7 @@ impl KartaroApp {
         if items.is_empty() {
             list = list.child(div().p_2().text_sm().text_color(theme.muted_foreground).child("No activity yet"));
         }
+        let accent = theme::hex(theme::ACCENT);
         for (i, item) in items.into_iter().enumerate() {
             let reference = item.reference.clone();
             let unread = seen.is_none_or(|s| item.created_at > s);
@@ -86,12 +88,11 @@ impl KartaroApp {
                     .cursor_pointer()
                     .text_sm()
                     .hover(|d| d.bg(theme.accent))
-                    .when(unread, |d| {
-                        d.child(
-                            div().size(px(6.)).flex_none().rounded_full().bg(crate::theme::hex(crate::theme::ACCENT)),
-                        )
-                    })
+                    // The author avatar, the status of the task and the line (G-78).
+                    .child(avatar(&item.author, 22.))
+                    .child(theme::status_icon(item.status, cx).xsmall())
                     .child(div().flex_1().min_w_0().truncate().child(item.line(now_ts)))
+                    .when(unread, |d| d.child(div().size(px(6.)).flex_none().rounded_full().bg(accent)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.close_activity(cx);
                         let reference = reference.clone();
@@ -112,7 +113,7 @@ impl KartaroApp {
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
-            .shadow_2xl()
+            .shadow(theme::lifted_shadow(cx))
             .p_2()
             .gap_2()
             .child(

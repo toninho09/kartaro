@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Context, Entity, Subscription, Window, div, px};
 use gpui_component::WindowExt;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::kbd::Kbd;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::{Actor, Status, TaskUpdate};
@@ -248,6 +249,7 @@ impl KartaroApp {
 
     pub(super) fn render_palette(&self, p: &PaletteState, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
+        let accent = theme::hex(theme::ACCENT);
         // The list is high enough for all `PALETTE_ROWS` rows (and the padding), so the selected row is visible.
         let mut list = v_flex().max_h(px(ROW_H * PALETTE_ROWS as f32 + 8.)).p_1().overflow_hidden();
         let items = self.palette_items(cx);
@@ -257,18 +259,24 @@ impl KartaroApp {
         for (i, (label, cmd)) in items.into_iter().enumerate().take(PALETTE_ROWS) {
             let active = i == p.selected;
             list = list.child(
+                // The selected row has a tint of the accent color and a bar on the left (G-78).
                 h_flex()
                     .id(("cmd", i))
+                    .relative()
                     .h(px(ROW_H))
                     .px_2()
                     .gap_2()
                     .rounded(theme.radius)
                     .text_sm()
-                    .when(active, |d| d.bg(theme.accent))
-                    .hover(|d| d.bg(theme.accent))
-                    .child(cmd.icon().small().text_color(theme.muted_foreground))
+                    .when(active, |d| {
+                        d.bg(accent.opacity(0.14)).child(
+                            div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(2.)).rounded_full().bg(accent),
+                        )
+                    })
+                    .when(!active, |d| d.hover(|d| d.bg(theme.accent)))
+                    .child(cmd.icon().small().text_color(if active { accent } else { theme.muted_foreground }))
                     .child(div().flex_1().truncate().child(label))
-                    .children(cmd.key().map(|k| key_hint(k, cx)))
+                    .children(cmd.key().map(Kbd::label))
                     .on_click(
                         cx.listener(move |this, _: &ClickEvent, window, cx| this.run_cmd(cmd.clone(), window, cx)),
                     ),
@@ -297,7 +305,7 @@ impl KartaroApp {
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.popover)
-                    .shadow_2xl()
+                    .shadow(theme::lifted_shadow(cx))
                     .overflow_hidden()
                     // A click inside the palette must not close it.
                     .on_click(|_, _, cx| cx.stop_propagation())
@@ -311,16 +319,4 @@ impl KartaroApp {
                     .child(list),
             )
     }
-}
-
-/// A key hint, for example "N", in a small box.
-pub(super) fn key_hint(key: &'static str, cx: &App) -> impl IntoElement + use<> {
-    div()
-        .px_1p5()
-        .rounded(px(4.))
-        .border_1()
-        .border_color(cx.theme().border)
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(key)
 }

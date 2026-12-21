@@ -13,6 +13,7 @@ use kartaro_core::{Answer, Comment, Question, TaskDetail};
 
 use super::KartaroApp;
 use super::detail::rich_text;
+use crate::theme;
 
 /// The events of the answer form.
 pub(super) enum AnswerFormEvent {
@@ -115,7 +116,8 @@ impl EventEmitter<AnswerFormEvent> for AnswerForm {}
 
 impl Render for AnswerForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = v_flex().gap_3().pt_1();
+        let mut list = v_flex().gap_4().pt_1();
+        let (border, hover, accent) = (cx.theme().border, cx.theme().muted, theme::hex(theme::ACCENT));
         for (qi, q) in self.questions.iter().enumerate() {
             let mut options = v_flex().gap_1p5();
             for (oi, o) in q.options.iter().enumerate() {
@@ -125,19 +127,32 @@ impl Render for AnswerForm {
                 let on_click = cx.listener(move |this, _: &bool, _, cx| this.toggle_option(qi, oi, multi, cx));
                 let description = (!o.description.is_empty())
                     .then(|| div().text_xs().text_color(cx.theme().muted_foreground).child(o.description.clone()));
-                options = if multi {
-                    options.child(
-                        Checkbox::new(id)
-                            .label(o.label.clone())
-                            .checked(checked)
-                            .children(description)
-                            .on_click(on_click),
-                    )
+                let control = if multi {
+                    Checkbox::new(id)
+                        .label(o.label.clone())
+                        .checked(checked)
+                        .children(description)
+                        .on_click(on_click)
+                        .into_any_element()
                 } else {
-                    options.child(
-                        Radio::new(id).label(o.label.clone()).checked(checked).children(description).on_click(on_click),
-                    )
+                    Radio::new(id)
+                        .label(o.label.clone())
+                        .checked(checked)
+                        .children(description)
+                        .on_click(on_click)
+                        .into_any_element()
                 };
+                // Each option is a tile. The selected tile has the accent color (G-78).
+                options = options.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .when(checked, |d| d.border_color(accent.opacity(0.6)).bg(accent.opacity(0.08)))
+                        .when(!checked, |d| d.border_color(border).hover(move |d| d.bg(hover.opacity(0.6))))
+                        .child(control),
+                );
             }
             list = list.child(
                 v_flex()
@@ -217,18 +232,36 @@ pub(super) fn question_title(
     app: WeakEntity<KartaroApp>,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let color = theme::question_color();
     h_flex()
         .gap_2()
         .items_start()
+        // The question badge (G-78).
+        .child(
+            div()
+                .size(px(18.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(color)
+                .text_size(px(11.))
+                .line_height(px(18.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(gpui::white())
+                .child("?"),
+        )
         .when(!q.header.is_empty(), |d| {
             d.child(
                 div()
                     .flex_none()
-                    .px_1p5()
-                    .rounded(px(4.))
+                    .px_2()
+                    .rounded_full()
                     .text_xs()
-                    .bg(cx.theme().muted)
-                    .text_color(cx.theme().muted_foreground)
+                    .font_weight(FontWeight::MEDIUM)
+                    .bg(color.opacity(0.14))
+                    .text_color(color)
                     .child(q.header.clone()),
             )
         })

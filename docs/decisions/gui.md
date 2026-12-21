@@ -64,6 +64,7 @@
 - **Decision**: The look follows Linear: dense, thin borders, small icons, a colored dot for each status. Two themes, "Kartaro Light" and "Kartaro Dark", in `crates/gui/themes/kartaro.json`. The user selects Light, Dark or System in Settings or in the palette. System follows the macOS appearance and changes with it.
 - **Colors**: accent `#5e6ad2`. Status: Backlog and Closed gray, Todo light gray, Doing `#f2c94c`, Awaiting human `#f2994a`, Review `#5e6ad2`, Done `#4cb782`. Priority: P0 red, P1 orange, P2 yellow, P3 gray. Code: `crates/gui/src/theme.rs`.
 - **Reason**: The user asked for a modern look, a theme choice, and a look close to similar products.
+- **Changed by**: G-78 (a status icon in place of the dot, layered surfaces, shadows, priority bars, tag colors).
 
 ## G-10 — Integrated title bar
 
@@ -325,6 +326,7 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: G-50 stays. The strip shows a status icon at the top (`circle-check` for Done, `check` for Closed), the name in a vertical stack of letters in the middle and the count in a rounded pill at the bottom. The background and the border use the status color at low opacity; the hover makes the background stronger. Closed uses `muted.foreground`, because the status color of Closed is too faint. The icons come from the default component bundle.
 - **Reason**: The old strip was a flat gray box with a small dot and a number. The new strip reads as its status and keeps the count visible.
+- **Changed by**: G-78 (the strip uses the status icon of G-78: Closed shows `circle-x`; the count pill uses the status color).
 
 ## G-54 — The activity panel closes on an outside click
 
@@ -476,3 +478,20 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The GUI holds a lock on `$KARTARO_HOME/gui.lock` while it runs. A second GUI that cannot take the lock sends `show` and quits. A screenshot process takes no lock.
 - **Reason**: Before, a second GUI started when the first GUI did not reply to `show` in 2 s. Then two GUIs ran on one database.
+
+## G-78 — Visual refresh: layers, status icons, priority bars, tag colors
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The GUI keeps the dense style of G-09 and adds depth, color and hierarchy. Only the look changes. No rule, data, shortcut or command changes.
+  - **Theme** (`crates/gui/themes/kartaro.json`): `shadow` on, `radius` 7, `radius.lg` 12. Three surface layers: the window background, the column (`muted`) and the card (`popover`). Dark: background `#0d0e10`, column `#141518`, card `#1a1b1f`, border `#25272c`, ring `#7c86f0`. Light: background `#fbfbfc`, column `#f1f1f4`, card `#ffffff`, border `#e4e4e9`. The accent stays `#5e6ad2`.
+  - **Status icon** (`theme::status_icon`): a Lucide icon in the status color replaces the dot in all views. Backlog `circle-dashed`, Todo `circle`, Doing `loader-circle`, Awaiting human `circle-question-mark`, Review `eye`, Done `circle-check`, Closed `circle-x`.
+  - **Priority bars** (`priority_bars` in `app.rs`): three bars in the priority color. P1 fills three bars, P2 two, P3 one. P0 is a red square with `!`. The card, the task dialog and the priority menu use them.
+  - **Tag color** (`theme::tag_color`): a fixed color from a hash of the tag name, with the palette of the agent chips (G-32). The chip has the color at 14 % as background and the color as text.
+  - **Avatar** (`avatar` in `app.rs`): a round mark with the first letter of the agent name in its color; the human has the `User` icon in the accent color. The owner chip, the activity timeline, the Activity panel and the floating window use it.
+  - **Board**: each column has a gradient of its status color at the top. The header has the status icon, the name and the count in a pill (`count_pill`). In a project with a WIP limit, a 3 px bar under the `doing` header shows the share of the limit. A card is a raised surface with a soft shadow (`theme::card_shadow`); the hover adds a larger shadow (`theme::lifted_shadow`); the selected card has a ring and a glow (`theme::focus_glow`). The reference uses the mono font. A card in `awaiting_human` has a tint of the question color. The row height is 92 px (G-70 stays: fixed height).
+  - **Header and sidebar**: the header shows the project mark, the name and the count of open cards. The search box has the `/` key hint. `⌘K` is a key cap. The bell has a bubble with the unread count. The filter chips use the accent color. The sidebar brand and the project marks use gradients. The active item has an accent tint and a bar on the left. The counts are pills; the "Waiting for me" pill has the question color.
+  - **Dialogs**: the task title is larger. The title row has a status pill. Each property has an icon. Edit and Preview are a segmented control. The activity is a timeline with avatars on a vertical line. Settings shows each section in a rounded group with an icon. The palette marks the selected row with the accent tint and a bar, and shows keys as key caps.
+  - **Waiting for me**: the feed is centered (max 760 px). The options of a question are tiles. A question has an orange `?` badge.
+- **Reason**: The user asked for a much more beautiful GUI. The old surfaces had little contrast, the status was a 9 px dot, the priority was text, and all tags were gray.
+- **Performance**: shadows and gradients are GPU quads. The render still reads no SQL (G-67) and the card height stays fixed (G-70).
+

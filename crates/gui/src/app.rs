@@ -31,6 +31,7 @@ use gpui::{
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_component::kbd::Kbd;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, MenuBarFormat, ThemeChoice};
 use kartaro_core::{
@@ -1970,16 +1971,32 @@ impl KartaroApp {
     // ---------------------------------------------------------------- render
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (icon, title): (Icon, String) = match self.scope {
-            Some(Scope::Inbox) => (IconName::Inbox.into(), "Waiting for me".into()),
-            Some(Scope::MyTasks) => (IconName::User.into(), "My tasks".into()),
-            _ => {
-                let icon = self
-                    .project()
-                    .and_then(|p| theme::project_icon(&p.icon))
-                    .unwrap_or_else(|| Icon::new(gpui_kit_assets::IconName::Kanban));
-                (icon, self.project().map(|p| p.name.clone()).unwrap_or_else(|| "No project".into()))
+        // The title: the project mark and name, or the icon of a view in a tinted square (G-78).
+        let view_mark = |icon: Icon, color: gpui::Hsla| {
+            div()
+                .size(px(22.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(color.opacity(0.16))
+                .child(icon.xsmall().text_color(color))
+                .into_any_element()
+        };
+        let (mark, title, open): (AnyElement, String, Option<i64>) = match (self.scope, self.project()) {
+            (Some(Scope::Inbox), _) => {
+                (view_mark(IconName::Inbox.into(), theme::question_color()), "Waiting for me".into(), None)
             }
+            (Some(Scope::MyTasks), _) => {
+                (view_mark(IconName::User.into(), theme::hex(theme::ACCENT)), "My tasks".into(), None)
+            }
+            (_, Some(p)) => (sidebar::project_mark(p, 22.).into_any_element(), p.name.clone(), Some(p.open_tasks)),
+            (_, None) => (
+                view_mark(Icon::new(gpui_kit_assets::IconName::Kanban), cx.theme().muted_foreground),
+                "No project".into(),
+                None,
+            ),
         };
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
@@ -1996,13 +2013,22 @@ impl KartaroApp {
             div().text_xs().text_color(count_color).child(text).into_any_element()
         });
         let suggestion_top = if terms.is_empty() { 34. } else { 64. };
+        let empty_search = query.is_empty();
+        let search_icon_color = cx.theme().muted_foreground;
+        let bubble_border = cx.theme().title_bar;
         let theme = cx.theme();
-        TitleBar::new().pl(px(16.)).pr(px(10.)).child(
+        TitleBar::new().pl(px(14.)).pr(px(10.)).child(
             h_flex()
                 .flex_1()
                 .gap_2()
-                .child(icon.small().text_color(theme.muted_foreground))
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                .child(mark)
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+                .children(open.map(|n| {
+                    div()
+                        .id("open-count")
+                        .tooltip(tooltip_text("Open cards"))
+                        .child(count_pill(n.max(0) as usize, theme.muted_foreground))
+                }))
                 .child(div().flex_1())
                 .when(!selecting, |d| {
                     d.child(
@@ -2012,7 +2038,9 @@ impl KartaroApp {
                             .child(
                                 Input::new(&self.search)
                                     .small()
-                                    .prefix(Icon::new(IconName::Search).xsmall())
+                                    .rounded(px(8.))
+                                    .prefix(Icon::new(IconName::Search).xsmall().text_color(search_icon_color))
+                                    .when(empty_search, |i| i.suffix(Kbd::label("/")))
                                     .cleanable(true),
                             )
                             .children(
@@ -2054,24 +2082,49 @@ impl KartaroApp {
                 }))
                 .child(
                     Button::new("commands")
-                        .label("⌘K")
                         .ghost()
                         .small()
+                        .child(Kbd::label("⌘K"))
                         .tooltip("Command palette")
                         .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
                 )
                 .child({
+                    // The bell has a bubble with the count of unread activity (G-78).
                     let unread = self.unread_activity();
-                    let mut bell = Button::new("activity")
-                        .icon(IconName::Bell)
-                        .ghost()
-                        .small()
-                        .tooltip("Activity")
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_activity(cx)));
-                    if unread > 0 {
-                        bell = bell.label(unread.to_string());
-                    }
-                    bell
+                    div()
+                        .relative()
+                        .child(
+                            Button::new("activity")
+                                .icon(IconName::Bell)
+                                .ghost()
+                                .small()
+                                .tooltip("Activity")
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_activity(cx))),
+                        )
+                        .when(unread > 0, |d| {
+                            let accent = theme::hex(theme::ACCENT);
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(-3.))
+                                    .right(px(-3.))
+                                    .min_w(px(15.))
+                                    .h(px(15.))
+                                    .px(px(3.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(accent)
+                                    .border_1()
+                                    .border_color(bubble_border)
+                                    .text_size(px(9.))
+                                    .line_height(px(13.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(gpui::white())
+                                    .child(if unread > 99 { "99+".to_string() } else { unread.to_string() }),
+                            )
+                        })
                 }),
         )
     }
@@ -2204,7 +2257,7 @@ impl KartaroApp {
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
-            .shadow_lg();
+            .shadow(theme::lifted_shadow(cx));
         for (i, value) in s.values.iter().enumerate() {
             let active = i == s.selected;
             list = list.child(
@@ -2241,18 +2294,20 @@ impl KartaroApp {
             .px(px(12.))
             .pb(px(6.))
             .child(div().text_xs().text_color(theme.muted_foreground).child("Filter:"));
+        let accent = theme::hex(theme::ACCENT);
         for (i, term) in terms.into_iter().enumerate() {
             row = row.child(
                 h_flex()
-                    .gap_1()
+                    .gap_0p5()
                     .items_center()
                     .pl_2()
-                    .pr_1()
-                    .py_0p5()
-                    .rounded(theme.radius)
-                    .bg(theme.muted)
+                    .pr_0p5()
+                    .rounded_full()
+                    .bg(accent.opacity(0.12))
+                    .border_1()
+                    .border_color(accent.opacity(0.3))
                     .text_xs()
-                    .child(div().text_color(theme.foreground).child(term))
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.foreground).child(term))
                     .child(
                         Button::new(("remove-term", i))
                             .icon(IconName::Close)
@@ -2292,22 +2347,32 @@ impl KartaroApp {
         let theme = cx.theme();
         let (text, error) = message;
         // An error shows the warning icon. Information shows the info icon in the accent color (G-68).
-        let icon = match error {
-            true => Icon::new(IconName::TriangleAlert).small().text_color(theme.danger),
-            false => Icon::new(IconName::Info).small().text_color(theme.primary),
+        let (icon, color) = match error {
+            true => (IconName::TriangleAlert, theme.danger),
+            false => (IconName::Info, theme::hex(theme::ACCENT)),
         };
+        // The icon is in a circle of its color (G-78).
+        let icon = div()
+            .size(px(26.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(color.opacity(0.16))
+            .child(Icon::new(icon).small().text_color(color));
         div().absolute().bottom(px(16.)).right(px(16.)).child(
             h_flex()
-                .max_w(px(420.))
-                .gap_2()
-                .pl_3()
+                .max_w(px(440.))
+                .gap_2p5()
+                .pl_2()
                 .pr_1()
                 .py_2()
                 .rounded(theme.radius_lg)
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)
-                .shadow_lg()
+                .shadow(theme::lifted_shadow(cx))
                 .text_sm()
                 .child(icon)
                 .child(div().flex_1().child(text))
@@ -2523,9 +2588,78 @@ fn section_label(text: &'static str, cx: &gpui::App) -> impl IntoElement + use<>
     div().text_xs().font_weight(FontWeight::MEDIUM).text_color(cx.theme().muted_foreground).child(text)
 }
 
-/// A round dot in `color`, for statuses.
-fn dot(color: gpui::Hsla, size: f32) -> impl IntoElement {
-    div().size(px(size)).flex_none().rounded_full().bg(color)
+/// A small rounded count, in `color` on a tint of `color` (G-78).
+pub(super) fn count_pill(count: usize, color: gpui::Hsla) -> gpui::Div {
+    div()
+        .flex_none()
+        .min_w(px(18.))
+        .h(px(16.))
+        .px_1p5()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(color.opacity(0.14))
+        .text_xs()
+        .line_height(px(16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .child(count.to_string())
+}
+
+/// A round avatar of `size` px: the first letter of an agent name on its color, or the
+/// `User` icon on the accent color for the human (G-78).
+pub(super) fn avatar(name: &str, size: f32) -> gpui::Div {
+    let color = if name == HUMAN { theme::hex(theme::ACCENT) } else { theme::agent_color(name) };
+    let base = div()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(color.opacity(0.2))
+        .border_1()
+        .border_color(color.opacity(0.45))
+        .text_color(color);
+    if name == HUMAN {
+        return base.child(Icon::new(IconName::User).size(px(size * 0.6)));
+    }
+    let letter = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    base.text_size(px(size * 0.5)).line_height(px(size)).font_weight(FontWeight::BOLD).child(letter)
+}
+
+/// The priority as three bars of signal, in the priority color. P0 is a red square with "!" (G-78).
+pub(super) fn priority_bars(priority: u8, cx: &gpui::App) -> AnyElement {
+    let color = theme::priority_color(Some(priority), cx);
+    if priority == 0 {
+        return div()
+            .size(px(14.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(3.))
+            .bg(color)
+            .text_size(px(10.))
+            .line_height(px(14.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(gpui::white())
+            .child("!")
+            .into_any_element();
+    }
+    // P1 fills three bars, P2 two and P3 one.
+    let filled = 4usize.saturating_sub(priority as usize);
+    let off = cx.theme().muted_foreground.opacity(0.3);
+    h_flex()
+        .flex_none()
+        .h(px(14.))
+        .items_end()
+        .gap(px(1.5))
+        .children((0..3).map(|i| {
+            div().w(px(3.)).h(px(5. + 3.5 * i as f32)).rounded(px(1.)).bg(if i < filled { color } else { off })
+        }))
+        .into_any_element()
 }
 
 /// Adds `term` to the filter text, or removes it when it is already a term (G-33).
@@ -2549,31 +2683,23 @@ fn add_column(list: &mut Vec<Status>, status: Status) {
     list.insert(pos, status);
 }
 
-/// The owner of a task or the author of a comment as a chip (G-32).
-/// An agent name has a fixed color from `theme::agent_color`. The human shows the `User` icon in
-/// the accent color. `id` gives the tooltip its element ID (G-42).
+/// The owner of a task or the author of a comment: an avatar and the name (G-32, G-78).
+/// An agent name has a fixed color from `theme::agent_color`. The human has the accent color.
+/// `id` gives the tooltip its element ID (G-42).
 pub(super) fn owner_chip(owner: &str, id: impl Into<gpui::ElementId>) -> AnyElement {
-    let accent = theme::hex(theme::ACCENT);
-    if owner == HUMAN {
-        return h_flex()
-            .id(id)
-            .flex_none()
-            .gap_1()
-            .items_center()
-            .tooltip(tooltip_text("Human"))
-            .child(Icon::new(IconName::User).xsmall().text_color(accent))
-            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(accent).child(HUMAN))
-            .into_any_element();
-    }
-    let color = theme::agent_color(owner);
+    let (color, tooltip) = if owner == HUMAN {
+        (theme::hex(theme::ACCENT), "Human".to_string())
+    } else {
+        (theme::agent_color(owner), format!("Agent: {owner}"))
+    };
     h_flex()
         .id(id)
         .flex_none()
-        .px_1p5()
-        .py_0p5()
-        .rounded(px(4.))
-        .bg(color.opacity(0.16))
-        .tooltip(tooltip_text(format!("Agent: {owner}")))
+        .min_w_0()
+        .gap_1()
+        .items_center()
+        .tooltip(tooltip_text(tooltip))
+        .child(avatar(owner, 16.))
         .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(color).truncate().child(owner.to_string()))
         .into_any_element()
 }

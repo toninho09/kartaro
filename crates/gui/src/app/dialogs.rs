@@ -14,7 +14,7 @@ use kartaro_core::{Status, key_from_name};
 
 use super::{KartaroApp, NewCardForm, Scope, section_label};
 
-const SETTINGS_W: f32 = 480.;
+const SETTINGS_W: f32 = 560.;
 const PROJECT_W: f32 = 400.;
 const HELP_W: f32 = 560.;
 const CONFIRM_W: f32 = 400.;

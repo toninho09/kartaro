@@ -11,7 +11,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Root, Sizable, h_flex, v_flex};
 use kartaro_core::{Comment, Status, Task, TaskDetail};
 
-use super::{Close, KartaroApp, dot, question::AnswerForm, question::AnswerFormEvent};
+use super::{Close, KartaroApp, question::AnswerForm, question::AnswerFormEvent};
 use crate::{menubar, theme};
 
 /// The width of the window.
@@ -102,7 +102,7 @@ impl AnswerWindow {
 
 impl Render for AnswerWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let status = theme::status_color(self.status, cx);
+        let status = theme::status_icon(self.status, cx).small();
         let t = cx.theme();
         v_flex()
             .id("answer")
@@ -116,8 +116,13 @@ impl Render for AnswerWindow {
                 h_flex()
                     .gap_2()
                     .text_sm()
-                    .child(dot(status, 8.))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(self.reference.clone()))
+                    .child(status)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .font_family(t.mono_font_family.clone())
+                            .child(self.reference.clone()),
+                    )
                     .child(div().text_color(t.muted_foreground).child(self.project.clone()))
                     .child(div().flex_1())
                     .child(Button::new("open").label("Open in Kartaro").small().ghost().on_click(cx.listener(
@@ -127,7 +132,7 @@ impl Render for AnswerWindow {
                         },
                     ))),
             )
-            .child(div().text_base().font_weight(FontWeight::MEDIUM).child(self.title.clone()))
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.title.clone()))
             .child(div().id("form").flex_1().min_h_0().overflow_y_scroll().child(self.form.clone()))
     }
 }

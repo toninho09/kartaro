@@ -17,10 +17,11 @@ use kartaro_core::config;
 use kartaro_core::{Actor, Attachment, CommentKind, HUMAN, Status, Step, TaskUpdate, age, now, size_text};
 
 use super::dialogs::PendingDiscard;
-use super::{KartaroApp, copy, dot, owner_chip, question, section_label, tooltip_text};
+use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
 use crate::theme;
+use gpui_kit_assets::IconName as Lucide;
 
-const LABEL_W: f32 = 92.;
+const LABEL_W: f32 = 108.;
 
 /// The text field that receives the Markdown of a new attachment (P-19).
 #[derive(Clone, Copy)]
@@ -76,15 +77,17 @@ impl KartaroApp {
                 fill_task_menu(menu, menu_reference.clone(), prompts.clone(), weak.clone(), window, cx)
             },
         );
+        let mono = cx.theme().mono_font_family.clone();
+        let muted = cx.theme().muted_foreground;
         h_flex()
             .gap_2()
             .text_sm()
             // The dialog draws its close button in the top right corner. This
             // padding keeps the "More" button clear of it (G-55).
             .pr(px(28.))
-            .child(dot(theme::status_color(status, cx), 8.))
-            .child(div().font_weight(FontWeight::MEDIUM).child(reference))
-            .child(div().text_color(cx.theme().muted_foreground).child(project))
+            .child(status_pill(status, cx))
+            .child(div().font_weight(FontWeight::MEDIUM).font_family(mono).child(reference))
+            .child(div().text_color(muted).child(project))
             .child(div().flex_1())
             .child(more)
             .into_any_element()
@@ -175,52 +178,35 @@ impl KartaroApp {
             this.update_selected(TaskUpdate { human: Some(*value), ..Default::default() }, cx);
         }));
         let mut properties = v_flex()
-            .gap_1()
-            .child(property("Status", status, cx))
-            .child(property("Priority", priority, cx))
-            .child(property("Owner", owner, cx))
-            .child(property("Human only", human.into_any_element(), cx))
-            .child(property("Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
-            .child(property("Waits on", self.waits_field(&t.waits_on, t.waiting, cx), cx))
-            .child(property("Steps", self.steps_field(cx), cx));
+            .gap_0p5()
+            .child(property(Lucide::CircleDashed, "Status", status, cx))
+            .child(property(Lucide::Flag, "Priority", priority, cx))
+            .child(property(Lucide::CircleUser, "Owner", owner, cx))
+            .child(property(Lucide::User, "Human only", human.into_any_element(), cx))
+            .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
+            .child(property(Lucide::Link, "Waits on", self.waits_field(&t.waits_on, t.waiting, cx), cx))
+            .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
         if !d.blocks.is_empty() {
             let links = ref_links(d.blocks.iter().map(|b| (b.reference.as_str(), Some(b.status))), cx);
-            properties = properties.child(property("Blocks", links, cx));
+            properties = properties.child(property(Lucide::Hash, "Blocks", links, cx));
         }
 
-        let mut activity = v_flex().gap_3();
+        // The activity is a timeline: one avatar for each entry, on a line (G-78).
+        let mut entries: Vec<(AnyElement, AnyElement, Option<SharedString>)> = Vec::new();
         let now = now();
         for (i, change) in d.changes.iter().enumerate() {
-            let actor_tooltip =
-                if change.actor_kind == HUMAN { "Human".to_string() } else { format!("Agent: {}", change.actor_name) };
-            activity = activity.child(
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id(("change-avatar", i))
-                            .tooltip(tooltip_text(actor_tooltip))
-                            .size(px(24.))
-                            .flex_none()
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(cx.theme().muted)
-                            .child(
-                                Icon::new(if change.actor_kind == HUMAN { IconName::User } else { IconName::Bot })
-                                    .xsmall()
-                                    .text_color(cx.theme().muted_foreground),
-                            ),
-                    )
-                    .child(div().flex_1().min_w_0().text_sm().child(change.line(now))),
-            );
+            let (name, actor_tooltip) = if change.actor_kind == HUMAN {
+                (HUMAN, "Human".to_string())
+            } else {
+                (change.actor_name.as_str(), format!("Agent: {}", change.actor_name))
+            };
+            let mark = div().id(("change-avatar", i)).tooltip(tooltip_text(actor_tooltip)).child(avatar(name, 24.));
+            let line = div().pt(px(3.)).text_sm().child(change.line(now));
+            entries.push((mark.into_any_element(), line.into_any_element(), None));
         }
         let open_id = question::open_question(&d).map(|q| q.id);
         for c in &d.comment_list {
             let question = c.kind == CommentKind::Question;
-            let icon = if c.author_kind == HUMAN { IconName::User } else { IconName::Bot };
             let kind = match c.kind {
                 CommentKind::Question => Some("asked"),
                 CommentKind::Answer => Some("answered"),
@@ -301,33 +287,39 @@ impl KartaroApp {
                 let body_text = rich_text(format!("comment-body-{}", c.id), &c.body, app, cx);
                 body = body.child(div().w_full().text_sm().child(body_text));
             }
+            let author = if c.author_kind == HUMAN { HUMAN } else { c.author.as_str() };
+            let mut mark = avatar(author, 24.);
+            if question {
+                let color = theme::question_color();
+                mark = mark.bg(color).border_color(color).text_color(gpui::white());
+            }
+            let mark = div()
+                .id(("comment-avatar", c.id as u64))
+                .tooltip(tooltip_text(if c.author_kind == HUMAN {
+                    "Human".to_string()
+                } else {
+                    format!("Agent: {}", c.author)
+                }))
+                .child(mark);
+            entries.push((mark.into_any_element(), body.into_any_element(), Some(group)));
+        }
+        let line_color = cx.theme().border;
+        let last = entries.len().saturating_sub(1);
+        let mut activity = v_flex();
+        for (i, (mark, body, group)) in entries.into_iter().enumerate() {
             activity = activity.child(
                 h_flex()
-                    .group(group)
-                    .items_start()
-                    .gap_2()
+                    .when_some(group, |d, g| d.group(g))
+                    .items_stretch()
+                    .gap_3()
                     .child(
-                        div()
-                            .id(("comment-avatar", c.id as u64))
-                            .tooltip(tooltip_text(if c.author_kind == HUMAN {
-                                "Human".to_string()
-                            } else {
-                                format!("Agent: {}", c.author)
-                            }))
-                            .size(px(24.))
+                        v_flex()
                             .flex_none()
-                            .rounded_full()
-                            .flex()
                             .items_center()
-                            .justify_center()
-                            .bg(if question { theme::question_color() } else { cx.theme().muted })
-                            .child(Icon::new(icon).xsmall().text_color(if question {
-                                gpui::white()
-                            } else {
-                                cx.theme().muted_foreground
-                            })),
+                            .child(mark)
+                            .when(i < last, |d| d.child(div().w(px(1.)).flex_1().min_h(px(8.)).bg(line_color))),
                     )
-                    .child(body),
+                    .child(div().flex_1().min_w_0().when(i < last, |d| d.pb_4()).child(body)),
             );
         }
         if d.changes.is_empty() && d.comment_list.is_empty() {
@@ -725,11 +717,11 @@ impl KartaroApp {
         let error = n.error.clone();
         let properties = v_flex()
             .gap_1()
-            .child(property("Status", status, cx))
-            .child(property("Priority", priority, cx))
-            .child(property("Human only", human.into_any_element(), cx))
-            .child(property("Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
-            .child(property("Waits on", self.waits_field(&[], false, cx), cx));
+            .child(property(Lucide::CircleDashed, "Status", status, cx))
+            .child(property(Lucide::Flag, "Priority", priority, cx))
+            .child(property(Lucide::User, "Human only", human.into_any_element(), cx))
+            .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
+            .child(property(Lucide::Link, "Waits on", self.waits_field(&[], false, cx), cx));
         v_flex()
             .gap_4()
             .pb_2()
@@ -900,41 +892,33 @@ impl KartaroApp {
         };
         v_flex()
             .id("detail-text")
-            .gap_1()
+            .gap_2()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_attachments(paths, PasteTarget::Description, window, cx);
             }))
             .child(
                 div()
-                    .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(Input::new(&self.title_input).appearance(false)),
+                    .child(Input::new(&self.title_input).appearance(false).large().text_xl().px_0()),
             )
             .child(
-                h_flex()
-                    .gap_1()
-                    .child(
-                        Button::new("desc-edit")
-                            .label("Edit")
-                            .small()
-                            .when(preview, |b| b.ghost())
-                            .when(!preview, |b| b.primary())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.desc_preview = false;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("desc-preview")
-                            .label("Preview")
-                            .small()
-                            .when(!preview, |b| b.ghost())
-                            .when(preview, |b| b.primary())
-                            .on_click(cx.listener(|this, _, _, cx| {
+                h_flex().child(
+                    h_flex()
+                        .p_0p5()
+                        .gap_0p5()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().muted)
+                        .child(segment("desc-edit", "Edit", !preview, cx).on_click(cx.listener(|this, _, _, cx| {
+                            this.desc_preview = false;
+                            cx.notify();
+                        })))
+                        .child(segment("desc-preview", "Preview", preview, cx).on_click(cx.listener(
+                            |this, _, _, cx| {
                                 this.desc_preview = true;
                                 cx.notify();
-                            })),
-                    ),
+                            },
+                        ))),
+                ),
             )
             .child(body)
     }
@@ -969,7 +953,7 @@ fn ref_links<'a>(
     let mut row = h_flex().flex_wrap().gap_1();
     for (reference, status) in refs {
         let mark = match status {
-            Some(s) => dot(theme::status_color(s, cx), 8.).into_any_element(),
+            Some(s) => theme::status_icon(s, cx).xsmall().into_any_element(),
             None => Icon::new(gpui_kit_assets::IconName::Link).xsmall().into_any_element(),
         };
         row = row.child(ref_chip(reference.to_string(), reference.to_string().into(), mark, app.clone(), cx));
@@ -1010,7 +994,7 @@ fn status_menu(current: Status, on_pick: OnPick<Status>, cx: &mut Context<Kartar
         .child(
             h_flex()
                 .gap_2()
-                .child(dot(theme::status_color(current, cx), 8.))
+                .child(theme::status_icon(current, cx).xsmall())
                 .child(current.label())
                 .child(Icon::new(IconName::ChevronDown).xsmall()),
         )
@@ -1019,7 +1003,8 @@ fn status_menu(current: Status, on_pick: OnPick<Status>, cx: &mut Context<Kartar
         .dropdown_menu(move |mut menu, _, _| {
             for s in Status::ALL {
                 let weak = weak.clone();
-                menu = menu.item(PopupMenuItem::new(s.label()).checked(s == current).on_click(move |_, _, cx| {
+                let item = PopupMenuItem::new(s.label()).icon(status_menu_icon(s)).checked(s == current);
+                menu = menu.item(item.on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| on_pick(this, s, cx));
                 }));
             }
@@ -1036,6 +1021,7 @@ fn priority_menu(current: Option<u8>, on_pick: OnPick<Option<u8>>, cx: &mut Cont
         .child(
             h_flex()
                 .gap_2()
+                .children(current.map(|p| priority_bars(p, cx)))
                 .child(
                     div()
                         .when(current.is_some(), |d| d.text_color(theme::priority_color(current, cx)))
@@ -1058,13 +1044,73 @@ fn priority_menu(current: Option<u8>, on_pick: OnPick<Option<u8>>, cx: &mut Cont
         .into_any_element()
 }
 
-/// A property row: a fixed-width label, then the value.
-fn property(label: &'static str, value: AnyElement, cx: &Context<KartaroApp>) -> impl IntoElement + use<> {
+/// A property row: an icon and a fixed-width label, then the value (G-78).
+fn property(
+    icon: Lucide,
+    label: &'static str,
+    value: AnyElement,
+    cx: &Context<KartaroApp>,
+) -> impl IntoElement + use<> {
+    let muted = cx.theme().muted_foreground;
     h_flex()
-        .min_h(px(32.))
+        .min_h(px(34.))
         .gap_2()
-        .child(div().w(px(LABEL_W)).flex_none().text_sm().text_color(cx.theme().muted_foreground).child(label))
+        .px_2()
+        .rounded(cx.theme().radius)
+        .hover(|d| d.bg(cx.theme().muted.opacity(0.6)))
+        .child(
+            h_flex()
+                .w(px(LABEL_W))
+                .flex_none()
+                .gap_2()
+                .text_sm()
+                .text_color(muted)
+                .child(Icon::new(icon).xsmall())
+                .child(label),
+        )
         .child(h_flex().flex_1().min_w_0().child(value))
+}
+
+/// The icon of a status in a menu. A menu item draws its icon in the text color, thus it has no status color.
+fn status_menu_icon(status: Status) -> Icon {
+    Icon::new(theme::status_icon_name(status))
+}
+
+/// The status in a tinted pill: the icon and the name, in the status color (G-78).
+fn status_pill(status: Status, cx: &App) -> impl IntoElement + use<> {
+    let color = theme::status_color(status, cx);
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .h(px(22.))
+        .px_2()
+        .rounded_full()
+        .bg(color.opacity(0.14))
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .child(theme::status_icon(status, cx).xsmall())
+        .child(status.label())
+}
+
+/// One button of a segmented control. The selected button is a raised surface (G-78).
+fn segment(id: &'static str, label: &'static str, selected: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let surface = theme.popover;
+    let hover = theme.foreground;
+    div()
+        .id(id)
+        .px_3()
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .rounded(theme.radius - px(2.))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(selected, |d| d.bg(surface).shadow(theme::card_shadow(cx)).text_color(theme.foreground))
+        .when(!selected, |d| d.text_color(theme.muted_foreground).hover(move |d| d.text_color(hover)))
+        .child(label)
 }
 
 /// Muted small text.

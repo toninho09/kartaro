@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use gpui::{App, AssetSource, Hsla, SharedString, Window, rgb};
+use gpui::{App, AssetSource, BoxShadow, Hsla, SharedString, Styled, Window, px, rgb};
 use gpui_component::{ActiveTheme, Icon, Theme, ThemeMode, ThemeRegistry};
 use kartaro_core::Status;
 use kartaro_core::config::ThemeChoice;
@@ -13,9 +13,11 @@ const DARK: &str = "Kartaro Dark";
 
 /// The accent color of both themes.
 pub const ACCENT: u32 = 0x5e6ad2;
+/// The second color of the gradient of the brand mark.
+pub const VIOLET: u32 = 0x8b5cf6;
 const AMBER: u32 = 0xf2c94c;
 const ORANGE: u32 = 0xf2994a;
-const GREEN: u32 = 0x4cb782;
+pub const GREEN: u32 = 0x4cb782;
 const RED: u32 = 0xeb5757;
 
 // Lucide icons that the default bundle of `gpui-kit-assets` does not have.
@@ -34,7 +36,14 @@ gpui_kit_assets::icon_assets!(
         Bug,
         Database,
         Shield,
-        CornerUpLeft
+        CornerUpLeft,
+        Circle,
+        CircleDashed,
+        CircleQuestionMark,
+        Flag,
+        Hash,
+        Keyboard,
+        Archive
     ]
 );
 
@@ -95,16 +104,26 @@ pub fn hex(color: u32) -> Hsla {
     rgb(color).into()
 }
 
-/// The eight colors of agent names. They read on the light and the dark theme (G-32).
-const AGENT_COLORS: [u32; 8] = [0x3b82f6, 0x8b5cf6, 0xec4899, 0xef4444, 0xf97316, 0xd97706, 0x22c55e, 0x14b8a6];
+/// The eight colors of names. They read on the light and the dark theme (G-32).
+const NAME_COLORS: [u32; 8] = [0x3b82f6, 0x8b5cf6, 0xec4899, 0xef4444, 0xf97316, 0xd97706, 0x22c55e, 0x14b8a6];
 
-/// A fixed color for an agent name. The same name always gives the same color (G-32).
-pub fn agent_color(name: &str) -> Hsla {
+/// A fixed color for a name. The same name always gives the same color.
+fn name_color(name: &str) -> Hsla {
     let mut hash: u32 = 0;
     for byte in name.bytes() {
         hash = u32::from(byte).wrapping_add(hash << 6).wrapping_add(hash << 16).wrapping_sub(hash);
     }
-    hex(AGENT_COLORS[hash as usize % AGENT_COLORS.len()])
+    hex(NAME_COLORS[hash as usize % NAME_COLORS.len()])
+}
+
+/// A fixed color for an agent name (G-32).
+pub fn agent_color(name: &str) -> Hsla {
+    name_color(name)
+}
+
+/// A fixed color for a tag (G-78).
+pub fn tag_color(tag: &str) -> Hsla {
+    name_color(tag)
 }
 
 /// The icon of a project from `projects.icon`, or `None` for the first letter (G-59).
@@ -137,6 +156,45 @@ pub fn status_color(status: Status, cx: &App) -> Hsla {
         Status::Review => hex(ACCENT),
         Status::Done => hex(GREEN),
     }
+}
+
+/// The Lucide icon of a status (G-78).
+pub fn status_icon_name(status: Status) -> gpui_kit_assets::IconName {
+    use gpui_kit_assets::IconName as Lucide;
+    match status {
+        Status::Backlog => Lucide::CircleDashed,
+        Status::Todo => Lucide::Circle,
+        Status::Doing => Lucide::LoaderCircle,
+        Status::AwaitingHuman => Lucide::CircleQuestionMark,
+        Status::Review => Lucide::Eye,
+        Status::Done => Lucide::CircleCheck,
+        Status::Closed => Lucide::CircleX,
+    }
+}
+
+/// The icon of a status, in the color of the status (G-78).
+pub fn status_icon(status: Status, cx: &App) -> Icon {
+    Icon::new(status_icon_name(status)).text_color(status_color(status, cx))
+}
+
+/// The shadow of a card at rest (G-78).
+pub fn card_shadow(cx: &App) -> Vec<BoxShadow> {
+    let alpha = if cx.theme().mode.is_dark() { 0.35 } else { 0.06 };
+    vec![BoxShadow::new(px(0.), px(1.), gpui::black().opacity(alpha)).blur_radius(px(2.))]
+}
+
+/// The shadow of a card under the mouse, of a drag preview, of a toast and of a popup (G-78).
+pub fn lifted_shadow(cx: &App) -> Vec<BoxShadow> {
+    let alpha = if cx.theme().mode.is_dark() { 0.5 } else { 0.12 };
+    vec![
+        BoxShadow::new(px(0.), px(4.), gpui::black().opacity(alpha)).blur_radius(px(12.)),
+        BoxShadow::new(px(0.), px(1.), gpui::black().opacity(alpha * 0.6)).blur_radius(px(3.)),
+    ]
+}
+
+/// A ring of light around a selected element, in `color` (G-78).
+pub fn focus_glow(color: Hsla) -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.), px(0.), color.opacity(0.28)).spread_radius(px(3.))]
 }
 
 /// The color of a priority mark. `None` is for a task without a priority.
@@ -189,6 +247,12 @@ mod tests {
         for name in kartaro_core::PROJECT_ICONS {
             assert!(project_icon(name).is_some(), "{name} has no icon");
         }
+    }
+
+    #[test]
+    fn tag_color_is_stable() {
+        assert_eq!(tag_color("bug"), tag_color("bug"));
+        assert_eq!(tag_color("bug"), agent_color("bug"));
     }
 
     #[test]

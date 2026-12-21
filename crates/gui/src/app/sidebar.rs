@@ -2,12 +2,14 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, ElementId, SharedString, Window, div, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, ElementId, Hsla, SharedString, Window, div, linear_color_stop, linear_gradient, px,
+};
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 
 use super::palette::Cmd;
-use super::{KartaroApp, SIDEBAR_W, Scope, tooltip_text};
+use super::{KartaroApp, SIDEBAR_W, Scope, count_pill, tooltip_text};
 use crate::theme;
 
 impl KartaroApp {
@@ -15,25 +17,10 @@ impl KartaroApp {
         let mut projects = v_flex().gap_px();
         // The keys in display order. A drop shows the line on the side where the project goes.
         let order: Vec<String> = self.projects.iter().map(|p| p.key.clone()).collect();
+        let muted = cx.theme().muted_foreground;
+        let section_color = muted.opacity(0.8);
         for p in &self.projects {
-            let letter = p.key.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
-            let icon = theme::project_icon(&p.icon);
-            let mark = div()
-                .size(px(18.))
-                .flex_none()
-                .rounded(px(5.))
-                .bg(theme::project_color_of(&p.key, &p.color))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(gpui::white())
-                .when(p.paused, |d| d.child(Icon::new(IconName::Pause).xsmall().text_color(gpui::white())))
-                .when(!p.paused, |d| match icon {
-                    Some(icon) => d.child(icon.xsmall().text_color(gpui::white())),
-                    None => d.child(letter),
-                });
+            let mark = project_mark(p, 20.);
             let drag = DraggedProject { key: p.key.clone().into(), name: p.name.clone().into() };
             let target = p.key.clone();
             let drop_target = target.clone();
@@ -46,7 +33,7 @@ impl KartaroApp {
                     ("project", p.id as u64).into(),
                     mark.into_any_element(),
                     p.name.clone(),
-                    Some(p.open_tasks.to_string()),
+                    Some((p.open_tasks.max(0) as usize, muted)),
                     self.scope == Some(Scope::Project(p.id)),
                     Cmd::Project(p.id),
                     cx,
@@ -82,9 +69,10 @@ impl KartaroApp {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_project_form(window, cx)));
         let theme = cx.theme();
         let inbox_icon = Icon::new(IconName::Inbox).small().text_color(theme.muted_foreground).into_any_element();
-        let inbox_count = (self.inbox_count > 0).then(|| self.inbox_count.to_string());
+        // A question waits for the human: the count has the color of questions (G-78).
+        let inbox_count = (self.inbox_count > 0).then(|| (self.inbox_count, theme::question_color()));
         let my_tasks_icon = Icon::new(IconName::User).small().text_color(theme.muted_foreground).into_any_element();
-        let my_tasks_count = (self.my_tasks_count > 0).then(|| self.my_tasks_count.to_string());
+        let my_tasks_count = (self.my_tasks_count > 0).then(|| (self.my_tasks_count, theme.muted_foreground));
 
         v_flex()
             .w(px(SIDEBAR_W))
@@ -109,9 +97,14 @@ impl KartaroApp {
                             .pb_3()
                             .child(
                                 div()
-                                    .size(px(22.))
-                                    .rounded(px(6.))
-                                    .bg(theme::hex(theme::ACCENT))
+                                    .size(px(24.))
+                                    .rounded(px(7.))
+                                    .bg(linear_gradient(
+                                        135.,
+                                        linear_color_stop(theme::hex(theme::ACCENT), 0.),
+                                        linear_color_stop(theme::hex(theme::VIOLET), 1.),
+                                    ))
+                                    .shadow(theme::focus_glow(theme::hex(theme::ACCENT).opacity(0.5)))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -119,7 +112,7 @@ impl KartaroApp {
                                         Icon::new(gpui_kit_assets::IconName::Kanban).xsmall().text_color(gpui::white()),
                                     ),
                             )
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Kartaro")),
+                            .child(div().text_base().font_weight(FontWeight::BOLD).child("Kartaro")),
                     )
                     .child(nav_item(
                         "inbox".into(),
@@ -139,7 +132,16 @@ impl KartaroApp {
                         Cmd::MyTasks,
                         cx,
                     ))
-                    .child(div().px_2().pt_4().pb_1().child(super::section_label("Projects", cx)))
+                    .child(
+                        div()
+                            .px_2()
+                            .pt_5()
+                            .pb_1()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(section_color)
+                            .child("PROJECTS"),
+                    )
                     .child(projects)
                     .child(end_drop)
                     .child(div().pt_0p5().child(new_project))
@@ -242,30 +244,66 @@ fn plain_item(
         .child(label)
 }
 
-/// A sidebar row that runs a command: mark, label and an optional count on the right.
+/// The mark of a project: its icon or first letter on a gradient of its color (G-59, G-78).
+/// A paused project shows the pause icon.
+pub(super) fn project_mark(p: &kartaro_core::Project, size: f32) -> gpui::Div {
+    let letter = p.key.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+    let icon = theme::project_icon(&p.icon);
+    let color = theme::project_color_of(&p.key, &p.color);
+    div()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(size * 0.28))
+        .bg(linear_gradient(
+            160.,
+            linear_color_stop(color.blend(gpui::white().opacity(0.18)), 0.),
+            linear_color_stop(color, 1.),
+        ))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(size * 0.55))
+        .font_weight(FontWeight::BOLD)
+        .text_color(gpui::white())
+        .when(p.paused, |d| d.child(Icon::new(IconName::Pause).xsmall().text_color(gpui::white())))
+        .when(!p.paused, |d| match icon {
+            Some(icon) => d.child(icon.xsmall().text_color(gpui::white())),
+            None => d.child(letter),
+        })
+}
+
+/// A sidebar row that runs a command: mark, label and an optional count in a pill on the right.
+/// The active row has a tint of the accent color and a bar on the left (G-78).
 fn nav_item(
     id: ElementId,
     mark: AnyElement,
     label: String,
-    count: Option<String>,
+    count: Option<(usize, Hsla)>,
     active: bool,
     cmd: Cmd,
     cx: &mut Context<KartaroApp>,
 ) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
+    let accent = theme::hex(theme::ACCENT);
     h_flex()
         .id(id)
-        .h(px(28.))
+        .relative()
+        .h(px(30.))
         .px_2()
         .gap_2()
         .rounded(theme.radius)
         .text_sm()
         .cursor_pointer()
-        .when(active, |d| d.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
-        .hover(|d| d.bg(theme.sidebar_accent))
+        .when(active, |d| {
+            d.bg(accent.opacity(0.14))
+                .text_color(theme.foreground)
+                .font_weight(FontWeight::MEDIUM)
+                .child(div().absolute().left(px(-8.)).top(px(7.)).w(px(3.)).h(px(16.)).rounded_full().bg(accent))
+        })
+        .when(!active, |d| d.hover(|d| d.bg(theme.sidebar_accent)))
         .child(mark)
         .child(div().flex_1().truncate().child(label))
-        .children(count.map(|c| div().text_xs().text_color(theme.muted_foreground).child(c)))
+        .children(count.map(|(n, color)| count_pill(n, color)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.run_cmd(cmd.clone(), window, cx)))
 }
 
@@ -288,7 +326,7 @@ impl Render for ProjectDragPreview {
             .border_1()
             .border_color(cx.theme().drag_border)
             .bg(cx.theme().popover)
-            .shadow_lg()
+            .shadow(theme::lifted_shadow(cx))
             .text_sm()
             .opacity(0.95)
             .child(self.0.clone())

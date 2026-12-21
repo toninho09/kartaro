@@ -10,7 +10,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{TaskDetail, age, now};
 
-use super::{Close, KartaroApp, dot, owner_chip, tooltip_text};
+use super::{Close, KartaroApp, avatar, owner_chip, tooltip_text};
 use crate::{menubar, theme};
 
 /// The width of the window.
@@ -168,8 +168,14 @@ impl Render for FloatingWindow {
             .gap_2()
             .px(px(12.))
             .py(px(8.))
-            .child(dot(theme::status_color(task.status, cx), 8.))
-            .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(task.status.label()))
+            .child(theme::status_icon(task.status, cx).xsmall())
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::status_color(task.status, cx))
+                    .child(task.status.label()),
+            )
             .child(div().text_xs().text_color(muted).child(task.reference.clone()))
             .child(div().text_xs().text_color(muted).child(format!("{} ago", age(task.updated_at, now_ts))));
         if let Some(owner) = task.owner.clone() {
@@ -200,9 +206,11 @@ impl Render for FloatingWindow {
                     .border_color(border)
                     .child(
                         h_flex()
-                            .gap_1()
+                            .gap_1p5()
+                            .items_center()
                             .text_xs()
                             .text_color(muted)
+                            .child(avatar(author, 16.))
                             .child(author.clone())
                             .child(format!("· {} ago", age(*ts, now_ts))),
                     )
