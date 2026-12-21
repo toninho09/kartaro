@@ -1,0 +1,17 @@
+# Runs `make check` on each push and pull request.
+# The GUI uses AppKit, thus the job runs on macOS.
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The channel of `rust-toolchain.toml` (beta), with `rustfmt` and `clippy`.
+      - uses: dtolnay/rust-toolchain@beta
+      - uses: Swatinem/rust-cache@v2
+      - run: make check

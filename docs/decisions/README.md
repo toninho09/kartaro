@@ -145,3 +145,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-06 | 2026-12-19 | Accepted | `font-kit` feature: GPUI draws no text without it. |
 | T-07 | 2026-12-19 | Accepted | `screenshot` feature with `render_to_image`. |
 | T-08 | 2026-12-19 | Accepted | Global shortcut with the Carbon framework FFI (`RegisterEventHotKey`), no hotkey crate. |
+| T-09 | 2026-12-20 | Accepted | CI: GitHub Actions runs `make check` on `macos-latest` on each push and pull request. |

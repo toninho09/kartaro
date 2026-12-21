@@ -50,3 +50,10 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The global shortcut uses `RegisterEventHotKey` and `InstallEventHandler` from the Carbon framework through a small `extern "C"` block in `crates/gui/src/menubar.rs`. No hotkey crate. The key codes are the US ANSI virtual key codes.
 - **Reason**: `objc2` does not cover the C API of Carbon, and no `objc2-carbon` crate is in the local cargo cache. A direct framework link needs no new dependency. The pattern `cmd`/`ctrl`/`alt`/`shift` + key is the common one.
+
+## T-09 — CI: GitHub Actions runs `make check`
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `.github/workflows/check.yml` runs `make check` (format, clippy, tests) on each push and each pull request. The job runs on `macos-latest`, because the GUI uses AppKit and the tests of the CLI start the binary. The toolchain is the channel of `rust-toolchain.toml` (`beta`) with `rustfmt` and `clippy` (`dtolnay/rust-toolchain`). `Swatinem/rust-cache` caches the build. The CI only checks: it does not push, make a release or publish.
+- **Reason**: The review found no CI. A check on each push finds a format error, a clippy warning or a test that fails before a merge. One workflow with `make check` keeps the same checks locally and in the CI (T-05).
+- **Consequence**: A change of the channel in `rust-toolchain.toml` needs a change of the action in the workflow. The job takes minutes because it builds the GUI. Change the channel of the action to `stable` when Rust 1.101 is stable (T-02).

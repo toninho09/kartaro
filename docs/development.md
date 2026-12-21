@@ -32,6 +32,10 @@ cargo test --workspace
 `make test-cli` runs only the tests of the CLI (`-p kartaro`). It builds the binary, thus the GUI.
 Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your real board.
 
+## CI (GitHub Actions)
+
+`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). The job runs on `macos-latest`, because the GUI uses AppKit. It installs the channel of `rust-toolchain.toml` (`beta`) with `rustfmt` and `clippy`, and it caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
+
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 
 ## Tests
