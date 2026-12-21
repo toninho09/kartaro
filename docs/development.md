@@ -28,7 +28,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-`make` with no target lists all targets (`test-core`, `test-mcp`, `build`, `run`, `seed`, `perf`, ...).
+`make` with no target lists all targets (`test-core`, `test-mcp`, `test-cli`, `build`, `run`, `seed`, `perf`, ...).
+`make test-cli` runs only the tests of the CLI (`-p kartaro`). It builds the binary, thus the GUI.
 Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your real board.
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
@@ -41,6 +42,7 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 | `crates/core/src/filter.rs` (unit) | Search parser. |
 | `crates/core/src/repo.rs` (unit) | Remote normalization. |
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |
+| `crates/cli/tests/cli.rs` | Each CLI command on a temporary data folder: `project add/link/list/rename/archive/delete`, `add`, `list`, `move`, `done`, `comment`, `log`, `export`, the default project of a linked repo, and the errors. |
 
 ## Manual runs without touching your data
 

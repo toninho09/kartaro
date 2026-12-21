@@ -72,6 +72,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-16 | 2026-12-19 | Accepted | CLI orders to the GUI by Unix socket (`$KARTARO_HOME/gui.sock`, `open <id>`); start the GUI when closed. |
 | A-17 | 2026-12-19 | Accepted | Shared agent connect module (`crates/core/src/connect.rs`); the GUI reads the login shell `PATH` one time at start. |
 | A-18 | 2026-12-20 | Accepted | Review fixes in core, search, MCP and CLI: case-insensitive keys, validation, event `project_key`, watch fixes and atomic linked project. |
+| A-20 | 2026-12-20 | Accepted | `kartaro add` prints `task_line`, the same line as `list`, `move`, `comment` and `done`. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

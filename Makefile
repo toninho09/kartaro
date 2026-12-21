@@ -15,7 +15,7 @@ CARGO_SHORT := --quiet --message-format short
 # awk always exits 0, so `pipefail` keeps the exit code of `cargo test`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
-.PHONY: help check fmt fmt-check lint test test-core test-mcp build release run timing seed perf shot docs-shots clean
+.PHONY: help check fmt fmt-check lint test test-core test-mcp test-cli build release run timing seed perf shot docs-shots clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -40,6 +40,9 @@ test-core: ## Core tests only (no GPUI build, fast)
 
 test-mcp: ## MCP tests only (no GPUI build)
 	@cargo test --quiet -p kartaro-mcp 2>&1 | $(TEST_FILTER)
+
+test-cli: ## CLI tests only (builds the binary, thus the GUI)
+	@cargo test --quiet -p kartaro 2>&1 | $(TEST_FILTER)
 
 build: ## Debug build of the binary
 	@cargo build $(CARGO_SHORT) -p kartaro && echo "build: ok (target/debug/kartaro)"

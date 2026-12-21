@@ -42,7 +42,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `--human` | Only a human can take the task. |
 | `-d`, `--description <text>` | Description. |
 
-Output: the task line, for example `api#1 [todo] Fix login`.
+Output: the task line of `list` and `move` (`task_line`), for example `api#1 [todo] P1 Fix login  tags:ui`.
 
 ## `list`, `move`, `comment`, `log`, `done`
 
@@ -84,3 +84,9 @@ The GUI Settings → Agents does the same, shows the state from the CLI config f
 ## Data folder
 
 All commands use `$KARTARO_HOME/kartaro.db`, or `~/.kartaro/kartaro.db` when `KARTARO_HOME` is not set. The CLI and the GUI use the same `KARTARO_HOME`; the GUI socket is `$KARTARO_HOME/gui.sock`.
+
+## Tests
+
+`crates/cli/tests/cli.rs` runs the binary (`env!("CARGO_BIN_EXE_kartaro")`) with `KARTARO_HOME` on a temporary folder. Each test makes its own folder, so the tests run in parallel. The tests cover `project add`, `link`, `list`, `rename`, `agents-can-finish`, `archive` and `delete`, `add`, `list`, `move`, `done`, `comment`, `log`, `export --json` and `--md`, the default project of a linked git repository, and the messages of the errors.
+
+`make test-cli` runs the tests of the CLI. `make check` runs them too (see [development.md](development.md#tests)).

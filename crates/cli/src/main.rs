@@ -281,7 +281,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 steps: Vec::new(),
             };
             let t = svc.create_task(&Actor::Human, &p.key, new)?;
-            println!("{} [{}] {}", t.reference, t.status, t.title);
+            println!("{}", kartaro_mcp::task_line(&t));
         }
         Cmd::Project { command } => project(command, svc)?,
         Cmd::List { query, project, all } => {

@@ -1,0 +1,193 @@
+//! Runs the `kartaro` binary on a temporary data folder (`KARTARO_HOME`).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// A temporary data folder. Each test makes its own, so the tests run in parallel.
+struct Home {
+    dir: PathBuf,
+}
+
+impl Home {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("kartaro-cli-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self { dir }
+    }
+
+    /// Runs `kartaro` with `args`. `cwd` is the folder of the test by default.
+    fn run_in(&self, cwd: Option<&Path>, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kartaro"))
+            .args(args)
+            .env("KARTARO_HOME", &self.dir)
+            .current_dir(cwd.unwrap_or(Path::new(env!("CARGO_MANIFEST_DIR"))))
+            .output()
+            .expect("cannot start kartaro")
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.run_in(None, args)
+    }
+
+    /// Runs `kartaro` in `cwd` and returns stdout. The exit code must be 0.
+    fn ok_in(&self, cwd: &Path, args: &[&str]) -> String {
+        let out = self.run_in(Some(cwd), args);
+        assert!(out.status.success(), "kartaro {args:?} failed: {}", text(&out.stderr));
+        text(&out.stdout)
+    }
+
+    /// Runs `kartaro` and returns stdout. The exit code must be 0.
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(out.status.success(), "kartaro {args:?} failed: {}", text(&out.stderr));
+        text(&out.stdout)
+    }
+
+    /// Runs `kartaro` and returns stderr. The exit code must not be 0.
+    fn error(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(!out.status.success(), "kartaro {args:?} must fail, but it printed: {}", text(&out.stdout));
+        text(&out.stderr)
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).trim().to_string()
+}
+
+#[test]
+fn add_list_move_done_comment_and_log() {
+    let home = Home::new("tasks");
+    home.ok(&["project", "add", "api", "--no-link", "--name", "API"]);
+
+    // `add` prints the task line. The status is `todo` by default. The tags are sorted.
+    assert_eq!(
+        home.ok(&["add", "Fix login", "-p", "api", "--priority", "P1", "--tags", "ui,api"]),
+        "api#1 [todo] P1 Fix login  tags:api,ui"
+    );
+    assert_eq!(
+        home.ok(&["add", "Write the docs", "-p", "api", "--status", "backlog"]),
+        "api#2 [backlog] Write the docs"
+    );
+
+    // `list` prints the board order: `backlog` before `todo`.
+    assert_eq!(
+        home.ok(&["list", "-p", "api"]),
+        "api#2 [backlog] Write the docs\napi#1 [todo] P1 Fix login  tags:api,ui"
+    );
+
+    // `-c` adds a comment in the same change as the move.
+    assert_eq!(
+        home.ok(&["move", "api#1", "review", "-c", "ready"]),
+        "api#1 [review] P1 Fix login  tags:api,ui  comments:1"
+    );
+    assert_eq!(home.ok(&["done", "api#1"]), "api#1 [done] P1 Fix login  tags:api,ui  comments:1");
+    assert_eq!(home.ok(&["comment", "api#2", "a note"]), "api#2 [backlog] Write the docs  comments:1");
+    assert_eq!(home.ok(&["log", "api#2", "did a thing"]), "logged api#2");
+
+    // The default query is `is:open`. A task in `done` is not in the list.
+    assert_eq!(home.ok(&["list", "-p", "api"]), "api#2 [backlog] Write the docs  comments:1");
+    // A query filters the list.
+    assert_eq!(home.ok(&["list", "-p", "api", "status:done"]), "api#1 [done] P1 Fix login  tags:api,ui  comments:1");
+}
+
+#[test]
+fn project_link_list_rename_archive_and_delete() {
+    let home = Home::new("projects");
+    assert_eq!(home.ok(&["project", "add", "api", "--no-link"]), "created project api");
+    // `link` prints the identity of the remote.
+    assert_eq!(home.ok(&["project", "link", "api", "git@github.com:acme/api.git"]), "linked github.com/acme/api");
+    // A project with no name has the key as its name.
+    assert_eq!(home.ok(&["project", "list"]), "api  \"api\"  open:0  github.com/acme/api");
+    home.ok(&["add", "Fix login", "-p", "api"]);
+    assert_eq!(home.ok(&["project", "list"]), "api  \"api\"  open:1  github.com/acme/api");
+
+    home.ok(&["project", "rename", "api", "The API"]);
+    home.ok(&["project", "agents-can-finish", "api", "on"]);
+    assert_eq!(home.ok(&["project", "list"]), "api  \"The API\"  open:1  agents-can-finish  github.com/acme/api");
+
+    // An archived project is not in `list --all`. `export` has its tasks.
+    home.ok(&["project", "archive", "api", "on"]);
+    assert_eq!(home.ok(&["list", "--all"]), "");
+    assert!(home.ok(&["export", "--md"]).contains("api#1"));
+    home.ok(&["project", "archive", "api", "off"]);
+    assert_eq!(home.ok(&["list", "--all"]), "api#1 [todo] Fix login");
+
+    // A project with tasks needs `--force`.
+    assert!(home.error(&["project", "delete", "api"]).contains("delete the tasks first"));
+    home.ok(&["project", "delete", "api", "--force"]);
+    assert_eq!(home.ok(&["project", "list"]), "");
+}
+
+#[test]
+fn export_prints_json_and_markdown() {
+    let home = Home::new("export");
+    home.ok(&["project", "add", "api", "--no-link"]);
+    home.ok(&["add", "Fix login", "-p", "api", "--priority", "P0", "--tags", "ui"]);
+    home.ok(&["add", "Write the docs", "-p", "api", "--status", "done"]);
+
+    let json: serde_json::Value = serde_json::from_str(&home.ok(&["export", "--json"])).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 1);
+    assert_eq!(json[0]["project"]["key"], "api");
+    let tasks = json[0]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    // The `id` of a task in JSON is its reference.
+    let t1 = tasks.iter().find(|t| t["id"] == "api#1").unwrap();
+    assert_eq!(t1["status"], "todo");
+    assert_eq!(t1["priority"], 0);
+    assert_eq!(t1["tags"], serde_json::json!(["ui"]));
+
+    let md = home.ok(&["export", "--md"]);
+    assert!(md.starts_with("# api (api)\n"), "{md}");
+    assert!(md.contains("- [ ] **api#1** Fix login `ui`"), "{md}");
+    assert!(md.contains("- [x] **api#2** Write the docs"), "{md}");
+
+    // `--json` and `--md` are exclusive.
+    assert!(home.error(&["export", "--json", "--md"]).contains("cannot be used with"));
+}
+
+#[test]
+fn the_linked_repo_gives_the_default_project() {
+    let home = Home::new("repo");
+    let repo = home.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(&repo).output().unwrap();
+        assert!(out.status.success(), "git {args:?} failed: {}", text(&out.stderr));
+    };
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", "https://github.com/acme/api.git"]);
+
+    // `project add` links the current repo. The main remote is its identity.
+    assert_eq!(home.ok_in(&repo, &["project", "add", "api"]), "created project api\nlinked github.com/acme/api");
+    // `add`, `list` and `done` with no `-p` use the project of the current repo.
+    assert_eq!(home.ok_in(&repo, &["add", "Fix login"]), "api#1 [todo] Fix login");
+    assert_eq!(home.ok_in(&repo, &["list"]), "api#1 [todo] Fix login");
+    assert_eq!(home.ok_in(&repo, &["done", "api#1"]), "api#1 [done] Fix login");
+    assert_eq!(home.ok_in(&repo, &["list"]), "");
+}
+
+#[test]
+fn an_error_gives_the_message_on_stderr_and_the_exit_code_1() {
+    let home = Home::new("errors");
+    home.ok(&["project", "add", "api", "--no-link"]);
+    let error = |args: &[&str]| {
+        let out = home.run(args);
+        assert_eq!(out.status.code(), Some(1), "kartaro {args:?}: {}", text(&out.stderr));
+        text(&out.stderr)
+    };
+
+    // The folder of the test is not linked to the project of the temporary folder.
+    assert!(error(&["add", "Fix login"]).contains("no project is linked to"));
+    assert!(error(&["list", "-p", "nope"]).contains("no project 'nope'"));
+    assert!(error(&["move", "api#9", "doing"]).contains("no task api#9"));
+    assert!(error(&["move", "api#9", "nope"]).contains("unknown status 'nope'"));
+    assert!(error(&["add", "Fix login", "-p", "api", "--priority", "P9"]).contains("P9"));
+}
