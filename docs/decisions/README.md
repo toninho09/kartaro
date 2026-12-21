@@ -67,6 +67,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-19 | 2026-12-21 | Accepted | `wait_for_decision` ends at once with no answer when the task is in `awaiting_human` with no question comment. |
 | M-20 | 2026-12-21 | Accepted | The owner agent can move a task out of `awaiting_human` with `update_task`. |
 | M-21 | 2026-12-21 | Accepted | The agent sends the code of a task to review (`update_task` with `code`, `kartaro code`); a move to review needs a round. |
+| M-22 | 2026-12-21 | Accepted | The snapshot of a code round copies the images to `files/`: one version, 5 MB per image, 20 MB per round. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -167,6 +168,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-80 | 2026-12-21 | Accepted | The task dialog shows the code of the task: rounds, commits, files, diff. |
 | G-81 | 2026-12-21 | Accepted | Line notes save at once; the GUI does not write the work log. |
 | G-82 | 2026-12-21 | Accepted | A line note can be on many lines. |
+| G-83 | 2026-12-21 | Accepted | An image file of a round shows a thumbnail in the file list and a large view in the place of the diff. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

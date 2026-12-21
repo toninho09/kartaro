@@ -112,7 +112,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 1. The agent sends the round and moves the card: `update_task(id, status: "review", comment: "summary", code: {"commits": ["a1b2c3d"]})`, or `code: {"branch": "feat/x", "base": "main"}`. Without a round, the move fails: `<id> needs code: send code with commits, or branch and base, or none: true`.
 2. You see the card in `Review` with `+a −r` of the round. The notification has the title `<id> is ready for review`.
 3. Open the card with `Enter`. The dialog is wide: the task at the left, the code panel at the right. The "Code" button hides and shows the panel.
-4. Read the round: the menu of the rounds (the newest first), the commit chips ("All" and one chip per commit), the list of the files with the counts, and the diff in Unified or Split view. "Viewed" folds a file.
+4. Read the round: the menu of the rounds (the newest first), the commit chips ("All" and one chip per commit), the list of the files with the counts, and the diff in Unified or Split view. "Viewed" folds a file. An image file shows a thumbnail; a click shows the image large, and "Back to the diff" returns.
 5. Write a line note: in "All", click the `+` at the end of a line. For a note on many lines, select the lines with the mouse, then click the `+` at the end of the selection (50 lines at most). "Add note" saves the note. Activity shows it as `on <file>:<line> · round <n>`.
 6. Approve: click "Approve". The card goes to `Done` and the dialog closes.
 7. Ask for changes: write a comment or a line note, then click "Request changes". The card goes to `Todo` and the owner clears. "Request changes" needs a comment or a line note added since the card entered `Review`.

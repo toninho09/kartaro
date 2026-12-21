@@ -76,6 +76,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 
 - The diff has syntax colors for Rust, TypeScript, TSX, JavaScript, Python, Go, TOML and Markdown, in the unified or the split view.
 - A commit chip shows the changes of one commit.
+- The images of the commits show in the panel: a thumbnail in the file list, the image large with a click.
 - Write a line note on one line, or on many lines: select the lines and click `+`.
 - **Approve** moves the card to `Done`. **Request changes** needs a comment or a line note. It moves the card to `Todo` and clears the owner. The agent reads the notes in `get_task` and sends a new round.
 - The card shows `+a −r` of the latest round.

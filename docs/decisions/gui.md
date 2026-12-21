@@ -520,3 +520,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: In the code panel, select text over many lines, then click the `+` at the end of the selection (the gesture of the gpui-component diff). The note quotes all the selected lines, at most 50; `Service` rejects more. The lines stay selected while the note box is open. The `+` of one line still makes a note on one line. The note shows under its last line with `lines <a>-<b>`. Activity shows `on <file>:<a>-<b> · round <n>` and all the quoted lines. `get_task` shows `on <file>:<a>-<b> (round <n>):`, then each quoted line with `> `, then the body on its own line. The table `comments` keeps the first line in `start_line` and `start_side` (migration 22).
 - **Reason**: Decision of the human (2026-12-21). A review comment is often about a block of code, not one line.
+
+## G-83 — An image file shows a thumbnail and a large view
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: In the file list of the code panel, an image file has the `image` icon, the label "image" and a thumbnail of 72 px, as the attachments of the task (P-19). A click on the file shows the image large in the place of the diff, at the full width, with "Back to the diff", the path in the repository and `Esc` to return. `Esc` closes the image before the dialog. A click on a file of the diff closes the image and scrolls to the file.
+- **Reason**: Decision of the human (2026-12-21). The human wants to see the image of a commit in the task dialog, where it was "not shown".
