@@ -180,3 +180,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: A task has an optional `parent` in the same project (`tasks.parent_id`, migration 23). One level only: a subtask cannot have subtasks. A parent waits while a subtask is not finished (rule 6); nothing moves by itself. Delete of a parent deletes its subtasks (`ON DELETE CASCADE`, and `delete_task` removes their files and records their events). Humans and agents set `parent`; the edit rules apply. The search term `parent:<id>` gives the subtasks.
 - **Reason**: Decision of the human (2026-12-21). Agents and humans split large tasks. One level keeps the board and the rules simple.
+
+## P-31 — The status `closed` is now `archived`
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The last status is `archived` (label "Archived") in the database, MCP, the CLI and the search (`status:archived`). Migration 24 changes the tasks and the status history, and makes the status triggers again. The input accepts only `archived`; `closed` gives `unknown status`. Only the load of `config.toml` accepts `closed` (a serde alias), and the load changes `status:closed` in the saved filters to `status:archived`. Without the alias, an old `config.toml` becomes `config.toml.bad` and the user loses the settings.
+- **Reason**: Decision of the human (2026-12-21). The last column is an archive of old cards, not a second Done.

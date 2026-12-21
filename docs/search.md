@@ -24,7 +24,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | `is:waiting` | A `waits_on` task or a subtask is not finished. |
 | `parent:api#3` | The subtasks of the task (P-30). |
 | `is:human` | Human-only tasks. |
-| `is:open` / `is:finished` | Not in / in `done`, `closed`. |
+| `is:open` / `is:finished` | Not in / in `done`, `archived`. |
 | `has:deps` / `has:owner` / `has:priority` / `has:tags` / `has:description` | The field has a value. A description with only spaces is empty. |
 | `no:deps`, `no:owner`, `no:priority`, `no:tags`, `no:description` | Same as `-has:<value>`. |
 | `sort:updated`, `sort:created`, `sort:priority`, `sort:id` | Order the result. |
@@ -48,7 +48,7 @@ The filter box of the board suggests values for these prefixes (G-35):
 | `tag:` | The tags in use in the project (or in all visible projects in the "Waiting for me" and "My tasks" views). |
 | `owner:` | The owners in use in the project (or in all visible projects in those views). |
 | `project:` | The keys of the visible projects. |
-| `status:` | The 7 status names (`backlog`, `todo`, `doing`, `awaiting_human`, `review`, `done`, `closed`). |
+| `status:` | The 7 status names (`backlog`, `todo`, `doing`, `awaiting_human`, `review`, `done`, `archived`). |
 | `priority:` | `P0` to `P3`. |
 | `is:` | `waiting`, `human`, `open`, `finished`. `mine` is not listed because the board filter does not accept it (MCP only). |
 | `has:`, `no:` | `deps`, `owner`, `priority`, `tags`, `description`. |

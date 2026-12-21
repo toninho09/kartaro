@@ -842,3 +842,70 @@ async fn subtasks_and_the_check() {
     assert!(!e, "{out}");
     assert_eq!(svc.task("api#2").unwrap().status, Status::Review);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bad_arguments_give_short_errors() {
+    let db = temp_db("bad-args");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_project("web", "Web").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "web", NewTask { title: "Fix page".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // `*` lists the tasks of all projects.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "*"})).await;
+    assert!(!e && out.contains("api#1") && out.contains("web#1"), "{out}");
+    // A query with no match.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "tag:none"})).await;
+    assert!(!e && out == "no tasks", "{out}");
+    // A limit that is equal to the count adds no line.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "limit": 1})).await;
+    assert!(!e && out.lines().count() == 1, "{out}");
+    // A quoted value with a space stays one token when the agent writes is:mine.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "\"Fix login\" is:mine"})).await;
+    assert!(!e && out == "no tasks", "{out}");
+
+    // The forms of code.
+    for (code, text) in [
+        (json!({"branch": "feat"}), "needs base"),
+        (json!({"commits": ["abc"], "base": "main"}), "give code as"),
+        (json!({"none": true, "base": "main"}), "give code as"),
+        (json!({}), "give code as"),
+    ] {
+        let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "review", "code": code})).await;
+        assert!(e && out.contains(text), "{code}: {out}");
+    }
+
+    // `none` removes the priority.
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "priority": "none"})).await;
+    assert!(!e, "{out}");
+    assert_eq!(Service::open(&db).unwrap().task("api#1").unwrap().priority, None);
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "priority": "P9"})).await;
+    assert!(e, "{out}");
+
+    // wait_for_tasks needs IDs that exist.
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": []})).await;
+    assert!(e && out.contains("at least one task"), "{out}");
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#99"], "timeout_s": 1})).await;
+    assert!(e && out.contains("api#99 not found"), "{out}");
+    // The same task two times counts one time.
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#1", "api#1"], "timeout_s": 1})).await;
+    assert!(!e && out.lines().count() == 1, "{out}");
+
+    // With an open question and no answer, the wait ends at the limit.
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e, "{out}");
+    let questions = json!([{"question": "Keep it?", "options": [{"label": "Yes"}, {"label": "No"}]}]);
+    let (e, out) = call(&client, "ask_human", json!({"id": "api#1", "questions": questions, "timeout_s": 1})).await;
+    assert!(!e, "{out}");
+    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 1})).await;
+    assert!(!e && out.starts_with("no answer after 1s"), "{out}");
+
+    client.cancel().await.unwrap();
+}

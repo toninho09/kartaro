@@ -15,28 +15,21 @@ use kartaro_core::{Status, key_from_name};
 use super::code::DIALOG_MARGIN;
 use super::{KartaroApp, NewCardForm, Scope, section_label};
 
-const SETTINGS_W: f32 = 560.;
+const SETTINGS_W: f32 = 820.;
 const PROJECT_W: f32 = 400.;
 const HELP_W: f32 = 560.;
 const CONFIRM_W: f32 = 400.;
 pub(super) const TASK_W: f32 = 640.;
 
-/// The action that the menu of the Done and Closed columns starts (G-58).
+/// The action that the menu of the Done and Archived columns starts (G-58, G-92).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ColumnAction {
-    /// Move the cards of Done to Closed.
-    SendToClosed,
-    /// Delete the cards of Closed.
+    /// Move the cards of Done to Archived.
+    Archive,
+    /// Delete the archived cards that the column shows.
     Delete,
-}
-
-/// The action of the menu of `status`, or `None` when the column has no action.
-pub(super) fn column_action(status: Status) -> Option<ColumnAction> {
-    match status {
-        Status::Done => Some(ColumnAction::SendToClosed),
-        Status::Closed => Some(ColumnAction::Delete),
-        _ => None,
-    }
+    /// Delete all archived cards of the project.
+    DeleteAll,
 }
 
 /// "1 card" or "4 cards".
@@ -221,6 +214,7 @@ impl KartaroApp {
 
     fn clear_dialog_state(&mut self) {
         self.settings_open = false;
+        self.settings_return = false;
         self.detail = None;
         self.detail_baseline = None;
         self.code = None;
@@ -230,7 +224,8 @@ impl KartaroApp {
         self.project_form = None;
         self.project_subs.clear();
         self.confirm_delete = false;
-        self.confirm_delete_project = false;
+        self.group_edit = None;
+        self.delete_project = None;
         self.column_action = None;
         self.project_edit_key = None;
         self.editing_comment = None;
@@ -425,9 +420,16 @@ impl KartaroApp {
         }
     }
 
-    /// Opens the confirmation of the action of the Done or Closed column (G-58).
-    pub(super) fn open_column_confirm(&mut self, action: ColumnAction, window: &mut Window, cx: &mut Context<Self>) {
-        self.column_action = Some(action);
+    /// Opens the confirmation of the action of the Done or Archived column (G-58).
+    /// `count` is the number of cards that the action changes.
+    pub(super) fn open_column_confirm(
+        &mut self,
+        action: ColumnAction,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.column_action = Some((action, count));
         let spec = DialogSpec {
             width: CONFIRM_W,
             title: |_, _, _| Self::title_part("Confirm"),
@@ -439,30 +441,30 @@ impl KartaroApp {
 
     /// The body of the confirmation dialog: the count, the effect and the buttons (G-58).
     pub(super) fn render_column_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(action) = self.column_action else { return div().into_any_element() };
-        let (status, heading, note, button, danger) = match action {
-            ColumnAction::SendToClosed => (
-                Status::Done,
-                "Send the cards of Done to Closed?",
-                "The cards leave Done and go to Closed.",
-                "Send to Closed",
-                false,
-            ),
-            ColumnAction::Delete => {
-                (Status::Closed, "Delete the cards of Closed?", "This cannot be undone.", "Delete", true)
+        let Some((action, count)) = self.column_action else { return div().into_any_element() };
+        let cards = cards_text(count);
+        let (heading, note, button, danger) = match action {
+            ColumnAction::Archive => {
+                ("Archive the cards of Done?", format!("{cards} in Done. The cards go to Archived."), "Archive", false)
             }
+            ColumnAction::Delete => (
+                "Delete the archived cards that you see?",
+                format!("{cards} in the column. This cannot be undone."),
+                "Delete",
+                true,
+            ),
+            ColumnAction::DeleteAll => (
+                "Delete all archived cards?",
+                format!("{cards} in Archived, also the cards that the column does not show. This cannot be undone."),
+                "Delete all",
+                true,
+            ),
         };
-        let count = self.columns[status.index()].len();
         v_flex()
             .gap_4()
             .py_2()
             .child(div().text_base().font_weight(FontWeight::MEDIUM).child(heading))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("{} in this column. {note}", cards_text(count))),
-            )
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(note))
             .child(
                 h_flex()
                     .gap_2()
@@ -482,8 +484,9 @@ impl KartaroApp {
                             .small()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 match action {
-                                    ColumnAction::SendToClosed => this.send_done_to_closed(cx),
-                                    ColumnAction::Delete => this.delete_closed_cards(cx),
+                                    ColumnAction::Archive => this.archive_done(cx),
+                                    ColumnAction::Delete => this.delete_archived_cards(cx),
+                                    ColumnAction::DeleteAll => this.delete_all_archived(cx),
                                 }
                                 window.close_dialog(cx);
                             })),
@@ -528,21 +531,22 @@ impl KartaroApp {
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_settings), window, cx) {
-            self.settings_agents_first = false;
             self.open_settings_dialog(window, cx);
         }
     }
 
-    /// Opens Settings with the Agents section first (G-45).
+    /// Opens Settings at the Agents page (G-45, G-94).
     pub(super) fn open_settings_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_settings_agents), window, cx) {
-            self.settings_agents_first = true;
+            self.settings_page = super::settings::SettingsPage::Agents;
             self.open_settings_dialog(window, cx);
         }
     }
 
-    fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the Settings dialog at `settings_page`. A page that the board does not have gives General.
+    pub(super) fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_open = true;
+        self.settings_return = false;
         self.reload_settings_lists();
         self.detail_baseline = None;
         self.discard = None;
@@ -561,6 +565,13 @@ impl KartaroApp {
         }
         let q = self.config.gui.my_tasks_query.clone();
         self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
+        let (font, idle) =
+            (self.config.gui.terminal_font_size().to_string(), self.config.gui.terminal_idle().as_secs().to_string());
+        self.terminal_font_input.update(cx, |s, cx| s.set_value(font, window, cx));
+        self.terminal_idle_input.update(cx, |s, cx| s.set_value(idle, window, cx));
+        if !self.settings_pages().contains(&self.settings_page) {
+            self.settings_page = super::settings::SettingsPage::General;
+        }
         self.shortcut_recording = false;
         let spec = DialogSpec {
             width: SETTINGS_W,

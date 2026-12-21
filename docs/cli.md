@@ -16,7 +16,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. Without `remote`, the link also saves the folder of the repo for "Run agent" (A-21). |
 | `kartaro project check <key> <command> [--timeout <s>]` | Set the check command of a project (P-29). An agent move to `review` must pass it. An empty command removes the check. `--timeout`: 1 to 3600 seconds, default 300. |
 | `kartaro project list` | List projects, open counts, the check command and repos. |
-| `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`closed`. |
+| `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`archived`. |
 | `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |
 | `kartaro project archive <key> on\|off` | Archive or unarchive a project. The tasks stay. |
 | `kartaro project delete <key> [--force]` | Delete a project. It fails when the project has tasks, unless `--force` is given. |

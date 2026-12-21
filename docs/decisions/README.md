@@ -48,6 +48,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-28 | 2026-12-21 | Accepted | The reference docs keep the decision IDs; the review closes only the gaps with the code. |
 | P-29 | 2026-12-21 | Accepted | A check command per project blocks an agent move to review when it fails. |
 | P-30 | 2026-12-21 | Accepted | Subtasks with one level; the parent waits on them; delete of the parent deletes them. |
+| P-31 | 2026-12-21 | Accepted | The status `closed` is now `archived`; migration 24; `config.toml` keeps an alias. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -180,6 +181,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-89 | 2026-12-21 | Accepted | Pi, OpenCode and one custom agent in Run agent; OpenCode in Connect (JSON config). |
 | G-90 | 2026-12-21 | Accepted | Agent terminals in tabs of the task dialog, next to the code; same session as the sidebar. |
 | G-91 | 2026-12-21 | Accepted | "Run agent" for a project (no prompt, no headless); the project mark on agent terminals. |
+| G-92 | 2026-12-21 | Accepted | Archived column: the last 10 cards, a search, "Archive N cards" and "Delete all archived cards". |
+| G-93 | 2026-12-21 | Accepted | Organize many projects: pins, groups, sidebar search, full delete with the typed key. |
+| G-94 | 2026-12-21 | Accepted | Settings with pages; notifications, Dock badge, menu bar counters and terminal settings. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -191,3 +195,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-09 | 2026-12-20 | Accepted | CI: GitHub Actions runs `make check` on `macos-latest` on each push and pull request. |
 | T-10 | 2026-12-21 | Accepted | The screenshots of `docs/images` have a width of 1400 px; `scripts/docs-shots.sh` resamples them with `sips`. |
 | T-11 | 2026-12-21 | Accepted | `alacritty_terminal` for the embedded terminals. |
+| T-12 | 2026-12-21 | Accepted | `make coverage`: each file of core, MCP and CLI has at least 90% line coverage; the GUI is not in the measure. |

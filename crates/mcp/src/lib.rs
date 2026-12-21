@@ -122,7 +122,7 @@ impl From<StepArg> for Step {
 pub struct UpdateArgs {
     /// Task ID, for example `api#12`.
     pub id: String,
-    /// backlog, todo, doing, review, done, closed. `todo` gives the task back.
+    /// backlog, todo, doing, review, done, archived. `todo` gives the task back.
     pub status: Option<String>,
     /// Comment added in the same change. Max 16 KiB.
     pub comment: Option<String>,

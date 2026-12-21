@@ -15,7 +15,7 @@ CARGO_SHORT := --quiet --message-format short
 # awk always exits 0, so `pipefail` keeps the exit code of `cargo test`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
-.PHONY: help check fmt fmt-check lint test test-core test-mcp test-cli build release run timing seed perf shot docs-shots clean
+.PHONY: help check fmt fmt-check lint test test-core test-mcp test-cli build release run timing seed perf shot docs-shots coverage clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -43,6 +43,11 @@ test-mcp: ## MCP tests only (no GPUI build)
 
 test-cli: ## CLI tests only (builds the binary, thus the GUI)
 	@cargo test --quiet -p kartaro 2>&1 | $(TEST_FILTER)
+
+coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
+	@cargo llvm-cov --quiet --workspace --summary-only --ignore-filename-regex 'crates/gui/' 2>/dev/null \
+	  | awk '$$1 ~ /\.rs$$/ || $$1 == "TOTAL" { gsub("%", "", $$10); if ($$10 + 0 < 90) { print $$1 ": " $$10 "%"; bad = 1 } total = $$10 } \
+	    END { if (bad) { print "coverage: under 90%"; exit 1 } print "coverage: ok (" total "% of lines)" }'
 
 build: ## Debug build of the binary
 	@cargo build $(CARGO_SHORT) -p kartaro && echo "build: ok (target/debug/kartaro)"

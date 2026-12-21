@@ -111,7 +111,7 @@ impl KartaroApp {
     }
 
     /// The state of a terminal for the sidebar, the header and "Waiting for me" (G-88).
-    fn terminal_state(&self, s: &TerminalSession) -> TerminalState {
+    fn terminal_state(&self, s: &TerminalSession, cx: &gpui::App) -> TerminalState {
         let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r)).copied();
         if let Some(code) = s.exit_code {
             TerminalState::Exited(code)
@@ -119,7 +119,7 @@ impl KartaroApp {
             TerminalState::Asks
         } else if s.bell {
             TerminalState::Bell
-        } else if s.working() {
+        } else if s.working(cx) {
             TerminalState::Working
         } else {
             TerminalState::Idle
@@ -132,7 +132,7 @@ impl KartaroApp {
         self.terminals
             .iter()
             .map(|t| t.read(cx))
-            .filter(|s| self.terminal_state(s) == TerminalState::Bell)
+            .filter(|s| self.terminal_state(s, cx) == TerminalState::Bell)
             .map(|s| (s.id, s.title.to_string()))
             .collect()
     }
@@ -393,7 +393,7 @@ impl KartaroApp {
         for session in &self.terminals {
             let s = session.read(cx);
             let (id, title) = (s.id, s.title.to_string());
-            let state = self.terminal_state(s);
+            let state = self.terminal_state(s, cx);
             let open = self.terminal_open == Some(id);
             let unseen = s.unseen() && !open && s.running();
             let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r).map(|t| (r.clone(), *t)));
@@ -532,9 +532,9 @@ impl KartaroApp {
     ) -> gpui::Div {
         let s = session.read(cx);
         let (id, title) = (s.id, s.title.clone());
-        let state = self.terminal_tooltip(s, self.terminal_state(s));
+        let state = self.terminal_tooltip(s, self.terminal_state(s, cx));
         let icon = state_icon(
-            self.terminal_state(s),
+            self.terminal_state(s, cx),
             ElementId::NamedInteger(format!("terminal-header-state-{place}").into(), id),
             cx,
         );
@@ -571,7 +571,7 @@ impl KartaroApp {
         for t in &terminals {
             let s = t.read(cx);
             tabs.push(DetailTab::Terminal(s.id));
-            let icon = state_icon(self.terminal_state(s), ("detail-tab-state", s.id), cx);
+            let icon = state_icon(self.terminal_state(s, cx), ("detail-tab-state", s.id), cx);
             items.push(Tab::new().label(s.title.clone()).prefix(icon));
         }
         let selected = tabs.iter().position(|t| Some(*t) == current).unwrap_or(0);

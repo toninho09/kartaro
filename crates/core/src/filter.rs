@@ -10,8 +10,8 @@ use crate::model::{Status, parse_date, parse_priority, parse_reference};
 
 /// SQL that blocks a task while a task it waits on or one of its subtasks (P-30) is not finished.
 pub const WAITING_SQL: &str = "(EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
-     WHERE d.task_id = t.id AND w.status NOT IN ('done', 'closed')) \
-     OR EXISTS (SELECT 1 FROM tasks sub WHERE sub.parent_id = t.id AND sub.status NOT IN ('done', 'closed')))";
+     WHERE d.task_id = t.id AND w.status NOT IN ('done', 'archived')) \
+     OR EXISTS (SELECT 1 FROM tasks sub WHERE sub.parent_id = t.id AND sub.status NOT IN ('done', 'archived')))";
 
 /// The key of `sort:`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,8 +311,8 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
         "is" => match value {
             "waiting" => WAITING_SQL.to_string(),
             "human" => "t.human_only = 1".to_string(),
-            "open" => "t.status NOT IN ('done', 'closed')".to_string(),
-            "finished" => "t.status IN ('done', 'closed')".to_string(),
+            "open" => "t.status NOT IN ('done', 'archived')".to_string(),
+            "finished" => "t.status IN ('done', 'archived')".to_string(),
             _ => return Err(bad("use is:waiting, is:human, is:open, is:finished or is:mine")),
         },
         "has" => has_cond(value)
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn combines_terms() {
-        let f = Filter::parse(r#"tag:auth -status:done,closed priority:<=P1 "login page""#).unwrap();
+        let f = Filter::parse(r#"tag:auth -status:done,archived priority:<=P1 "login page""#).unwrap();
         assert!(f.sql.contains("g.tag = ?1"));
         assert!(f.sql.contains("NOT COALESCE((t.status IN (?2, ?3)), 0)"));
         assert!(f.sql.contains("COALESCE(t.priority, 2) <= ?4"));

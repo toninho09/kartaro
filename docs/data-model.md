@@ -75,7 +75,7 @@ Migration 13 added the `attachments` table (P-19). The attachment files are in `
 | `awaiting_human` | Awaiting human | no |
 | `review` | Review | no |
 | `done` | Done | yes |
-| `closed` | Closed | yes |
+| `archived` | Archived | yes |
 
 The columns are fixed. The order above is the board order.
 

@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_component::{Icon, Sizable, WindowExt, h_flex, v_flex};
+use gpui_component::{Icon, Sizable, h_flex, v_flex};
 
 use super::dialogs::DialogSpec;
 use super::{KartaroApp, Scope};
@@ -88,8 +88,23 @@ impl KartaroApp {
         }
         self.save_config(cx);
         self.view_edit = None;
-        window.close_dialog(cx);
+        self.close_dialog_to_settings(window, cx);
         self.reload(cx);
+        cx.notify();
+    }
+
+    /// Moves the saved filter `index` up (`delta` < 0) or down in the sidebar (G-94).
+    /// The current view keeps its filter.
+    pub(super) fn move_view(&mut self, index: usize, delta: isize, cx: &mut Context<Self>) {
+        let views = &mut self.config.gui.views;
+        let Some(to) = index.checked_add_signed(delta).filter(|to| *to < views.len()) else { return };
+        views.swap(index, to);
+        self.scope = match self.scope {
+            Some(Scope::View(i)) if i == index => Some(Scope::View(to)),
+            Some(Scope::View(i)) if i == to => Some(Scope::View(index)),
+            other => other,
+        };
+        self.save_config(cx);
         cx.notify();
     }
 

@@ -1387,7 +1387,7 @@ pub(super) fn rich_text(
 
 /// `true` when "Run agent" can start an agent for the task: not human-only and not finished (G-86).
 pub(super) fn can_run(t: &Task) -> bool {
-    !t.human && !matches!(t.status, Status::Done | Status::Closed)
+    !t.human && !matches!(t.status, Status::Done | Status::Archived)
 }
 
 /// What a "Run agent" works on (G-91).

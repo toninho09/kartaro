@@ -2,7 +2,7 @@
 
 This guide shows the main flows of Kartaro step by step. The reference docs give the details: [gui.md](gui.md), [mcp.md](mcp.md), [cli.md](cli.md), [search.md](search.md) and [business-rules.md](business-rules.md).
 
-The columns of the board: `Backlog` → `Todo` → `Doing` → `Awaiting human` → `Review` → `Done` / `Closed`.
+The columns of the board: `Backlog` → `Todo` → `Doing` → `Awaiting human` → `Review` → `Done` / `Archived`.
 
 ## 1. Install
 
@@ -123,7 +123,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 7. Ask for changes: write a comment or a line note, then click "Request changes". The card goes to `Todo` and the owner clears. "Request changes" needs a comment or a line note added since the card entered `Review`.
 8. An agent claims the task again with `next_task`, reads the notes in `get_task`, changes the code and sends a new round. The menu of the rounds shows "Round 2".
 
-With "Agents can finish" on, an agent can also move a card to `Done` or `Closed` without your review.
+With "Agents can finish" on, an agent can also move a card to `Done` or `Archived` without your review.
 
 Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`.
 
@@ -131,7 +131,7 @@ Set a check command to stop code that fails your checks: `kartaro project check 
 
 | Action | Where | Effect |
 |---|---|---|
-| Agents can finish (default off) | Settings → Project, the palette, or `kartaro project agents-can-finish <key> on\|off` | Agents can move a card to `Done` or `Closed`. Off, the agent gets `agents cannot finish tasks in project '<key>'; use status review`. |
+| Agents can finish (default off) | Settings → Project, the palette, or `kartaro project agents-can-finish <key> on\|off` | Agents can move a card to `Done` or `Archived`. Off, the agent gets `agents cannot finish tasks in project '<key>'; use status review`. |
 | Pause the agents | The pause button of the header, or the palette | `next_task` gives `project '<key>' is paused by the human; no task`. The changes, the questions and the comments on a card continue. |
 | Check command | Settings → Project, or `kartaro project check <key> "<command>"` | An agent move to `Review` must pass the command. |
 | WIP limit for `Doing` | Settings → Project | At the limit, the header of `Doing` turns amber and `next_task` gives `project '<key>' is at its WIP limit (<doing>/<limit>)`. |
@@ -140,7 +140,7 @@ Set a check command to stop code that fails your checks: `kartaro project check 
 
 What an agent cannot do:
 
-- Delete a task: `agents cannot delete tasks; use status closed or review`.
+- Delete a task: `agents cannot delete tasks; use status archived or review`.
 - Change a task that another agent owns: `<id> belongs to <owner>`. It can still add a comment.
 - Create a task in another status than `Backlog` or `Todo`: `agents create tasks only in backlog or todo`.
 - Pause a project or change the WIP limit: `agents cannot pause or resume a project`, `agents cannot change the WIP limit`.
@@ -149,12 +149,15 @@ What an agent cannot do:
 
 | To do this | Do this |
 |---|---|
-| Add a card from any app | Settings → "Quick add": record a shortcut, for example `cmd-shift-k`. The shortcut opens a small window: a title, a project, `Enter`. The card is in `Backlog`. |
-| See your tasks | Press `u`. The view "My tasks" uses the query of Settings → "My tasks" (default `is:human is:open`). |
-| Set the statuses that wait for you | Settings → "Waiting for me": select the statuses and the format of the menu bar counters. The menu bar counters, the Dock badge and the notifications use this list. |
+| Add a card from any app | Settings → General → "Quick add": record a shortcut, for example `cmd-shift-k`. The shortcut opens a small window: a title, a project, `Enter`. The card is in `Backlog`. |
+| See your tasks | Press `u`. The view "My tasks" uses the query of Settings → General → "My tasks" (default `is:human is:open`). |
+| Set the statuses that wait for you | Settings → Notifications: select the statuses and the format of the menu bar counters. The menu bar counters, the Dock badge and the notifications use this list. Switches turn off the notifications, the Dock badge, the sounds and the menu bar counters. |
+| Change the terminals | Settings → Terminals: the font size (10 to 20) and the idle time (2 to 60 s). The open terminals change at once. |
 | Filter the board | Type in the search box (`/`), for example `tag:auth is:open priority:<=P1` or `-is:human -has:deps`. The box suggests the values. |
 | Save a filter | The bookmark button next to the search box → "Save current filter…". The filter shows in the sidebar as a view of all projects, and in the bookmark menu for the current board. |
 | Group the cards | The "Group" menu of the header: Priority, Owner or Tag. |
+| Organize many projects | Right-click a project → "Pin", or "Move to group" → "New group…". Drag a project onto a group header. Type in "Find a project" above the projects and press `Enter`. |
+| Delete a project and its tasks | Right-click the project → "Delete project…", type the key of the project, then "Delete project". This cannot be undone. |
 | Move, tag or delete many cards | Cmd-click or Shift-click the cards, or press `x`. The selection bar of the header has the actions. |
 | Undo | `cmd-z` undoes the last change of a card. |
 | Run a command | `cmd-k` opens the palette: move, release, pause, theme, Settings, and more. |

@@ -293,4 +293,78 @@ mod tests {
             "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\n\n## Description\n\nUsers see a timeout.\n\n## Comments\n\n- pi · 1970-01-01 00:00 UTC: \n  - Auth: Which?\n    - [x] a\n    - [ ] b\n- human · 1970-01-01 00:01 UTC: Answer: a\n- pi · 1970-01-01 00:02 UTC: \n  - Auth: Which?\n    - [ ] a\n    - [ ] b\n"
         );
     }
+
+    #[test]
+    fn markdown_with_steps_other_answer_and_work_log() {
+        let mut t = task();
+        t.steps = vec![
+            kartaro_core::Step { text: "Read".into(), done: true },
+            kartaro_core::Step { text: "Fix".into(), done: false },
+        ];
+        let question = Comment {
+            id: 1,
+            kind: CommentKind::Question,
+            questions: vec![Question {
+                header: String::new(),
+                question: "Which?".into(),
+                options: vec![QuestionOption { label: "a".into(), description: String::new() }],
+                multi_select: false,
+            }],
+            ..comment("pi", "", 0)
+        };
+        let answer = Comment {
+            id: 2,
+            kind: CommentKind::Answer,
+            answers: vec![Answer { selected: vec!["a".into()], other: Some("also b".into()) }],
+            ..comment("human", "", 60)
+        };
+        let detail = TaskDetail {
+            task: t,
+            // An empty comment does not appear.
+            comment_list: vec![question, answer, comment("claude", "  ", 90)],
+            blocks: Vec::new(),
+            changes: Vec::new(),
+            rounds: Vec::new(),
+            subtasks: Vec::new(),
+            logs: vec![kartaro_core::WorkLogEntry {
+                id: 1,
+                author_kind: "agent".into(),
+                author: "claude".into(),
+                body: "ran tests".into(),
+                created_at: 120,
+            }],
+            attachments: Vec::new(),
+        };
+        let md = task_markdown(&detail);
+        assert!(md.contains("\n## Steps\n\n- [x] Read\n- [ ] Fix\n"), "{md}");
+        assert!(md.contains("\n  - Which?\n    - [x] a\n    - Other: also b"), "{md}");
+        assert!(md.contains("Answer: a; also b"), "{md}");
+        assert!(!md.contains("claude · 1970-01-01 00:01"), "{md}");
+        assert!(md.ends_with("\n## Work log\n\n- claude · 1970-01-01 00:02 UTC: ran tests\n"), "{md}");
+    }
+
+    #[test]
+    fn comment_text_shows_questions_and_answers() {
+        let mut c = comment("pi", "Look", 0);
+        c.questions = vec![Question {
+            header: "Auth".into(),
+            question: "Which?".into(),
+            options: ["a", "b"]
+                .into_iter()
+                .map(|label| QuestionOption { label: label.into(), description: String::new() })
+                .collect(),
+            multi_select: false,
+        }];
+        assert_eq!(comment_text(&c), "Look\nAuth: Which?\n  • a\n  • b");
+        let mut a = comment("human", "", 0);
+        a.answers = vec![
+            Answer { selected: vec!["a".into()], other: None },
+            Answer { selected: Vec::new(), other: Some("free text".into()) },
+        ];
+        assert_eq!(comment_text(&a), "Answer: a\nAnswer: free text");
+        let mut q = comment("pi", "", 0);
+        q.questions =
+            vec![Question { header: String::new(), question: "Ok?".into(), options: Vec::new(), multi_select: false }];
+        assert_eq!(comment_text(&q), "Ok?");
+    }
 }

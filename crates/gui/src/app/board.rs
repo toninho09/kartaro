@@ -11,17 +11,18 @@ use gpui::{
     linear_gradient, list, px, relative, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};
 
 use super::detail::{can_run, fill_task_menu};
-use super::dialogs::{ColumnAction, cards_text, column_action};
+use super::dialogs::{ColumnAction, cards_text};
 use super::palette::Cmd;
 use super::{
-    GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Scope, Search, SelectCard, Undo,
-    count_pill, owner_chip, priority_bars, tooltip_text,
+    ARCHIVED_SHOWN, GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Scope, Search,
+    SelectCard, Undo, count_pill, owner_chip, priority_bars, tooltip_text,
 };
 use crate::theme;
 
@@ -34,7 +35,7 @@ const COLUMN_MIN_W: f32 = 250.;
 /// A column with no cards shows only its header, at least this wide (G-34). The header sets the
 /// width, so the name shows in full (G-79).
 const EMPTY_COLUMN_W: f32 = 120.;
-/// The width of the collapsed Done and Closed columns (G-50).
+/// The width of the collapsed Done and Archived columns (G-50).
 const COLLAPSED_COLUMN_W: f32 = 48.;
 /// The number of tags a card shows.
 const CARD_TAGS: usize = 3;
@@ -334,15 +335,14 @@ impl KartaroApp {
         )
     }
 
-    /// A thin strip for Done and Closed: status icon, the name in a column of letters and a count.
+    /// A thin strip for Done and Archived: status icon, the name in a column of letters and a count.
     /// A click opens the column for this session; a drag over the strip widens it for the drop (G-50).
     fn render_collapsed_column(&self, status: Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let count = self.columns[status.index()].len();
+        let count = self.column_count(status);
         let weak = cx.entity().downgrade();
-        let action = column_action(status).expect("Done and Closed have an action");
         let color = match status {
-            Status::Closed => theme.muted_foreground,
+            Status::Archived => theme.muted_foreground,
             _ => theme::status_color(status, cx),
         };
         let letters: Vec<String> = status.label().chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect();
@@ -360,7 +360,10 @@ impl KartaroApp {
             .bg(color.opacity(0.08))
             .hover(|d| d.bg(color.opacity(0.16)))
             .cursor_pointer()
-            .tooltip(tooltip_text(format!("Open {}", status.label())))
+            .tooltip(tooltip_text(match status {
+                Status::Archived => "Open Archived: the last 10 cards and a search for older cards".to_string(),
+                _ => format!("Open {}", status.label()),
+            }))
             .drag_over::<DraggedCard>(move |s, _, _, cx| s.w(px(COLUMN_MIN_W)).bg(cx.theme().drop_target))
             .on_drop(
                 cx.listener(move |this, d: &DraggedCard, _, cx| {
@@ -381,16 +384,50 @@ impl KartaroApp {
                     .child(ch)
             })))
             .child(count_pill(count, color))
-            .context_menu(move |menu, _, _| column_menu(menu, action, count, weak.clone()))
+            .context_menu(move |menu, _, cx| column_menu(menu, status, weak.clone(), cx))
+    }
+
+    /// The count of the column header. Archived counts also the cards that it does not show (G-92).
+    fn column_count(&self, status: Status) -> usize {
+        match status {
+            Status::Archived => self.archived_total,
+            _ => self.columns[status.index()].len(),
+        }
+    }
+
+    /// The search field and the hint of the Archived column (G-92).
+    fn render_archive_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let shown = self.columns[Status::Archived.index()].len();
+        let total = self.archived_total;
+        let searching = !self.archive_search.read(cx).value().trim().is_empty();
+        let hint = if searching {
+            format!("{shown} of {total} archived cards match.")
+        } else if total > ARCHIVED_SHOWN {
+            format!("The last {ARCHIVED_SHOWN} archived cards. Search to find older cards.")
+        } else {
+            "Archived cards, newest first.".to_string()
+        };
+        v_flex()
+            .px_1()
+            .pb_2()
+            .gap_1()
+            .child(
+                Input::new(&self.archive_search)
+                    .small()
+                    .prefix(Icon::new(IconName::Search).xsmall().text_color(cx.theme().muted_foreground))
+                    .cleanable(true),
+            )
+            .child(div().px_1().text_xs().text_color(cx.theme().muted_foreground).child(hint))
     }
 
     fn render_column(&self, col: usize, cx: &mut Context<Self>) -> AnyElement {
         let status = Status::ALL[col];
-        if matches!(status, Status::Done | Status::Closed) && !self.open_collapsed.contains(&status) {
+        let collapsible = matches!(status, Status::Done | Status::Archived);
+        if collapsible && !self.open_collapsed.contains(&status) {
             return self.render_collapsed_column(status, cx).into_any_element();
         }
-        let collapsible = matches!(status, Status::Done | Status::Closed);
         let count = self.columns[col].len();
+        let archive_search = (status == Status::Archived).then(|| self.render_archive_search(cx));
         let empty = count == 0;
         let can_add = self.project().is_some();
         let theme = cx.theme();
@@ -426,7 +463,7 @@ impl KartaroApp {
                         .when(wip_full, |d| d.text_color(warning))
                         .child(status.label()),
                 )
-                .child(count_pill(count, count_color))
+                .child(count_pill(self.column_count(status), count_color))
                 .child(div().flex_1())
                 .when(can_add, |d| {
                     d.child(
@@ -455,11 +492,10 @@ impl KartaroApp {
             linear_color_stop(base, 0.3),
         );
         let weak = cx.entity().downgrade();
-        let header: AnyElement = match column_action(status) {
-            Some(action) => {
-                header.context_menu(move |menu, _, _| column_menu(menu, action, count, weak.clone())).into_any_element()
-            }
-            None => header.into_any_element(),
+        let header: AnyElement = if collapsible {
+            header.context_menu(move |menu, _, cx| column_menu(menu, status, weak.clone(), cx)).into_any_element()
+        } else {
+            header.into_any_element()
         };
         v_flex()
             .id(("column", col))
@@ -483,6 +519,7 @@ impl KartaroApp {
             )
             .child(header)
             .children(wip_bar)
+            .children(archive_search)
             .child(self.render_column_body(col, count, cx))
             .into_any_element()
     }
@@ -623,15 +660,32 @@ impl KartaroApp {
     }
 }
 
-/// The context menu of the Done and Closed columns (G-58).
-fn column_menu(menu: PopupMenu, action: ColumnAction, count: usize, weak: gpui::WeakEntity<KartaroApp>) -> PopupMenu {
-    let (label, disabled) = match action {
-        ColumnAction::SendToClosed => (format!("Send {} to Closed", cards_text(count)), count == 0),
-        ColumnAction::Delete => (format!("Delete {}", cards_text(count)), count == 0),
+/// The context menu of the Done and Archived columns (G-58, G-92). It reads the counts when it opens.
+fn column_menu(menu: PopupMenu, status: Status, weak: gpui::WeakEntity<KartaroApp>, cx: &gpui::App) -> PopupMenu {
+    let Some(app) = weak.upgrade() else { return menu };
+    let app = app.read(cx);
+    let items = match status {
+        Status::Done => vec![(ColumnAction::Archive, app.done_references().len())],
+        Status::Archived => {
+            let mut items = vec![(ColumnAction::Delete, app.columns[status.index()].len())];
+            if app.project().is_some() {
+                items.push((ColumnAction::DeleteAll, app.archived_total));
+            }
+            items
+        }
+        _ => Vec::new(),
     };
-    menu.item(PopupMenuItem::new(label).disabled(disabled).on_click(move |_, window, cx| {
-        let _ = weak.update(cx, |this, cx| this.open_column_confirm(action, window, cx));
-    }))
+    items.into_iter().fold(menu, |menu, (action, count)| {
+        let label = match action {
+            ColumnAction::Archive => format!("Archive {}", cards_text(count)),
+            ColumnAction::Delete => format!("Delete {}", cards_text(count)),
+            ColumnAction::DeleteAll => format!("Delete all archived cards ({count})"),
+        };
+        let weak = weak.clone();
+        menu.item(PopupMenuItem::new(label).disabled(count == 0).on_click(move |_, window, cx| {
+            let _ = weak.update(cx, |this, cx| this.open_column_confirm(action, count, window, cx));
+        }))
+    })
 }
 
 /// The number of a step of the empty state (G-45).

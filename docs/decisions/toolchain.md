@@ -69,3 +69,10 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The GUI uses `alacritty_terminal` 0.26 (Apache-2.0) for the PTY, the VT parser and the grid of the terminals (G-87). Kartaro draws the grid with GPUI (`crates/gui/src/terminal.rs`). Only the GUI crate has the dependency.
 - **Reason**: A VT parser and a PTY are much work and have many edge cases. Zed and other GPUI apps use the same crate. The core, the MCP server and the CLI do not need it.
+
+## T-12 — Line coverage of 90% for core, MCP and CLI
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `make coverage` runs `cargo llvm-cov` on the workspace and fails when a source file of `crates/core`, `crates/mcp` or `crates/cli` has less than 90% of its lines covered. The GUI crate is not in the measure. The GUI tests cover its pure logic (Markdown copy, theme colors, sounds, terminal keys, menu bar text). `make check` does not run `make coverage`, because the instrumented build is slow.
+- **Reason**: Decision of the human (2026-12-21). The GUI code is mostly GPUI views. A test of the views needs a window and is large and fragile. The core, the MCP server and the CLI have the business rules.
+

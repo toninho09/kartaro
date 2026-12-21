@@ -243,3 +243,63 @@ fn an_error_gives_the_message_on_stderr_and_the_exit_code_1() {
     assert!(error(&["move", "api#9", "nope"]).contains("unknown status 'nope'"));
     assert!(error(&["add", "Fix login", "-p", "api", "--priority", "P9"]).contains("P9"));
 }
+
+impl Home {
+    /// Runs `kartaro` with `input` on stdin and returns stdout. The exit code must be 0.
+    fn ok_with_stdin(&self, args: &[&str], input: &str) -> String {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+            .args(args)
+            .env("KARTARO_HOME", &self.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("cannot start kartaro");
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "kartaro {args:?} failed: {}", text(&out.stderr));
+        text(&out.stdout)
+    }
+}
+
+#[test]
+fn comment_and_log_read_stdin_with_a_dash() {
+    let home = Home::new("stdin");
+    home.ok(&["project", "add", "api", "--no-link", "--name", "API"]);
+    home.ok(&["add", "Fix login", "-p", "api"]);
+    assert_eq!(
+        home.ok_with_stdin(&["comment", "api#1", "-"], "line one\nline two\n"),
+        "api#1 [todo] Fix login  comments:1"
+    );
+    assert_eq!(home.ok_with_stdin(&["log", "api#1", "-"], "ran the tests"), "logged api#1");
+}
+
+#[test]
+fn list_all_and_the_project_named_all() {
+    let home = Home::new("list-all");
+    home.ok(&["project", "add", "api", "--no-link", "--name", "API"]);
+    home.ok(&["project", "add", "web", "--no-link", "--name", "Web"]);
+    home.ok(&["add", "Fix login", "-p", "api"]);
+    home.ok(&["add", "Fix page", "-p", "web"]);
+    // `-p all` lists all projects when no project has the key `all`.
+    assert_eq!(home.ok(&["list", "-p", "all"]).lines().count(), 2);
+    assert_eq!(home.ok(&["list", "--all"]).lines().count(), 2);
+    // A project with the key `all` wins.
+    home.ok(&["project", "add", "all", "--no-link", "--name", "All"]);
+    assert_eq!(home.ok(&["list", "-p", "all"]), "");
+}
+
+#[test]
+fn dev_seed_and_mcp_stop_when_stdin_closes() {
+    let home = Home::new("seed-mcp");
+    assert!(home.ok(&["dev", "seed", "3"]).starts_with("created 3 tasks"));
+    assert_eq!(
+        home.ok(&["list", "-p", "seed", "status:todo"]),
+        "seed#2 [todo] P1 Seed task 1: improve the thing number 7  tags:ui"
+    );
+    // `kartaro mcp` ends when the client closes stdin.
+    let out = home.run(&["mcp"]);
+    assert!(out.status.code().is_some(), "kartaro mcp must end");
+}

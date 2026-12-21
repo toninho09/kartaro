@@ -15,7 +15,9 @@ pub enum Status {
     AwaitingHuman,
     Review,
     Done,
-    Closed,
+    /// `closed` is the old name (P-31). The alias lets an old `config.toml` load.
+    #[serde(alias = "closed")]
+    Archived,
 }
 
 impl Status {
@@ -26,7 +28,7 @@ impl Status {
         Status::AwaitingHuman,
         Status::Review,
         Status::Done,
-        Status::Closed,
+        Status::Archived,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -37,7 +39,7 @@ impl Status {
             Status::AwaitingHuman => "awaiting_human",
             Status::Review => "review",
             Status::Done => "done",
-            Status::Closed => "closed",
+            Status::Archived => "archived",
         }
     }
 
@@ -49,21 +51,21 @@ impl Status {
             Status::AwaitingHuman => "Awaiting human",
             Status::Review => "Review",
             Status::Done => "Done",
-            Status::Closed => "Closed",
+            Status::Archived => "Archived",
         }
     }
 
     pub fn parse(s: &str) -> Result<Status, Error> {
         Status::ALL.into_iter().find(|st| st.as_str() == s).ok_or_else(|| {
             Error::Invalid(format!(
-                "unknown status '{s}'; use one of: backlog, todo, doing, awaiting_human, review, done, closed"
+                "unknown status '{s}'; use one of: backlog, todo, doing, awaiting_human, review, done, archived"
             ))
         })
     }
 
     /// `true` for the statuses that count as finished.
     pub fn is_finished(self) -> bool {
-        matches!(self, Status::Done | Status::Closed)
+        matches!(self, Status::Done | Status::Archived)
     }
 
     pub fn index(self) -> usize {

@@ -44,7 +44,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 
 ## 4. Finish
 
-- An agent can move a task to `done` or `closed` only if the project has `agents_can_finish = true`.
+- An agent can move a task to `done` or `archived` only if the project has `agents_can_finish = true`.
 - The default is `false`. Then the error is: `agents cannot finish tasks in project '<key>'; use status review`.
 - Humans can always move a task to any status.
 
@@ -55,7 +55,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 
 ## 6. Dependencies (`waits_on`)
 
-- A task waits while one of its `waits_on` tasks is not finished (`done`/`closed`).
+- A task waits while one of its `waits_on` tasks is not finished (`done`/`archived`).
 - A parent task also waits while one of its subtasks is not finished (rule 18, P-30).
 - `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
 - The rule also applies when one `update_task` adds a dependency and moves the task to `doing`. The write fails and nothing changes.
@@ -179,7 +179,7 @@ An update with attachments commits the task change and attachment rows in one tr
 | An agent cannot take a human-only task. | `<id> is for humans only` |
 | Moving a task to `todo` or `backlog` clears the owner. | — |
 | An agent that moves a task to `doing` becomes the owner. | — |
-| Agents cannot delete tasks. | `agents cannot delete tasks; use status closed or review` |
+| Agents cannot delete tasks. | `agents cannot delete tasks; use status archived or review` |
 | Title cannot be empty. | `title cannot be empty` |
 | `update_task` needs at least one change. | `nothing to change` |
 | Comment body limit is 16 KiB. | — |

@@ -48,7 +48,7 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
      (SELECT added || ' ' || removed || ' ' || (check_secs IS NOT NULL) FROM code_rounds WHERE task_id = t.id ORDER BY round DESC LIMIT 1), \
      (SELECT pp.key || '#' || pt.number FROM tasks pt JOIN projects pp ON pp.id = pt.project_id WHERE pt.id = t.parent_id), \
      (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id), \
-     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'closed'))";
+     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'archived'))";
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -373,7 +373,7 @@ fn check_task_text(title: &str, description: &str, tags: &[String], steps: &[Ste
 
 const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
      (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
-     (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed')), \
+     (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','archived')), \
      p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s";
 
 fn project_row(r: &Row) -> rusqlite::Result<Project> {
@@ -455,7 +455,7 @@ fn cycle(conn: &Connection, reference: &str, task_id: i64, waits_on: &[i64]) -> 
 fn open_refs(conn: &Connection, ids: &[i64]) -> Result<Vec<String>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT p.key || '#' || t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
-         WHERE t.id = ?1 AND t.status NOT IN ('done', 'closed')",
+         WHERE t.id = ?1 AND t.status NOT IN ('done', 'archived')",
     )?;
     let mut refs = Vec::new();
     for id in ids {
@@ -712,7 +712,7 @@ fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Res
     }
     match to {
         Status::AwaitingHuman => Err(Error::Invalid("use ask_human to wait for a human decision".into())),
-        Status::Done | Status::Closed => {
+        Status::Done | Status::Archived => {
             let p = find_project(conn, &task.project)?;
             if p.agents_can_finish {
                 Ok(())
@@ -2291,7 +2291,7 @@ impl Service {
     pub fn delete_task(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
-            return Err(Error::Forbidden("agents cannot delete tasks; use status closed or review".into()));
+            return Err(Error::Forbidden("agents cannot delete tasks; use status archived or review".into()));
         }
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
@@ -2306,6 +2306,27 @@ impl Service {
         tx.commit()?;
         remove_files(&self.files, files);
         Ok(())
+    }
+
+    /// Deletes all archived tasks of a project and their subtasks (G-92). Returns the count of
+    /// archived tasks. Only the human can delete.
+    pub fn delete_archived(&mut self, actor: &Actor, project_id: i64) -> Result<usize, Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot delete tasks; use status archived or review".into()));
+        }
+        const GONE: &str = "SELECT id FROM tasks WHERE project_id = ?1 AND (status = 'archived' \
+             OR parent_id IN (SELECT id FROM tasks WHERE project_id = ?1 AND status = 'archived'))";
+        let tx = self.write()?;
+        let files = task_files(&tx, GONE, project_id)?;
+        let gone: Vec<i64> = column(&tx, GONE, project_id)?;
+        let count = tx.execute("DELETE FROM tasks WHERE project_id = ?1 AND status = 'archived'", [project_id])?;
+        for id in gone {
+            record(&tx, "task.deleted", project_id, Some(id))?;
+        }
+        tx.commit()?;
+        remove_files(&self.files, files);
+        Ok(count)
     }
 
     /// Blocks until the human answers the last question. `Some(timeout)` ends the wait after

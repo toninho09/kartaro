@@ -51,7 +51,8 @@ gpui_kit_assets::icon_assets!(
         Bookmark,
         CornerDownRight,
         ListTree,
-        SquareTerminal
+        SquareTerminal,
+        Pencil
     ]
 );
 
@@ -157,7 +158,7 @@ pub fn project_icon(name: &str) -> Option<Icon> {
 /// The color of the status dot of a column, a card or the task dialog.
 pub fn status_color(status: Status, cx: &App) -> Hsla {
     match status {
-        Status::Backlog | Status::Closed => cx.theme().muted_foreground.opacity(0.6),
+        Status::Backlog | Status::Archived => cx.theme().muted_foreground.opacity(0.6),
         Status::Todo => cx.theme().muted_foreground,
         Status::Doing => hex(AMBER),
         Status::AwaitingHuman => hex(ORANGE),
@@ -176,7 +177,7 @@ pub fn status_icon_name(status: Status) -> gpui_kit_assets::IconName {
         Status::AwaitingHuman => Lucide::CircleQuestionMark,
         Status::Review => Lucide::Eye,
         Status::Done => Lucide::CircleCheck,
-        Status::Closed => Lucide::CircleX,
+        Status::Archived => Lucide::Archive,
     }
 }
 
@@ -274,5 +275,38 @@ mod tests {
                 assert_ne!(agent_color(a), agent_color(b), "{a} and {b} have the same color");
             }
         }
+    }
+
+    #[test]
+    fn parse_hex_reads_rrggbb_only() {
+        assert_eq!(parse_hex("#ff0000"), Some(hex(0xff0000)));
+        assert_eq!(parse_hex("ff0000"), None);
+        assert_eq!(parse_hex("#fff"), None);
+        assert_eq!(parse_hex("#gg0000"), None);
+        assert_eq!(parse_hex(""), None);
+    }
+
+    #[test]
+    fn project_color_uses_the_color_or_the_key() {
+        assert_eq!(project_color_of("api", "#00ff00"), hex(0x00ff00));
+        assert_eq!(project_color_of("api", ""), project_color("api"));
+        assert_eq!(project_color("api"), project_color("api"));
+        // The color of a key is one of the project colors.
+        let colors: Vec<_> = kartaro_core::PROJECT_COLORS.iter().filter_map(|c| parse_hex(c)).collect();
+        for key in ["api", "web", "ios", "infra"] {
+            assert!(colors.contains(&project_color(key)), "{key}");
+        }
+    }
+
+    #[test]
+    fn labels_and_icons() {
+        assert_eq!(label(ThemeChoice::Light), "Light");
+        assert_eq!(label(ThemeChoice::Dark), "Dark");
+        assert_eq!(label(ThemeChoice::System), "System");
+        let names: std::collections::HashSet<_> = Status::ALL.iter().map(|s| status_icon_name(*s).path()).collect();
+        assert_eq!(names.len(), Status::ALL.len(), "each status has its icon");
+        assert!(project_icon("none").is_none());
+        assert_eq!(question_color(), hex(ORANGE));
+        assert_eq!(focus_glow(hex(RED)).len(), 1);
     }
 }

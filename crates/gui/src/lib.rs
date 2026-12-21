@@ -80,6 +80,7 @@ pub fn run(svc: Service, opts: RunOptions) {
         // The config loads one time. `KartaroApp::new` shows an error of the config.
         let loaded = config::load(&db::home_dir());
         let default = Config::default();
+        app::set_terminal_prefs(&loaded.as_ref().unwrap_or(&default).gui, cx);
         let bounds = remembered_bounds(&loaded.as_ref().unwrap_or(&default).gui, cx)
             .unwrap_or_else(|| Bounds::centered(None, size(px(1400.), px(860.)), cx));
         let options = WindowOptions {

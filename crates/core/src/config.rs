@@ -105,6 +105,16 @@ pub struct SavedView {
     pub query: String,
 }
 
+/// A named group of projects in the sidebar (G-93). `projects` holds the project keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectGroup {
+    pub name: String,
+    #[serde(default)]
+    pub projects: Vec<String>,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
 fn default_my_tasks_query() -> String {
     "is:human is:open".into()
 }
@@ -164,6 +174,39 @@ pub struct GuiConfig {
     /// The saved filters, in sidebar order (G-85).
     #[serde(default)]
     pub views: Vec<SavedView>,
+    /// The keys of the pinned projects (G-93). They show in the PINNED section of the sidebar.
+    #[serde(default)]
+    pub pinned: Vec<String>,
+    /// The project groups, in sidebar order (G-93).
+    #[serde(default)]
+    pub groups: Vec<ProjectGroup>,
+    /// Post a macOS notification when a card goes to a status that waits for the user (G-94).
+    #[serde(default = "default_true")]
+    pub notifications: bool,
+    /// Show the count of the waiting cards on the Dock icon (G-94).
+    #[serde(default = "default_true")]
+    pub dock_badge: bool,
+    /// Show the text counters next to the menu bar icon (G-94). The icon stays.
+    #[serde(default = "default_true")]
+    pub menubar_counters: bool,
+    /// The font size of the terminals in points (G-94). `terminal_font_size()` clamps it.
+    #[serde(default = "default_terminal_font_size")]
+    pub terminal_font_size: f32,
+    /// The seconds with no output until a terminal is idle (G-94). `terminal_idle()` clamps it.
+    #[serde(default = "default_terminal_idle_s")]
+    pub terminal_idle_s: u64,
+}
+
+/// The limits of the terminal settings (G-94).
+pub const TERMINAL_FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=20.0;
+pub const TERMINAL_IDLE_SECONDS: std::ops::RangeInclusive<u64> = 2..=60;
+
+fn default_terminal_font_size() -> f32 {
+    13.
+}
+
+fn default_terminal_idle_s() -> u64 {
+    5
 }
 
 impl Default for GuiConfig {
@@ -185,6 +228,13 @@ impl Default for GuiConfig {
             activity_seen_at: None,
             terminal_app: TerminalApp::default(),
             views: Vec::new(),
+            pinned: Vec::new(),
+            groups: Vec::new(),
+            notifications: true,
+            dock_badge: true,
+            menubar_counters: true,
+            terminal_font_size: default_terminal_font_size(),
+            terminal_idle_s: default_terminal_idle_s(),
         }
     }
 }
@@ -226,6 +276,88 @@ impl GuiConfig {
             None => self.views.push(view),
         }
         Ok(())
+    }
+
+    /// The font size of the terminals, in `TERMINAL_FONT_SIZES`. A bad value gives the default.
+    pub fn terminal_font_size(&self) -> f32 {
+        let size = self.terminal_font_size;
+        if size.is_finite() {
+            size.clamp(*TERMINAL_FONT_SIZES.start(), *TERMINAL_FONT_SIZES.end())
+        } else {
+            default_terminal_font_size()
+        }
+    }
+
+    /// The time with no output until a terminal is idle, in `TERMINAL_IDLE_SECONDS`.
+    pub fn terminal_idle(&self) -> std::time::Duration {
+        let s = self.terminal_idle_s.clamp(*TERMINAL_IDLE_SECONDS.start(), *TERMINAL_IDLE_SECONDS.end());
+        std::time::Duration::from_secs(s)
+    }
+
+    /// Adds the group `name`, or renames the group `old` to `name` (G-93).
+    /// The name must not be empty and must be unique.
+    pub fn save_group(&mut self, old: Option<&str>, name: &str) -> Result<(), Error> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("the group name cannot be empty".into()));
+        }
+        if self.groups.iter().any(|g| g.name == name && Some(g.name.as_str()) != old) {
+            return Err(Error::Invalid(format!("a group with the name '{name}' exists")));
+        }
+        match old.and_then(|old| self.groups.iter_mut().find(|g| g.name == old)) {
+            Some(g) => g.name = name.to_string(),
+            None => self.groups.push(ProjectGroup { name: name.to_string(), projects: Vec::new(), collapsed: false }),
+        }
+        Ok(())
+    }
+
+    /// Removes the group `name`. Its projects go to no group.
+    pub fn remove_group(&mut self, name: &str) {
+        self.groups.retain(|g| g.name != name);
+    }
+
+    /// Moves the group `name` one place up (`delta` < 0) or down (`delta` > 0).
+    pub fn move_group(&mut self, name: &str, delta: i32) {
+        let Some(i) = self.groups.iter().position(|g| g.name == name) else { return };
+        let j = i as i64 + delta.signum() as i64;
+        if (0..self.groups.len() as i64).contains(&j) {
+            self.groups.swap(i, j as usize);
+        }
+    }
+
+    /// Puts the project `key` in the group `group`. `None` = no group.
+    pub fn set_group(&mut self, key: &str, group: Option<&str>) {
+        for g in &mut self.groups {
+            g.projects.retain(|k| k != key);
+        }
+        if let Some(g) = group.and_then(|name| self.groups.iter_mut().find(|g| g.name == name)) {
+            g.projects.push(key.to_string());
+        }
+    }
+
+    /// The name of the group of the project `key`, or `None`.
+    pub fn group_of(&self, key: &str) -> Option<&str> {
+        self.groups.iter().find(|g| g.projects.iter().any(|k| k == key)).map(|g| g.name.as_str())
+    }
+
+    pub fn is_pinned(&self, key: &str) -> bool {
+        self.pinned.iter().any(|k| k == key)
+    }
+
+    /// Pins the project `key`, or unpins it when it is pinned.
+    pub fn toggle_pin(&mut self, key: &str) {
+        if self.is_pinned(key) {
+            self.pinned.retain(|k| k != key);
+        } else {
+            self.pinned.push(key.to_string());
+        }
+    }
+
+    /// Removes the project `key` from the pins, the groups and the columns (after a delete).
+    pub fn forget_project(&mut self, key: &str) {
+        self.pinned.retain(|k| k != key);
+        self.set_group(key, None);
+        self.columns.remove(key);
     }
 
     /// The visible columns of the project `key`, in order. `None` gives `Status::ALL`.
@@ -368,8 +500,13 @@ pub fn path(dir: &Path) -> PathBuf {
 pub fn load(dir: &Path) -> Result<Config, Error> {
     let file = path(dir);
     let error = match std::fs::read_to_string(&file) {
-        Ok(text) => match toml::from_str(&text) {
-            Ok(config) => return Ok(config),
+        Ok(text) => match toml::from_str::<Config>(&text) {
+            Ok(mut config) => {
+                for view in &mut config.gui.views {
+                    view.query = rename_closed(&view.query);
+                }
+                return Ok(config);
+            }
             Err(e) => e.to_string(),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
@@ -385,6 +522,22 @@ pub fn load(dir: &Path) -> Result<Config, Error> {
         Err(_) => String::new(),
     };
     Err(Error::Invalid(format!("{}: {error}{note}", file.display())))
+}
+
+/// Changes the old status `closed` to `archived` in the `status:` terms of a saved query (P-31).
+fn rename_closed(query: &str) -> String {
+    query
+        .split(' ')
+        .map(|word| match word.trim_start_matches('-').strip_prefix("status:") {
+            Some(values) => {
+                let head = &word[..word.len() - values.len()];
+                let values: Vec<&str> = values.split(',').map(|v| if v == "closed" { "archived" } else { v }).collect();
+                format!("{head}{}", values.join(","))
+            }
+            None => word.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Writes `config.toml` to `dir`. Creates `dir` if it does not exist.
@@ -492,6 +645,71 @@ terminal_app = \"ghostty\"\n[[gui.views]]\nname = \"A\"\nquery = \"is:open\"\n",
         assert!(cfg.gui.celebrations);
         let cfg: Config = toml::from_str("[gui]\ncelebrations = false\n").unwrap();
         assert!(!cfg.gui.celebrations);
+    }
+
+    #[test]
+    fn saved_views_rename_closed() {
+        assert_eq!(
+            rename_closed("tag:a -status:done,closed status:closed"),
+            "tag:a -status:done,archived status:archived"
+        );
+        assert_eq!(rename_closed("closed status:todo"), "closed status:todo");
+    }
+
+    #[test]
+    fn project_groups_and_pins() {
+        let mut gui = GuiConfig::default();
+        gui.save_group(None, " Work ").unwrap();
+        gui.save_group(None, "Home").unwrap();
+        assert!(gui.save_group(None, "Work").unwrap_err().to_string().contains("exists"));
+        assert!(gui.save_group(None, " ").is_err());
+        gui.set_group("api", Some("Work"));
+        gui.set_group("api", Some("Home"));
+        assert_eq!(gui.group_of("api"), Some("Home"));
+        assert!(gui.groups[0].projects.is_empty());
+        gui.save_group(Some("Home"), "Personal").unwrap();
+        assert_eq!(gui.group_of("api"), Some("Personal"));
+        gui.move_group("Personal", -1);
+        assert_eq!(gui.groups[0].name, "Personal");
+        gui.move_group("Personal", -1);
+        assert_eq!(gui.groups[0].name, "Personal");
+        gui.toggle_pin("api");
+        assert!(gui.is_pinned("api"));
+        gui.columns.insert("api".into(), vec![Status::Todo]);
+        gui.forget_project("api");
+        assert!(!gui.is_pinned("api") && gui.group_of("api").is_none() && gui.columns.is_empty());
+        gui.set_group("web", Some("Work"));
+        gui.remove_group("Work");
+        assert_eq!(gui.group_of("web"), None);
+        assert_eq!(gui.groups.len(), 1);
+    }
+
+    #[test]
+    fn notification_and_terminal_settings() {
+        // An old file has none of the keys: the defaults apply.
+        let cfg: Config = toml::from_str("[gui]\ntheme = \"dark\"\n").unwrap();
+        assert!(cfg.gui.notifications && cfg.gui.dock_badge && cfg.gui.menubar_counters);
+        assert_eq!(cfg.gui.terminal_font_size(), 13.);
+        assert_eq!(cfg.gui.terminal_idle().as_secs(), 5);
+        assert_eq!(cfg.gui, GuiConfig { theme: ThemeChoice::Dark, ..GuiConfig::default() });
+        // A bad hand edit is clamped.
+        let mut gui = GuiConfig { terminal_font_size: 99., terminal_idle_s: 0, ..GuiConfig::default() };
+        assert_eq!(gui.terminal_font_size(), 20.);
+        assert_eq!(gui.terminal_idle().as_secs(), 2);
+        gui.terminal_font_size = f32::NAN;
+        assert_eq!(gui.terminal_font_size(), 13.);
+    }
+
+    #[test]
+    fn load_groups_and_pins() {
+        let text =
+            "[gui]\npinned = [\"api\"]\n\n[[gui.groups]]\nname = \"Work\"\nprojects = [\"web\"]\ncollapsed = true\n";
+        let cfg: Config = toml::from_str(text).unwrap();
+        assert_eq!(cfg.gui.pinned, vec!["api".to_string()]);
+        assert_eq!(
+            cfg.gui.groups,
+            vec![ProjectGroup { name: "Work".into(), projects: vec!["web".into()], collapsed: true }]
+        );
     }
 
     #[test]

@@ -38,7 +38,17 @@ pub struct WaitingCard {
 
 /// The values of one `update`: the cards of the menu, one counter for each status that waits for
 /// the user, and the format of the counters.
-type Shown = (Vec<WaitingCard>, Vec<(Status, usize)>, Vec<(u64, String)>, MenuBarFormat);
+type Shown = (Vec<WaitingCard>, Vec<(Status, usize)>, Vec<(u64, String)>, Look);
+
+/// How the item and the Dock show the counts (G-75, G-94).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub format: MenuBarFormat,
+    /// Show the text counters next to the icon.
+    pub counters: bool,
+    /// Show the count on the Dock icon.
+    pub badge: bool,
+}
 
 /// The prefix of the represented object of a terminal item: `terminal:<id>` (G-88).
 const TERMINAL_PREFIX: &str = "terminal:";
@@ -180,13 +190,7 @@ pub fn hide_main(cx: &mut App) {
 /// waits for the user, in board order. A call with the values of the last call changes nothing.
 /// `bells` has the ID and the name of each terminal that rang the bell (G-88): the badge counts
 /// them and the menu has one item for each.
-pub fn update(
-    waiting: &[WaitingCard],
-    counts: &[(Status, usize)],
-    bells: &[(u64, String)],
-    format: MenuBarFormat,
-    cx: &mut App,
-) {
+pub fn update(waiting: &[WaitingCard], counts: &[(Status, usize)], bells: &[(u64, String)], look: Look, cx: &mut App) {
     if !cx.has_global::<MenuBar>() {
         return;
     }
@@ -194,7 +198,7 @@ pub fn update(
         .global::<MenuBar>()
         .shown
         .as_ref()
-        .is_some_and(|(cards, shown, b, f)| cards == waiting && shown == counts && b == bells && *f == format);
+        .is_some_and(|(cards, shown, b, f)| cards == waiting && shown == counts && b == bells && *f == look);
     if same {
         return;
     }
@@ -204,11 +208,12 @@ pub fn update(
         return;
     };
 
-    let (title, tooltip) = counters(counts, format);
+    let (title, tooltip) = counters(counts, look.format);
+    let title = if look.counters { title } else { String::new() };
     bar.button.setTitle(&NSString::from_str(&title));
     bar.button.setToolTip(Some(&NSString::from_str(&tooltip)));
     let total = count + bells.len();
-    let badge = (total > 0).then(|| NSString::from_str(&total.to_string()));
+    let badge = (look.badge && total > 0).then(|| NSString::from_str(&total.to_string()));
     NSApplication::sharedApplication(mtm).dockTile().setBadgeLabel(badge.as_deref());
 
     bar.menu.removeAllItems();
@@ -228,7 +233,7 @@ pub fn update(
     bar.menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_item(&bar.menu, &bar.target, "Show Kartaro", TAG_SHOW, None, mtm);
     add_item(&bar.menu, &bar.target, "Quit Kartaro", TAG_QUIT, None, mtm);
-    bar.shown = Some((waiting.to_vec(), counts.to_vec(), bells.to_vec(), format));
+    bar.shown = Some((waiting.to_vec(), counts.to_vec(), bells.to_vec(), look));
 }
 
 /// The title and the tooltip of the item. The title has one counter for each status with cards,
@@ -259,7 +264,7 @@ fn code(status: Status) -> &'static str {
         Status::AwaitingHuman => "A",
         Status::Review => "R",
         Status::Done => "✓",
-        Status::Closed => "C",
+        Status::Archived => "X",
     }
 }
 
@@ -756,7 +761,7 @@ mod tests {
     #[test]
     fn each_status_has_its_code() {
         let codes: Vec<&str> = Status::ALL.into_iter().map(code).collect();
-        assert_eq!(codes, ["B", "T", "D", "A", "R", "✓", "C"]);
+        assert_eq!(codes, ["B", "T", "D", "A", "R", "✓", "X"]);
     }
 
     #[test]

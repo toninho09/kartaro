@@ -1576,3 +1576,25 @@ fn next_task_skips_a_parent_with_open_subtasks() {
     let got = s.next_task("claude", pid(&s), "").unwrap().unwrap();
     assert_eq!(got.title, "child");
 }
+
+#[test]
+fn delete_archived_removes_only_the_archived_tasks_of_the_project() {
+    let mut s = setup();
+    let keep = add(&mut s, "keep", |_| {});
+    let old = add(&mut s, "old", |_| {});
+    let child = add(&mut s, "child", |n| n.parent = Some(old.reference.clone()));
+    let old2 = add(&mut s, "old2", |_| {});
+    for t in [&old, &old2] {
+        s.update_task(&Actor::Human, &t.reference, TaskUpdate { status: Some(Status::Archived), ..Default::default() })
+            .unwrap();
+    }
+    assert!(s.delete_archived(&agent("claude"), pid(&s)).is_err());
+    let seq = s.last_seq().unwrap();
+    assert_eq!(s.delete_archived(&Actor::Human, pid(&s)).unwrap(), 2);
+    assert!(s.task(&keep.reference).is_ok());
+    for t in [&old, &child, &old2] {
+        assert!(s.task(&t.reference).is_err());
+    }
+    let events = s.events_since(seq).unwrap().unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "task.deleted").count(), 3);
+}

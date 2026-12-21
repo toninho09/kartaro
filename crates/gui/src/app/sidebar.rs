@@ -5,60 +5,22 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Hsla, SharedString, Window, div, linear_color_stop, linear_gradient, px,
 };
+use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
 
 use super::detail::{RunTarget, mode_label};
 use super::palette::Cmd;
+use super::projects::Section;
 use super::{KartaroApp, SIDEBAR_W, Scope, count_pill, tooltip_text};
 use crate::theme;
 use kartaro_core::config::RunMode;
 
 impl KartaroApp {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut projects = v_flex().gap_px();
-        // The keys in display order. A drop shows the line on the side where the project goes.
-        let order: Vec<String> = self.projects.iter().map(|p| p.key.clone()).collect();
         let muted = cx.theme().muted_foreground;
         let section_color = muted.opacity(0.8);
-        for p in &self.projects {
-            let mark = project_mark(p, 20.);
-            let drag = DraggedProject { key: p.key.clone().into(), name: p.name.clone().into() };
-            let target = p.key.clone();
-            let drop_target = target.clone();
-            let drop_order = order.clone();
-            let weak = cx.entity().downgrade();
-            let menu_key = p.key.clone();
-            let menu_name = p.name.clone();
-            projects = projects.child(
-                nav_item(
-                    ("project", p.id as u64).into(),
-                    mark.into_any_element(),
-                    p.name.clone(),
-                    Some((p.open_tasks.max(0) as usize, muted)),
-                    self.scope == Some(Scope::Project(p.id)),
-                    Cmd::Project(p.id),
-                    cx,
-                )
-                .when(p.paused, |d| d.tooltip(tooltip_text("Agents paused")))
-                .on_drag(drag, |d: &DraggedProject, _, _, cx| cx.new(|_| ProjectDragPreview(d.name.clone())))
-                .drag_over::<DraggedProject>(move |s, d: &DraggedProject, _, cx| {
-                    // A project from above goes after the target: the line shows at the bottom.
-                    let above = drop_order.iter().position(|k| k.as_str() == d.key.as_ref())
-                        < drop_order.iter().position(|k| k == &drop_target);
-                    (if above { s.border_b_2() } else { s.border_t_2() }).border_color(cx.theme().drag_border)
-                })
-                .on_drop(cx.listener(move |this, d: &DraggedProject, _, cx| {
-                    let dragged: &str = &d.key;
-                    if dragged != target {
-                        this.reorder_project(dragged, Some(target.as_str()), cx);
-                    }
-                }))
-                .context_menu(move |menu, window, cx| {
-                    project_menu(menu, menu_key.clone(), menu_name.clone(), weak.clone(), window, cx)
-                }),
-            );
-        }
+        let projects = self.render_project_sections(section_color, cx);
         let end_drop = h_flex()
             .id("projects-end")
             .h(px(12.))
@@ -66,6 +28,7 @@ impl KartaroApp {
             .on_drop(cx.listener(|this, d: &DraggedProject, _, cx| {
                 let dragged: &str = &d.key;
                 this.reorder_project(dragged, None, cx);
+                this.place_project(dragged, &Section::Ungrouped, cx);
             }));
         let new_project = plain_item("project-new", IconName::Plus.into(), "New project", cx)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_project_form(window, cx)));
@@ -151,16 +114,31 @@ impl KartaroApp {
                         Cmd::MyTasks,
                         cx,
                     ))
-                    .children(views)
-                    .child(section("PROJECTS"))
-                    .child(projects)
-                    .child(end_drop)
-                    .child(div().pt_0p5().child(new_project))
-                    // The terminals of the window (G-87).
-                    .child(section("TERMINALS"))
-                    .children(terminals)
-                    .child(div().pt_0p5().child(new_terminal))
-                    .child(div().flex_1())
+                    // With many projects the list scrolls. Settings stays at the bottom.
+                    .child(
+                        v_flex()
+                            .id("sidebar-list")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .gap_0p5()
+                            .children(views)
+                            .child(
+                                div().pt_4().child(
+                                    Input::new(&self.project_search)
+                                        .small()
+                                        .prefix(Icon::new(IconName::Search).xsmall().text_color(muted))
+                                        .cleanable(true),
+                                ),
+                            )
+                            .children(projects)
+                            .child(end_drop)
+                            .child(div().pt_0p5().child(new_project))
+                            // The terminals of the window (G-87).
+                            .child(section("TERMINALS"))
+                            .children(terminals)
+                            .child(div().pt_0p5().child(new_terminal)),
+                    )
                     .child(
                         div().pb_2().child(
                             plain_item("settings", IconName::Settings2.into(), "Settings", cx).on_click(
@@ -173,6 +151,113 @@ impl KartaroApp {
 }
 
 impl KartaroApp {
+    /// The project sections of the sidebar (G-93): PINNED (only with pins), each group and PROJECTS.
+    /// A search hides the sections with no match. A collapsed group shows only its header.
+    fn render_project_sections(&self, section_color: Hsla, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // The keys in display order. A drop shows the line on the side where the project goes.
+        let order: Vec<String> = self.projects.iter().map(|p| p.key.clone()).collect();
+        let searching = !self.project_query(cx).is_empty();
+        let weak = cx.entity().downgrade();
+        let mut items = Vec::new();
+        for (i, (section, list)) in self.project_sections(cx).into_iter().enumerate() {
+            if list.is_empty() && (searching || section == Section::Pinned) {
+                continue;
+            }
+            let group = match &section {
+                Section::Group(name) => self.config.gui.groups.iter().find(|g| &g.name == name),
+                _ => None,
+            };
+            let collapsed = group.is_some_and(|g| g.collapsed) && !searching;
+            let label: SharedString = match &section {
+                Section::Pinned => "PINNED".into(),
+                Section::Group(name) => name.to_uppercase().into(),
+                Section::Ungrouped => "PROJECTS".into(),
+            };
+            let drop_section = section.clone();
+            let header = h_flex()
+                .id(("project-section", i))
+                .gap_1()
+                .px_2()
+                .pt_5()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(section_color)
+                .drag_over::<DraggedProject>(|s, _, _, cx| s.text_color(cx.theme().drag_border))
+                .on_drop(
+                    cx.listener(move |this, d: &DraggedProject, _, cx| this.place_project(&d.key, &drop_section, cx)),
+                );
+            let header = match group {
+                Some(g) => {
+                    let (name, menu_name, weak) = (g.name.clone(), g.name.clone(), weak.clone());
+                    let chevron = if collapsed { IconName::ChevronRight } else { IconName::ChevronDown };
+                    header
+                        .cursor_pointer()
+                        .child(Icon::new(chevron).xsmall())
+                        .child(div().flex_1().truncate().child(label))
+                        .child(list.len().to_string())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(&name, cx)))
+                        .context_menu(move |menu, _, _| group_menu(menu, menu_name.clone(), weak.clone()))
+                        .into_any_element()
+                }
+                None => header.child(label).into_any_element(),
+            };
+            items.push(header);
+            if !collapsed {
+                for p in list {
+                    items.push(self.project_row(p, &section, &order, cx).into_any_element());
+                }
+            }
+        }
+        items
+    }
+
+    /// One project row: the click opens the board, a drag reorders the projects and moves the
+    /// project to the section of the row, the right click opens the project menu.
+    fn project_row(
+        &self,
+        p: &kartaro_core::Project,
+        section: &Section,
+        order: &[String],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let muted = cx.theme().muted_foreground;
+        let drag = DraggedProject { key: p.key.clone().into(), name: p.name.clone().into() };
+        let target = p.key.clone();
+        let drop_target = target.clone();
+        let drop_order = order.to_vec();
+        let drop_section = section.clone();
+        let weak = cx.entity().downgrade();
+        let (menu_key, menu_name) = (p.key.clone(), p.name.clone());
+        nav_item(
+            ("project", p.id as u64).into(),
+            project_mark(p, 20.).into_any_element(),
+            p.name.clone(),
+            Some((p.open_tasks.max(0) as usize, muted)),
+            self.scope == Some(Scope::Project(p.id)),
+            Cmd::Project(p.id),
+            cx,
+        )
+        .when(p.paused, |d| d.tooltip(tooltip_text("Agents paused")))
+        .on_drag(drag, |d: &DraggedProject, _, _, cx| cx.new(|_| ProjectDragPreview(d.name.clone())))
+        .drag_over::<DraggedProject>(move |s, d: &DraggedProject, _, cx| {
+            // A project from above goes after the target: the line shows at the bottom.
+            let above = drop_order.iter().position(|k| k.as_str() == d.key.as_ref())
+                < drop_order.iter().position(|k| k == &drop_target);
+            (if above { s.border_b_2() } else { s.border_t_2() }).border_color(cx.theme().drag_border)
+        })
+        .on_drop(cx.listener(move |this, d: &DraggedProject, _, cx| {
+            let dragged: &str = &d.key;
+            if dragged != target {
+                this.reorder_project(dragged, Some(target.as_str()), cx);
+                this.place_project(dragged, &drop_section, cx);
+            }
+        }))
+        .context_menu(move |menu, window, cx| {
+            project_menu(menu, menu_key.clone(), menu_name.clone(), weak.clone(), window, cx)
+        })
+    }
+
     /// One sidebar item for each saved filter, with its count and a context menu (G-85).
     fn render_view_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let muted = cx.theme().muted_foreground;
@@ -204,7 +289,7 @@ impl KartaroApp {
 }
 
 /// The labels of `PROJECT_COLORS` (G-62).
-const COLOR_NAMES: [&str; 8] = ["Accent", "Green", "Orange", "Red", "Cyan", "Purple", "Yellow", "Gray"];
+pub(super) const COLOR_NAMES: [&str; 8] = ["Accent", "Green", "Orange", "Red", "Cyan", "Purple", "Yellow", "Gray"];
 
 // Each color of the core has a label.
 const _: () = assert!(COLOR_NAMES.len() == kartaro_core::PROJECT_COLORS.len());
@@ -236,6 +321,35 @@ fn project_menu(
         this.open_rename_project(key.to_string(), name.clone(), window, cx)
     });
     menu = menu.item(PopupMenuItem::new("Rename…").on_click(rename));
+
+    // Pin and group (G-93).
+    let (pinned, groups) = app
+        .upgrade()
+        .map(|a| {
+            let gui = &a.read(cx).config.gui;
+            (gui.is_pinned(&key), gui.groups.iter().map(|g| g.name.clone()).collect::<Vec<_>>())
+        })
+        .unwrap_or_default();
+    let pin = project_action(&app, &key, |this, key, _, cx| this.toggle_pin(key, cx));
+    menu = menu.item(PopupMenuItem::new(if pinned { "Unpin" } else { "Pin" }).on_click(pin));
+    let group_app = app.clone();
+    let group_key = key.clone();
+    menu = menu.submenu("Move to group", window, cx, move |mut menu, _, _| {
+        for name in &groups {
+            let section = Section::Group(name.clone());
+            let run =
+                project_action(&group_app, &group_key, move |this, key, _, cx| this.place_project(key, &section, cx));
+            menu = menu.item(PopupMenuItem::new(name.clone()).on_click(run));
+        }
+        let new = project_action(&group_app, &group_key, |this, key, window, cx| {
+            this.open_group_dialog(None, Some(key.to_string()), window, cx)
+        });
+        let none =
+            project_action(&group_app, &group_key, |this, key, _, cx| this.place_project(key, &Section::Ungrouped, cx));
+        menu.separator()
+            .item(PopupMenuItem::new("New group…").on_click(new))
+            .item(PopupMenuItem::new("No group").on_click(none))
+    });
 
     // "Run agent" (G-91): the agent starts in the repo folder with no prompt. A headless run needs
     // a prompt, so the menu has only the terminal modes.
@@ -278,7 +392,7 @@ fn project_menu(
     });
 
     let color_app = app.clone();
-    let color_key = key;
+    let color_key = key.clone();
     menu = menu.submenu("Color", window, cx, move |mut menu, _, _| {
         let from_key = project_action(&color_app, &color_key, |this, key, _, cx| this.save_project_color(key, "", cx));
         menu = menu.item(PopupMenuItem::new("From key").on_click(from_key));
@@ -289,7 +403,23 @@ fn project_menu(
         }
         menu
     });
-    menu
+    let delete = project_action(&app, &key, |this, key, window, cx| this.open_delete_project(key, window, cx));
+    menu.separator().item(PopupMenuItem::new("Delete project…").on_click(delete))
+}
+
+/// The context menu of a group (G-93): rename, move up or down, delete.
+fn group_menu(menu: PopupMenu, name: String, app: gpui::WeakEntity<KartaroApp>) -> PopupMenu {
+    let action =
+        |run: fn(&mut KartaroApp, &str, &mut Window, &mut Context<KartaroApp>)| project_action(&app, &name, run);
+    menu.item(
+        PopupMenuItem::new("Rename…").on_click(action(|this, name, window, cx| {
+            this.open_group_dialog(Some(name.to_string()), None, window, cx)
+        })),
+    )
+    .item(PopupMenuItem::new("Move up").on_click(action(|this, name, _, cx| this.move_group(name, -1, cx))))
+    .item(PopupMenuItem::new("Move down").on_click(action(|this, name, _, cx| this.move_group(name, 1, cx))))
+    .separator()
+    .item(PopupMenuItem::new("Delete group").on_click(action(|this, name, _, cx| this.remove_group(name, cx))))
 }
 
 /// A sidebar row: icon and label. The caller adds the click handler.

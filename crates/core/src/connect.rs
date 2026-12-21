@@ -125,7 +125,11 @@ pub(crate) fn quote(word: &str) -> String {
 /// The config file of `target`. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` change the folder,
 /// as in the CLIs. Without `HOME` and without these variables, the file is not known.
 pub fn config_file(target: &ConnectTarget) -> Option<PathBuf> {
-    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    config_file_with(target, |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from))
+}
+
+/// `config_file` with `var` to read the environment variables.
+fn config_file_with(target: &ConnectTarget, var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let custom = match target.bin {
         "claude" => var("CLAUDE_CONFIG_DIR").map(|d| d.join(".claude.json")),
         "codex" => var("CODEX_HOME").map(|d| d.join("config.toml")),
@@ -385,5 +389,107 @@ mod tests {
         assert_eq!(find_on_path("tool", &path), Some(bin));
         assert_eq!(find_on_path("other", &path), None);
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn state_labels() {
+        assert_eq!(ConnectState::Connected.label(), "Connected");
+        assert_eq!(ConnectState::NotConnected.label(), "Not connected");
+        assert_eq!(ConnectState::Unknown.label(), "Unknown");
+    }
+
+    #[test]
+    fn config_file_follows_the_variables() {
+        let vars = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| PathBuf::from(v))
+        };
+        let claude = target(".claude.json");
+        let codex = target(".codex/config.toml");
+        let gemini = target(".gemini/settings.json");
+        let opencode = target(".config/opencode/opencode.json");
+        let home = vars(&[("HOME", "/h")]);
+        assert_eq!(config_file_with(&claude, home), Some(PathBuf::from("/h/.claude.json")));
+        assert_eq!(config_file_with(&gemini, home), Some(PathBuf::from("/h/.gemini/settings.json")));
+        let custom =
+            vars(&[("HOME", "/h"), ("CLAUDE_CONFIG_DIR", "/c"), ("CODEX_HOME", "/x"), ("XDG_CONFIG_HOME", "/g")]);
+        assert_eq!(config_file_with(&claude, custom), Some(PathBuf::from("/c/.claude.json")));
+        assert_eq!(config_file_with(&codex, custom), Some(PathBuf::from("/x/config.toml")));
+        assert_eq!(config_file_with(&opencode, custom), Some(PathBuf::from("/g/opencode/opencode.json")));
+        assert_eq!(config_file_with(&gemini, custom), Some(PathBuf::from("/h/.gemini/settings.json")));
+        assert_eq!(config_file_with(&claude, vars(&[])), None);
+    }
+
+    #[test]
+    fn a_folder_as_config_file_is_unknown() {
+        let home = dir("folder");
+        let claude = target(".claude.json");
+        std::fs::create_dir_all(home.join(".claude.json")).unwrap();
+        assert_eq!(status(&claude, &home), ConnectState::Unknown);
+        // A config file that is not a JSON object.
+        std::fs::remove_dir_all(home.join(".claude.json")).unwrap();
+        std::fs::write(home.join(".claude.json"), "[1]").unwrap();
+        assert_eq!(status(&claude, &home), ConnectState::Unknown);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn opencode_config_with_an_unexpected_format() {
+        let home = dir("opencode-format");
+        let file = home.join("opencode.json");
+        std::fs::write(&file, "[]").unwrap();
+        assert!(add_opencode_server(&file, "/bin/kartaro").unwrap_err().contains("unexpected format"));
+        std::fs::write(&file, r#"{"mcp": []}"#).unwrap();
+        assert!(add_opencode_server(&file, "/bin/kartaro").unwrap_err().contains("unexpected format"));
+        // A folder in the place of the file cannot be read.
+        let folder = home.join("folder.json");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(add_opencode_server(&folder, "/bin/kartaro").is_err());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Writes an executable shell script `name` in `dir`.
+    #[cfg(unix)]
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let file = dir.join(name);
+        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn register_runs_the_cli_and_gives_its_error() {
+        let home = dir("register");
+        let claude = target(".claude.json");
+        let ok = script(&home, "ok", "exit 0");
+        assert_eq!(register(&claude, &ok, "/bin/kartaro", "/usr/bin:/bin"), Ok(()));
+        let failed = script(&home, "failed", "echo 'kartaro exists' >&2\necho 'second line' >&2\nexit 1");
+        assert_eq!(register(&claude, &failed, "/bin/kartaro", "/usr/bin:/bin"), Err("kartaro exists".into()));
+        let silent = script(&home, "silent", "exit 3");
+        assert!(register(&claude, &silent, "/bin/kartaro", "/usr/bin:/bin").unwrap_err().contains('3'));
+        assert!(register(&claude, &home.join("missing"), "/bin/kartaro", "").is_err());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn output_with_limit_stops_a_slow_command() {
+        let mut slow = Command::new("/bin/sleep");
+        slow.arg("5");
+        let started = Instant::now();
+        assert!(output_with_limit(slow, Duration::from_millis(50)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let mut fast = Command::new("/bin/echo");
+        fast.arg("hi");
+        assert_eq!(output_with_limit(fast, Duration::from_secs(5)).unwrap().stdout, b"hi\n");
+    }
+
+    #[test]
+    fn login_shell_path_keeps_the_process_path() {
+        let path = login_shell_path();
+        for part in std::env::var("PATH").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
+            assert!(path.split(':').any(|p| p == part), "{part} is not in {path}");
+        }
+        assert_eq!(path.split(':').count(), path.split(':').collect::<std::collections::HashSet<_>>().len());
     }
 }

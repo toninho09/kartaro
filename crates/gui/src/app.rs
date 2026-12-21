@@ -10,6 +10,7 @@ mod dialogs;
 mod floating;
 mod inbox;
 pub(crate) mod palette;
+mod projects;
 pub(crate) mod question;
 pub(crate) mod quick_add;
 mod selection;
@@ -91,6 +92,8 @@ const POLL: Duration = Duration::from_millis(50);
 /// The time a toast stays on the screen.
 const TOAST: Duration = Duration::from_secs(6);
 const SIDEBAR_W: f32 = 220.;
+/// The Archived column shows this many cards when its search is empty (G-92).
+pub(super) const ARCHIVED_SHOWN: usize = 10;
 /// The scroll bench (`--bench-scroll`): the duration and the pixels of each frame.
 const BENCH_DURATION: Duration = Duration::from_secs(3);
 const BENCH_STEP: f32 = 240.;
@@ -166,8 +169,14 @@ fn unix_us() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_micros()).unwrap_or(0)
 }
 
+/// Sets the terminal settings of `config.toml` for all terminals (G-94).
+pub fn set_terminal_prefs(gui: &config::GuiConfig, cx: &mut gpui::App) {
+    cx.set_global(crate::terminal::TerminalPrefs { font_size: gui.terminal_font_size(), idle: gui.terminal_idle() });
+}
+
 pub fn bindings() -> Vec<KeyBinding> {
-    let board = Some("Board");
+    // A text field in the board (the search of Archived, G-92) gets its keys, not the shortcuts.
+    let board = Some("Board && !Input");
     vec![
         KeyBinding::new("k", Up, board),
         KeyBinding::new("j", Down, board),
@@ -255,7 +264,6 @@ pub struct KartaroApp {
     agent_names: Vec<String>,
     /// The data of the Settings dialog. A reload reads them only while the dialog is open.
     archived_projects: Vec<Project>,
-    project_task_counts: HashMap<i64, usize>,
     settings_open: bool,
     scope: Option<Scope>,
     group_by: GroupBy,
@@ -321,8 +329,6 @@ pub struct KartaroApp {
     project_subs: Vec<Subscription>,
     /// The first click on "Delete" sets this flag. The second click deletes.
     confirm_delete: bool,
-    /// The first click on "Delete project" sets this flag. The second click deletes.
-    confirm_delete_project: bool,
     /// The ID of the comment that is in edit mode.
     editing_comment: Option<i64>,
     /// The comment ID whose Delete button was clicked once. The next click deletes.
@@ -371,6 +377,14 @@ pub struct KartaroApp {
     view_counts: Vec<usize>,
     /// The saved filter that the dialog changes: `Some(None)` saves a new filter (G-85).
     view_edit: Option<Option<String>>,
+    /// The sidebar search of the projects (G-93).
+    project_search: Entity<InputState>,
+    /// The group dialog: the group to rename (`None` = new) and the project for the new group (G-93).
+    group_edit: Option<(Option<String>, Option<String>)>,
+    group_name_input: Entity<InputState>,
+    /// The project of the delete dialog and the field for its key (G-93).
+    delete_project: Option<projects::DeleteProject>,
+    delete_key_input: Entity<InputState>,
     view_name_input: Entity<InputState>,
     view_query_input: Entity<InputState>,
     /// The number of cards in `doing` of the current project, without the filter (P-17).
@@ -383,12 +397,16 @@ pub struct KartaroApp {
     activity_filter: activity::ActivityFilter,
     /// `true` while the Quick add shortcut field waits for the keys (G-57).
     shortcut_recording: bool,
-    /// The action that the confirmation dialog of a Done or Closed column runs (G-58).
-    column_action: Option<dialogs::ColumnAction>,
+    /// The action that the confirmation dialog of a Done or Archived column runs (G-58).
+    column_action: Option<(dialogs::ColumnAction, usize)>,
     /// The project that the rename dialog changes (G-62).
     project_edit_key: Option<String>,
-    /// Show the Agents section first when Settings opens from the empty state (G-45).
-    settings_agents_first: bool,
+    /// The page that Settings shows (G-94).
+    settings_page: settings::SettingsPage,
+    /// Open Settings again after the save of a dialog that the Sidebar page opened (G-94).
+    settings_return: bool,
+    terminal_font_input: Entity<InputState>,
+    terminal_idle_input: Entity<InputState>,
     /// One prompt field per agent of the board for "Send to agent" (G-46).
     prompt_inputs: Vec<(String, Entity<InputState>)>,
     /// The "Run agent" command fields in Settings, one pair (terminal, headless) per CLI (G-86).
@@ -397,8 +415,12 @@ pub struct KartaroApp {
     custom_agent_input: Entity<InputState>,
     /// The floating card window: handle and view (G-48).
     floating: Option<(gpui::AnyWindowHandle, Entity<floating::FloatingWindow>)>,
-    /// Done and Closed columns opened in this session (G-50).
+    /// Done and Archived columns opened in this session (G-50).
     open_collapsed: HashSet<Status>,
+    /// The search field of the Archived column (G-92).
+    pub(super) archive_search: Entity<InputState>,
+    /// The number of archived cards of the view before the limit of 10 and the column search (G-92).
+    pub(super) archived_total: usize,
     /// The number of cards of the current view without the search filter (G-36).
     filter_total: usize,
     /// The agent CLI rows of Settings → Agents (G-40).
@@ -449,13 +471,19 @@ impl KartaroApp {
         let bench_scroll = opts.bench_scroll;
         let bench_poll = opts.bench_poll;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
+        let archive_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search archived cards…"));
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
+        let project_search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a project"));
+        let group_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example Work"));
+        let delete_key_input = cx.new(|cx| InputState::new(window, cx));
         let view_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example Urgent"));
         let terminal_name_input = cx.new(|cx| InputState::new(window, cx));
         let view_query_input = cx.new(|cx| InputState::new(window, cx).placeholder("priority:<=P1 is:open"));
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
         let custom_agent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example aider"));
         let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let terminal_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
+        let terminal_idle_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
         let check_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
@@ -480,6 +508,26 @@ impl KartaroApp {
                 InputEvent::Blur => this.clear_suggestions(cx),
                 _ => {}
             }),
+            cx.subscribe_in(&archive_search, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    this.reload_board(cx);
+                }
+            }),
+            cx.subscribe_in(&project_search, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.open_first_found(window, cx),
+                _ => {}
+            }),
+            cx.subscribe_in(&group_name_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_group(window, cx);
+                }
+            }),
+            cx.subscribe_in(&delete_key_input, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.delete_project_now(window, cx),
+                _ => {}
+            }),
             cx.subscribe_in(&project_name_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_project_name(cx);
@@ -488,6 +536,16 @@ impl KartaroApp {
             cx.subscribe_in(&my_tasks_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_my_tasks_query(cx);
+                }
+            }),
+            cx.subscribe_in(&terminal_font_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_terminal_prefs(cx);
+                }
+            }),
+            cx.subscribe_in(&terminal_idle_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_terminal_prefs(cx);
                 }
             }),
             cx.subscribe_in(&step_input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -548,7 +606,6 @@ impl KartaroApp {
             projects: Vec::new(),
             agent_names: Vec::new(),
             archived_projects: Vec::new(),
-            project_task_counts: HashMap::new(),
             settings_open: false,
             scope: None,
             group_by: GroupBy::None,
@@ -600,7 +657,6 @@ impl KartaroApp {
             key_suggestion: String::new(),
             project_subs: Vec::new(),
             confirm_delete: false,
-            confirm_delete_project: false,
             editing_comment: None,
             confirm_delete_comment: None,
             desc_preview: false,
@@ -617,6 +673,11 @@ impl KartaroApp {
             my_tasks_count: 0,
             view_counts: Vec::new(),
             view_edit: None,
+            project_search,
+            group_edit: None,
+            group_name_input,
+            delete_project: None,
+            delete_key_input,
             view_name_input,
             view_query_input,
             doing_count: 0,
@@ -627,12 +688,17 @@ impl KartaroApp {
             shortcut_recording: false,
             column_action: None,
             project_edit_key: None,
-            settings_agents_first: false,
+            settings_page: settings::SettingsPage::General,
+            settings_return: false,
+            terminal_font_input,
+            terminal_idle_input,
             prompt_inputs: Vec::new(),
             command_inputs: Vec::new(),
             custom_agent_input,
             floating: None,
             open_collapsed: HashSet::new(),
+            archive_search,
+            archived_total: 0,
             filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),
@@ -888,7 +954,7 @@ impl KartaroApp {
                         human_moved.push(t.reference);
                         continue;
                     }
-                    if !self.config.gui.waiting_statuses.contains(&t.status) {
+                    if !self.config.gui.notifications || !self.config.gui.waiting_statuses.contains(&t.status) {
                         continue;
                     }
                     let body = if t.status == Status::AwaitingHuman {
@@ -1219,10 +1285,28 @@ impl KartaroApp {
             }
             Err(e) => self.error(e.to_string(), cx),
         }
+        self.trim_archived(cx);
         let present: Vec<i64> = self.columns.iter().flatten().map(|t| t.id).collect();
         self.selection.retain(|id| present.contains(id));
         self.finish_board(cx);
         lap("rest", &mut t, on);
+    }
+
+    /// Keeps the last 10 archived cards, or all the cards that match the column search (G-92).
+    fn trim_archived(&mut self, cx: &mut Context<Self>) {
+        let text = self.archive_search.read(cx).value().trim().to_lowercase();
+        let col = &mut self.columns[Status::Archived.index()];
+        col.sort_by_key(|t| std::cmp::Reverse((t.status_at, t.id)));
+        self.archived_total = col.len();
+        if text.is_empty() {
+            col.truncate(ARCHIVED_SHOWN);
+        } else {
+            col.retain(|t| {
+                t.title.to_lowercase().contains(&text)
+                    || t.reference.to_lowercase().contains(&text)
+                    || t.tags.iter().any(|tag| tag.to_lowercase().contains(&text))
+            });
+        }
     }
 
     /// Puts the cards of the tasks `ids` in the columns. A card that is not in the project of
@@ -1231,10 +1315,16 @@ impl KartaroApp {
         let on = self.bench_poll;
         let mut t = Instant::now();
         let Some(Scope::Project(project_id)) = self.scope else { return };
+        // A change in Archived can change the last 10. Read the full board then (G-92).
+        let archived = Status::Archived.index();
+        let tasks: Vec<Option<Task>> = ids.iter().map(|id| self.svc.task_by_id(*id).ok().flatten()).collect();
+        let in_archive = |id: &i64| self.columns[archived].iter().any(|t| t.id == *id);
+        if ids.iter().any(in_archive) || tasks.iter().flatten().any(|t| t.status == Status::Archived) {
+            return self.reload_board(cx);
+        }
         let mut removed = Vec::new();
         let mut dirty = vec![false; self.columns.len()];
-        for id in ids {
-            let task = self.svc.task_by_id(*id).ok().flatten();
+        for (id, task) in ids.iter().zip(tasks) {
             for (c, col) in self.columns.iter_mut().enumerate() {
                 if let Some(i) = col.iter().position(|t| t.id == *id) {
                     col.remove(i);
@@ -1583,25 +1673,37 @@ impl KartaroApp {
         }
     }
 
-    /// Moves the visible cards of Done to Closed (G-58).
-    pub(super) fn send_done_to_closed(&mut self, cx: &mut Context<Self>) {
-        let references: Vec<String> = self.columns[Status::Done.index()].iter().map(|t| t.reference.clone()).collect();
+    /// The cards that "Archive N cards" moves (G-92): in a project view all Done tasks of the
+    /// project, in other views the cards of the Done column.
+    pub(super) fn done_references(&self) -> Vec<String> {
+        match self.scope {
+            Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), "status:done", None).unwrap_or_default(),
+            _ => self.columns[Status::Done.index()].clone(),
+        }
+        .into_iter()
+        .map(|t| t.reference)
+        .collect()
+    }
+
+    /// Moves the cards of `done_references` to Archived (G-58, G-92).
+    pub(super) fn archive_done(&mut self, cx: &mut Context<Self>) {
+        let references = self.done_references();
         if references.is_empty() {
             return;
         }
         self.batch(cx, |this, cx| {
             for reference in references {
-                this.move_task_record(&reference, Status::Closed, cx, |svc| {
-                    svc.place_task(&reference, Status::Closed, None)
+                this.move_task_record(&reference, Status::Archived, cx, |svc| {
+                    svc.place_task(&reference, Status::Archived, None)
                 });
             }
         });
     }
 
-    /// Deletes the visible cards of Closed (G-58).
-    pub(super) fn delete_closed_cards(&mut self, cx: &mut Context<Self>) {
+    /// Deletes the visible cards of Archived (G-58).
+    pub(super) fn delete_archived_cards(&mut self, cx: &mut Context<Self>) {
         let references: Vec<String> =
-            self.columns[Status::Closed.index()].iter().map(|t| t.reference.clone()).collect();
+            self.columns[Status::Archived.index()].iter().map(|t| t.reference.clone()).collect();
         if references.is_empty() {
             return;
         }
@@ -1610,6 +1712,13 @@ impl KartaroApp {
                 this.write(cx, |svc| svc.delete_task(&Actor::Human, &reference));
             }
         });
+    }
+
+    /// Deletes all archived cards of the project of the view (G-92).
+    pub(super) fn delete_all_archived(&mut self, cx: &mut Context<Self>) {
+        if let Some(Scope::Project(id)) = self.scope {
+            self.write(cx, |svc| svc.delete_archived(&Actor::Human, id));
+        }
     }
 
     /// Opens the macOS folder dialog and links the git remote of that folder to the project.
@@ -1903,7 +2012,10 @@ impl KartaroApp {
     /// and the terminals that rang the bell (G-88).
     fn update_menubar(&self, cx: &mut Context<Self>) {
         let bells = self.bell_terminals(cx);
-        crate::menubar::update(&self.menu_cards, &self.waiting_counts, &bells, self.config.gui.menubar_format, cx);
+        let gui = &self.config.gui;
+        let look =
+            crate::menubar::Look { format: gui.menubar_format, counters: gui.menubar_counters, badge: gui.dock_badge };
+        crate::menubar::update(&self.menu_cards, &self.waiting_counts, &bells, look, cx);
     }
 
     /// Sets the statuses that wait for the user, saves the config and reloads the board.
@@ -2024,7 +2136,7 @@ impl KartaroApp {
     }
 
     fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        // A collapsed Done or Closed column opens when the cursor goes into it (G-50).
+        // A collapsed Done or Archived column opens when the cursor goes into it (G-50).
         if let Some(status) = Status::ALL.iter().find(|s| s.index() == col) {
             self.open_collapsed.remove(status);
         }

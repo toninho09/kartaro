@@ -28,8 +28,6 @@ use gpui::{
 };
 use gpui_component::ActiveTheme;
 
-/// The font size of the terminal text.
-const FONT_SIZE: f32 = 13.;
 /// The line height, as a factor of the font size.
 const LINE_FACTOR: f32 = 1.35;
 /// The space between the grid and the edge of the view.
@@ -71,13 +69,28 @@ impl Dimensions for GridSize {
 struct Layout {
     origin: gpui::Point<Pixels>,
     cell: gpui::Size<Pixels>,
+    font_size: Pixels,
 }
 
 /// The thread of the PTY. Its end drops the PTY, which sends SIGHUP to the process.
 type LoopThread = JoinHandle<(EventLoop<Pty, Listener>, State)>;
 
-/// The time without output after which a terminal is idle (G-88).
-pub const IDLE: Duration = Duration::from_secs(5);
+/// The settings of the terminals (G-94): the font size and the time without output after which
+/// a terminal is idle (G-88). The app sets this global at start and after each change.
+#[derive(Clone, Copy)]
+pub struct TerminalPrefs {
+    pub font_size: f32,
+    pub idle: Duration,
+}
+
+impl gpui::Global for TerminalPrefs {}
+
+impl TerminalPrefs {
+    /// The current settings, or the defaults when the app did not set them.
+    pub fn get(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or(Self { font_size: 13., idle: Duration::from_secs(5) })
+    }
+}
 
 /// The events of a terminal for the app.
 pub enum TerminalEvent {
@@ -200,9 +213,10 @@ impl TerminalSession {
         self.exit_code.is_none()
     }
 
-    /// `true` when the program wrote output in the last `IDLE` (G-88).
-    pub fn working(&self) -> bool {
-        self.running() && self.last_output.is_some_and(|t| t.elapsed() < IDLE)
+    /// `true` when the program wrote output in the last idle time of `TerminalPrefs` (G-88).
+    pub fn working(&self, cx: &App) -> bool {
+        let idle = TerminalPrefs::get(cx).idle;
+        self.running() && self.last_output.is_some_and(|t| t.elapsed() < idle)
     }
 
     /// `true` when the terminal has output that the user did not see.
@@ -252,7 +266,7 @@ impl TerminalSession {
     /// New output. The app hears only of a change of state: idle to working, or the first
     /// unseen output. A timer tells the app when the terminal becomes idle.
     fn output(&mut self, cx: &mut Context<Self>) {
-        let (was_working, was_unseen) = (self.working(), self.unseen());
+        let (was_working, was_unseen) = (self.working(cx), self.unseen());
         self.last_output = Some(Instant::now());
         if self.visible {
             self.seen_output = self.last_output;
@@ -260,8 +274,12 @@ impl TerminalSession {
         if !was_working {
             self.idle_timer = Some(cx.spawn(async move |this, cx| {
                 loop {
-                    let Ok(Some(last)) = this.read_with(cx, |s, _| s.last_output) else { return };
-                    let wait = IDLE.saturating_sub(last.elapsed());
+                    let Ok((Some(last), idle)) =
+                        this.read_with(cx, |s, cx| (s.last_output, TerminalPrefs::get(cx).idle))
+                    else {
+                        return;
+                    };
+                    let wait = idle.saturating_sub(last.elapsed());
                     if wait.is_zero() {
                         let _ = this.update(cx, |_, cx| cx.emit(TerminalEvent::Changed));
                         return;
@@ -504,10 +522,10 @@ impl Render for TerminalSession {
         let marked = self.marked.clone();
         let paint_font = font.clone();
         let grid = canvas(
-            move |bounds, window, _| {
+            move |bounds, window, cx| {
                 // Fit the grid to the view and resize the PTY when the size changes.
+                let font_size = px(TerminalPrefs::get(cx).font_size);
                 let text = window.text_system();
-                let font_size = px(FONT_SIZE);
                 let font_id = text.resolve_font(&font);
                 let cell_w = text.advance(font_id, font_size, 'm').map(|s| s.width).unwrap_or(px(8.));
                 let cell = size(cell_w, (font_size * LINE_FACTOR).round());
@@ -516,7 +534,7 @@ impl Render for TerminalSession {
                 let lines =
                     (f32::from(bounds.size.height - px(PAD * 2.)) / f32::from(cell.height)).floor().max(1.) as u16;
                 let new_size = GridSize { cols, lines };
-                let new_layout = Layout { origin: bounds.origin + point(px(PAD), px(PAD)), cell };
+                let new_layout = Layout { origin: bounds.origin + point(px(PAD), px(PAD)), cell, font_size };
                 layout.set(new_layout);
                 if grid_size.get() != new_size {
                     grid_size.set(new_size);
@@ -708,7 +726,7 @@ fn paint_grid(
             }),
         }
     }
-    let font_size = px(FONT_SIZE);
+    let font_size = layout.font_size;
     for (row, (text, runs)) in rows.into_iter().enumerate() {
         let trimmed = text.trim_end_matches(' ').len();
         if trimmed == 0 {

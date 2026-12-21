@@ -241,6 +241,20 @@ ALTER TABLE code_rounds ADD COLUMN check_secs INTEGER;
 ALTER TABLE tasks ADD COLUMN parent_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE;
 CREATE INDEX tasks_parent ON tasks(parent_id);
 "#,
+    // 24: the status `closed` is now `archived` (P-31).
+    r#"
+DROP TRIGGER tasks_status_insert;
+DROP TRIGGER tasks_status_update;
+UPDATE tasks SET status = 'archived' WHERE status = 'closed';
+UPDATE task_changes SET old_value = 'archived' WHERE field = 'status' AND old_value = 'closed';
+UPDATE task_changes SET new_value = 'archived' WHERE field = 'status' AND new_value = 'closed';
+CREATE TRIGGER tasks_status_insert BEFORE INSERT ON tasks
+WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'archived')
+BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
+CREATE TRIGGER tasks_status_update BEFORE UPDATE OF status ON tasks
+WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'archived')
+BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -431,6 +445,28 @@ mod tests {
         assert_eq!(path, None);
         let parent: Option<i64> = conn.query_row("SELECT parent_id FROM tasks", [], |r| r.get(0)).unwrap();
         assert_eq!(parent, None);
+    }
+
+    #[test]
+    fn migration_24_renames_closed_to_archived() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..23].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 23).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 0);
+             INSERT INTO tasks (id, project_id, number, title, status, position, created_by, created_at, updated_at)
+             VALUES (1, 1, 1, 'old', 'closed', 1, 'human', 0, 0);
+             INSERT INTO task_changes (task_id, field, old_value, new_value, actor_kind, actor_name, created_at)
+             VALUES (1, 'status', 'done', 'closed', 'human', 'human', 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let status: String = conn.query_row("SELECT status FROM tasks", [], |r| r.get(0)).unwrap();
+        assert_eq!(status, "archived");
+        let new_value: String = conn.query_row("SELECT new_value FROM task_changes", [], |r| r.get(0)).unwrap();
+        assert_eq!(new_value, "archived");
+        assert!(conn.execute("UPDATE tasks SET status = 'closed'", []).is_err());
+        conn.execute("UPDATE tasks SET status = 'done'", []).unwrap();
     }
 
     #[test]

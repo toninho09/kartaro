@@ -131,4 +131,11 @@ mod tests {
         let review = vec![state("api#1", Status::Review, Some("claude"), Some(lease))];
         assert!(sound_events(&review, &review, lease + 100, lease + LEASE_SECS + 1, &[]).is_empty());
     }
+
+    #[test]
+    fn each_event_has_a_system_sound() {
+        assert_eq!(SoundEvent::Question.sound_name(), "Pop");
+        assert_eq!(SoundEvent::Review.sound_name(), "Glass");
+        assert_eq!(SoundEvent::Lease.sound_name(), "Blow");
+    }
 }

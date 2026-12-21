@@ -34,7 +34,7 @@ Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is
 4. The agent sends its code and moves the card to `Review`. You read the diff, approve, or ask for changes.
 5. "Approve" moves the card to `Done`. "Request changes" returns it to `Todo` with your notes.
 
-The columns: `Backlog` → `Todo` → `Doing` → `Awaiting human` → `Review` → `Done` / `Closed`
+The columns: `Backlog` → `Todo` → `Doing` → `Awaiting human` → `Review` → `Done` / `Archived`
 
 ## Features
 
@@ -45,7 +45,7 @@ Seven columns, drag and drop, and cards with the data that you need: the ID, the
 - A card that waits on another task is dimmed. `next_task` skips it.
 - A dot on a card shows a change by an agent that you did not see.
 - A clock icon shows an expired lease: the owner agent gave no signal for 2 hours.
-- `Done` and `Closed` are thin strips. Hide or order the columns of each project in Settings.
+- `Done` and `Archived` are thin strips. Archived shows the last 10 cards and has a search for older cards. Hide or order the columns of each project in Settings.
 - Swimlanes: group the cards of each column by priority, owner or tag.
 - Filter with the search syntax. The filter box has chips and autocompletes the values.
 - Select many cards with cmd-click, shift-click or `x`. Move, tag, set the priority or delete them together.
@@ -128,7 +128,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 
 ### You keep the control
 
-- Agents stop at `Review`. The switch "Agents can finish" of a project lets them move a card to `Done` or `Closed`.
+- Agents stop at `Review`. The switch "Agents can finish" of a project lets them move a card to `Done` or `Archived`.
 - **Pause** the agents of a project from the header. `next_task` gives no task until you resume.
 - **WIP limit** for `Doing`: the column turns amber at the limit, and `next_task` gives no task.
 - **Release** a task when an agent stopped. The owner clears.
@@ -136,6 +136,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - Agents create tasks only in `Backlog` or `Todo`. Agents cannot delete tasks.
 - An agent cannot change a task that another agent owns.
 - Saved filters: a search with a name, as a sidebar view and in the menu of the search box.
+- Many projects: pin projects, put them in groups that open and close, and find a project with the search of the sidebar.
 
 <details>
 <summary>Activity</summary>
@@ -310,7 +311,7 @@ kartaro --timing                          # print the time to the first frame
 
 kartaro add "Fix login" --tags auth,api --priority P1 [--status backlog] [--waits-on api#3] [--human] [-d "description"]
 kartaro list [query] [-p <key> | --all]   # one line per task; default query: is:open
-kartaro move <id> <status> [-c "comment"] # status: backlog, todo, doing, awaiting_human, review, done, closed
+kartaro move <id> <status> [-c "comment"] # status: backlog, todo, doing, awaiting_human, review, done, archived
 kartaro done <id>
 kartaro comment <id> "text"               # "-" reads the text from stdin
 kartaro log <id> "text"                   # adds a line to the work log
@@ -323,7 +324,7 @@ kartaro project add <key> [--name "Name"]         # creates the project and link
 kartaro project link <key> [remote]               # links the current repository, or the given remote
 kartaro project list
 kartaro project rename <key> <name>               # the key does not change
-kartaro project agents-can-finish <key> on|off    # lets agents move tasks to done or closed
+kartaro project agents-can-finish <key> on|off    # lets agents move tasks to done or archived
 kartaro project archive <key> on|off              # the tasks stay
 kartaro project delete <key> [--force]            # the project needs no tasks, unless --force
 

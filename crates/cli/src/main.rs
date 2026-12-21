@@ -76,7 +76,7 @@ enum Cmd {
         /// P0 (highest) to P3.
         #[arg(long)]
         priority: Option<String>,
-        /// backlog, todo (default), review, done, closed.
+        /// backlog, todo (default), review, done, archived.
         #[arg(long)]
         status: Option<String>,
         /// Comma-separated task IDs this task waits on.
@@ -112,7 +112,7 @@ enum Cmd {
     Move {
         /// Task ID, for example api#12.
         id: String,
-        /// backlog, todo, doing, awaiting_human, review, done, closed.
+        /// backlog, todo, doing, awaiting_human, review, done, archived.
         status: String,
         /// Comment added in the same change.
         #[arg(short, long)]
@@ -203,7 +203,7 @@ enum ProjectCmd {
     Link { key: String, remote: Option<String> },
     /// List projects.
     List,
-    /// Let agents move tasks to done/closed in a project (on/off).
+    /// Let agents move tasks to done/archived in a project (on/off).
     AgentsCanFinish { key: String, value: OnOff },
     /// Change the name of a project. The key does not change.
     Rename { key: String, name: String },
@@ -534,29 +534,14 @@ fn export(svc: &Service, md: bool) -> Result<()> {
     Ok(())
 }
 
-/// Agent CLIs and the arguments that register a stdio MCP server in each.
+/// Registers the MCP server in each agent CLI on the PATH of the login shell.
 fn connect() -> Result<()> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let exe = exe.to_str().context("the binary path is not UTF-8")?;
     // A CLI that a GUI started does not have the PATH of the login shell.
-    let path = kartaro_core::connect::login_shell_path();
-    let mut found = false;
-    let mut failed = 0;
-    for target in kartaro_core::connect::targets(exe) {
-        let Some(bin) = kartaro_core::connect::find_on_path(target.bin, path) else { continue };
-        found = true;
-        match kartaro_core::connect::register(&target, &bin, exe, path) {
-            Ok(()) => out!("{}: registered", target.bin),
-            Err(e) => {
-                failed += 1;
-                out!("{}: failed ({e}). Command: {}", target.bin, target.command)
-            }
-        }
-    }
-    if !found {
-        bail!(
-            "no agent CLI found (claude, codex, gemini, opencode). Register `{exe} mcp` as a stdio MCP server by hand"
-        );
+    let (lines, failed) = connect_on(exe, kartaro_core::connect::login_shell_path())?;
+    for line in lines {
+        out!("{line}");
     }
     if failed > 0 {
         bail!("{failed} agent CLI registration(s) failed");
@@ -564,11 +549,34 @@ fn connect() -> Result<()> {
     Ok(())
 }
 
+/// Registers the server `exe` in each agent CLI on `path`. Returns one line for each CLI and
+/// the number of failures. No CLI on `path` is an error.
+fn connect_on(exe: &str, path: &str) -> Result<(Vec<String>, usize)> {
+    let mut lines = Vec::new();
+    let mut failed = 0;
+    for target in kartaro_core::connect::targets(exe) {
+        let Some(bin) = kartaro_core::connect::find_on_path(target.bin, path) else { continue };
+        match kartaro_core::connect::register(&target, &bin, exe, path) {
+            Ok(()) => lines.push(format!("{}: registered", target.bin)),
+            Err(e) => {
+                failed += 1;
+                lines.push(format!("{}: failed ({e}). Command: {}", target.bin, target.command));
+            }
+        }
+    }
+    if lines.is_empty() {
+        bail!(
+            "no agent CLI found (claude, codex, gemini, opencode). Register `{exe} mcp` as a stdio MCP server by hand"
+        );
+    }
+    Ok((lines, failed))
+}
+
 fn seed(svc: &mut Service, count: usize) -> Result<()> {
     if svc.project("seed").is_err() {
         svc.create_project("seed", "Seed (performance test)")?;
     }
-    let statuses = [Status::Backlog, Status::Todo, Status::Review, Status::Done, Status::Closed];
+    let statuses = [Status::Backlog, Status::Todo, Status::Review, Status::Done, Status::Archived];
     let started = Instant::now();
     for i in 0..count {
         let new = NewTask {
@@ -588,45 +596,54 @@ fn parse_theme(s: &str) -> Result<ThemeChoice, String> {
     ThemeChoice::parse(s).ok_or_else(|| format!("unknown theme {s:?}; use light, dark or system"))
 }
 
+/// The filters and the format of `kartaro watch`.
+struct WatchSpec<'a> {
+    project_id: Option<i64>,
+    kind: Option<&'a str>,
+    json: bool,
+    with_task: bool,
+}
+
 /// Prints one event per line until the process stops (Ctrl-C).
 fn watch(svc: &mut Service, project: Option<&str>, json: bool, with_task: bool, kind: Option<&str>) -> Result<()> {
     let project_id = project.map(|key| svc.project(key).map(|p| p.id)).transpose()?;
+    let spec = WatchSpec { project_id, kind, json, with_task };
     let mut version = svc.data_version()?;
     let mut cursor = svc.last_seq()?;
     loop {
         let v = svc.data_version()?;
         if v != version {
             version = v;
-            match svc.events_since(cursor)? {
-                Some(events) => {
-                    for e in &events {
-                        if let Some(pid) = project_id
-                            && e.project_id != Some(pid)
-                        {
-                            continue;
-                        }
-                        if let Some(k) = kind
-                            && e.kind != k
-                        {
-                            continue;
-                        }
-                        print_event(svc, e, json, with_task)?;
-                    }
-                    if let Some(last) = events.last() {
-                        cursor = last.seq;
-                    }
-                }
-                None => {
-                    eprintln!("the event cursor is too old; some events were lost");
-                    cursor = svc.last_seq()?;
-                }
+            for line in event_lines(svc, &mut cursor, &spec)? {
+                out!("{line}");
             }
         }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
 
-fn print_event(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<()> {
+/// The lines of the events after `cursor` that match `spec`. Moves `cursor` to the last event.
+fn event_lines(svc: &Service, cursor: &mut i64, spec: &WatchSpec) -> Result<Vec<String>> {
+    let Some(events) = svc.events_since(*cursor)? else {
+        eprintln!("the event cursor is too old; some events were lost");
+        *cursor = svc.last_seq()?;
+        return Ok(Vec::new());
+    };
+    let mut lines = Vec::new();
+    for e in &events {
+        if spec.project_id.is_some_and(|pid| e.project_id != Some(pid)) || spec.kind.is_some_and(|k| e.kind != k) {
+            continue;
+        }
+        lines.push(event_line(svc, e, spec.json, spec.with_task)?);
+    }
+    if let Some(last) = events.last() {
+        *cursor = last.seq;
+    }
+    Ok(lines)
+}
+
+/// One line of `kartaro watch`: text, or a JSON object.
+fn event_line(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<String> {
     let task = match e.task_id {
         Some(id) => svc.task_by_id(id)?,
         None => None,
@@ -659,32 +676,23 @@ fn print_event(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<
             "task": task_value,
             "created_at": e.created_at,
         });
-        out!("{obj}");
-    } else {
-        let mut line = format!("{} {}", iso_time(e.created_at), e.kind);
-        match (&task, e.task_id) {
-            (Some(t), _) => {
-                line.push(' ');
-                line.push_str(&t.reference);
-            }
-            (None, Some(id)) => {
-                line.push(' ');
-                line.push_str(&id.to_string());
-            }
-            (None, None) => {
-                if let Some(p) = &project {
-                    line.push(' ');
-                    line.push_str(p);
-                }
-            }
-        }
-        if with_task && let Some(t) = &task {
-            line.push(' ');
-            line.push_str(&kartaro_mcp::task_line(t));
-        }
-        out!("{line}");
+        return Ok(obj.to_string());
     }
-    Ok(())
+    let mut line = format!("{} {}", iso_time(e.created_at), e.kind);
+    let subject = match (&task, e.task_id) {
+        (Some(t), _) => Some(t.reference.clone()),
+        (None, Some(id)) => Some(id.to_string()),
+        (None, None) => project,
+    };
+    if let Some(subject) = subject {
+        line.push(' ');
+        line.push_str(&subject);
+    }
+    if with_task && let Some(t) = &task {
+        line.push(' ');
+        line.push_str(&kartaro_mcp::task_line(t));
+    }
+    Ok(line)
 }
 
 /// Unix time to UTC ISO 8601, for example `2026-12-19T12:34:56Z`.
@@ -744,5 +752,134 @@ mod tests {
         handle.join().unwrap();
         assert_eq!(error, "the gui did not reply");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_gives_the_error_text_of_the_gui() {
+        let _lock = HOME.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, handle) = fake_gui("error", Some("task api#9 not found"));
+        assert_eq!(open_task("api#9").unwrap_err().to_string(), "task api#9 not found");
+        handle.join().unwrap();
+        let (_, handle) = fake_gui("error", Some(""));
+        assert_eq!(open_task("api#9").unwrap_err().to_string(), "the gui did not reply");
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new database in a temporary folder.
+    fn temp_service(name: &str) -> (std::path::PathBuf, Service) {
+        let dir = std::env::temp_dir().join(format!("kartaro-cli-unit-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let svc = Service::open(&dir.join("kartaro.db")).unwrap();
+        (dir, svc)
+    }
+
+    #[test]
+    fn event_lines_filter_and_format_the_events() {
+        let (dir, mut svc) = temp_service("events");
+        let api = svc.create_project("api", "API").unwrap();
+        svc.create_project("web", "Web").unwrap();
+        let mut cursor = svc.last_seq().unwrap();
+        svc.create_task(&Actor::Human, "api", NewTask { title: "Fix login".into(), ..Default::default() }).unwrap();
+        svc.create_task(&Actor::Human, "web", NewTask { title: "Fix page".into(), ..Default::default() }).unwrap();
+
+        let all = WatchSpec { project_id: None, kind: None, json: false, with_task: true };
+        let lines = event_lines(&svc, &mut cursor, &all).unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].ends_with("task.created api#1 api#1 [todo] Fix login"), "{}", lines[0]);
+        assert_eq!(cursor, svc.last_seq().unwrap());
+        // No new event: no line, the cursor stays.
+        assert!(event_lines(&svc, &mut cursor, &all).unwrap().is_empty());
+
+        // The project and kind filters, and the JSON format.
+        let mut start = 0;
+        let spec = WatchSpec { project_id: Some(api.id), kind: Some("task.created"), json: true, with_task: false };
+        let lines = event_lines(&svc, &mut start, &spec).unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let value: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(value["task"], "api#1");
+        assert_eq!(value["project"], "api");
+        assert_eq!(value["kind"], "task.created");
+
+        // A deleted task gives its number. An event of a project gives the project key.
+        svc.delete_task(&Actor::Human, "web#1").unwrap();
+        let deleted = svc
+            .events_since(0)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.kind == "task.created" && e.project_id != Some(api.id))
+            .unwrap();
+        let id = deleted.task_id.unwrap();
+        assert!(event_line(&svc, &deleted, false, true).unwrap().ends_with(&format!("task.created {id}")));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&event_line(&svc, &deleted, true, false).unwrap()).unwrap()["task"],
+            id
+        );
+        let mut by_id = Event {
+            seq: 1,
+            kind: "project.changed".into(),
+            project_id: Some(api.id),
+            task_id: None,
+            created_at: 0,
+            human_move: false,
+            project_key: None,
+        };
+        assert_eq!(event_line(&svc, &by_id, false, false).unwrap(), "1970-01-01T00:00:00Z project.changed api");
+        by_id.project_id = None;
+        assert_eq!(event_line(&svc, &by_id, false, false).unwrap(), "1970-01-01T00:00:00Z project.changed");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&event_line(&svc, &by_id, true, false).unwrap()).unwrap()["task"],
+            serde_json::Value::Null
+        );
+        by_id.project_key = Some("old".into());
+        assert_eq!(event_line(&svc, &by_id, false, false).unwrap(), "1970-01-01T00:00:00Z project.changed old");
+
+        // A cursor older than the oldest event gives no line and moves to the end.
+        let mut old = -10;
+        assert!(event_lines(&svc, &mut old, &all).unwrap().is_empty());
+        assert_eq!(old, svc.last_seq().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seed_adds_tasks_to_the_seed_project() {
+        let (dir, mut svc) = temp_service("seed");
+        seed(&mut svc, 6).unwrap();
+        seed(&mut svc, 1).unwrap();
+        let p = svc.project("seed").unwrap();
+        assert_eq!(svc.count_tasks(Some(p.id), "").unwrap(), 7);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn connect_registers_the_clis_on_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("kartaro-cli-connect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(
+            connect_on("/bin/kartaro", &dir.display().to_string())
+                .unwrap_err()
+                .to_string()
+                .contains("no agent CLI found")
+        );
+        for (bin, body) in [("claude", "exit 0"), ("codex", "echo 'already there' >&2; exit 1")] {
+            let file = dir.join(bin);
+            std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (lines, failed) = connect_on("/bin/kartaro", &dir.display().to_string()).unwrap();
+        assert_eq!(failed, 1);
+        assert_eq!(lines[0], "claude: registered");
+        assert!(lines[1].starts_with("codex: failed (already there). Command: codex mcp add"), "{}", lines[1]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_theme_is_an_error() {
+        assert!(parse_theme("dark").is_ok());
+        assert!(parse_theme("pink").unwrap_err().contains("light, dark or system"));
     }
 }
