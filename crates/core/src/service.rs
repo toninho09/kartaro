@@ -971,6 +971,27 @@ impl Service {
         Ok(items)
     }
 
+    /// The number of open questions of the agents in all projects (G-64).
+    /// It uses one query and loads no task or comment.
+    pub fn inbox_count(&self) -> Result<usize, Error> {
+        let count: i64 = self.conn.query_row(
+            "SELECT count(*) FROM tasks t JOIN projects p ON p.id = t.project_id
+             WHERE p.archived = 0 AND t.status = 'awaiting_human'
+               AND EXISTS (
+                 SELECT 1 FROM comments q
+                 WHERE q.task_id = t.id AND q.kind = 'question'
+                   AND q.id = (SELECT MAX(id) FROM comments WHERE task_id = t.id AND kind = 'question')
+                   AND q.data IS NOT NULL AND q.data != '[]'
+                   AND NOT EXISTS (
+                     SELECT 1 FROM comments a WHERE a.task_id = t.id AND a.kind = 'answer' AND a.id > q.id
+                   )
+               )",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(count as usize)
+    }
+
     /// The work log of the task `task_id`, oldest first.
     pub fn logs(&self, task_id: i64) -> Result<Vec<WorkLogEntry>, Error> {
         load_logs(&self.conn, task_id)

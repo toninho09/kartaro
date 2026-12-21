@@ -1036,7 +1036,7 @@ impl KartaroApp {
         self.inbox_count = if matches!(scope, Some(Scope::Inbox)) && query.is_empty() {
             self.inbox.len()
         } else {
-            self.svc.inbox("").map(|items| items.len()).unwrap_or(0)
+            self.svc.inbox_count().unwrap_or(0)
         };
         self.filter_total = match scope {
             None => 0,

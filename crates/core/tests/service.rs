@@ -1389,6 +1389,7 @@ fn inbox_lists_only_open_questions_newest_first() {
     s.ask_human("pi", &second.reference, &[question("Q2?", &[], false)]).unwrap();
 
     let items = s.inbox("").unwrap();
+    assert_eq!(s.inbox_count().unwrap(), items.len());
     let references = items.iter().map(|i| i.task.reference.as_str()).collect::<Vec<_>>();
     assert_eq!(references, [second.reference.as_str(), first.reference.as_str()]);
     assert_eq!(items[0].question.author, "pi");
@@ -1402,7 +1403,11 @@ fn inbox_lists_only_open_questions_newest_first() {
     s.answer(&second.reference, &[answer(&[], Some("do it"))]).unwrap();
     let items = s.inbox("").unwrap();
     assert_eq!(items.len(), 1);
+    assert_eq!(s.inbox_count().unwrap(), 1);
     assert_eq!(items[0].task.reference, first.reference);
+    // An archived project does not count.
+    s.archive_project("api", true).unwrap();
+    assert_eq!(s.inbox_count().unwrap(), 0);
 }
 
 #[test]
