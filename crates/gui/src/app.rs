@@ -21,6 +21,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::FontWeight;
+use gpui::ListState;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, Keystroke,
@@ -264,6 +265,9 @@ pub struct KartaroApp {
     activity_seq: Option<i64>,
     board_focus: FocusHandle,
     scrolls: Vec<UniformListScrollHandle>,
+    /// The lanes of each column for the grouped board, and the list of each column (G-70).
+    lanes: Vec<Vec<(String, Vec<usize>)>>,
+    lane_scrolls: Vec<ListState>,
     search: Entity<InputState>,
     project_name_input: Entity<InputState>,
     my_tasks_input: Entity<InputState>,
@@ -501,6 +505,8 @@ impl KartaroApp {
             activity_seq: None,
             board_focus: cx.focus_handle(),
             scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
+            lanes: vec![Vec::new(); Status::ALL.len()],
+            lane_scrolls: Self::new_lane_scrolls(),
             search,
             project_name_input,
             my_tasks_input,
@@ -596,12 +602,13 @@ impl KartaroApp {
             }
         }
         if let Some(group) = opts.group.as_deref() {
-            app.group_by = match group {
+            let value = match group {
                 "priority" => GroupBy::Priority,
                 "owner" => GroupBy::Owner,
                 "tag" => GroupBy::Tag,
                 _ => GroupBy::None,
             };
+            app.set_group_by(value, cx);
         }
         crate::mark("reload");
         app.reset_sound_state();
@@ -1143,6 +1150,7 @@ impl KartaroApp {
 
     /// The end of a sync of the board: the cursor, the open dialog and the floating window.
     fn finish_board(&mut self, cx: &mut Context<Self>) {
+        self.rebuild_lanes();
         let (c, r) = self.cursor;
         self.cursor = (c, r.min(self.columns[c].len().saturating_sub(1)));
         if self.selection.is_empty() {
@@ -1854,7 +1862,11 @@ impl KartaroApp {
             self.open_collapsed.remove(status);
         }
         self.cursor = (col, row);
-        self.scrolls[col].scroll_to_item(row, ScrollStrategy::Nearest);
+        if let Some(ix) = self.grouped_row(col, row) {
+            self.lane_scrolls[col].scroll_to_reveal_item(ix);
+        } else {
+            self.scrolls[col].scroll_to_item(row, ScrollStrategy::Nearest);
+        }
         // In the task dialog, the arrow keys show the newly selected task.
         if self.detail.is_some() && window.has_active_dialog(cx) {
             self.load_detail(window, cx);
@@ -2280,7 +2292,11 @@ impl KartaroApp {
     /// The scroll bench: runs after each frame. It moves the scroll of the first column and asks for a new frame.
     fn bench_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut bench) = self.bench.take() else { return };
-        self.scrolls[0].0.borrow().base_handle.set_offset(point(px(0.), px(bench.offset)));
+        if self.group_by == GroupBy::None {
+            self.scrolls[0].0.borrow().base_handle.set_offset(point(px(0.), px(bench.offset)));
+        } else {
+            self.lane_scrolls[0].set_offset_from_scrollbar(point(px(0.), px(-bench.offset)));
+        }
         if !bench.frame() {
             bench.print(window.refresh_interval(cx));
             return;
@@ -2305,7 +2321,8 @@ impl Render for KartaroApp {
                 eprintln!("kartaro: first frame drawn after {} ms", started.elapsed().as_millis())
             });
         }
-        if self.bench_scroll {
+        // One bench for each run of the GUI: a render does not start the bench again.
+        if self.bench_scroll && self.bench.is_none() {
             self.bench = Some(Bench {
                 started: render_started,
                 last: None,

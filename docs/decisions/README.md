@@ -140,6 +140,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-67 | 2026-12-20 | Accepted | A render runs no SQL: the reload reads the agent names, Settings reads its lists when it opens and at each reload, the menu bar item builds again only on a change. |
 | G-68 | 2026-12-21 | Accepted | A toast that is not an error has an information icon (`notice`). "Release" has the icon `CornerUpLeft`. |
 | G-69 | 2026-12-21 | Accepted | The celebration counts the cards in Review with `count_tasks`; the search box does not filter the count. |
+| G-70 | 2026-12-21 | Accepted | With a grouping, a column is a GPUI `list` of lane headers and cards; only the rows in view render. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

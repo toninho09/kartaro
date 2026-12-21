@@ -434,3 +434,10 @@
 - **Decision**: After a move of the user from `review`, the GUI starts the confetti when the count of the tasks in `review` is 0. `KartaroApp::review_count` reads the count with `Service::count_tasks` and the query `status:review` (and the query of "My tasks" in that view). The search box does not filter the count.
 - **Reason**: Before, the GUI looked at the Review column on the screen. With a filter in the search box, the column was empty although cards were still in `review`, and the confetti came for a column that was not empty.
 - **Consequence**: A card that the search box hides stops the confetti. The count is one SQL read after each move from `review`.
+
+## G-70 — The grouped board is a virtual list
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: With a grouping, each column is a GPUI `list` with a `ListState`. `KartaroApp::lanes` holds the lanes of each column and `lane_scrolls` holds the list of each column. The rows of the list are the lane headers and the cards. The list measures only the rows in view, because a header and a card do not have the same height. The reload builds the lanes (`rebuild_lanes`); a render builds none. `select` scrolls the list to the row of the selected card in its lane (`grouped_row`). `--bench-scroll` scrolls the list of the first column when the board is grouped, and the bench starts once in a run: a render does not start it again.
+- **Reason**: The grouped column rendered each lane header and each card in each frame. Debug build, project with 10,014 cards, 2,002 cards in Todo after the filter: a render took 80–85 ms and a frame came each 400–490 ms. Now a render takes 0.21 ms and a frame comes each 17 ms (60 Hz), the same as the board with no grouping. The screenshot is pixel-equal to the screenshot before the change.
+- **Consequence**: The length of the scroll is an estimate until the list measures a row: a lane header is shorter than the size hint of a row (86 px). The gap above a card is a padding of its row, because the list stacks the sizes of the rows and a margin is not a size.

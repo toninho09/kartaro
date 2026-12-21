@@ -6,7 +6,10 @@ use std::rc::Rc;
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, ElementId, SharedString, Window, div, px, uniform_list};
+use gpui::{
+    AnyElement, ClickEvent, Context, ElementId, ListAlignment, ListState, SharedString, Window, div, list, px,
+    uniform_list,
+};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
@@ -257,6 +260,54 @@ impl KartaroApp {
             .child(div().text_xs().text_color(theme.muted_foreground).child("Change the terms or clear the filter."))
     }
 
+    /// The list of each column for the grouped board (G-70). A lane header and a card do not have
+    /// the same height, thus the list measures the rows that it shows.
+    pub(super) fn new_lane_scrolls() -> Vec<ListState> {
+        (0..Status::ALL.len())
+            .map(|_| ListState::new(0, ListAlignment::Top, px(0.)).with_uniform_item_height(px(CARD_H)))
+            .collect()
+    }
+
+    /// Sets the grouping of the board (G-29) and builds the lanes of each column.
+    pub(super) fn set_group_by(&mut self, value: GroupBy, cx: &mut Context<Self>) {
+        self.group_by = value;
+        self.rebuild_lanes();
+        cx.notify();
+    }
+
+    /// Builds the lanes of each column from the cards. The scroll of a column stays where it is.
+    pub(super) fn rebuild_lanes(&mut self) {
+        for (col, tasks) in self.columns.iter().enumerate() {
+            let lanes = if self.group_by == GroupBy::None { Vec::new() } else { lanes_for(tasks, self.group_by) };
+            if self.lanes[col] == lanes {
+                continue;
+            }
+            let state = &self.lane_scrolls[col];
+            let old = state.item_count();
+            let count: usize = lanes.iter().map(|(_, rows)| rows.len() + 1).sum();
+            if old != count {
+                state.splice(0..old, count);
+            }
+            // A row can be a header now and a card later. The list measures the rows again.
+            state.remeasure_items(0..count);
+            self.lanes[col] = lanes;
+        }
+    }
+
+    /// The row of the lane list that shows the card `row` of the column `col`. `None` when the
+    /// board is not grouped or the card is in no lane.
+    pub(super) fn grouped_row(&self, col: usize, row: usize) -> Option<usize> {
+        let mut ix = 0;
+        for (_, rows) in &self.lanes[col] {
+            ix += 1;
+            if let Some(i) = rows.iter().position(|r| *r == row) {
+                return Some(ix + i);
+            }
+            ix += rows.len();
+        }
+        None
+    }
+
     /// The "Group" menu of the header: None, Priority, Owner or Tag (G-29).
     pub(super) fn render_group_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let weak = cx.entity().downgrade();
@@ -266,10 +317,7 @@ impl KartaroApp {
                 for value in [GroupBy::None, GroupBy::Priority, GroupBy::Owner, GroupBy::Tag] {
                     let weak = weak.clone();
                     menu = menu.item(PopupMenuItem::new(value.label()).on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.group_by = value;
-                            cx.notify();
-                        });
+                        let _ = weak.update(cx, |this, cx| this.set_group_by(value, cx));
                     }));
                 }
                 menu
@@ -440,43 +488,50 @@ impl KartaroApp {
             .min_h_0()
             .into_any_element();
         }
-        let lanes = lanes_for(&self.columns[col], self.group_by);
-        let scroll_handle = self.scrolls[col].0.borrow().base_handle.clone();
-        v_flex()
-            .id(("lanes", col))
+        let state = self.lane_scrolls[col].clone();
+        list(state, cx.processor(move |this, ix, _, cx| this.render_lane_row(col, ix, cx)))
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&scroll_handle)
-            .child(v_flex().gap_1().children(
-                lanes.iter().enumerate().map(|(lane, (name, rows))| self.render_lane(col, lane, name, rows, cx)),
-            ))
             .into_any_element()
     }
 
-    /// One lane: a small header with the name and the count, then its cards.
-    fn render_lane(
+    /// One row of the lane list of a column: the header of a lane, or a card. A card has a
+    /// padding above it, and the lanes after the first also have one: the gap of the old layout.
+    /// The list stacks the sizes of the rows, thus the gap is a padding and not a margin.
+    fn render_lane_row(&self, col: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let mut ix = ix;
+        for (lane, (name, rows)) in self.lanes[col].iter().enumerate() {
+            if ix == 0 {
+                return self.render_lane_header(lane, name, rows.len(), cx).into_any_element();
+            }
+            ix -= 1;
+            if let Some(&row) = rows.get(ix) {
+                let card = self.render_card_row(col, row, Some(lane), cx);
+                return div().pt_1().child(card).into_any_element();
+            }
+            ix -= rows.len();
+        }
+        div().into_any_element()
+    }
+
+    /// The header of a lane: the name and the count of its cards.
+    fn render_lane_header(
         &self,
-        col: usize,
         lane: usize,
         name: &str,
-        rows: &[usize],
+        count: usize,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        v_flex()
+        h_flex()
             .gap_1()
-            .child(
-                h_flex()
-                    .gap_1()
-                    .px_1()
-                    .pt_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(div().font_weight(FontWeight::MEDIUM).child(name.to_string()))
-                    .child(div().child(rows.len().to_string())),
-            )
-            .children(rows.iter().map(|row| self.render_card_row(col, *row, Some(lane), cx)))
+            .px_1()
+            .pt_1()
+            .when(lane > 0, |el| el.pt_2())
+            .text_xs()
+            .text_color(muted)
+            .child(div().font_weight(FontWeight::MEDIUM).child(name.to_string()))
+            .child(div().child(count.to_string()))
     }
 
     fn render_cards(
