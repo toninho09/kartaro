@@ -111,7 +111,7 @@ pub fn task_detail(d: &TaskDetail) -> String {
     }
     if !d.comment_list.is_empty() {
         s.push_str("\n\ncomments:");
-        for (i, c) in d.comment_list.iter().enumerate() {
+        for c in &d.comment_list {
             let kind = match c.kind {
                 CommentKind::Note => "",
                 CommentKind::Question => " QUESTION",
@@ -123,8 +123,7 @@ pub fn task_detail(d: &TaskDetail) -> String {
             // of a question comment, or only the body when there is no structured content.
             let mut lines = Vec::new();
             if c.kind == CommentKind::Answer && !c.answers.is_empty() {
-                let question = d.comment_list[..i].iter().rev().find(|q| q.kind == CommentKind::Question);
-                if let Some(question) = question {
+                if let Some(question) = kartaro_core::question_of(&d.comment_list, c.id) {
                     lines = answer_lines(&question.questions, c);
                 }
             } else if !c.questions.is_empty() {

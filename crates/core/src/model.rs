@@ -304,6 +304,16 @@ pub fn answer_of(comments: &[Comment], question_id: i64) -> Option<&Comment> {
     rest[..end].iter().find(|c| c.kind == CommentKind::Answer)
 }
 
+/// The question comment that the answer comment `answer_id` answers.
+/// It is the nearest question comment before it whose answer is this comment.
+pub fn question_of(comments: &[Comment], answer_id: i64) -> Option<&Comment> {
+    let index = comments.iter().position(|c| c.id == answer_id)?;
+    comments[..index]
+        .iter()
+        .rev()
+        .find(|q| q.kind == CommentKind::Question && answer_of(comments, q.id).map(|a| a.id) == Some(answer_id))
+}
+
 /// The question of `comments` that waits for an answer, when the task has the status `status`.
 /// It is the last `question` comment, with no `answer` comment after it, and with at least one question.
 pub fn open_question(status: Status, comments: &[Comment]) -> Option<&Comment> {
@@ -853,5 +863,25 @@ mod tests {
         // A note and a question that is not in the list have no answer.
         assert!(answer_of(&comments, 1).is_none());
         assert!(answer_of(&comments, 9).is_none());
+    }
+
+    #[test]
+    fn question_of_an_answer() {
+        let comments = [
+            comment(1, CommentKind::Question),
+            comment(2, CommentKind::Answer),
+            comment(3, CommentKind::Question),
+            comment(4, CommentKind::Answer),
+            comment(5, CommentKind::Question),
+        ];
+        assert_eq!(question_of(&comments, 2).map(|c| c.id), Some(1));
+        assert_eq!(question_of(&comments, 4).map(|c| c.id), Some(3));
+        // A question and an id that is not in the list have no question.
+        assert!(question_of(&comments, 1).is_none());
+        assert!(question_of(&comments, 9).is_none());
+        // A second answer before the next question is not the answer of the question.
+        let two = [comment(1, CommentKind::Question), comment(2, CommentKind::Answer), comment(3, CommentKind::Answer)];
+        assert_eq!(question_of(&two, 2).map(|c| c.id), Some(1));
+        assert!(question_of(&two, 3).is_none());
     }
 }
