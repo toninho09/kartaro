@@ -29,10 +29,12 @@ impl KartaroApp {
         }
     }
 
-    /// The feed. The empty message shows when no question waits.
+    /// The feed: the terminals that rang the bell (G-88), then the questions. The empty message
+    /// shows when nothing waits.
     pub(super) fn render_inbox(&self, cx: &mut Context<Self>) -> AnyElement {
+        let bells = self.render_bell_items(cx);
         let theme = cx.theme();
-        if self.inbox.is_empty() {
+        if self.inbox.is_empty() && bells.is_empty() {
             let green = theme::hex(theme::GREEN);
             return v_flex()
                 .flex_1()
@@ -73,6 +75,7 @@ impl KartaroApp {
                     .px_1()
                     .py_1()
                     .overflow_y_scroll()
+                    .children(bells)
                     .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx))),
             )
             .into_any_element()

@@ -1,4 +1,5 @@
 //! "Run agent" (G-86): starts an agent CLI for a task, in a terminal window or with no window.
+//! In `RunMode::Kartaro` (G-87) it only writes the script. The GUI runs it in its own terminal.
 //! The agent claims the task itself. Kartaro only starts the command.
 
 use std::os::unix::fs::PermissionsExt;
@@ -71,7 +72,7 @@ fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
     text
 }
 
-/// Writes the script and starts it. A terminal run opens a window of `req.terminal`; when the
+/// Writes the script and starts it. A Kartaro run only writes the script. A terminal run opens a window of `req.terminal`; when the
 /// terminal app does not open, the function gives an error. A headless run starts in its own
 /// process group, so it continues after the GUI quits.
 pub fn start(req: &RunRequest) -> Result<Started, Error> {
@@ -83,6 +84,7 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
     std::fs::write(&script, script_text(req, log.as_deref())).map_err(io)?;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).map_err(io)?;
     let mut command = match (req.mode, req.terminal) {
+        (RunMode::Kartaro, _) => return Ok(Started { script, log }),
         (RunMode::Headless, _) => {
             let mut c = Command::new("/bin/sh");
             c.arg(&script).process_group(0);
@@ -110,7 +112,7 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
     };
     match req.mode {
         // The launcher tells when the terminal app is missing.
-        RunMode::Terminal => launch(&mut command, req.terminal)?,
+        RunMode::Terminal | RunMode::Kartaro => launch(&mut command, req.terminal)?,
         RunMode::Headless => {
             let mut child =
                 command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(io)?;
@@ -198,6 +200,25 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert_eq!(text.trim(), "Work on api#3 in Kartaro. Don't wait.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kartaro_run_only_writes_the_script() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-k-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let runs = dir.join("runs");
+        let mut req = request(RunMode::Kartaro, &dir, &runs);
+        // A spawn of this command would make the file.
+        let marker = dir.join("spawned");
+        let template = format!("touch {} {{prompt}}", marker.display());
+        req.template = &template;
+        let started = start(&req).unwrap();
+        assert!(started.log.is_none());
+        let text = std::fs::read_to_string(&started.script).unwrap();
+        assert!(text.contains("touch "), "{text}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!marker.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

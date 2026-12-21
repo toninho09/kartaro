@@ -24,7 +24,7 @@ struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "PATH")]
     screenshot: Option<std::path::PathBuf>,
-    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette`, or `<task>@<path>` to show the image `path` of the code round large.
+    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette`, `terminal` (a new terminal), or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
     open: Option<String>,
@@ -545,21 +545,18 @@ fn connect() -> Result<()> {
     for target in kartaro_core::connect::targets(exe) {
         let Some(bin) = kartaro_core::connect::find_on_path(target.bin, path) else { continue };
         found = true;
-        let status = Command::new(bin).args(&target.args).status();
-        match status {
-            Ok(s) if s.success() => out!("{}: registered", target.bin),
-            Ok(_) => {
-                failed += 1;
-                out!("{}: failed (maybe kartaro is registered already). Command: {}", target.bin, target.command)
-            }
+        match kartaro_core::connect::register(&target, &bin, exe, path) {
+            Ok(()) => out!("{}: registered", target.bin),
             Err(e) => {
                 failed += 1;
-                out!("{}: {e}", target.bin)
+                out!("{}: failed ({e}). Command: {}", target.bin, target.command)
             }
         }
     }
     if !found {
-        bail!("no agent CLI found (claude, codex, gemini). Register `{exe} mcp` as a stdio MCP server by hand");
+        bail!(
+            "no agent CLI found (claude, codex, gemini, opencode). Register `{exe} mcp` as a stdio MCP server by hand"
+        );
     }
     if failed > 0 {
         bail!("{failed} agent CLI registration(s) failed");

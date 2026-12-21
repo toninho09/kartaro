@@ -15,6 +15,7 @@ pub(crate) mod quick_add;
 mod selection;
 mod settings;
 mod sidebar;
+mod terminals;
 mod views;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -191,6 +192,14 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", Close, None),
         KeyBinding::new("cmd-k", Palette, None),
         KeyBinding::new("cmd-q", Quit, None),
+        // A terminal gets escape, tab and shift-tab: vim and the shells need them (G-87).
+        KeyBinding::new("escape", gpui::NoAction, Some("Terminal")),
+        // gpui-component binds tab and shift-tab to move the focus. A terminal sends them to
+        // the shell, for completion.
+        KeyBinding::new("tab", gpui::NoAction, Some("Terminal")),
+        KeyBinding::new("shift-tab", gpui::NoAction, Some("Terminal")),
+        // gpui-component also binds cmd-c. The terminal copies its own selection.
+        KeyBinding::new("cmd-c", gpui::NoAction, Some("Terminal")),
         KeyBinding::new("cmd-shift-s", Screenshot, None),
     ]
 }
@@ -381,7 +390,9 @@ pub struct KartaroApp {
     /// One prompt field per agent of the board for "Send to agent" (G-46).
     prompt_inputs: Vec<(String, Entity<InputState>)>,
     /// The "Run agent" command fields in Settings, one pair (terminal, headless) per CLI (G-86).
-    command_inputs: Vec<(&'static str, Entity<InputState>, Entity<InputState>)>,
+    command_inputs: Vec<(String, Entity<InputState>, Entity<InputState>)>,
+    /// The name (binary) of the custom agent of "Run agent" in Settings (G-89).
+    custom_agent_input: Entity<InputState>,
     /// The floating card window: handle and view (G-48).
     floating: Option<(gpui::AnyWindowHandle, Entity<floating::FloatingWindow>)>,
     /// Done and Closed columns opened in this session (G-50).
@@ -402,6 +413,20 @@ pub struct KartaroApp {
     bench_scroll: bool,
     bench_poll: bool,
     bench: Option<Bench>,
+    /// The terminals of the Kartaro window, in sidebar order (G-87).
+    terminals: Vec<Entity<crate::terminal::TerminalSession>>,
+    /// The terminal that the main area shows in place of the board. `None` shows the board.
+    terminal_open: Option<u64>,
+    /// The ID of the next terminal.
+    next_terminal: u64,
+    /// The terminal that the rename dialog changes and its name field.
+    terminal_rename: Option<u64>,
+    terminal_name_input: Entity<InputState>,
+    /// The status of the task of each "Run agent" terminal and `true` when its lease is
+    /// expired, by reference (G-88).
+    terminal_tasks: HashMap<String, (Status, bool)>,
+    /// The action that waits for the answer of the terminal confirmation dialog.
+    terminal_confirm: Option<terminals::TerminalConfirm>,
     _subs: Vec<Subscription>,
 }
 
@@ -424,8 +449,10 @@ impl KartaroApp {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let view_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example Urgent"));
+        let terminal_name_input = cx.new(|cx| InputState::new(window, cx));
         let view_query_input = cx.new(|cx| InputState::new(window, cx).placeholder("priority:<=P1 is:open"));
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
+        let custom_agent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example aider"));
         let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
         let check_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
@@ -600,6 +627,7 @@ impl KartaroApp {
             settings_agents_first: false,
             prompt_inputs: Vec::new(),
             command_inputs: Vec::new(),
+            custom_agent_input,
             floating: None,
             open_collapsed: HashSet::new(),
             filter_total: 0,
@@ -613,6 +641,13 @@ impl KartaroApp {
             bench_scroll,
             bench_poll,
             bench: None,
+            terminals: Vec::new(),
+            terminal_open: None,
+            next_terminal: 1,
+            terminal_rename: None,
+            terminal_name_input,
+            terminal_confirm: None,
+            terminal_tasks: HashMap::new(),
             _subs: subs,
         };
         if let Some(e) = config_error {
@@ -630,14 +665,9 @@ impl KartaroApp {
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             crate::menubar::init(this.clone(), window.window_handle(), cx);
-            let (cards, counts, format) = this
-                .upgrade()
-                .map(|app| {
-                    let app = app.read(cx);
-                    (app.menu_cards.clone(), app.waiting_counts.clone(), app.config.gui.menubar_format)
-                })
-                .unwrap_or_default();
-            crate::menubar::update(&cards, &counts, format, cx);
+            if let Some(app) = this.upgrade() {
+                app.update(cx, |app, cx| app.update_menubar(cx));
+            }
         });
         if let Some(text) = opts.filter.as_deref() {
             app.search.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -674,6 +704,7 @@ impl KartaroApp {
                 "new-card" => this.open_new_card(Status::Todo, None, window, cx),
                 "help" => this.open_help(window, cx),
                 "palette" => this.open_palette("", window, cx),
+                "terminal" => this.new_terminal(window, cx),
                 // `<task>@<path>` opens the task and shows the image `path` of its code round large.
                 value if value.contains('@') => {
                     let (reference, path) = value.split_once('@').expect("the value has '@'");
@@ -1145,7 +1176,8 @@ impl KartaroApp {
                 reference: t.reference.clone(),
             })
             .collect::<Vec<_>>();
-        crate::menubar::update(&self.menu_cards, &self.waiting_counts, self.config.gui.menubar_format, cx);
+        self.reload_terminal_tasks(cx);
+        self.update_menubar(cx);
         lap("menu", &mut t, on);
     }
 
@@ -1860,8 +1892,15 @@ impl KartaroApp {
     fn set_menubar_format(&mut self, format: MenuBarFormat, cx: &mut Context<Self>) {
         self.config.gui.menubar_format = format;
         self.save_config(cx);
-        crate::menubar::update(&self.menu_cards, &self.waiting_counts, format, cx);
+        self.update_menubar(cx);
         cx.notify();
+    }
+
+    /// Sets the menu bar item and the Dock badge from the cards and the counters in memory,
+    /// and the terminals that rang the bell (G-88).
+    fn update_menubar(&self, cx: &mut Context<Self>) {
+        let bells = self.bell_terminals(cx);
+        crate::menubar::update(&self.menu_cards, &self.waiting_counts, &bells, self.config.gui.menubar_format, cx);
     }
 
     /// Sets the statuses that wait for the user, saves the config and reloads the board.
@@ -2533,9 +2572,23 @@ impl Render for KartaroApp {
             });
         }
         let sidebar = self.render_sidebar(cx);
-        let header = self.render_header(cx);
-        let chips = self.render_filter_chips(cx);
-        let board = self.render_board(window, cx);
+        // An open terminal takes the place of the board (G-87).
+        let main = match self.render_terminal_main(cx) {
+            Some(terminal) => terminal,
+            None => {
+                let header = self.render_header(cx);
+                let chips = self.render_filter_chips(cx);
+                let board = self.render_board(window, cx);
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .child(header)
+                    .children(chips)
+                    .child(h_flex().flex_1().min_h_0().child(board))
+                    .into_any_element()
+            }
+        };
         let palette = self.palette.as_ref().map(|p| self.render_palette(p, cx));
         let toast = self.message.clone().map(|m| self.render_toast(m, cx));
         let celebration = self.celebration_start.map(|_| self.render_celebration(cx));
@@ -2546,22 +2599,14 @@ impl Render for KartaroApp {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(cx.listener(|_, _: &Screenshot, window, _| screenshot_to_folder(window)))
             .on_action(cx.listener(|this, _: &Palette, window, cx| this.open_palette("", window, cx)))
             .on_action(cx.listener(Self::on_close))
             .on_action(cx.listener(Self::on_up))
             .on_action(cx.listener(Self::on_down))
             .child(sidebar)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .child(header)
-                    .children(chips)
-                    .child(h_flex().flex_1().min_h_0().child(board)),
-            )
+            .child(main)
             .children(palette)
             .children(self.activity_open.then(|| {
                 // A click outside the panel closes it (G-54). The panel stops the propagation.

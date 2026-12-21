@@ -63,3 +63,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: `scripts/docs-shots.sh` resamples each screenshot of `docs/images` to a width of 1400 px with `sips` after the capture. The 10 files keep their names (`board`, `task`, `code`, `settings`, `waiting`; `-light` and `-dark`).
 - **Reason**: A capture has 2800 px and up to 4.8 MB. The 10 files had 26.4 MB in total, and GitHub loaded them slowly. At 1400 px, the total is 1.9 MB and the text of a diff stays readable.
+
+## T-11 — `alacritty_terminal` for the embedded terminals
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The GUI uses `alacritty_terminal` 0.26 (Apache-2.0) for the PTY, the VT parser and the grid of the terminals (G-87). Kartaro draws the grid with GPUI (`crates/gui/src/terminal.rs`). Only the GUI crate has the dependency.
+- **Reason**: A VT parser and a PTY are much work and have many edge cases. Zed and other GPUI apps use the same crate. The core, the MCP server and the CLI do not need it.

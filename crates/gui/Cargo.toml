@@ -42,6 +42,7 @@ objc2-app-kit = { version = "0.3.2", features = [
 objc2-foundation = { version = "0.3.2", features = ["NSString", "NSGeometry", "NSData"] }
 anyhow.workspace = true
 async-channel = "2.5"
+alacritty_terminal = "0.26"
 
 [features]
 # Screenshots of the window with `Window::render_to_image`. This GPUI API is only in `test-support`.

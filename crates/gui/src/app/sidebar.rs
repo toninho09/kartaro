@@ -1,4 +1,4 @@
-//! The sidebar: "Waiting for me", the projects, "New project" and "Settings".
+//! The sidebar: "Waiting for me", the projects, "New project", the terminals and "Settings".
 
 use gpui::FontWeight;
 use gpui::prelude::*;
@@ -70,11 +70,26 @@ impl KartaroApp {
         let theme = cx.theme();
         let inbox_icon = Icon::new(IconName::Inbox).small().text_color(theme.muted_foreground).into_any_element();
         // A question waits for the human: the count has the color of questions (G-78).
-        let inbox_count = (self.inbox_count > 0).then(|| (self.inbox_count, theme::question_color()));
+        // The terminals that rang the bell count too (G-88).
+        let waiting = self.inbox_count + self.bell_terminals(cx).len();
+        let inbox_count = (waiting > 0).then(|| (waiting, theme::question_color()));
         let my_tasks_icon = Icon::new(IconName::User).small().text_color(theme.muted_foreground).into_any_element();
         let my_tasks_count = (self.my_tasks_count > 0).then(|| (self.my_tasks_count, theme.muted_foreground));
         let views = self.render_view_items(cx);
+        let terminals = self.render_terminal_items(cx);
+        let new_terminal = plain_item("terminal-new", IconName::Plus.into(), "New terminal", cx)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.new_terminal(window, cx)));
         let theme = cx.theme();
+        let section = |label: &'static str| {
+            div()
+                .px_2()
+                .pt_5()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(section_color)
+                .child(label)
+        };
 
         v_flex()
             .w(px(SIDEBAR_W))
@@ -135,19 +150,14 @@ impl KartaroApp {
                         cx,
                     ))
                     .children(views)
-                    .child(
-                        div()
-                            .px_2()
-                            .pt_5()
-                            .pb_1()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(section_color)
-                            .child("PROJECTS"),
-                    )
+                    .child(section("PROJECTS"))
                     .child(projects)
                     .child(end_drop)
                     .child(div().pt_0p5().child(new_project))
+                    // The terminals of the window (G-87).
+                    .child(section("TERMINALS"))
+                    .children(terminals)
+                    .child(div().pt_0p5().child(new_terminal))
                     .child(div().flex_1())
                     .child(
                         div().pb_2().child(
@@ -308,7 +318,7 @@ pub(super) fn project_mark(p: &kartaro_core::Project, size: f32) -> gpui::Div {
 
 /// A sidebar row that runs a command: mark, label and an optional count in a pill on the right.
 /// The active row has a tint of the accent color and a bar on the left (G-78).
-fn nav_item(
+pub(super) fn nav_item(
     id: ElementId,
     mark: AnyElement,
     label: String,

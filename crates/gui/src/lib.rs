@@ -5,6 +5,7 @@ mod menubar;
 mod notify;
 mod socket;
 mod sound;
+mod terminal;
 mod theme;
 
 use std::path::PathBuf;
@@ -97,6 +98,9 @@ pub fn run(svc: Service, opts: RunOptions) {
                     let bounds = handle.update(cx, |_, window, _| window.bounds()).ok();
                     let _ = weak.update(cx, |app, _| app.save_window_state(bounds));
                 }
+                // Stop the processes of the terminals (G-87).
+                let threads = weak.update(cx, |app, cx| app.shutdown_terminals(cx)).unwrap_or_default();
+                terminal::shutdown_all(threads);
                 std::future::ready(())
             })
             .detach();

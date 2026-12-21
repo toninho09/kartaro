@@ -27,7 +27,7 @@ Later, `kartaro project rename <key> <name>` changes the name (the key does not 
 
 ## 3. Connect an agent
 
-1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex and Gemini CLI, when they are on the `PATH`.
+1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Gemini CLI and OpenCode, when they are on the `PATH`.
 2. When a command fails, `connect` prints the command. Run it by hand:
 
    ```sh
@@ -60,7 +60,11 @@ From a terminal:
 kartaro add "Add rate limit" --tags auth,infra --priority P1 --waits-on api#3 --human -d "Files: server.rs. Limit: 100 requests per minute."
 ```
 
-"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex or Gemini CLI for the task, in a terminal window or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. "Send to agent" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
+"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex, Gemini CLI, OpenCode, Pi or your custom agent (Settings → Agents) for the task: in a terminal window, in a terminal inside Kartaro, or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. "Send to agent" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
+
+"New terminal" in the sidebar opens a shell inside Kartaro, in the repo folder of the current project. Click a terminal in the sidebar to show it; click a project to go back to the board. The shell continues to run. When terminals run, Kartaro asks before it quits.
+
+The sidebar shows the state of each terminal: a green icon while it works, a muted icon after 5 s without output, and a bell when it needs you. For a "Run agent" terminal, the bell also shows when the task waits for your answer, and the icon of the task status shows on the right. A terminal that rang the bell counts in "Waiting for me" and in the Dock badge. For Claude Code, run `claude config set --global preferredNotifChannel terminal_bell` so that it rings the bell when it waits for you.
 
 ## 5. The work loop
 

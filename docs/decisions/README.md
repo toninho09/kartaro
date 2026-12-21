@@ -175,6 +175,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-84 | 2026-12-21 | Accepted | Activity is one timeline: the changes, the comments and the log lines, oldest first. |
 | G-85 | 2026-12-21 | Accepted | Saved filters: one list `[[gui.views]]` for the sidebar views and the filter menu. |
 | G-86 | 2026-12-21 | Accepted | Run agent from the board: in a terminal or headless, editable commands, the agent claims the task. |
+| G-87 | 2026-12-21 | Accepted | Terminals in the Kartaro window: sidebar section, Run agent in Kartaro, confirmation at quit. |
+| G-88 | 2026-12-21 | Accepted | The state of a terminal in the sidebar: task status, bell, working or idle after 5 s; bells count in Waiting for me and the badge. |
+| G-89 | 2026-12-21 | Accepted | Pi, OpenCode and one custom agent in Run agent; OpenCode in Connect (JSON config). |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -185,3 +188,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-08 | 2026-12-19 | Accepted | Global shortcut with the Carbon framework FFI (`RegisterEventHotKey`), no hotkey crate. |
 | T-09 | 2026-12-20 | Accepted | CI: GitHub Actions runs `make check` on `macos-latest` on each push and pull request. |
 | T-10 | 2026-12-21 | Accepted | The screenshots of `docs/images` have a width of 1400 px; `scripts/docs-shots.sh` resamples them with `sips`. |
+| T-11 | 2026-12-21 | Accepted | `alacritty_terminal` for the embedded terminals. |

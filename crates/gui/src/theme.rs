@@ -50,7 +50,8 @@ gpui_kit_assets::icon_assets!(
         ArrowLeft,
         Bookmark,
         CornerDownRight,
-        ListTree
+        ListTree,
+        SquareTerminal
     ]
 );
 

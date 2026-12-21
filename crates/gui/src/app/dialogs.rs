@@ -689,6 +689,7 @@ impl KartaroApp {
         }
         match self.try_write(cx, |svc| svc.create_project(&key, &name)) {
             Ok(p) => {
+                self.hide_terminal(cx);
                 self.scope = Some(Scope::Project(p.id));
                 self.reload(cx);
                 window.close_dialog(cx);

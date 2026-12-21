@@ -6,6 +6,7 @@ use gpui::{
     AnyElement, App, ClipboardEntry, ClipboardItem, Context, ElementId, ExternalPaths, KeyDownEvent, SharedString,
     WeakEntity, Window, div, img, px,
 };
+use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, Textarea};
@@ -16,7 +17,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{
     Actor, Attachment, CommentKind, HUMAN, Status, Step, Task, TaskDetail, TaskUpdate, age, now, size_text,
 };
-use kartaro_core::{config, connect, run};
+use kartaro_core::{config, run};
 
 use super::dialogs::{PendingDiscard, TASK_W};
 use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
@@ -129,8 +130,16 @@ impl KartaroApp {
     }
 
     /// Starts the agent CLI `bin` for the task `reference` (G-86). The command runs in the repo
-    /// folder of the project. A headless run adds a start line to the work log.
-    pub(super) fn run_agent(&mut self, reference: &str, bin: &str, mode: config::RunMode, cx: &mut Context<Self>) {
+    /// folder of the project. A headless run adds a start line to the work log. A Kartaro run
+    /// opens a terminal in the window (G-87).
+    pub(super) fn run_agent(
+        &mut self,
+        reference: &str,
+        bin: &str,
+        mode: config::RunMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let repo = match self.svc.task(reference).and_then(|t| self.svc.repo_path(&t.project)) {
             Ok(Some(repo)) => repo,
             Ok(None) => return self.error("Link the repository folder first", cx),
@@ -152,6 +161,21 @@ impl KartaroApp {
             terminal: self.config.gui.terminal_app,
         };
         match run::start(&request) {
+            Ok(started) if mode == config::RunMode::Kartaro => {
+                // Close the task dialog (through the "Discard changes?" guard), so the terminal shows.
+                if window.has_active_dialog(cx) {
+                    self.try_close_dialog(window, cx);
+                }
+                let program = ("/bin/sh".to_string(), vec![started.script.to_string_lossy().to_string()]);
+                self.start_terminal(
+                    format!("{bin} {reference}"),
+                    &repo,
+                    Some(program),
+                    Some(reference.to_string()),
+                    window,
+                    cx,
+                );
+            }
             Ok(started) => match started.log {
                 Some(log) => {
                     let line = format!("run of {bin} started (headless), log: {}", log.display());
@@ -1338,11 +1362,25 @@ pub(super) fn can_run(t: &Task) -> bool {
     !t.human && !matches!(t.status, Status::Done | Status::Closed)
 }
 
-/// The label of a "Run agent" item, for example `Claude Code in terminal` (G-86).
+/// The modes of "Run agent", in menu order (G-86, G-87).
+pub(super) const RUN_MODES: [config::RunMode; 3] =
+    [config::RunMode::Terminal, config::RunMode::Kartaro, config::RunMode::Headless];
+
+/// The label of a "Run agent" item in the palette, for example `Claude Code in terminal` (G-86).
 pub(super) fn run_label(name: &str, mode: config::RunMode) -> String {
     match mode {
         config::RunMode::Terminal => format!("{name} in terminal"),
         config::RunMode::Headless => format!("{name} headless"),
+        config::RunMode::Kartaro => format!("{name} in Kartaro"),
+    }
+}
+
+/// The label of a mode in the "Run agent" submenu of an agent (G-89).
+fn mode_label(mode: config::RunMode) -> &'static str {
+    match mode {
+        config::RunMode::Terminal => "In terminal",
+        config::RunMode::Kartaro => "In Kartaro",
+        config::RunMode::Headless => "Headless",
     }
 }
 
@@ -1375,17 +1413,24 @@ pub(super) fn fill_task_menu(
         let float_ref = float_ref.clone();
         let _ = float_app.update(cx, |this, cx| this.open_floating(&float_ref, cx));
     }));
-    // "Run agent" (G-86): one item for each CLI and mode. Not for human-only and finished tasks.
+    // "Run agent" (G-86, G-89): one submenu for each CLI, with one item for each mode.
+    // The items are disabled for human-only and finished tasks.
     let run_app = app.clone();
-    menu = menu.submenu("Run agent", window, cx, move |mut menu, _, _| {
-        for target in connect::targets("kartaro") {
-            for mode in [config::RunMode::Terminal, config::RunMode::Headless] {
-                let label = run_label(target.name, mode);
-                let (run_app, run_ref, bin) = (run_app.clone(), reference.clone(), target.bin);
-                menu = menu.item(PopupMenuItem::new(label).disabled(!runnable).on_click(move |_, _, cx| {
-                    let _ = run_app.update(cx, |this, cx| this.run_agent(&run_ref, bin, mode, cx));
-                }));
-            }
+    let agents = app.upgrade().map(|a| a.read(cx).config.run_agents()).unwrap_or_default();
+    let run_ref = reference.clone();
+    menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
+        for (bin, name) in &agents {
+            let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
+            menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
+                for mode in RUN_MODES {
+                    let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
+                    let item = PopupMenuItem::new(mode_label(mode)).disabled(!runnable);
+                    menu = menu.item(item.on_click(move |_, window, cx| {
+                        let _ = run_app.update(cx, |this, cx| this.run_agent(&run_ref, &bin, mode, window, cx));
+                    }));
+                }
+                menu
+            });
         }
         menu
     });

@@ -38,7 +38,10 @@ pub struct WaitingCard {
 
 /// The values of one `update`: the cards of the menu, one counter for each status that waits for
 /// the user, and the format of the counters.
-type Shown = (Vec<WaitingCard>, Vec<(Status, usize)>, MenuBarFormat);
+type Shown = (Vec<WaitingCard>, Vec<(Status, usize)>, Vec<(u64, String)>, MenuBarFormat);
+
+/// The prefix of the represented object of a terminal item: `terminal:<id>` (G-88).
+const TERMINAL_PREFIX: &str = "terminal:";
 
 /// A command of the menu. A card item has the reference of the task. The reference is in the
 /// `representedObject` of the item, so a new menu between the click and the command causes no error.
@@ -175,7 +178,15 @@ pub fn hide_main(cx: &mut App) {
 
 /// Sets the counters, the Dock badge and the menu. `counts` has one counter for each status that
 /// waits for the user, in board order. A call with the values of the last call changes nothing.
-pub fn update(waiting: &[WaitingCard], counts: &[(Status, usize)], format: MenuBarFormat, cx: &mut App) {
+/// `bells` has the ID and the name of each terminal that rang the bell (G-88): the badge counts
+/// them and the menu has one item for each.
+pub fn update(
+    waiting: &[WaitingCard],
+    counts: &[(Status, usize)],
+    bells: &[(u64, String)],
+    format: MenuBarFormat,
+    cx: &mut App,
+) {
     if !cx.has_global::<MenuBar>() {
         return;
     }
@@ -183,7 +194,7 @@ pub fn update(waiting: &[WaitingCard], counts: &[(Status, usize)], format: MenuB
         .global::<MenuBar>()
         .shown
         .as_ref()
-        .is_some_and(|(cards, shown, f)| cards == waiting && shown == counts && *f == format);
+        .is_some_and(|(cards, shown, b, f)| cards == waiting && shown == counts && b == bells && *f == format);
     if same {
         return;
     }
@@ -196,14 +207,19 @@ pub fn update(waiting: &[WaitingCard], counts: &[(Status, usize)], format: MenuB
     let (title, tooltip) = counters(counts, format);
     bar.button.setTitle(&NSString::from_str(&title));
     bar.button.setToolTip(Some(&NSString::from_str(&tooltip)));
-    let badge = (count > 0).then(|| NSString::from_str(&count.to_string()));
+    let total = count + bells.len();
+    let badge = (total > 0).then(|| NSString::from_str(&total.to_string()));
     NSApplication::sharedApplication(mtm).dockTile().setBadgeLabel(badge.as_deref());
 
     bar.menu.removeAllItems();
+    for (id, name) in bells {
+        let object = NSString::from_str(&format!("{TERMINAL_PREFIX}{id}"));
+        add_item(&bar.menu, &bar.target, &format!("{name} · needs you"), 0, Some(&object), mtm);
+    }
     for card in waiting.iter().take(MAX_CARDS) {
         add_item(&bar.menu, &bar.target, &card.text, 0, Some(&NSString::from_str(&card.reference)), mtm);
     }
-    if count == 0 {
+    if total == 0 {
         add_disabled(&bar.menu, "No cards wait for you", mtm);
     }
     if count > MAX_CARDS {
@@ -212,7 +228,7 @@ pub fn update(waiting: &[WaitingCard], counts: &[(Status, usize)], format: MenuB
     bar.menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_item(&bar.menu, &bar.target, "Show Kartaro", TAG_SHOW, None, mtm);
     add_item(&bar.menu, &bar.target, "Quit Kartaro", TAG_QUIT, None, mtm);
-    bar.shown = Some((waiting.to_vec(), counts.to_vec(), format));
+    bar.shown = Some((waiting.to_vec(), counts.to_vec(), bells.to_vec(), format));
 }
 
 /// The title and the tooltip of the item. The title has one counter for each status with cards,
@@ -285,12 +301,27 @@ fn add_disabled(menu: &NSMenu, title: &str, mtm: MainThreadMarker) {
 /// Runs a command of the menu.
 fn dispatch(cmd: MenuCmd, app: WeakEntity<KartaroApp>, cx: &mut App) {
     if cmd == MenuCmd::Quit {
-        cx.quit();
+        // With running terminals, the board window asks first (G-87).
+        let running = app.upgrade().map(|a| a.read(cx).running_terminals(cx)).unwrap_or(0);
+        if running == 0 {
+            return cx.quit();
+        }
+        show(cx);
+        let main = cx.global::<MenuBar>().main;
+        let _ = main.update(cx, |_, window, cx| app.update(cx, |app, cx| app.request_quit(window, cx)));
         return;
     }
     let MenuCmd::Card(reference) = cmd else {
         return show(cx);
     };
+    // A terminal item shows the terminal (G-88).
+    if let Some(id) = reference.strip_prefix(TERMINAL_PREFIX).and_then(|id| id.parse::<u64>().ok()) {
+        show(cx);
+        close_popup(cx);
+        let main = cx.global::<MenuBar>().main;
+        let _ = main.update(cx, |_, window, cx| app.update(cx, |app, cx| app.show_terminal(id, window, cx)));
+        return;
+    }
     // A card that waits for the human opens the small answer window (G-44).
     let asks = app
         .upgrade()

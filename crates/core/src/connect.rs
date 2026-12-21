@@ -34,15 +34,17 @@ pub struct ConnectTarget {
     pub bin: &'static str,
     /// The name in the UI, for example `Claude Code`.
     pub name: &'static str,
-    /// The arguments after the binary that register the server.
+    /// The arguments after the binary that register the server. Empty for OpenCode: Kartaro
+    /// writes its config file (G-89).
     pub args: Vec<String>,
-    /// The command to copy and run in a terminal.
+    /// The command to copy and run in a terminal. For OpenCode, the JSON entry to paste.
     pub command: String,
     /// The config file of the CLI, relative to the home folder.
     pub config: &'static str,
 }
 
-/// The three agent CLIs. `exe` is the path of the `kartaro` binary.
+/// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi has no MCP, so it
+/// is not here (G-89).
 pub fn targets(exe: &str) -> Vec<ConnectTarget> {
     let specs: [(&'static str, &'static str, &'static str, &[&str]); 3] = [
         ("claude", "Claude Code", ".claude.json", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
@@ -56,7 +58,59 @@ pub fn targets(exe: &str) -> Vec<ConnectTarget> {
             let command = format!("{bin} {}", args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" "));
             ConnectTarget { bin, name, args, command, config }
         })
+        .chain(std::iter::once(ConnectTarget {
+            bin: "opencode",
+            name: "OpenCode",
+            args: Vec::new(),
+            command: format!("\"kartaro\": {}", opencode_entry(exe)),
+            config: ".config/opencode/opencode.json",
+        }))
         .collect()
+}
+
+/// The entry of the Kartaro server in the `mcp` object of the OpenCode config.
+fn opencode_entry(exe: &str) -> serde_json::Value {
+    serde_json::json!({ "type": "local", "command": [exe, "mcp"], "enabled": true })
+}
+
+/// Registers the Kartaro server in `target`. `bin` is the path of the CLI and `path` the PATH
+/// for it. A CLI with arguments runs them. For OpenCode, Kartaro adds the server to the config
+/// file and keeps the other keys (G-89). The error is one short line.
+pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Result<(), String> {
+    if target.args.is_empty() {
+        let file = config_file(target).ok_or("the config file is not known (no HOME)")?;
+        return add_opencode_server(&file, exe);
+    }
+    let out = Command::new(bin).args(&target.args).env("PATH", path).output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    match text.trim().lines().next() {
+        Some(line) if !line.is_empty() => Err(line.to_string()),
+        _ => Err(out.status.to_string()),
+    }
+}
+
+/// Adds the Kartaro server to the OpenCode config `file`. A missing file is created. A file
+/// that is not plain JSON (for example with comments) does not change.
+fn add_opencode_server(file: &Path, exe: &str) -> Result<(), String> {
+    let mut root = match std::fs::read_to_string(file) {
+        Ok(text) => serde_json::from_str::<serde_json::Value>(&text)
+            .map_err(|_| format!("{} is not plain JSON; add the server by hand", file.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            serde_json::json!({ "$schema": "https://opencode.ai/config.json" })
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let not_object = || format!("{} has an unexpected format", file.display());
+    let mcp = root.as_object_mut().ok_or_else(not_object)?.entry("mcp").or_insert_with(|| serde_json::json!({}));
+    mcp.as_object_mut().ok_or_else(not_object)?.insert("kartaro".into(), opencode_entry(exe));
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    std::fs::write(file, text + "\n").map_err(|e| e.to_string())
 }
 
 /// Quotes a shell word when it has characters that are not plain.
@@ -75,6 +129,7 @@ pub fn config_file(target: &ConnectTarget) -> Option<PathBuf> {
     let custom = match target.bin {
         "claude" => var("CLAUDE_CONFIG_DIR").map(|d| d.join(".claude.json")),
         "codex" => var("CODEX_HOME").map(|d| d.join("config.toml")),
+        "opencode" => var("XDG_CONFIG_HOME").map(|d| d.join("opencode/opencode.json")),
         _ => None,
     };
     custom.or_else(|| var("HOME").map(|home| home.join(target.config)))
@@ -92,17 +147,22 @@ pub fn status(target: &ConnectTarget, path: &Path) -> ConnectState {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ConnectState::NotConnected,
         Err(_) => return ConnectState::Unknown,
     };
-    if target.config.ends_with(".toml") { status_toml(&text) } else { status_json(&text) }
+    match target.bin {
+        "codex" => status_toml(&text),
+        "opencode" => status_json(&text, "mcp"),
+        _ => status_json(&text, "mcpServers"),
+    }
 }
 
-fn status_json(text: &str) -> ConnectState {
+/// The state from a JSON config whose servers are in the object `key`.
+fn status_json(text: &str, key: &str) -> ConnectState {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
         return ConnectState::Unknown;
     };
     let Some(root) = value.as_object() else {
         return ConnectState::Unknown;
     };
-    match root.get("mcpServers") {
+    match root.get(key) {
         None => ConnectState::NotConnected,
         Some(serde_json::Value::Object(servers)) => {
             if servers.contains_key("kartaro") {
@@ -226,9 +286,14 @@ mod tests {
     }
 
     #[test]
-    fn commands_for_the_three_clis() {
+    fn commands_for_the_clis() {
         let all = targets("/Applications/Kartaro App/kartaro");
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 4);
+        assert!(all[3].args.is_empty());
+        assert_eq!(
+            all[3].command,
+            r#""kartaro": {"type":"local","command":["/Applications/Kartaro App/kartaro","mcp"],"enabled":true}"#
+        );
         assert_eq!(all[0].bin, "claude");
         assert_eq!(all[0].command, "claude mcp add --scope user kartaro -- '/Applications/Kartaro App/kartaro' mcp");
         assert_eq!(all[1].command, "codex mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
@@ -278,6 +343,30 @@ mod tests {
         std::fs::write(gemini_dir.join("settings.json"), "[mcp_servers]\nkartaro = {}\n").unwrap();
         assert_eq!(status(&gemini, &home), ConnectState::Unknown);
 
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn opencode_registration_keeps_the_other_keys() {
+        let home = dir("opencode");
+        let opencode = target(".config/opencode/opencode.json");
+        let file = home.join(opencode.config);
+        assert_eq!(status(&opencode, &home), ConnectState::NotConnected);
+        // A missing file is created.
+        add_opencode_server(&file, "/bin/kartaro").unwrap();
+        assert_eq!(status(&opencode, &home), ConnectState::Connected);
+        // The other keys and servers stay, in their order.
+        std::fs::write(&file, r#"{"theme": "dark", "mcp": {"other": {"type": "remote"}}}"#).unwrap();
+        assert_eq!(status(&opencode, &home), ConnectState::NotConnected);
+        add_opencode_server(&file, "/bin/kartaro").unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.find("theme").unwrap() < text.find("other").unwrap());
+        assert!(text.contains("\"command\": [\n        \"/bin/kartaro\""));
+        assert_eq!(status(&opencode, &home), ConnectState::Connected);
+        // A file with comments does not change.
+        std::fs::write(&file, "{ // comment\n}").unwrap();
+        assert!(add_opencode_server(&file, "/bin/kartaro").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ // comment\n}");
         std::fs::remove_dir_all(&home).unwrap();
     }
 

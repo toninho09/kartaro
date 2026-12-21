@@ -2,7 +2,6 @@
 //! and the settings of the current project.
 
 use std::path::PathBuf;
-use std::process::Command;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, px};
@@ -481,12 +480,13 @@ impl KartaroApp {
             ))
             .child(h_flex().gap_2().items_center().child(div().text_sm().child("Terminal app")).child(terminals));
         for (i, (bin, terminal, headless)) in self.command_inputs.iter().enumerate() {
-            let bin = *bin;
+            let label = bin.clone();
+            let bin = bin.clone();
             agents = agents.child(
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(div().w(px(96.)).flex_none().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(bin))
+                    .child(div().w(px(96.)).flex_none().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(label))
                     .child(div().flex_1().min_w_0().child(Input::new(terminal)))
                     .child(div().flex_1().min_w_0().child(Input::new(headless)))
                     .child(
@@ -494,10 +494,24 @@ impl KartaroApp {
                             .label("Save")
                             .outline()
                             .small()
-                            .on_click(cx.listener(move |this, _, _, cx| this.save_agent_command(i, bin, cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| this.save_agent_command(i, &bin, cx))),
                     ),
             );
         }
+        agents = agents.child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(div().w(px(96.)).flex_none().text_sm().child("Custom agent"))
+                .child(div().flex_1().min_w_0().child(Input::new(&self.custom_agent_input)))
+                .child(
+                    Button::new("save-custom-agent")
+                        .label("Save")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.save_custom_agent(window, cx))),
+                ),
+        );
         let appearance =
             v_flex()
                 .gap_3()
@@ -706,17 +720,33 @@ impl KartaroApp {
         let field = |bin: &str, mode: RunMode, window: &mut Window, cx: &mut Context<Self>| {
             let placeholder = config::default_command(bin, mode);
             let text = self.config.agent_commands.get(bin).map(|c| match mode {
-                RunMode::Terminal => c.terminal.clone(),
+                RunMode::Terminal | RunMode::Kartaro => c.terminal.clone(),
                 RunMode::Headless => c.headless.clone(),
             });
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             input.update(cx, |s, cx| s.set_value(text.unwrap_or_default(), window, cx));
             input
         };
-        self.command_inputs = connect::targets("kartaro")
+        self.command_inputs = self
+            .config
+            .run_agents()
             .into_iter()
-            .map(|t| (t.bin, field(t.bin, RunMode::Terminal, window, cx), field(t.bin, RunMode::Headless, window, cx)))
+            .map(|(bin, _)| {
+                let (terminal, headless) =
+                    (field(&bin, RunMode::Terminal, window, cx), field(&bin, RunMode::Headless, window, cx));
+                (bin, terminal, headless)
+            })
             .collect();
+        let custom = self.config.custom_agent.clone();
+        self.custom_agent_input.update(cx, |s, cx| s.set_value(custom, window, cx));
+    }
+
+    /// Saves the name of the custom agent and shows its command fields (G-89).
+    fn save_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.custom_agent = self.custom_agent_input.read(cx).value().trim().to_string();
+        self.save_config(cx);
+        self.refresh_command_inputs(window, cx);
+        self.notice("Saved the custom agent", cx);
     }
 
     /// Saves the "Run agent" commands of the CLI at `index` in `config.toml` (G-86).
@@ -790,7 +820,7 @@ impl KartaroApp {
         }
     }
 
-    /// Reads the PATH and the state of the three agent CLIs for Settings → Agents (G-40).
+    /// Reads the PATH and the state of the agent CLIs of "Connect" for Settings → Agents (G-40).
     /// The reads run in the background, because the login shell can take one second or more.
     pub(super) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
         let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
@@ -836,7 +866,6 @@ impl KartaroApp {
             return;
         }
         let Some(bin) = row.path.clone() else { return };
-        let args = row.target.args.clone();
         let target = row.target.clone();
         if let Some(row) = self.agents.get_mut(index) {
             row.result = Some(RUNNING.into());
@@ -844,15 +873,12 @@ impl KartaroApp {
         cx.notify();
         let path = connect::login_shell_path().to_string();
         cx.spawn(async move |this, cx| {
-            let output =
-                cx.background_spawn(async move { Command::new(bin).args(&args).env("PATH", path).output() }).await;
+            let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+            let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro").to_string();
+            let job = target.clone();
+            let output = cx.background_spawn(async move { connect::register(&job, &bin, &exe, &path) }).await;
             let result = match output {
-                Ok(out) if out.status.success() => "Registered".to_string(),
-                Ok(out) => {
-                    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    let line = text.lines().next().unwrap_or("").to_string();
-                    if line.is_empty() { format!("Failed: {}", out.status) } else { format!("Failed: {line}") }
-                }
+                Ok(()) => "Registered".to_string(),
                 Err(e) => format!("Failed: {e}"),
             };
             let _ = this.update(cx, |this, cx| {

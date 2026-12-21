@@ -23,7 +23,10 @@ pub(crate) enum Cmd {
     /// Put the query of the saved filter `n` in the filter box (G-85).
     ApplyFilter(usize),
     /// Start the agent CLI for the selected task (G-86).
-    RunAgent(&'static str, kartaro_core::config::RunMode),
+    RunAgent(String, kartaro_core::config::RunMode),
+    /// Show the terminal with this ID (G-87).
+    Terminal(u64),
+    NewTerminal,
     NewCard,
     Release,
     ToggleHuman,
@@ -48,6 +51,7 @@ impl Cmd {
             Cmd::MyTasks => IconName::User.into(),
             Cmd::View(_) | Cmd::ApplyFilter(_) => gpui_kit_assets::IconName::Bookmark.into(),
             Cmd::RunAgent(..) => IconName::Bot.into(),
+            Cmd::Terminal(_) | Cmd::NewTerminal => gpui_kit_assets::IconName::SquareTerminal.into(),
             Cmd::NewCard => IconName::Plus.into(),
             Cmd::Release => gpui_kit_assets::IconName::CornerUpLeft.into(),
             Cmd::ToggleHuman => IconName::User.into(),
@@ -103,27 +107,33 @@ impl KartaroApp {
                 }
             }
             Cmd::Project(id) => {
+                self.hide_terminal(cx);
                 self.scope = Some(Scope::Project(id));
                 self.reload(cx);
             }
             Cmd::Inbox => {
+                self.hide_terminal(cx);
                 self.scope = Some(Scope::Inbox);
                 self.reload(cx);
             }
             Cmd::MyTasks => {
+                self.hide_terminal(cx);
                 self.scope = Some(Scope::MyTasks);
                 self.reload(cx);
             }
             Cmd::View(i) => {
+                self.hide_terminal(cx);
                 self.scope = Some(Scope::View(i));
                 self.reload(cx);
             }
             Cmd::ApplyFilter(i) => self.apply_view(i, window, cx),
             Cmd::RunAgent(bin, mode) => {
                 if let Some((r, _)) = selected {
-                    self.run_agent(&r, bin, mode, cx);
+                    self.run_agent(&r, &bin, mode, window, cx);
                 }
             }
+            Cmd::Terminal(id) => self.show_terminal(id, window, cx),
+            Cmd::NewTerminal => self.new_terminal(window, cx),
             Cmd::NewCard => self.open_new_card(Status::Todo, None, window, cx),
             Cmd::Release => {
                 if let Some((r, _)) = selected {
@@ -199,10 +209,10 @@ impl KartaroApp {
             items.push(("Open in floating window".into(), Cmd::Floating));
         }
         if self.selected().is_some_and(super::detail::can_run) {
-            for target in kartaro_core::connect::targets("kartaro") {
-                for mode in [kartaro_core::config::RunMode::Terminal, kartaro_core::config::RunMode::Headless] {
-                    let label = format!("Run agent: {}", super::detail::run_label(target.name, mode));
-                    items.push((label, Cmd::RunAgent(target.bin, mode)));
+            for (bin, name) in self.config.run_agents() {
+                for mode in super::detail::RUN_MODES {
+                    let label = format!("Run agent: {}", super::detail::run_label(&name, mode));
+                    items.push((label, Cmd::RunAgent(bin.clone(), mode)));
                 }
             }
         }
@@ -210,6 +220,11 @@ impl KartaroApp {
         items.push(("Undo last change".into(), Cmd::Undo));
         items.push(("Go to Waiting for me".into(), Cmd::Inbox));
         items.push(("Go to My tasks".into(), Cmd::MyTasks));
+        items.push(("New terminal".into(), Cmd::NewTerminal));
+        for t in &self.terminals {
+            let t = t.read(cx);
+            items.push((format!("Go to terminal {}", t.title), Cmd::Terminal(t.id)));
+        }
         for (i, v) in self.config.gui.views.iter().enumerate() {
             items.push((format!("Open view {}", v.name), Cmd::View(i)));
             items.push((format!("Apply filter {}", v.name), Cmd::ApplyFilter(i)));

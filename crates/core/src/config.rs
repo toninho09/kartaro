@@ -249,6 +249,10 @@ impl GuiConfig {
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
+    /// The binary of the custom agent of "Run agent", for example `aider` (G-89). Empty: none.
+    /// Its commands are in `agent_commands` under this name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub custom_agent: String,
     #[serde(default)]
     pub gui: GuiConfig,
     /// The prompt per agent for "Send to agent". `{ref}` becomes the task reference (G-46).
@@ -276,6 +280,8 @@ pub enum RunMode {
     Terminal,
     /// The agent runs with no window. Its output goes to a log file.
     Headless,
+    /// The agent runs in a terminal in the Kartaro window (G-87). It uses the terminal command.
+    Kartaro,
 }
 
 impl RunMode {
@@ -283,6 +289,7 @@ impl RunMode {
         match self {
             RunMode::Terminal => "terminal",
             RunMode::Headless => "headless",
+            RunMode::Kartaro => "kartaro",
         }
     }
 }
@@ -290,19 +297,38 @@ impl RunMode {
 /// The prompt of "Send to agent" and "Run agent" when the agent has no text (G-46, G-86).
 pub const DEFAULT_AGENT_PROMPT: &str = "Work on {ref} in Kartaro. Read the task with get_task, then move it to doing.";
 
+/// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
+pub const RUN_AGENTS: [(&str, &str); 5] =
+    [("claude", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini CLI"), ("opencode", "OpenCode"), ("pi", "Pi")];
+
 /// The default command of `bin` in `mode` (G-86). An unknown CLI gets `<bin> {prompt}`.
 pub fn default_command(bin: &str, mode: RunMode) -> String {
     let text = match (bin, mode) {
         ("claude", RunMode::Headless) => "claude -p {prompt}",
         ("codex", RunMode::Headless) => "codex exec {prompt}",
-        ("gemini", RunMode::Terminal) => "gemini -i {prompt}",
+        ("gemini", RunMode::Terminal | RunMode::Kartaro) => "gemini -i {prompt}",
         ("gemini", RunMode::Headless) => "gemini -p {prompt}",
+        ("opencode", RunMode::Terminal | RunMode::Kartaro) => "opencode --prompt {prompt}",
+        ("opencode", RunMode::Headless) => "opencode run {prompt}",
+        ("pi", RunMode::Headless) => "pi -p {prompt}",
         _ => return format!("{bin} {{prompt}}"),
     };
     text.to_string()
 }
 
 impl Config {
+    /// The agents of "Run agent": `RUN_AGENTS`, then the custom agent when it is set (G-89).
+    /// The custom agent has its binary as its name.
+    pub fn run_agents(&self) -> Vec<(String, String)> {
+        let mut agents: Vec<(String, String)> =
+            RUN_AGENTS.iter().map(|(bin, name)| (bin.to_string(), name.to_string())).collect();
+        let custom = self.custom_agent.trim();
+        if !custom.is_empty() && !agents.iter().any(|(bin, _)| bin == custom) {
+            agents.push((custom.to_string(), custom.to_string()));
+        }
+        agents
+    }
+
     /// The prompt template for `agent`: the saved text, or the default when it is missing or empty.
     pub fn prompt_for(&self, agent: &str) -> String {
         self.agent_prompts
@@ -316,7 +342,7 @@ impl Config {
     /// The command template of `bin` in `mode`: the saved text, or the default (G-86).
     pub fn command_for(&self, bin: &str, mode: RunMode) -> String {
         let saved = self.agent_commands.get(bin).map(|c| match mode {
-            RunMode::Terminal => c.terminal.trim(),
+            RunMode::Terminal | RunMode::Kartaro => c.terminal.trim(),
             RunMode::Headless => c.headless.trim(),
         });
         match saved {
@@ -410,6 +436,12 @@ mod tests {
         assert_eq!(cfg.command_for("claude", RunMode::Headless), "claude -p {prompt}");
         assert_eq!(cfg.command_for("codex", RunMode::Headless), "codex exec {prompt}");
         assert_eq!(cfg.command_for("gemini", RunMode::Terminal), "gemini -i {prompt}");
+        assert_eq!(cfg.command_for("gemini", RunMode::Kartaro), "gemini -i {prompt}");
+        assert_eq!(cfg.command_for("opencode", RunMode::Terminal), "opencode --prompt {prompt}");
+        assert_eq!(cfg.command_for("opencode", RunMode::Headless), "opencode run {prompt}");
+        assert_eq!(cfg.command_for("pi", RunMode::Terminal), "pi {prompt}");
+        assert_eq!(cfg.command_for("pi", RunMode::Headless), "pi -p {prompt}");
+        assert_eq!(cfg.command_for("aider", RunMode::Headless), "aider {prompt}");
         cfg.agent_commands.insert(
             "claude".into(),
             AgentCommands { terminal: " ".into(), headless: "claude -p --verbose {prompt}".into() },
@@ -419,6 +451,19 @@ mod tests {
         let text = toml::to_string(&cfg).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back, cfg);
+    }
+
+    #[test]
+    fn custom_agent_comes_after_the_known_agents() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.run_agents().len(), RUN_AGENTS.len());
+        cfg.custom_agent = " claude ".into();
+        assert_eq!(cfg.run_agents().len(), RUN_AGENTS.len(), "a known CLI is not added again");
+        cfg.custom_agent = "aider".into();
+        assert_eq!(cfg.run_agents().last(), Some(&("aider".to_string(), "aider".to_string())));
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(text.starts_with("custom_agent = \"aider\""));
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
     }
 
     #[test]
