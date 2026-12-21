@@ -149,6 +149,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-71 | 2026-12-20 | Accepted | Text in the log box or in a comment in edit is an unsaved change of the task dialog (G-37). |
 | G-72 | 2026-12-20 | Accepted | The Tag action of the selection bar calls `Service::toggle_tag`: one transaction for each card. |
 | G-73 | 2026-12-20 | Accepted | "Delete project" is disabled when the project has tasks; the tooltip gives the count. |
+| G-74 | 2026-12-21 | Accepted | A screenshot process does not send `show` to an open GUI. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

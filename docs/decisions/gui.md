@@ -450,3 +450,9 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: "Delete project" in Settings is disabled when the project has tasks. The tooltip gives the count: `<n> tasks; delete the tasks first`.
 - **Reason**: The service refuses to delete a project with tasks (rule 8). A disabled button shows the rule before the click; a toast after the click shows it too late.
+
+## G-74 — A screenshot process does not send `show` to an open GUI
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `kartaro --screenshot <path>` does not call `socket::show_first()`. It saves the PNG also when another GUI listens on `$KARTARO_HOME/gui.sock` (G-65).
+- **Reason**: Before, `make shot` and `make docs-shots` sent `show` to the open GUI, received `ok` and quit with exit code 0 without a PNG. The old PNG stayed, and nothing showed the error.
