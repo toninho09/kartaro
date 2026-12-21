@@ -65,7 +65,7 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ## `open`
 
-`kartaro open <id>` sends one line `open <id>` to the board GUI through `$KARTARO_HOME/gui.sock`. When no GUI listens on the socket (the GUI is closed or the file is old), it starts `kartaro` with no arguments, waits up to 5 s for the socket, and sends the line. An error `cannot reach the kartaro gui` means that the socket did not come up.
+`kartaro open <id>` sends one line `open <id>` to the board GUI through `$KARTARO_HOME/gui.sock`. When no GUI listens on the socket (the GUI is closed or the file is old), it starts `kartaro` with no arguments, waits up to 5 s for the socket, and sends the line. An error `cannot reach the kartaro gui` means that the socket did not come up. An error `the gui did not reply` means that the socket accepted the connection, but the GUI sent no line in 2 s.
 
 ## `connect`
 

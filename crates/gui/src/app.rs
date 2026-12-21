@@ -669,6 +669,11 @@ impl KartaroApp {
                         });
                         let _ = reply.send(result.err().unwrap_or_else(|| "ok".into()));
                     }
+                    crate::socket::Request::Show(reply) => {
+                        // A second GUI started: this GUI comes to the front (G-65).
+                        cx.update(crate::menubar::show);
+                        let _ = reply.send("ok".into());
+                    }
                     crate::socket::Request::Focus(reply) => {
                         let reference = cx.update(|cx| {
                             let active = main.update(cx, |_, window, cx| window.has_active_dialog(cx)).unwrap_or(false);

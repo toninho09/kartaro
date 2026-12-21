@@ -342,31 +342,54 @@ fn open_task(id: &str) -> Result<()> {
     let path = db::gui_socket_path();
     let line = format!("open {id}\n");
     let mut reply = send_open(&path, &line);
-    if reply.is_none() {
+    if reply == Sent::NoGui {
         Command::new(std::env::current_exe()?).spawn().context("cannot start the kartaro gui")?;
         let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(5) && reply.is_none() {
+        while started.elapsed() < Duration::from_secs(5) && reply == Sent::NoGui {
             reply = send_open(&path, &line);
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    // The reply is `ok`, an error text, or an empty line when the GUI does not answer in time.
-    match reply.as_deref() {
-        Some("ok") | Some("") => Ok(()),
-        Some(error) => bail!("{error}"),
-        None => bail!("cannot reach the kartaro gui"),
+    match reply {
+        // The reply of the GUI is `ok` or an error text.
+        Sent::Reply(reply) if reply == "ok" => Ok(()),
+        Sent::Reply(reply) if reply.is_empty() => bail!("the gui did not reply"),
+        Sent::Reply(error) => bail!("{error}"),
+        Sent::NoGui => bail!("cannot reach the kartaro gui"),
+        Sent::NoReply => bail!("the gui did not reply"),
     }
 }
 
-/// Writes one line to the GUI socket. Returns `false` when no GUI listens there.
-/// Sends the request to the GUI socket. Returns the reply line, or `None` when the GUI is not there.
-fn send_open(path: &Path, line: &str) -> Option<String> {
+/// The result of one request to the GUI socket.
+#[derive(PartialEq)]
+enum Sent {
+    /// The reply line of the GUI.
+    Reply(String),
+    /// No GUI listens on the socket.
+    NoGui,
+    /// A GUI listens on the socket, but it sends no line in 2 s.
+    NoReply,
+}
+
+/// Sends the request `line` to the GUI socket and reads the reply line.
+fn send_open(path: &Path, line: &str) -> Sent {
     use std::io::{BufRead, BufReader, Write};
-    let mut stream = UnixStream::connect(path).ok()?;
-    stream.write_all(line.as_bytes()).ok()?;
+    let mut stream = match UnixStream::connect(path) {
+        Ok(stream) => stream,
+        Err(_) => return Sent::NoGui,
+    };
+    if stream.set_read_timeout(Some(Duration::from_secs(2))).is_err() {
+        return Sent::NoGui;
+    }
+    if stream.write_all(line.as_bytes()).is_err() {
+        return Sent::NoReply;
+    }
     let mut reply = String::new();
-    BufReader::new(stream).read_line(&mut reply).ok()?;
-    Some(reply.trim().to_string())
+    // A timeout is an error. The end of the stream (0 bytes) is also no reply.
+    match BufReader::new(stream).read_line(&mut reply) {
+        Ok(n) if n > 0 => Sent::Reply(reply.trim().to_string()),
+        _ => Sent::NoReply,
+    }
 }
 
 fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
@@ -605,23 +628,45 @@ mod tests {
     use super::*;
     use std::io::BufRead;
 
-    #[test]
-    fn open_sends_one_line_to_the_socket() {
-        let dir = std::env::temp_dir().join(format!("kartaro-cli-open-{}", std::process::id()));
+    /// A GUI that listens on the socket of a new `KARTARO_HOME`. It reads one line and sends
+    /// `reply`, or closes the connection without a line when `reply` is `None`.
+    fn fake_gui(name: &str, reply: Option<&str>) -> (std::path::PathBuf, std::thread::JoinHandle<String>) {
+        let dir = std::env::temp_dir().join(format!("kartaro-cli-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("gui.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-        // SAFETY: this is the only test in the binary and the variable is set before other threads start.
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("gui.sock")).unwrap();
+        // SAFETY: the tests of this binary run one after the other and the variable is set before
+        // the thread starts.
         unsafe { std::env::set_var("KARTARO_HOME", &dir) };
+        let reply = reply.map(str::to_string);
         let handle = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut line = String::new();
-            std::io::BufReader::new(stream).read_line(&mut line).unwrap();
+            std::io::BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+            if let Some(reply) = reply {
+                use std::io::Write;
+                let mut stream = stream;
+                writeln!(stream, "{reply}").unwrap();
+            }
             line
         });
+        (dir, handle)
+    }
+
+    #[test]
+    fn open_sends_one_line_to_the_socket() {
+        let (dir, handle) = fake_gui("open", Some("ok"));
         open_task("api#1").unwrap();
         assert_eq!(handle.join().unwrap(), "open api#1\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_without_a_reply_is_an_error() {
+        let (dir, handle) = fake_gui("no-reply", None);
+        let error = open_task("api#1").unwrap_err().to_string();
+        handle.join().unwrap();
+        assert_eq!(error, "the gui did not reply");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

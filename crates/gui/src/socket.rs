@@ -1,5 +1,5 @@
-//! The Unix socket that receives requests from the CLI and the MCP server, for example
-//! `open api#12` or `focus`.
+//! The Unix socket that receives requests from the CLI, the MCP server and a second GUI, for
+//! example `open api#12`, `focus` or `show`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -11,10 +11,31 @@ use async_channel::Sender;
 
 /// A request from a client. The GUI sends the reply line on the channel.
 pub enum Request {
-    /// `open <reference>`: show the task dialog. The reply is an empty line.
+    /// `open <reference>`: show the task dialog. The reply is `ok` or the error text.
     Open(String, ReplySender<String>),
     /// `focus`: the reply is the reference of the open task dialog, or an empty line.
     Focus(ReplySender<String>),
+    /// `show`: bring the board window to the front. The reply is `ok`.
+    Show(ReplySender<String>),
+}
+
+/// Sends `show` to the GUI that listens on the socket. Returns `true` when a GUI replies.
+/// A second GUI calls this before it starts, then quits: the first GUI shows its window.
+pub fn show_first() -> bool {
+    show_first_on(&kartaro_core::db::gui_socket_path())
+}
+
+fn show_first_on(path: &std::path::Path) -> bool {
+    let Ok(mut stream) = UnixStream::connect(path) else {
+        return false;
+    };
+    // A socket file without a GUI gives no reply. The GUI replies in a moment.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    if stream.write_all(b"show\n").is_err() {
+        return false;
+    }
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).is_ok_and(|n| n > 0)
 }
 
 /// Binds `$KARTARO_HOME/gui.sock` with mode 0600 and reads one request per connection.
@@ -45,7 +66,8 @@ pub fn listen(tx: Sender<Request>) {
 /// Reads one request line from `stream`, sends it to the GUI, waits for the reply line and
 /// writes it back.
 fn serve(mut stream: UnixStream, tx: Sender<Request>) {
-    // A client that sends no line closes the connection after 2 s. The thread then ends.
+    // A client that sends no line closes the connection after 2 s. The thread then ends. When the
+    // GUI sends no reply in 2 s, the client gets an empty line.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let Ok(reader_side) = stream.try_clone() else { return };
     let mut line = String::new();
@@ -55,6 +77,7 @@ fn serve(mut stream: UnixStream, tx: Sender<Request>) {
     let (reply_tx, reply_rx) = mpsc::channel();
     let request = match line.trim() {
         "focus" => Request::Focus(reply_tx),
+        "show" => Request::Show(reply_tx),
         other => match other.strip_prefix("open ") {
             Some(reference) if !reference.is_empty() => Request::Open(reference.to_string(), reply_tx),
             _ => return,
@@ -84,6 +107,7 @@ mod tests {
                 reply_tx.send(reply.unwrap_or("").into()).unwrap();
             }
             Request::Focus(reply_tx) => reply_tx.send(reply.unwrap_or("").into()).unwrap(),
+            Request::Show(reply_tx) => reply_tx.send(reply.unwrap_or("").into()).unwrap(),
         }
         let mut reader = BufReader::new(client);
         let mut line = String::new();
@@ -105,5 +129,16 @@ mod tests {
     #[test]
     fn open_returns_an_empty_line() {
         assert_eq!(run("open api#1\n", None), "");
+    }
+
+    #[test]
+    fn show_returns_the_reply() {
+        assert_eq!(run("show\n", Some("ok")), "ok");
+    }
+
+    #[test]
+    fn show_without_a_gui_is_false() {
+        // No GUI listens on a path that is not a socket.
+        assert!(!show_first_on(&std::env::temp_dir().join(format!("kartaro-no-gui-{}", std::process::id()))));
     }
 }

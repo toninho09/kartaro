@@ -56,6 +56,10 @@ pub fn mark(label: &str) {
 
 /// Opens the board window and runs until the user quits.
 pub fn run(svc: Service, opts: RunOptions) {
+    // A second GUI shows the window of the first GUI and quits (G-65).
+    if socket::show_first() {
+        return;
+    }
     if let Some(started) = opts.started {
         let _ = START.set(started);
     }

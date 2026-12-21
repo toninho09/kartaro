@@ -282,7 +282,7 @@ The close button hides the board window. It does not quit the app and the app st
 
 ## Orders from the CLI
 
-The GUI binds `$KARTARO_HOME/gui.sock` at start with mode 0600 (A-16). The socket takes one text line per connection: `open <reference>`. The GUI closes the connection after it reads the line.
+The GUI binds `$KARTARO_HOME/gui.sock` at start with mode 0600 (A-16). The socket takes one text line per connection and replies one line: `open <reference>`, `focus` and `show`. A second `kartaro` process finds the socket, sends `show` and quits. The first GUI does the same as for a click on the Dock icon: it comes to the front (G-65).
 
 For `open <reference>`, the GUI shows the board window when it is hidden (G-15), opens the task dialog through `open_reference` (a task outside the board included), and brings the window to the front. An old socket file gives a failed connection: the CLI then starts the GUI.
 

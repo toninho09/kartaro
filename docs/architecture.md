@@ -46,7 +46,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 
 ## IPC
 
-The CLI and the MCP server talk to the running GUI through a Unix socket: `$KARTARO_HOME/gui.sock` (A-16). The protocol is request and reply, one text line each way per connection: the client writes one line and reads one line. `open <reference>` opens the task dialog; the reply is an empty line. `focus` gives the reference of the open task dialog, or an empty line when no task dialog is open (M-12). The GUI handles each connection in its own thread. There is no server process: when the socket does not accept a connection, the CLI starts `kartaro` with no arguments and tries for 5 s, and the MCP `focus` tool replies `no card open`.
+The CLI and the MCP server talk to the running GUI through a Unix socket: `$KARTARO_HOME/gui.sock` (A-16). The protocol is request and reply, one text line each way per connection: the client writes one line and reads one line. `open <reference>` opens the task dialog; the reply is `ok` or the error text. `focus` gives the reference of the open task dialog, or an empty line when no task dialog is open (M-12). `show` comes from a second GUI process, that quits at once: the first GUI brings its window to the front and replies `ok` (G-65). The GUI handles each connection in its own thread. There is no server process: when the socket does not accept a connection, the CLI starts `kartaro` with no arguments and tries for 5 s, and the MCP `focus` tool replies `no card open`.
 
 ## Write path
 
