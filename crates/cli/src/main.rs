@@ -238,7 +238,12 @@ fn main() -> Result<()> {
             kartaro_gui::mark("db open");
             kartaro_gui::run(svc, opts)
         }
-        Some(Cmd::Mcp) => kartaro_mcp::serve_stdio(path)?,
+        Some(Cmd::Mcp) => {
+            // The event table stays small also when only agents use the database (rule 7).
+            let mut svc = Service::open(&path)?;
+            let _ = svc.prune_events();
+            kartaro_mcp::serve_stdio(path)?
+        }
         Some(cmd) => run(cmd, &mut Service::open(&path)?)?,
     }
     Ok(())

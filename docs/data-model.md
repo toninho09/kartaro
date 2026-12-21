@@ -58,6 +58,8 @@ Migration 18 adds `projects.color` (empty = the color from the key, G-62).
 Migration 19 removes the directory from `attachments.file`: the row holds only the file name, so the data directory can move.
 Migration 20 adds the indexes `task_changes(created_at)` and `comments(created_at)` for the activity feed (G-44).
 
+Each migration is one `IMMEDIATE` transaction, with the read of the version in it. Two processes that start together do not run the same migration.
+
 Migration 13 added the `attachments` table (P-19). The attachment files are in `files/` next to the database (`~/.kartaro/files` by default). The services join the directory and the file name when they read or write the files.
 
 ## Statuses
