@@ -265,7 +265,7 @@ The default project is the project of the current board. The selector shows the 
 
 The bell in the header, to the right of `⌘K`, opens the activity panel (G-44). It shows the unread count. The items are the recent agent activity of all projects: changes from `task_changes` with `actor_kind = 'agent'` and comments with `author_kind = 'agent'`. Changes of the user do not show. The panel shows the last 100 items, newest first, for example `pi moved api#12 todo→doing · 2h ago`, `codex commented on api#7 · 1h ago` or `pi asks you on api#9`.
 
-The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or `review`). A click on an item opens the task dialog of that task. A click outside the panel closes it (G-54). Opening and closing the panel (the bell, a click on an item or a click outside) mark all items as read and save the time in `[gui] activity_seen_at` in `config.toml`. `make shot` shows the open panel with `--activity`.
+The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or `review`). A click on an item opens the task dialog of that task. A click outside the panel closes it (G-54). Opening and closing the panel (the bell, a click on an item or a click outside) mark all items as read and save the time in `[gui] activity_seen_at` in `config.toml`. `make shot ACTIVITY=1` shows the open panel.
 
 ## Notifications
 

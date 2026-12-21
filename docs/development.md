@@ -64,6 +64,7 @@ Use screenshots to check the GUI and to update the docs. Agents can read the PNG
 ```sh
 make shot                          # PNG of the GUI with the data in KHOME → screenshots/kartaro.png
 make shot OPEN=api#1 OUT=/tmp/a.png  # open a task dialog first
+make shot ACTIVITY=1 OUT=/tmp/a.png # open the activity panel first
 make docs-shots                    # sample data → docs/images/{board,task,code,settings,waiting}-{light,dark}.png
 ```
 

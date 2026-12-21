@@ -67,10 +67,11 @@ perf: release ## Seed N tasks in a new folder, then print the release start time
 # Output and options for `make shot`.
 OUT ?= screenshots/kartaro.png
 OPEN ?=
+ACTIVITY ?=
 SHOT := cargo build $(CARGO_SHORT) -p kartaro --features screenshot
 
-shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a task dialog, FILTER=tag:api sets the filter)
-	@$(SHOT) && KARTARO_HOME=$(KHOME) target/debug/kartaro --screenshot $(OUT) $(if $(OPEN),--open $(OPEN)) $(if $(FILTER),--filter "$(FILTER)")
+shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a task dialog, FILTER=tag:api sets the filter, ACTIVITY=1 opens the activity panel)
+	@$(SHOT) && KARTARO_HOME=$(KHOME) target/debug/kartaro --screenshot $(OUT) $(if $(OPEN),--open $(OPEN)) $(if $(FILTER),--filter "$(FILTER)") $(if $(ACTIVITY),--activity)
 
 docs-shots: ## Make the screenshots in docs/images from sample data
 	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) scripts/docs-shots.sh target/debug/kartaro docs/images

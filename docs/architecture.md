@@ -61,7 +61,9 @@ The GUI and the MCP server do not contain business rules. They only call `Servic
 ## Event feed
 
 Each write adds rows to `events` with an increasing `seq`. Kinds:
-`project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `comment.added`, `comment.updated`, `comment.deleted`, `attachment.added`, `attachment.deleted`.
+`project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `seen`, `comment.added`, `comment.updated`, `comment.deleted`, `attachment.added`, `attachment.deleted`.
+
+`seen` is the event of `mark_seen`: the human saw the changes of the agents on a task (G-43).
 
 - `Service::last_seq()` returns the newest `seq`.
 - `Service::events_since(seq)` returns the events after `seq`. It returns `None` when the cursor is older than the oldest kept event. Then the reader must read everything again.
@@ -105,6 +107,7 @@ window_width = 1400.0
 window_height = 860.0
 last_view = "project:api"                       # project:<key>, waiting or my-tasks
 sounds = false                                  # system sounds for agent events (G-42)
+celebrations = true                             # confetti when a move empties the review column (G-52)
 activity_seen_at = 1766000000                   # time the user last opened the activity bell (G-44)
 
 [gui.columns]
