@@ -521,6 +521,17 @@ pub struct CodeFile {
     /// `false` when the patch does not hold the file: a binary file, a large file, a lock file,
     /// or a file after the size limit of the round.
     pub shown: bool,
+    /// The file name of the copy of an image in the `files/` directory (M-22). `None` for a file
+    /// that is not an image, and for an image past a limit of the round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+}
+
+/// The bytes of an image file of a code round. The service writes the copy to `files/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeImage {
+    pub path: String,
+    pub bytes: Vec<u8>,
 }
 
 /// One commit of a code round.
@@ -542,6 +553,8 @@ pub struct CodeSnapshot {
     pub files: Vec<CodeFile>,
     /// The patch of all the commits together. `None` when the commits are not one chain.
     pub patch: Option<String>,
+    /// The images of the round, in the order of `files`.
+    pub images: Vec<CodeImage>,
 }
 
 impl CodeSnapshot {
@@ -658,6 +671,12 @@ pub const MAX_NOTE_LINES: usize = 50;
 
 /// The maximum size of one attachment: 10 MB.
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+
+/// The maximum size of one image of a code round: 5 MB (M-22).
+pub const MAX_CODE_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+/// The maximum size of all the images of one code round: 20 MB (M-22).
+pub const MAX_CODE_ROUND_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
 /// A short text for a file size, for example `120 KB` or `2.5 MB`.
 pub fn size_text(size: i64) -> String {

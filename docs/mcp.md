@@ -97,7 +97,7 @@ api#2 answered by human:
 - `{"branch": "feat/x", "base": "main"}`: the commits of `branch` after its merge base with `base`. `base` is required.
 - `{"none": true}`: the task has no code (docs, research).
 
-The MCP server runs `git` in its folder before it takes the service lock. A round saves a snapshot of the patch: at most 2 MB. Binary files, files with more than 5,000 changed lines and lock files keep only their counts. Errors: `<dir> is not a git repository`, `unknown commit <sha>`, `<branch> has no commits after <base>`, `code with a branch needs base, for example main`, `give code as commits, or branch and base, or none: true`.
+The MCP server runs `git` in its folder before it takes the service lock. A round saves a snapshot of the patch: at most 2 MB. Binary files, files with more than 5,000 changed lines and lock files keep only their counts. A round also saves a copy of each image of the commits, the new version only: 5 MB for one image, 20 MB for one round (M-22). Errors: `<dir> is not a git repository`, `unknown commit <sha>`, `<branch> has no commits after <base>`, `code with a branch needs base, for example main`, `give code as commits, or branch and base, or none: true`.
 
 In a project linked to a repo, a move to `review` without a new round gives `<id> needs code: send code with commits, or branch and base, or none: true`. Send `code` in the same call as `status: review`, or before it.
 

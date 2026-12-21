@@ -273,7 +273,7 @@ fn unique_file_name(name: &str) -> String {
 }
 
 /// The MIME type from the file extension. Unknown types give `application/octet-stream`.
-fn guess_mime(name: &str) -> String {
+pub(crate) fn guess_mime(name: &str) -> String {
     let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mime = match ext.as_str() {
         "png" => "image/png",
@@ -570,13 +570,18 @@ fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error>
 }
 
 /// The code rounds of a task, oldest first, without the patches.
-fn load_rounds(conn: &Connection, task_id: i64) -> Result<Vec<CodeRound>, Error> {
+/// The code rounds of the task. `CodeFile::image` is the path of the copy in the `files/` directory.
+fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<CodeRound>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at
          FROM code_rounds WHERE task_id = ?1 ORDER BY round",
     )?;
     let mut rounds = stmt
         .query_map([task_id], |r| {
+            let mut round_files: Vec<CodeFile> = serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default();
+            for f in &mut round_files {
+                f.image = f.image.as_ref().map(|name| files.join(name).to_string_lossy().into_owned());
+            }
             Ok(CodeRound {
                 id: r.get(0)?,
                 round: r.get(1)?,
@@ -585,7 +590,7 @@ fn load_rounds(conn: &Connection, task_id: i64) -> Result<Vec<CodeRound>, Error>
                 branch: r.get(4)?,
                 base: r.get(5)?,
                 commits: Vec::new(),
-                files: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
+                files: round_files,
                 added: r.get(7)?,
                 removed: r.get(8)?,
                 combined: r.get(9)?,
@@ -1050,7 +1055,7 @@ impl Service {
         let changes = load_changes(&self.conn, task.id)?;
         let logs = load_logs(&self.conn, task.id)?;
         let attachments = load_attachments(&self.conn, task.id, &self.files)?;
-        let rounds = load_rounds(&self.conn, task.id)?;
+        let rounds = load_rounds(&self.conn, task.id, &self.files)?;
         Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds })
     }
 
@@ -1431,11 +1436,7 @@ impl Service {
 
     /// Changes a task and adds an optional comment in one transaction.
     pub fn update_task(&mut self, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
-        check_update(&up)?;
-        let tx = self.write()?;
-        let task = update_task_tx(&tx, actor, reference, up)?;
-        tx.commit()?;
-        Ok(task)
+        self.update_task_with_files(actor, reference, up, &[])
     }
 
     /// Adds the tag to the task when `on` is `true`, or removes it. The tag has the same clean-up
@@ -1543,7 +1544,7 @@ impl Service {
         &mut self,
         actor: &Actor,
         reference: &str,
-        up: TaskUpdate,
+        mut up: TaskUpdate,
         files: &[(String, Vec<u8>)],
     ) -> Result<Task, Error> {
         actor.check()?;
@@ -1555,6 +1556,7 @@ impl Service {
         for (name, bytes) in files {
             check_attachment(name, bytes)?;
         }
+        let code_files = self.write_code_images(&mut up)?;
         let mut written = Vec::with_capacity(files.len());
         // The files go to disk before the transaction. The write lock does not wait for the disk.
         let result = (|| -> Result<Task, Error> {
@@ -1576,9 +1578,31 @@ impl Service {
             Ok(task)
         })();
         if result.is_err() {
-            remove_files(&self.files, written.iter().map(|(file, ..)| file));
+            remove_files(&self.files, written.iter().map(|(file, ..)| file).chain(&code_files));
         }
         result
+    }
+
+    /// Writes the images of the code round of `up` to the `files/` directory and sets their file
+    /// name in `CodeFile::image` (M-22). Returns the written file names, for the clean-up on an
+    /// error. An error removes the files that this call wrote.
+    fn write_code_images(&self, up: &mut TaskUpdate) -> Result<Vec<String>, Error> {
+        let Some(CodeChange::Round(snap)) = up.code.as_mut() else { return Ok(Vec::new()) };
+        let mut written = Vec::new();
+        for image in &snap.images {
+            let file = match self.write_file(&image.path, &image.bytes) {
+                Ok(file) => file,
+                Err(e) => {
+                    remove_files(&self.files, &written);
+                    return Err(e);
+                }
+            };
+            if let Some(f) = snap.files.iter_mut().find(|f| f.path == image.path) {
+                f.image = Some(file.clone());
+            }
+            written.push(file);
+        }
+        Ok(written)
     }
 }
 

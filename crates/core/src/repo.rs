@@ -9,7 +9,10 @@ use std::process::Command;
 
 use crate::Error;
 use crate::diff;
-use crate::model::{CodeCommit, CodeFile, CodeSnapshot, CodeSpec};
+use crate::model::{
+    CodeCommit, CodeFile, CodeImage, CodeSnapshot, CodeSpec, MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES,
+};
+use crate::service::guess_mime;
 
 /// The limit of the patch of one code round: 2 MB (M-21).
 pub const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024;
@@ -51,6 +54,12 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 
 /// Runs git in `dir` and returns its output, or an error with the git message.
 fn run(dir: &Path, args: &[&str]) -> Result<String, Error> {
+    let out = run_bytes(dir, args)?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Runs git in `dir` and returns the bytes of the standard output.
+fn run_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -63,7 +72,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<String, Error> {
         let msg = msg.lines().next().unwrap_or("git failed").trim();
         return Err(Error::Invalid(format!("git {}: {msg}", args.first().unwrap_or(&""))));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out.stdout)
 }
 
 /// The options of each `git diff`: renames, no color, no external tool, the `a/` and `b/` prefixes.
@@ -75,7 +84,7 @@ const DIFF: &[&str] =
 /// A list of commits gives only those commits, also on a branch with other work. A branch gives
 /// the commits after the merge base with `base`. A binary file, a file with more than
 /// [`MAX_FILE_LINES`] changed lines, a lock file and the files after [`MAX_PATCH_BYTES`] keep only
-/// their counts.
+/// their counts. An image file also gives a copy of its new version in `images` (M-22).
 pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
     run(dir, &["rev-parse", "--git-dir"])
         .map_err(|_| Error::Invalid(format!("{} is not a git repository", dir.display())))?;
@@ -179,6 +188,31 @@ pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
             f.shown = false;
         }
     }
+
+    // The images: a copy of the new version of each image file, in the limits (M-22). The first
+    // revision that has the file wins: the end of the range or the last commit. A deleted image
+    // gives the version before the range.
+    let mut revs: Vec<String> = match &range {
+        Some((_, to)) => vec![to.clone()],
+        None => commits.iter().rev().map(|(c, _)| c.sha.clone()).collect(),
+    };
+    match &range {
+        Some((from, _)) => revs.push(from.clone()),
+        None => revs.push(parent(&commits[0].1)),
+    }
+    let mut images = Vec::new();
+    let mut total = 0usize;
+    for f in files.iter().filter(|f| !f.shown && guess_mime(&f.path).starts_with("image/")) {
+        let Some((rev, size)) = file_at(dir, &revs, &f.path)? else { continue };
+        let size = size as usize;
+        if size > MAX_CODE_IMAGE_BYTES || total + size > MAX_CODE_ROUND_IMAGE_BYTES {
+            continue;
+        }
+        let bytes = run_bytes(dir, &["show", &format!("{rev}:{}", f.path)])?;
+        total += size;
+        images.push(CodeImage { path: f.path.clone(), bytes });
+    }
+
     let keep = |patch: &str| -> String {
         diff::chunks(patch)
             .into_iter()
@@ -188,7 +222,18 @@ pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
     };
     let patch = combined.as_deref().map(keep);
     let commits = commits.into_iter().zip(commit_patches).map(|((c, _), p)| (c, keep(&p))).collect();
-    Ok(CodeSnapshot { branch, base, commits, files, patch })
+    Ok(CodeSnapshot { branch, base, commits, files, patch, images })
+}
+
+/// The first revision of `revs` that has the file `path`, with the size of the file in bytes.
+/// `None` when no revision has the file.
+fn file_at(dir: &Path, revs: &[String], path: &str) -> Result<Option<(String, u64)>, Error> {
+    for rev in revs {
+        if let Ok(size) = run(dir, &["cat-file", "-s", &format!("{rev}:{path}")]) {
+            return Ok(Some((rev.clone(), size.trim().parse().unwrap_or(u64::MAX))));
+        }
+    }
+    Ok(None)
 }
 
 /// The full SHA of the commit `rev`.
@@ -298,6 +343,7 @@ fn numstat(dir: &Path, from: &str, to: &str) -> Result<Vec<CodeFile>, Error> {
             added: added.parse().unwrap_or(0),
             removed: removed.parse().unwrap_or(0),
             shown: !binary,
+            image: None,
         });
     }
     Ok(files)

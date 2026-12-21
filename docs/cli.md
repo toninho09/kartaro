@@ -54,7 +54,7 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ## `code`
 
-`kartaro code <id> (--commits <sha>... | --branch <b> --base <base>)` sends a code round of the task from the git repo of the current folder, as the human (M-21, P-25). It prints the task line. The rules of the snapshot are in [mcp.md](mcp.md#code).
+`kartaro code <id> (--commits <sha>... | --branch <b> --base <base>)` sends a code round of the task from the git repo of the current folder, as the human (M-21, P-25). It prints the task line. The round also keeps a copy of each image of the commits (M-22). The rules of the snapshot are in [mcp.md](mcp.md#code).
 
 ## `watch`
 

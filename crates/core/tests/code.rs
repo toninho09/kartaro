@@ -244,3 +244,98 @@ fn line_notes_save_as_comments_with_the_code_line() {
     let err = s.update_task(&Actor::Human, &t.reference, up).unwrap_err().to_string();
     assert!(err.contains("at most 50 lines"), "{err}");
 }
+
+/// A PNG of `size` bytes: the signature, then zeros. The snapshot does not decode the image.
+fn png(size: usize) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.resize(size, 0);
+    bytes
+}
+
+fn write_bytes(dir: &Path, file: &str, bytes: &[u8]) {
+    std::fs::write(dir.join(file), bytes).unwrap();
+}
+
+/// A snapshot with one image file and no commit, for the tests of the service.
+fn snapshot_with_image(bytes: Vec<u8>) -> CodeSnapshot {
+    CodeSnapshot {
+        branch: None,
+        base: None,
+        commits: vec![],
+        files: vec![CodeFile {
+            path: "logo.png".into(),
+            old_path: None,
+            added: 0,
+            removed: 0,
+            shown: false,
+            image: None,
+        }],
+        patch: None,
+        images: vec![CodeImage { path: "logo.png".into(), bytes }],
+    }
+}
+
+#[test]
+fn snapshot_copies_the_new_version_of_each_image() {
+    let dir = repo("image-new");
+    write_bytes(&dir, "logo.png", &png(100));
+    commit(&dir, "Add logo");
+    write_bytes(&dir, "logo.png", &png(200));
+    commit(&dir, "Change logo");
+    let logo = CodeImage { path: "logo.png".into(), bytes: png(200) };
+    let commits = CodeSpec::Commits(vec!["HEAD~1".into(), "HEAD".into()]);
+    let snap = repo::snapshot(&dir, &commits).unwrap();
+    assert_eq!(snap.images, vec![logo.clone()]);
+    assert!(!snap.files[0].shown);
+    assert_eq!(snap.files[0].image, None, "the service sets the file name");
+    let branch = CodeSpec::Branch { branch: "main".into(), base: "HEAD~2".into() };
+    assert_eq!(repo::snapshot(&dir, &branch).unwrap().images, vec![logo]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_of_a_deleted_image_gives_the_version_before() {
+    let dir = repo("image-deleted");
+    write_bytes(&dir, "logo.png", &png(100));
+    commit(&dir, "Add logo");
+    git(&dir, &["rm", "-q", "logo.png"]);
+    git(&dir, &["commit", "-q", "-m", "Remove logo"]);
+    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec!["HEAD".into()])).unwrap();
+    assert_eq!(snap.images, vec![CodeImage { path: "logo.png".into(), bytes: png(100) }]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_skips_the_images_past_the_limits() {
+    let dir = repo("image-limits");
+    write_bytes(&dir, "a.png", &png(MAX_CODE_IMAGE_BYTES));
+    write_bytes(&dir, "b.png", &png(MAX_CODE_IMAGE_BYTES));
+    write_bytes(&dir, "c.png", &png(MAX_CODE_IMAGE_BYTES));
+    write_bytes(&dir, "d.png", &png(MAX_CODE_IMAGE_BYTES));
+    write_bytes(&dir, "e.png", &png(10));
+    write_bytes(&dir, "f.png", &png(MAX_CODE_IMAGE_BYTES + 1));
+    commit(&dir, "Images");
+    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec!["HEAD".into()])).unwrap();
+    // `d` fills the round at 20 MB: `e` is past the limit of the round, `f` past the image limit.
+    let paths: Vec<&str> = snap.images.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(paths, ["a.png", "b.png", "c.png", "d.png"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_round_writes_its_images_to_the_files_directory() {
+    let (mut s, t) = setup(true);
+    let snap = snapshot_with_image(png(50));
+    s.update_task(&agent(), &t.reference, to_review(Some(CodeChange::Round(snap)))).unwrap();
+    let d = s.task_detail(&t.reference).unwrap();
+    let image = d.rounds[0].files[0].image.clone().unwrap();
+    assert!(image.ends_with(".png"), "{image}");
+    assert_eq!(std::fs::read(&image).unwrap(), png(50));
+    // An error after the write removes the file of the image.
+    let files = Path::new(&image).parent().unwrap();
+    let before = std::fs::read_dir(files).unwrap().count();
+    let snap = snapshot_with_image(png(60));
+    let err = s.update_task(&agent(), "api#999", to_review(Some(CodeChange::Round(snap)))).unwrap_err();
+    assert_eq!(err.to_string(), "no task api#999");
+    assert_eq!(std::fs::read_dir(files).unwrap().count(), before);
+}

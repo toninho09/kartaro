@@ -192,6 +192,9 @@ fn code_sends_a_round_from_the_current_repo() {
     git(&["commit", "-q", "-m", "First"]);
     git(&["checkout", "-q", "-b", "feat"]);
     std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.resize(20, 0);
+    std::fs::write(repo.join("b.png"), &png).unwrap();
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "Second"]);
 
@@ -200,6 +203,12 @@ fn code_sends_a_round_from_the_current_repo() {
     let sha = git(&["rev-parse", "HEAD"]);
     assert_eq!(home.ok_in(&repo, &["code", "api#1", "--commits", &sha]), "api#1 [todo] Fix login");
     assert_eq!(home.ok_in(&repo, &["code", "api#1", "--branch", "feat", "--base", "main"]), "api#1 [todo] Fix login");
+    // Each send writes a copy of the image of the commit to the `files/` directory (M-22).
+    let files: Vec<String> = std::fs::read_dir(home.dir.join("files"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(files.iter().filter(|f| f.ends_with(".png")).count(), 2, "{files:?}");
     // A branch needs a base.
     assert!(home.error(&["code", "api#1", "--branch", "feat"]).contains("--base"));
     // The repository of the current folder must have the commits.
