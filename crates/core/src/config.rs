@@ -75,6 +75,36 @@ impl MenuBarFormat {
     }
 }
 
+/// The terminal app of "Run agent" in terminal mode (G-86).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalApp {
+    #[default]
+    Terminal,
+    Iterm2,
+    Ghostty,
+}
+
+impl TerminalApp {
+    pub const ALL: [TerminalApp; 3] = [TerminalApp::Terminal, TerminalApp::Iterm2, TerminalApp::Ghostty];
+
+    /// The text of the button in Settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            TerminalApp::Terminal => "Terminal",
+            TerminalApp::Iterm2 => "iTerm2",
+            TerminalApp::Ghostty => "Ghostty",
+        }
+    }
+}
+
+/// A saved filter (G-85): a sidebar view of all the projects and a preset of the filter box.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedView {
+    pub name: String,
+    pub query: String,
+}
+
 fn default_my_tasks_query() -> String {
     "is:human is:open".into()
 }
@@ -128,6 +158,12 @@ pub struct GuiConfig {
     /// The time the user last opened the activity bell. `None` = never opened (G-44).
     #[serde(default)]
     pub activity_seen_at: Option<i64>,
+    /// The terminal app of "Run agent" (G-86).
+    #[serde(default)]
+    pub terminal_app: TerminalApp,
+    /// The saved filters, in sidebar order (G-85).
+    #[serde(default)]
+    pub views: Vec<SavedView>,
 }
 
 impl Default for GuiConfig {
@@ -147,6 +183,8 @@ impl Default for GuiConfig {
             sounds: false,
             celebrations: true,
             activity_seen_at: None,
+            terminal_app: TerminalApp::default(),
+            views: Vec::new(),
         }
     }
 }
@@ -170,6 +208,24 @@ impl GuiConfig {
     pub fn quick_add_shortcut(&self) -> Option<String> {
         let s = self.quick_add_shortcut.as_deref()?.trim();
         (!s.is_empty()).then(|| s.to_string())
+    }
+
+    /// Adds or changes the saved filter `name` (G-85). `old` is the name of the filter to change;
+    /// `None` adds a new filter. The name must not be empty and must be unique.
+    pub fn save_view(&mut self, old: Option<&str>, name: &str, query: &str) -> Result<(), Error> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("the filter name cannot be empty".into()));
+        }
+        if self.views.iter().any(|v| v.name == name && Some(v.name.as_str()) != old) {
+            return Err(Error::Invalid(format!("a filter with the name '{name}' exists")));
+        }
+        let view = SavedView { name: name.to_string(), query: query.trim().to_string() };
+        match old.and_then(|old| self.views.iter_mut().find(|v| v.name == old)) {
+            Some(v) => *v = view,
+            None => self.views.push(view),
+        }
+        Ok(())
     }
 
     /// The visible columns of the project `key`, in order. `None` gives `Status::ALL`.
@@ -198,10 +254,53 @@ pub struct Config {
     /// The prompt per agent for "Send to agent". `{ref}` becomes the task reference (G-46).
     #[serde(default)]
     pub agent_prompts: HashMap<String, String>,
+    /// The commands of "Run agent" per CLI, for example `[agent_commands.claude]` (G-86).
+    #[serde(default)]
+    pub agent_commands: HashMap<String, AgentCommands>,
 }
 
-/// The prompt of "Send to agent" when the agent has no text (G-46).
-pub const DEFAULT_AGENT_PROMPT: &str = "Work on {ref} in Kartaro. Read the task with get_task first.";
+/// The command templates of one agent CLI (G-86). `{prompt}` becomes the quoted prompt.
+/// An empty text gives the default command.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentCommands {
+    #[serde(default)]
+    pub terminal: String,
+    #[serde(default)]
+    pub headless: String,
+}
+
+/// The mode of "Run agent" (G-86).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunMode {
+    /// The agent runs in a terminal window, and the user can talk to it.
+    Terminal,
+    /// The agent runs with no window. Its output goes to a log file.
+    Headless,
+}
+
+impl RunMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunMode::Terminal => "terminal",
+            RunMode::Headless => "headless",
+        }
+    }
+}
+
+/// The prompt of "Send to agent" and "Run agent" when the agent has no text (G-46, G-86).
+pub const DEFAULT_AGENT_PROMPT: &str = "Work on {ref} in Kartaro. Read the task with get_task, then move it to doing.";
+
+/// The default command of `bin` in `mode` (G-86). An unknown CLI gets `<bin> {prompt}`.
+pub fn default_command(bin: &str, mode: RunMode) -> String {
+    let text = match (bin, mode) {
+        ("claude", RunMode::Headless) => "claude -p {prompt}",
+        ("codex", RunMode::Headless) => "codex exec {prompt}",
+        ("gemini", RunMode::Terminal) => "gemini -i {prompt}",
+        ("gemini", RunMode::Headless) => "gemini -p {prompt}",
+        _ => return format!("{bin} {{prompt}}"),
+    };
+    text.to_string()
+}
 
 impl Config {
     /// The prompt template for `agent`: the saved text, or the default when it is missing or empty.
@@ -212,6 +311,18 @@ impl Config {
             .filter(|s| !s.is_empty())
             .unwrap_or(DEFAULT_AGENT_PROMPT)
             .to_string()
+    }
+
+    /// The command template of `bin` in `mode`: the saved text, or the default (G-86).
+    pub fn command_for(&self, bin: &str, mode: RunMode) -> String {
+        let saved = self.agent_commands.get(bin).map(|c| match mode {
+            RunMode::Terminal => c.terminal.trim(),
+            RunMode::Headless => c.headless.trim(),
+        });
+        match saved {
+            Some(text) if !text.is_empty() => text.to_string(),
+            _ => default_command(bin, mode),
+        }
     }
 }
 
@@ -290,6 +401,42 @@ mod tests {
         cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
         assert_eq!(cfg.prompt_for("pi"), "Do {ref}");
         assert_eq!(fill_prompt("Do {ref} now", "api#1"), "Do api#1 now");
+    }
+
+    #[test]
+    fn commands_use_the_default_when_empty() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.command_for("claude", RunMode::Terminal), "claude {prompt}");
+        assert_eq!(cfg.command_for("claude", RunMode::Headless), "claude -p {prompt}");
+        assert_eq!(cfg.command_for("codex", RunMode::Headless), "codex exec {prompt}");
+        assert_eq!(cfg.command_for("gemini", RunMode::Terminal), "gemini -i {prompt}");
+        cfg.agent_commands.insert(
+            "claude".into(),
+            AgentCommands { terminal: " ".into(), headless: "claude -p --verbose {prompt}".into() },
+        );
+        assert_eq!(cfg.command_for("claude", RunMode::Terminal), "claude {prompt}");
+        assert_eq!(cfg.command_for("claude", RunMode::Headless), "claude -p --verbose {prompt}");
+        let text = toml::to_string(&cfg).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back, cfg);
+    }
+
+    #[test]
+    fn saved_views_have_unique_names() {
+        let mut gui = GuiConfig::default();
+        gui.save_view(None, " Bugs ", "tag:bug").unwrap();
+        assert!(gui.save_view(None, "Bugs", "x").is_err());
+        assert!(gui.save_view(None, "  ", "x").is_err());
+        gui.save_view(Some("Bugs"), "Bugs", "tag:bug is:open").unwrap();
+        gui.save_view(Some("Bugs"), "All bugs", "tag:bug").unwrap();
+        assert_eq!(gui.views, vec![SavedView { name: "All bugs".into(), query: "tag:bug".into() }]);
+        let cfg: Config = toml::from_str(
+            "[gui]
+terminal_app = \"ghostty\"\n[[gui.views]]\nname = \"A\"\nquery = \"is:open\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.gui.terminal_app, TerminalApp::Ghostty);
+        assert_eq!(cfg.gui.views.len(), 1);
     }
 
     #[test]

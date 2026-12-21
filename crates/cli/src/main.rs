@@ -85,6 +85,9 @@ enum Cmd {
         /// Only a human can take this task.
         #[arg(long)]
         human: bool,
+        /// The parent task, for example api#3. The new task is a subtask of it.
+        #[arg(long)]
+        parent: Option<String>,
         /// Description (markdown).
         #[arg(short, long, default_value = "")]
         description: String,
@@ -204,6 +207,15 @@ enum ProjectCmd {
     AgentsCanFinish { key: String, value: OnOff },
     /// Change the name of a project. The key does not change.
     Rename { key: String, name: String },
+    /// Set the check that an agent move to review must pass. An empty command removes it.
+    Check {
+        key: String,
+        /// The shell command, for example "make check". It runs in the folder of the agent.
+        command: String,
+        /// The time limit, in seconds.
+        #[arg(long, default_value_t = 300)]
+        timeout: i64,
+    },
     /// Archive or unarchive a project (on/off). The tasks stay.
     Archive { key: String, value: OnOff },
     /// Delete a project. It needs no tasks, unless --force is given.
@@ -299,7 +311,7 @@ fn current_identity() -> Result<String> {
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
         Cmd::Mcp => unreachable!(),
-        Cmd::Add { title, project, tags, priority, status, waits_on, human, description } => {
+        Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {
                 title,
@@ -310,6 +322,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 waits_on,
                 human,
                 steps: Vec::new(),
+                parent,
             };
             let t = svc.create_task(&Actor::Human, &p.key, new)?;
             out!("{}", kartaro_mcp::task_line(&t));
@@ -442,25 +455,36 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             } else {
                 let identity = current_identity()?;
                 let (p, id) = svc.create_linked_project(&key, &name, &identity)?;
+                svc.remember_repo_path(&std::env::current_dir()?)?;
                 out!("created project {}", p.key);
                 out!("linked {id}");
             }
         }
         ProjectCmd::Link { key, remote } => {
-            let remote = match remote {
-                Some(r) => r,
-                None => current_identity()?,
+            // The current folder is the repo folder only when the link uses its identity (A-21).
+            let (remote, path) = match remote {
+                Some(r) => (r, None),
+                None => (current_identity()?, Some(std::env::current_dir()?)),
             };
-            out!("linked {}", svc.link_repo(&key, &remote)?);
+            out!("linked {}", svc.link_repo(&key, &remote, path.as_deref())?);
         }
         ProjectCmd::List => {
             for p in svc.list_projects()? {
                 let finish = if p.agents_can_finish { "  agents-can-finish" } else { "" };
-                out!("{}  \"{}\"  open:{}{finish}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
+                let check = if p.check_command.is_empty() {
+                    String::new()
+                } else {
+                    format!("  check:\"{}\" ({} s)", p.check_command, p.check_timeout_s)
+                };
+                out!("{}  \"{}\"  open:{}{finish}{check}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
             }
         }
         ProjectCmd::AgentsCanFinish { key, value } => {
             svc.set_agents_can_finish(&key, matches!(value, OnOff::On))?;
+            out!("ok");
+        }
+        ProjectCmd::Check { key, command, timeout } => {
+            svc.set_check(&Actor::Human, &key, &command, timeout)?;
             out!("ok");
         }
         ProjectCmd::Rename { key, name } => {

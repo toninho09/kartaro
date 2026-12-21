@@ -1,6 +1,7 @@
 //! kartaro-core: the data model, the SQLite store and the business rules.
 //! The GUI, the MCP server and the CLI use only this crate to read and write.
 
+pub mod check;
 pub mod config;
 pub mod connect;
 pub mod db;
@@ -8,6 +9,7 @@ pub mod diff;
 pub mod filter;
 pub mod model;
 pub mod repo;
+pub mod run;
 mod service;
 
 pub use model::*;

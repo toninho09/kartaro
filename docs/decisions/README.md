@@ -46,6 +46,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-26 | 2026-12-21 | Accepted | `README.md` is the showcase of the project: features, screenshots dark and light, static badges; no decision IDs. |
 | P-27 | 2026-12-21 | Accepted | `docs/guide.md` is the user guide: the main flows step by step; the reference docs stay the source of the details. |
 | P-28 | 2026-12-21 | Accepted | The reference docs keep the decision IDs; the review closes only the gaps with the code. |
+| P-29 | 2026-12-21 | Accepted | A check command per project blocks an agent move to review when it fails. |
+| P-30 | 2026-12-21 | Accepted | Subtasks with one level; the parent waits on them; delete of the parent deletes them. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -88,6 +90,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-18 | 2026-12-20 | Accepted | Review fixes in core, search, MCP and CLI: case-insensitive keys, validation, event `project_key`, watch fixes and atomic linked project. |
 | A-19 | 2026-12-20 | Accepted | `attachments.file` holds only the file name (migration 19); the path is `files/` next to the database. |
 | A-20 | 2026-12-20 | Accepted | `kartaro add` prints `task_line`, the same line as `list`, `move`, `comment` and `done`. |
+| A-21 | 2026-12-21 | Accepted | A linked repo keeps its local folder (`project_repos.path`). |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -170,6 +173,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-82 | 2026-12-21 | Accepted | A line note can be on many lines. |
 | G-83 | 2026-12-21 | Accepted | An image file of a round shows a thumbnail in the file list and a large view in the place of the diff. |
 | G-84 | 2026-12-21 | Accepted | Activity is one timeline: the changes, the comments and the log lines, oldest first. |
+| G-85 | 2026-12-21 | Accepted | Saved filters: one list `[[gui.views]]` for the sidebar views and the filter menu. |
+| G-86 | 2026-12-21 | Accepted | Run agent from the board: in a terminal or headless, editable commands, the agent claims the task. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

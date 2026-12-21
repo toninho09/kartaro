@@ -15,6 +15,7 @@ pub(crate) mod quick_add;
 mod selection;
 mod settings;
 mod sidebar;
+mod views;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -199,6 +200,8 @@ struct NewCardForm {
     status: Status,
     priority: Option<u8>,
     human: bool,
+    /// The parent of a new subtask (P-30).
+    parent: Option<String>,
     error: Option<SharedString>,
 }
 
@@ -210,6 +213,8 @@ enum Scope {
     Inbox,
     /// "My tasks": the tasks that match `[gui] my_tasks_query` in all projects.
     MyTasks,
+    /// A saved filter (G-85): the tasks that match `[[gui.views]]` item `n` in all projects.
+    View(usize),
 }
 
 /// How the cards of a column are grouped into lanes (G-29). The choice is not saved.
@@ -274,9 +279,14 @@ pub struct KartaroApp {
     project_name_input: Entity<InputState>,
     my_tasks_input: Entity<InputState>,
     wip_limit_input: Entity<InputState>,
+    /// The check command of the project and its time limit in Settings (P-29).
+    check_command_input: Entity<InputState>,
+    check_timeout_input: Entity<InputState>,
     title_input: Entity<InputState>,
     tags_input: Entity<InputState>,
     waits_input: Entity<InputState>,
+    /// The "Parent" field of the task dialog (P-30).
+    parent_input: Entity<InputState>,
     description: Entity<TextareaState>,
     reply: Entity<TextareaState>,
     /// The text of the comment that is in edit mode.
@@ -346,6 +356,12 @@ pub struct KartaroApp {
     discard_focus: FocusHandle,
     inbox_count: usize,
     my_tasks_count: usize,
+    /// The task count of each saved filter, in the order of `[[gui.views]]` (G-85).
+    view_counts: Vec<usize>,
+    /// The saved filter that the dialog changes: `Some(None)` saves a new filter (G-85).
+    view_edit: Option<Option<String>>,
+    view_name_input: Entity<InputState>,
+    view_query_input: Entity<InputState>,
     /// The number of cards in `doing` of the current project, without the filter (P-17).
     doing_count: usize,
     /// The tasks with unseen agent changes or comments (G-43).
@@ -364,6 +380,8 @@ pub struct KartaroApp {
     settings_agents_first: bool,
     /// One prompt field per agent of the board for "Send to agent" (G-46).
     prompt_inputs: Vec<(String, Entity<InputState>)>,
+    /// The "Run agent" command fields in Settings, one pair (terminal, headless) per CLI (G-86).
+    command_inputs: Vec<(&'static str, Entity<InputState>, Entity<InputState>)>,
     /// The floating card window: handle and view (G-48).
     floating: Option<(gpui::AnyWindowHandle, Entity<floating::FloatingWindow>)>,
     /// Done and Closed columns opened in this session (G-50).
@@ -405,11 +423,16 @@ impl KartaroApp {
         let bench_poll = opts.bench_poll;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
+        let view_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example Urgent"));
+        let view_query_input = cx.new(|cx| InputState::new(window, cx).placeholder("priority:<=P1 is:open"));
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
         let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
+        let check_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
         let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
+        let parent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3"));
         let description =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14).placeholder("Add a description…"));
         let reply = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a comment…"));
@@ -449,7 +472,7 @@ impl KartaroApp {
                 }
             }),
         ];
-        for input in [&title_input, &tags_input, &waits_input] {
+        for input in [&title_input, &tags_input, &waits_input, &parent_input] {
             subs.push(cx.subscribe_in(input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     if this.new_card.is_some() {
@@ -528,9 +551,12 @@ impl KartaroApp {
             project_name_input,
             my_tasks_input,
             wip_limit_input,
+            check_command_input,
+            check_timeout_input,
             title_input,
             tags_input,
             waits_input,
+            parent_input,
             description,
             reply,
             comment_edit,
@@ -559,6 +585,10 @@ impl KartaroApp {
             steps: Vec::new(),
             inbox_count: 0,
             my_tasks_count: 0,
+            view_counts: Vec::new(),
+            view_edit: None,
+            view_name_input,
+            view_query_input,
             doing_count: 0,
             unread: HashSet::new(),
             activity: Vec::new(),
@@ -569,6 +599,7 @@ impl KartaroApp {
             project_edit_key: None,
             settings_agents_first: false,
             prompt_inputs: Vec::new(),
+            command_inputs: Vec::new(),
             floating: None,
             open_collapsed: HashSet::new(),
             filter_total: 0,
@@ -640,7 +671,7 @@ impl KartaroApp {
             cx.defer_in(window, move |this, window, cx| match target.as_str() {
                 "settings" => this.open_settings(window, cx),
                 "new-project" => this.show_project_form(window, cx),
-                "new-card" => this.open_new_card(Status::Todo, window, cx),
+                "new-card" => this.open_new_card(Status::Todo, None, window, cx),
                 "help" => this.open_help(window, cx),
                 "palette" => this.open_palette("", window, cx),
                 // `<task>@<path>` opens the task and shows the image `path` of its code round large.
@@ -900,8 +931,8 @@ impl KartaroApp {
     fn review_count(&self) -> Option<usize> {
         match self.scope {
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "status:review").ok(),
-            Some(Scope::MyTasks) => {
-                let query = self.config.gui.my_tasks_query().map(|q| format!("{q} status:review"))?;
+            Some(Scope::MyTasks | Scope::View(_)) => {
+                let query = self.cross_query().map(|q| format!("{q} status:review"))?;
                 self.svc.count_tasks(None, &query).ok()
             }
             None | Some(Scope::Inbox) => None,
@@ -1050,6 +1081,7 @@ impl KartaroApp {
             Some(Scope::Project(id)) if self.projects.iter().any(|p| p.id == id) => Some(Scope::Project(id)),
             Some(Scope::Inbox) => Some(Scope::Inbox),
             Some(Scope::MyTasks) => Some(Scope::MyTasks),
+            Some(Scope::View(i)) if i < self.config.gui.views.len() => Some(Scope::View(i)),
             _ => self.projects.first().map(|p| Scope::Project(p.id)),
         };
         self.scope = scope;
@@ -1066,6 +1098,8 @@ impl KartaroApp {
             .collect();
         let my_query = self.config.gui.my_tasks_query();
         self.my_tasks_count = my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or_default();
+        self.view_counts =
+            self.config.gui.views.iter().map(|v| self.svc.count_tasks(None, &v.query).unwrap_or_default()).collect();
         self.inbox = Vec::new();
         // The search box filters the feed too.
         let query = self.search.read(cx).value().to_string();
@@ -1085,7 +1119,8 @@ impl KartaroApp {
             None => 0,
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").unwrap_or(0),
             Some(Scope::Inbox) => self.inbox_count,
-            Some(Scope::MyTasks) => my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or(0),
+            Some(Scope::MyTasks) => self.my_tasks_count,
+            Some(Scope::View(i)) => self.view_counts.get(i).copied().unwrap_or(0),
         };
         self.doing_count = match scope {
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "status:doing").unwrap_or(0),
@@ -1126,7 +1161,7 @@ impl KartaroApp {
             // The feed is not a board. It has no columns.
             None | Some(Scope::Inbox) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
-            Some(Scope::MyTasks) => match self.config.gui.my_tasks_query() {
+            Some(Scope::MyTasks | Scope::View(_)) => match self.cross_query() {
                 Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
                 None => Ok(Vec::new()),
             },
@@ -1324,7 +1359,9 @@ impl KartaroApp {
     /// Creates the card of the "New card" dialog, selects it and closes the dialog.
     fn create_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(n) = &self.new_card else { return };
-        let Some(key) = self.project().map(|p| p.key.clone()) else {
+        // A subtask goes in the project of its parent (P-30).
+        let parent_key = n.parent.as_deref().and_then(|p| p.split_once('#')).map(|(key, _)| key.to_string());
+        let Some(key) = parent_key.or_else(|| self.project().map(|p| p.key.clone())) else {
             return self.error("select a project first", cx);
         };
         let title = self.title_input.read(cx).value().trim().to_string();
@@ -1337,6 +1374,7 @@ impl KartaroApp {
             waits_on: list_value(&self.waits_input, cx),
             human: n.human,
             steps: Vec::new(),
+            parent: n.parent.clone(),
         };
         let error = if new.title.is_empty() {
             Some("Enter a title.".to_string())
@@ -1477,8 +1515,10 @@ impl KartaroApp {
         let title = self.title_input.read(cx).value().to_string();
         let tags = list_value(&self.tags_input, cx);
         let waits = list_value(&self.waits_input, cx);
+        let parent = self.parent_input.read(cx).value().trim().to_string();
         let description = self.description.read(cx).value().to_string();
         let up = TaskUpdate {
+            parent: (base.parent != parent).then(|| Some(parent).filter(|p| !p.is_empty())),
             title: (base.title != title).then_some(title),
             description: (base.description != description).then_some(description),
             tags: (split_list(&base.tags) != tags).then_some(tags),
@@ -1558,7 +1598,7 @@ impl KartaroApp {
     fn link_repo_folder(&mut self, key: &str, dir: &Path, cx: &mut Context<Self>) {
         match repo::identities(dir).into_iter().next() {
             Some(id) => {
-                self.write(cx, |svc| svc.link_repo(key, &id));
+                self.write(cx, |svc| svc.link_repo(key, &id, Some(dir)));
             }
             None => self.error(format!("cannot read the folder {}", dir.display()), cx),
         }
@@ -1703,7 +1743,7 @@ impl KartaroApp {
         ok
     }
 
-    /// The view for `[gui] last_view`: `project:<key>`, `waiting` or `my-tasks` (G-39).
+    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `my-tasks` or `view:<name>` (G-39, G-85).
     fn last_view(&self) -> String {
         match self.scope {
             Some(Scope::Project(id)) => match self.projects.iter().find(|p| p.id == id) {
@@ -1712,6 +1752,9 @@ impl KartaroApp {
             },
             Some(Scope::Inbox) => "waiting".to_string(),
             Some(Scope::MyTasks) => "my-tasks".to_string(),
+            Some(Scope::View(i)) => {
+                self.config.gui.views.get(i).map(|v| format!("view:{}", v.name)).unwrap_or_default()
+            }
             None => String::new(),
         }
     }
@@ -1726,6 +1769,11 @@ impl KartaroApp {
                     && let Some(id) = self.projects.iter().find(|p| p.key == key).map(|p| p.id)
                 {
                     self.scope = Some(Scope::Project(id));
+                }
+                if let Some(name) = other.strip_prefix("view:")
+                    && let Some(i) = self.config.gui.views.iter().position(|v| v.name == name)
+                {
+                    self.scope = Some(Scope::View(i));
                 }
             }
         }
@@ -1754,7 +1802,9 @@ impl KartaroApp {
     fn fill_detail(&mut self, d: TaskDetail, window: &mut Window, cx: &mut Context<Self>) {
         let tags = d.task.tags.join(", ");
         let waits = d.task.waits_on.join(", ");
+        let parent = d.task.parent.clone().unwrap_or_default();
         let baseline = detail::DetailBaseline {
+            parent: parent.clone(),
             title: d.task.title.clone(),
             description: d.task.description.clone(),
             tags: tags.clone(),
@@ -1765,6 +1815,7 @@ impl KartaroApp {
         self.title_input.update(cx, |s, cx| s.set_value(d.task.title.clone(), window, cx));
         self.tags_input.update(cx, |s, cx| s.set_value(tags, window, cx));
         self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
+        self.parent_input.update(cx, |s, cx| s.set_value(parent, window, cx));
         self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
         self.reply.update(cx, |s, cx| s.set_value("", window, cx));
         self.step_input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -2034,6 +2085,11 @@ impl KartaroApp {
             (Some(Scope::MyTasks), _) => {
                 (view_mark(IconName::User.into(), theme::hex(theme::ACCENT)), "My tasks".into(), None)
             }
+            (Some(Scope::View(i)), _) => (
+                view_mark(Icon::new(gpui_kit_assets::IconName::Bookmark), theme::hex(theme::ACCENT)),
+                self.config.gui.views.get(i).map(|v| v.name.clone()).unwrap_or_default(),
+                None,
+            ),
             (_, Some(p)) => (sidebar::project_mark(p, 22.).into_any_element(), p.name.clone(), Some(p.open_tasks)),
             (_, None) => (
                 view_mark(Icon::new(gpui_kit_assets::IconName::Kanban), cx.theme().muted_foreground),
@@ -2093,6 +2149,7 @@ impl KartaroApp {
                             ),
                     )
                     .children(filter_count)
+                    .child(self.render_views_menu(cx))
                     // The feed has no columns, so it has no lanes.
                     .when(!matches!(self.scope, Some(Scope::Inbox)), |d| d.child(self.render_group_menu(cx)))
                     .when(can_add, |d| {
@@ -2103,9 +2160,9 @@ impl KartaroApp {
                                 .primary()
                                 .small()
                                 .tooltip("New card")
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, window, cx)),
-                                ),
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_new_card(Status::Todo, None, window, cx)
+                                })),
                         )
                     })
                 })
@@ -2921,6 +2978,8 @@ mod tests {
             created_by: "human".into(),
             tags: vec!["a".into()],
             waits_on: Vec::new(),
+            parent: None,
+            children: (0, 0),
             waiting: false,
             comments: 0,
             created_at: 0,
@@ -2929,6 +2988,7 @@ mod tests {
             steps: Vec::new(),
             lease_at: None,
             code_stat: None,
+            checked: false,
         }
     }
 

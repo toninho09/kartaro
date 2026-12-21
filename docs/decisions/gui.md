@@ -532,3 +532,15 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The section Activity of the task dialog is one timeline in the order of the events, oldest first. The line "Created by" is the first entry. After it, the changes from `update_task`, the lines of the work log and the comments follow by their time. Two entries with the same time show in this order: the change, the log line, the comment. A log line has the avatar, the author chip, the word "logged", the age and the text; it has no edit and no delete. The section Log does not exist.
 - **Reason**: Decision of the human (2026-12-21). The changes showed newest first and the comments oldest first, so the Activity had two orders. The human wants one sequence that follows the events, as a conversation: the newest entry is at the bottom, near the comment box.
+
+## G-85 — Saved filters: one list for the sidebar and the filter menu
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `[[gui.views]]` in `config.toml` keeps the saved filters, each with `name` and `query`. Each saved filter is a sidebar view of all projects (as "My tasks", with a count) and an item of the bookmark menu next to the search box, which puts the query in the search box of the current board. "Save current filter…" asks the name. A right click on the sidebar item has "Edit…" and "Delete". The names are unique and not empty. The last view can be `view:<name>`.
+- **Reason**: Decision of the human (2026-12-21): both uses, from one list.
+
+## G-86 — Run agent from the board
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The card context menu, the "…" menu of the task dialog and the palette have "Run agent": `<CLI> in terminal` and `<CLI> headless` for Claude Code, Codex and Gemini CLI. The command templates are editable per CLI (`[agent_commands.<bin>]`, `{prompt}` is the quoted prompt; defaults `claude {prompt}` / `claude -p {prompt}`, `codex {prompt}` / `codex exec {prompt}`, `gemini -i {prompt}` / `gemini -p {prompt}`). The terminal app is a setting: Terminal, iTerm2 or Ghostty (`[gui] terminal_app`). Kartaro writes a script in `runs/` and runs it in the repo folder (A-21). A headless run has its own process group, so it continues after the GUI quits; its output goes to a log file, and `kartaro log` adds the end line with the exit code. The agent claims the task itself: Kartaro does not claim it. The default prompt becomes `Work on {ref} in Kartaro. Read the task with get_task, then move it to doing.` A terminal run shows the error of the launcher when the terminal app does not open.
+- **Reason**: Decision of the human (2026-12-21). Before, the human copied a prompt ("Send to agent") and pasted it in a terminal.

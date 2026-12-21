@@ -646,7 +646,7 @@ fn filters_and_events() {
 fn resolves_project_by_path() {
     let mut s = setup();
     let dir = std::env::temp_dir().canonicalize().unwrap();
-    s.link_repo("api", &format!("path:{}", dir.display())).unwrap();
+    s.link_repo("api", &format!("path:{}", dir.display()), None).unwrap();
     // temp_dir is not a git repo, so the identity is the path.
     let p = s.resolve_project(&dir).unwrap();
     assert_eq!(p.map(|p| p.key), Some("api".into()));
@@ -750,7 +750,7 @@ fn rename_project_keeps_key_and_records_event() {
 fn project_lookup_ignores_case_and_rejects_empty_remote() {
     let mut s = setup();
     assert_eq!(s.project("API").unwrap().key, "api");
-    assert!(matches!(s.link_repo("api", "  "), Err(Error::Invalid(_))));
+    assert!(matches!(s.link_repo("api", "  ", None), Err(Error::Invalid(_))));
 }
 
 #[test]
@@ -1332,10 +1332,10 @@ fn agents_lists_agents_without_repetition_or_human() {
 #[test]
 fn project_repos_keep_spaces_and_same_link_adds_no_event() {
     let mut s = setup();
-    s.link_repo("api", "path:/Users/me/My Project").unwrap();
+    s.link_repo("api", "path:/Users/me/My Project", None).unwrap();
     assert_eq!(s.project("api").unwrap().repos, vec!["path:/Users/me/My Project".to_string()]);
     let before = s.last_seq().unwrap();
-    s.link_repo("api", "path:/Users/me/My Project").unwrap();
+    s.link_repo("api", "path:/Users/me/My Project", None).unwrap();
     assert!(s.events_since(before).unwrap().unwrap().is_empty());
 }
 
@@ -1465,7 +1465,7 @@ fn open_question_needs_the_status_a_question_and_no_answer() {
 fn create_linked_project_rolls_back_on_a_bad_link() {
     let mut s = setup();
     s.create_project("other", "Other").unwrap();
-    s.link_repo("other", "github.com/acme/shared").unwrap();
+    s.link_repo("other", "github.com/acme/shared", None).unwrap();
     let before = s.last_seq().unwrap();
     let err = s.create_linked_project("new", "New", "github.com/acme/shared").unwrap_err();
     assert!(matches!(err, Error::Forbidden(_)), "{err}");
@@ -1499,4 +1499,80 @@ fn events_since_zero_is_none_after_prune_and_deleted_project_keeps_key() {
     assert_eq!(events[0].kind, "project.deleted");
     assert_eq!(events[0].project_key.as_deref(), Some("api"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn subtasks_rules() {
+    let mut s = setup();
+    s.create_project("web", "Web").unwrap();
+    let parent = add(&mut s, "parent", |_| {});
+    let a = add(&mut s, "a", |n| n.parent = Some(parent.reference.clone()));
+    assert_eq!(a.parent.as_deref(), Some(parent.reference.as_str()));
+    let b = add(&mut s, "b", |n| n.parent = Some(parent.reference.clone()));
+    let p = s.task(&parent.reference).unwrap();
+    assert_eq!(p.children, (0, 2));
+    assert!(p.waiting, "a parent waits on its open subtasks");
+
+    // One level only, the same project, not itself.
+    let err = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: "c".into(), parent: Some(a.reference.clone()), ..Default::default() },
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("a subtask cannot have subtasks"), "{err}");
+    let err = s
+        .create_task(
+            &Actor::Human,
+            "web",
+            NewTask { title: "w".into(), parent: Some(parent.reference.clone()), ..Default::default() },
+        )
+        .unwrap_err();
+    assert_eq!(err.to_string(), "the parent must be in project 'web'");
+    let own = TaskUpdate { parent: Some(Some(parent.reference.clone())), ..Default::default() };
+    assert!(s.update_task(&Actor::Human, &parent.reference, own).is_err());
+    let other = add(&mut s, "other", |_| {});
+    let err = s
+        .update_task(
+            &Actor::Human,
+            &parent.reference,
+            TaskUpdate { parent: Some(Some(other.reference.clone())), ..Default::default() },
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("has subtasks"), "{err}");
+
+    // The parent is not given by next_task while a subtask is open.
+    let q = format!("parent:{}", parent.reference);
+    assert_eq!(s.list_tasks(Some(pid(&s)), &q, None).unwrap().len(), 2);
+    for t in [&a, &b] {
+        s.update_task(&Actor::Human, &t.reference, TaskUpdate { status: Some(Status::Done), ..Default::default() })
+            .unwrap();
+    }
+    let p = s.task(&parent.reference).unwrap();
+    assert_eq!(p.children, (2, 2));
+    assert!(!p.waiting);
+
+    // A change of parent is in the history. `Some(None)` removes the parent.
+    s.update_task(&Actor::Human, &b.reference, TaskUpdate { parent: Some(None), ..Default::default() }).unwrap();
+    assert_eq!(s.task(&b.reference).unwrap().parent, None);
+    let changes = s.task_detail(&b.reference).unwrap().changes;
+    assert!(changes.iter().any(|c| c.field == "parent" && c.new_value == "none"), "{changes:?}");
+
+    // A delete of the parent deletes its subtasks and records one event for each.
+    let seq = s.last_seq().unwrap();
+    s.delete_task(&Actor::Human, &parent.reference).unwrap();
+    assert!(s.task(&a.reference).is_err());
+    assert!(s.task(&b.reference).is_ok());
+    let events = s.events_since(seq).unwrap().unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "task.deleted").count(), 2);
+}
+
+#[test]
+fn next_task_skips_a_parent_with_open_subtasks() {
+    let mut s = setup();
+    let parent = add(&mut s, "parent", |n| n.priority = Some(0));
+    add(&mut s, "child", |n| n.parent = Some(parent.reference.clone()));
+    let got = s.next_task("claude", pid(&s), "").unwrap().unwrap();
+    assert_eq!(got.title, "child");
 }

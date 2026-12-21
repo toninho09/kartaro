@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::filter::{Filter, Order, SortKey, WAITING_SQL};
 use crate::model::*;
@@ -45,7 +45,10 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
         WHERE d.task_id = t.id ORDER BY wp.key, w.number)), \
      (SELECT count(*) FROM comments c WHERE c.task_id = t.id), \
      t.status_at, t.steps, t.lease_at, \
-     (SELECT added || ' ' || removed FROM code_rounds WHERE task_id = t.id ORDER BY round DESC LIMIT 1)";
+     (SELECT added || ' ' || removed || ' ' || (check_secs IS NOT NULL) FROM code_rounds WHERE task_id = t.id ORDER BY round DESC LIMIT 1), \
+     (SELECT pp.key || '#' || pt.number FROM tasks pt JOIN projects pp ON pp.id = pt.project_id WHERE pt.id = t.parent_id), \
+     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id), \
+     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'closed'))";
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -81,6 +84,8 @@ fn sort_tasks(tasks: &mut [Task], order: &Order) {
 fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
     let key: String = r.get(1)?;
     let number: i64 = r.get(3)?;
+    // The latest code round: `added removed checked`, for example `12 3 1`.
+    let code: Option<String> = r.get(20)?;
     let status = r.get_ref(6)?.as_str()?;
     let split = |v: Option<String>| -> Vec<String> {
         v.map(|s| s.split(' ').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default()
@@ -108,10 +113,13 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         comments: r.get(16)?,
         status_at: r.get(17)?,
         lease_at: r.get(19)?,
-        code_stat: r.get::<_, Option<String>>(20)?.and_then(|s| {
-            let (a, r) = s.split_once(' ')?;
-            Some((a.parse().ok()?, r.parse().ok()?))
+        code_stat: code.as_deref().and_then(|s| {
+            let mut parts = s.split(' ');
+            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
         }),
+        checked: code.as_deref().is_some_and(|s| s.ends_with(" 1")),
+        parent: r.get(21)?,
+        children: (r.get(23)?, r.get(22)?),
     })
 }
 
@@ -136,7 +144,7 @@ fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(21)?;
+    t.waiting = r.get(24)?;
     Ok(t)
 }
 
@@ -189,18 +197,18 @@ fn remove_files(files: &Path, names: impl IntoIterator<Item = impl AsRef<str>>) 
     }
 }
 
-/// The text values of the first column that `sql` selects. `sql` has one `i64` parameter.
-fn column(conn: &Connection, sql: &str, id: i64) -> Result<Vec<String>, Error> {
+/// The values of the first column that `sql` selects. `sql` has one `i64` parameter.
+fn column<T: rusqlite::types::FromSql>(conn: &Connection, sql: &str, id: i64) -> Result<Vec<T>, Error> {
     let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map([id], |r| r.get::<_, String>(0))?;
+    let rows = stmt.query_map([id], |r| r.get::<_, T>(0))?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// The file names of `files/` that the tasks of `sql` point to: the attachments and the copies of
 /// the images of the code rounds (M-22). `sql` selects task ids and has one `i64` parameter.
 fn task_files(conn: &Connection, tasks: &str, id: i64) -> Result<Vec<String>, Error> {
-    let mut names = column(conn, &format!("SELECT file FROM attachments WHERE task_id IN ({tasks})"), id)?;
-    let rounds = column(conn, &format!("SELECT files FROM code_rounds WHERE task_id IN ({tasks})"), id)?;
+    let mut names: Vec<String> = column(conn, &format!("SELECT file FROM attachments WHERE task_id IN ({tasks})"), id)?;
+    let rounds: Vec<String> = column(conn, &format!("SELECT files FROM code_rounds WHERE task_id IN ({tasks})"), id)?;
     for json in rounds {
         for file in serde_json::from_str::<Vec<CodeFile>>(&json).unwrap_or_default() {
             names.extend(file.image);
@@ -366,7 +374,7 @@ fn check_task_text(title: &str, description: &str, tags: &[String], steps: &[Ste
 const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
      (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
      (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','closed')), \
-     p.archived, p.paused, p.wip_limit, p.icon, p.color";
+     p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s";
 
 fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -384,6 +392,8 @@ fn project_row(r: &Row) -> rusqlite::Result<Project> {
         wip_limit: r.get(8)?,
         icon: r.get(9)?,
         color: r.get(10)?,
+        check_command: r.get(11)?,
+        check_timeout_s: r.get(12)?,
     })
 }
 
@@ -586,7 +596,8 @@ fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error>
 /// `CodeFile::image` is the path of the copy in the `files/` directory.
 fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<CodeRound>, Error> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at
+        "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at,
+                check_secs
          FROM code_rounds WHERE task_id = ?1 ORDER BY round",
     )?;
     let mut rounds = stmt
@@ -608,6 +619,7 @@ fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<Code
                 removed: r.get(8)?,
                 combined: r.get(9)?,
                 created_at: r.get(10)?,
+                check_secs: r.get(11)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -709,11 +721,54 @@ fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Res
             }
         }
         Status::Doing if task.human => Err(Error::Forbidden(format!("{} is for humans only", task.reference))),
-        Status::Doing if task.waiting => {
-            Err(Error::Forbidden(format!("{} waits on {}", task.reference, task.waits_on.join(", "))))
-        }
+        Status::Doing if task.waiting => Err(Error::Forbidden(waiting_text(task))),
         _ => Ok(()),
     }
+}
+
+/// The error text of a waiting task: the open `waits_on` tasks and the open subtasks (rule 6, P-30).
+fn waiting_text(task: &Task) -> String {
+    let mut reasons = Vec::new();
+    if !task.waits_on.is_empty() {
+        reasons.push(format!("waits on {}", task.waits_on.join(", ")));
+    }
+    let (done, total) = task.children;
+    if done < total {
+        reasons.push(format!("has open subtasks ({done}/{total} done)"));
+    }
+    format!("{} {}", task.reference, reasons.join(" and "))
+}
+
+/// Checks the new parent `parent_ref` of the task `task_id` in project `project_id` (P-30) and
+/// returns the ID of the parent. `task_id` is `None` for a new task.
+fn check_parent(conn: &Connection, task_id: Option<i64>, project_id: i64, parent_ref: &str) -> Result<i64, Error> {
+    let parent = find_task(conn, parent_ref)?;
+    if parent.project_id != project_id {
+        let key: String = conn.query_row("SELECT key FROM projects WHERE id = ?1", [project_id], |r| r.get(0))?;
+        return Err(Error::Invalid(format!("the parent must be in project '{key}'")));
+    }
+    if Some(parent.id) == task_id {
+        return Err(Error::Invalid("a task cannot be its own parent".into()));
+    }
+    if parent.parent.is_some() {
+        return Err(Error::Invalid(format!("{} is a subtask; a subtask cannot have subtasks", parent.reference)));
+    }
+    if let Some(id) = task_id {
+        let children: i64 = conn.query_row("SELECT count(*) FROM tasks WHERE parent_id = ?1", [id], |r| r.get(0))?;
+        if children > 0 {
+            let task = load_task(conn, id)?;
+            return Err(Error::Invalid(format!(
+                "{} has subtasks; a task with subtasks cannot have a parent",
+                task.reference
+            )));
+        }
+    }
+    Ok(parent.id)
+}
+
+/// The text of a parent for the task history: the reference or `none`.
+fn parent_text(parent: Option<&str>) -> String {
+    parent.unwrap_or("none").to_string()
 }
 
 impl Service {
@@ -906,6 +961,59 @@ impl Service {
         Ok(())
     }
 
+    /// Sets the check of the project: the command that an agent move to review must pass, and its
+    /// time limit in seconds. An empty command removes the check. Only a human can do it (P-29).
+    pub fn set_check(&mut self, actor: &Actor, key: &str, command: &str, timeout_s: i64) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot change the check command".into()));
+        }
+        if !(1..=3600).contains(&timeout_s) {
+            return Err(Error::Invalid("the check time limit must be 1 to 3600 seconds".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute(
+            "UPDATE projects SET check_command = ?1, check_timeout_s = ?2 WHERE id = ?3",
+            params![command.trim(), timeout_s, p.id],
+        )?;
+        record(&tx, "project.check", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The check that this update must pass before it writes (P-29): the command and the time limit.
+    /// `None` when the actor is a human, the update does not move the task into `review`, the
+    /// project has no check command, or the update sends `none: true`.
+    pub fn check_for(
+        &self,
+        actor: &Actor,
+        reference: &str,
+        up: &TaskUpdate,
+    ) -> Result<Option<(String, Duration)>, Error> {
+        let task = find_task(&self.conn, reference)?;
+        needed_check(&self.conn, actor, &task, up)
+    }
+
+    /// Adds the report of a failed check to the work log of the task (P-29).
+    pub fn record_check_failure(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        outcome: &crate::check::CheckOutcome,
+    ) -> Result<(), Error> {
+        let mut text = outcome.report();
+        if text.len() > MAX_TEXT_BYTES {
+            // Keep the end of the output: the errors are usually there.
+            let mut cut = text.len() - MAX_TEXT_BYTES + 64;
+            while !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            text = format!("{}:\n…{}", outcome.summary(), &text[cut..]);
+        }
+        self.add_log(actor, reference, &text).map(|_| ())
+    }
+
     /// Sets the icon of a project. An empty value gives the first letter. Returns an error
     /// for a name that is not in `PROJECT_ICONS` (G-59).
     pub fn set_project_icon(&mut self, key: &str, icon: &str) -> Result<(), Error> {
@@ -1001,8 +1109,9 @@ impl Service {
         Ok(())
     }
 
-    /// Links a repository identity (git remote URL or `path:/dir`) to a project.
-    pub fn link_repo(&mut self, key: &str, remote: &str) -> Result<String, Error> {
+    /// Links a repository identity (git remote URL or `path:/dir`) to a project. `path` is the local
+    /// folder of the repo (A-21). A new link of a linked repo with a new path changes the path.
+    pub fn link_repo(&mut self, key: &str, remote: &str, path: Option<&Path>) -> Result<String, Error> {
         let id = repo::normalize_remote(remote);
         if id.is_empty() {
             return Err(Error::Invalid("the remote cannot be empty".into()));
@@ -1016,12 +1125,62 @@ impl Service {
             if project_id != p.id {
                 return Err(Error::Forbidden(format!("{id} is already linked to another project")));
             }
+            if let Some(path) = path {
+                let changed = tx.execute(
+                    "UPDATE project_repos SET path = ?1 WHERE remote = ?2 AND path IS NOT ?1",
+                    params![path.to_string_lossy(), id],
+                )?;
+                if changed > 0 {
+                    record(&tx, "project.updated", p.id, None)?;
+                    tx.commit()?;
+                }
+            }
             return Ok(id);
         }
-        tx.execute("INSERT INTO project_repos (project_id, remote) VALUES (?1, ?2)", params![p.id, id])?;
+        tx.execute(
+            "INSERT INTO project_repos (project_id, remote, path) VALUES (?1, ?2, ?3)",
+            params![p.id, id, path.map(|p| p.to_string_lossy().into_owned())],
+        )?;
         record(&tx, "project.updated", p.id, None)?;
         tx.commit()?;
         Ok(id)
+    }
+
+    /// Saves `dir` as the folder of its linked repo when the repo has no folder (A-21).
+    /// `kartaro mcp` calls it at start.
+    pub fn remember_repo_path(&mut self, dir: &Path) -> Result<(), Error> {
+        let ids = repo::identities(dir);
+        let tx = self.write()?;
+        for id in ids {
+            let row: Option<(i64, Option<String>)> = tx
+                .query_row("SELECT project_id, path FROM project_repos WHERE remote = ?1", [&id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+            if let Some((project_id, path)) = row {
+                if path.is_none() {
+                    tx.execute(
+                        "UPDATE project_repos SET path = ?1 WHERE remote = ?2",
+                        params![dir.to_string_lossy(), id],
+                    )?;
+                    record(&tx, "project.updated", project_id, None)?;
+                    tx.commit()?;
+                }
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// The first saved repo folder of the project that exists on disk (A-21).
+    pub fn repo_path(&self, key: &str) -> Result<Option<PathBuf>, Error> {
+        let p = find_project(&self.conn, key)?;
+        let paths: Vec<String> = column(
+            &self.conn,
+            "SELECT path FROM project_repos WHERE project_id = ?1 AND path IS NOT NULL ORDER BY rowid",
+            p.id,
+        )?;
+        Ok(paths.into_iter().map(PathBuf::from).find(|p| p.is_dir()))
     }
 
     /// Finds the project of a directory by its git remotes, then by its path.
@@ -1065,7 +1224,12 @@ impl Service {
         let logs = load_logs(&self.conn, task.id)?;
         let attachments = load_attachments(&self.conn, task.id, &self.files)?;
         let rounds = load_rounds(&self.conn, task.id, &self.files)?;
-        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds })
+        let subtasks = if task.children.1 > 0 {
+            self.list_tasks(Some(task.project_id), &format!("parent:{}", task.reference), None)?
+        } else {
+            Vec::new()
+        };
+        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds, subtasks })
     }
 
     /// The patches of the code round `round_id`, for the diff view (M-21).
@@ -1405,6 +1569,10 @@ impl Service {
             return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
         }
         let dep_ids = new.waits_on.iter().map(|r| find_task_id(&tx, r)).collect::<Result<Vec<_>, _>>()?;
+        let parent_id = match new.parent.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+            Some(r) => Some(check_parent(&tx, None, project.id, r)?),
+            None => None,
+        };
         let number: i64 = tx.query_row(
             "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
             [project.id],
@@ -1414,8 +1582,8 @@ impl Service {
         let steps = serde_json::to_string(&new.steps).map_err(|e| Error::Invalid(e.to_string()))?;
         tx.execute(
             "INSERT INTO tasks (project_id, number, title, description, status, position, priority, human_only,
-                                created_by, created_at, updated_at, status_at, steps)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10, ?11)",
+                                created_by, created_at, updated_at, status_at, steps, parent_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10, ?11, ?12)",
             params![
                 project.id,
                 number,
@@ -1427,7 +1595,8 @@ impl Service {
                 new.human,
                 actor.name(),
                 ts,
-                steps
+                steps,
+                parent_id
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -1645,6 +1814,30 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
 }
 
 /// The body of `update_task`, in the transaction `tx`. Does not commit.
+/// The check that an update must pass (P-29). See `Service::check_for`.
+fn needed_check(
+    conn: &Connection,
+    actor: &Actor,
+    task: &Task,
+    up: &TaskUpdate,
+) -> Result<Option<(String, Duration)>, Error> {
+    if !matches!(actor, Actor::Agent(_))
+        || up.status != Some(Status::Review)
+        || task.status == Status::Review
+        || matches!(up.code, Some(CodeChange::None))
+    {
+        return Ok(None);
+    }
+    let (command, timeout): (String, i64) =
+        conn.query_row("SELECT check_command, check_timeout_s FROM projects WHERE id = ?1", [task.project_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    if command.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((command, Duration::from_secs(timeout.max(1) as u64))))
+}
+
 fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
     actor.check()?;
     let task = find_task(tx, reference)?;
@@ -1668,6 +1861,12 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         }
         None => None,
     };
+    // `Some(None)` removes the parent. An empty reference also removes it.
+    let parent_id = match up.parent.as_ref().map(|p| p.as_deref().map(str::trim).filter(|r| !r.is_empty())) {
+        Some(Some(r)) => Some(Some(check_parent(tx, Some(task.id), task.project_id, r)?)),
+        Some(None) => Some(None),
+        None => None,
+    };
 
     // Status rules and the new owner.
     let status = up.status.unwrap_or(task.status);
@@ -1678,7 +1877,7 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
             let mut moved = task.clone();
             if let Some(ids) = &dep_ids {
                 moved.waits_on = open_refs(tx, ids)?;
-                moved.waiting = !moved.waits_on.is_empty();
+                moved.waiting = !moved.waits_on.is_empty() || moved.children.0 < moved.children.1;
             }
             check_agent_move(tx, &moved, me, status)?;
         }
@@ -1697,6 +1896,12 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     {
         // Other agents may comment, but not edit a claimed task.
         return Err(Error::Forbidden(format!("{} belongs to {o}", task.reference)));
+    }
+
+    // An agent move to `review` in a project with a check command needs a passed check (P-29).
+    let check = needed_check(tx, actor, &task, &up)?;
+    if check.is_some() && up.check.is_none() {
+        return Err(Error::Invalid(format!("{} needs a passed check", task.reference)));
     }
 
     // An agent move to `review` in a linked project needs new code (M-21).
@@ -1752,6 +1957,9 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
             task.id
         ],
     )?;
+    if let Some(parent_id) = parent_id {
+        tx.execute("UPDATE tasks SET parent_id = ?1 WHERE id = ?2", params![parent_id, task.id])?;
+    }
     if let Some(tags) = &new_tags {
         tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;
         for tag in tags {
@@ -1782,6 +1990,14 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         let round = insert_round(tx, task.id, actor, snap, ts)?;
         changes.push(("code", String::new(), format!("round {round}")));
     }
+    // A passed check goes on the latest round: the round of this update, or the round before it.
+    if let (Some(_), Some(secs)) = (&check, up.check) {
+        tx.execute(
+            "UPDATE code_rounds SET check_secs = ?1
+             WHERE id = (SELECT id FROM code_rounds WHERE task_id = ?2 ORDER BY round DESC LIMIT 1)",
+            params![secs, task.id],
+        )?;
+    }
     if status != task.status {
         changes.push(("status", task.status.as_str().to_string(), status.as_str().to_string()));
     }
@@ -1800,6 +2016,12 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     }
     if new_title != task.title {
         changes.push(("title", task.title.clone(), new_title));
+    }
+    if parent_id.is_some() {
+        let new_parent = load_task(tx, task.id)?.parent;
+        if new_parent != task.parent {
+            changes.push(("parent", parent_text(task.parent.as_deref()), parent_text(new_parent.as_deref())));
+        }
     }
     for (field, old_value, new_value) in &changes {
         record_change(tx, task.id, field, old_value, new_value, actor, ts)?;
@@ -2073,9 +2295,13 @@ impl Service {
         }
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
-        // The cascade removes the rows. The files go after the commit.
-        let files = task_files(&tx, "SELECT id FROM tasks WHERE id = ?1", task.id)?;
+        // The cascade removes the rows and the subtasks (P-30). The files go after the commit.
+        let files = task_files(&tx, "SELECT id FROM tasks WHERE id = ?1 OR parent_id = ?1", task.id)?;
+        let children: Vec<i64> = column(&tx, "SELECT id FROM tasks WHERE parent_id = ?1", task.id)?;
         tx.execute("DELETE FROM tasks WHERE id = ?1", [task.id])?;
+        for child in children {
+            record(&tx, "task.deleted", task.project_id, Some(child))?;
+        }
         record(&tx, "task.deleted", task.project_id, Some(task.id))?;
         tx.commit()?;
         remove_files(&self.files, files);

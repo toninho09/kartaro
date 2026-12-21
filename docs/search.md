@@ -21,7 +21,8 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | `id:1..10`, `id:..10`, `id:10..` | Task number range, both ends inclusive. Open sides are accepted. In a view with several projects, the range applies to each project. |
 | `comments:2`, `comments:>2` | Comment count compare (`>`, `>=`, `<`, `<=`, `=`). No operator means equal. |
 | `comments:1..3`, `comments:..3`, `comments:3..` | Comment count range, both ends inclusive. Open sides are accepted. |
-| `is:waiting` | A `waits_on` task is not finished. |
+| `is:waiting` | A `waits_on` task or a subtask is not finished. |
+| `parent:api#3` | The subtasks of the task (P-30). |
 | `is:human` | Human-only tasks. |
 | `is:open` / `is:finished` | Not in / in `done`, `closed`. |
 | `has:deps` / `has:owner` / `has:priority` / `has:tags` / `has:description` | The field has a value. A description with only spaces is empty. |

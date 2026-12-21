@@ -18,6 +18,12 @@ pub(crate) enum Cmd {
     Project(i64),
     Inbox,
     MyTasks,
+    /// Open the saved filter `n` as a view (G-85).
+    View(usize),
+    /// Put the query of the saved filter `n` in the filter box (G-85).
+    ApplyFilter(usize),
+    /// Start the agent CLI for the selected task (G-86).
+    RunAgent(&'static str, kartaro_core::config::RunMode),
     NewCard,
     Release,
     ToggleHuman,
@@ -40,6 +46,8 @@ impl Cmd {
             Cmd::Project(_) => IconName::Folder.into(),
             Cmd::Inbox => IconName::Inbox.into(),
             Cmd::MyTasks => IconName::User.into(),
+            Cmd::View(_) | Cmd::ApplyFilter(_) => gpui_kit_assets::IconName::Bookmark.into(),
+            Cmd::RunAgent(..) => IconName::Bot.into(),
             Cmd::NewCard => IconName::Plus.into(),
             Cmd::Release => gpui_kit_assets::IconName::CornerUpLeft.into(),
             Cmd::ToggleHuman => IconName::User.into(),
@@ -106,7 +114,17 @@ impl KartaroApp {
                 self.scope = Some(Scope::MyTasks);
                 self.reload(cx);
             }
-            Cmd::NewCard => self.open_new_card(Status::Todo, window, cx),
+            Cmd::View(i) => {
+                self.scope = Some(Scope::View(i));
+                self.reload(cx);
+            }
+            Cmd::ApplyFilter(i) => self.apply_view(i, window, cx),
+            Cmd::RunAgent(bin, mode) => {
+                if let Some((r, _)) = selected {
+                    self.run_agent(&r, bin, mode, cx);
+                }
+            }
+            Cmd::NewCard => self.open_new_card(Status::Todo, None, window, cx),
             Cmd::Release => {
                 if let Some((r, _)) = selected {
                     self.move_task(&r, Status::Todo, None, cx);
@@ -180,10 +198,22 @@ impl KartaroApp {
             items.push(("Priority none".into(), Cmd::Priority(None)));
             items.push(("Open in floating window".into(), Cmd::Floating));
         }
+        if self.selected().is_some_and(super::detail::can_run) {
+            for target in kartaro_core::connect::targets("kartaro") {
+                for mode in [kartaro_core::config::RunMode::Terminal, kartaro_core::config::RunMode::Headless] {
+                    let label = format!("Run agent: {}", super::detail::run_label(target.name, mode));
+                    items.push((label, Cmd::RunAgent(target.bin, mode)));
+                }
+            }
+        }
         items.push(("New card".into(), Cmd::NewCard));
         items.push(("Undo last change".into(), Cmd::Undo));
         items.push(("Go to Waiting for me".into(), Cmd::Inbox));
         items.push(("Go to My tasks".into(), Cmd::MyTasks));
+        for (i, v) in self.config.gui.views.iter().enumerate() {
+            items.push((format!("Open view {}", v.name), Cmd::View(i)));
+            items.push((format!("Apply filter {}", v.name), Cmd::ApplyFilter(i)));
+        }
         for p in &self.projects {
             items.push((format!("Go to project {} ({})", p.name, p.key), Cmd::Project(p.id)));
         }

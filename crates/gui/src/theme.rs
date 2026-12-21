@@ -47,7 +47,10 @@ gpui_kit_assets::icon_assets!(
         Code,
         GitBranch,
         Image,
-        ArrowLeft
+        ArrowLeft,
+        Bookmark,
+        CornerDownRight,
+        ListTree
     ]
 );
 

@@ -67,6 +67,12 @@ pub fn task_line(t: &Task) -> String {
         let state = if t.waiting { "waiting" } else { "ready" };
         let _ = write!(s, "  waits_on:{} ({state})", t.waits_on.join(","));
     }
+    if let Some(p) = &t.parent {
+        let _ = write!(s, "  parent:{p}");
+    }
+    if t.children.1 > 0 {
+        let _ = write!(s, "  subtasks:{}/{}", t.children.0, t.children.1);
+    }
     if t.comments > 0 {
         let _ = write!(s, "  comments:{}", t.comments);
     }
@@ -86,7 +92,11 @@ pub fn round_line(r: &CodeRound) -> String {
     let commits = if n == 1 { "1 commit".to_string() } else { format!("{n} commits") };
     let files = r.files.len();
     let files = if files == 1 { "1 file".to_string() } else { format!("{files} files") };
-    format!("round {} · {source} · {commits} · {files} +{} −{}", r.round, r.added, r.removed)
+    let mut line = format!("round {} · {source} · {commits} · {files} +{} −{}", r.round, r.added, r.removed);
+    if let Some(secs) = r.check_secs {
+        let _ = write!(line, " · check passed ({secs} s)");
+    }
+    line
 }
 
 /// The task line, the description and the comments.
@@ -106,6 +116,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
     if !d.blocks.is_empty() {
         let list: Vec<String> = d.blocks.iter().map(|b| format!("{} ({})", b.reference, b.status)).collect();
         let _ = write!(s, "\nblocks: {}", list.join(", "));
+    }
+    if !d.subtasks.is_empty() {
+        s.push_str("\nsubtasks:");
+        for t in &d.subtasks {
+            let _ = write!(s, "\n- {} [{}] {}", t.reference, t.status, t.title);
+        }
     }
     if !d.changes.is_empty() {
         s.push_str("\nchanges:");

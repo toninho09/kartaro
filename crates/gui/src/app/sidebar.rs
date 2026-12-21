@@ -73,6 +73,8 @@ impl KartaroApp {
         let inbox_count = (self.inbox_count > 0).then(|| (self.inbox_count, theme::question_color()));
         let my_tasks_icon = Icon::new(IconName::User).small().text_color(theme.muted_foreground).into_any_element();
         let my_tasks_count = (self.my_tasks_count > 0).then(|| (self.my_tasks_count, theme.muted_foreground));
+        let views = self.render_view_items(cx);
+        let theme = cx.theme();
 
         v_flex()
             .w(px(SIDEBAR_W))
@@ -132,6 +134,7 @@ impl KartaroApp {
                         Cmd::MyTasks,
                         cx,
                     ))
+                    .children(views)
                     .child(
                         div()
                             .px_2()
@@ -154,6 +157,37 @@ impl KartaroApp {
                         ),
                     ),
             )
+    }
+}
+
+impl KartaroApp {
+    /// One sidebar item for each saved filter, with its count and a context menu (G-85).
+    fn render_view_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let weak = cx.entity().downgrade();
+        let mut items = Vec::new();
+        for (i, view) in self.config.gui.views.iter().enumerate() {
+            let count = self.view_counts.get(i).copied().filter(|n| *n > 0).map(|n| (n, muted));
+            let icon = Icon::new(gpui_kit_assets::IconName::Bookmark).small().text_color(muted).into_any_element();
+            let (weak, name, query) = (weak.clone(), view.name.clone(), view.query.clone());
+            items.push(
+                nav_item(
+                    ("view", i as u64).into(),
+                    icon,
+                    view.name.clone(),
+                    count,
+                    self.scope == Some(Scope::View(i)),
+                    Cmd::View(i),
+                    cx,
+                )
+                .tooltip(tooltip_text(view.query.clone()))
+                .context_menu(move |menu, _, _| {
+                    super::views::view_menu(menu, i, name.clone(), query.clone(), weak.clone())
+                })
+                .into_any_element(),
+            );
+        }
+        items
     }
 }
 

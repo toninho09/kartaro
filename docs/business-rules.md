@@ -56,6 +56,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 ## 6. Dependencies (`waits_on`)
 
 - A task waits while one of its `waits_on` tasks is not finished (`done`/`closed`).
+- A parent task also waits while one of its subtasks is not finished (rule 18, P-30).
 - `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
 - The rule also applies when one `update_task` adds a dependency and moves the task to `doing`. The write fails and nothing changes.
 - The GUI dims waiting cards.
@@ -86,7 +87,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 
 ## 10. Task history
 
-- `update_task` records one row in `task_changes` for each changed field: `status`, `priority`, `tags`, `owner` and `title`. Description and `waits_on` are not recorded.
+- `update_task` records one row in `task_changes` for each changed field: `status`, `priority`, `tags`, `owner`, `title` and `parent`. Description and `waits_on` are not recorded.
 - `create_task` does not record a row.
 - `toggle_tag(actor, reference, tag, on)` adds one tag (`on` is `true`) or removes one tag. It reads the tags and writes them in one transaction (rule 2), so a change of the tags that starts at the same time is not lost. The tag has the same clean-up as `update_task`. More than one tag in the call gives `give one tag`. When the task has the tag already (or does not have it), the task does not change and no event is recorded.
 - The rows are in the same transaction as the event (rule 7).
@@ -142,14 +143,33 @@ An update with attachments commits the task change and attachment rows in one tr
 - In a project with at least one linked repo, an agent move to `review` needs a round sent after the last time the task left `review`. Else the error is: `<id> needs code: send code with commits, or branch and base, or none: true`. `code` with `none: true` skips the rule. A human move is free.
 - A line note is a `note` comment with the round, the file, the line, the side (`old` or `new`) and the quoted line. A note can be on many lines (G-82): it has the first line and its side too, and quotes all the lines, at most 50 (`a line note quotes at most 50 lines`). The notes of one update save in the same transaction, at most 200 (`too many line notes; the limit is 200`). A note body has the comment limit.
 - In the GUI, a line note saves at "Add note" (G-81). "Request changes" needs a comment, or a line note of the human with `created_at >= status_at` of the task (added since the task entered `review`).
+- In a project with a check command, an agent move to `review` also needs a passed check (rule 17).
 - `code_patches(round_id)` gives the combined patch and the patch of each commit, for the diff view.
 - A round also keeps a copy of each image of the commits (M-22): the new version only (the version in the last commit; a deleted image gives the version before). An image is a file with an `image/*` MIME type from its extension. The copy goes to `files/` with the attachments. Limits: 5 MB for one image, 20 MB for all the images of one round. An image past a limit keeps only its counts ("not shown"). Rounds sent before M-22 have no copy. `delete_task` and `delete_project` also remove these files.
+
+## 17. Check command
+
+- A project has `check_command` (empty = no check) and `check_timeout_s` (default 300) (P-29).
+- Only a human sets them with `set_check(actor, key, command, timeout_s)`. An agent gives `agents cannot change the check command`. A time limit out of 1 to 3600 gives `the check time limit must be 1 to 3600 seconds`. The write is one `IMMEDIATE` transaction with the event `project.check`.
+- `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`. The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`). The server does not hold the database lock while the check runs.
+- Fail (exit code not 0, or the time limit): the card does not move. The work log gets one line from the agent: `check failed (exit <code>, <n> s)` or `check timed out after <n> s`, and the last 40 lines of the output. The reply to the agent is `error: ` and the same text.
+- Pass: the update continues. The latest code round of the task keeps the run time (`check_secs`). `get_task` shows `check passed (<n> s)` on the round line. The card in Review shows a check mark next to the line counts.
+- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. Only the MCP server runs the check. A human move skips the check.
+
+## 18. Subtasks
+
+- A task has an optional `parent` in the same project (P-30). There is one level: a subtask cannot have subtasks, and a task with subtasks cannot get a parent.
+- Humans and agents set `parent` with `create_task` and `update_task`. An agent follows the edit rules (owner, human-only). An empty value in `update_task` removes the parent.
+- A parent waits while a subtask is not finished (rule 6). Nothing moves by itself.
+- `delete_task` of a parent also deletes its subtasks and their files. Each subtask records `task.deleted`.
+- `task_detail` returns the subtasks. The search term `parent:<id>` gives the subtasks of a task.
 
 ## Other rules
 
 - An agent can edit a task with no owner, subject to the human-only rule.
 - An agent can add a dependency to its own task in Doing.
 - A work log line from an agent marks the task as unread.
+- A linked repository keeps its local folder (`project_repos.path`, A-21). The GUI and `kartaro project link` save the folder at the link. `kartaro mcp` saves its folder when the repo has no folder. "Run agent" uses the first saved folder that exists.
 - A repository cannot link to a second project. Linking it to the same project does not change the link and records no event.
 - A project key is case-insensitive in task references and in the search terms `project:` and `id:<key>#<number>`.
 
@@ -172,4 +192,9 @@ An update with attachments commits the task change and attachment rows in one tr
 | An agent name has at most 64 bytes. | `agent name is too long (max 64 bytes)` |
 | An agent name has only letters, digits, `.`, `_` and `-`. | `agent name '<name>' has invalid characters; use letters, digits, '.', '_' and '-'` |
 | An agent name is not `human`. | `agent name '<name>' is reserved` |
+| The parent is in the same project. | `the parent must be in project '<key>'` |
+| A task is not its own parent. | `a task cannot be its own parent` |
+| A subtask cannot have subtasks. | `<id> is a subtask; a subtask cannot have subtasks` |
+| A task with subtasks cannot get a parent. | `<id> has subtasks; a task with subtasks cannot have a parent` |
+| An agent move to `review` needs a passed check (rule 17). | `<id> needs a passed check` |
 | The dependencies of a task cannot form a cycle. | `<id> already waits on <id>` (the task that closes the cycle, then the task you change) |

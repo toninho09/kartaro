@@ -168,3 +168,15 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The reference docs keep the decision IDs (`P-xx`, `M-xx`, `A-xx`, `G-xx`, `T-xx`). The review of the documentation closes only the gaps between the docs and the code. It does not change the style of the docs.
 - **Reason**: Each ID connects a rule to its date and its reason in `docs/decisions/`. The user did not choose a full rewrite of the reference docs. The README and the guide, for new users, have no IDs.
+
+## P-29 — A check command blocks an agent move to review
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: A project has `check_command` and `check_timeout_s` (default 300, range 1 to 3600). Only a human sets them (GUI Settings, `kartaro project check`). `kartaro mcp` runs the command with `sh -c` in its folder when an agent moves a task into `review` with code (not `none: true`). Fail or time limit: the move fails, the agent gets the last 40 lines of the output, and the work log gets one line. Pass: the latest code round keeps the run time (`check_secs`). `Service::update_task` refuses an agent move to `review` without a passed check. A human move skips the check.
+- **Reason**: Decision of the human (2026-12-21). The human wants to review only code that passes the checks of the project. The MCP server runs in the folder of the agent, with the code of the agent, so it runs the check and not the GUI.
+
+## P-30 — Subtasks with one level; the parent waits on them
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: A task has an optional `parent` in the same project (`tasks.parent_id`, migration 23). One level only: a subtask cannot have subtasks. A parent waits while a subtask is not finished (rule 6); nothing moves by itself. Delete of a parent deletes its subtasks (`ON DELETE CASCADE`, and `delete_task` removes their files and records their events). Humans and agents set `parent`; the edit rules apply. The search term `parent:<id>` gives the subtasks.
+- **Reason**: Decision of the human (2026-12-21). Agents and humans split large tasks. One level keeps the board and the rules simple.

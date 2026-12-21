@@ -12,7 +12,7 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::config::{MenuBarFormat, ThemeChoice};
+use kartaro_core::config::{self, AgentCommands, MenuBarFormat, RunMode, TerminalApp, ThemeChoice};
 use kartaro_core::connect::{self, ConnectState, ConnectTarget};
 use kartaro_core::{Actor, Status};
 
@@ -228,6 +228,30 @@ impl KartaroApp {
                             }
                         }))),
                 )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_sm().child("Check command"))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(div().flex_1().child(Input::new(&self.check_command_input)))
+                                .child(div().w(px(64.)).child(Input::new(&self.check_timeout_input)))
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child("s"))
+                                .child(Button::new("save-check").label("Save").primary().small().on_click(
+                                    cx.listener({
+                                        let key = p.key.clone();
+                                        move |this, _, _, cx| {
+                                            let key = key.clone();
+                                            this.save_check(&key, cx);
+                                        }
+                                    }),
+                                )),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                            "An agent move to Review runs this command in the folder of the agent first. A failure stops the move. Empty = no check. The number is the time limit in seconds.",
+                        )),
+                )
                 .child(div().text_sm().child("Repositories"))
                 .child(repos)
                 .child(
@@ -437,6 +461,43 @@ impl KartaroApp {
                 );
             }
         }
+        // "Run agent" (G-86): the terminal app and the command of each CLI.
+        let mut terminals = h_flex().gap_1();
+        for (i, app) in TerminalApp::ALL.into_iter().enumerate() {
+            let picked = self.config.gui.terminal_app == app;
+            terminals = terminals.child(
+                Button::new(("terminal-app", i))
+                    .label(app.label())
+                    .when(picked, |b| b.primary())
+                    .when(!picked, |b| b.outline())
+                    .small()
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_terminal_app(app, cx))),
+            );
+        }
+        agents = agents
+            .child(div().text_sm().child("Run agent"))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                "The commands of \"Run agent\" in the task menu: in a terminal window and with no window (headless). {prompt} becomes the prompt of the agent. An empty field uses the default.",
+            ))
+            .child(h_flex().gap_2().items_center().child(div().text_sm().child("Terminal app")).child(terminals));
+        for (i, (bin, terminal, headless)) in self.command_inputs.iter().enumerate() {
+            let bin = *bin;
+            agents = agents.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().w(px(96.)).flex_none().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(bin))
+                    .child(div().flex_1().min_w_0().child(Input::new(terminal)))
+                    .child(div().flex_1().min_w_0().child(Input::new(headless)))
+                    .child(
+                        Button::new(("save-agent-command", i))
+                            .label("Save")
+                            .outline()
+                            .small()
+                            .on_click(cx.listener(move |this, _, _, cx| this.save_agent_command(i, bin, cx))),
+                    ),
+            );
+        }
         let appearance =
             v_flex()
                 .gap_3()
@@ -638,6 +699,58 @@ impl KartaroApp {
         self.config.gui.celebrations = on;
         self.save_config(cx);
         cx.notify();
+    }
+
+    /// Loads the "Run agent" command fields: one pair for each agent CLI (G-86).
+    pub(super) fn refresh_command_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = |bin: &str, mode: RunMode, window: &mut Window, cx: &mut Context<Self>| {
+            let placeholder = config::default_command(bin, mode);
+            let text = self.config.agent_commands.get(bin).map(|c| match mode {
+                RunMode::Terminal => c.terminal.clone(),
+                RunMode::Headless => c.headless.clone(),
+            });
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            input.update(cx, |s, cx| s.set_value(text.unwrap_or_default(), window, cx));
+            input
+        };
+        self.command_inputs = connect::targets("kartaro")
+            .into_iter()
+            .map(|t| (t.bin, field(t.bin, RunMode::Terminal, window, cx), field(t.bin, RunMode::Headless, window, cx)))
+            .collect();
+    }
+
+    /// Saves the "Run agent" commands of the CLI at `index` in `config.toml` (G-86).
+    fn save_agent_command(&mut self, index: usize, bin: &str, cx: &mut Context<Self>) {
+        let Some((_, terminal, headless)) = self.command_inputs.get(index) else { return };
+        let commands = AgentCommands {
+            terminal: terminal.read(cx).value().trim().to_string(),
+            headless: headless.read(cx).value().trim().to_string(),
+        };
+        if commands == AgentCommands::default() {
+            self.config.agent_commands.remove(bin);
+        } else {
+            self.config.agent_commands.insert(bin.to_string(), commands);
+        }
+        self.save_config(cx);
+        self.notice(format!("Saved the commands of {bin}"), cx);
+    }
+
+    /// Sets the terminal app of "Run agent" and saves `config.toml` (G-86).
+    fn set_terminal_app(&mut self, app: TerminalApp, cx: &mut Context<Self>) {
+        self.config.gui.terminal_app = app;
+        self.save_config(cx);
+        cx.notify();
+    }
+
+    /// Saves the check command of the project and its time limit (P-29).
+    fn save_check(&mut self, key: &str, cx: &mut Context<Self>) {
+        let command = self.check_command_input.read(cx).value().trim().to_string();
+        let Ok(timeout) = self.check_timeout_input.read(cx).value().trim().parse::<i64>() else {
+            return self.error("the check time limit must be 1 to 3600 seconds", cx);
+        };
+        if self.write(cx, |svc| svc.set_check(&Actor::Human, key, &command, timeout)) {
+            self.notice("Saved the check command", cx);
+        }
     }
 
     pub(super) fn save_wip_limit(&mut self, key: &str, cx: &mut Context<Self>) {

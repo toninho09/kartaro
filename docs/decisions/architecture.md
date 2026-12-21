@@ -120,3 +120,9 @@
 - **Decision**: `kartaro add` prints `task_line` of the new task, the same line as `list`, `move`, `comment` and `done`: the reference, the status, the priority, the title, the tags, the owner, `human-only`, the dependencies and the count of comments. Before, it printed only the reference, the status and the title.
 - **Reason**: The output of `add` did not show the priority and the tags that the command received. One format for all the commands is easier to read and to parse. The integration tests of the CLI (`crates/cli/tests/cli.rs`) found the difference.
 - **Consequence**: A script that reads the output of `add` and expects only the title after the status must read the rest of the line. The tags in the line are sorted.
+
+## A-21 — A linked repo keeps its local folder
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `project_repos.path` keeps the local folder of a linked repo (migration 23). "Link repository folder…" in the GUI and `kartaro project link <key>` (without a remote) save the folder at the link. A new link of the same repo with another folder changes the folder and records `project.updated`. `kartaro mcp` saves its folder at start when the repo has no folder. `Service::repo_path(key)` gives the first saved folder that exists.
+- **Reason**: Decision of the human (2026-12-21). "Run agent" (G-86) must start the agent in the repo folder. The GUI does not know the folder from the remote only.

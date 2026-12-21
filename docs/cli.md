@@ -13,8 +13,9 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro mcp` | Run the MCP server on stdio. Agents start this. At start, it removes the events above the limit of 5,000, as the GUI does. |
 | `kartaro add <title> [options]` | Add a task as the human. |
 | `kartaro project add <key> [--name <name>]` | Create a project and link the current repo in one transaction. |
-| `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. |
-| `kartaro project list` | List projects, open counts and repos. |
+| `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. Without `remote`, the link also saves the folder of the repo for "Run agent" (A-21). |
+| `kartaro project check <key> <command> [--timeout <s>]` | Set the check command of a project (P-29). An agent move to `review` must pass it. An empty command removes the check. `--timeout`: 1 to 3600 seconds, default 300. |
+| `kartaro project list` | List projects, open counts, the check command and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`closed`. |
 | `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |
 | `kartaro project archive <key> on\|off` | Archive or unarchive a project. The tasks stay. |
@@ -40,6 +41,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `--status <s>` | Default `todo`. The human can use any status. |
 | `--waits-on api#3,api#4` | Dependencies. |
 | `--human` | Only a human can take the task. |
+| `--parent api#3` | The parent task. The new task is a subtask of it (P-30). |
 | `-d`, `--description <text>` | Description. |
 
 Output: the task line of `list` and `move` (`task_line`), for example `api#1 [todo] P1 Fix login  tags:ui`.

@@ -756,7 +756,7 @@ async fn update_task_sends_code_for_review() {
 
     let mut svc = Service::open(&db).unwrap();
     svc.create_project("api", "API").unwrap();
-    svc.link_repo("api", &format!("path:{}", repo.display())).unwrap();
+    svc.link_repo("api", &format!("path:{}", repo.display()), None).unwrap();
     svc.create_task(&Actor::Human, "api", NewTask { title: "Fix".into(), ..Default::default() }).unwrap();
 
     let server = KartaroMcp::new(db.clone(), repo.clone()).unwrap();
@@ -797,4 +797,48 @@ async fn update_task_sends_code_for_review() {
     let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!e, "{out}");
     assert!(out.contains(" on a.rs:1-2 (round 1):\n  > fn a() {}\n  > fn b() {}\n  Merge them"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subtasks_and_the_check() {
+    let db = temp_db("subtasks");
+    let dir = db.parent().unwrap().canonicalize().unwrap();
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Big".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), dir.clone()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // Subtasks (P-30).
+    let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Part", "parent": "api#1"})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("parent:api#1"), "{out}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("subtasks:0/1"), "{out}");
+    assert!(out.contains("\nsubtasks:\n- api#2 [todo] Part"), "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "parent": ""})).await;
+    assert!(!e && !out.contains("parent:"), "{out}");
+
+    // The check (P-29): a failure does not move the card and adds a work log line.
+    svc.set_check(&Actor::Human, "api", "echo broken; exit 1", 30).unwrap();
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "doing"})).await;
+    assert!(!e, "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
+    assert!(e, "{out}");
+    assert!(out.starts_with("error: check failed (exit 1, "), "{out}");
+    assert!(out.ends_with("broken"), "{out}");
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
+    let logs = svc.task_detail("api#2").unwrap().logs;
+    assert!(logs.last().unwrap().body.starts_with("check failed"), "{logs:?}");
+
+    // A check that passes moves the card.
+    svc.set_check(&Actor::Human, "api", "true", 30).unwrap();
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
+    assert!(!e, "{out}");
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Review);
 }

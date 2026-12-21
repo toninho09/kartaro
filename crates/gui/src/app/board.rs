@@ -16,7 +16,7 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};
 
-use super::detail::fill_task_menu;
+use super::detail::{can_run, fill_task_menu};
 use super::dialogs::{ColumnAction, cards_text, column_action};
 use super::palette::Cmd;
 use super::{
@@ -400,43 +400,41 @@ impl KartaroApp {
         let warning = cx.theme().warning;
         let status_color = theme::status_color(status, cx);
         let count_color = if wip_full { warning } else { theme.muted_foreground };
-        let header = h_flex()
-            .id(("column-header", col))
-            .when(collapsible, |d| {
-                d.cursor_pointer().tooltip(tooltip_text("Collapse column")).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.open_collapsed.remove(&status);
-                        cx.notify();
-                    },
-                ))
-            })
-            .when(has_wip, |d| d.tooltip(tooltip_text(format!("WIP limit {wip_limit}"))))
-            .h(px(34.))
-            .pl_2()
-            .pr_1()
-            .gap_2()
-            .text_sm()
-            .child(theme::status_icon(status, cx).small())
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(wip_full, |d| d.text_color(warning))
-                    .child(status.label()),
-            )
-            .child(count_pill(count, count_color))
-            .child(div().flex_1())
-            .when(can_add, |d| {
-                d.child(
-                    Button::new(("add", col))
-                        .icon(IconName::Plus)
-                        .ghost()
-                        .xsmall()
-                        .tooltip("New card")
-                        .on_click(cx.listener(move |this, _, window, cx| this.open_new_card(status, window, cx))),
+        let header =
+            h_flex()
+                .id(("column-header", col))
+                .when(collapsible, |d| {
+                    d.cursor_pointer().tooltip(tooltip_text("Collapse column")).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.open_collapsed.remove(&status);
+                            cx.notify();
+                        },
+                    ))
+                })
+                .when(has_wip, |d| d.tooltip(tooltip_text(format!("WIP limit {wip_limit}"))))
+                .h(px(34.))
+                .pl_2()
+                .pr_1()
+                .gap_2()
+                .text_sm()
+                .child(theme::status_icon(status, cx).small())
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(wip_full, |d| d.text_color(warning))
+                        .child(status.label()),
                 )
-            });
+                .child(count_pill(count, count_color))
+                .child(div().flex_1())
+                .when(can_add, |d| {
+                    d.child(
+                        Button::new(("add", col)).icon(IconName::Plus).ghost().xsmall().tooltip("New card").on_click(
+                            cx.listener(move |this, _, window, cx| this.open_new_card(status, None, window, cx)),
+                        ),
+                    )
+                });
         // The WIP bar of Doing: the share of the limit that the cards in doing use (G-78).
         let wip_bar = has_wip.then(|| {
             let share = (self.doing_count as f32 / wip_limit as f32).min(1.);
@@ -589,6 +587,7 @@ impl KartaroApp {
         let weak = cx.entity().downgrade();
         let menu_reference = t.reference.clone();
         let prompts = self.task_prompts(&t.reference);
+        let runnable = can_run(t);
         div()
             .id(element_id)
             .h(px(CARD_H))
@@ -618,7 +617,7 @@ impl KartaroApp {
                 this.drop_cards(&d.reference, d.group, target.0, Some(target.1), cx);
             }))
             .context_menu(move |menu, window, cx| {
-                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), weak.clone(), window, cx)
+                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), runnable, weak.clone(), window, cx)
             })
             .into_any_element()
     }
@@ -711,6 +710,21 @@ fn card(
     if t.human {
         meta = meta.child(pill(HUMAN.into(), accent));
     }
+    // A subtask shows its parent (P-30).
+    if let Some(parent) = &t.parent {
+        meta = meta.child(
+            h_flex()
+                .id(SharedString::from(format!("card-parent-{actions_group}")))
+                .flex_none()
+                .gap_0p5()
+                .items_center()
+                .text_xs()
+                .text_color(muted)
+                .tooltip(tooltip_text(format!("Subtask of {parent}")))
+                .child(Icon::new(gpui_kit_assets::IconName::CornerDownRight).xsmall())
+                .child(div().font_family(mono.clone()).child(parent.clone())),
+        );
+    }
     for tag in t.tags.iter().take(CARD_TAGS) {
         meta = meta.child(tag_chip(&actions_group, tag, cx));
     }
@@ -778,13 +792,39 @@ fn card(
             .child(div().child(format!("{done}/{}", t.steps.len())))
     });
 
-    // The size of the latest code round (G-80).
+    // The subtasks (P-30): the finished count and the total.
+    let subtasks = (t.children.1 > 0).then(|| {
+        let (done, total) = t.children;
+        h_flex()
+            .id(SharedString::from(format!("card-subtasks-{actions_group}")))
+            .flex_none()
+            .gap_1()
+            .items_center()
+            .text_xs()
+            .text_color(if done == total { theme::hex(theme::GREEN) } else { muted })
+            .tooltip(tooltip_text(format!("Subtasks: {done} of {total} finished")))
+            .child(Icon::new(gpui_kit_assets::IconName::ListTree).xsmall())
+            .child(div().child(format!("{done}/{total}")))
+    });
+
+    // The size of the latest code round (G-80), and a check mark when its check passed (P-29).
+    let checked = t.checked;
     let code = t.code_stat.map(|(added, removed)| {
-        div()
+        let text = if checked {
+            format!("Code: {added} lines added, {removed} removed. The check passed.")
+        } else {
+            format!("Code: {added} lines added, {removed} removed")
+        };
+        h_flex()
             .id(SharedString::from(format!("card-code-{actions_group}")))
             .flex_none()
-            .tooltip(tooltip_text(format!("Code: {added} lines added, {removed} removed")))
+            .gap_1()
+            .items_center()
+            .tooltip(tooltip_text(text))
             .child(super::code::stat(added, removed, cx))
+            .when(checked, |d| {
+                d.child(Icon::new(gpui_kit_assets::IconName::CircleCheck).xsmall().text_color(theme::hex(theme::GREEN)))
+            })
     });
 
     let review = (t.status == Status::Review).then(|| {
@@ -907,11 +947,15 @@ fn card(
                             )
                         })
                         .when(t.waiting, |d| {
-                            let waits = if t.waits_on.is_empty() {
-                                "Waits on another task".to_string()
-                            } else {
-                                format!("Waits on {}", t.waits_on.join(", "))
-                            };
+                            let mut parts = Vec::new();
+                            if !t.waits_on.is_empty() {
+                                parts.push(format!("Waits on {}", t.waits_on.join(", ")));
+                            }
+                            if t.children.0 < t.children.1 {
+                                parts.push("Waits on its subtasks".to_string());
+                            }
+                            let waits =
+                                if parts.is_empty() { "Waits on another task".to_string() } else { parts.join(". ") };
                             d.child(
                                 div()
                                     .id(waiting_id)
@@ -930,6 +974,7 @@ fn card(
                         .h(px(18.))
                         .child(div().flex_1().min_w_0().child(meta))
                         .children(code)
+                        .children(subtasks)
                         .children(steps)
                         .children(no_signal)
                         .child(in_column)
@@ -1072,6 +1117,8 @@ mod tests {
             tags: tags.iter().map(|t| t.to_string()).collect(),
             waits_on: Vec::new(),
             steps: Vec::new(),
+            parent: None,
+            children: (0, 0),
             waiting: false,
             comments: 0,
             created_at: 0,
@@ -1079,6 +1126,7 @@ mod tests {
             status_at: 0,
             lease_at: None,
             code_stat: None,
+            checked: false,
         }
     }
 

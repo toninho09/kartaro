@@ -150,7 +150,8 @@ pub(super) enum PendingDiscard {
     /// Close the dialog, then open the task dialog of the reference. It comes from the socket.
     OpenTask(String),
     OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
-    NewCard(Status),
+    /// Open the "New card" dialog: the status and the parent of a subtask (P-30).
+    NewCard(Status, Option<String>),
 }
 
 impl KartaroApp {
@@ -305,9 +306,9 @@ impl KartaroApp {
                 self.clear_dialog_state();
                 open(self, window, cx);
             }
-            PendingDiscard::NewCard(status) => {
+            PendingDiscard::NewCard(status, parent) => {
                 self.clear_dialog_state();
-                self.open_new_card(status, window, cx);
+                self.open_new_card(status, parent, window, cx);
             }
         }
         cx.notify();
@@ -539,11 +540,16 @@ impl KartaroApp {
         self.discard = None;
         self.refresh_agents(cx);
         self.refresh_prompt_inputs(window, cx);
+        self.refresh_command_inputs(window, cx);
         if let Some(name) = self.project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
-        if let Some(limit) = self.project().map(|p| p.wip_limit.to_string()) {
+        if let Some(p) = self.project() {
+            let (limit, command, timeout) =
+                (p.wip_limit.to_string(), p.check_command.clone(), p.check_timeout_s.to_string());
             self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
+            self.check_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
+            self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
         }
         let q = self.config.gui.my_tasks_query.clone();
         self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
@@ -586,11 +592,18 @@ impl KartaroApp {
     }
 
     /// Opens the "New card" dialog. The status is the column of the card.
-    pub(super) fn open_new_card(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project().is_none() {
+    /// Opens the "New card" dialog. `parent` makes the new card a subtask of that task (P-30).
+    pub(super) fn open_new_card(
+        &mut self,
+        status: Status,
+        parent: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project().is_none() && parent.is_none() {
             return self.error("select a project first", cx);
         }
-        if !self.prepare_dialog(PendingDiscard::NewCard(status), window, cx) {
+        if !self.prepare_dialog(PendingDiscard::NewCard(status, parent.clone()), window, cx) {
             return;
         }
         for input in [&self.title_input, &self.tags_input, &self.waits_input] {
@@ -601,8 +614,11 @@ impl KartaroApp {
         let spec = DialogSpec {
             width: TASK_W,
             title: |app, _, _| {
-                let name = app.project().map(|p| p.name.clone()).unwrap_or_default();
-                div().child(SharedString::from(format!("New card in {name}"))).into_any_element()
+                let text = match app.new_card.as_ref().and_then(|n| n.parent.as_deref()) {
+                    Some(parent) => format!("New subtask of {parent}"),
+                    None => format!("New card in {}", app.project().map(|p| p.name.as_str()).unwrap_or_default()),
+                };
+                div().child(SharedString::from(text)).into_any_element()
             },
             body: |app, _, cx| app.render_new_card(cx),
             footer: Some(|app, _, cx| app.render_new_card_footer(cx)),
@@ -612,7 +628,7 @@ impl KartaroApp {
         self.detail = None;
         self.detail_baseline = None;
         self.discard = None;
-        self.new_card = Some(NewCardForm { status, priority: None, human: false, error: None });
+        self.new_card = Some(NewCardForm { status, priority: None, human: false, parent, error: None });
         self.title_input.update(cx, |s, cx| s.focus(window, cx));
     }
 

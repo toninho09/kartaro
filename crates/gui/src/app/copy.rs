@@ -167,6 +167,8 @@ mod tests {
             created_by: "human".into(),
             tags: vec!["auth".into(), "bug".into()],
             waits_on: vec!["api#3".into()],
+            parent: None,
+            children: (0, 0),
             waiting: false,
             comments: 0,
             created_at: 0,
@@ -175,6 +177,7 @@ mod tests {
             steps: Vec::new(),
             lease_at: None,
             code_stat: None,
+            checked: false,
         }
     }
 
@@ -201,6 +204,7 @@ mod tests {
             blocks: Vec::new(),
             changes: Vec::new(),
             rounds: Vec::new(),
+            subtasks: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -224,6 +228,7 @@ mod tests {
             blocks: Vec::new(),
             changes: Vec::new(),
             rounds: Vec::new(),
+            subtasks: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -238,6 +243,7 @@ mod tests {
             blocks: Vec::new(),
             changes: Vec::new(),
             rounds: Vec::new(),
+            subtasks: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -278,6 +284,7 @@ mod tests {
             blocks: Vec::new(),
             changes: Vec::new(),
             rounds: Vec::new(),
+            subtasks: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };

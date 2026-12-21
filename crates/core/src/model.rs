@@ -168,6 +168,11 @@ pub struct Project {
     /// The color of the project from `PROJECT_COLORS`. Empty = the color from the key (G-62).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub color: String,
+    /// The command that an agent move to review must pass (P-29). Empty = no check.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub check_command: String,
+    /// The time limit of the check, in seconds (P-29).
+    pub check_timeout_s: i64,
 }
 
 /// The icons that a project can use (G-59). The names match the icon assets of the GUI.
@@ -219,7 +224,13 @@ pub struct Task {
     /// The checklist steps of the task.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
-    /// `true` when a task in `waits_on` is not finished.
+    /// The parent task of a subtask, for example `api#3` (P-30). `None` for a task with no parent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The subtasks: the finished count and the total (P-30). (0, 0) for a task with no subtasks.
+    #[serde(skip)]
+    pub children: (i64, i64),
+    /// `true` when a task in `waits_on` or a subtask is not finished.
     pub waiting: bool,
     pub comments: i64,
     pub created_at: i64,
@@ -232,6 +243,9 @@ pub struct Task {
     /// The added and removed lines of the latest code round (M-21). `None` without a round.
     #[serde(skip)]
     pub code_stat: Option<(u32, u32)>,
+    /// `true` when the latest code round has a passed check (P-29).
+    #[serde(skip)]
+    pub checked: bool,
 }
 
 /// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).
@@ -476,6 +490,8 @@ pub struct TaskDetail {
     pub attachments: Vec<Attachment>,
     /// The code rounds of the task, oldest first (M-21).
     pub rounds: Vec<CodeRound>,
+    /// The subtasks, in board order (P-30).
+    pub subtasks: Vec<Task>,
 }
 
 /// One item of the inbox (the "Waiting for me" feed, G-64): a task that waits for a human
@@ -594,6 +610,9 @@ pub struct CodeRound {
     #[serde(skip)]
     pub combined: bool,
     pub created_at: i64,
+    /// The seconds of the check that passed before the move to review (P-29). `None` = no check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_secs: Option<u32>,
 }
 
 /// The patches of one code round, for the diff view.
@@ -798,6 +817,8 @@ pub struct NewTask {
     pub waits_on: Vec<String>,
     pub human: bool,
     pub steps: Vec<Step>,
+    /// The parent task, for example `api#3` (P-30).
+    pub parent: Option<String>,
 }
 
 /// Changes for one task. `None` means "do not change".
@@ -820,6 +841,10 @@ pub struct TaskUpdate {
     pub code: Option<CodeChange>,
     /// The line notes of a review (M-21). Each note becomes one comment.
     pub notes: Vec<LineNote>,
+    /// The parent task (P-30). `Some(None)` removes the parent.
+    pub parent: Option<Option<String>>,
+    /// The seconds of a passed check (P-29). Only the MCP server sets this, after it runs the check.
+    pub check: Option<u32>,
 }
 
 impl TaskUpdate {
@@ -836,6 +861,7 @@ impl TaskUpdate {
             && self.position.is_none()
             && self.code.is_none()
             && self.notes.is_empty()
+            && self.parent.is_none()
     }
 
     /// `true` when the update has a comment and no other change.

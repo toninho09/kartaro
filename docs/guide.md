@@ -51,7 +51,8 @@ The name of the agent is the `clientInfo.name` of the MCP handshake, for example
 5. Set an order with "Waits on", for example `api#3, api#7`. The card is dimmed and `next_task` skips it until the tasks are finished. The task dialog of `api#3` shows "Blocks".
 6. Turn on "Human only" for the tasks that are yours. An agent gets `<id> is for humans only`.
 7. Add the steps as a checklist. The card shows the count, for example `2/5`.
-8. Make the card: `n`, the "+" of a column, "New card" in the header, or Quick add (status `backlog`). You can use any status. Agents create tasks only in `Backlog` or `Todo`.
+8. Split a large task into subtasks: "Add subtask" in the task dialog, `--parent api#3` in `kartaro add`, or `parent` in `create_task`. The parent waits until all its subtasks are finished. The card of the parent shows the count, for example `1/3`. Delete of the parent deletes the subtasks.
+9. Make the card: `n`, the "+" of a column, "New card" in the header, or Quick add (status `backlog`). You can use any status. Agents create tasks only in `Backlog` or `Todo`.
 
 From a terminal:
 
@@ -59,7 +60,7 @@ From a terminal:
 kartaro add "Add rate limit" --tags auth,infra --priority P1 --waits-on api#3 --human -d "Files: server.rs. Limit: 100 requests per minute."
 ```
 
-"Send to agent" in the "…" menu of the task dialog copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
+"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex or Gemini CLI for the task, in a terminal window or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. "Send to agent" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
 
 ## 5. The work loop
 
@@ -120,12 +121,15 @@ In a project with a linked repository, an agent can move a card to `Review` only
 
 With "Agents can finish" on, an agent can also move a card to `Done` or `Closed` without your review.
 
+Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`.
+
 ## 8. Keep control
 
 | Action | Where | Effect |
 |---|---|---|
 | Agents can finish (default off) | Settings → Project, the palette, or `kartaro project agents-can-finish <key> on\|off` | Agents can move a card to `Done` or `Closed`. Off, the agent gets `agents cannot finish tasks in project '<key>'; use status review`. |
 | Pause the agents | The pause button of the header, or the palette | `next_task` gives `project '<key>' is paused by the human; no task`. The changes, the questions and the comments on a card continue. |
+| Check command | Settings → Project, or `kartaro project check <key> "<command>"` | An agent move to `Review` must pass the command. |
 | WIP limit for `Doing` | Settings → Project | At the limit, the header of `Doing` turns amber and `next_task` gives `project '<key>' is at its WIP limit (<doing>/<limit>)`. |
 | Release a task | "Release" next to the owner, or the palette | The card goes to `Todo` and the owner clears. |
 | Human only | The switch in the task dialog, or the palette | An agent gets `<id> is for humans only`. |
@@ -145,6 +149,7 @@ What an agent cannot do:
 | See your tasks | Press `u`. The view "My tasks" uses the query of Settings → "My tasks" (default `is:human is:open`). |
 | Set the statuses that wait for you | Settings → "Waiting for me": select the statuses and the format of the menu bar counters. The menu bar counters, the Dock badge and the notifications use this list. |
 | Filter the board | Type in the search box (`/`), for example `tag:auth is:open priority:<=P1` or `-is:human -has:deps`. The box suggests the values. |
+| Save a filter | The bookmark button next to the search box → "Save current filter…". The filter shows in the sidebar as a view of all projects, and in the bookmark menu for the current board. |
 | Group the cards | The "Group" menu of the header: Priority, Owner or Tag. |
 | Move, tag or delete many cards | Cmd-click or Shift-click the cards, or press `x`. The selection bar of the header has the actions. |
 | Undo | `cmd-z` undoes the last change of a card. |

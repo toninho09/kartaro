@@ -60,7 +60,7 @@ pub fn targets(exe: &str) -> Vec<ConnectTarget> {
 }
 
 /// Quotes a shell word when it has characters that are not plain.
-fn quote(word: &str) -> String {
+pub(crate) fn quote(word: &str) -> String {
     if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@+".contains(c)) {
         word.to_string()
     } else {

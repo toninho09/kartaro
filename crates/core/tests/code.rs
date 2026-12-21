@@ -48,7 +48,7 @@ fn setup(linked: bool) -> (Service, Task) {
     let mut s = Service::open_in_memory().unwrap();
     s.create_project("api", "API").unwrap();
     if linked {
-        s.link_repo("api", "github.com/acme/api").unwrap();
+        s.link_repo("api", "github.com/acme/api", None).unwrap();
     }
     let t = s.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
     s.update_task(&agent(), &t.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();
@@ -356,4 +356,73 @@ fn delete_task_and_delete_project_remove_the_copies_of_the_images() {
     assert!(Path::new(&b).exists(), "the copy of the other task stays");
     s.delete_project(&Actor::Human, "api", true).unwrap();
     assert!(!Path::new(&b).exists(), "delete_project removes the copy of the image");
+}
+
+#[test]
+fn agent_move_to_review_needs_a_passed_check() {
+    let dir = repo("check");
+    let (mut s, t) = setup(true);
+    let human = Actor::Human;
+    // Only a human sets the check (P-29).
+    assert!(matches!(s.set_check(&agent(), "api", "make check", 60), Err(Error::Forbidden(_))));
+    assert!(matches!(s.set_check(&human, "api", "make check", 0), Err(Error::Invalid(_))));
+    s.set_check(&human, "api", " make check ", 60).unwrap();
+    let p = s.project("api").unwrap();
+    assert_eq!((p.check_command.as_str(), p.check_timeout_s), ("make check", 60));
+
+    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
+    let up = to_review(Some(CodeChange::Round(snap.clone())));
+    assert_eq!(
+        s.check_for(&agent(), &t.reference, &up).unwrap(),
+        Some(("make check".into(), std::time::Duration::from_secs(60)))
+    );
+    // A human move and `none: true` skip the check.
+    assert_eq!(s.check_for(&human, &t.reference, &up).unwrap(), None);
+    assert_eq!(s.check_for(&agent(), &t.reference, &to_review(Some(CodeChange::None))).unwrap(), None);
+    // No move to review: no check.
+    let comment = TaskUpdate { comment: Some("hi".into()), ..Default::default() };
+    assert_eq!(s.check_for(&agent(), &t.reference, &comment).unwrap(), None);
+
+    let err = s.update_task(&agent(), &t.reference, up.clone()).unwrap_err();
+    assert_eq!(err.to_string(), format!("{} needs a passed check", t.reference));
+
+    // A failure adds one work log line with the output.
+    let outcome = check::run(&dir, "echo boom; exit 3", std::time::Duration::from_secs(10));
+    s.record_check_failure(&agent(), &t.reference, &outcome).unwrap();
+    let log = s.task_detail(&t.reference).unwrap().logs;
+    assert!(log.last().unwrap().body.starts_with("check failed (exit 3, "), "{}", log.last().unwrap().body);
+    assert!(log.last().unwrap().body.ends_with("boom"));
+
+    // A pass is saved on the round.
+    let moved = s.update_task(&agent(), &t.reference, TaskUpdate { check: Some(42), ..up }).unwrap();
+    assert_eq!(moved.status, Status::Review);
+    let rounds = s.task_detail(&t.reference).unwrap().rounds;
+    assert_eq!(rounds.last().unwrap().check_secs, Some(42));
+
+    // A human move skips the check.
+    s.update_task(&human, &t.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();
+    s.update_task(&human, &t.reference, TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn repo_path_is_saved_at_link() {
+    let dir = repo("path").canonicalize().unwrap();
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = format!("path:{}", dir.display());
+    s.link_repo("api", &id, None).unwrap();
+    assert_eq!(s.repo_path("api").unwrap(), None);
+    // `kartaro mcp` fills a missing path (A-21).
+    s.remember_repo_path(&dir).unwrap();
+    assert_eq!(s.repo_path("api").unwrap(), Some(dir.clone()));
+    // A new link with a path changes it. A folder that does not exist is not given.
+    s.link_repo("api", &id, Some(Path::new("/no/such/folder"))).unwrap();
+    assert_eq!(s.repo_path("api").unwrap(), None);
+    // `remember_repo_path` does not change a saved path.
+    s.remember_repo_path(&dir).unwrap();
+    assert_eq!(s.repo_path("api").unwrap(), None);
+    s.link_repo("api", &id, Some(&dir)).unwrap();
+    assert_eq!(s.repo_path("api").unwrap(), Some(dir.clone()));
+    let _ = std::fs::remove_dir_all(&dir);
 }

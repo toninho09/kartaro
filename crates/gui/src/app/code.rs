@@ -449,6 +449,15 @@ impl KartaroApp {
                     .gap_2()
                     .child(round_menu)
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(source))
+                    .children(round.check_secs.map(|secs| {
+                        // The check of the project passed before the move to review (P-29).
+                        h_flex()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(crate::theme::hex(crate::theme::GREEN))
+                            .child(Icon::new(gpui_kit_assets::IconName::CircleCheck).xsmall())
+                            .child(format!("check passed ({secs} s)"))
+                    }))
                     .child(div().flex_1())
                     .child(stat(round.added, round.removed, cx))
                     .child(mode),

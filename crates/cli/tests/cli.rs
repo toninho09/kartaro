@@ -120,6 +120,16 @@ fn project_link_list_rename_archive_and_delete() {
     home.ok(&["project", "archive", "api", "off"]);
     assert_eq!(home.ok(&["list", "--all"]), "api#1 [todo] Fix login");
 
+    // The check of the project (P-29). An empty command removes it.
+    home.ok(&["project", "check", "api", "make check", "--timeout", "60"]);
+    assert!(home.ok(&["project", "list"]).contains("  check:\"make check\" (60 s)  "));
+    assert!(home.error(&["project", "check", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
+    home.ok(&["project", "check", "api", ""]);
+    assert!(!home.ok(&["project", "list"]).contains("check:"));
+
+    // A subtask (P-30).
+    assert_eq!(home.ok(&["add", "Part", "-p", "api", "--parent", "api#1"]), "api#2 [todo] Part  parent:api#1");
+
     // A project with tasks needs `--force`.
     assert!(home.error(&["project", "delete", "api"]).contains("delete the tasks first"));
     home.ok(&["project", "delete", "api", "--force"]);

@@ -13,8 +13,10 @@ use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::config;
-use kartaro_core::{Actor, Attachment, CommentKind, HUMAN, Status, Step, TaskUpdate, age, now, size_text};
+use kartaro_core::{
+    Actor, Attachment, CommentKind, HUMAN, Status, Step, Task, TaskDetail, TaskUpdate, age, now, size_text,
+};
+use kartaro_core::{config, connect, run};
 
 use super::dialogs::{PendingDiscard, TASK_W};
 use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
@@ -58,6 +60,7 @@ pub(super) struct DetailBaseline {
     pub(super) description: String,
     pub(super) tags: String,
     pub(super) waits: String,
+    pub(super) parent: String,
     pub(super) steps: Vec<Step>,
 }
 
@@ -72,9 +75,10 @@ impl KartaroApp {
         let weak = cx.entity().downgrade();
         let prompts = self.task_prompts(&reference);
         let menu_reference = reference.clone();
+        let runnable = can_run(t);
         let more = Button::new("detail-more").icon(IconName::Ellipsis).ghost().xsmall().tooltip("More").dropdown_menu(
             move |menu, window, cx| {
-                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), weak.clone(), window, cx)
+                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), runnable, weak.clone(), window, cx)
             },
         );
         let code = self.code_toggle(cx);
@@ -122,6 +126,44 @@ impl KartaroApp {
                 (agent.clone(), text)
             })
             .collect()
+    }
+
+    /// Starts the agent CLI `bin` for the task `reference` (G-86). The command runs in the repo
+    /// folder of the project. A headless run adds a start line to the work log.
+    pub(super) fn run_agent(&mut self, reference: &str, bin: &str, mode: config::RunMode, cx: &mut Context<Self>) {
+        let repo = match self.svc.task(reference).and_then(|t| self.svc.repo_path(&t.project)) {
+            Ok(Some(repo)) => repo,
+            Ok(None) => return self.error("Link the repository folder first", cx),
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        let exe = std::env::current_exe().unwrap_or_else(|_| "kartaro".into());
+        let template = self.config.command_for(bin, mode);
+        let prompt = config::fill_prompt(&self.config.prompt_for(bin), reference);
+        let runs = kartaro_core::db::home_dir().join("runs");
+        let request = run::RunRequest {
+            reference,
+            bin,
+            mode,
+            template: &template,
+            prompt: &prompt,
+            repo: &repo,
+            runs: &runs,
+            exe: &exe,
+            terminal: self.config.gui.terminal_app,
+        };
+        match run::start(&request) {
+            Ok(started) => match started.log {
+                Some(log) => {
+                    let line = format!("run of {bin} started (headless), log: {}", log.display());
+                    if self.write(cx, |svc| svc.add_log(&Actor::Human, reference, &line)) {
+                        self.notice(format!("Started {bin} for {reference}"), cx);
+                    }
+                }
+                None => self
+                    .notice(format!("Started {bin} for {reference} in {}", self.config.gui.terminal_app.label()), cx),
+            },
+            Err(e) => self.error(e.to_string(), cx),
+        }
     }
 
     /// Copies the ready prompt of `agent` for the open task (G-46).
@@ -188,6 +230,13 @@ impl KartaroApp {
             .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
             .child(property(Lucide::Link, "Waits on", self.waits_field(&t.waits_on, t.waiting, cx), cx))
             .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
+        // One level of subtasks (P-30): a task with subtasks has no parent, and a subtask has no subtasks.
+        if t.children.1 == 0 {
+            properties = properties.child(property(Lucide::CornerDownRight, "Parent", self.parent_field(t, cx), cx));
+        }
+        if t.parent.is_none() {
+            properties = properties.child(property(Lucide::ListTree, "Subtasks", self.subtasks_field(&d, cx), cx));
+        }
         if !d.blocks.is_empty() {
             let links = ref_links(d.blocks.iter().map(|b| (b.reference.as_str(), Some(b.status))), cx);
             properties = properties.child(property(Lucide::Hash, "Blocks", links, cx));
@@ -362,7 +411,13 @@ impl KartaroApp {
         }
 
         let created = format!("Created by {} · {} ago", t.created_by, age(t.created_at, now));
-        let delete_label = if self.confirm_delete { "Click again to delete" } else { "Delete" };
+        // A delete of a parent also deletes its subtasks (P-30).
+        let delete_label: SharedString = match (self.confirm_delete, t.children.1) {
+            (false, _) => "Delete".into(),
+            (true, 0) => "Click again to delete".into(),
+            (true, 1) => "Click again to delete with 1 subtask".into(),
+            (true, n) => format!("Click again to delete with {n} subtasks").into(),
+        };
 
         let body = v_flex()
             .gap_4()
@@ -680,7 +735,9 @@ impl KartaroApp {
             let description = self.description.read(cx).value();
             let tags = self.tags_input.read(cx).value();
             let waits = self.waits_input.read(cx).value();
+            let parent = self.parent_input.read(cx).value();
             return base.title.as_str() != &*title
+                || base.parent.as_str() != parent.trim()
                 || base.description.as_str() != &*description
                 || base.tags.as_str() != &*tags
                 || base.waits.as_str() != &*waits
@@ -704,6 +761,7 @@ impl KartaroApp {
             description: self.description.read(cx).value().to_string(),
             tags: self.tags_input.read(cx).value().to_string(),
             waits: self.waits_input.read(cx).value().to_string(),
+            parent: self.parent_input.read(cx).value().trim().to_string(),
             steps: self.steps.clone(),
         }
     }
@@ -942,6 +1000,37 @@ impl KartaroApp {
             .child(body)
     }
 
+    /// The "Parent" field (P-30). The ID is a link to the parent task.
+    fn parent_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(Input::new(&self.parent_input).small())
+            .children(t.parent.as_deref().map(|p| ref_links([(p, None)], cx)))
+            .into_any_element()
+    }
+
+    /// The "Subtasks" field (P-30): a link for each subtask, with its status, and "Add subtask".
+    fn subtasks_field(&self, d: &TaskDetail, cx: &mut Context<Self>) -> AnyElement {
+        let reference = d.task.reference.clone();
+        let add = Button::new("add-subtask")
+            .icon(gpui_kit_assets::IconName::Plus)
+            .label("Add subtask")
+            .ghost()
+            .xsmall()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_new_card(Status::Todo, Some(reference.clone()), window, cx);
+            }));
+        let mut list = v_flex().w_full().gap_0p5();
+        if !d.subtasks.is_empty() {
+            let (done, total) = d.task.children;
+            list = list
+                .child(muted(format!("{done} of {total} finished"), cx))
+                .child(ref_links(d.subtasks.iter().map(|t| (t.reference.as_str(), Some(t.status))), cx));
+        }
+        list.child(h_flex().child(add)).into_any_element()
+    }
+
     /// The "Waits on" field. The IDs are links to the tasks. With `waiting`, a warning shows under it.
     fn waits_field(&self, refs: &[String], waiting: bool, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
@@ -956,7 +1045,7 @@ impl KartaroApp {
                         .text_xs()
                         .text_color(cx.theme().warning)
                         .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall())
-                        .child("Waits on tasks that are not finished"),
+                        .child("Waits on tasks or subtasks that are not finished"),
                 )
             })
             .into_any_element()
@@ -1244,12 +1333,26 @@ pub(super) fn rich_text(
     row.into_any_element()
 }
 
+/// `true` when "Run agent" can start an agent for the task: not human-only and not finished (G-86).
+pub(super) fn can_run(t: &Task) -> bool {
+    !t.human && !matches!(t.status, Status::Done | Status::Closed)
+}
+
+/// The label of a "Run agent" item, for example `Claude Code in terminal` (G-86).
+pub(super) fn run_label(name: &str, mode: config::RunMode) -> String {
+    match mode {
+        config::RunMode::Terminal => format!("{name} in terminal"),
+        config::RunMode::Headless => format!("{name} headless"),
+    }
+}
+
 /// The items of a card menu: "Copy reference", "Copy as Markdown", "Open in floating window"
 /// and "Send to agent" (G-38, G-46). The task dialog and the card context menu share it (G-63).
 pub(super) fn fill_task_menu(
     mut menu: PopupMenu,
     reference: String,
     prompts: Vec<(String, String)>,
+    runnable: bool,
     app: WeakEntity<KartaroApp>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -1267,11 +1370,25 @@ pub(super) fn fill_task_menu(
         let _ = markdown_app.update(cx, |this, cx| this.copy_markdown_of(&markdown_ref, cx));
     }));
     let float_app = app.clone();
-    let float_ref = reference;
+    let float_ref = reference.clone();
     menu = menu.item(PopupMenuItem::new("Open in floating window").on_click(move |_, _, cx| {
         let float_ref = float_ref.clone();
         let _ = float_app.update(cx, |this, cx| this.open_floating(&float_ref, cx));
     }));
+    // "Run agent" (G-86): one item for each CLI and mode. Not for human-only and finished tasks.
+    let run_app = app.clone();
+    menu = menu.submenu("Run agent", window, cx, move |mut menu, _, _| {
+        for target in connect::targets("kartaro") {
+            for mode in [config::RunMode::Terminal, config::RunMode::Headless] {
+                let label = run_label(target.name, mode);
+                let (run_app, run_ref, bin) = (run_app.clone(), reference.clone(), target.bin);
+                menu = menu.item(PopupMenuItem::new(label).disabled(!runnable).on_click(move |_, _, cx| {
+                    let _ = run_app.update(cx, |this, cx| this.run_agent(&run_ref, bin, mode, cx));
+                }));
+            }
+        }
+        menu
+    });
     if !prompts.is_empty() {
         menu = menu.submenu("Send to agent", window, cx, move |mut menu, _, _| {
             for (agent, text) in prompts.clone() {

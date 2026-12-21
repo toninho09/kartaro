@@ -31,8 +31,8 @@ The handshake sends these instructions to the agent:
 | `next_task` | `project?`, `query?` | Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit. |
 | `list_tasks` | `query?`, `project?`, `limit?` (default 200, minimum 1) | One line per task, up to `limit` lines. `limit: 0` gives `limit must be 1 or more`. When the reply cuts the list, the last line is `... <N> more; add a query`. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
 | `get_task` | `id` | Full task with description, attachments and comments. An answer comment shows the value of each question. |
-| `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `project?` | The new task line. |
-| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `attachments?`, `code?` | The task line. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). `code` sends a code round, see [Code](#code). |
+| `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `parent?`, `project?` | The new task line. `parent` makes the task a subtask, for example `api#3` (P-30). |
+| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `parent?`, `attachments?`, `code?` | The task line. `parent` sets the parent task; an empty value removes it. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). `code` sends a code round, see [Code](#code). |
 | `heartbeat` | `reference` | `lease of <id> renews for 2h`. Only the owner agent. Renews the lease of the claim. |
 | `log` | `reference`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`. See [Questions](#questions). |
@@ -101,11 +101,18 @@ The MCP server runs `git` in its folder before it takes the service lock. A roun
 
 In a project linked to a repo, a move to `review` without a new round gives `<id> needs code: send code with commits, or branch and base, or none: true`. Send `code` in the same call as `status: review`, or before it.
 
+### Check (P-29)
+
+When the project has a check command (`kartaro project check`), a move to `review` with `update_task` runs the check first, unless `code` is `{"none": true}`. The server runs `sh -c <command>` in its folder, without the service lock, up to the time limit of the project.
+
+- Fail: the card does not move. The work log gets one line, and the reply is `error: check failed (exit 2, 30 s):` and the last 40 lines of the output (or `error: check timed out after <n> s`). Fix the code, then move again.
+- Pass: the move continues. The round line of `get_task` ends with `· check passed (<n> s)`.
+
 `get_task` shows the rounds and the line notes of the human:
 
 ```
 code:
-- round 2 · branch feat/x (base main) · 3 commits · 5 files +120 −30
+- round 2 · branch feat/x (base main) · 3 commits · 5 files +120 −30 · check passed (42 s)
 
 comments:
 - #14 human 2m ago on src/a.rs:42 (round 2):
@@ -128,7 +135,9 @@ Task line:
 api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
 ```
 
-Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(ready)`), `comments:3`.
+Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(ready)`), `parent:api#3`, `subtasks:2/5` (finished/total), `comments:3`.
+
+`get_task` lists the subtasks of a parent in a `subtasks:` block, one line each: `- api#7 [doing] Write the token table`.
 
 Full task (`get_task`, `next_task`): the task line, the creator and age, a line `in <status> for <age>` for the time in the current column, a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](business-rules.md#12-lease-signal-of-the-agent)), a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`), the description, the steps, then one line per comment. The `changes:` block is absent when the task has no changes. The steps block has the form `steps:` with `- [ ] text` for an open step and `- [x] text` for a done step. It is absent when the task has no steps.
 

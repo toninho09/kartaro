@@ -232,6 +232,15 @@ ALTER TABLE comments ADD COLUMN code TEXT;
 ALTER TABLE comments ADD COLUMN start_line INTEGER;
 ALTER TABLE comments ADD COLUMN start_side TEXT;
 "#,
+    // 23: the folder of a linked repo (A-21), the check of a project (P-29) and subtasks (P-30).
+    r#"
+ALTER TABLE project_repos ADD COLUMN path TEXT;
+ALTER TABLE projects ADD COLUMN check_command TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN check_timeout_s INTEGER NOT NULL DEFAULT 300;
+ALTER TABLE code_rounds ADD COLUMN check_secs INTEGER;
+ALTER TABLE tasks ADD COLUMN parent_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE;
+CREATE INDEX tasks_parent ON tasks(parent_id);
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -399,6 +408,29 @@ mod tests {
         migrate(&mut conn).unwrap();
         let start: Option<i64> = conn.query_row("SELECT start_line FROM comments", [], |r| r.get(0)).unwrap();
         assert_eq!(start, None);
+    }
+
+    #[test]
+    fn migration_23_keeps_projects_and_tasks() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..22].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 22).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 0);
+             INSERT INTO project_repos (project_id, remote) VALUES (1, 'github.com/a/b');
+             INSERT INTO tasks (project_id, number, title, status, position, created_by, created_at, updated_at)
+             VALUES (1, 1, 'old', 'todo', 1, 'human', 0, 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let (command, timeout): (String, i64) = conn
+            .query_row("SELECT check_command, check_timeout_s FROM projects", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((command.as_str(), timeout), ("", 300));
+        let path: Option<String> = conn.query_row("SELECT path FROM project_repos", [], |r| r.get(0)).unwrap();
+        assert_eq!(path, None);
+        let parent: Option<i64> = conn.query_row("SELECT parent_id FROM tasks", [], |r| r.get(0)).unwrap();
+        assert_eq!(parent, None);
     }
 
     #[test]

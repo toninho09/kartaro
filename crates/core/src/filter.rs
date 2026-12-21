@@ -8,9 +8,10 @@ use rusqlite::types::Value;
 use crate::Error;
 use crate::model::{Status, parse_date, parse_priority, parse_reference};
 
-/// SQL that blocks a task while a task it waits on is not finished.
-pub const WAITING_SQL: &str = "EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
-     WHERE d.task_id = t.id AND w.status NOT IN ('done', 'closed'))";
+/// SQL that blocks a task while a task it waits on or one of its subtasks (P-30) is not finished.
+pub const WAITING_SQL: &str = "(EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
+     WHERE d.task_id = t.id AND w.status NOT IN ('done', 'closed')) \
+     OR EXISTS (SELECT 1 FROM tasks sub WHERE sub.parent_id = t.id AND sub.status NOT IN ('done', 'closed')))";
 
 /// The key of `sort:`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,6 +269,16 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
             let p = push(params, Value::Text(value.to_string()));
             format!("t.owner = {p}")
         }
+        "parent" => {
+            // The subtasks of one task (P-30), for example parent:api#3.
+            let (key, num) = parse_reference(value).map_err(|_| bad("use parent:api#3"))?;
+            let pn = push(params, Value::Integer(num));
+            let pk = push(params, Value::Text(key.trim().to_lowercase()));
+            format!(
+                "t.parent_id = (SELECT pt.id FROM tasks pt JOIN projects pp ON pp.id = pt.project_id \
+                 WHERE pt.number = {pn} AND pp.key = {pk})"
+            )
+        }
         "project" => {
             let p = push(params, Value::Text(value.trim().to_lowercase()));
             format!("t.project_id = (SELECT id FROM projects WHERE key = {p})")
@@ -384,6 +395,14 @@ mod tests {
         assert_eq!(f.params, vec![Value::Integer(12), Value::Text("api".into())]);
         assert!(Filter::parse("id:api#x").is_err());
         assert!(Filter::parse("id:abc").is_err());
+    }
+
+    #[test]
+    fn parent_qualifier() {
+        let f = Filter::parse("parent:API#3").unwrap();
+        assert!(f.sql.contains("t.parent_id = "), "{}", f.sql);
+        assert_eq!(f.params, vec![Value::Integer(3), Value::Text("api".into())]);
+        assert!(Filter::parse("parent:3").is_err());
     }
 
     #[test]

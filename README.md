@@ -100,6 +100,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - Write a line note on one line, or on many lines: select the lines and click `+`.
 - **Approve** moves the card to `Done`. **Request changes** needs a comment or a line note. It moves the card to `Todo` and clears the owner. The agent reads the notes in `get_task` and sends a new round.
 - The card shows `+a −r` of the latest round.
+- A check command per project (for example `make check`): an agent cannot move code that fails it to `Review`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-image-dark.png">
@@ -118,6 +119,8 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - Attachments: paste or drop a file on the description or the comment box (10 MB each).
 - Comments with edit, and one timeline of the changes, the comments and the work log of the agents, oldest first.
 - "Copy as Markdown" gives the task with its comments, for a prompt or a document.
+- "Run agent" starts Claude Code, Codex or Gemini CLI for the task in your repo: in a terminal window, or headless with a log file.
+- Subtasks: split a task into children. The parent waits until they are finished.
 - "Send to agent" copies the prompt of an agent for the task.
 - "Open in floating window": a small window that stays above the other apps.
 - `kartaro open <id>` opens the dialog from a terminal or from an agent.
@@ -131,6 +134,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - **Human only** tasks are never given to an agent.
 - Agents create tasks only in `Backlog` or `Todo`. Agents cannot delete tasks.
 - An agent cannot change a task that another agent owns.
+- Saved filters: a search with a name, as a sidebar view and in the menu of the search box.
 
 <details>
 <summary>Activity</summary>
