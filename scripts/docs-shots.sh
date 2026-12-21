@@ -5,6 +5,7 @@ set -euo pipefail
 # An absolute path, because the code step runs in the sample repo.
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 out=$2
+root=$(cd "$(dirname "$0")/.." && pwd)
 [ -n "${KARTARO_HOME:-}" ] || { echo "set KARTARO_HOME to an empty folder" >&2; exit 1; }
 
 "$bin" project add api --name "API" --no-link >/dev/null
@@ -18,6 +19,9 @@ out=$2
 "$bin" add "Set up CI" -p api --status done >/dev/null
 "$bin" add "Update error messages" -p api --tags ux --priority P2 >/dev/null
 "$bin" add "Dark mode" -p web --tags ui >/dev/null
+# Human-only cards, so that the view "My tasks" is not empty.
+"$bin" add "Check the copy of the settings page" -p api --tags ux --human >/dev/null
+"$bin" add "Plan the launch post" -p web --tags marketing --human >/dev/null
 
 # A small git repo with the code of api#5 ("Release 1.0") on a branch, for the code panel.
 repo="$KARTARO_HOME/repo"
@@ -87,6 +91,11 @@ pub fn banner(config: &Config) -> String {
 }
 RS
 g commit -q -a -m "Read the port from API_PORT"
+# The round of api#5 gets an image file, for the capture of the code panel with an image.
+mkdir -p "$repo/assets"
+cp "$root/crates/gui/assets/icon.png" "$repo/assets/icon.png"
+g add -A
+g commit -q -m "Add the app icon"
 (cd "$repo" && "$bin" code api#5 --branch release-1.0 --base main >/dev/null)
 
 # An agent takes api#3 (P0) and api#2 (P1), then asks a question on api#2.
@@ -107,9 +116,20 @@ for theme in light dark; do
     "$bin" --theme "$theme" --screenshot "$out/code-$theme.png" --project api --open api#5
     "$bin" --theme "$theme" --screenshot "$out/settings-$theme.png" --project api --open settings
     "$bin" --theme "$theme" --screenshot "$out/waiting-$theme.png" --open waiting
+    "$bin" --theme "$theme" --screenshot "$out/group-$theme.png" --project api --group priority
+    "$bin" --theme "$theme" --screenshot "$out/filter-$theme.png" --project api --filter "tag:ux is:open"
+    "$bin" --theme "$theme" --screenshot "$out/select-$theme.png" --project api --select api#1,api#2
+    "$bin" --theme "$theme" --screenshot "$out/quick-add-$theme.png" --open quick-add
+    "$bin" --theme "$theme" --screenshot "$out/help-$theme.png" --project api --open help
+    "$bin" --theme "$theme" --screenshot "$out/my-tasks-$theme.png" --open my-tasks
+    "$bin" --theme "$theme" --screenshot "$out/palette-$theme.png" --project api --open palette
+    "$bin" --theme "$theme" --screenshot "$out/activity-$theme.png" --project api --activity
+    "$bin" --theme "$theme" --screenshot "$out/code-image-$theme.png" --project api --open api#5@assets/icon.png
 done
 
 # The docs show the images at 1400 px. A capture of 2800 px is too heavy for a page of GitHub.
+# A small window (the quick add) stays at its size: an enlarged capture is not sharp.
 for image in "$out"/*-light.png "$out"/*-dark.png; do
-    sips --resampleWidth 1400 "$image" >/dev/null
+    width=$(sips -g pixelWidth "$image" | awk '/pixelWidth/{print $2}')
+    [ "$width" -gt 1400 ] && sips --resampleWidth 1400 "$image" >/dev/null
 done
