@@ -32,7 +32,7 @@ use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
-use kartaro_core::config::{self, Config, ThemeChoice};
+use kartaro_core::config::{self, Config, MenuBarFormat, ThemeChoice};
 use kartaro_core::{
     ActivityItem, Actor, HUMAN, InboxItem, NewTask, Project, Service, Status, Step, Task, TaskDetail, TaskState,
     TaskUpdate, db, now, repo,
@@ -1741,6 +1741,15 @@ impl KartaroApp {
         theme::apply(choice, Some(window), cx);
         self.config.gui.theme = choice;
         self.save_config(cx);
+        cx.notify();
+    }
+
+    /// Sets the format of the menu bar counters, saves the config and changes the item at once.
+    /// The function reads no database: it uses the cards and the counters in memory (G-75).
+    fn set_menubar_format(&mut self, format: MenuBarFormat, cx: &mut Context<Self>) {
+        self.config.gui.menubar_format = format;
+        self.save_config(cx);
+        crate::menubar::update(&self.menu_cards, &self.waiting_counts, format, cx);
         cx.notify();
     }
 

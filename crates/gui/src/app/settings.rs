@@ -1,4 +1,5 @@
-//! The body of the "Settings" dialog: appearance, the waiting statuses and the settings of the current project.
+//! The body of the "Settings" dialog: appearance, the waiting statuses, the menu bar counters
+//! and the settings of the current project.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -11,7 +12,7 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::config::ThemeChoice;
+use kartaro_core::config::{MenuBarFormat, ThemeChoice};
 use kartaro_core::connect::{self, ConnectState, ConnectTarget};
 use kartaro_core::{Actor, Status};
 
@@ -92,6 +93,19 @@ impl KartaroApp {
                     .when(!picked, |b| b.outline())
                     .small()
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_waiting_status(status, cx))),
+            );
+        }
+
+        let mut formats = h_flex().gap_1();
+        for (i, format) in MenuBarFormat::ALL.into_iter().enumerate() {
+            let picked = self.config.gui.menubar_format == format;
+            formats = formats.child(
+                Button::new(("menubar-format", i))
+                    .label(format.label())
+                    .when(picked, |b| b.primary())
+                    .when(!picked, |b| b.outline())
+                    .small()
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_menubar_format(format, cx))),
             );
         }
 
@@ -462,8 +476,10 @@ impl KartaroApp {
                 .child(section_label("Waiting for me", cx))
                 .child(div().text_sm().child("Statuses that wait for you"))
                 .child(waiting)
+                .child(div().text_sm().child("Menu bar counters"))
+                .child(formats)
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                    "The menu bar count, the Dock badge and the notifications use this list. The sidebar count and the feed count the open questions.",
+                    "The menu bar counters, the Dock badge and the notifications use this list. The sidebar count and the feed count the open questions.",
                 ))
                 .into_any_element();
         let my_tasks_section = v_flex()

@@ -115,7 +115,7 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 ```
 
 - `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the Dock badge and the notifications use this list. The Settings window changes the list. The view "Waiting for me" does not use the list: it is a feed of the open questions of the agents (G-64).
-- `menubar_format` gives the text of the counters of the menu bar item (G-75). The item shows one counter for each status of `waiting_statuses` that has cards, in board order. `code` shows a code and the number (`A2 R5 ✓3`, the default). `name` shows the name and the number (`Awaiting human 2 · Review 5 · Done 3`). `number` shows only the numbers (`2 · 5 · 3`).
+- `menubar_format` gives the text of the counters of the menu bar item (G-75). The item shows one counter for each status of `waiting_statuses` that has cards, in board order. `code` shows a code and the number (`A2 R5 ✓3`, the default). `name` shows the name and the number (`Awaiting human 2 · Review 5 · Done 3`). `number` shows only the numbers (`2 · 5 · 3`). The Settings window changes the format.
 - `my_tasks_query` gives the query of the "My tasks" view. The search syntax applies. An empty query hides the view. The Settings window changes the query.
 - `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.
 - `[gui.columns]` gives the visible columns and their order for each project key (G-30). A column that is not in the list is hidden. A project without a key uses all 7 columns in the default order. The Settings window and the hidden-column strip change the list.
