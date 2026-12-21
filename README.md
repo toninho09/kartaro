@@ -116,7 +116,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - A Markdown description with Edit and Preview.
 - A steps checklist, `Waits on` and `Blocks`, tags, priority, owner and "Human only".
 - Attachments: paste or drop a file on the description or the comment box (10 MB each).
-- Comments with edit, a timeline of the activity, and the work log of the agents.
+- Comments with edit, and one timeline of the changes, the comments and the work log of the agents, oldest first.
 - "Copy as Markdown" gives the task with its comments, for a prompt or a document.
 - "Send to agent" copies the prompt of an agent for the task.
 - "Open in floating window": a small window that stays above the other apps.

@@ -526,3 +526,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: In the file list of the code panel, an image file has the `image` icon, the label "image" and a thumbnail of 72 px, as the attachments of the task (P-19). A click on the file shows the image large in the place of the diff, at the full width, with "Back to the diff", the path in the repository and `Esc` to return. `Esc` closes the image before the dialog. A click on a file of the diff closes the image and scrolls to the file.
 - **Reason**: Decision of the human (2026-12-21). The human wants to see the image of a commit in the task dialog, where it was "not shown".
+
+## G-84 — Activity is one timeline: changes, comments and log lines, oldest first
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The section Activity of the task dialog is one timeline in the order of the events, oldest first. The line "Created by" is the first entry. After it, the changes from `update_task`, the lines of the work log and the comments follow by their time. Two entries with the same time show in this order: the change, the log line, the comment. A log line has the avatar, the author chip, the word "logged", the age and the text; it has no edit and no delete. The section Log does not exist.
+- **Reason**: Decision of the human (2026-12-21). The changes showed newest first and the comments oldest first, so the Activity had two orders. The human wants one sequence that follows the events, as a conversation: the newest entry is at the bottom, near the comment box.

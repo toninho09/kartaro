@@ -169,6 +169,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-81 | 2026-12-21 | Accepted | Line notes save at once; the GUI does not write the work log. |
 | G-82 | 2026-12-21 | Accepted | A line note can be on many lines. |
 | G-83 | 2026-12-21 | Accepted | An image file of a round shows a thumbnail in the file list and a large view in the place of the diff. |
+| G-84 | 2026-12-21 | Accepted | Activity is one timeline: the changes, the comments and the log lines, oldest first. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
