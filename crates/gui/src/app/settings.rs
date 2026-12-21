@@ -98,6 +98,8 @@ impl KartaroApp {
         let project = self.project().map(|p| {
             let key = p.key.clone();
             let archive_key = p.key.clone();
+            // A project with tasks stays. The rule is in `Service::delete_project`.
+            let task_count = self.svc.count_tasks(Some(p.id), "").unwrap_or_default();
             let wip_key = p.key.clone();
             let icon_key = p.key.clone();
             let archived = p.archived;
@@ -248,6 +250,10 @@ impl KartaroApp {
                             .danger()
                             .when(!self.confirm_delete_project, |b| b.ghost())
                             .small()
+                            .disabled(task_count > 0)
+                            .when(task_count > 0, |b| {
+                                b.tooltip(format!("{task_count} tasks; delete the tasks first"))
+                            })
                             .on_click(cx.listener(|this, _, window, cx| this.delete_project(window, cx))),
                     ),
                 )

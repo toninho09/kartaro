@@ -1,5 +1,10 @@
 # GUI decisions
 
+## Review fixes — 2026-12-20
+
+- **Decision**: "Delete project" in Settings is disabled when the project has tasks. The tooltip gives the count: `<n> tasks; delete the tasks first`.
+- **Reason**: The service refuses to delete a project with tasks (rule 8). A disabled button shows the rule before the click; a toast after the click shows it too late.
+
 ## Review fixes — 2026-12-19
 
 - **Decision**: Undo groups batch moves and field edits. Each card still has its own transaction.
