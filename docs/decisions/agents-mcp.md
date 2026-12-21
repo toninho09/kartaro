@@ -68,13 +68,6 @@
 - **Decision**: The MCP server has `update_comment(id, comment_id, body)` and `delete_comment(id, comment_id)`. Each returns `<id> comment #<n> updated` or `deleted`. An agent changes only its own `note` comments. The comment lines of `get_task` start with `#<comment id>` and show `(edited)` after an edit.
 - **Reason**: An agent corrects its progress notes without a new note. The comment ID is the target of the two tools.
 
-## A-20 — `kartaro add` prints the task line
-
-- **Date**: 2026-12-20 · **Status**: Accepted
-- **Decision**: `kartaro add` prints `task_line` of the new task, the same line as `list`, `move`, `comment` and `done`: the reference, the status, the priority, the title, the tags, the owner, `human-only`, the dependencies and the count of comments. Before, it printed only the reference, the status and the title.
-- **Reason**: The output of `add` did not show the priority and the tags that the command received. One format for all the commands is easier to read and to parse. The integration tests of the CLI (`crates/cli/tests/cli.rs`) found the difference.
-- **Consequence**: A script that reads the output of `add` and expects only the title after the status must read the rest of the line. The tags in the line are sorted.
-
 ## M-11 — `wait_for_tasks`
 
 - **Date**: 2026-12-19 · **Status**: Accepted

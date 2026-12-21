@@ -52,6 +52,8 @@ No missing items.
 
 ## Done (for reference)
 
+- Documentation (2026-12-21, P-26, P-27, P-28, T-10): the README is the showcase of the project (features, screenshots dark and light, MCP tools, search, keyboard, CLI); `docs/guide.md` is the user guide; `docs/README.md` guides the reader; the review of the reference docs closed 7 gaps (`make shot ACTIVITY=1`, `[--activity]`, `celebrations`, event `seen`, the event of a code round, the toast of "Request changes", 8 decisions absent from the index); the screenshots have 1400 px (26.4 MB -> 1.9 MB).
+
 - Line notes on many lines (G-82): select the lines, then `+`; at most 50 lines; migration 22.
 - Line notes save at once and the work log is read-only in the GUI (G-81): no drafts, Request changes accepts a recent line note, no "Add log" field.
 - Code review of tasks (M-21, P-25, G-80): `code_rounds` and `code_commits` tables and line note columns (migration 21), `repo::snapshot`, MCP `update_task code`, CLI `kartaro code`, review rule for linked projects, split task dialog with the diff, line notes, card badge.

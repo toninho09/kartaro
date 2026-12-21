@@ -113,3 +113,10 @@
 - **Date**: 2026-12-20 · **Status**: Accepted
 - **Decision**: `attachments.file` holds only the file name (migration 19). `Service` joins `files/` next to the database when it reads, writes or removes a file. `task_detail` and `get_task` give the absolute path. The `files/` directory of `Service::open_in_memory` is unique for each service and goes away with it.
 - **Reason**: An absolute path in the row breaks the attachments when the human moves the data directory. A temporary directory per process let one test remove the files of another test.
+
+## A-20 — `kartaro add` prints the task line
+
+- **Date**: 2026-12-20 · **Status**: Accepted
+- **Decision**: `kartaro add` prints `task_line` of the new task, the same line as `list`, `move`, `comment` and `done`: the reference, the status, the priority, the title, the tags, the owner, `human-only`, the dependencies and the count of comments. Before, it printed only the reference, the status and the title.
+- **Reason**: The output of `add` did not show the priority and the tags that the command received. One format for all the commands is easier to read and to parse. The integration tests of the CLI (`crates/cli/tests/cli.rs`) found the difference.
+- **Consequence**: A script that reads the output of `add` and expects only the title after the status must read the rest of the line. The tags in the line are sorted.

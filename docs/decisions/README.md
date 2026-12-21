@@ -42,6 +42,10 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-22 | 2026-12-20 | Accepted | Rule 6 uses the `waits_on` list of the same write: an agent cannot move a task to `doing` in a call that adds an open dependency. |
 | P-23 | 2026-12-21 | Accepted | A date in `created:` and `updated:` is a whole day: `=` and `<=` include the day, `>` starts at the next day. |
 | P-24 | 2026-12-21 | Accepted | `kartaro list -p all` lists the project `all` when it exists, else all active projects. |
+| P-25 | 2026-12-21 | Accepted | Code review of a task in Kartaro: code rounds, diff in the dialog, line notes; "Request changes" needs a comment or a note. |
+| P-26 | 2026-12-21 | Accepted | `README.md` is the showcase of the project: features, screenshots dark and light, static badges; no decision IDs. |
+| P-27 | 2026-12-21 | Accepted | `docs/guide.md` is the user guide: the main flows step by step; the reference docs stay the source of the details. |
+| P-28 | 2026-12-21 | Accepted | The reference docs keep the decision IDs; the review closes only the gaps with the code. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -62,6 +66,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-18 | 2026-12-20 | Accepted | `update_task` reads the attachment files before it takes the lock of the service. |
 | M-19 | 2026-12-21 | Accepted | `wait_for_decision` ends at once with no answer when the task is in `awaiting_human` with no question comment. |
 | M-20 | 2026-12-21 | Accepted | The owner agent can move a task out of `awaiting_human` with `update_task`. |
+| M-21 | 2026-12-21 | Accepted | The agent sends the code of a task to review (`update_task` with `code`, `kartaro code`); a move to review needs a round. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -157,6 +162,11 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-75 | 2026-12-21 | Accepted | The menu bar item shows one counter for each status of `waiting_statuses` that has cards. `[gui] menubar_format` gives the text: `code`, `name` or `number`. |
 | G-76 | 2026-12-21 | Accepted | A board keeps at least one visible column. |
 | G-77 | 2026-12-21 | Accepted | One GUI for each data folder: a lock on `$KARTARO_HOME/gui.lock`. |
+| G-78 | 2026-12-21 | Accepted | Visual refresh: layers, status icons, priority bars, tag colors, avatars. |
+| G-79 | 2026-12-21 | Accepted | An empty column is as wide as its header. |
+| G-80 | 2026-12-21 | Accepted | The task dialog shows the code of the task: rounds, commits, files, diff. |
+| G-81 | 2026-12-21 | Accepted | Line notes save at once; the GUI does not write the work log. |
+| G-82 | 2026-12-21 | Accepted | A line note can be on many lines. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -166,3 +176,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-07 | 2026-12-19 | Accepted | `screenshot` feature with `render_to_image`. |
 | T-08 | 2026-12-19 | Accepted | Global shortcut with the Carbon framework FFI (`RegisterEventHotKey`), no hotkey crate. |
 | T-09 | 2026-12-20 | Accepted | CI: GitHub Actions runs `make check` on `macos-latest` on each push and pull request. |
+| T-10 | 2026-12-21 | Accepted | The screenshots of `docs/images` have a width of 1400 px; `scripts/docs-shots.sh` resamples them with `sips`. |

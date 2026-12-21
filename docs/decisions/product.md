@@ -150,3 +150,21 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: A task can have code rounds (M-21). The human reads the diff in the task dialog and writes notes on lines (G-80). A note saves at "Add note" (G-81). "Request changes" needs a comment, or a line note of the human added since the task entered `review`. The human cannot change the code. `kartaro code <id>` sends a round from the current folder as the human.
 - **Reason**: Decision of the human (grill of 2026-12-21). Before, the human opened the repo in another tool to read the diff of a task.
+
+## P-26 — The README is the showcase of the project
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `README.md` shows the main features of Kartaro with the screenshots of `docs/images`, static badges (license, platform, Rust channel) and one picture for the dark theme and one for the light theme (`prefers-color-scheme`). The README has no decision IDs.
+- **Reason**: The README was a summary of v1. A user who opens the repository must see the features at once: the code review, the questions of the agents, the control of the human. The user chose the scope (README, guide, index, review of the gaps) and static badges only.
+
+## P-27 — `docs/guide.md` is the user guide
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `docs/guide.md` shows the main flows step by step: the install, a project, an agent, a task, the work loop, an answer, a review, the control, the daily use, and a table of problems and fixes. The reference docs (`gui.md`, `mcp.md`, `cli.md`, `search.md`, `business-rules.md`) stay the source of the details. The guide links to them and quotes their error texts.
+- **Reason**: The reference docs describe the parts, not the flows. A new user needs the order of the steps. One source for the details prevents two texts that disagree.
+
+## P-28 — The reference docs keep the decision IDs
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The reference docs keep the decision IDs (`P-xx`, `M-xx`, `A-xx`, `G-xx`, `T-xx`). The review of the documentation closes only the gaps between the docs and the code. It does not change the style of the docs.
+- **Reason**: Each ID connects a rule to its date and its reason in `docs/decisions/`. The user did not choose a full rewrite of the reference docs. The README and the guide, for new users, have no IDs.
