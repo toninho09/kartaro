@@ -175,6 +175,39 @@ fn the_linked_repo_gives_the_default_project() {
 }
 
 #[test]
+fn code_sends_a_round_from_the_current_repo() {
+    let home = Home::new("code");
+    let repo = home.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(&repo).output().unwrap();
+        assert!(out.status.success(), "git {args:?} failed: {}", text(&out.stderr));
+        text(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "t@example.com"]);
+    git(&["config", "user.name", "Tester"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "First"]);
+    git(&["checkout", "-q", "-b", "feat"]);
+    std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "Second"]);
+
+    home.ok(&["project", "add", "api", "--no-link"]);
+    home.ok(&["add", "Fix login", "-p", "api"]);
+    let sha = git(&["rev-parse", "HEAD"]);
+    assert_eq!(home.ok_in(&repo, &["code", "api#1", "--commits", &sha]), "api#1 [todo] Fix login");
+    assert_eq!(home.ok_in(&repo, &["code", "api#1", "--branch", "feat", "--base", "main"]), "api#1 [todo] Fix login");
+    // A branch needs a base.
+    assert!(home.error(&["code", "api#1", "--branch", "feat"]).contains("--base"));
+    // The repository of the current folder must have the commits.
+    let err = home.run_in(Some(&home.dir), &["code", "api#1", "--commits", &sha]);
+    assert!(text(&err.stderr).contains("not a git repository"), "{}", text(&err.stderr));
+}
+
+#[test]
 fn an_error_gives_the_message_on_stderr_and_the_exit_code_1() {
     let home = Home::new("errors");
     home.ok(&["project", "add", "api", "--no-link"]);

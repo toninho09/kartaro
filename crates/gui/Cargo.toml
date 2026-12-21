@@ -10,7 +10,17 @@ gpui = "=0.3.0"
 # font-kit: the macOS text system. Without it GPUI uses NoopTextSystem and draws no text.
 # runtime_shaders: no Xcode `metal` tool needed at build time.
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
-gpui-component = "=1.0.0"
+# The tree-sitter grammars give the syntax colors of the code panel (G-80). Other files show plain text.
+gpui-component = { version = "=1.0.0", features = [
+    "tree-sitter-rust",
+    "tree-sitter-typescript",
+    "tree-sitter-tsx",
+    "tree-sitter-javascript",
+    "tree-sitter-python",
+    "tree-sitter-go",
+    "tree-sitter-toml",
+    "tree-sitter-markdown",
+] }
 # The Lucide icons. `theme.rs` embeds only the icons it names.
 gpui-kit-assets = "=1.0.0"
 mac-notification-sys = "0.6"

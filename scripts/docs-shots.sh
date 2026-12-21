@@ -2,7 +2,8 @@
 # Makes the screenshots of docs/images from sample data, in the light and the dark theme.
 # Usage: KARTARO_HOME=<empty folder> scripts/docs-shots.sh <kartaro binary with the screenshot feature> <output folder>
 set -euo pipefail
-bin=$1
+# An absolute path, because the code step runs in the sample repo.
+bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 out=$2
 [ -n "${KARTARO_HOME:-}" ] || { echo "set KARTARO_HOME to an empty folder" >&2; exit 1; }
 
@@ -17,6 +18,76 @@ out=$2
 "$bin" add "Set up CI" -p api --status done >/dev/null
 "$bin" add "Update error messages" -p api --tags ux --priority P2 >/dev/null
 "$bin" add "Dark mode" -p web --tags ui >/dev/null
+
+# A small git repo with the code of api#5 ("Release 1.0") on a branch, for the code panel.
+repo="$KARTARO_HOME/repo"
+mkdir -p "$repo/src"
+g() { git -C "$repo" -c user.name=claude-code -c user.email=agent@example.com "$@" >/dev/null; }
+g init -q -b main
+cat >"$repo/Cargo.toml" <<'TOML'
+[package]
+name = "api"
+version = "0.9.0"
+edition = "2024"
+TOML
+cat >"$repo/src/server.rs" <<'RS'
+use std::time::Duration;
+
+/// The settings of the HTTP server.
+pub struct Config {
+    pub port: u16,
+    pub timeout: Duration,
+}
+
+impl Config {
+    pub fn new() -> Self {
+        Self { port: 8080, timeout: Duration::from_secs(30) }
+    }
+}
+
+pub fn banner(config: &Config) -> String {
+    format!("api listening on port {}", config.port)
+}
+RS
+g add -A
+g commit -q -m "Start the API server"
+g checkout -q -b release-1.0
+sed -i.bak 's/version = "0.9.0"/version = "1.0.0"/' "$repo/Cargo.toml" && rm "$repo/Cargo.toml.bak"
+cat >"$repo/CHANGELOG.md" <<'MD'
+# Changelog
+
+## 1.0.0
+
+- Read the port from `API_PORT`.
+- Show the version in the start banner.
+MD
+g add -A
+g commit -q -m "Bump the version to 1.0.0"
+cat >"$repo/src/server.rs" <<'RS'
+use std::env;
+use std::time::Duration;
+
+/// The settings of the HTTP server.
+pub struct Config {
+    pub port: u16,
+    pub timeout: Duration,
+}
+
+impl Config {
+    /// Reads the port from `API_PORT`. The default is 8080.
+    pub fn from_env() -> Self {
+        let port = env::var("API_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+        Self { port, timeout: Duration::from_secs(30) }
+    }
+}
+
+pub fn banner(config: &Config) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!("api {version} listening on port {}", config.port)
+}
+RS
+g commit -q -a -m "Read the port from API_PORT"
+(cd "$repo" && "$bin" code api#5 --branch release-1.0 --base main >/dev/null)
 
 # An agent takes api#3 (P0) and api#2 (P1), then asks a question on api#2.
 call() { printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' "$1" "$2" "$3"; }
@@ -33,6 +104,7 @@ call() { printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name"
 for theme in light dark; do
     "$bin" --theme "$theme" --screenshot "$out/board-$theme.png" --project api
     "$bin" --theme "$theme" --screenshot "$out/task-$theme.png" --project api --open api#2
+    "$bin" --theme "$theme" --screenshot "$out/code-$theme.png" --project api --open api#5
     "$bin" --theme "$theme" --screenshot "$out/settings-$theme.png" --project api --open settings
     "$bin" --theme "$theme" --screenshot "$out/waiting-$theme.png" --open waiting
 done

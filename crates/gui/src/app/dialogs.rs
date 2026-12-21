@@ -12,6 +12,7 @@ use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
 
 use kartaro_core::{Status, key_from_name};
 
+use super::code::DIALOG_MARGIN;
 use super::{KartaroApp, NewCardForm, Scope, section_label};
 
 const SETTINGS_W: f32 = 560.;
@@ -179,8 +180,17 @@ impl KartaroApp {
         });
         let width = spec.width;
         let cancel_app = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let dialog = dialog.title(title.clone()).w(px(width)).child(body.clone());
+        window.open_dialog(cx, move |dialog, window, cx| {
+            // The task dialog with the code panel is wide and as tall as the window (G-80).
+            let wide = cancel_app.upgrade().map(|a| a.read(cx).dialog_width(seq, width, window));
+            let dialog = match wide {
+                Some(w) if w > width => {
+                    let h = f32::from(window.viewport_size().height) - 2. * DIALOG_MARGIN;
+                    dialog.w(px(w)).h(px(h)).margin_top(px(DIALOG_MARGIN))
+                }
+                _ => dialog.w(px(width)),
+            };
+            let dialog = dialog.title(title.clone()).child(body.clone());
             let dialog = match &footer {
                 Some(f) => dialog.footer(f.clone()),
                 None => dialog,
@@ -204,6 +214,7 @@ impl KartaroApp {
         self.settings_open = false;
         self.detail = None;
         self.detail_baseline = None;
+        self.code = None;
         self.discard = None;
         self.answer_form = None;
         self.new_card = None;
@@ -565,6 +576,7 @@ impl KartaroApp {
             footer: Some(|app, _, cx| app.render_detail_footer(cx)),
         };
         self.open_dialog(spec, window, cx);
+        self.code_seq = self.dialog_seq;
         // Focus the dialog body, not a field, so the arrow keys select other cards.
         self.task_focus.focus(window, cx);
     }

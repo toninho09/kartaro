@@ -194,6 +194,39 @@ WHERE file LIKE '%/%';
 CREATE INDEX IF NOT EXISTS task_changes_created_at ON task_changes(created_at);
 CREATE INDEX IF NOT EXISTS comments_created_at ON comments(created_at);
 "#,
+    // 21: code rounds and line notes (M-21).
+    r#"
+CREATE TABLE code_rounds (
+    id          INTEGER PRIMARY KEY,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    round       INTEGER NOT NULL,
+    author_kind TEXT NOT NULL,
+    author      TEXT NOT NULL,
+    branch      TEXT,
+    base        TEXT,
+    files       TEXT NOT NULL,
+    added       INTEGER NOT NULL,
+    removed     INTEGER NOT NULL,
+    patch       TEXT,
+    created_at  INTEGER NOT NULL,
+    UNIQUE (task_id, round)
+);
+CREATE TABLE code_commits (
+    round_id     INTEGER NOT NULL REFERENCES code_rounds(id) ON DELETE CASCADE,
+    ord          INTEGER NOT NULL,
+    sha          TEXT NOT NULL,
+    subject      TEXT NOT NULL,
+    author       TEXT NOT NULL,
+    committed_at INTEGER NOT NULL,
+    patch        TEXT NOT NULL,
+    PRIMARY KEY (round_id, ord)
+);
+ALTER TABLE comments ADD COLUMN round_id INTEGER REFERENCES code_rounds(id) ON DELETE SET NULL;
+ALTER TABLE comments ADD COLUMN path TEXT;
+ALTER TABLE comments ADD COLUMN line INTEGER;
+ALTER TABLE comments ADD COLUMN side TEXT;
+ALTER TABLE comments ADD COLUMN code TEXT;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -345,6 +378,24 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(files, ["12-0.png", "abc.png", "plain.txt"]);
+    }
+
+    #[test]
+    fn migration_21_adds_code_rounds_and_keeps_comments() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..21].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 21).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at) VALUES (1, 'human', 'human', 'note', 'hi', 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let (body, path): (String, Option<String>) =
+            conn.query_row("SELECT body, path FROM comments", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((body.as_str(), path), ("hi", None));
+        let rounds: i64 = conn.query_row("SELECT count(*) FROM code_rounds", [], |r| r.get(0)).unwrap();
+        assert_eq!(rounds, 0);
     }
 
     #[test]

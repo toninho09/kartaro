@@ -43,7 +43,9 @@ gpui_kit_assets::icon_assets!(
         Flag,
         Hash,
         Keyboard,
-        Archive
+        Archive,
+        Code,
+        GitBranch
     ]
 );
 

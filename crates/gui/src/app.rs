@@ -3,6 +3,7 @@
 mod activity;
 pub(crate) mod answer_window;
 mod board;
+mod code;
 mod copy;
 mod detail;
 mod dialogs;
@@ -330,6 +331,16 @@ pub struct KartaroApp {
     steps: Vec<Step>,
     /// The values loaded into the task dialog fields. The close guard compares the fields with these.
     detail_baseline: Option<detail::DetailBaseline>,
+    /// The code panel of the open task (G-80). `None` when the task has no code round.
+    code: Option<code::CodeView>,
+    /// The number of the task dialog (`dialog_seq`). Only that dialog can be wide.
+    code_seq: u64,
+    /// `true` when the human hides the code panel (session only).
+    code_hidden: bool,
+    /// The files that the human marked as viewed: (round id, path). Session only.
+    viewed: HashSet<(i64, String)>,
+    /// The text of a new line note.
+    code_note: Entity<TextareaState>,
     /// The pending close or card switch while the "Discard changes?" layer shows.
     discard: Option<dialogs::PendingDiscard>,
     /// The focus of the "Discard changes?" layer.
@@ -407,6 +418,7 @@ impl KartaroApp {
         let log_text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Add a log line…"));
         let selection_tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example backend"));
         let step_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a step"));
+        let code_note = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Leave a line note…"));
 
         let mut subs = vec![
             cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| match ev {
@@ -497,6 +509,11 @@ impl KartaroApp {
             dialog_seq: 0,
             task_focus: cx.focus_handle(),
             detail_baseline: None,
+            code: None,
+            code_seq: 0,
+            code_hidden: false,
+            viewed: HashSet::new(),
+            code_note,
             discard: None,
             discard_focus: cx.focus_handle(),
             message: None,
@@ -1170,6 +1187,7 @@ impl KartaroApp {
         }
         if let Some(d) = &self.detail {
             self.detail = self.svc.task_detail(&d.task.reference).ok().map(Rc::new);
+            self.sync_code(cx);
         }
         if let Some((_, view)) = &self.floating {
             view.update(cx, |f, cx| f.sync(cx));
@@ -1452,6 +1470,7 @@ impl KartaroApp {
             tags: (split_list(&base.tags) != tags).then_some(tags),
             waits_on: (split_list(&base.waits) != waits).then_some(waits),
             steps: (base.steps != self.steps).then_some(self.steps.clone()),
+            notes: self.code_drafts(),
             ..Default::default()
         };
         if up.is_empty() {
@@ -1460,6 +1479,7 @@ impl KartaroApp {
         if !self.update_selected(up, cx) {
             return false;
         }
+        self.clear_code_drafts();
         self.detail_baseline = Some(self.baseline_from_fields(cx));
         true
     }
@@ -1569,22 +1589,29 @@ impl KartaroApp {
 
     /// Approves a review task: moves it to Done and closes the task dialog (G-31).
     /// The dialog stays open when the move fails.
+    /// The line notes of the code panel go in the same write (G-80).
     fn approve_task(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.move_task_to(reference, Status::Done, None, cx) {
+        let up = TaskUpdate { status: Some(Status::Done), notes: self.code_drafts(), ..Default::default() };
+        if self.move_task_with(reference, up, cx) {
+            self.clear_code_drafts();
             window.close_dialog(cx);
         }
     }
 
-    /// Adds the review comment and moves the task to Todo in one write (G-31).
+    /// Adds the review comment and the line notes and moves the task to Todo in one write (G-31,
+    /// G-80). It needs a comment or at least one line note.
     fn request_changes(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let comment = self.reply.read(cx).value().trim().to_string();
-        if comment.is_empty() {
-            self.error("Enter a comment, then select Request changes.", cx);
+        let notes = self.code_drafts();
+        if comment.is_empty() && notes.is_empty() {
+            self.error("Enter a comment or a line note, then select Request changes.", cx);
             self.reply.update(cx, |s, cx| s.focus(window, cx));
             return;
         }
-        let up = TaskUpdate { status: Some(Status::Todo), comment: Some(comment), ..Default::default() };
+        let comment = (!comment.is_empty()).then_some(comment);
+        let up = TaskUpdate { status: Some(Status::Todo), comment, notes, ..Default::default() };
         if self.move_task_with(reference, up, cx) {
+            self.clear_code_drafts();
             self.reply.update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.reply.update(cx, |s, cx| s.focus(window, cx));
@@ -1733,6 +1760,7 @@ impl KartaroApp {
         let id = d.task.id;
         self.detail = Some(Rc::new(d));
         self.detail_baseline = Some(baseline);
+        self.sync_code(cx);
         if let Err(e) = self.svc.mark_seen(&reference) {
             self.error(e.to_string(), cx);
         }
@@ -2885,6 +2913,7 @@ mod tests {
             status_at: 0,
             steps: Vec::new(),
             lease_at: None,
+            code_stat: None,
         }
     }
 

@@ -174,6 +174,7 @@ mod tests {
             status_at: 0,
             steps: Vec::new(),
             lease_at: None,
+            code_stat: None,
         }
     }
 
@@ -188,6 +189,7 @@ mod tests {
             answers: Vec::new(),
             created_at,
             edited_at: None,
+            note: None,
         }
     }
 
@@ -198,6 +200,7 @@ mod tests {
             comment_list: Vec::new(),
             blocks: Vec::new(),
             changes: Vec::new(),
+            rounds: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -220,6 +223,7 @@ mod tests {
             comment_list: Vec::new(),
             blocks: Vec::new(),
             changes: Vec::new(),
+            rounds: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -233,6 +237,7 @@ mod tests {
             comment_list: vec![comment("claude", "Hello", 0), comment("human", "Hi", 3_661)],
             blocks: Vec::new(),
             changes: Vec::new(),
+            rounds: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -272,6 +277,7 @@ mod tests {
             comment_list: vec![question(1, 0), answer, question(3, 120)],
             blocks: Vec::new(),
             changes: Vec::new(),
+            rounds: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };

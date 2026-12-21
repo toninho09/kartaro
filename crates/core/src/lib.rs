@@ -4,6 +4,7 @@
 pub mod config;
 pub mod connect;
 pub mod db;
+pub mod diff;
 pub mod filter;
 pub mod model;
 pub mod repo;

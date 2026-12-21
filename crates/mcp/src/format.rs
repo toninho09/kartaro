@@ -1,6 +1,8 @@
 //! Compact text replies for agents.
 
-use kartaro_core::{Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, lease_expired, now, size_text};
+use kartaro_core::{
+    CodeRound, Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, lease_expired, now, size_text,
+};
 use std::fmt::Write;
 
 /// One line for each task of `wait_for_tasks`: `api#7 doing→review`, or `api#7 timeout`.
@@ -71,6 +73,22 @@ pub fn task_line(t: &Task) -> String {
     s
 }
 
+/// One code round: `round 2 · branch feat/x (base main) · 3 commits · 5 files +120 −30`.
+pub fn round_line(r: &CodeRound) -> String {
+    let source = match (&r.branch, &r.base) {
+        (Some(branch), Some(base)) => format!("branch {branch} (base {base})"),
+        _ => {
+            let shas: Vec<&str> = r.commits.iter().map(|c| c.sha.get(..7).unwrap_or(&c.sha)).collect();
+            format!("commits {}", shas.join(" "))
+        }
+    };
+    let n = r.commits.len();
+    let commits = if n == 1 { "1 commit".to_string() } else { format!("{n} commits") };
+    let files = r.files.len();
+    let files = if files == 1 { "1 file".to_string() } else { format!("{files} files") };
+    format!("round {} · {source} · {commits} · {files} +{} −{}", r.round, r.added, r.removed)
+}
+
 /// The task line, the description and the comments.
 pub fn task_detail(d: &TaskDetail) -> String {
     let now = now();
@@ -104,6 +122,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
             let _ = write!(s, "\n- #{} {} ({}, {})", a.id, a.file, a.name, size_text(a.size));
         }
     }
+    if !d.rounds.is_empty() {
+        s.push_str("\n\ncode:");
+        for r in &d.rounds {
+            let _ = write!(s, "\n- {}", round_line(r));
+        }
+    }
     if !d.task.steps.is_empty() {
         s.push_str("\n\nsteps:");
         for step in &d.task.steps {
@@ -121,6 +145,9 @@ pub fn task_detail(d: &TaskDetail) -> String {
             };
             let edited = if c.edited_at.is_some() { " (edited)" } else { "" };
             let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}", c.id, c.author, age(c.created_at, now));
+            if let Some(at) = &c.note {
+                let _ = write!(s, " on {}:{} (round {}): > {}", at.path, at.line, at.round, at.code.trim());
+            }
             // The lines of the comment: the value of each question for an answer, the questions
             // of a question comment, or only the body when there is no structured content.
             let mut lines = Vec::new();

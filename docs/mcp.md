@@ -20,7 +20,7 @@ Register it with `kartaro connect` (see [cli.md](cli.md)), or by hand as a stdio
 
 The handshake sends these instructions to the agent:
 
-> Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve). Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.
+> Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.
 
 ## Tools
 
@@ -32,7 +32,7 @@ The handshake sends these instructions to the agent:
 | `list_tasks` | `query?`, `project?`, `limit?` (default 200, minimum 1) | One line per task, up to `limit` lines. `limit: 0` gives `limit must be 1 or more`. When the reply cuts the list, the last line is `... <N> more; add a query`. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
 | `get_task` | `id` | Full task with description, attachments and comments. An answer comment shows the value of each question. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `project?` | The new task line. |
-| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `attachments?` | The task line. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). |
+| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `attachments?`, `code?` | The task line. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). `code` sends a code round, see [Code](#code). |
 | `heartbeat` | `reference` | `lease of <id> renews for 2h`. Only the owner agent. Renews the lease of the claim. |
 | `log` | `reference`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`. See [Questions](#questions). |
@@ -89,6 +89,29 @@ api#2 answered by human:
 2. [Clients] Which clients get the change? → Web, iOS; other: also the CLI
 ```
 
+## Code
+
+`update_task` takes `code` in one of three forms (M-21):
+
+- `{"commits": ["a1b2c3d", ...]}`: only these commits, also when the branch has other work.
+- `{"branch": "feat/x", "base": "main"}`: the commits of `branch` after its merge base with `base`. `base` is required.
+- `{"none": true}`: the task has no code (docs, research).
+
+The MCP server runs `git` in its folder before it takes the service lock. A round saves a snapshot of the patch: at most 2 MB. Binary files, files with more than 5,000 changed lines and lock files keep only their counts. Errors: `<dir> is not a git repository`, `unknown commit <sha>`, `<branch> has no commits after <base>`, `code with a branch needs base, for example main`, `give code as commits, or branch and base, or none: true`.
+
+In a project linked to a repo, a move to `review` without a new round gives `<id> needs code: send code with commits, or branch and base, or none: true`. Send `code` in the same call as `status: review`, or before it.
+
+`get_task` shows the rounds and the line notes of the human:
+
+```
+code:
+- round 2 · branch feat/x (base main) · 3 commits · 5 files +120 −30
+
+comments:
+- #14 human 2m ago on src/a.rs:42 (round 2): > let x = parse(input);
+  Handle the error here.
+```
+
 ## Reply format
 
 Task line:
@@ -130,7 +153,8 @@ The text tells the agent what to do, for example `use status review`.
 2. `update_task(id, comment: "...")` to report progress.
 3. If a decision is necessary: `ask_human(id, questions)`. It returns the answers.
    If the reply is "no answer", or when your client ends the call, call `wait_for_decision` or work on another task.
-4. `update_task(id, status: "review", comment: "summary")`.
+4. `update_task(id, status: "review", comment: "summary", code: {"commits": ["a1b2c3d"]})`.
+5. When the human requests changes, read the line notes in `get_task`, fix the code and send a new round.
 
 ## Tests
 

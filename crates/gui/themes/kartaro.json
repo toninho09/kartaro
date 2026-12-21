@@ -65,6 +65,86 @@
         "link": "#5e6ad2",
         "link.hover": "#4f5bc4",
         "link.active": "#4f5bc4"
+      },
+      "highlight": {
+        "syntax": {
+          "keyword": {
+            "color": "#7c3aed"
+          },
+          "function": {
+            "color": "#2457c5"
+          },
+          "constructor": {
+            "color": "#0b7285"
+          },
+          "type": {
+            "color": "#0b7285"
+          },
+          "string": {
+            "color": "#b35900"
+          },
+          "string.escape": {
+            "color": "#8a4500"
+          },
+          "string.special": {
+            "color": "#8a4500"
+          },
+          "string.regex": {
+            "color": "#8a4500"
+          },
+          "number": {
+            "color": "#c2410c"
+          },
+          "boolean": {
+            "color": "#c2410c"
+          },
+          "constant": {
+            "color": "#c2410c"
+          },
+          "comment": {
+            "color": "#8a8f98",
+            "font_style": "italic"
+          },
+          "comment.doc": {
+            "color": "#7a7f88",
+            "font_style": "italic"
+          },
+          "attribute": {
+            "color": "#9a6700"
+          },
+          "property": {
+            "color": "#3d4a73"
+          },
+          "operator": {
+            "color": "#0e7490"
+          },
+          "tag": {
+            "color": "#2457c5"
+          },
+          "title": {
+            "color": "#2457c5",
+            "font_weight": 700
+          },
+          "text.literal": {
+            "color": "#b35900"
+          },
+          "text.code.span": {
+            "color": "#b35900"
+          },
+          "link_text": {
+            "color": "#2457c5"
+          },
+          "link_uri": {
+            "color": "#8a8f98",
+            "font_style": "italic"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          }
+        }
       }
     },
     {
@@ -130,6 +210,86 @@
         "link": "#8b94f5",
         "link.hover": "#a3aaf7",
         "link.active": "#a3aaf7"
+      },
+      "highlight": {
+        "syntax": {
+          "keyword": {
+            "color": "#c4a7ff"
+          },
+          "function": {
+            "color": "#82aaff"
+          },
+          "constructor": {
+            "color": "#7dcfff"
+          },
+          "type": {
+            "color": "#7dcfff"
+          },
+          "string": {
+            "color": "#f5c177"
+          },
+          "string.escape": {
+            "color": "#ffd896"
+          },
+          "string.special": {
+            "color": "#ffd896"
+          },
+          "string.regex": {
+            "color": "#ffd896"
+          },
+          "number": {
+            "color": "#ff9e64"
+          },
+          "boolean": {
+            "color": "#ff9e64"
+          },
+          "constant": {
+            "color": "#ff9e64"
+          },
+          "comment": {
+            "color": "#7c8191",
+            "font_style": "italic"
+          },
+          "comment.doc": {
+            "color": "#8b91a3",
+            "font_style": "italic"
+          },
+          "attribute": {
+            "color": "#e0af68"
+          },
+          "property": {
+            "color": "#b4bce0"
+          },
+          "operator": {
+            "color": "#89ddff"
+          },
+          "tag": {
+            "color": "#82aaff"
+          },
+          "title": {
+            "color": "#82aaff",
+            "font_weight": 700
+          },
+          "text.literal": {
+            "color": "#f5c177"
+          },
+          "text.code.span": {
+            "color": "#f5c177"
+          },
+          "link_text": {
+            "color": "#82aaff"
+          },
+          "link_uri": {
+            "color": "#7c8191",
+            "font_style": "italic"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          }
+        }
       }
     }
   ]

@@ -31,7 +31,8 @@ const CARD_GAP: f32 = 8.;
 /// The space around a card in its row. The list clips its rows, thus the shadow of a card needs it.
 const CARD_INSET: f32 = 3.;
 const COLUMN_MIN_W: f32 = 250.;
-/// A column with no cards shows only its header (G-34).
+/// A column with no cards shows only its header, at least this wide (G-34). The header sets the
+/// width, so the name shows in full (G-79).
 const EMPTY_COLUMN_W: f32 = 120.;
 /// The width of the collapsed Done and Closed columns (G-50).
 const COLLAPSED_COLUMN_W: f32 = 48.;
@@ -464,7 +465,7 @@ impl KartaroApp {
         };
         v_flex()
             .id(("column", col))
-            .when(empty, |d| d.flex_none().w(px(EMPTY_COLUMN_W)))
+            .when(empty, |d| d.flex_none().min_w(px(EMPTY_COLUMN_W)))
             .when(!empty, |d| d.flex_1().min_w(px(COLUMN_MIN_W)))
             .h_full()
             .min_h_0()
@@ -777,6 +778,15 @@ fn card(
             .child(div().child(format!("{done}/{}", t.steps.len())))
     });
 
+    // The size of the latest code round (G-80).
+    let code = t.code_stat.map(|(added, removed)| {
+        div()
+            .id(SharedString::from(format!("card-code-{actions_group}")))
+            .flex_none()
+            .tooltip(tooltip_text(format!("Code: {added} lines added, {removed} removed")))
+            .child(super::code::stat(added, removed, cx))
+    });
+
     let review = (t.status == Status::Review).then(|| {
         let approve = t.reference.clone();
         let request = t.reference.clone();
@@ -919,6 +929,7 @@ fn card(
                         .gap_2()
                         .h(px(18.))
                         .child(div().flex_1().min_w_0().child(meta))
+                        .children(code)
                         .children(steps)
                         .children(no_signal)
                         .child(in_column)
@@ -1067,6 +1078,7 @@ mod tests {
             updated_at: 0,
             status_at: 0,
             lease_at: None,
+            code_stat: None,
         }
     }
 

@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, Error, NewTask, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate, WaitEnd,
-    parse_priority,
+    Actor, CodeChange, CodeSpec, Error, NewTask, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
+    WaitEnd, parse_priority, repo,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
@@ -136,6 +136,38 @@ pub struct UpdateArgs {
     pub steps: Option<Vec<StepArg>>,
     /// Local file paths to attach. Adds to the existing attachments. Max 10 MB each.
     pub attachments: Option<Vec<String>>,
+    /// The code of the task for the human review. Send it with or before status review.
+    pub code: Option<CodeArg>,
+}
+
+/// The code of a task: give `commits`, or `branch` with `base`, or `none: true`.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct CodeArg {
+    /// Only the commits of this task (SHAs, oldest or newest first). Use it when the branch has
+    /// other work.
+    pub commits: Option<Vec<String>>,
+    /// A branch whose commits after `base` are all the work of this task.
+    pub branch: Option<String>,
+    /// The base of `branch`, for example `main`. Needed with `branch`.
+    pub base: Option<String>,
+    /// `true` when the task has no code (docs, research).
+    pub none: Option<bool>,
+}
+
+impl CodeArg {
+    /// The spec to read, or `None` for `none: true`. Exactly one form is allowed.
+    fn spec(self) -> Result<Option<CodeSpec>, Error> {
+        let none = self.none == Some(true);
+        match (self.commits, self.branch, none) {
+            (Some(commits), None, false) if self.base.is_none() => Ok(Some(CodeSpec::Commits(commits))),
+            (None, Some(branch), false) => match self.base {
+                Some(base) => Ok(Some(CodeSpec::Branch { branch, base })),
+                None => Err(Error::Invalid("code with a branch needs base, for example main".into())),
+            },
+            (None, None, true) if self.base.is_none() => Ok(None),
+            _ => Err(Error::Invalid("give code as commits, or branch and base, or none: true".into())),
+        }
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -490,7 +522,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Change a task and add a comment in one atomic call. Use status review when your work is done. Use status todo to give the task back."
+        description = "Change a task and add a comment in one atomic call. Use status review when your work is done, with code: the commits of this task (also on a branch with other work), or branch and base. In a project linked to a repo, review needs new code or code none: true. Use status todo to give the task back."
     )]
     async fn update_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<UpdateArgs>) -> ToolResult {
         let actor = Actor::Agent(agent_name(&peer)?);
@@ -510,7 +542,23 @@ impl KartaroMcp {
             human: None,
             steps: args.steps.map(|list| list.into_iter().map(Step::from).collect()),
             position: None,
+            code: None,
+            notes: Vec::new(),
         };
+        // The service lock does not wait for git: read the code before the lock.
+        let code = match args.code.map(CodeArg::spec).transpose().map_err(err)? {
+            None => None,
+            Some(None) => Some(CodeChange::None),
+            Some(Some(spec)) => {
+                let dir = self.cwd.clone();
+                let snap = tokio::task::spawn_blocking(move || repo::snapshot(&dir, &spec))
+                    .await
+                    .map_err(|e| format!("error: {e}"))?
+                    .map_err(err)?;
+                Some(CodeChange::Round(snap))
+            }
+        };
+        let up = TaskUpdate { code, ..up };
         // The service lock does not wait for the disk: read the files before the lock.
         let files = args
             .attachments
@@ -625,7 +673,7 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
 
 #[tool_handler(
     name = "kartaro",
-    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve). Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
+    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
 )]
 impl rmcp::ServerHandler for KartaroMcp {}
 

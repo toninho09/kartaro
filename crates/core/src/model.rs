@@ -229,6 +229,9 @@ pub struct Task {
     /// The time of the last signal from the owner agent. NULL when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lease_at: Option<i64>,
+    /// The added and removed lines of the latest code round (M-21). `None` without a round.
+    #[serde(skip)]
+    pub code_stat: Option<(u32, u32)>,
 }
 
 /// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).
@@ -306,6 +309,9 @@ pub struct Comment {
     pub created_at: i64,
     /// The time the comment was edited. `None` when the comment is not edited.
     pub edited_at: Option<i64>,
+    /// The code line of a line note (M-21). `None` for a comment on the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<LineRef>,
 }
 
 /// The answer of the question comment `question_id`: the first `answer` comment after it
@@ -468,6 +474,8 @@ pub struct TaskDetail {
     pub logs: Vec<WorkLogEntry>,
     /// The files attached to the task, oldest first.
     pub attachments: Vec<Attachment>,
+    /// The code rounds of the task, oldest first (M-21).
+    pub rounds: Vec<CodeRound>,
 }
 
 /// One item of the inbox (the "Waiting for me" feed, G-64): a task that waits for a human
@@ -491,6 +499,143 @@ pub struct Attachment {
     pub size: i64,
     pub created_at: i64,
 }
+
+/// What an agent gives for the code of a task (M-21).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CodeSpec {
+    /// Only these commits, also on a branch with other work.
+    Commits(Vec<String>),
+    /// The commits of `branch` after `base`.
+    Branch { branch: String, base: String },
+}
+
+/// One changed file of a code round.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeFile {
+    pub path: String,
+    /// The old path of a renamed file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    pub added: u32,
+    pub removed: u32,
+    /// `false` when the patch does not hold the file: a binary file, a large file, a lock file,
+    /// or a file after the size limit of the round.
+    pub shown: bool,
+}
+
+/// One commit of a code round.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CodeCommit {
+    pub sha: String,
+    pub subject: String,
+    pub author: String,
+    pub committed_at: i64,
+}
+
+/// The code that `repo::snapshot` reads from a repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeSnapshot {
+    pub branch: Option<String>,
+    pub base: Option<String>,
+    /// The commits, oldest first, each with its patch.
+    pub commits: Vec<(CodeCommit, String)>,
+    pub files: Vec<CodeFile>,
+    /// The patch of all the commits together. `None` when the commits are not one chain.
+    pub patch: Option<String>,
+}
+
+impl CodeSnapshot {
+    /// The added and removed lines of all the files.
+    pub fn stat(&self) -> (u32, u32) {
+        self.files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed))
+    }
+}
+
+/// The code change of an update.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CodeChange {
+    /// Add this snapshot as the next round.
+    Round(CodeSnapshot),
+    /// No code: the move to `review` skips the code rule.
+    None,
+}
+
+/// One code round of a task: the code that one send gave (M-21).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CodeRound {
+    #[serde(skip)]
+    pub id: i64,
+    /// 1 for the first round of the task.
+    pub round: i64,
+    pub author: String,
+    pub author_kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    pub commits: Vec<CodeCommit>,
+    pub files: Vec<CodeFile>,
+    pub added: u32,
+    pub removed: u32,
+    /// `true` when the round has one patch of all the commits together.
+    #[serde(skip)]
+    pub combined: bool,
+    pub created_at: i64,
+}
+
+/// The patches of one code round, for the diff view.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CodePatches {
+    /// The patch of all the commits together. `None` when the commits are not one chain.
+    pub combined: Option<String>,
+    /// The patch of each commit, in the order of `CodeRound::commits`.
+    pub commits: Vec<String>,
+}
+
+/// The side of a diff line: the old file or the new file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Old,
+    New,
+}
+
+impl Side {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Side::Old => "old",
+            Side::New => "new",
+        }
+    }
+
+    pub fn parse(s: &str) -> Side {
+        if s == "old" { Side::Old } else { Side::New }
+    }
+}
+
+/// The code line of a line note.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct LineRef {
+    #[serde(skip)]
+    pub round_id: i64,
+    /// The number of the round. A write ignores it and reads it from `round_id`.
+    pub round: i64,
+    pub path: String,
+    pub line: u32,
+    pub side: Side,
+    /// The text of the code line.
+    pub code: String,
+}
+
+/// A note on one code line, before it is saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineNote {
+    pub at: LineRef,
+    pub body: String,
+}
+
+/// The limit of the line notes in one update.
+pub const MAX_NOTES: usize = 200;
 
 /// The maximum size of one attachment: 10 MB.
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
@@ -560,16 +705,15 @@ impl ActivityItem {
 }
 
 impl TaskChange {
-    /// One line, for example `status todo→doing by claude · 2h ago`.
+    /// One line, for example `status todo→doing by claude · 2h ago`. A change with no old value
+    /// shows only the new value, for example `code round 2 by claude · 1m ago`.
     pub fn line(&self, now: i64) -> String {
-        format!(
-            "{} {}→{} by {} · {} ago",
-            self.field,
-            self.old_value,
-            self.new_value,
-            self.actor_name,
-            age(self.created_at, now)
-        )
+        let value = if self.old_value.is_empty() {
+            self.new_value.clone()
+        } else {
+            format!("{}→{}", self.old_value, self.new_value)
+        };
+        format!("{} {value} by {} · {} ago", self.field, self.actor_name, age(self.created_at, now))
     }
 }
 
@@ -634,6 +778,10 @@ pub struct TaskUpdate {
     pub steps: Option<Vec<Step>>,
     /// Only the GUI sets this (drag and drop).
     pub position: Option<f64>,
+    /// A new code round, or `CodeChange::None` to move to `review` without code (M-21).
+    pub code: Option<CodeChange>,
+    /// The line notes of a review (M-21). Each note becomes one comment.
+    pub notes: Vec<LineNote>,
 }
 
 impl TaskUpdate {
@@ -648,6 +796,8 @@ impl TaskUpdate {
             && self.human.is_none()
             && self.steps.is_none()
             && self.position.is_none()
+            && self.code.is_none()
+            && self.notes.is_empty()
     }
 
     /// `true` when the update has a comment and no other change.
@@ -857,6 +1007,7 @@ mod tests {
             answers: Vec::new(),
             created_at: id,
             edited_at: None,
+            note: None,
         }
     }
 

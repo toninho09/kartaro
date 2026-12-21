@@ -732,3 +732,51 @@ async fn list_tasks_cuts_the_list_at_the_limit() {
 
     client.cancel().await.unwrap();
 }
+
+/// Runs git in `dir` and returns its trimmed output.
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn update_task_sends_code_for_review() {
+    let db = temp_db("code");
+    let repo = db.parent().unwrap().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "Tester"]);
+    std::fs::write(repo.join("a.rs"), "fn a() {}\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "Add a"]);
+    let sha = git(&repo, &["rev-parse", "HEAD"]);
+
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", &format!("path:{}", repo.display())).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), repo.clone()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let (e, out) = call(&client, "next_task", json!({})).await;
+    assert!(!e, "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "review"})).await;
+    assert!(e && out.contains("needs code"), "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": {"branch": "main"}})).await;
+    assert!(e && out.contains("base"), "{out}");
+    let (e, out) =
+        call(&client, "update_task", json!({"id": "api#1", "status": "review", "code": {"commits": [&sha[..8]]}}))
+            .await;
+    assert!(!e, "{out}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let line = format!("round 1 · commits {} · 1 commit · 1 file +1 −0", &sha[..7]);
+    assert!(out.contains(&line), "{out}");
+}

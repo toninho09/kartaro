@@ -144,3 +144,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: `kartaro list -p all` lists the project with the key `all` when it exists. Else it lists all active projects. `--all` always lists all active projects.
 - **Reason**: Decision of the human after a code review. The behaviour does not change; this records the rule.
+
+## P-25 — Code review of a task in Kartaro
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: A task can have code rounds (M-21). The human reads the diff in the task dialog and writes notes on lines (G-80). The notes save with Approve, Request changes or Save. "Request changes" needs a comment or at least one line note. The human cannot change the code. `kartaro code <id>` sends a round from the current folder as the human.
+- **Reason**: Decision of the human (grill of 2026-12-21). Before, the human opened the repo in another tool to read the diff of a task.

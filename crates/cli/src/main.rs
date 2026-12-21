@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
-use kartaro_core::{Actor, Event, NewTask, Project, Service, Status, TaskUpdate, civil_time, db, parse_priority, repo};
+use kartaro_core::{
+    Actor, CodeChange, CodeSpec, Event, NewTask, Project, Service, Status, TaskUpdate, civil_time, db, parse_priority,
+    repo,
+};
 
 #[derive(Parser)]
 #[command(name = "kartaro", version, about = "Kanban board for humans and AI agents. No command opens the board.")]
@@ -111,6 +114,20 @@ enum Cmd {
         /// Comment added in the same change.
         #[arg(short, long)]
         comment: Option<String>,
+    },
+    /// Send the code of a task for the review, from the repository in the current folder.
+    Code {
+        /// Task ID, for example api#12.
+        id: String,
+        /// Only these commits (SHAs), also on a branch with other work.
+        #[arg(long, num_args = 1.., conflicts_with = "branch", required_unless_present = "branch")]
+        commits: Vec<String>,
+        /// A branch whose commits after --base are the work of the task.
+        #[arg(long, requires = "base")]
+        branch: Option<String>,
+        /// The base of --branch, for example main.
+        #[arg(long, requires = "branch")]
+        base: Option<String>,
     },
     /// Add a comment to a task.
     Comment {
@@ -315,6 +332,16 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         }
         Cmd::Move { id, status, comment } => {
             let up = TaskUpdate { status: Some(Status::parse(&status)?), comment, ..Default::default() };
+            let t = svc.update_task(&Actor::Human, &id, up)?;
+            out!("{}", kartaro_mcp::task_line(&t));
+        }
+        Cmd::Code { id, commits, branch, base } => {
+            let spec = match (branch, base) {
+                (Some(branch), Some(base)) => CodeSpec::Branch { branch, base },
+                _ => CodeSpec::Commits(commits),
+            };
+            let snap = repo::snapshot(&std::env::current_dir()?, &spec)?;
+            let up = TaskUpdate { code: Some(CodeChange::Round(snap)), ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
             out!("{}", kartaro_mcp::task_line(&t));
         }

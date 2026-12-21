@@ -44,7 +44,8 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
         JOIN tasks w ON w.id = d.waits_on_id JOIN projects wp ON wp.id = w.project_id \
         WHERE d.task_id = t.id ORDER BY wp.key, w.number)), \
      (SELECT count(*) FROM comments c WHERE c.task_id = t.id), \
-     t.status_at, t.steps, t.lease_at";
+     t.status_at, t.steps, t.lease_at, \
+     (SELECT added || ' ' || removed FROM code_rounds WHERE task_id = t.id ORDER BY round DESC LIMIT 1)";
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -107,6 +108,10 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         comments: r.get(16)?,
         status_at: r.get(17)?,
         lease_at: r.get(19)?,
+        code_stat: r.get::<_, Option<String>>(20)?.and_then(|s| {
+            let (a, r) = s.split_once(' ')?;
+            Some((a.parse().ok()?, r.parse().ok()?))
+        }),
     })
 }
 
@@ -131,7 +136,7 @@ fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(20)?;
+    t.waiting = r.get(21)?;
     Ok(t)
 }
 
@@ -514,6 +519,11 @@ fn load_attachments(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// The columns and the tables that `comment_row` reads. The task ID is the column 14.
+const COMMENT_COLUMNS: &str = "c.id, c.author, c.author_kind, c.kind, c.body, c.data, c.created_at, c.edited_at, \
+     c.round_id, c.path, c.line, c.side, c.code, r.round, c.task_id \
+     FROM comments c LEFT JOIN code_rounds r ON r.id = c.round_id";
+
 fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
     let kind = CommentKind::parse(&r.get::<_, String>(3)?);
     let data: Option<String> = r.get(5)?;
@@ -533,16 +543,102 @@ fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
         answers,
         created_at: r.get(6)?,
         edited_at: r.get(7)?,
+        note: match (r.get::<_, Option<i64>>(8)?, r.get::<_, Option<String>>(9)?) {
+            (Some(round_id), Some(path)) => Some(LineRef {
+                round_id,
+                round: r.get::<_, Option<i64>>(13)?.unwrap_or(0),
+                path,
+                line: r.get(10)?,
+                side: Side::parse(&r.get::<_, String>(11)?),
+                code: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
+            }),
+            _ => None,
+        },
     })
 }
 
 fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, author, author_kind, kind, body, data, created_at, edited_at FROM comments
-         WHERE task_id = ?1 ORDER BY id",
-    )?;
+    let mut stmt = conn.prepare_cached(&format!("SELECT {COMMENT_COLUMNS} WHERE c.task_id = ?1 ORDER BY c.id"))?;
     let rows = stmt.query_map([task_id], comment_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The code rounds of a task, oldest first, without the patches.
+fn load_rounds(conn: &Connection, task_id: i64) -> Result<Vec<CodeRound>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at
+         FROM code_rounds WHERE task_id = ?1 ORDER BY round",
+    )?;
+    let mut rounds = stmt
+        .query_map([task_id], |r| {
+            Ok(CodeRound {
+                id: r.get(0)?,
+                round: r.get(1)?,
+                author: r.get(2)?,
+                author_kind: r.get(3)?,
+                branch: r.get(4)?,
+                base: r.get(5)?,
+                commits: Vec::new(),
+                files: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
+                added: r.get(7)?,
+                removed: r.get(8)?,
+                combined: r.get(9)?,
+                created_at: r.get(10)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut commits = conn.prepare_cached(
+        "SELECT sha, subject, author, committed_at FROM code_commits WHERE round_id = ?1 ORDER BY ord",
+    )?;
+    for round in &mut rounds {
+        round.commits = commits
+            .query_map([round.id], |r| {
+                Ok(CodeCommit { sha: r.get(0)?, subject: r.get(1)?, author: r.get(2)?, committed_at: r.get(3)? })
+            })?
+            .collect::<Result<_, _>>()?;
+    }
+    Ok(rounds)
+}
+
+/// Adds `snap` as the next code round of the task. Returns the number of the round.
+fn insert_round(tx: &Transaction, task_id: i64, actor: &Actor, snap: &CodeSnapshot, ts: i64) -> Result<i64, Error> {
+    let round: i64 =
+        tx.query_row("SELECT coalesce(max(round), 0) + 1 FROM code_rounds WHERE task_id = ?1", [task_id], |r| {
+            r.get(0)
+        })?;
+    let (added, removed) = snap.stat();
+    let files = serde_json::to_string(&snap.files).map_err(|e| Error::Invalid(e.to_string()))?;
+    tx.execute(
+        "INSERT INTO code_rounds (task_id, round, author_kind, author, branch, base, files, added, removed, patch, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![task_id, round, actor.kind(), actor.name(), snap.branch, snap.base, files, added, removed, snap.patch, ts],
+    )?;
+    let round_id = tx.last_insert_rowid();
+    for (ord, (c, patch)) in snap.commits.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO code_commits (round_id, ord, sha, subject, author, committed_at, patch)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![round_id, ord as i64, c.sha, c.subject, c.author, c.committed_at, patch],
+        )?;
+    }
+    Ok(round)
+}
+
+/// `true` when the task has a code round from after the last time it left `review` (M-21).
+fn has_fresh_round(conn: &Connection, task_id: i64) -> Result<bool, Error> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM code_rounds WHERE task_id = ?1 AND created_at >= coalesce(
+             (SELECT max(created_at) FROM task_changes
+              WHERE task_id = ?1 AND field = 'status' AND old_value = 'review'), 0))",
+        [task_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// `true` when the project links to at least one repository.
+fn is_linked(conn: &Connection, project_id: i64) -> Result<bool, Error> {
+    Ok(conn
+        .query_row("SELECT EXISTS (SELECT 1 FROM project_repos WHERE project_id = ?1)", [project_id], |r| r.get(0))?)
 }
 
 fn find_comment(conn: &Connection, task_id: i64, comment_id: i64) -> Result<Comment, Error> {
@@ -948,7 +1044,20 @@ impl Service {
         let changes = load_changes(&self.conn, task.id)?;
         let logs = load_logs(&self.conn, task.id)?;
         let attachments = load_attachments(&self.conn, task.id, &self.files)?;
-        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments })
+        let rounds = load_rounds(&self.conn, task.id)?;
+        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds })
+    }
+
+    /// The patches of the code round `round_id`, for the diff view (M-21).
+    pub fn code_patches(&self, round_id: i64) -> Result<CodePatches, Error> {
+        let combined: Option<String> = self
+            .conn
+            .query_row("SELECT patch FROM code_rounds WHERE id = ?1", [round_id], |r| r.get(0))
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("no code round {round_id}")))?;
+        let mut stmt = self.conn.prepare_cached("SELECT patch FROM code_commits WHERE round_id = ?1 ORDER BY ord")?;
+        let commits = stmt.query_map([round_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(CodePatches { combined, commits })
     }
 
     /// The open questions of the agents in all projects, newest question first (G-64).
@@ -963,11 +1072,10 @@ impl Service {
         // One query loads the questions and the answers of all the tasks.
         let marks = vec!["?"; tasks.len()].join(",");
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT id, author, author_kind, kind, body, data, created_at, edited_at, task_id FROM comments
-             WHERE task_id IN ({marks}) AND kind IN ('question', 'answer') ORDER BY id"
+            "SELECT {COMMENT_COLUMNS} WHERE c.task_id IN ({marks}) AND c.kind IN ('question', 'answer') ORDER BY c.id"
         ))?;
         let ids = tasks.iter().map(|t| t.id);
-        let rows = stmt.query_map(params_from_iter(ids), |r| Ok((comment_row(r)?, r.get::<_, i64>(8)?)))?;
+        let rows = stmt.query_map(params_from_iter(ids), |r| Ok((comment_row(r)?, r.get::<_, i64>(14)?)))?;
         let mut by_task: HashMap<i64, Vec<Comment>> = HashMap::new();
         for row in rows {
             let (comment, task_id) = row?;
@@ -1476,6 +1584,15 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
     if let Some(c) = &up.comment {
         check_comment(c)?;
     }
+    if up.notes.len() > MAX_NOTES {
+        return Err(Error::Invalid(format!("too many line notes; the limit is {MAX_NOTES}")));
+    }
+    for note in &up.notes {
+        check_comment(&note.body)?;
+        if note.at.path.trim().is_empty() || note.at.code.len() > MAX_TEXT_BYTES {
+            return Err(Error::Invalid("a line note needs a file and a short code line".into()));
+        }
+    }
     check_priority(up.priority.flatten())?;
     if let Some(title) = &up.title
         && title.trim().is_empty()
@@ -1540,6 +1657,20 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         return Err(Error::Forbidden(format!("{} belongs to {o}", task.reference)));
     }
 
+    // An agent move to `review` in a linked project needs new code (M-21).
+    if status == Status::Review
+        && status != task.status
+        && matches!(actor, Actor::Agent(_))
+        && up.code.is_none()
+        && is_linked(tx, task.project_id)?
+        && !has_fresh_round(tx, task.id)?
+    {
+        return Err(Error::Invalid(format!(
+            "{} needs code: send code with commits, or branch and base, or none: true",
+            task.reference
+        )));
+    }
+
     let ts = now();
     let new_title = up.title.as_deref().map(str::trim).unwrap_or(&task.title).to_string();
     let new_tags = up.tags.as_deref().map(clean_tags);
@@ -1598,7 +1729,17 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         insert_comment(tx, task.id, actor, CommentKind::Note, body, None, ts)?;
         record(tx, "comment.added", task.project_id, Some(task.id))?;
     }
+    for note in &up.notes {
+        insert_note(tx, task.id, actor, note, ts)?;
+    }
+    if !up.notes.is_empty() {
+        record(tx, "comment.added", task.project_id, Some(task.id))?;
+    }
     let mut changes: Vec<(&str, String, String)> = Vec::new();
+    if let Some(CodeChange::Round(snap)) = &up.code {
+        let round = insert_round(tx, task.id, actor, snap, ts)?;
+        changes.push(("code", String::new(), format!("round {round}")));
+    }
     if status != task.status {
         changes.push(("status", task.status.as_str().to_string(), status.as_str().to_string()));
     }
@@ -1973,6 +2114,37 @@ impl Service {
         self.conn.execute("DELETE FROM events WHERE seq <= (SELECT MAX(seq) FROM events) - ?1", [EVENT_RETENTION])?;
         Ok(())
     }
+}
+
+/// Inserts the line note `note` as a comment. The round must be a round of the task.
+fn insert_note(tx: &Transaction, task_id: i64, actor: &Actor, note: &LineNote, ts: i64) -> Result<(), Error> {
+    let at = &note.at;
+    let ok: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM code_rounds WHERE id = ?1 AND task_id = ?2)",
+        params![at.round_id, task_id],
+        |r| r.get(0),
+    )?;
+    if !ok {
+        return Err(Error::Invalid("a line note is for a code round of another task".into()));
+    }
+    tx.execute(
+        "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, round_id, path, line, side, code)
+         VALUES (?1, ?2, ?3, ?11, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            task_id,
+            actor.kind(),
+            actor.name(),
+            note.body,
+            ts,
+            at.round_id,
+            at.path,
+            at.line,
+            at.side.as_str(),
+            at.code,
+            CommentKind::Note.as_str()
+        ],
+    )?;
+    Ok(())
 }
 
 fn insert_comment(

@@ -136,6 +136,14 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 
 An update with attachments commits the task change and attachment rows in one transaction. If an attachment fails, the task change does not commit.
 
+## 16. Code review
+
+- `update_task` with `code` adds a code round to the task (M-21): the round number, the author, the branch and base or the commit list, the files with their counts, and the patches. A round is an edit: the owner rule applies. The event is `task.code` and the history line is `code round <n>`.
+- In a project with at least one linked repo, an agent move to `review` needs a round sent after the last time the task left `review`. Else the error is: `<id> needs code: send code with commits, or branch and base, or none: true`. `code` with `none: true` skips the rule. A human move is free.
+- A line note is a `note` comment with the round, the file, the line, the side (`old` or `new`) and the quoted line. The notes of one update save in the same transaction, at most 200 (`too many line notes; the limit is 200`). A note body has the comment limit.
+- In the GUI, "Request changes" needs a comment or at least one line note.
+- `code_patches(round_id)` gives the combined patch and the patch of each commit, for the diff view.
+
 ## Other rules
 
 - An agent can edit a task with no owner, subject to the human-only rule.

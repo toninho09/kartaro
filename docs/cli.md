@@ -52,6 +52,10 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 - `move`, `comment` and `done` print the task line of the changed task. `log` prints `logged <id>`.
 - An error gives exit code 1 and the message of the Service on stderr.
 
+## `code`
+
+`kartaro code <id> (--commits <sha>... | --branch <b> --base <base>)` sends a code round of the task from the git repo of the current folder, as the human (M-21, P-25). It prints the task line. The rules of the snapshot are in [mcp.md](mcp.md#code).
+
 ## `watch`
 
 `kartaro watch` prints one event per line. It checks `PRAGMA data_version` every 100 ms and reads `events_since`. It has no daemon (A-01). Ctrl-C stops it.

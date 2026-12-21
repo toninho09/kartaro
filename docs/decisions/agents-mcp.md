@@ -135,3 +135,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The owner agent can move a task from `awaiting_human` to another status with `update_task`, for example to `doing` after `ask_human` stops on timeout. The open question stays without an answer.
 - **Reason**: Decision of the human after a code review. The agent can continue the work when the human does not answer.
+
+## M-21 — The agent sends the code of a task to review
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `update_task` has the argument `code`: `{"commits": [sha, ...]}`, `{"branch": "x", "base": "main"}` (`base` is required) or `{"none": true}`. The MCP server runs `git` in its own folder (the repo of the agent) before it takes the service lock, and saves a snapshot of the patch in the database as a new code round (1, 2, …). Old rounds stay. With `commits`, only those commits are in the round, also when the branch has other work. A round has at most 2 MB of patch. A binary file, a file with more than 5,000 changed lines, a lock file (`*.lock`, `*-lock.json`, `*-lock.yaml`, `go.sum`) and the files after the 2 MB cap keep only the name and the counts. In a project linked to a repo, an agent move to `review` needs a round sent after the last time the task left `review`, in the same call or before. `{"none": true}` skips the rule. A human move is free. `get_task` shows one line for each round and the line notes with `file:line`, but no patch text.
+- **Reason**: Decision of the human (grill of 2026-12-21). A snapshot works after a rebase, a squash or a deleted worktree. The human must see the code of the task, not the whole branch.

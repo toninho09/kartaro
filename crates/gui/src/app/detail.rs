@@ -16,7 +16,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config;
 use kartaro_core::{Actor, Attachment, CommentKind, HUMAN, Status, Step, TaskUpdate, age, now, size_text};
 
-use super::dialogs::PendingDiscard;
+use super::dialogs::{PendingDiscard, TASK_W};
 use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
 use crate::theme;
 use gpui_kit_assets::IconName as Lucide;
@@ -77,6 +77,7 @@ impl KartaroApp {
                 fill_task_menu(menu, menu_reference.clone(), prompts.clone(), weak.clone(), window, cx)
             },
         );
+        let code = self.code_toggle(cx);
         let mono = cx.theme().mono_font_family.clone();
         let muted = cx.theme().muted_foreground;
         h_flex()
@@ -89,6 +90,7 @@ impl KartaroApp {
             .child(div().font_weight(FontWeight::MEDIUM).font_family(mono).child(reference))
             .child(div().text_color(muted).child(project))
             .child(div().flex_1())
+            .children(code)
             .child(more)
             .into_any_element()
     }
@@ -222,6 +224,10 @@ impl KartaroApp {
                 .child(div().text_color(cx.theme().muted_foreground).child(format!("· {} ago", age(c.created_at, now))))
                 .when(c.edited_at.is_some(), |d| {
                     d.child(div().text_color(cx.theme().muted_foreground).child("(edited)"))
+                })
+                .when_some(c.note.as_ref(), |d, n| {
+                    let place = format!("on {}:{} · round {}", n.path, n.line, n.round);
+                    d.child(div().text_color(cx.theme().muted_foreground).truncate().child(place))
                 });
             if c.kind == CommentKind::Note && !editing {
                 let edit_id = c.id;
@@ -283,6 +289,9 @@ impl KartaroApp {
                 // The question above shows the selected options.
                 body = body.child(muted("Sent the answer", cx));
             } else {
+                if let Some(n) = &c.note {
+                    body = body.child(quoted_line(n, cx));
+                }
                 let app = cx.weak_entity();
                 let body_text = rich_text(format!("comment-body-{}", c.id), &c.body, app, cx);
                 body = body.child(div().w_full().text_sm().child(body_text));
@@ -361,11 +370,8 @@ impl KartaroApp {
         let created = format!("Created by {} · {} ago", t.created_by, age(t.created_at, now));
         let delete_label = if self.confirm_delete { "Click again to delete" } else { "Delete" };
 
-        v_flex()
-            .id("detail")
-            .key_context("TaskDialog")
-            .track_focus(&self.task_focus)
-            .on_key_down(cx.listener(Self::on_task_key))
+        let drafts = self.code_drafts().len();
+        let body = v_flex()
             .gap_4()
             .pb_2()
             .child(self.task_text(cx))
@@ -406,15 +412,20 @@ impl KartaroApp {
                                 })),
                         );
                 }
-                actions.child(
-                    Button::new("delete")
-                        .icon(IconName::Delete)
-                        .label(delete_label)
-                        .danger()
-                        .when(!self.confirm_delete, |b| b.ghost())
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
-                )
+                actions
+                    .child(
+                        Button::new("delete")
+                            .icon(IconName::Delete)
+                            .label(delete_label)
+                            .danger()
+                            .when(!self.confirm_delete, |b| b.ghost())
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
+                    )
+                    .when(drafts > 0, |d| {
+                        let text = format!("{drafts} line note{} to send", if drafts == 1 { "" } else { "s" });
+                        d.child(div().text_xs().text_color(cx.theme().primary).child(text))
+                    })
             })
             .child(
                 v_flex()
@@ -423,7 +434,37 @@ impl KartaroApp {
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(created))
                     .child(activity),
             )
-            .child(log_section)
+            .child(log_section);
+
+        let root = v_flex()
+            .id("detail")
+            .key_context("TaskDialog")
+            .track_focus(&self.task_focus)
+            .on_key_down(cx.listener(Self::on_task_key));
+        if !self.code_visible() {
+            return root.child(body).into_any_element();
+        }
+        // The split task dialog: the task on the left, the code on the right (G-80).
+        // Each side scrolls alone.
+        let code = self.render_code(window, cx);
+        root.size_full()
+            .child(
+                h_flex()
+                    .size_full()
+                    .items_start()
+                    .gap_4()
+                    .child(
+                        div()
+                            .id("detail-task")
+                            .flex_none()
+                            .w(px(TASK_W - 48.))
+                            .h_full()
+                            .overflow_y_scroll()
+                            .pr_2()
+                            .child(body),
+                    )
+                    .child(div().flex_1().min_w_0().h_full().pb_2().child(code)),
+            )
             .into_any_element()
     }
 
@@ -661,7 +702,8 @@ impl KartaroApp {
                 || reply
                 || log
                 || comment
-                || answer;
+                || answer
+                || self.has_code_drafts(cx);
         }
         if self.new_card.is_some() {
             return !self.title_input.read(cx).value().trim().is_empty()
@@ -1094,7 +1136,32 @@ fn status_pill(status: Status, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// One button of a segmented control. The selected button is a raised surface (G-78).
-fn segment(id: &'static str, label: &'static str, selected: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+/// The code line of a line note, in mono, with a bar in the color of its side (G-80).
+fn quoted_line(n: &kartaro_core::LineRef, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let color = if n.side == kartaro_core::Side::Old { theme.red } else { theme.green };
+    h_flex()
+        .w_full()
+        .rounded(px(4.))
+        .overflow_hidden()
+        .bg(theme.muted)
+        .text_xs()
+        .font_family(theme.mono_font_family.clone())
+        .child(div().flex_none().w(px(3.)).h_full().min_h(px(20.)).bg(color))
+        .child(
+            div()
+                .flex_none()
+                .w(px(36.))
+                .px_1()
+                .text_right()
+                .text_color(theme.muted_foreground)
+                .child(n.line.to_string()),
+        )
+        .child(div().flex_1().min_w_0().px_1().py_0p5().truncate().child(n.code.trim().to_string()))
+        .into_any_element()
+}
+
+pub(super) fn segment(id: &'static str, label: &'static str, selected: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
     let surface = theme.popover;
     let hover = theme.foreground;

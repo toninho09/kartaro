@@ -223,6 +223,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A column with 0 cards after the filter shows only its header (dot, name, count, `+`) with 120 px of width. A column with cards keeps at least 250 px. During a drag, an empty column under the card expands to 250 px and goes back to 120 px when the card leaves. The drop rules do not change. The same rule applies to the "My tasks" view. The "Waiting for me" feed has no columns (G-64).
 - **Reason**: An empty column does not need the space of a full column. Cards in the other columns get more room. The expanded column is a large drop target.
+- **Changed by**: G-79 (the header sets the width of an empty column, at least 120 px).
 
 ## G-35 — Autocomplete in the board filter
 
@@ -495,3 +496,14 @@
 - **Reason**: The user asked for a much more beautiful GUI. The old surfaces had little contrast, the status was a 9 px dot, the priority was text, and all tags were gray.
 - **Performance**: shadows and gradients are GPU quads. The render still reads no SQL (G-67) and the card height stays fixed (G-70).
 
+## G-79 — An empty column is as wide as its header
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: A column with 0 cards after the filter has the width of its header (status icon, name, count pill, `+`), at least 120 px. G-34 stays for the rest: only the header shows, and a drag expands the column to 250 px.
+- **Reason**: With the header of G-78, 120 px cut the names to "B…" and "T…". The user could not read the column names.
+
+## G-80 — The task dialog shows the code of the task
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: When a task has a code round (M-21), the task dialog is wide (up to 1500 px) and as tall as the window: the task on the left, the code panel on the right. Each side scrolls alone. The "Code" button in the dialog title (`+a −r`) hides and shows the panel (session only). The panel has the round menu (newest first), the commit chips ("All" and each commit), Unified or Split, a file list with the counts and a "viewed" mark (session only; a viewed file folds), and the diff of gpui-component with syntax colors (tree-sitter: Rust, TypeScript, TSX, JavaScript, Python, Go, TOML, Markdown). Line notes are only in the "All" view: a click on the `+` of a line opens a note box. A note is a draft until Approve, Request changes or Save, and counts as an unsaved change (G-37). Saved notes of the round show under their line. In Activity a line note shows `on <file>:<line> · round <n>` and the quoted line. A card with code shows `+a −r` of the latest round. The Kartaro themes have their own syntax colors with no pure red or green, so the text stays readable on the colors of the removed and added lines.
+- **Reason**: Decision of the human (grill of 2026-12-21). The patch loads when the round or the commit changes, never in render (G-67). The card height does not change (G-70).
