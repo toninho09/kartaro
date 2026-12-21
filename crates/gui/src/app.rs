@@ -1552,6 +1552,7 @@ impl KartaroApp {
         self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
         self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
         self.reply.update(cx, |s, cx| s.set_value("", window, cx));
+        self.log_text.update(cx, |s, cx| s.set_value("", window, cx));
         self.step_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.steps = d.task.steps.clone();
         // The next render makes a new form with empty fields.

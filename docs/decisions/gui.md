@@ -2,6 +2,8 @@
 
 ## Review fixes — 2026-12-20
 
+- **Decision**: Text in the log box or in a comment in edit of the task dialog is an unsaved change (G-37): the dialog asks before it closes. Before, that text was lost. `fill_detail` clears the log box when the dialog opens a card. The "Cancel" button of the rename dialog of a project goes through the same guard as the other dialogs.
+- **Reason**: A log line and a comment edit cost the same work as a description.
 - **Decision**: "Delete project" in Settings is disabled when the project has tasks. The tooltip gives the count: `<n> tasks; delete the tasks first`.
 - **Reason**: The service refuses to delete a project with tasks (rule 8). A disabled button shows the rule before the click; a toast after the click shows it too late.
 

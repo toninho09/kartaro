@@ -212,6 +212,9 @@ impl KartaroApp {
         self.confirm_delete_project = false;
         self.column_action = None;
         self.project_edit_key = None;
+        self.editing_comment = None;
+        self.confirm_delete_comment = None;
+        self.key_suggestion.clear();
     }
 
     /// Asks before a new dialog replaces the current dialog.
@@ -376,7 +379,7 @@ impl KartaroApp {
                             .label("Cancel")
                             .ghost()
                             .small()
-                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.try_close_dialog(window, cx))),
                     )
                     .child(
                         Button::new("rename-save")

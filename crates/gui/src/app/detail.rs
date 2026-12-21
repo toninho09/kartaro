@@ -634,8 +634,10 @@ impl KartaroApp {
             return;
         }
         let (c, r) = self.cursor;
+        // The columns can change after the key event, for example when a filter gives fewer columns.
+        let Some(column) = self.columns.get(c) else { return };
         let row = match ev.keystroke.key.as_str() {
-            "j" | "down" => (r + 1).min(self.columns[c].len().saturating_sub(1)),
+            "j" | "down" => (r + 1).min(column.len().saturating_sub(1)),
             "k" | "up" => r.saturating_sub(1),
             _ => return,
         };
@@ -651,9 +653,12 @@ impl KartaroApp {
     }
 
     /// `true` when a field of the open dialog differs from the value it was loaded with.
-    /// The text of a reply or of an answer form also counts.
+    /// The text of a reply, of a log line, of a comment in edit or of an answer form also counts.
     pub(super) fn has_unsaved_changes(&self, cx: &Context<Self>) -> bool {
         let reply = !self.reply.read(cx).value().trim().is_empty();
+        let log = !self.log_text.read(cx).value().trim().is_empty();
+        // The edit box keeps its text after a cancel, so only a comment in edit counts.
+        let comment = self.editing_comment.is_some() && !self.comment_edit.read(cx).value().trim().is_empty();
         let answer = self.answer_form.as_ref().is_some_and(|f| f.read(cx).has_text(cx));
         if let Some(base) = &self.detail_baseline {
             let title = self.title_input.read(cx).value();
@@ -666,6 +671,8 @@ impl KartaroApp {
                 || base.waits.as_str() != &*waits
                 || base.steps != self.steps
                 || reply
+                || log
+                || comment
                 || answer;
         }
         if self.new_card.is_some() {
