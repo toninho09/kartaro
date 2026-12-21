@@ -34,7 +34,7 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 
 ## CI (GitHub Actions)
 
-`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). The job runs on `macos-latest`, because the GUI uses AppKit. It installs the channel of `rust-toolchain.toml` (`beta`) with `rustfmt` and `clippy`, and it caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
+`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). The job runs on `macos-latest`, because the GUI uses AppKit. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 
