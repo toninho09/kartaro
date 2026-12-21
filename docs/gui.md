@@ -309,7 +309,7 @@ A render runs no SQL (G-67). The reload reads the agent names for the "Send to a
 Builds with the `screenshot` feature can save a PNG of the window. GPUI draws the frame to an image (`Window::render_to_image`), so macOS screen recording permission is not necessary.
 
 - `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
-- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|new-project|help|my-tasks|waiting] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74).
+- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|new-project|help|quick-add|my-tasks|waiting|palette|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
 - `make shot`, `make docs-shots`: see [development.md](development.md#screenshots).
 
 ## Start time

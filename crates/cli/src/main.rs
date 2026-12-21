@@ -24,7 +24,7 @@ struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "PATH")]
     screenshot: Option<std::path::PathBuf>,
-    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add` or `my-tasks`.
+    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette`, or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
     open: Option<String>,

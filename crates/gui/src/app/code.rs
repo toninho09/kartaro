@@ -288,6 +288,20 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Shows the image `path` of the round that shows large. Returns `false` when the round has no
+    /// such image.
+    pub(super) fn show_code_image(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
+        let round = self.code.as_ref().map(|c| c.round_id);
+        let file = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.rounds.iter().find(|r| Some(r.id) == round))
+            .and_then(|r| r.files.iter().position(|f| f.path == path && f.image.is_some()));
+        let Some(i) = file else { return false };
+        self.open_code_file(i, true, true, path, cx);
+        true
+    }
+
     /// Closes the large image of the code panel. Returns `true` when an image was open.
     pub(super) fn close_code_image(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.code.as_mut().is_some_and(|c| c.image.take().is_some());

@@ -634,6 +634,7 @@ impl KartaroApp {
         app.board_focus.focus(window, cx);
         let restore =
             (opts.project.is_none() && opts.open.is_none()).then(|| app.config.gui.last_view.clone()).flatten();
+        let quick_add = opts.open.as_deref() == Some("quick-add");
         if let Some(target) = opts.open {
             // The dialogs need the window root, so open them after the first frame.
             cx.defer_in(window, move |this, window, cx| match target.as_str() {
@@ -641,6 +642,15 @@ impl KartaroApp {
                 "new-project" => this.show_project_form(window, cx),
                 "new-card" => this.open_new_card(Status::Todo, window, cx),
                 "help" => this.open_help(window, cx),
+                "palette" => this.open_palette("", window, cx),
+                // `<task>@<path>` opens the task and shows the image `path` of its code round large.
+                value if value.contains('@') => {
+                    let (reference, path) = value.split_once('@').expect("the value has '@'");
+                    let _ = this.open_reference(reference, window, cx);
+                    if !this.show_code_image(path, cx) {
+                        eprintln!("kartaro: no image {path} in the code round of {reference}");
+                    }
+                }
                 "quick-add" => {
                     let app = cx.entity().downgrade();
                     quick_add::open(app, cx);
@@ -666,7 +676,14 @@ impl KartaroApp {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(800)).await;
                 let _ = this.update_in(cx, |_, window, cx| {
-                    match save_screenshot(window, &path) {
+                    // The quick-add window is a second window. The capture takes it, not the board.
+                    let other =
+                        quick_add.then(|| cx.windows().into_iter().find(|w| *w != window.window_handle())).flatten();
+                    let result = match other {
+                        Some(handle) => handle.update(cx, |_, window, _| save_screenshot(window, &path)).flatten(),
+                        None => save_screenshot(window, &path),
+                    };
+                    match result {
                         Ok(()) => println!("saved {}", path.display()),
                         Err(e) => eprintln!("kartaro: screenshot failed: {e}"),
                     }
