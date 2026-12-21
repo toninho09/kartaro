@@ -80,5 +80,6 @@
 
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: `.github/workflows/release.yml` builds `cargo build --release --locked -p kartaro` for `aarch64-apple-darwin` on `macos-15` with the `beta` toolchain. It packages `kartaro-<version>-aarch64-apple-darwin.tar.gz` (the binary, `README.md`, the two licenses and `BUILD-INFO.txt`) and a `.sha256` file. A push of a `v*` tag publishes a GitHub Release with these files and generated notes. A manual run only builds the archive. The tag must agree with the version in `Cargo.toml`, else the job fails. The binary has no Apple signature and no notarization.
+- **Build time**: `check.yml` and `release.yml` use `sccache` (GitHub Actions cache) and `rust-cache`. `check.yml` runs once for each push: a pull request runs it only for a branch of a fork. A new push stops the old run of the same branch.
 - **Reason**: Decision of the human (2026-12-21): the same model as the release workflow of the project `sqln`. The GUI uses AppKit, thus there is no Linux build. A signature needs a paid Developer ID certificate.
 
