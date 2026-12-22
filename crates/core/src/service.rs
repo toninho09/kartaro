@@ -22,6 +22,8 @@ const EVENT_RETENTION: i64 = 5_000;
 /// The time without a signal from the owner agent before the lease expires (2 hours).
 pub const LEASE_SECS: i64 = 7_200;
 
+#[path = "service_memory.rs"]
+mod service_memory;
 #[path = "service_merge.rs"]
 mod service_merge;
 #[path = "service_plan.rs"]
@@ -30,6 +32,7 @@ mod service_plan;
 mod service_session;
 #[path = "service_workflow.rs"]
 mod service_workflow;
+pub use service_memory::{MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note, answer_note};
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 
 pub struct Service {

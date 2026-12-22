@@ -60,6 +60,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-40 | 2026-12-22 | Accepted | The card, the plan and "Agents" show the time, the tokens and the cost of the agents. |
 | P-41 | 2026-12-22 | Accepted | The tag, the priority or the card itself selects the agent and the model. |
 | P-42 | 2026-12-22 | Accepted | The check command runs on the merged code before a merge. |
+| P-43 | 2026-12-22 | Accepted | Each project has a memory. Agents suggest notes and the human accepts them. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -86,6 +87,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-24 | 2026-12-22 | Accepted | `propose_plan` sends the draft of a plan. |
 | M-25 | 2026-12-22 | Accepted | `get_plan` gives the review of the human; `was` in `propose_plan`. |
 | M-26 | 2026-12-22 | Accepted | The default prompts say what the next reader needs. |
+| M-27 | 2026-12-22 | Accepted | The first task of a connection has the memory of the project. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

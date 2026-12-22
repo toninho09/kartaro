@@ -37,7 +37,8 @@ impl KartaroApp {
         let inbox_icon = Icon::new(IconName::Inbox).small().text_color(theme.muted_foreground).into_any_element();
         // A question waits for the human: the count has the color of questions (G-78).
         // The terminals that rang the bell count too (G-88).
-        let waiting = self.inbox_count + self.bell_terminals(cx).len() + self.waiting_plans();
+        let waiting =
+            self.inbox_count + self.bell_terminals(cx).len() + self.waiting_plans() + self.memory_form.pending.len();
         let inbox_count = (waiting > 0).then(|| (waiting, theme::question_color()));
         let my_tasks_icon = Icon::new(IconName::User).small().text_color(theme.muted_foreground).into_any_element();
         let my_tasks_count = (self.my_tasks_count > 0).then(|| (self.my_tasks_count, theme.muted_foreground));

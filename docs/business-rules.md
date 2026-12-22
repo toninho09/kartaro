@@ -312,6 +312,25 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 | `was` does not exist in the last draft | `task <n>: was <x> is not a position in the last draft` |
 | An agent starts, changes, approves or discards a plan | `only the human can start, change, approve or discard a plan` |
 
+## 22. Memory of a project
+
+The memory is a list of short notes that each agent of the project reads (P-43). `crates/core/src/service_memory.rs` has the rules.
+
+- An agent suggests a note with `remember`. The note waits for the human, and no agent sees it. The human accepts it, changes it or discards it.
+- A note of the human is in the memory at once. Only the human changes or deletes a note.
+- The first task of a project that an agent reads in a connection ends with the memory. `get_memory` reads it again.
+- "Save to memory" on an answered question makes a note from the question and the answer.
+- The suggestions of an archived project do not show.
+
+| Cause | Error text |
+|---|---|
+| The text is empty | `the note is empty` |
+| The text is too long | `a note has at most 1000 characters` |
+| The project has a note with the same text | `the memory has this note already` |
+| 20 suggestions wait | `20 notes wait for the human; do not suggest more now` |
+| The accepted notes are larger than 8 KiB | `the memory is full (8 KiB); delete or shorten a note` |
+| An agent changes or deletes a note | `only the human can change the memory; suggest a note` |
+
 ## Other rules
 
 - An agent can edit a task with no owner, subject to the human-only rule.

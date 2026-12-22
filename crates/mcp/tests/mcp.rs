@@ -44,11 +44,25 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 18);
+    assert_eq!(tools.len(), 20);
+
+    // The memory (P-43): a suggestion is not in it. The first task shows it, the second does not.
+    let (e, out) = call(&client, "get_memory", json!({"project": "api"})).await;
+    assert!(!e && out == "the memory of api is empty", "{out}");
+    svc.add_note(&Actor::Human, "api", "Use tabs\nin Go").unwrap();
+    let (e, out) = call(&client, "remember", json!({"project": "api", "note": "Not yet"})).await;
+    assert!(!e && out == "the note waits for the human in api", "{out}");
+    assert_eq!(svc.pending_notes().unwrap()[0].author, "test-agent");
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
     assert!(out.starts_with("api#1 [doing] Fix login  owner:test-agent"), "{out}");
+    let memory = "memory of api (decisions of the human; follow them):\n- Use tabs\n  in Go";
+    assert!(out.ends_with(memory), "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("Use tabs"), "{out}");
+    let (_, out) = call(&client, "get_memory", json!({"project": "api"})).await;
+    assert_eq!(out, memory);
 
     // is:mine and owner:me mean the tasks of this agent.
     let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "is:mine"})).await;

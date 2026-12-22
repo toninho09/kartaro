@@ -252,3 +252,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Before a merge, the check command of the project runs on the merged code. A failure stops the merge. The human can send the card back to the agent or merge anyway. The check runs in the worktree of the card, not in a new folder.
 - **Reason**: Decision of the human (2026-12-22). Two cards can pass alone and fail together. The target branch must not move before the result is known. A new folder has no build files, so a check there is slow or fails.
+
+## P-43 — The memory of a project
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Each project has short notes that all its agents read. An agent suggests a note, and the human accepts, changes or discards it. The human can also write a note. A note has at most 1000 characters and the memory at most 8 KiB.
+- **Reason**: Decision of the human (2026-12-22). Agents asked the same questions again. A wrong note goes to all the agents, so the human accepts each one. The limits keep the token cost low.

@@ -15,6 +15,7 @@ mod filter_box;
 mod floating;
 mod header;
 mod inbox;
+mod memory;
 mod merge;
 pub(crate) mod palette;
 mod plan;
@@ -259,6 +260,8 @@ pub struct KartaroApp {
     /// The cards in review that have a branch to merge (P-34).
     review_branches: HashMap<i64, CardBranch>,
     merge_form: Option<merge::MergeForm>,
+    /// The memory of the projects (P-43).
+    memory_form: memory::MemoryForm,
     /// The open plans (P-35), the goal dialog and the page of a plan.
     plans: Vec<kartaro_core::Plan>,
     /// The revision of each open plan at the last read. A higher revision sends a notification.
@@ -638,6 +641,7 @@ impl KartaroApp {
             run_waiting: HashMap::new(),
             review_branches: HashMap::new(),
             merge_form: None,
+            memory_form: memory::MemoryForm::new(window, cx),
             plans: Vec::new(),
             plan_revisions: None,
             goal_form: None,

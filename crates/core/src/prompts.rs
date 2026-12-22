@@ -63,14 +63,14 @@ impl PromptKind {
                  the task asks. If a decision is not yours to make, call ask_human and do not guess. When the \
                  work is done, check it as the task says and run the tests of the project. Commit only the files \
                  of this task and do not merge. Then move the task to review with update_task: send the code and \
-                 a comment that says what you changed, how you checked it and what is still open."
+                 a comment that says what you changed, how you checked it and what is still open. If the human decides something that later tasks must also follow and the repository does not say it, suggest a short note with remember."
             }
             Self::Changes => {
                 "The review of {ref} in Kartaro asks for changes. Read the task, its latest comments and its \
                  line notes with get_task, then move it to doing. Handle each point of the review and change \
                  nothing else. If you do not agree with a point or it is not clear, call ask_human. Run the tests \
                  of the project, commit only the files of this task and do not merge. Then move the task to \
-                 review with update_task: send the code and a comment that says, for each point, what you did."
+                 review with update_task: send the code and a comment that says, for each point, what you did. If the human decides something that later tasks must also follow and the repository does not say it, suggest a short note with remember."
             }
             Self::Review => {
                 "Review the code of {ref} in Kartaro. Read the task and its comments with get_task, then read \
@@ -94,7 +94,7 @@ impl PromptKind {
                  done. Then finish the work as the first message of this conversation says."
             }
             Self::Plan => {
-                "Make a plan for the project {project} in Kartaro. The goal:\n\n{goal}\n\nRead the repository \
+                "Make a plan for the project {project} in Kartaro. The goal:\n\n{goal}\n\nCall get_memory with the project {project}, then read the repository \
                  first: its rules, the code that the goal touches and the tests. If something important is not \
                  clear, ask me here before you send the plan. Do not change files and do not create \
                  tasks.\n\nThen call the Kartaro tool propose_plan with plan {plan} a summary and the list of \
@@ -108,7 +108,7 @@ impl PromptKind {
                  or changes the same files. The other tasks can run at the same time.\n- Do not add work that the \
                  goal does not need.\n\nI review the draft in Kartaro. If I ask for a change here, call \
                  propose_plan again with the whole list and give in was the old position of each task that you \
-                 keep."
+                 keep. If I decide something that later plans must also follow and the repository does not say it, suggest a short note with remember."
             }
             Self::PlanContinue => {
                 "Continue the plan {plan} in Kartaro. You stopped before you sent it. If a question to me is \

@@ -5,6 +5,7 @@
 
 mod format;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -40,6 +41,22 @@ pub struct KartaroMcp {
     db_path: PathBuf,
     cwd: PathBuf,
     svc: Arc<Mutex<Service>>,
+    /// The projects whose memory this connection got already (P-43).
+    remembered: Arc<Mutex<HashSet<i64>>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RememberArgs {
+    /// One decision or rule, at most 1000 characters. Say when it applies.
+    pub note: String,
+    /// Project key. Leave empty for the current repo.
+    pub project: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct MemoryArgs {
+    /// Project key. Leave empty for the current repo.
+    pub project: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -383,12 +400,28 @@ impl KartaroMcp {
         let mut svc = Service::open(&db_path)?;
         // Save the folder of the agent as the repo folder of its project, for "Run agent" (A-21).
         svc.remember_repo_path(&cwd)?;
-        Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)) })
+        Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)), remembered: Arc::default() })
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Service) -> Result<T, Error>) -> Result<T, String> {
         let mut svc = self.svc.lock().unwrap_or_else(|p| p.into_inner());
         f(&mut svc).map_err(err)
+    }
+
+    /// The text of a task. The first task of a project in this connection also has the memory of the
+    /// project (P-43).
+    fn detail(&self, svc: &Service, reference: &str) -> Result<String, Error> {
+        let d = svc.task_detail(reference)?;
+        let mut text = format::task_detail(&d);
+        let mut seen = self.remembered.lock().unwrap_or_else(|p| p.into_inner());
+        if !seen.contains(&d.task.project_id) {
+            let notes = svc.memory(&d.task.project)?;
+            if !notes.is_empty() {
+                text += &format!("\n\n{}", format::memory(&d.task.project, &notes));
+            }
+            seen.insert(d.task.project_id);
+        }
+        Ok(text)
     }
 
     /// Waits for the human answer on a separate connection, so the wait does not block other tools.
@@ -518,7 +551,7 @@ impl KartaroMcp {
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
             match svc.next_task(&agent, p.id, &filter) {
-                Ok(Some(t)) => Ok(format::task_detail(&svc.task_detail(&t.reference)?)),
+                Ok(Some(t)) => self.detail(svc, &t.reference),
                 Ok(None) if query.is_empty() => Ok(format!("no task ready in {}", p.key)),
                 Ok(None) => Ok(format!("no task ready in {} for {query}", p.key)),
                 // A paused project and the WIP limit are replies, not errors, for the agent.
@@ -559,7 +592,29 @@ impl KartaroMcp {
 
     #[tool(description = "Get one task with description and comments.")]
     async fn get_task(&self, Parameters(args): Parameters<IdArg>) -> ToolResult {
-        self.with(|svc| Ok(format::task_detail(&svc.task_detail(&args.id)?)))
+        self.with(|svc| self.detail(svc, &args.id))
+    }
+
+    #[tool(
+        description = "Suggest one short note for the memory of the project. The human accepts it, then each agent reads it. Use it for a decision of the human or a rule that the repository does not say and that later tasks need. Do not send passwords, the state of a task, or what the code already shows."
+    )]
+    async fn remember(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<RememberArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        self.with(|svc| {
+            let p = self.project(svc, args.project.as_deref())?;
+            svc.add_note(&actor, &p.key, &args.note)?;
+            Ok(format!("the note waits for the human in {}", p.key))
+        })
+    }
+
+    #[tool(
+        description = "Read the memory of the project: the decisions and rules that the human accepted. The first task that you read has it already."
+    )]
+    async fn get_memory(&self, Parameters(args): Parameters<MemoryArgs>) -> ToolResult {
+        self.with(|svc| {
+            let p = self.project(svc, args.project.as_deref())?;
+            Ok(format::memory(&p.key, &svc.memory(&p.key)?))
+        })
     }
 
     #[tool(description = "Create a task in todo or backlog.")]
@@ -783,7 +838,7 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
 
 #[tool_handler(
     name = "kartaro",
-    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
+    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
 )]
 impl rmcp::ServerHandler for KartaroMcp {}
 

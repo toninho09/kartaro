@@ -109,6 +109,7 @@ Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog
   - **Agents**: the "Pause agents" switch (P-14: `next_task` gives no task of the project), the "Agents can finish" switch, the "WIP limit for Doing" number with "Save" (0 = no limit, P-17), and the "Check command" field with the time limit in seconds and "Save" (empty command = no check, P-29).
   - **Repositories**: the linked repositories and "Link repository folder…".
   - **Archive and delete**: "Archive" (the project leaves the sidebar and the lists; the tasks stay) and "Delete project…", which opens the delete dialog of G-93 (type the key to confirm; the tasks go away too).
+- **Memory** (when a project board shows, P-43): the suggestions of the agents with "Accept", "Edit" and "Discard", and the notes of the project. See [rule 22](business-rules.md#22-memory-of-a-project).
 - **Workflow** (when a project board shows, G-103, G-105): the rules that start agents when cards move ([rule 19](business-rules.md#19-workflow)). See [Workflow](#workflow).
 - **Columns** (when a project board shows): one checkbox for each of the 7 statuses and up/down arrows for the visible columns. A checked column is visible; the list order is the board order. A board keeps at least one visible column: the checkbox of the last visible column is disabled. A hidden column shows as a thin strip on the board (G-30). Each change saves `[gui.columns]` in `config.toml` for the project. The full default order removes the project key.
 - **Archived projects** (when a project is archived): each line shows the name and an "Unarchive" button.
@@ -475,3 +476,7 @@ The page of the plan (`page.rs`) takes the place of the board. It opens when the
 - **A plan that failed** shows its reason with "Discard" and "Continue" and "Start over", or "Try again" when the agent cannot continue (P-39).
 
 Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the fields, `Esc` closes the fields, then the page.
+
+## Memory of a project (P-43)
+
+`crates/gui/src/app/memory.rs`. "Waiting for me" shows each suggestion of an agent after the questions, and the counter of the sidebar includes it. "Edit" opens the text in its row, and "Save" accepts it. An answered question in the task dialog has "Save to memory".

@@ -35,8 +35,9 @@ impl KartaroApp {
     pub(super) fn render_inbox(&self, cx: &mut Context<Self>) -> AnyElement {
         let bells = self.render_bell_items(cx);
         let plans = self.render_plan_items(cx);
+        let notes = self.render_note_items(cx);
         let theme = cx.theme();
-        if self.inbox.is_empty() && bells.is_empty() && plans.is_empty() {
+        if self.inbox.is_empty() && bells.is_empty() && plans.is_empty() && notes.is_empty() {
             let green = theme::hex(theme::GREEN);
             return v_flex()
                 .flex_1()
@@ -81,7 +82,8 @@ impl KartaroApp {
                     .overflow_y_scroll()
                     .children(bells)
                     .children(plans)
-                    .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx))),
+                    .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx)))
+                    .children(notes),
             )
             .into_any_element()
     }

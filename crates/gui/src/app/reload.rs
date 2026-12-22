@@ -207,6 +207,7 @@ impl KartaroApp {
         self.scope = scope;
         self.reload_agents();
         self.reload_plans();
+        self.reload_pending_notes();
         // The menu needs only the first cards. A counter needs no row.
         let waiting_query = self.config.gui.waiting_query();
         let waiting = waiting_query

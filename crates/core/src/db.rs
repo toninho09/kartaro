@@ -359,6 +359,18 @@ ALTER TABLE runs ADD COLUMN model TEXT NOT NULL DEFAULT '';
     r#"
 ALTER TABLE merges ADD COLUMN check_result TEXT NOT NULL DEFAULT '';
 "#,
+    // 34: the memory of a project (P-43). `pending` = 1: the human did not accept the note yet.
+    r#"
+CREATE TABLE project_notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    body       TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    pending    INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX project_notes_project ON project_notes(project_id);
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

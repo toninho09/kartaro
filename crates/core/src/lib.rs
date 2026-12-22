@@ -24,7 +24,10 @@ pub mod worktree;
 
 pub use model::*;
 pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState};
-pub use service::{CardBranch, CardMerge, CheckCommand, LEASE_SECS, OldBranch, Service};
+pub use service::{
+    CardBranch, CardMerge, CheckCommand, LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note,
+    OldBranch, Service, answer_note,
+};
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentUsage, Spent};
 pub use workflow::{

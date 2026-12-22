@@ -164,3 +164,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The default prompts give the work, its limits, the check and the report. The planner knows that a different agent does each task and sees only that task. The author commits only the files of the task and does not merge. The reviewer compares the code with the task, and asks for changes only when something must change before the merge.
 - **Reason**: Request of the human (2026-12-22). The short prompts did not tell the planner who reads the cards, and did not tell the reviewer what to check. A human merges the code (P-34).
+
+## M-27 — The first task has the memory of the project
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The first `get_task` or `next_task` of each project in a connection ends with the memory. The tool `get_memory` reads it again, and `remember` suggests a note.
+- **Reason**: An agent does not always call one more tool. The text in each reply would cost tokens each time. A planner reads no task, so its prompt says to call `get_memory`.

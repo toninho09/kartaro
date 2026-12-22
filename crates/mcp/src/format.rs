@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    CodeRound, Comment, CommentKind, LEASE_SECS, Plan, RunState, Status, Task, TaskDetail, age, lease_expired, now,
-    size_text,
+    CodeRound, Comment, CommentKind, LEASE_SECS, Note, Plan, RunState, Status, Task, TaskDetail, age, lease_expired,
+    now, size_text,
 };
 use std::fmt::Write;
 
@@ -39,6 +39,18 @@ pub fn logged(reference: &str) -> String {
 /// The reply of `delete_attachment`: `attachment #3 deleted from api#12` (P-19).
 pub fn attachment_deleted(reference: &str, attachment_id: i64) -> String {
     format!("attachment #{attachment_id} deleted from {reference}")
+}
+
+/// The memory of a project (P-43).
+pub fn memory(key: &str, notes: &[Note]) -> String {
+    if notes.is_empty() {
+        return format!("the memory of {key} is empty");
+    }
+    let mut s = format!("memory of {key} (decisions of the human; follow them):");
+    for note in notes {
+        let _ = write!(s, "\n- {}", note.body.replace('\n', "\n  "));
+    }
+    s
 }
 
 /// The UTC time of a timestamp as `HH:MM`.

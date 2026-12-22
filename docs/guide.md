@@ -117,6 +117,8 @@ Other places to answer:
 
 The timeout: `ask_human` blocks 120 s by default (maximum 300 s). On a timeout, the card stays in `Awaiting human`. The agent calls `wait_for_decision` or works on another task. When you move the card out of `Awaiting human` without an answer, the agent gets `<id> left awaiting_human without an answer`.
 
+To keep an answer for the later tasks, click "Save to memory" below it. The memory of a project has the decisions that all its agents read. Agents can suggest a note, which waits for you in "Waiting for me". Change the notes in the settings of the project → Memory. Do not write passwords there.
+
 ## 7. Review the work
 
 In a project with a linked repository, an agent can move a card to `Review` only with a code round: its commits, or a branch and its base.
