@@ -283,7 +283,7 @@ impl KartaroApp {
                             // The list comes from the config, so two clicks before a render do not lose one change.
                             let mut next = this.config.gui.columns_for(&key);
                             if *value {
-                                crate::app::add_column(&mut next, status);
+                                crate::app::prefs::add_column(&mut next, status);
                             } else {
                                 next.retain(|s| *s != status);
                             }

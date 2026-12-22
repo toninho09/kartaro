@@ -665,3 +665,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The diagram of the page Workflow shows the columns Todo, Doing, Review and Done. The stages are in the columns, not between them: "Author" and "Changes" in Todo, "Reviewer" in Review. The arrows show only the moves of a card. This replaces the layout of G-105. "Runs in" is now "Opens in".
 - **Reason**: Request of the human (2026-12-21). A stage between two columns looked like a step after the column. The reviewer works while the card is in Review.
+
+## G-107 — `app.rs` in smaller files
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `crates/gui/src/app.rs` keeps the state, the start, the navigation and the main render. The writes, the reads, Undo, the changes of `config.toml`, the filter box, the header and the bench are in their own files in `crates/gui/src/app/`. This continues G-06.
+- **Reason**: The file had 3,316 lines. The work of 0.4.0 adds more code to the same areas.
