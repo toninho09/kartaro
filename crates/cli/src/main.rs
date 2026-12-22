@@ -1013,7 +1013,6 @@ mod tests {
 
     #[test]
     fn connect_registers_the_clis_on_the_path() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("kartaro-cli-connect-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1025,8 +1024,10 @@ mod tests {
         );
         for (bin, body) in [("claude", "exit 0"), ("codex", "echo 'already there' >&2; exit 1")] {
             let file = dir.join(bin);
-            std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // A shell writes the script, so no process of another test keeps it open (`Text file busy`).
+            let write = "printf '#!/bin/sh\\n%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"";
+            let status = std::process::Command::new("/bin/sh").args(["-c", write, "sh"]).arg(&file).arg(body).status();
+            assert!(status.unwrap().success());
         }
         let (lines, failed) = connect_on("/bin/kartaro", &dir.display().to_string()).unwrap();
         assert_eq!(failed, 1);
