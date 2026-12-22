@@ -680,7 +680,10 @@ impl KartaroApp {
         let count = page.draft.items.iter().filter(|d| !d.skip).count();
         let first = page.grid().first().map_or(0, |rows| rows.iter().filter(|i| !page.draft.items[**i].skip).count());
         let comments = page.draft.comments();
-        let can_ask = comments > 0 || page.draft != plan.agent_draft();
+        // The agent has the last request. When it stopped, the same request can go again.
+        let stopped = plan.asked.is_some() && !self.plan_agent_runs(plan.id, cx);
+        let news = plan.has_news(&page.draft);
+        let can_ask = news || stopped;
         let starts = page.starts_agents && page.status == Status::Todo && first > 0;
         let targets =
             h_flex().gap_1p5().children([Status::Todo, Status::Backlog].into_iter().enumerate().map(|(i, status)| {
@@ -697,7 +700,11 @@ impl KartaroApp {
                         }
                     }))
             }));
-        let ask = if comments > 0 { format!("Ask for changes ({comments})") } else { "Ask for changes".to_string() };
+        let ask = match comments {
+            _ if stopped && !news => "Ask again".to_string(),
+            0 => "Ask for changes".to_string(),
+            _ => format!("Ask for changes ({comments})"),
+        };
         h_flex()
             .flex_none()
             .w_full()
@@ -722,6 +729,8 @@ impl KartaroApp {
                     .disabled(!can_ask)
                     .tooltip(if can_ask {
                         "Send your comments and changes to the agent"
+                    } else if plan.asked.is_some() {
+                        "The agent has your request. Write a new comment to send more"
                     } else {
                         "Write a comment on a card or on the plan first"
                     })

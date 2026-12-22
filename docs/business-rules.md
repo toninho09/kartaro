@@ -250,7 +250,7 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - The draft is not on the board. The approval creates all the cards and their dependencies in one transaction, in `todo` or `backlog`. Thus no agent claims a card before its dependencies exist.
 - The human can add, change, remove, reorder and leave out cards before the approval. When a card goes away or is left out, the other cards do not wait for it.
 - The database keeps the changes of the human apart from the draft of the agent (P-36). A card can have no title while the human writes. The approval checks all the rules.
-- The human asks for changes: the draft with the changes and the comments goes to the agent, which reads it with `get_plan`. The next draft of the agent replaces the changes of the human. The cards that the human left out stay out. When the human changed something after the request, those changes stay until the human takes the new draft.
+- The human asks for changes: the draft with the changes and the comments goes to the agent, which reads it with `get_plan`. The comments then leave the draft of the human. A second request before the answer also has the comments of the first one. The next draft of the agent replaces the changes of the human. The cards that the human left out stay out. When the human changed something after the request, those changes stay until the human takes the new draft.
 - `was` gives the old position of a card in the draft that the agent got. A card without `was` is the old card with the same title, or a new card.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 

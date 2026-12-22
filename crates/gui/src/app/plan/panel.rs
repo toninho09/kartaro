@@ -145,6 +145,7 @@ impl KartaroApp {
             .child(top)
             .child(content)
             .children(changed)
+            .children(sent_comment(plan.asked.as_ref().map_or("", |asked| asked.comment_on(d)), cx))
             .child(section("Comment for the agent", Textarea::new(&page.comment).into_any_element(), cx))
             .into_any_element()
     }
@@ -295,10 +296,26 @@ impl KartaroApp {
         v_flex()
             .gap_4()
             .child(section("Goal", div().text_sm().child(plan.goal.clone()).into_any_element(), cx))
+            .children(sent_comment(plan.asked.as_ref().map_or("", |asked| asked.notes.trim()), cx))
             .child(section("Comment on the whole plan", Textarea::new(&page.notes).into_any_element(), cx))
             .when(!removed.is_empty(), |d| d.child(section("Removed in the last draft", gone.into_any_element(), cx)))
             .into_any_element()
     }
+}
+
+/// The comment that the agent has and did not answer yet.
+fn sent_comment(text: &str, cx: &gpui::App) -> Option<AnyElement> {
+    let theme = cx.theme();
+    let body = div()
+        .px_2()
+        .py_1p5()
+        .rounded(theme.radius)
+        .bg(theme.muted)
+        .text_sm()
+        .text_color(theme.muted_foreground)
+        .child(text.to_string())
+        .into_any_element();
+    (!text.is_empty()).then(|| section("Sent to the agent", body, cx))
 }
 
 fn section(label: &'static str, content: AnyElement, cx: &gpui::App) -> AnyElement {

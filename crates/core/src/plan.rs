@@ -99,6 +99,34 @@ impl Draft {
         !same_card(old, &d.item, &origins)
     }
 
+    /// The draft with no comments: what stays with the human after the request.
+    pub fn without_comments(&self) -> Draft {
+        let mut draft = self.clone();
+        draft.notes.clear();
+        draft.items.iter_mut().for_each(|d| d.comment.clear());
+        draft
+    }
+
+    /// The comment of this request on the card `d` of a later draft. Empty when there is none.
+    pub fn comment_on(&self, d: &DraftItem) -> &str {
+        let same = |s: &&DraftItem| s.origin == d.origin && (d.origin.is_some() || s.item.title == d.item.title);
+        self.items.iter().find(same).map_or("", |s| s.comment.trim())
+    }
+
+    /// Adds the comments of `sent`, a request that the agent did not answer.
+    pub(crate) fn add_comments(&mut self, sent: &Draft) {
+        let add = |text: &mut String, old: &str| {
+            if !text.contains(old) {
+                *text = format!("{old}\n{text}").trim().to_string();
+            }
+        };
+        add(&mut self.notes, sent.notes.trim());
+        for d in &mut self.items {
+            let old = sent.comment_on(d).to_string();
+            add(&mut d.comment, &old);
+        }
+    }
+
     /// The number of comments for the agent.
     pub fn comments(&self) -> usize {
         let notes = usize::from(!self.notes.trim().is_empty());
@@ -149,6 +177,14 @@ impl Plan {
     /// The draft that the human sees.
     pub fn draft(&self) -> Draft {
         self.edits.clone().unwrap_or_else(|| self.agent_draft())
+    }
+
+    /// `true` when `draft` has something that the agent did not get yet.
+    pub fn has_news(&self, draft: &Draft) -> bool {
+        match &self.asked {
+            Some(asked) => draft != asked && *draft != asked.without_comments(),
+            None => *draft != self.agent_draft(),
+        }
     }
 
     /// The cards that `was` of the next draft counts: the request of the human, else the last draft.

@@ -182,6 +182,18 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
     mine.items[3].item.title = "Mine".into();
     let plan = s.ask_plan_changes(&Actor::Human, id, &mine).unwrap();
     assert_eq!(plan.base()[3].title, "Mine");
+    // The comments leave the draft of the human. The agent gets them.
+    assert_eq!((plan.draft(), plan.draft().comments()), (mine.without_comments(), 0));
+    assert_eq!(plan.asked.as_ref(), Some(&mine));
+    assert!(!plan.has_news(&plan.draft()));
+    // A second request before the answer keeps the comments of the first one.
+    let mut again = plan.draft();
+    again.items[1].comment = "And test it".into();
+    assert!(plan.has_news(&again));
+    let plan = s.ask_plan_changes(&Actor::Human, id, &again).unwrap();
+    let asked = plan.asked.clone().unwrap();
+    assert_eq!((asked.items[1].comment.as_str(), asked.notes.as_str()), ("Split it\nAnd test it", "Small cards"));
+    assert_eq!(asked.comment_on(&plan.draft().items[1]), "Split it\nAnd test it");
 
     // The new draft replaces the changes. The card that is out stays out.
     let mut second = vec![item("new", &[]), item("a", &[]), item("b2", &[2]), item("c", &[]), item("Mine", &[1])];

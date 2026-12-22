@@ -121,7 +121,7 @@ impl Service {
             }
         }
         let mut edits = plan.edits.clone();
-        if let Some(asked) = plan.asked.as_ref().filter(|asked| plan.edits.as_ref() == Some(*asked)) {
+        if let Some(asked) = plan.asked.as_ref().filter(|_| !plan.has_news(&plan.draft())) {
             // The cards that the human left out stay out.
             let next = Plan { items: items.to_vec(), revision: plan.revision + 1, ..plan.clone() };
             let mut draft = next.agent_draft();
@@ -147,6 +147,8 @@ impl Service {
     }
 
     /// Saves the draft and marks it as sent to the agent. The caller tells the agent (P-36).
+    /// The comments go to the request and leave the draft. The comments of a request with no answer
+    /// go again.
     pub fn ask_plan_changes(&mut self, actor: &Actor, id: i64, draft: &Draft) -> Result<Plan, Error> {
         self.write_draft(actor, id, Some(draft), true)
     }
@@ -163,16 +165,19 @@ impl Service {
                 return Err(Error::Invalid("comment is larger than 16 KiB".into()));
             }
         }
-        let text = draft.map(json).transpose()?.unwrap_or_default();
         let tx = self.write()?;
         let plan = load_plan(&tx, id)?;
         if plan.state != PlanState::Ready {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
-        tx.execute(
-            "UPDATE plans SET edits = ?1, asked = CASE WHEN ?2 THEN ?1 ELSE asked END WHERE id = ?3",
-            params![text, ask, id],
-        )?;
+        let edits = draft.map(|d| if ask { json(&d.without_comments()) } else { json(d) }).transpose()?;
+        tx.execute("UPDATE plans SET edits = ?1 WHERE id = ?2", params![edits.unwrap_or_default(), id])?;
+        if let Some(mut request) = draft.filter(|_| ask).cloned() {
+            if let Some(sent) = &plan.asked {
+                request.add_comments(sent);
+            }
+            tx.execute("UPDATE plans SET asked = ?1 WHERE id = ?2", params![json(&request)?, id])?;
+        }
         set_state(&tx, &plan, PlanState::Ready, "")?;
         let plan = load_plan(&tx, id)?;
         tx.commit()?;
