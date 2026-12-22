@@ -111,7 +111,7 @@ No missing items.
 - GUI: sidebar, "Waiting for me", 7 virtual columns, dialogs (task, new card, settings, new project), answers, drag and drop, keyboard, palette, notifications, sync by `data_version`.
 - Menu bar item with the count and the cards that wait for the user, Dock badge, close button hides the board window (G-15). Statuses that wait for the user in `[gui] waiting_statuses`, with buttons in Settings (G-16). Small answer window from the menu bar item (G-17).
 - License files (MIT, Apache-2.0), `README.md`, this `docs/` folder, `AGENTS.md`, `docs/decisions/`.
-- CI: `make check` (format, clippy, tests), locally and on GitHub Actions on each push and pull request (T-09, 2026-12-20).
+- CI: `make check` (format, clippy, tests), locally and on GitHub Actions on each push and pull request (T-09, 2026-12-20). `make deny` checks the dependencies in its own job (T-17, 2026-12-22).
 - All work with the mouse (G-08): new project, link a repository folder, edit `waits_on`, delete a task (P-10).
 - Markdown (G-07): Edit/Preview for the description, Markdown in comments, clickable links.
 - Task change history (A-14): `task_changes`, the `changes:` line in `get_task` (5 changes) and the list in the task dialog Activity (all changes).

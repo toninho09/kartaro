@@ -105,3 +105,10 @@
 - **Decision**: The tap `toninho09/homebrew-tap` has the formula `kartaro`. It installs the macOS arm64 binary of the GitHub Release.
 - **Reason**: The human asked for it (2026-12-21). Homebrew sets no quarantine flag on a formula, so the user does not need `xattr` and the project does not need a paid Apple certificate.
 - **Consequence**: Each release needs a new `url` and `sha256` in the tap. The formula has no Linux part, because v0.2.0 has no Linux binary.
+
+## T-17 — More Clippy rules and `cargo-deny`
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `Cargo.toml` turns on `unwrap_used`, `dbg_macro`, `todo` and `redundant_clone` for all the crates. `make deny` checks the security, the licenses and the sources of the dependencies, in its own CI job. `make check` does not run it.
+- **Reason**: The human asked for it (2026-12-22). The release build uses `panic = "abort"`, so an `unwrap()` that fails closes the app. No check looked at the dependencies. `make check` must work with no network.
+- **Consequence**: The CI can fail with no change in the code, when a dependency gets a security report. `deny.toml` accepts duplicate versions, because GPUI needs them, and MPL-2.0, which applies only to the files of that dependency.

@@ -1,3 +1,6 @@
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use kartaro_core::Status;
 use kartaro_core::config::{self, Config, GuiConfig, MenuBarFormat, ThemeChoice};
 use std::path::PathBuf;

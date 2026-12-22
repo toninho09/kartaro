@@ -1,5 +1,8 @@
 //! The plans of the agents (P-35).
 
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use kartaro_core::plan::{prompt, remove_item, swap_items};
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::*;

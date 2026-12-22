@@ -1457,7 +1457,7 @@ pub(super) fn fill_task_menu(
     // The items are disabled for human-only and finished tasks.
     let run_app = app.clone();
     let agents = app.upgrade().map(|a| a.read(cx).config.run_agents()).unwrap_or_default();
-    let run_ref = reference.clone();
+    let run_ref = reference;
     if !agents.is_empty() {
         menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
             for (bin, name) in &agents {

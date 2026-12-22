@@ -66,8 +66,8 @@ impl KartaroApp {
         let mut entries = vec![last];
         let (first_ref, verb) = (entries[0].reference.clone(), entries[0].verb);
         if let Some(id) = entries[0].batch {
-            while self.undo_stack.back().is_some_and(|e| e.batch == Some(id)) {
-                entries.push(self.undo_stack.pop_back().unwrap());
+            while let Some(entry) = self.undo_stack.pop_back_if(|e| e.batch == Some(id)) {
+                entries.push(entry);
             }
         }
         let total = entries.len();
@@ -249,7 +249,7 @@ pub(super) mod tests {
         let revert = TaskUpdate { status: Some(Status::Todo), position: Some(1.), ..Default::default() };
         assert!(matches_update(&before, &revert));
         assert!(!matches_update(&before, &after));
-        let mut moved = before.clone();
+        let mut moved = before;
         moved.status = Status::Doing;
         moved.position = 2.;
         assert!(matches_update(&moved, &after));

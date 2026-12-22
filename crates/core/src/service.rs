@@ -1907,6 +1907,7 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     if status != task.status {
         if let Actor::Agent(me) = actor {
             // Rule 6 uses the new dependencies when the write changes them.
+            #[allow(clippy::redundant_clone, reason = "false alarm: the function uses `task` later")]
             let mut moved = task.clone();
             if let Some(ids) = &dep_ids {
                 moved.waits_on = open_refs(tx, ids)?;

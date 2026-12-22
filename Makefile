@@ -15,7 +15,7 @@ CARGO_SHORT := --quiet --message-format short
 # awk always exits 0, so `pipefail` keeps the exit code of `cargo test`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
-.PHONY: help check fmt fmt-check lint test test-core test-mcp test-cli build release run timing seed perf shot docs-shots coverage clean
+.PHONY: help check fmt fmt-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots coverage clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -31,6 +31,9 @@ fmt-check: ## Fail if the code is not formatted (prints the file names)
 
 lint: ## Clippy, warnings are errors
 	@cargo clippy $(CARGO_SHORT) --workspace --all-targets -- -D warnings && echo "lint: ok"
+
+deny: ## Security, licenses and sources of the dependencies (needs cargo-deny and the network)
+	@cargo deny --all-features --log-level error check && echo "deny: ok"
 
 test: ## All tests
 	@cargo test --quiet --workspace 2>&1 | $(TEST_FILTER)

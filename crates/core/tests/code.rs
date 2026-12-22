@@ -1,5 +1,8 @@
 //! Code rounds, the code rule of `review` and line notes (M-21).
 
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use kartaro_core::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,7 +91,7 @@ fn snapshot_of_commits_that_are_not_one_chain() {
     commit(&dir, "C");
     let c = head(&dir);
     // The order of the list does not matter.
-    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![c.clone(), a.clone()])).unwrap();
+    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![c.clone(), a])).unwrap();
     assert_eq!(snap.commits.iter().map(|(c, _)| c.subject.as_str()).collect::<Vec<_>>(), ["A", "C"]);
     assert!(snap.patch.is_none());
     assert_eq!(snap.files.len(), 1);
@@ -371,7 +374,7 @@ fn agent_move_to_review_needs_a_passed_check() {
     assert_eq!((p.check_command.as_str(), p.check_timeout_s), ("make check", 60));
 
     let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
-    let up = to_review(Some(CodeChange::Round(snap.clone())));
+    let up = to_review(Some(CodeChange::Round(snap)));
     assert_eq!(
         s.check_for(&agent(), &t.reference, &up).unwrap(),
         Some(("make check".into(), std::time::Duration::from_secs(60)))

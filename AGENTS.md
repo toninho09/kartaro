@@ -13,6 +13,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Format | `make fmt` |
 | Fast tests while you work on core, MCP or the CLI | `make test-core`, `make test-mcp`, `make test-cli` |
 | Line coverage (core, MCP, CLI ≥ 90% for each file) | `make coverage` |
+| Check the dependencies (run after you change one) | `make deny` |
 | Build the binary | `make build` |
 | Open the GUI with test data | `make seed run` |
 | See the GUI (PNG you can read) | `make shot` (`OPEN=api#1` opens a task dialog) |

@@ -1,5 +1,8 @@
 //! The merge of the branch of a card (P-34), with real git repositories.
 
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

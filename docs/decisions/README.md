@@ -225,3 +225,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-14 | 2026-12-21 | Accepted | The check and release workflows also run on Linux x86_64 (`ubuntu-24.04`). |
 | T-15 | 2026-12-21 | Accepted | Linux packages: desktop file, AppImage and `PKGBUILD` for the AUR. |
 | T-16 | 2026-12-21 | Accepted | Homebrew formula in `toninho09/homebrew-tap`. |
+| T-17 | 2026-12-22 | Accepted | More Clippy rules and `cargo-deny`. |

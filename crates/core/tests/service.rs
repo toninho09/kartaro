@@ -1,3 +1,6 @@
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use kartaro_core::*;
 use std::time::Duration;
 
@@ -86,7 +89,7 @@ fn update_task_to_doing_uses_the_new_dependencies() {
     let dep = TaskUpdate { waits_on: Some(vec![open.reference.clone()]), ..Default::default() };
     s.update_task(&agent("claude"), &work.reference, dep).unwrap();
     let after = s.task(&work.reference).unwrap();
-    assert_eq!((after.status, after.waits_on.clone()), (Status::Todo, vec!["api#2".to_string()]));
+    assert_eq!((after.status, after.waits_on), (Status::Todo, vec!["api#2".to_string()]));
 
     // The dependency and the move to doing in one write: the write fails and nothing changes.
     // The dependency from the first write stays.
@@ -267,7 +270,7 @@ fn agent_names_are_valid() {
     assert!(svc.task(&task.reference).unwrap().owner.is_none());
     let bad = Actor::Agent("bad name".into());
     let up = TaskUpdate { title: Some("x".into()), ..Default::default() };
-    assert!(svc.update_task(&bad, &task.reference, up.clone()).unwrap_err().to_string().starts_with("agent name"));
+    assert!(svc.update_task(&bad, &task.reference, up).unwrap_err().to_string().starts_with("agent name"));
     assert!(svc.create_task(&bad, "api", NewTask { title: "x".into(), ..Default::default() }).is_err());
     assert!(svc.add_log(&bad, &task.reference, "line").is_err());
     assert!(svc.delete_task(&bad, &task.reference).is_err());
@@ -1476,7 +1479,7 @@ fn create_linked_project_rolls_back_on_a_bad_link() {
     assert_eq!(s.repo_path("web").unwrap(), Some(dir));
     assert_eq!(p.key, "web");
     assert_eq!(id, "github.com/acme/web");
-    assert_eq!(p.repos, vec![id.clone()]);
+    assert_eq!(p.repos, vec![id]);
     let events = s.events_since(before).unwrap().unwrap();
     assert_eq!(events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["project.created", "project.updated"]);
 }
@@ -1539,7 +1542,7 @@ fn subtasks_rules() {
         .update_task(
             &Actor::Human,
             &parent.reference,
-            TaskUpdate { parent: Some(Some(other.reference.clone())), ..Default::default() },
+            TaskUpdate { parent: Some(Some(other.reference)), ..Default::default() },
         )
         .unwrap_err();
     assert!(err.to_string().contains("has subtasks"), "{err}");

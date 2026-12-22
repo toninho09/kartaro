@@ -17,3 +17,6 @@ anyhow.workspace = true
 rmcp = { version = "3.16", default-features = false, features = ["client", "macros", "server"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util"] }
 rusqlite.workspace = true
+
+[lints]
+workspace = true

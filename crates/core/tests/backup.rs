@@ -1,5 +1,8 @@
 //! Tests of the daily copies and of the restore (A-22).
 
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use std::path::PathBuf;
 
 use kartaro_core::{Actor, NewTask, Service, backup};

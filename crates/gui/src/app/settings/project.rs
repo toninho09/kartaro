@@ -50,7 +50,7 @@ impl KartaroApp {
                         Some(icon) => button.icon(icon).tooltip(name.clone()),
                         None => button.label("Letter"),
                     };
-                    let (key, name) = (key.clone(), name.clone());
+                    let (key, name) = (key.clone(), name);
                     button.on_click(cx.listener(move |this, _, _, cx| this.save_project_icon(&key, &name, cx)))
                 }),
         );
@@ -219,7 +219,7 @@ impl KartaroApp {
 
         let archived = p.archived;
         let archive_key = key.clone();
-        let delete_key = key.clone();
+        let delete_key = key;
         let danger = rows(
             [
                 setting_row(

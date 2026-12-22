@@ -1,5 +1,8 @@
 //! The rules of the workflow (P-32, P-33).
 
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

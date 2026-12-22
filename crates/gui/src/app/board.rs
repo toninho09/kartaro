@@ -1028,7 +1028,7 @@ fn card(
         .border_color(border)
         .bg(background)
         .shadow(if selected { theme::focus_glow(theme_ring) } else { rest_shadow })
-        .when(!selected, |d| d.hover(move |d| d.border_color(hover_border).shadow(hover_shadow.clone())))
+        .when(!selected, |d| d.hover(move |d| d.border_color(hover_border).shadow(hover_shadow)))
         .cursor_pointer()
         .overflow_hidden()
         .when(t.waiting, |d| d.opacity(0.55))

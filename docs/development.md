@@ -28,13 +28,25 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+Clippy uses its default rules and the rules of `[workspace.lints.clippy]` in `Cargo.toml` (T-17):
+
+| Rule | It finds |
+|---|---|
+| `unwrap_used` | `unwrap()` outside the tests. Return the error, use `let … else`, or use `expect` with the reason why it cannot fail. |
+| `dbg_macro`, `todo` | Code that is not finished. |
+| `redundant_clone` | A `clone()` that is not necessary. This rule can be wrong: then add `#[allow(clippy::redundant_clone, reason = "…")]` to the line. |
+
+A new crate needs `[lints] workspace = true`. A new test file with helper functions needs `#![allow(clippy::unwrap_used)]`.
+
+`make deny` checks the dependencies with `cargo-deny` (`cargo install cargo-deny --locked`) and `deny.toml`: known security problems, crates with no maintainer, licenses and sources. It is not a part of `make check`, because it needs the network and a new report can make it fail with no change in the code. Run it when you change a dependency. When a new license appears, ask the human before you add it to `deny.toml`.
+
 `make` with no target lists all targets (`test-core`, `test-mcp`, `test-cli`, `build`, `run`, `seed`, `perf`, ...).
 `make test-cli` runs only the tests of the CLI (`-p kartaro`). It builds the binary, thus the GUI.
 Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your real board.
 
 ## CI (GitHub Actions)
 
-`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). The job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14). On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
+`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). A second job runs `make deny` on Ubuntu (T-17). The first job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14). On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 

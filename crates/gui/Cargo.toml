@@ -57,3 +57,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # Screenshots of the window with `Window::render_to_image`. This GPUI API is only in `test-support`.
 # Do not enable it for releases.
 screenshot = ["gpui/test-support", "gpui_platform/test-support"]
+
+[lints]
+workspace = true

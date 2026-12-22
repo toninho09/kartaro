@@ -20,3 +20,6 @@ anyhow.workspace = true
 [features]
 # Adds `--screenshot`, `--open` and cmd-shift-s in the GUI. For development and docs only.
 screenshot = ["kartaro-gui/screenshot"]
+
+[lints]
+workspace = true

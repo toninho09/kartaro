@@ -18,6 +18,12 @@ thiserror = "2"
 anyhow = "1"
 toml = "1"
 
+[workspace.lints.clippy]
+dbg_macro = "warn"
+redundant_clone = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

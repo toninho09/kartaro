@@ -1,5 +1,8 @@
 //! End-to-end MCP test: a real rmcp client talks to the server over an in-memory pipe.
 
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use std::path::PathBuf;
 use std::time::Duration;
 
