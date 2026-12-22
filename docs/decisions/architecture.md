@@ -174,3 +174,16 @@
 - **Decision**: `crates/core/src/platform/` and `crates/gui/src/platform/` have all the code that depends on the system. They are modules with free functions and constants that `cfg` selects, not traits: one binary has only one system. macOS and Linux share `unix/` in the core. The names tell the purpose (`spawn_tree`, `kill_tree`), so a system without process groups or signals can have them too. `make platform-check` is part of `make check`.
 - **Reason**: The human approved the plan (2026-12-22). A later Windows version must be a new module, not a search in the full project.
 - **Consequence**: There is no Windows code yet. The scripts of the agents stay `sh` scripts. The CLI, the MCP server and a second GUI use one client of the GUI socket (`gui_client.rs`). The screenshots and the answer window of macOS keep a `cfg` outside `platform`, with the comment `platform-check: allow`.
+
+## A-28 — Windows: shell, processes and socket
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**:
+  - The user selects the shell in `[windows] shell`: `git-bash` (default) or `powershell`. The agents and the check commands use it. `cmd.exe` is not an option, because a prompt with more than one line does not pass.
+  - PowerShell must be 7.3 or later. The older versions change the quotes in the arguments of a program.
+  - When the selected shell does not exist, the start gives an error. Kartaro does not use the other shell.
+  - "Stop" ends all the processes of an agent at once. Windows cannot ask a process without a window to end.
+  - The GUI socket stays a Unix socket (`gui.sock`). Windows 10 1803 and later have them.
+  - A double click starts Kartaro again without a console window. The hidden console stays, so `git` opens no window.
+- **Reason**: The human approved the plan and asked for the choice of the shell (2026-12-22). A silent change of the shell can run a check command that is for the other one.
+- **Consequence**: A project has one check command, so it must work in the selected shell. An agent has no time to save its work at a stop. New dependencies, only for Windows: `dunce`, `sysinfo`, `uds_windows` and `windows-sys`.

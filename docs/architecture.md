@@ -46,6 +46,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 - The other modules call `platform` and do not name a system. `make platform-check` finds code that breaks this rule. The comment `platform-check: allow` permits the next line.
 - The names tell what the caller wants, for example `kill_tree`, not how the system does it.
 - `platform` has no business rules.
+- `windows/` is experimental (A-28). A process tree is a job object. A different Kartaro process has no handle of the job, so it follows the parents of the processes. `posix_script.rs` has the script that `unix/` and Git Bash share.
 
 ## Processes
 
@@ -163,6 +164,8 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 - `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread.
 - `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume`, `continue`, `plan`, `plan_changes` and `plan_continue`. A missing or empty value uses the text of Kartaro. `{ref}` is the card. `plan` and `plan_changes` have `{goal}`, `{plan}` and `{project}`.
 - `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses the prompt `task`. The Settings window changes the prompts.
+
+- `[windows]` has the options that only Windows uses (A-28). `shell` is `git-bash` (default) or `powershell`.
 
 - No file: the default values.
 - A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back.

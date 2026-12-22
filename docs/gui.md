@@ -404,6 +404,16 @@ The GUI runs on Wayland and X11 (G-95). The differences from macOS:
 - "Run agent" in a terminal window opens `$TERMINAL`, or the first known terminal app that is installed.
 - GPUI 0.3 cannot save a window image on Linux, so the X server gives the pixels (T-18). `make shot` and `make docs-shots` use X11, also in a Wayland session (XWayland). The screenshot shortcut works only when the board uses X11.
 
+## Windows
+
+The support is experimental (A-28). The differences from macOS:
+
+- `ctrl` replaces `cmd` in the shortcuts, as on Linux. The terminal has the same rules for `ctrl`.
+- There is no tray icon, no notification, no sound and no global shortcut yet. Settings does not show their options.
+- The close button quits the app. With running terminals, Kartaro asks first (G-87).
+- Settings → Agents → **Shell** selects Git Bash or PowerShell 7 for the agents and the check commands. "New terminal" opens Windows PowerShell.
+- "Run agent" in a terminal window opens Windows Terminal, or a console window without it.
+
 ## Menu bar and Dock
 
 This section is for macOS.

@@ -53,6 +53,15 @@ On Arch Linux, put the `PKGBUILD` of the release in an empty folder and run `mak
 
 The binary needs a Vulkan driver and the libraries `libxkbcommon-x11`, `libxcb`, `fontconfig` and `libwayland-client`. Most desktops have them.
 
+### Windows (experimental)
+
+There is no release for Windows yet. Build Kartaro from source.
+
+- Install [Git for Windows](https://git-scm.com/download/win). Kartaro runs the agents and the check commands in its Git Bash.
+- To use PowerShell, install PowerShell 7.3 or later and select it in Settings → Agents → **Shell**. Windows PowerShell 5.1 is not sufficient. The check command of each project must then work in PowerShell.
+- `kartaro doctor` tells when the selected shell does not exist.
+- "Stop" ends an agent at once. The agent has no time to save its work.
+
 ### From source
 
 1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`, because GPUI 0.3 needs Rust 1.101; rustup installs it at the first command.
