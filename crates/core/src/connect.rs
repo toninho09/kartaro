@@ -606,13 +606,15 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Writes an executable shell script `name` in `dir`.
+    /// Writes an executable shell script `name` in `dir`. A shell writes it: when this process has the file
+    /// open, a process that another test starts can keep it open, and Linux then refuses to run it
+    /// (`Text file busy`).
     #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let file = dir.join(name);
-        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let write = "printf '#!/bin/sh\\n%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"";
+        let status = Command::new("/bin/sh").args(["-c", write, "sh"]).arg(&file).arg(body).status();
+        assert!(status.unwrap().success());
         file
     }
 
@@ -626,7 +628,8 @@ mod tests {
         let failed = script(&home, "failed", "echo 'kartaro exists' >&2\necho 'second line' >&2\nexit 1");
         assert_eq!(register(&claude, &failed, "/bin/kartaro", "/usr/bin:/bin"), Err("kartaro exists".into()));
         let silent = script(&home, "silent", "exit 3");
-        assert!(register(&claude, &silent, "/bin/kartaro", "/usr/bin:/bin").unwrap_err().contains('3'));
+        let error = register(&claude, &silent, "/bin/kartaro", "/usr/bin:/bin").unwrap_err();
+        assert!(error.contains('3'), "{error}");
         assert!(register(&claude, &home.join("missing"), "/bin/kartaro", "").is_err());
         std::fs::remove_dir_all(&home).unwrap();
     }
