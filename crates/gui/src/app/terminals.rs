@@ -22,6 +22,7 @@ use kartaro_core::config::RunMode;
 use super::detail::RunTarget;
 use super::dialogs::DialogSpec;
 use super::palette::Cmd;
+use super::plan::PlanTab;
 use super::{KartaroApp, tooltip_text};
 use crate::terminal::{self, TerminalEvent, TerminalSession};
 use crate::theme;
@@ -142,6 +143,11 @@ impl KartaroApp {
     /// Shows the terminal `id` in the main area and gives it the focus.
     pub(crate) fn show_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.terminal(id, cx) else { return };
+        // The terminal of an open plan shows on the page of the plan (G-113).
+        if let Some(plan) = session.read(cx).plan.filter(|id| self.plans.iter().any(|p| p.id == *id)) {
+            return self.open_plan(plan, PlanTab::Agent, window, cx);
+        }
+        self.close_plan_page(cx);
         // A dialog that stays open (for example "Discard changes?") keeps the focus.
         if !window.has_active_dialog(cx) {
             session.read(cx).focus_handle().clone().focus(window, cx);
@@ -151,15 +157,16 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Shows the board again in the main area.
+    /// Shows the board again in the main area, in place of a terminal or a plan.
     pub(super) fn hide_terminal(&mut self, cx: &mut Context<Self>) {
         self.terminal_open = None;
+        self.close_plan_page(cx);
         self.sync_terminal_visible(cx);
     }
 
     /// Sets `visible` of each terminal: the main area or the task dialog shows it (G-88, G-90).
     pub(super) fn sync_terminal_visible(&mut self, cx: &mut Context<Self>) {
-        let (main, dialog) = (self.terminal_open, self.dialog_terminal(cx));
+        let (main, dialog) = (self.terminal_open.or(self.plan_terminal(cx)), self.dialog_terminal(cx));
         for t in &self.terminals {
             t.update(cx, |s, cx| {
                 let shown = main == Some(s.id) || dialog == Some(s.id);
@@ -229,7 +236,7 @@ impl KartaroApp {
         }
     }
 
-    fn terminal(&self, id: u64, cx: &gpui::App) -> Option<Entity<TerminalSession>> {
+    pub(super) fn terminal(&self, id: u64, cx: &gpui::App) -> Option<Entity<TerminalSession>> {
         self.terminals.iter().find(|t| t.read(cx).id == id).cloned()
     }
 
@@ -257,7 +264,7 @@ impl KartaroApp {
         if self.terminal_open == Some(id) {
             self.hide_terminal(cx);
             if !window.has_active_dialog(cx) {
-                self.board_focus.focus(window, cx);
+                self.focus_main(window, cx);
             }
         }
         self.sync_terminal_visible(cx);
@@ -274,6 +281,7 @@ impl KartaroApp {
 
     /// Stops all terminals. The quit hook waits for the returned threads.
     pub(crate) fn shutdown_terminals(&mut self, cx: &mut Context<Self>) -> Vec<JoinHandle<()>> {
+        self.save_plan_page(cx);
         self.terminals.drain(..).filter_map(|t| t.update(cx, |s, _| s.shutdown())).collect()
     }
 
@@ -397,7 +405,7 @@ impl KartaroApp {
             let s = session.read(cx);
             let (id, title) = (s.id, s.title.to_string());
             let state = self.terminal_state(s, cx);
-            let open = self.terminal_open == Some(id);
+            let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
             let unseen = s.unseen() && !open && s.running();
             let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r).map(|t| (r.clone(), *t)));
             let tooltip = self.terminal_tooltip(s, state);
@@ -527,7 +535,7 @@ impl KartaroApp {
 
     /// The header row of a terminal: the state icon, the name, the state and "Close".
     /// `place` keeps the element IDs unique in the window.
-    fn terminal_header(
+    pub(super) fn terminal_header(
         &self,
         session: &Entity<TerminalSession>,
         place: &'static str,
@@ -541,7 +549,6 @@ impl KartaroApp {
             ElementId::NamedInteger(format!("terminal-header-state-{place}").into(), id),
             cx,
         );
-        let plan = self.ready_plan(s.plan);
         let muted = cx.theme().muted_foreground;
         h_flex()
             .flex_1()
@@ -551,13 +558,6 @@ impl KartaroApp {
             .child(div().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().min_w_0().truncate().text_xs().text_color(muted).child(state))
             .child(div().flex_1())
-            .children(plan.map(|plan| {
-                Button::new("terminal-draft")
-                    .label("Open draft")
-                    .primary()
-                    .small()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.open_draft(plan, window, cx)))
-            }))
             .child(
                 Button::new(ElementId::NamedInteger(format!("terminal-close-{place}").into(), id))
                     .label("Close")

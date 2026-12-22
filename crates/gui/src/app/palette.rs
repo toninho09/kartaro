@@ -106,7 +106,7 @@ const ROW_H: f32 = 34.;
 impl KartaroApp {
     pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
-        self.board_focus.focus(window, cx);
+        self.focus_main(window, cx);
         let selected = self.selected().map(|t| (t.reference.clone(), t.human));
         match cmd {
             Cmd::Move(status) => {
@@ -357,7 +357,7 @@ impl KartaroApp {
             .bg(theme.overlay)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.palette = None;
-                this.board_focus.focus(window, cx);
+                this.focus_main(window, cx);
                 cx.notify();
             }))
             .child(

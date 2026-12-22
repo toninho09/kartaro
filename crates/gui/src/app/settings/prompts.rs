@@ -25,6 +25,10 @@ fn describe(kind: PromptKind) -> (&'static str, &'static str) {
         PromptKind::Resume => {
             ("Continue", "Goes after the prompt when an agent starts again on the same card. {ref} is the card.")
         }
+        PromptKind::PlanChanges => (
+            "Changes to a plan",
+            "For \"Ask for changes\" on the page of a plan. {plan} is the number of the plan. The agent must call get_plan and propose_plan.",
+        ),
         PromptKind::Plan => (
             "Plan with agent",
             "{goal} is your goal, {plan} is the number of the plan, {project} is the project. The agent must call propose_plan.",
@@ -37,7 +41,7 @@ impl KartaroApp {
         use PromptKind::*;
         let general = self.prompt_rows(&[Task], cx);
         let workflow = self.prompt_rows(&[Work, Changes, Review, Resume], cx);
-        let plan = self.prompt_rows(&[Plan], cx);
+        let plan = self.prompt_rows(&[Plan, PlanChanges], cx);
         let mut groups = vec![
             settings_group(IconName::Bot.into(), "Cards", general, cx),
             settings_group(

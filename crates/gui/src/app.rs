@@ -90,6 +90,7 @@ macro_rules! secondary {
 pub fn bindings() -> Vec<KeyBinding> {
     // A text field in the board (the search of Archived, G-92) gets its keys, not the shortcuts.
     let board = Some("Board && !Input");
+    let plan = Some("Plan && !Input && !Terminal");
     #[allow(unused_mut)]
     let mut bindings = vec![
         KeyBinding::new("k", Up, board),
@@ -111,6 +112,13 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("x", SelectCard, board),
         KeyBinding::new("?", Help, board),
         KeyBinding::new(secondary!("/"), Help, None),
+        KeyBinding::new("up", Up, plan),
+        KeyBinding::new("down", Down, plan),
+        KeyBinding::new("left", Left, plan),
+        KeyBinding::new("right", Right, plan),
+        KeyBinding::new("space", SelectCard, plan),
+        KeyBinding::new("enter", OpenDetail, plan),
+        KeyBinding::new("?", Help, plan),
         KeyBinding::new("up", Up, Some("Palette")),
         KeyBinding::new("down", Down, Some("Palette")),
         KeyBinding::new("escape", Close, None),
@@ -251,12 +259,13 @@ pub struct KartaroApp {
     /// The cards in review that have a branch to merge (P-34).
     review_branches: HashMap<i64, CardBranch>,
     merge_form: Option<merge::MergeForm>,
-    /// The open plans (P-35), the goal dialog and the draft dialog.
+    /// The open plans (P-35), the goal dialog and the page of a plan.
     plans: Vec<kartaro_core::Plan>,
     /// The revision of each open plan at the last read. A higher revision sends a notification.
     plan_revisions: Option<HashMap<i64, i64>>,
     goal_form: Option<plan::GoalForm>,
-    draft: Option<plan::DraftForm>,
+    /// The plan that the main area shows in place of the board (G-113).
+    plan_page: Option<plan::PlanPage>,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
@@ -621,7 +630,7 @@ impl KartaroApp {
             plans: Vec::new(),
             plan_revisions: None,
             goal_form: None,
-            draft: None,
+            plan_page: None,
             failed_runs: None,
             title_input,
             tags_input,
@@ -1082,13 +1091,19 @@ impl KartaroApp {
 
     /// Esc closes the palette or clears the batch selection. The dialogs close themselves on Esc.
     fn on_close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
+        // `Close` comes before the Esc of an open menu. The propagation gives the key to the menu.
+        if window.context_stack().iter().any(|c| c.contains("PopupMenu")) {
+            return cx.propagate();
+        }
         if self.palette.is_some() {
             self.palette = None;
         } else if !self.selection.is_empty() {
             self.selection.clear();
             self.confirm_delete_selection = false;
+        } else if self.plan_page.is_some() && self.terminal_open.is_none() {
+            return self.leave_plan_page(window, cx);
         }
-        self.board_focus.focus(window, cx);
+        self.focus_main(window, cx);
         cx.notify();
     }
 }
@@ -1119,8 +1134,8 @@ impl Render for KartaroApp {
             });
         }
         let sidebar = self.render_sidebar(cx);
-        // An open terminal takes the place of the board (G-87).
-        let main = match self.render_terminal_main(cx) {
+        // An open terminal or an open plan takes the place of the board (G-87, G-113).
+        let main = match self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx)) {
             Some(terminal) => terminal,
             None => {
                 let header = self.render_header(cx);

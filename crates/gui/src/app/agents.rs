@@ -96,7 +96,7 @@ impl KartaroApp {
 
     /// The headless runs to read, and the last lines of the terminals. `None` when the view is not open.
     fn output_sources(&self, cx: &gpui::App) -> Option<(Vec<i64>, HashMap<Source, String>)> {
-        if self.scope != Some(Scope::Agents) || self.terminal_open.is_some() {
+        if self.scope != Some(Scope::Agents) || self.terminal_open.is_some() || self.plan_page.is_some() {
             return None;
         }
         let runs = self.board_runs.values().filter(|r| r.headless).map(|r| r.id).collect();

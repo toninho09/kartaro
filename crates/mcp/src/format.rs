@@ -299,14 +299,10 @@ pub fn plan(p: &Plan) -> String {
         if d.skip {
             s.push_str(" (the human left this task out: it will not be created)");
         }
-        match d.origin.and_then(|n| p.items.get(n - 1)) {
-            None => s.push_str(" (added by the human)"),
-            Some(old)
-                if (&old.title, &old.description, &old.steps) != (&item.title, &item.description, &item.steps) =>
-            {
-                s.push_str(" (changed by the human)");
-            }
-            Some(_) => {}
+        if d.origin.is_none() {
+            s.push_str(" (added by the human)");
+        } else if draft.edited(p, i) {
+            s.push_str(" (changed by the human)");
         }
         if !item.description.trim().is_empty() {
             let _ = write!(s, "\n{}", item.description.trim());

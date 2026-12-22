@@ -1,0 +1,340 @@
+//! The panel at the right of the stages (G-113): the selected card, the whole plan, or the terminal
+//! of the agent.
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, FontWeight, Hsla, div};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, Textarea};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::tab::{Tab, TabBar};
+use gpui_component::text::TextView;
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::plan::{Change, can_wait, remove_item, swap_items};
+use kartaro_core::{Plan, PlanItem};
+
+use super::super::board::pill;
+use super::super::{KartaroApp, priority_bars, section_label};
+use super::page::{ItemInputs, PlanTab};
+use crate::theme;
+use crate::theme::px;
+
+const TABS: [(PlanTab, &str); 3] = [(PlanTab::Card, "Card"), (PlanTab::Plan, "Plan"), (PlanTab::Agent, "Agent")];
+
+impl KartaroApp {
+    pub(super) fn render_plan_panel(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
+        let Some(page) = &self.plan_page else { return div().into_any_element() };
+        let app = cx.entity().downgrade();
+        let tabs = TabBar::new("plan-tabs")
+            .underline()
+            .small()
+            .selected_index(TABS.iter().position(|(tab, _)| *tab == page.tab).unwrap_or(0))
+            .children(TABS.map(|(_, label)| Tab::new().label(label)))
+            .on_click(move |ix: &usize, window, cx| {
+                let Some((tab, _)) = TABS.get(*ix) else { return };
+                let _ = app.update(cx, |this, cx| this.select_plan_tab(*tab, window, cx));
+            });
+        let scroll = |id: &'static str, content: AnyElement| {
+            div().id(id).size_full().overflow_y_scroll().p_4().child(content).into_any_element()
+        };
+        let body = match page.tab {
+            PlanTab::Card => scroll("plan-panel-card", self.render_plan_card_tab(plan, cx)),
+            PlanTab::Plan => scroll("plan-panel-plan", self.render_plan_whole_tab(plan, cx)),
+            PlanTab::Agent => self.render_plan_terminal(plan.id, cx),
+        };
+        v_flex()
+            .size_full()
+            .child(div().flex_none().px_2().child(tabs))
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
+    }
+
+    /// The terminal of the agent of the plan.
+    pub(super) fn render_plan_terminal(&self, id: i64, cx: &mut Context<Self>) -> AnyElement {
+        let Some(session) = self.terminal_of_plan(id, cx).and_then(|id| self.terminal(id, cx)) else {
+            return div()
+                .p_4()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child("The terminal of the agent is closed. \"Ask for changes\" starts the agent again.")
+                .into_any_element();
+        };
+        let header = self.terminal_header(&session, "plan", cx).flex_none().px_3().py_1();
+        v_flex().size_full().child(header).child(div().flex_1().min_h_0().child(session)).into_any_element()
+    }
+
+    fn render_plan_card_tab(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
+        let Some((page, d)) = self.plan_page.as_ref().and_then(|p| Some((p, p.draft.items.get(p.selected)?))) else {
+            return div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child("The plan has no cards.")
+                .into_any_element();
+        };
+        let i = page.selected;
+        let muted = cx.theme().muted_foreground;
+        let editing = page.edit.is_some();
+        // A move exchanges the card with its neighbor of the same stage.
+        let grid = page.grid();
+        let stage = grid.iter().position(|rows| rows.contains(&i)).unwrap_or(0);
+        let rows = grid.get(stage).cloned().unwrap_or_default();
+        let at = rows.iter().position(|n| *n == i).unwrap_or(0);
+        let (above, below) = (at.checked_sub(1).map(|n| rows[n]), rows.get(at + 1).copied());
+        let app = cx.entity().downgrade();
+        let menu =
+            Button::new("plan-card-menu").icon(IconName::Ellipsis).ghost().small().tooltip("More").dropdown_menu(
+                move |mut menu, _, _| {
+                    for (label, other) in [("Move up", above), ("Move down", below)] {
+                        let app = app.clone();
+                        menu = menu.item(PopupMenuItem::new(label).disabled(other.is_none()).on_click(
+                            move |_, window, cx| {
+                                let Some(other) = other else { return };
+                                let _ = app.update(cx, |this, cx| {
+                                    this.change_plan_list(other, window, cx, |items| swap_items(items, i, other));
+                                });
+                            },
+                        ));
+                    }
+                    let app = app.clone();
+                    menu.item(PopupMenuItem::new("Remove the card").on_click(move |_, window, cx| {
+                        let _ = app.update(cx, |this, cx| {
+                            this.change_plan_list(i, window, cx, |items| remove_item(items, i));
+                        });
+                    }))
+                },
+            );
+        let top = h_flex()
+            .gap_1()
+            .child(div().flex_1().text_xs().text_color(muted).child(format!("Card {} · Stage {}", i + 1, stage + 1)))
+            .child(if editing {
+                Button::new("plan-edit-done").label("Done").outline().small().on_click(cx.listener(
+                    |this, _, window, cx| {
+                        if let Some(page) = &mut this.plan_page {
+                            page.edit = None;
+                        }
+                        this.focus_main(window, cx);
+                        cx.notify();
+                    },
+                ))
+            } else {
+                Button::new("plan-edit")
+                    .label("Edit")
+                    .icon(Icon::new(Lucide::Pencil))
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.edit_plan_card(window, cx)))
+            })
+            .child(menu);
+        let content = match &page.edit {
+            Some(inputs) => self.render_plan_fields(inputs, i, cx),
+            None => self.render_plan_reading(i, &d.item, cx),
+        };
+        let changed = match page.change_of(plan, i) {
+            Some(Change::Changed(n)) => plan.previous.get(n).zip(d.origin.and_then(|o| plan.items.get(o - 1))),
+            _ => None,
+        };
+        let changed = changed.map(|(before, after)| {
+            section(
+                "What the agent changed",
+                diff_lines(&lines(before, &plan.previous), &lines(after, &plan.items), cx),
+                cx,
+            )
+        });
+        v_flex()
+            .gap_4()
+            .child(top)
+            .child(content)
+            .children(changed)
+            .child(section("Comment for the agent", Textarea::new(&page.comment).into_any_element(), cx))
+            .into_any_element()
+    }
+
+    /// The card as text.
+    fn render_plan_reading(&self, i: usize, item: &PlanItem, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let empty = item.title.trim().is_empty();
+        let needed: Vec<usize> = self.plan_page.as_ref().map_or(Vec::new(), |p| {
+            let items = p.draft.items.iter().enumerate();
+            items.filter(|(_, d)| d.item.waits_on.contains(&(i + 1))).map(|(n, _)| n + 1).collect()
+        });
+        let description = if item.description.trim().is_empty() {
+            div().text_sm().text_color(muted).child("No description.").into_any_element()
+        } else {
+            div()
+                .text_sm()
+                .child(TextView::markdown(("plan-description", i), item.description.clone()).selectable(true))
+                .into_any_element()
+        };
+        let steps = v_flex().gap_1().children(item.steps.iter().map(|step| {
+            h_flex()
+                .items_start()
+                .gap_2()
+                .text_sm()
+                .child(Icon::new(Lucide::Circle).xsmall().mt(px(4.)).text_color(muted))
+                .child(div().flex_1().min_w_0().child(step.clone()))
+        }));
+        v_flex()
+            .gap_4()
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(empty, |d| d.text_color(muted))
+                            .child(if empty { "No title".to_string() } else { item.title.clone() }),
+                    )
+                    .when(item.priority.is_some() || !item.tags.is_empty(), |d| {
+                        d.child(
+                            h_flex()
+                                .gap_1p5()
+                                .flex_wrap()
+                                .children(item.priority.map(|p| priority_bars(p, cx)))
+                                .children(item.tags.iter().map(|t| pill(t.clone().into(), theme::tag_color(t)))),
+                        )
+                    }),
+            )
+            .child(description)
+            .when(!item.steps.is_empty(), |d| d.child(section("Steps", steps.into_any_element(), cx)))
+            .when(!item.waits_on.is_empty(), |d| {
+                d.child(section("Waits for", self.plan_links("waits", &item.waits_on, cx), cx))
+            })
+            .when(!needed.is_empty(), |d| d.child(section("Needed by", self.plan_links("needed", &needed, cx), cx)))
+            .into_any_element()
+    }
+
+    /// The cards at `positions`. A click selects the card.
+    fn plan_links(&self, id: &'static str, positions: &[usize], cx: &mut Context<Self>) -> AnyElement {
+        let (muted, hover) = (cx.theme().muted_foreground, cx.theme().muted);
+        let radius = cx.theme().radius;
+        let items = self.plan_page.as_ref().map(|p| p.draft.items.as_slice()).unwrap_or_default();
+        v_flex()
+            .gap_0p5()
+            .children(positions.iter().filter_map(|n| items.get(n - 1).map(|d| (*n, d))).map(|(n, d)| {
+                h_flex()
+                    .id((id, n))
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded(radius)
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover))
+                    .text_sm()
+                    .child(div().flex_none().text_xs().text_color(muted).child(n.to_string()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when(d.skip, |s| s.line_through().text_color(muted))
+                            .child(d.item.title.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| this.select_plan_card(n - 1, window, cx)))
+            }))
+            .into_any_element()
+    }
+
+    /// The fields of the card.
+    fn render_plan_fields(&self, inputs: &ItemInputs, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let items = self.plan_page.as_ref().map(|p| p.draft.items.as_slice()).unwrap_or_default();
+        let Some(item) = items.get(i).map(|d| &d.item) else { return div().into_any_element() };
+        let priorities =
+            h_flex().gap_1().children([None, Some(0), Some(1), Some(2), Some(3)].into_iter().map(|p: Option<u8>| {
+                let picked = item.priority == p;
+                Button::new(("plan-priority", p.map_or(9, usize::from)))
+                    .label(p.map_or("None".to_string(), |p| format!("P{p}")))
+                    .xsmall()
+                    .when(picked, |b| b.primary())
+                    .when(!picked, |b| b.outline())
+                    .on_click(cx.listener(move |this, _, _, cx| this.change_plan_item(cx, i, |d| d.item.priority = p)))
+            }));
+        // A card that would make a cycle is not in the list.
+        let waits = h_flex().gap_1().flex_wrap().children(
+            (1..=items.len()).filter(|n| item.waits_on.contains(n) || can_wait(items, i, n - 1)).map(|n| {
+                let on = item.waits_on.contains(&n);
+                Button::new(("plan-wait", n))
+                    .label(n.to_string())
+                    .xsmall()
+                    .when(on, |b| b.primary())
+                    .when(!on, |b| b.outline())
+                    .tooltip(items[n - 1].item.title.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_plan_item(cx, i, |d| match d.item.waits_on.iter().position(|x| *x == n) {
+                            Some(at) => drop(d.item.waits_on.remove(at)),
+                            None => d.item.waits_on.push(n),
+                        })
+                    }))
+            }),
+        );
+        v_flex()
+            .gap_3()
+            .child(section("Title", Input::new(&inputs.title).into_any_element(), cx))
+            .child(section("Description", Textarea::new(&inputs.description).into_any_element(), cx))
+            .child(section("Steps", Textarea::new(&inputs.steps).into_any_element(), cx))
+            .child(section("Tags", Input::new(&inputs.tags).into_any_element(), cx))
+            .child(section("Priority", priorities.into_any_element(), cx))
+            .when(items.len() > 1, |d| d.child(section("Waits for", waits.into_any_element(), cx)))
+            .into_any_element()
+    }
+
+    /// The goal, the comment on the whole plan and the cards that the last draft does not have.
+    fn render_plan_whole_tab(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
+        let Some(page) = &self.plan_page else { return div().into_any_element() };
+        let removed = plan.changes().1;
+        let gone = v_flex().gap_2().children(removed.iter().filter_map(|n| plan.previous.get(*n)).map(|item| {
+            v_flex().child(div().text_sm().line_through().child(item.title.clone())).child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .line_clamp(3)
+                    .text_ellipsis()
+                    .child(item.description.clone()),
+            )
+        }));
+        v_flex()
+            .gap_4()
+            .child(section("Goal", div().text_sm().child(plan.goal.clone()).into_any_element(), cx))
+            .child(section("Comment on the whole plan", Textarea::new(&page.notes).into_any_element(), cx))
+            .when(!removed.is_empty(), |d| d.child(section("Removed in the last draft", gone.into_any_element(), cx)))
+            .into_any_element()
+    }
+}
+
+fn section(label: &'static str, content: AnyElement, cx: &gpui::App) -> AnyElement {
+    v_flex().gap_1p5().child(section_label(label, cx)).child(content).into_any_element()
+}
+
+/// The text of a card, one fact on each line, to compare two drafts.
+fn lines(item: &PlanItem, all: &[PlanItem]) -> Vec<String> {
+    let mut lines = vec![item.title.clone()];
+    lines.extend(item.priority.map(|p| format!("Priority P{p}")));
+    if !item.tags.is_empty() {
+        lines.push(format!("Tags {}", item.tags.join(", ")));
+    }
+    lines.extend(item.waits_on.iter().filter_map(|n| all.get(n - 1)).map(|d| format!("Waits for {}", d.title)));
+    lines.extend(item.description.lines().filter(|l| !l.trim().is_empty()).map(str::to_string));
+    lines.extend(item.steps.iter().map(|s| format!("Step: {s}")));
+    lines
+}
+
+/// The lines that are only in `before`, then the lines that are only in `after`.
+fn diff_lines(before: &[String], after: &[String], cx: &gpui::App) -> AnyElement {
+    let row = |sign: &'static str, text: &String, color: Hsla| {
+        h_flex()
+            .items_start()
+            .gap_2()
+            .px_2()
+            .bg(color.opacity(0.1))
+            .child(div().flex_none().text_color(color).child(sign))
+            .child(div().flex_1().min_w_0().child(text.clone()))
+    };
+    let (red, green) = (cx.theme().danger, theme::hex(theme::GREEN));
+    v_flex()
+        .text_xs()
+        .rounded(cx.theme().radius)
+        .overflow_hidden()
+        .children(before.iter().filter(|l| !after.contains(l)).map(|l| row("−", l, red)))
+        .children(after.iter().filter(|l| !before.contains(l)).map(|l| row("+", l, green)))
+        .into_any_element()
+}

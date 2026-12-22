@@ -141,7 +141,7 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 - `floating_x` and `floating_y` keep the position of the floating card window (G-48). The GUI writes them at quit and uses them only when the window crosses a display.
 - `sounds` turns the system sounds on or off (G-42). The default is `false`. The Settings window changes it.
 - `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread.
-- `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume` and `plan`. A missing or empty value uses the text of Kartaro. `{ref}` is the card. `plan` has `{goal}`, `{plan}` and `{project}`.
+- `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume`, `plan` and `plan_changes`. A missing or empty value uses the text of Kartaro. `{ref}` is the card. `plan` and `plan_changes` have `{goal}`, `{plan}` and `{project}`.
 - `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses the prompt `task`. The Settings window changes the prompts.
 
 - No file: the default values.

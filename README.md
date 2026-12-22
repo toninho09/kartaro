@@ -283,6 +283,7 @@ The server `kartaro mcp` runs on stdio. The name of the agent (`clientInfo.name`
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `attachments?`, `code?` | Changes the task in one transaction. `code` sends a code round. `attachments` adds local files (10 MB each). |
 | `review_task` | `id`, `verdict` (`approve`/`changes`), `comment` | The verdict of a reviewer agent that the workflow started. |
 | `propose_plan` | `plan`, `tasks` (1–50) | Sends the draft of a plan. The human approves it before the cards exist. |
+| `get_plan` | `plan` | Reads a draft with the changes and the comments of the human. |
 | `heartbeat` | `reference` | Renews the lease of the claim for 2 h. Only the owner agent. |
 | `log` | `reference`, `text` | Adds a line to the work log of the task. The log is append-only. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (0–300) | Asks the human. The card goes to `awaiting_human`. Blocks until the answer or the timeout. |

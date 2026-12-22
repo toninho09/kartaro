@@ -210,3 +210,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The human gives a goal, and an agent in a terminal writes a draft of the cards. The board gets the cards only after the human approves the draft. All the cards are created in one transaction. There is no headless mode.
 - **Reason**: Decision of the human (2026-12-22). To write each card by hand is slow. With the workflow on, a card in Todo starts an agent, thus the human must see the plan first.
+
+## P-36 — The changes of the human in a plan stay
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro saves the changes and the comments of the human in a draft, apart from the draft of the agent. A request for changes sends that draft to the agent. The next draft replaces the changes only when the agent got all of them. The human can leave out cards.
+- **Reason**: Request of the human (2026-12-22). The changes were lost when the dialog closed, and the agent did not know them.

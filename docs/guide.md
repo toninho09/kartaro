@@ -72,8 +72,9 @@ The sidebar shows the state of each terminal: a green icon while it works, a mut
 
 1. Right click the project, then "Plan with agent…". Write the goal and select the agent.
 2. Answer its questions in the terminal. The agent needs the Kartaro tools (section 3).
-3. Click "Open draft". Change, remove or reorder the cards.
-4. Click "Create cards". Until then, the board does not change.
+3. The draft shows in stages. The cards of one stage can run at the same time. Select a card to read it. Edit it, clear its checkbox to leave it out, or add a card. Your changes save themselves.
+4. To get a better draft, write a comment on a card or on the plan, then click "Ask for changes". The new draft shows what changed.
+5. Click "Create … cards". Until then, the board does not change.
 
 ## 5. The work loop
 

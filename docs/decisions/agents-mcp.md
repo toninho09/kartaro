@@ -152,3 +152,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The tool `propose_plan(plan, tasks)` sends the full draft in one call. `waits_on` has positions in the list. It works only while the plan is `planning` or `ready`.
 - **Reason**: The cards have no ID before the approval. One call for the full draft keeps the draft complete, and a new call is a simple way to change it.
+
+## M-25 — `get_plan` gives the review of the human
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The tool `get_plan(plan)` gives the draft with the changes and the comments of the human. `propose_plan` gets `was`, the old position of a task. The terminal gets only one line that tells the agent to call `get_plan`.
+- **Reason**: A long text in a terminal can break the input of the agent CLI. With `was`, the page shows what changed also when the title is new.

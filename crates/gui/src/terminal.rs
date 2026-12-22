@@ -376,6 +376,19 @@ impl TerminalSession {
         self.input(paste_bytes(&text, bracketed), cx);
     }
 
+    /// Writes one line to the program as a paste, then Enter. Enter comes a moment later: a program
+    /// can read an Enter in the same block as a part of the paste.
+    pub fn send_line(&mut self, text: &str, cx: &mut Context<Self>) {
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
+        self.input(paste_bytes(&line, bracketed), cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let _ = this.update(cx, |this, cx| this.input(b"\r".to_vec(), cx));
+        })
+        .detach();
+    }
+
     fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.term.lock().selection_to_string() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));

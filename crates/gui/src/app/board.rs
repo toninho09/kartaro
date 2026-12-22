@@ -1146,7 +1146,7 @@ fn progress_line(t: &Task, since: i64, now: i64, id: &SharedString, cx: &gpui::A
 }
 
 /// A small rounded label in `color` on a tint of `color`, for tags (G-78).
-fn pill(text: SharedString, color: gpui::Hsla) -> gpui::Div {
+pub(super) fn pill(text: SharedString, color: gpui::Hsla) -> gpui::Div {
     div()
         .flex_none()
         .px_1p5()

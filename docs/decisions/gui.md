@@ -701,3 +701,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Settings has the page "Prompts" with all the default prompts. The changes are in `[prompts]` in `config.toml`. The order is: the text of the project (workflow) or of the agent, then the text of `[prompts]`, then the text of Kartaro. A text must keep its necessary fields: `{ref}`, or `{goal}` and `{plan}`. The prompts for one agent (G-46) move from the page "Agents" to this page.
 - **Reason**: Request of the human (2026-12-22). The same change in each project is slow. Without `{ref}` or `{plan}`, the agent does not know its card or its plan.
+
+## G-113 — Page of a plan with stages
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The draft of a plan is a page in place of the board, with one column for each stage of the dependencies, a panel and automatic save. It replaces the dialog of G-111. The stage comes from the dependencies, so a card has no drag and drop.
+- **Reason**: Decision of the human (2026-12-22). The list did not show the order and what can run at the same time, and a request for changes left the draft.

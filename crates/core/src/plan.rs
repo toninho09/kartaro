@@ -89,6 +89,16 @@ impl Draft {
         items.into_iter().map(|d| d.item).collect()
     }
 
+    /// `true` when the card `i` of the agent has a change of the human. Compares with the draft of
+    /// the same revision only.
+    pub fn edited(&self, plan: &Plan, i: usize) -> bool {
+        let Some(d) = self.items.get(i).filter(|_| self.revision == plan.revision) else { return false };
+        let Some(old) = d.origin.and_then(|n| plan.items.get(n - 1)) else { return false };
+        // The human can move the cards, so the dependencies compare by origin.
+        let origins: Vec<Option<usize>> = self.items.iter().map(|d| d.origin.map(|n| n - 1)).collect();
+        !same_card(old, &d.item, &origins)
+    }
+
     /// The number of comments for the agent.
     pub fn comments(&self) -> usize {
         let notes = usize::from(!self.notes.trim().is_empty());

@@ -99,7 +99,7 @@ Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog
 - **Prompts** (G-112): the texts that Kartaro gives to the agents. Each field shows the text in use. "Save" writes it in `[prompts]` in `config.toml`; "Use default" or an empty field gives the text of Kartaro again. A text without a necessary field, for example `{ref}`, gives an error and does not save.
   - **Cards**: "Work on a card", for "Run agent" and "Send to agent".
   - **Workflow**: "Author", "Changes", "Reviewer", and "Continue" (the text after the prompt when an agent starts again). The text in the Workflow page of a project wins.
-  - **Plans**: "Plan with agent".
+  - **Plans**: "Plan with agent" and "Changes to a plan".
   - **For one agent** (G-46): one field for each agent of the board (`Service::agents()`), in place of "Work on a card". "Save" writes `[agent_prompts]`.
 - **Terminals**: "Font size" (10 to 20 points, default 13, `[gui] terminal_font_size`) and "Idle after" (2 to 60 seconds, default 5, `[gui] terminal_idle_s`): after this time with no output, a terminal shows as idle, not as working (G-88). "Save" applies the value to the open terminals at once. A value out of the range gives an error and does not save.
 - **Sidebar**: the saved filters (G-85) and the project groups (G-93). Each line has "Move up", "Move down", "Change…" or "Rename…" and "Delete". A deleted group does not delete its projects. "New group…" adds a group. A dialog that this page opens goes back to Settings when you save.
@@ -452,13 +452,20 @@ Git runs on a background thread. The base branch is in Settings of the project �
 
 A row has the card (a click opens it), the last output line, the rule, the agent and the time. A headless run reads the end of its log. A terminal reads its screen. An external agent shows the progress text of its card (G-109), or for how long it gave no signal. The view reads the output each second on a background thread, only while it is open. An external agent has no "Stop": Kartaro does not control its process.
 
-## Plan with an agent (P-35, G-111)
+## Plan with an agent (P-35, G-113)
 
-`crates/gui/src/app/plan.rs`. "Plan with agent…" is in the menu of a project, in the palette and in the Todo column of a project with no cards. The project needs a linked folder.
+`crates/gui/src/app/plan/`. "Plan with agent…" is in the menu of a project, in the palette and in the Todo column of a project with no cards. The project needs a linked folder. The dialog (`goal.rs`) asks for the goal and the agent.
 
-1. The dialog asks for the goal and the agent. The agent opens in a terminal of Kartaro and can ask you questions there.
-2. When the draft is ready, "Open draft" shows in the header of the terminal and in "Waiting for me". The plan is in the count of "Waiting for me" until you create the cards or discard the plan.
-3. The draft lists the cards in their order. A click on a card opens its fields: title, description, steps (one on each line), tags, priority and "Waits for". The buttons of a row move or remove the card.
-4. "Create in" selects Todo or Backlog. A note shows when the workflow starts agents for the new cards.
+The page of the plan (`page.rs`) takes the place of the board. It opens when the plan starts, from "Waiting for me", and from the terminal of the agent in the sidebar. The plan is in the count of "Waiting for me" until you create the cards or discard the plan.
 
-"Ask for changes" opens the terminal. When the agent sends a new draft and you have changes, your changes stay, and "Replace my changes" shows the new draft. A plan that failed shows its reason with "Try again" and "Discard".
+- **While the agent makes the plan**: the goal and the terminal. The agent can ask you questions there.
+- **Stages** (`stages.rs`): one column for each stage. A card is one stage after the last card that it waits for. The cards of a stage *can* run at the same time; the workflow of the project has the real limit. A card shows its number, title, priority, tags and number of steps. The badges are "New" and "Changed" (by the agent, in the last draft), "Edited" and "Yours" (by you). The selected card shows its neighbors with a border and "Needed first" or "Waits for it".
+- **Checkbox of a card**: a card with no check is not created. A note tells which cards do not wait for it any more.
+- **Panel** (`panel.rs`): "Card" shows the card as text, "Edit" opens the fields, and "…" moves or removes the card. It also has the comment for the agent and what the agent changed. "Plan" has the whole goal, the comment on the whole plan and the cards that the last draft removed. "Agent" has the terminal.
+- **Save**: each change saves itself after 500 ms, and when the page closes or Kartaro quits. An error keeps the text on the screen.
+- **Ask for changes**: sends one line to the terminal of the agent (the prompt "Changes to a plan", G-112). The agent reads your changes and comments with `get_plan`. When the agent is closed, Kartaro starts it again.
+- **A new draft**: a note counts the new, changed and removed cards until "Got it". When you changed the draft after the request, your changes stay and "Use the new draft" replaces them.
+- **Create**: "Create in" selects Todo or Backlog. A note shows when the workflow can start agents for the cards of stage 1.
+- **A plan that failed** shows its reason with "Try again" and "Discard".
+
+Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the fields, `Esc` closes the fields, then the page.
