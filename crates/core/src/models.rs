@@ -213,7 +213,7 @@ mod tests {
         let defaults = AgentDefaults { models: vec!["a".into()], ..Default::default() };
         config.agent_defaults.insert("aider".into(), defaults);
         assert_eq!(models(&config, "aider").unwrap(), ["a"]);
-        assert!(models(&config, "claude").unwrap().contains(&"opus".to_string()));
+        assert!(models(&config, "claude").unwrap().iter().any(|m| m == "opus"));
         assert!(profiles("aider", Path::new("/")).unwrap().is_empty());
         assert!(ask("no-such-cli", &[], Path::new("/")).is_err());
         assert!(check_profile(&AgentChoice::of("opencode"), Path::new("/")).is_ok());
@@ -228,7 +228,7 @@ mod tests {
         std::fs::write(agents.join("b.md"), "no head").unwrap();
         std::fs::write(agents.join("c.txt"), "---\nname: text\n---\n").unwrap();
         assert_eq!(claude_profiles(&agents), ["kartaro-review"]);
-        assert!(profiles("claude", &dir).unwrap().contains(&"kartaro-review".to_string()));
+        assert!(profiles("claude", &dir).unwrap().iter().any(|p| p == "kartaro-review"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
