@@ -221,13 +221,13 @@ impl Service {
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot change the workflow".into()));
         }
-        for (name, value, min, max) in [
-            ("parallel runs", wf.max_parallel, 1, 16),
-            ("runs per card", wf.max_runs, 1, 100),
-            ("review rounds", wf.review_rounds, 0, 20),
+        for (name, value, range) in [
+            ("parallel runs", wf.max_parallel, PARALLEL_RANGE),
+            ("runs per card", wf.max_runs, RUNS_RANGE),
+            ("review rounds", wf.review_rounds, ROUNDS_RANGE),
         ] {
-            if !(min..=max).contains(&value) {
-                return Err(Error::Invalid(format!("{name} must be {min} to {max}")));
+            if !range.contains(&value) {
+                return Err(Error::Invalid(format!("{name} must be {} to {}", range.start(), range.end())));
             }
         }
         for kind in RuleKind::ALL {

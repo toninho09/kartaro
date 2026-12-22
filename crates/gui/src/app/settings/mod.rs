@@ -1,12 +1,13 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `project` (Project, Columns, Archived projects), `workflow` and `lists` (Sidebar).
+//! `agents`, `project` (Project, Columns, Archived projects), `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
 mod general;
 mod lists;
 mod project;
 mod workflow;
+mod workflow_flow;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, SharedString, div};

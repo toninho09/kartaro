@@ -103,9 +103,7 @@ Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog
   - **Agents**: the "Pause agents" switch (P-14: `next_task` gives no task of the project), the "Agents can finish" switch, the "WIP limit for Doing" number with "Save" (0 = no limit, P-17), and the "Check command" field with the time limit in seconds and "Save" (empty command = no check, P-29).
   - **Repositories**: the linked repositories and "Link repository folder…".
   - **Archive and delete**: "Archive" (the project leaves the sidebar and the lists; the tasks stay) and "Delete project…", which opens the delete dialog of G-93 (type the key to confirm; the tasks go away too).
-- **Workflow** (when a project board shows, G-103): the rules that start agents when cards move ([rule 19](business-rules.md#19-workflow)).
-  - **Card in Todo**, **Changes requested** and **Card in Review**: each has the switch "Start an agent", the agent, the mode (Terminal or Headless) and the prompt with "Save". When cards are ready, the switch shows how many agents start now and asks for "Turn on".
-  - **Limits**: "One at a time", "Same folder" or "Worktrees"; the maximum agents, the maximum runs of a card and the automatic review rounds, with "Save limits".
+- **Workflow** (when a project board shows, G-103, G-105): the rules that start agents when cards move ([rule 19](business-rules.md#19-workflow)). See [Workflow](#workflow).
 - **Columns** (when a project board shows): one checkbox for each of the 7 statuses and up/down arrows for the visible columns. A checked column is visible; the list order is the board order. A board keeps at least one visible column: the checkbox of the last visible column is disabled. A hidden column shows as a thin strip on the board (G-30). Each change saves `[gui.columns]` in `config.toml` for the project. The full default order removes the project key.
 - **Archived projects** (when a project is archived): each line shows the name and an "Unarchive" button.
 
@@ -322,6 +320,13 @@ A click on the notification does not open the task (G-26). The binary has no app
 A run of the workflow that fails also sends a notification, with the reason (G-103).
 
 ## Workflow
+
+The page Workflow of the settings has these parts (G-105, `settings/workflow.rs` and `settings/workflow_flow.rs`):
+
+- **Diagram** (G-106): the columns Todo, Doing, Review and Done. Each agent is in the column that starts it: "Author" (new card) and "Changes" (back from Review) in Todo, "Reviewer" in Review. Doing shows the number of authors that work, "Reviewer" shows its own number. The arrows are the moves of a card: an accent arrow needs no human. The way back tells who can ask for changes: you, or also the reviewer when "Review rounds" is 1 or more and "Reviewer" and "Changes" are on. A stage that is on has the accent color. A stage that is off is dashed. A click selects a stage.
+- **Options of the selected stage**: the switch, the agent, "Opens in" (terminal or headless) and the prompt, a field with more than one line. When cards are ready, the switch asks before it starts agents. A headless stage shows a note about permissions with a link to the Agents page.
+- **Limits**: the concurrency as three cards, and the numbers with "−" and "+". Each click saves.
+- A project with no linked folder shows "Link repository folder…" at the top.
 
 The board starts the agents of the workflow while it is open (`crates/gui/src/app/workflow.rs`). The work is in a background thread with its own database connection. It looks for changes each second, and does a full step at least each 5 seconds. A terminal rule opens a terminal under TERMINALS. It does not open a dialog and does not take the focus.
 

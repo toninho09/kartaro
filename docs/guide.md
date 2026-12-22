@@ -134,9 +134,9 @@ Set a check command to stop code that fails your checks: `kartaro project check 
 A workflow starts an agent when a card moves. You write the cards and approve the result.
 
 1. Right click the project → "Settings…" → "Workflow".
-2. In "Card in Todo", select the agent and the mode, then turn on "Start an agent". If cards are ready, Kartaro shows how many agents start and asks you first.
-3. Turn on "Changes requested" to start the author again after "Request changes".
-4. Turn on "Card in Review" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Automatic review rounds" to 1 or more.
+2. The diagram shows each agent in the column that starts it. Click "Author", select the agent and where it runs, then turn on its switch. If cards are ready, Kartaro shows how many agents start and asks you first.
+3. Turn on "Changes" to start the author again after "Request changes".
+4. Turn on "Reviewer" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Review rounds" to 1 or more.
 5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. You merge the branch.
 
 A headless agent cannot ask you for permissions. Set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". For example: `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.

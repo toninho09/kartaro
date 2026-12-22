@@ -198,6 +198,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-102 | 2026-12-21 | Accepted | Settings dialog of a project from the sidebar menu. |
 | G-103 | 2026-12-21 | Accepted | The workflow in the board: settings page, card marks, runs in the task dialog. |
 | G-104 | 2026-12-21 | Accepted | Checkbox to hide an agent in the menus and the commands. |
+| G-105 | 2026-12-21 | Changed | The page Workflow is a diagram of the columns and the stages. |
+| G-106 | 2026-12-21 | Accepted | The diagram shows each agent in the column that starts it. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

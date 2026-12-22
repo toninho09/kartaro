@@ -1,17 +1,21 @@
-//! The page Workflow of the project settings (P-32, G-103).
+//! The page Workflow of the project settings (P-32, G-103, G-105): the diagram of `workflow_flow`,
+//! the options of the selected stage, and the limits.
+
+use std::ops::RangeInclusive;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, Window, div};
+use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Input, InputState};
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::switch::Switch;
-use gpui_component::{Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::{Actor, Concurrency, RuleKind, Workflow};
+use kartaro_core::{Actor, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, RuleKind, Workflow};
 
-use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
+use super::workflow_flow::{stage_icon, stage_name};
+use super::{choice, page, rows, setting_block, settings_group};
 use crate::app::KartaroApp;
+use crate::theme;
 use crate::theme::px;
 
 /// The state of the page.
@@ -19,23 +23,23 @@ pub(in crate::app) struct WorkflowForm {
     /// The saved workflow of the edited project. The reload of Settings reads it.
     pub saved: Workflow,
     /// The prompt of each rule, in the order of `RuleKind::ALL`.
-    prompts: [Entity<InputState>; 3],
-    parallel: Entity<InputState>,
-    max_runs: Entity<InputState>,
-    rounds: Entity<InputState>,
+    prompts: [Entity<TextareaState>; 3],
+    /// The stage of the diagram that shows its options.
+    pub selected: RuleKind,
+    prompt_open: bool,
     /// The rule to turn on and the number of its cards. The user must confirm it.
     confirm: Option<(RuleKind, usize)>,
 }
 
 impl WorkflowForm {
     pub fn new(window: &mut Window, cx: &mut Context<KartaroApp>) -> Self {
-        let mut input = |text: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(text));
+        let mut input =
+            |text: &'static str| cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12).placeholder(text));
         Self {
             saved: Workflow::default(),
             prompts: RuleKind::ALL.map(|kind| input(kind.default_prompt())),
-            parallel: input("2"),
-            max_runs: input("5"),
-            rounds: input("0"),
+            selected: RuleKind::Work,
+            prompt_open: false,
             confirm: None,
         }
     }
@@ -58,14 +62,22 @@ impl KartaroApp {
         let form = &mut self.workflow_form;
         form.confirm = None;
         let wf = &form.saved;
-        let mut fields: Vec<_> =
-            RuleKind::ALL.iter().map(|k| (form.prompts[index(*k)].clone(), wf.rule(*k).prompt.clone())).collect();
-        fields.push((form.parallel.clone(), wf.max_parallel.to_string()));
-        fields.push((form.max_runs.clone(), wf.max_runs.to_string()));
-        fields.push((form.rounds.clone(), wf.review_rounds.to_string()));
-        for (input, value) in fields {
-            input.update(cx, |s, cx| s.set_value(value, window, cx));
+        for kind in RuleKind::ALL {
+            let value = wf.rule(kind).prompt.clone();
+            form.prompts[index(kind)].update(cx, |s, cx| s.set_value(value, window, cx));
         }
+        self.select_stage(RuleKind::Work, cx);
+    }
+
+    /// Shows the options of a stage. The prompt is open when the user wrote one.
+    pub(super) fn select_stage(&mut self, kind: RuleKind, cx: &mut Context<Self>) {
+        let form = &mut self.workflow_form;
+        if form.confirm.is_some_and(|(k, _)| k != kind) {
+            form.confirm = None;
+        }
+        form.selected = kind;
+        form.prompt_open = !form.saved.rule(kind).prompt.is_empty();
+        cx.notify();
     }
 
     /// Changes the workflow of the edited project and saves it.
@@ -81,9 +93,12 @@ impl KartaroApp {
         saved
     }
 
-    /// Turns a rule on or off. When cards are ready for it, the user confirms first.
-    fn toggle_rule(&mut self, kind: RuleKind, on: bool, cx: &mut Context<Self>) {
+    /// Turns a rule on or off and selects its stage. When cards are ready, the user confirms first.
+    pub(super) fn toggle_rule(&mut self, kind: RuleKind, on: bool, cx: &mut Context<Self>) {
         self.workflow_form.confirm = None;
+        if self.workflow_form.selected != kind {
+            self.select_stage(kind, cx);
+        }
         let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
         let count = if on { self.svc.count_rule_cards(&key, kind).unwrap_or_default() } else { 0 };
         if count > 0 {
@@ -93,42 +108,105 @@ impl KartaroApp {
         self.change_workflow(|wf| wf.rule_mut(kind).enabled = on, cx);
     }
 
-    fn save_workflow_numbers(&mut self, cx: &mut Context<Self>) {
-        let form = &self.workflow_form;
-        let read = |input: &Entity<InputState>| input.read(cx).value().trim().parse::<i64>();
-        let (Ok(parallel), Ok(max_runs), Ok(rounds)) = (read(&form.parallel), read(&form.max_runs), read(&form.rounds))
-        else {
-            return self.error("the limits must be numbers", cx);
-        };
-        let change = |wf: &mut Workflow| {
-            (wf.max_parallel, wf.max_runs, wf.review_rounds) = (parallel, max_runs, rounds);
-        };
-        if self.change_workflow(change, cx) {
-            self.notice("Saved the limits", cx);
-        }
+    /// The name of an agent in the UI.
+    pub(super) fn agent_label(&self, bin: &str) -> String {
+        self.config.all_agents().into_iter().find(|(b, _)| b == bin).map_or(bin.to_string(), |(_, name)| name)
     }
 
-    fn rule_group(&self, kind: RuleKind, cx: &mut Context<Self>) -> AnyElement {
+    /// The options of the selected stage.
+    fn stage_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let kind = self.workflow_form.selected;
         let i = index(kind);
         let rule = self.workflow_form.saved.rule(kind).clone();
-        let (title, icon, text) = match kind {
+        let text = match kind {
             RuleKind::Work => {
-                ("Card in Todo", Lucide::Play, "Starts the author when a card is in Todo and waits on no other card.")
+                "Starts when a card is in Todo and waits on no other card. Writes the code and moves the card to Review."
             }
             RuleKind::Changes => {
-                ("Changes requested", Lucide::Undo2, "Starts the author when a card goes from Review back to Todo.")
+                "Starts when a card goes from Review back to Todo. Reads the comments and changes the code."
             }
-            RuleKind::Review => (
-                "Card in Review",
-                Lucide::ScanSearch,
-                "Starts a reviewer. Its verdict is a comment; you approve the card.",
-            ),
+            RuleKind::Review => {
+                "Starts when a card goes to Review. Reads the code and writes a comment. You approve the card."
+            }
         };
-        let toggle = Switch::new(("rule-on", i))
-            .checked(rule.enabled)
-            .on_click(cx.listener(move |this, on: &bool, _, cx| this.toggle_rule(kind, *on, cx)));
-        let mut items = vec![setting_row("Start an agent", Some(text), toggle, cx)];
-        if let Some((_, count)) = self.workflow_form.confirm.filter(|(k, _)| *k == kind) {
+        let mut items = Vec::new();
+
+        // The agent of the rule stays in the list when it is hidden (G-104).
+        let mut agents = self.config.all_agents();
+        agents.retain(|(bin, _)| *bin == rule.agent || !self.config.hidden_agents.contains(bin));
+        if !agents.iter().any(|(bin, _)| *bin == rule.agent) {
+            agents.push((rule.agent.clone(), rule.agent.clone()));
+        }
+        let agent = h_flex().gap_1p5().flex_wrap().children(agents.into_iter().enumerate().map(|(n, (bin, name))| {
+            choice(("rule-agent", n), name, bin == rule.agent).on_click(cx.listener(move |this, _, _, cx| {
+                this.change_workflow(|wf| wf.rule_mut(kind).agent = bin.clone(), cx);
+            }))
+        }));
+        items.push(setting_block("Agent", None, agent, cx));
+
+        let modes = [("Terminal", Lucide::SquareTerminal, false), ("Headless", Lucide::FileText, true)];
+        let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (label, icon, headless))| {
+            choice(("rule-mode", n), label, rule.headless == headless).icon(Icon::new(icon)).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.change_workflow(|wf| wf.rule_mut(kind).headless = headless, cx);
+                },
+            ))
+        }));
+        let where_text = if rule.headless {
+            "No window. The output goes to a log file."
+        } else {
+            "A terminal in Kartaro. You can talk to the agent."
+        };
+        items.push(setting_block("Opens in", Some(where_text), mode, cx));
+
+        let open = self.workflow_form.prompt_open;
+        let mut prompt = v_flex().gap_1p5().py_2().child(
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("prompt-toggle")
+                        .label("Customize prompt")
+                        .icon(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.workflow_form.prompt_open ^= true;
+                            cx.notify();
+                        })),
+                )
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(if rule.prompt.is_empty() {
+                    "Default text"
+                } else {
+                    "Your text"
+                })),
+        );
+        if open {
+            let save = Button::new("rule-prompt").label("Save").outline().small().on_click(cx.listener(
+                move |this, _, _, cx| {
+                    let text = this.workflow_form.prompts[i].read(cx).value().to_string();
+                    if this.change_workflow(|wf| wf.rule_mut(kind).prompt = text, cx) {
+                        this.notice("Saved the prompt", cx);
+                    }
+                },
+            ));
+            prompt = prompt.child(Textarea::new(&self.workflow_form.prompts[i])).child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("{ref} is the card. Empty = the default text."),
+                    )
+                    .child(save),
+            );
+        }
+        items.push(prompt.into_any_element());
+
+        let accent = theme::hex(theme::ACCENT);
+        let confirm = self.workflow_form.confirm.filter(|(k, _)| *k == kind).map(|(_, count)| {
             let cards = if count == 1 { "1 card is".to_string() } else { format!("{count} cards are") };
             let buttons = h_flex()
                 .gap_2()
@@ -144,129 +222,241 @@ impl KartaroApp {
                         cx.notify();
                     },
                 )));
-            items.push(setting_row(format!("{cards} ready and will start agents now."), None, buttons, cx));
-        }
+            banner(Icon::new(stage_icon(kind)), format!("{cards} ready and will start agents now."), buttons, accent)
+        });
+        let permissions = rule.headless.then(|| {
+            let button = Button::new("open-agents").label("Open Agents settings").outline().small();
+            banner(
+                IconName::TriangleAlert.into(),
+                "A headless agent cannot ask for permissions. Its command must permit file changes.".into(),
+                button.on_click(cx.listener(|this, _, window, cx| this.open_settings_agents(window, cx))),
+                theme::question_color(),
+            )
+        });
 
-        // The agent of the rule stays in the list when it is hidden (G-104).
-        let mut agents = self.config.all_agents();
-        agents.retain(|(bin, _)| *bin == rule.agent || !self.config.hidden_agents.contains(bin));
-        let label = agents.iter().find(|(bin, _)| *bin == rule.agent).map_or(rule.agent.clone(), |(_, n)| n.clone());
-        let weak = cx.entity().downgrade();
-        let current = rule.agent.clone();
-        let agent =
-            Button::new(("rule-agent", i)).label(label).icon(IconName::ChevronDown).outline().small().dropdown_menu(
-                move |mut menu, _, _| {
-                    for (bin, name) in &agents {
-                        let (weak, bin) = (weak.clone(), bin.clone());
-                        menu = menu.item(PopupMenuItem::new(name.clone()).checked(bin == current).on_click(
-                            move |_, _, cx| {
-                                let bin = bin.clone();
-                                let _ = weak.update(cx, |this, cx| {
-                                    this.change_workflow(|wf| wf.rule_mut(kind).agent = bin, cx);
-                                });
-                            },
-                        ));
-                    }
-                    menu
-                },
-            );
-        items.push(setting_row("Agent", None, agent, cx));
+        let t = cx.theme();
+        v_flex()
+            .rounded(t.radius_lg)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.muted.opacity(0.5))
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .px_3()
+                    .py_2p5()
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(
+                        div()
+                            .size(px(30.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.))
+                            .bg(accent.opacity(0.14))
+                            .child(Icon::new(stage_icon(kind)).small().text_color(accent)),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(stage_name(kind)))
+                            .child(div().text_xs().text_color(t.muted_foreground).child(text)),
+                    )
+                    .child(
+                        Switch::new(("rule-on", i))
+                            .checked(rule.enabled)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| this.toggle_rule(kind, *on, cx))),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .px_3()
+                    .py_1()
+                    .children(confirm.map(|b| div().py_2().child(b)))
+                    .child(rows(items, cx))
+                    .children(permissions.map(|b| div().pb_2().child(b))),
+            )
+            .into_any_element()
+    }
 
-        let mode = h_flex().gap_1().children([("Terminal", false), ("Headless", true)].map(|(label, headless)| {
-            choice((if headless { "rule-headless" } else { "rule-terminal" }, i), label, rule.headless == headless)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_workflow(|wf| wf.rule_mut(kind).headless = headless, cx);
-                }))
-        }));
-        items.push(setting_row("Mode", Some("A terminal in Kartaro, or no window and a log file."), mode, cx));
-
-        let prompt = h_flex()
+    /// The three choices of `Concurrency`, one card for each.
+    fn concurrency_cards(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.workflow_form.saved.concurrency;
+        let accent = theme::hex(theme::ACCENT);
+        let (border, muted, muted_fg, radius, background) = {
+            let t = cx.theme();
+            (t.border, t.muted, t.muted_foreground, t.radius_lg, t.background)
+        };
+        let options = [
+            ("One at a time", Lucide::ListOrdered, Concurrency::Sequential, "The next card waits for its turn."),
+            ("Same folder", Lucide::Layers, Concurrency::Parallel, "Agents can change the same files."),
+            (
+                "Worktrees",
+                Lucide::GitBranch,
+                Concurrency::Worktree,
+                "Each card has its own folder and branch. You merge the branch.",
+            ),
+        ];
+        h_flex()
             .gap_2()
-            .child(div().flex_1().min_w_0().child(Input::new(&self.workflow_form.prompts[i])))
-            .child(Button::new(("rule-prompt", i)).label("Save").outline().small().on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let text = this.workflow_form.prompts[i].read(cx).value().to_string();
-                    if this.change_workflow(|wf| wf.rule_mut(kind).prompt = text, cx) {
-                        this.notice("Saved the prompt", cx);
-                    }
-                },
-            )));
-        items.push(setting_block("Prompt", Some("{ref} is the card. Empty = the default text."), prompt, cx));
-        settings_group(Icon::new(icon), title, rows(items, cx), cx)
+            .py_2()
+            .items_stretch()
+            .children(options.into_iter().enumerate().map(|(i, (label, icon, value, text))| {
+                let picked = current == value;
+                v_flex()
+                    .id(("concurrency", i))
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .p_3()
+                    .rounded(radius)
+                    .border_1()
+                    .cursor_pointer()
+                    .border_color(if picked { accent } else { border })
+                    .bg(if picked { accent.opacity(0.1) } else { background })
+                    .when(!picked, |d| d.hover(move |d| d.bg(muted)))
+                    .child(Icon::new(icon).small().text_color(if picked { accent } else { muted_fg }))
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
+                    .child(div().text_xs().text_color(muted_fg).child(text))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_workflow(|wf| wf.concurrency = value, cx);
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    /// A number with "-" and "+". Each click saves.
+    fn stepper(&self, stepper: Stepper, cx: &mut Context<Self>) -> AnyElement {
+        let Stepper { id, label, text, field, range, disabled } = stepper;
+        let value = *field(&mut self.workflow_form.saved.clone());
+        let step = |name: &'static str, icon: IconName, by: i64, cx: &mut Context<Self>| {
+            let range = range.clone();
+            Button::new((id, (by + 1) as usize))
+                .icon(icon)
+                .outline()
+                .xsmall()
+                .tooltip(name)
+                .disabled(disabled || !range.contains(&(value + by)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let range = range.clone();
+                    this.change_workflow(
+                        move |wf| {
+                            let number = field(wf);
+                            *number = (*number + by).clamp(*range.start(), *range.end());
+                        },
+                        cx,
+                    );
+                }))
+        };
+        let (less, more) = (step("Less", IconName::Minus, -1, cx), step("More", IconName::Plus, 1, cx));
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1p5()
+            .when(disabled, |d| d.opacity(0.5))
+            .child(div().text_sm().child(label))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(less)
+                    .child(
+                        div()
+                            .w(px(28.))
+                            .text_center()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(value.to_string()),
+                    )
+                    .child(more),
+            )
+            .child(div().text_xs().text_color(muted).child(text))
+            .into_any_element()
     }
 
     pub(super) fn render_workflow_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(p) = self.edited_project() else { return div().into_any_element() };
-        let form = &self.workflow_form;
-        let mut notes = v_flex().child(hint(
-            "Agents start when cards move. An agent that fails does not start again alone: the card shows the reason.",
-            cx,
-        ));
+        let wf = &self.workflow_form.saved;
+        let mut groups = Vec::new();
         if p.repos.is_empty() {
-            notes = notes.child(hint("Link the repository folder on the Project page first.", cx));
+            let button = Button::new("workflow-link-repo").label("Link repository folder…").outline().small();
+            groups.push(banner(
+                IconName::Folder.into(),
+                "Agents need the folder of the repository.".into(),
+                button.on_click(cx.listener(|this, _, _, cx| this.pick_repo_folder(cx))),
+                theme::question_color(),
+            ));
         }
-        notes = notes.child(hint(
-            "A headless agent cannot ask for permissions. Its command on the Agents page must permit file changes.",
-            cx,
-        ));
+        groups.push(self.flow_diagram(&p.key, cx));
+        groups.push(self.stage_panel(cx));
 
-        let modes = [
-            ("One at a time", Concurrency::Sequential),
-            ("Same folder", Concurrency::Parallel),
-            ("Worktrees", Concurrency::Worktree),
+        let rounds = if wf.review_rounds == 0 {
+            "The reviewer only comments."
+        } else {
+            "The reviewer can send a card back this many times."
+        };
+        let steppers = [
+            Stepper {
+                id: "max-parallel",
+                label: "Maximum agents",
+                text: "At the same time.",
+                field: |wf| &mut wf.max_parallel,
+                range: PARALLEL_RANGE,
+                disabled: wf.concurrency == Concurrency::Sequential,
+            },
+            Stepper {
+                id: "max-runs",
+                label: "Runs of a card",
+                text: "Your move starts the count again.",
+                field: |wf| &mut wf.max_runs,
+                range: RUNS_RANGE,
+                disabled: false,
+            },
+            Stepper {
+                id: "review-rounds",
+                label: "Review rounds",
+                text: rounds,
+                field: |wf| &mut wf.review_rounds,
+                range: ROUNDS_RANGE,
+                disabled: false,
+            },
         ];
-        let concurrency = h_flex().gap_1().children(modes.into_iter().enumerate().map(|(i, (label, value))| {
-            choice(("concurrency", i), label, form.saved.concurrency == value).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.change_workflow(|wf| wf.concurrency = value, cx);
-                },
-            ))
-        }));
-        let number = |input: &Entity<InputState>| div().w(px(64.)).child(Input::new(input));
+        let steppers = steppers.map(|s| self.stepper(s, cx));
         let limits = rows(
-            [
-                setting_block(
-                    "Agents at the same time",
-                    Some(
-                        "Same folder: the agents can change the same files. Worktrees: each card has its own folder and the branch kartaro/<key>-<number>; you merge the branch. The folder goes away when the card is done.",
-                    ),
-                    concurrency,
-                    cx,
-                ),
-                setting_row(
-                    "Maximum agents",
-                    Some("For \"Same folder\" and \"Worktrees\"."),
-                    number(&form.parallel),
-                    cx,
-                ),
-                setting_row(
-                    "Maximum runs of a card",
-                    Some("A move by you starts the count again."),
-                    number(&form.max_runs),
-                    cx,
-                ),
-                setting_row(
-                    "Automatic review rounds",
-                    Some("How many times the reviewer sends a card back to the author. 0 = it only comments."),
-                    number(&form.rounds),
-                    cx,
-                ),
-                setting_row(
-                    "",
-                    None,
-                    Button::new("save-workflow-limits")
-                        .label("Save limits")
-                        .outline()
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.save_workflow_numbers(cx))),
-                    cx,
-                ),
-            ],
+            [self.concurrency_cards(cx), h_flex().gap_4().py_3().items_start().children(steppers).into_any_element()],
             cx,
         );
-        let mut groups = vec![settings_group(Icon::new(Lucide::Workflow), "How it works", notes, cx)];
-        groups.extend(RuleKind::ALL.map(|kind| self.rule_group(kind, cx)));
         groups.push(settings_group(Icon::new(Lucide::Gauge), "Limits", limits, cx));
         page(groups)
     }
+}
+
+/// One number of the limits.
+struct Stepper {
+    id: &'static str,
+    label: &'static str,
+    text: &'static str,
+    field: fn(&mut Workflow) -> &mut i64,
+    range: RangeInclusive<i64>,
+    disabled: bool,
+}
+
+/// A line of text on a color, with its action on the right.
+fn banner(icon: Icon, text: String, action: impl IntoElement, color: Hsla) -> AnyElement {
+    h_flex()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(color.opacity(0.35))
+        .bg(color.opacity(0.1))
+        .child(icon.small().text_color(color))
+        .child(div().flex_1().min_w_0().text_sm().child(text))
+        .child(div().flex_none().child(action))
+        .into_any_element()
 }

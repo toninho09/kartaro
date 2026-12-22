@@ -58,7 +58,10 @@ gpui_kit_assets::icon_assets!(
         Pencil,
         Workflow,
         ScanSearch,
-        Gauge
+        Gauge,
+        Layers,
+        ListOrdered,
+        FileText
     ]
 );
 

@@ -1,6 +1,8 @@
 //! The types of the workflow of a project (P-32): the rules that start agents when a card moves,
 //! and the runs that they start. The business rules are in `Service`.
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
@@ -84,6 +86,11 @@ pub enum Concurrency {
     /// At most `max_parallel` runs. Each card has its own git worktree and branch.
     Worktree,
 }
+
+/// The values that `Workflow::max_parallel`, `max_runs` and `review_rounds` can have.
+pub const PARALLEL_RANGE: RangeInclusive<i64> = 1..=16;
+pub const RUNS_RANGE: RangeInclusive<i64> = 1..=100;
+pub const ROUNDS_RANGE: RangeInclusive<i64> = 0..=20;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

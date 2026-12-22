@@ -267,7 +267,20 @@ fn the_settings_are_checked() {
     assert_eq!(s.count_rule_cards("api", RuleKind::Work).unwrap(), 1);
     assert_eq!(s.count_rule_cards("api", RuleKind::Changes).unwrap(), 0);
     assert!(s.set_workflow(&agent("claude"), "api", all_on()).is_err());
-    assert!(s.set_workflow(&Actor::Human, "api", Workflow { max_parallel: 0, ..all_on() }).is_err());
+    let (parallel, runs, rounds) = (PARALLEL_RANGE, RUNS_RANGE, ROUNDS_RANGE);
+    for (step, ok) in [(0, true), (1, false)] {
+        for wf in [
+            Workflow { max_parallel: parallel.start() - step, ..all_on() },
+            Workflow { max_parallel: parallel.end() + step, ..all_on() },
+            Workflow { max_runs: runs.start() - step, ..all_on() },
+            Workflow { max_runs: runs.end() + step, ..all_on() },
+            Workflow { review_rounds: rounds.start() - step, ..all_on() },
+            Workflow { review_rounds: rounds.end() + step, ..all_on() },
+        ] {
+            assert_eq!(s.set_workflow(&Actor::Human, "api", wf.clone()).is_ok(), ok, "{wf:?}");
+        }
+    }
+    s.set_workflow(&Actor::Human, "api", Workflow::default()).unwrap();
     let mut wf = all_on();
     wf.work.agent = " ".into();
     assert!(s.set_workflow(&Actor::Human, "api", wf).is_err());

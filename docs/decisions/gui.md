@@ -653,3 +653,15 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: Each agent in Settings → Agents → "Run agent" has a checkbox (default on). `hidden_agents` in `config.toml` keeps the agents with no check. `Config::run_agents` does not return them, so the menus, the palette and the workflow list do not show them. Their commands stay saved. A workflow rule that uses a hidden agent continues to use it. "Connect" and "Send to agent" show all their agents.
 - **Reason**: Request of the human (2026-12-21). Most users have one or two of the CLIs. A stop of a workflow because of a display choice would be a surprise.
+
+## G-105 — The workflow as a diagram
+
+- **Date**: 2026-12-21 · **Status**: Changed (G-106 moves the stages into the columns)
+- **Decision**: The page Workflow shows the diagram Todo → Author → Review → Reviewer → Done, with "Changes" on the way back to Todo. A stage that is on has the accent color. A stage that is off is dashed. A click on a stage shows its options below the diagram. The concurrency is three cards. The limits have "−" and "+" and save at each click. The page stays in the settings dialog of the project.
+- **Reason**: Request of the human (2026-12-21). The three equal forms of G-103 did not show what occurs with a card.
+
+## G-106 — Each agent in the column that starts it
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The diagram of the page Workflow shows the columns Todo, Doing, Review and Done. The stages are in the columns, not between them: "Author" and "Changes" in Todo, "Reviewer" in Review. The arrows show only the moves of a card. This replaces the layout of G-105. "Runs in" is now "Opens in".
+- **Reason**: Request of the human (2026-12-21). A stage between two columns looked like a step after the column. The reviewer works while the card is in Review.

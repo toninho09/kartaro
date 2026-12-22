@@ -18,7 +18,9 @@ pub mod worktree;
 
 pub use model::*;
 pub use service::{LEASE_SECS, Service};
-pub use workflow::{Candidate, Concurrency, Rule, RuleKind, Run, RunState, Verdict, Workflow};
+pub use workflow::{
+    Candidate, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Rule, RuleKind, Run, RunState, Verdict, Workflow,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
