@@ -6,20 +6,20 @@ The columns of the board: `Backlog` → `Todo` → `Doing` → `Awaiting human` 
 
 ## 1. Install
 
-On a Mac with Apple silicon, you can download the binary from the GitHub Releases. See [README, From a release](../README.md#from-a-release). To build from source:
+On a Mac with Apple silicon or on Linux x86_64, you can download the binary from the GitHub Releases. See [README, From a release](../README.md#from-a-release). To build from source:
 
 1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`; rustup installs it at the first command.
 2. Clone the repository and go into it: `git clone https://github.com/toninho09/kartaro && cd kartaro`.
 3. Install the binary: `cargo install --path crates/cli`. The first build compiles GPUI and takes some minutes.
 4. Verify: `kartaro --version` prints the version.
 
-Requirements: macOS and Git. See also [README, Install](../README.md#install).
+Requirements: macOS or Linux, and Git. On Linux, use `ctrl` in place of `cmd` in the shortcuts. See also [README, Install](../README.md#install).
 
 ## 2. Set up a project
 
 1. Open the board: `kartaro`.
 2. Create the project: click "New project" in the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
-3. Link the repository, when you made the project in the GUI: Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
+3. Link the repository: click "Choose folder…" in the New project dialog. For a project that exists, use Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
 4. Set the rules of the project in Settings → Project: "Agents can finish" (default off), "WIP limit for doing" (0 = no limit) and the visible columns.
 5. Check: `kartaro project list` shows the project with its open count and its repository.
 
@@ -29,7 +29,7 @@ Later, `kartaro project rename <key> <name>` changes the name (the key does not 
 
 ## 3. Connect an agent
 
-1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Gemini CLI and OpenCode, when they are on the `PATH`.
+1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Gemini CLI, Pi and OpenCode, when they are on the `PATH`.
 2. When a command fails, `connect` prints the command. Run it by hand:
 
    ```sh

@@ -5,13 +5,14 @@
 use gpui::prelude::*;
 use gpui::{
     App, Context, Entity, FocusHandle, FontWeight, SharedString, Subscription, WeakEntity, Window, WindowBounds,
-    WindowKind, WindowOptions, div, px, size,
+    WindowKind, WindowOptions, div, size,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Root, Sizable, h_flex, v_flex};
 use kartaro_core::{Comment, Status, Task, TaskDetail};
 
 use super::{Close, KartaroApp, question::AnswerForm, question::AnswerFormEvent};
+use crate::theme::px;
 use crate::{menubar, theme};
 
 /// The width of the window.

@@ -1467,11 +1467,13 @@ fn create_linked_project_rolls_back_on_a_bad_link() {
     s.create_project("other", "Other").unwrap();
     s.link_repo("other", "github.com/acme/shared", None).unwrap();
     let before = s.last_seq().unwrap();
-    let err = s.create_linked_project("new", "New", "github.com/acme/shared").unwrap_err();
+    let err = s.create_linked_project("new", "New", "github.com/acme/shared", None).unwrap_err();
     assert!(matches!(err, Error::Forbidden(_)), "{err}");
     assert!(s.project("new").is_err());
     assert!(s.events_since(before).unwrap().unwrap().is_empty());
-    let (p, id) = s.create_linked_project("web", "Web", "git@github.com:Acme/Web.git").unwrap();
+    let dir = std::env::temp_dir();
+    let (p, id) = s.create_linked_project("web", "Web", "git@github.com:Acme/Web.git", Some(&dir)).unwrap();
+    assert_eq!(s.repo_path("web").unwrap(), Some(dir));
     assert_eq!(p.key, "web");
     assert_eq!(id, "github.com/acme/web");
     assert_eq!(p.repos, vec![id.clone()]);

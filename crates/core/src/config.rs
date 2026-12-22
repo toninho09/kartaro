@@ -13,7 +13,7 @@ const FILE: &str = "config.toml";
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
-    /// Follow the macOS appearance.
+    /// Follow the appearance of the system.
     #[default]
     System,
     Light,
@@ -86,7 +86,11 @@ pub enum TerminalApp {
 }
 
 impl TerminalApp {
-    pub const ALL: [TerminalApp; 3] = [TerminalApp::Terminal, TerminalApp::Iterm2, TerminalApp::Ghostty];
+    /// The apps that Settings shows. On Linux, `Terminal` is the default terminal of the desktop (G-95).
+    #[cfg(target_os = "macos")]
+    pub const ALL: &[TerminalApp] = &[TerminalApp::Terminal, TerminalApp::Iterm2, TerminalApp::Ghostty];
+    #[cfg(not(target_os = "macos"))]
+    pub const ALL: &[TerminalApp] = &[TerminalApp::Terminal, TerminalApp::Ghostty];
 
     /// The text of the button in Settings.
     pub fn label(self) -> &'static str {
@@ -180,7 +184,7 @@ pub struct GuiConfig {
     /// The project groups, in sidebar order (G-93).
     #[serde(default)]
     pub groups: Vec<ProjectGroup>,
-    /// Post a macOS notification when a card goes to a status that waits for the user (G-94).
+    /// Post a notification when a card goes to a status that waits for the user (G-94).
     #[serde(default = "default_true")]
     pub notifications: bool,
     /// Show the count of the waiting cards on the Dock icon (G-94).
@@ -189,12 +193,23 @@ pub struct GuiConfig {
     /// Show the text counters next to the menu bar icon (G-94). The icon stays.
     #[serde(default = "default_true")]
     pub menubar_counters: bool,
+    /// The zoom of the interface in percent (G-98). `zoom()` clamps it.
+    #[serde(default = "default_zoom")]
+    pub zoom: u16,
     /// The font size of the terminals in points (G-94). `terminal_font_size()` clamps it.
     #[serde(default = "default_terminal_font_size")]
     pub terminal_font_size: f32,
     /// The seconds with no output until a terminal is idle (G-94). `terminal_idle()` clamps it.
     #[serde(default = "default_terminal_idle_s")]
     pub terminal_idle_s: u64,
+}
+
+/// The limits and the step of the interface zoom, in percent (G-98).
+pub const ZOOMS: std::ops::RangeInclusive<u16> = 80..=200;
+pub const ZOOM_STEP: u16 = 10;
+
+fn default_zoom() -> u16 {
+    100
 }
 
 /// The limits of the terminal settings (G-94).
@@ -233,6 +248,7 @@ impl Default for GuiConfig {
             notifications: true,
             dock_badge: true,
             menubar_counters: true,
+            zoom: default_zoom(),
             terminal_font_size: default_terminal_font_size(),
             terminal_idle_s: default_terminal_idle_s(),
         }
@@ -276,6 +292,11 @@ impl GuiConfig {
             None => self.views.push(view),
         }
         Ok(())
+    }
+
+    /// The zoom of the interface in percent, in `ZOOMS`.
+    pub fn zoom(&self) -> u16 {
+        self.zoom.clamp(*ZOOMS.start(), *ZOOMS.end())
     }
 
     /// The font size of the terminals, in `TERMINAL_FONT_SIZES`. A bad value gives the default.
@@ -449,6 +470,15 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
 }
 
 impl Config {
+    /// Removes the custom agent and its commands (G-97). The commands of a known agent stay.
+    pub fn remove_custom_agent(&mut self) {
+        let custom = std::mem::take(&mut self.custom_agent);
+        let custom = custom.trim();
+        if !RUN_AGENTS.iter().any(|(bin, _)| *bin == custom) {
+            self.agent_commands.remove(custom);
+        }
+    }
+
     /// The agents of "Run agent": `RUN_AGENTS`, then the custom agent when it is set (G-89).
     /// The custom agent has its binary as its name.
     pub fn run_agents(&self) -> Vec<(String, String)> {
@@ -607,6 +637,22 @@ mod tests {
     }
 
     #[test]
+    fn remove_custom_agent_removes_its_commands() {
+        let commands = AgentCommands { terminal: "x {prompt}".into(), headless: String::new() };
+        let mut cfg = Config::default();
+        for name in ["aider", "claude"] {
+            cfg.agent_commands.insert(name.into(), commands.clone());
+        }
+        cfg.custom_agent = "aider".into();
+        cfg.remove_custom_agent();
+        assert_eq!(cfg.run_agents().len(), RUN_AGENTS.len());
+        assert!(!cfg.agent_commands.contains_key("aider"));
+        cfg.custom_agent = "claude".into();
+        cfg.remove_custom_agent();
+        assert!(cfg.custom_agent.is_empty() && cfg.agent_commands.contains_key("claude"));
+    }
+
+    #[test]
     fn custom_agent_comes_after_the_known_agents() {
         let mut cfg = Config::default();
         assert_eq!(cfg.run_agents().len(), RUN_AGENTS.len());
@@ -689,11 +735,13 @@ terminal_app = \"ghostty\"\n[[gui.views]]\nname = \"A\"\nquery = \"is:open\"\n",
         // An old file has none of the keys: the defaults apply.
         let cfg: Config = toml::from_str("[gui]\ntheme = \"dark\"\n").unwrap();
         assert!(cfg.gui.notifications && cfg.gui.dock_badge && cfg.gui.menubar_counters);
+        assert_eq!(cfg.gui.zoom(), 100);
         assert_eq!(cfg.gui.terminal_font_size(), 13.);
         assert_eq!(cfg.gui.terminal_idle().as_secs(), 5);
         assert_eq!(cfg.gui, GuiConfig { theme: ThemeChoice::Dark, ..GuiConfig::default() });
         // A bad hand edit is clamped.
-        let mut gui = GuiConfig { terminal_font_size: 99., terminal_idle_s: 0, ..GuiConfig::default() };
+        let mut gui = GuiConfig { zoom: 999, terminal_font_size: 99., terminal_idle_s: 0, ..GuiConfig::default() };
+        assert_eq!(gui.zoom(), 200);
         assert_eq!(gui.terminal_font_size(), 20.);
         assert_eq!(gui.terminal_idle().as_secs(), 2);
         gui.terminal_font_size = f32::NAN;

@@ -1,6 +1,7 @@
 //! kartaro-gui: the native board window (GPUI).
 
 mod app;
+#[cfg_attr(not(target_os = "macos"), path = "menubar_linux.rs")]
 mod menubar;
 mod notify;
 mod socket;
@@ -86,6 +87,7 @@ pub fn run(svc: Service, opts: RunOptions) {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(900.), px(560.))),
+            app_id: Some("kartaro".into()),
             ..TitleBar::window_options()
         };
         let screenshot = opts.screenshot.is_some();
@@ -106,9 +108,9 @@ pub fn run(svc: Service, opts: RunOptions) {
             })
             .detach();
             // The close button hides the board window. The app stays active and the item in
-            // the menu bar stays, so the user opens the window again (G-15).
+            // the menu bar stays, so the user opens the window again (G-15). On Linux it quits (G-95).
             window.on_window_should_close(cx, |_, cx| {
-                cx.defer(menubar::hide_main);
+                cx.defer(menubar::close_main);
                 false
             });
             cx.new(|cx| Root::new(view, window, cx))

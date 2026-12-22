@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, ClipboardItem, Context, Window, div, px};
-use gpui_component::button::Button;
+use gpui::{AnyElement, ClipboardItem, Context, Window, div};
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::Status;
@@ -15,6 +15,7 @@ use kartaro_core::connect::{self, ConnectState, ConnectTarget};
 use super::{choice, hint, page, rows, setting_row, settings_group};
 use crate::app::KartaroApp;
 use crate::theme;
+use crate::theme::px;
 
 /// The result text of a registration command that runs.
 const RUNNING: &str = "Running…";
@@ -117,7 +118,7 @@ impl KartaroApp {
         }
 
         let mut terminals = h_flex().gap_1();
-        for (i, app) in TerminalApp::ALL.into_iter().enumerate() {
+        for (i, app) in TerminalApp::ALL.iter().copied().enumerate() {
             terminals = terminals.child(
                 choice(("terminal-app", i), app.label(), self.config.gui.terminal_app == app)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_terminal_app(app, cx))),
@@ -125,31 +126,47 @@ impl KartaroApp {
         }
         let muted = cx.theme().muted_foreground;
         let column = |text: &'static str| div().flex_1().min_w_0().text_xs().text_color(muted).child(text);
+        // The custom agent is after the known agents. Its row also has "Remove" (G-97), and all the
+        // rows keep the same width for the buttons, so the columns align.
+        let known = config::RUN_AGENTS.len();
+        let buttons_w = px(if self.command_inputs.len() > known { 128. } else { 52. });
         let mut commands = v_flex().gap_1p5().py_2().child(
             h_flex()
                 .gap_2()
                 .child(div().w(px(NAME_W)).flex_none())
                 .child(column("In a terminal and in Kartaro"))
                 .child(column("Headless"))
-                .child(div().w(px(52.)).flex_none()),
+                .child(div().w(buttons_w).flex_none()),
         );
         for (i, (bin, terminal, headless)) in self.command_inputs.iter().enumerate() {
             let bin = bin.clone();
-            commands = commands.child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(name_cell(bin.clone()))
-                    .child(div().flex_1().min_w_0().child(Input::new(terminal)))
-                    .child(div().flex_1().min_w_0().child(Input::new(headless)))
-                    .child(
-                        Button::new(("save-agent-command", i))
-                            .label("Save")
-                            .outline()
-                            .small()
-                            .on_click(cx.listener(move |this, _, _, cx| this.save_agent_command(i, &bin, cx))),
-                    ),
-            );
+            commands =
+                commands.child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(name_cell(bin.clone()))
+                        .child(div().flex_1().min_w_0().child(Input::new(terminal)))
+                        .child(div().flex_1().min_w_0().child(Input::new(headless)))
+                        .child(
+                            h_flex()
+                                .w(buttons_w)
+                                .flex_none()
+                                .gap_1()
+                                .child(
+                                    Button::new(("save-agent-command", i)).label("Save").outline().small().on_click(
+                                        cx.listener(move |this, _, _, cx| this.save_agent_command(i, &bin, cx)),
+                                    ),
+                                )
+                                .when(i >= known, |row| {
+                                    row.child(
+                                        Button::new("remove-custom-agent").label("Remove").ghost().small().on_click(
+                                            cx.listener(|this, _, window, cx| this.remove_custom_agent(window, cx)),
+                                        ),
+                                    )
+                                }),
+                        ),
+                );
         }
         let custom = h_flex().gap_2().child(div().w(px(200.)).child(Input::new(&self.custom_agent_input))).child(
             Button::new("save-custom-agent")
@@ -250,6 +267,14 @@ impl KartaroApp {
         self.save_config(cx);
         self.refresh_command_inputs(window, cx);
         self.notice("Saved the custom agent", cx);
+    }
+
+    /// Removes the custom agent and its command fields (G-97).
+    fn remove_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.remove_custom_agent();
+        self.save_config(cx);
+        self.refresh_command_inputs(window, cx);
+        self.notice("Removed the custom agent", cx);
     }
 
     /// Saves the "Run agent" commands of the CLI at `index` in `config.toml` (G-86).

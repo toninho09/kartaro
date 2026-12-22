@@ -1,7 +1,7 @@
 //! The command palette (cmd-k) and the commands it runs.
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Context, Entity, Subscription, Window, div, px};
+use gpui::{App, ClickEvent, Context, Entity, Subscription, Window, div};
 use gpui_component::WindowExt;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
@@ -11,6 +11,7 @@ use kartaro_core::{Actor, Status, TaskUpdate};
 
 use super::{KartaroApp, Scope};
 use crate::theme;
+use crate::theme::px;
 
 #[derive(Clone)]
 pub(crate) enum Cmd {
@@ -78,7 +79,7 @@ impl Cmd {
             Cmd::Inbox => Some("I"),
             Cmd::MyTasks => Some("U"),
             Cmd::Help => Some("?"),
-            Cmd::Undo => Some("⌘Z"),
+            Cmd::Undo => Some(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }),
             _ => None,
         }
     }

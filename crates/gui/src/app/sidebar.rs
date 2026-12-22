@@ -3,7 +3,7 @@
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, Hsla, SharedString, Window, div, linear_color_stop, linear_gradient, px,
+    AnyElement, ClickEvent, Context, ElementId, Hsla, SharedString, Window, div, linear_color_stop, linear_gradient,
 };
 use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -14,6 +14,7 @@ use super::palette::Cmd;
 use super::projects::Section;
 use super::{KartaroApp, SIDEBAR_W, Scope, count_pill, tooltip_text};
 use crate::theme;
+use crate::theme::px;
 use kartaro_core::config::RunMode;
 
 impl KartaroApp {
@@ -65,7 +66,14 @@ impl KartaroApp {
             .border_r_1()
             .border_color(theme.sidebar_border)
             // The empty title bar keeps space for the macOS window buttons and moves the window.
-            .child(TitleBar::new().bg(theme.sidebar).border_color(theme.sidebar))
+            // The Linux window buttons are in the title bar of the main area.
+            .child(
+                TitleBar::new()
+                    .h(super::title_bar_height())
+                    .window_controls(false)
+                    .bg(theme.sidebar)
+                    .border_color(theme.sidebar),
+            )
             .child(
                 v_flex()
                     .flex_1()

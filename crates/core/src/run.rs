@@ -101,19 +101,35 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
     let log = (req.mode == RunMode::Headless).then(|| req.runs.join(format!("{stem}.log")));
     std::fs::write(&script, script_text(req, log.as_deref())).map_err(io)?;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).map_err(io)?;
-    let mut command = match (req.mode, req.terminal) {
-        (RunMode::Kartaro, _) => return Ok(Started { script, log }),
-        (RunMode::Headless, _) => {
-            let mut c = Command::new("/bin/sh");
-            c.arg(&script).process_group(0);
-            c
+    match req.mode {
+        RunMode::Kartaro => {}
+        RunMode::Terminal => open_terminal(req.terminal, &script)?,
+        RunMode::Headless => {
+            let mut child = Command::new("/bin/sh")
+                .arg(&script)
+                .process_group(0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(io)?;
+            // Collect the exit status, so the process does not stay as a zombie while the GUI runs.
+            std::thread::spawn(move || child.wait());
         }
-        (RunMode::Terminal, TerminalApp::Terminal) => {
+    }
+    Ok(Started { script, log })
+}
+
+/// Opens a window of the terminal app that runs the script.
+#[cfg(target_os = "macos")]
+fn open_terminal(app: TerminalApp, script: &Path) -> Result<(), Error> {
+    let mut command = match app {
+        TerminalApp::Terminal => {
             let mut c = Command::new("open");
-            c.args(["-a", "Terminal"]).arg(&script);
+            c.args(["-a", "Terminal"]).arg(script);
             c
         }
-        (RunMode::Terminal, TerminalApp::Iterm2) => {
+        TerminalApp::Iterm2 => {
             let path = script.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
             let mut c = Command::new("osascript");
             c.args([
@@ -122,27 +138,66 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
             ]);
             c
         }
-        (RunMode::Terminal, TerminalApp::Ghostty) => {
+        TerminalApp::Ghostty => {
             let mut c = Command::new("open");
-            c.args(["-na", "Ghostty", "--args", "-e"]).arg(&script);
+            c.args(["-na", "Ghostty", "--args", "-e"]).arg(script);
             c
         }
     };
-    match req.mode {
-        // The launcher tells when the terminal app is missing.
-        RunMode::Terminal | RunMode::Kartaro => launch(&mut command, req.terminal)?,
-        RunMode::Headless => {
-            let mut child =
-                command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(io)?;
-            // Collect the exit status, so the process does not stay as a zombie while the GUI runs.
-            std::thread::spawn(move || child.wait());
+    launch(&mut command, app)
+}
+
+/// The terminals of Linux and the arguments before the script. The first one that exists opens.
+#[cfg(not(target_os = "macos"))]
+const LINUX_TERMINALS: &[(&str, &[&str])] = &[
+    ("xdg-terminal-exec", &[]),
+    ("ptyxis", &["--"]),
+    ("gnome-terminal", &["--"]),
+    ("konsole", &["-e"]),
+    ("xfce4-terminal", &["-x"]),
+    ("kitty", &[]),
+    ("alacritty", &["-e"]),
+    ("foot", &[]),
+    ("wezterm", &["start", "--"]),
+    ("ghostty", &["-e"]),
+    ("xterm", &["-e"]),
+];
+
+/// Opens a window of the terminal app that runs the script (G-95). `Terminal` is `$TERMINAL`, or
+/// the first terminal of `LINUX_TERMINALS`. The terminal runs until the user closes it, so the
+/// function does not wait for its end.
+#[cfg(not(target_os = "macos"))]
+fn open_terminal(app: TerminalApp, script: &Path) -> Result<(), Error> {
+    let chosen = std::env::var("TERMINAL").unwrap_or_default();
+    let mut list: Vec<(&str, &[&str])> = Vec::new();
+    if app == TerminalApp::Ghostty {
+        list.push(("ghostty", &["-e"]));
+    } else {
+        if !chosen.is_empty() {
+            let name = Path::new(&chosen).file_name().unwrap_or_default();
+            let known = LINUX_TERMINALS.iter().find(|(bin, _)| name == *bin);
+            list.push((&chosen, known.map_or(&["-e"], |(_, args)| args)));
+        }
+        list.extend(LINUX_TERMINALS);
+    }
+    for (bin, args) in list {
+        let mut command = Command::new(bin);
+        command.args(args).arg(script).process_group(0);
+        match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Error::Invalid(format!("cannot open {bin}: {e}"))),
         }
     }
-    Ok(Started { script, log })
+    Err(Error::Invalid(format!("cannot open {}: no terminal app found", app.label())))
 }
 
 /// Starts the launcher of a terminal run (`open` or `osascript`) and waits for its end. The
 /// launcher exits with 0 when the terminal app opens. Else the error has the text of the launcher.
+#[cfg(target_os = "macos")]
 fn launch(command: &mut Command, app: TerminalApp) -> Result<(), Error> {
     let cannot = |text: String| Error::Invalid(format!("cannot open {}: {text}", app.label()));
     let out = command.output().map_err(|e| cannot(e.to_string()))?;
@@ -257,6 +312,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn launcher_error_has_its_text() {
         let mut ok = Command::new("/usr/bin/true");

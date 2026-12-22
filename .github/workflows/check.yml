@@ -1,5 +1,5 @@
 # Runs `make check` on each push and pull request.
-# The GUI uses AppKit, thus the job runs on macOS.
+# The GUI has code for macOS and for Linux, thus the job runs on the two systems (T-14).
 name: check
 
 # A push of a branch of this repository already runs the job, so on a pull request
@@ -27,12 +27,24 @@ env:
 jobs:
   check:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: macos-15
+    strategy:
+      # An error on one system does not stop the job of the other system.
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      # The libraries that GPUI links on Linux (Wayland, X11, fonts).
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
+            libfontconfig-dev libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
       # The channel of `rust-toolchain.toml` (beta), with `rustfmt` and `clippy`.
       # The action reads only its inputs, not `rust-toolchain.toml`.
       - uses: dtolnay/rust-toolchain@master

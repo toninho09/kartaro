@@ -1,13 +1,14 @@
 //! The activity center: the bell in the header and the panel of agent activity (G-44).
 
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, div, px};
+use gpui::{ClickEvent, Context, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
 use kartaro_core::{Status, now};
 
 use super::{KartaroApp, avatar};
 use crate::theme;
+use crate::theme::px;
 
 /// The filter of the activity panel.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]

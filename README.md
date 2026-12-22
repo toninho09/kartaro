@@ -7,7 +7,7 @@
 One binary. One SQLite file. No server. The GUI and the agents read and write the same board.
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT_OR_Apache--2.0-blue.svg)](#license)
-![Platform: macOS](https://img.shields.io/badge/platform-macOS-black.svg)
+![Platform: macOS and Linux](https://img.shields.io/badge/platform-macOS_%7C_Linux-black.svg)
 ![Rust: beta](https://img.shields.io/badge/rust-beta-orange.svg)
 
 <picture>
@@ -20,11 +20,11 @@ One binary. One SQLite file. No server. The GUI and the agents read and write th
 - **One binary, one file.** `kartaro` opens the board. `kartaro mcp` is the MCP server. All data is in `~/.kartaro/kartaro.db`. No account, no server, no cloud.
 - **The agents work when the GUI is closed.** Open the board when you want. The agents continue.
 - **The human keeps the control.** Agents stop at `Review` until you approve. They ask with `ask_human`. You pause them, set limits and keep the tasks that are "Human only".
-- **A native macOS app.** Rust and [GPUI](https://gpui.rs). A fast window, a menu bar item, notifications, a light and a dark theme.
-- **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Gemini CLI and OpenCode connect with one command. No plugin.
+- **A native app.** Rust and [GPUI](https://gpui.rs). A fast window, notifications, a light and a dark theme, and a menu bar item on macOS.
+- **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Gemini CLI, Pi and OpenCode connect with one command. No plugin.
 - **Made for code review.** The agent sends its commits. You read the diff in the task, write line notes, approve or ask for changes.
 
-Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS only (v1).
+Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS and Linux (Wayland and X11). On Linux there is no menu bar item, no Dock badge and no global shortcut.
 
 ## How it works
 
@@ -154,8 +154,8 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - **My tasks** (`u`): a view with its own query (default `is:human is:open`).
 - The **bell** in the header shows the activity of the agents, with the filter "Needs action".
 - Menu bar counters and the Dock badge for the cards that wait for you.
-- Undo with `cmd-z`. The command palette with `cmd-k`. The shortcuts dialog with `?`.
-- A light and a dark theme. The default follows the macOS appearance.
+- On Linux, `ctrl` replaces `cmd` in the shortcuts. Undo with `cmd-z`. The command palette with `cmd-k`. The shortcuts dialog with `?`.
+- A light and a dark theme. The default follows the appearance of the system.
 - The CLI, the MCP and the search box use the same search syntax.
 
 <picture>
@@ -206,16 +206,26 @@ xattr -d com.apple.quarantine kartaro
 mv kartaro /usr/local/bin/      # or another folder in your PATH
 ```
 
+On Linux (x86_64, glibc 2.39 or newer, for example Ubuntu 24.04), download `kartaro-<version>-x86_64-unknown-linux-gnu.tar.gz`:
+
+```sh
+tar -xzf kartaro-*-x86_64-unknown-linux-gnu.tar.gz
+mkdir -p ~/.local/bin
+mv kartaro-*-x86_64-unknown-linux-gnu/kartaro ~/.local/bin/   # or another folder in your PATH
+```
+
+The binary needs a Vulkan driver and the libraries `libxkbcommon-x11`, `libxcb`, `fontconfig` and `libwayland-client`. Most desktops have them.
+
 ### From source
 
-Requirements: macOS, Git, and Rust with [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the `beta` channel, because GPUI 0.3 needs Rust 1.101. rustup installs the channel at the first command.
+Requirements: macOS or Linux, Git, and Rust with [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the `beta` channel, because GPUI 0.3 needs Rust 1.101. rustup installs the channel at the first command.
 
 ```sh
 git clone https://github.com/toninho09/kartaro
 cd kartaro
 cargo install --path crates/cli
 
-kartaro connect                 # registers the MCP server in Claude Code, Codex, Gemini CLI and OpenCode, when found
+kartaro connect                 # registers the MCP server in Claude Code, Codex, Gemini CLI, Pi and OpenCode, when found
 
 cd ~/code/my-repo
 kartaro project add api         # creates the project `api` and links this repository (by its git remote)
@@ -310,6 +320,8 @@ All the work is possible with the mouse: buttons, fields and drag and drop ([doc
 | `?` or `cmd-/` | Keyboard shortcuts dialog. |
 | `Esc` | Close the palette or the dialog, or clear the batch selection. |
 | `cmd-q` | Quit. |
+
+On Linux, use `ctrl` in place of `cmd`.
 
 In the task dialog, `j`/`k` or the arrows show the next or the previous card of the column.
 

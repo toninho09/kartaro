@@ -8,14 +8,14 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, Context, ElementId, Entity, FontWeight, Transformation, Window,
-    bounce, div, ease_in_out, percentage, px,
+    bounce, div, ease_in_out, percentage,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_component::tab::{Tab, TabBar};
-use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
 
@@ -25,6 +25,7 @@ use super::palette::Cmd;
 use super::{KartaroApp, tooltip_text};
 use crate::terminal::{self, TerminalEvent, TerminalSession};
 use crate::theme;
+use crate::theme::px;
 
 /// The width of the terminal dialogs.
 const DIALOG_W: f32 = 400.;
@@ -496,7 +497,7 @@ impl KartaroApp {
     pub(super) fn render_terminal_main(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.terminal_open?;
         let session = self.terminal(id, cx)?;
-        let header = TitleBar::new().pl(px(14.)).pr(px(10.)).child(self.terminal_header(&session, "main", cx));
+        let header = super::title_bar().pl(px(14.)).pr(px(10.)).child(self.terminal_header(&session, "main", cx));
         // The task dialog draws this terminal now: a view draws in one place only (G-90).
         let body = if self.dialog_terminal(cx) == Some(id) {
             div()

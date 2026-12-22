@@ -8,7 +8,7 @@ use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, ListAlignment, ListState, SharedString, Window, div, linear_color_stop,
-    linear_gradient, list, px, relative, uniform_list,
+    linear_gradient, list, relative, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
@@ -25,6 +25,7 @@ use super::{
     SelectCard, Undo, count_pill, owner_chip, priority_bars, tooltip_text,
 };
 use crate::theme;
+use crate::theme::px;
 
 /// The height of one card row, with the gap below the card. `uniform_list` needs a fixed height.
 const CARD_H: f32 = 92.;

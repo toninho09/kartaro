@@ -1,6 +1,6 @@
-# Builds the release binary for macOS arm64 (T-13).
-# A push of a `v*` tag publishes a GitHub Release with the archive and its checksum.
-# A manual run only builds the archive (a workflow artifact).
+# Builds the release binary for macOS arm64 (T-13) and Linux x86_64 (T-14).
+# A push of a `v*` tag publishes a GitHub Release with the archives and their checksums.
+# A manual run only builds the archives (workflow artifacts).
 name: release
 
 on:
@@ -13,7 +13,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TARGET: aarch64-apple-darwin
   # sccache keeps the compiler outputs in the GitHub Actions cache. It needs CARGO_INCREMENTAL=0.
   SCCACHE_GHA_ENABLED: 'true'
   RUSTC_WRAPPER: sccache
@@ -21,9 +20,18 @@ env:
 
 jobs:
   build:
-    name: Build aarch64-apple-darwin
-    # The GUI uses AppKit, thus the binary builds only on macOS.
-    runs-on: macos-15
+    name: Build ${{ matrix.target }}
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          # The binary needs the glibc of this system (2.39) or a newer one.
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
     # The release profile uses fat LTO. A build without cache is slow.
     timeout-minutes: 90
     steps:
@@ -32,12 +40,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # The libraries that GPUI links on Linux (Wayland, X11, fonts).
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
+            libfontconfig-dev libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
       # GPUI 0.3 needs the beta channel (see rust-toolchain.toml).
       - name: Install Rust beta
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: beta
-          targets: aarch64-apple-darwin
+          targets: ${{ matrix.target }}
 
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -82,7 +98,7 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: kartaro-aarch64-apple-darwin
+          name: kartaro-${{ matrix.target }}
           path: |
             dist/*.tar.gz
             dist/*.tar.gz.sha256

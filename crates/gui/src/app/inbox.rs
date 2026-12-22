@@ -3,7 +3,7 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, Window, div, linear_color_stop, linear_gradient, px};
+use gpui::{AnyElement, Context, SharedString, Window, div, linear_color_stop, linear_gradient};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_component::{h_flex, v_flex};
 use kartaro_core::{InboxItem, Status, age, now};
@@ -12,6 +12,7 @@ use super::detail::rich_text;
 use super::question::AnswerForm;
 use super::{KartaroApp, owner_chip, tooltip_text};
 use crate::theme;
+use crate::theme::px;
 
 impl KartaroApp {
     /// Makes the forms agree with the items of the feed. A new question makes a new form. An

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Kartaro is a native kanban board (Rust, GPUI, macOS) that humans and AI agents share.
+Kartaro is a native kanban board (Rust, GPUI, macOS and Linux) that humans and AI agents share.
 Humans use the GUI. Agents use MCP (`kartaro mcp`, stdio). Both open one SQLite file.
 
 ## Commands

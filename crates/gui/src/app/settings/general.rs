@@ -1,17 +1,20 @@
 //! The pages General, Appearance, Notifications and Terminals of Settings (G-94).
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div, px};
+use gpui::{AnyElement, Context, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::config::{self, GuiConfig, MenuBarFormat, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS, ThemeChoice};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::config::{
+    self, GuiConfig, MenuBarFormat, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS, ThemeChoice, ZOOMS,
+};
 use kartaro_core::{Status, db};
 
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
 use crate::theme;
+use crate::theme::px;
 
 /// The keys of a shortcut for the display, for example `["⌘", "⇧", "K"]` (G-57).
 fn shortcut_caps(text: &str) -> Vec<String> {
@@ -139,7 +142,7 @@ impl KartaroApp {
                     home.clone(),
                     Button::new("open-data-folder")
                         .icon(IconName::FolderOpen)
-                        .label("Open in Finder")
+                        .label(if cfg!(target_os = "macos") { "Open in Finder" } else { "Open folder" })
                         .outline()
                         .small()
                         .on_click(cx.listener(|_, _, _, cx| cx.reveal_path(&db::home_dir())))
@@ -176,12 +179,19 @@ impl KartaroApp {
             cx,
         );
 
-        page([
-            settings_group(IconName::User.into(), "My tasks", my_tasks, cx),
-            settings_group(Icon::new(gpui_kit_assets::IconName::Keyboard), "Quick add", quick_add, cx),
-            settings_group(Icon::new(gpui_kit_assets::IconName::Database), "Data", data, cx),
-            settings_group(IconName::Info.into(), "About", about, cx),
-        ])
+        // The global shortcut is only on macOS (G-95).
+        let quick_add = cfg!(target_os = "macos")
+            .then(|| settings_group(Icon::new(gpui_kit_assets::IconName::Keyboard), "Quick add", quick_add, cx));
+        page(
+            [
+                Some(settings_group(IconName::User.into(), "My tasks", my_tasks, cx)),
+                quick_add,
+                Some(settings_group(Icon::new(gpui_kit_assets::IconName::Database), "Data", data, cx)),
+                Some(settings_group(IconName::Info.into(), "About", about, cx)),
+            ]
+            .into_iter()
+            .flatten(),
+        )
     }
 
     pub(super) fn render_appearance_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -198,9 +208,28 @@ impl KartaroApp {
                     .on_click(cx.listener(move |this, _, window, cx| this.set_theme(item, window, cx))),
             );
         }
+        let zoom = self.config.gui.zoom();
+        let zoom_buttons = h_flex()
+            .gap_1()
+            .child(
+                choice("zoom-out", "−", false)
+                    .disabled(zoom <= *ZOOMS.start())
+                    .on_click(cx.listener(|this, _, _, cx| this.zoom_out(cx))),
+            )
+            .child(
+                choice("zoom-reset", format!("{zoom}%"), false)
+                    .tooltip("Normal size")
+                    .on_click(cx.listener(|this, _, _, cx| this.set_zoom(100, cx))),
+            )
+            .child(
+                choice("zoom-in", "+", false)
+                    .disabled(zoom >= *ZOOMS.end())
+                    .on_click(cx.listener(|this, _, _, cx| this.zoom_in(cx))),
+            );
         let content = rows(
             [
-                setting_row("Theme", Some("System follows the appearance of macOS."), themes, cx),
+                setting_row("Theme", Some("System follows the appearance of the desktop."), themes, cx),
+                setting_row("Zoom", Some("The size of the text and the controls."), zoom_buttons, cx),
                 self.switch_row(
                     "celebrations",
                     "Celebration",
@@ -234,38 +263,46 @@ impl KartaroApp {
         let waiting = rows(
             [setting_block(
                 "Statuses that wait for you",
-                Some(
-                    "The notifications, the Dock badge and the menu bar counters use this list. The sidebar count and the feed count the open questions.",
-                ),
+                Some(if cfg!(target_os = "macos") {
+                    "The notifications, the Dock badge and the menu bar counters use this list. The sidebar count and the feed count the open questions."
+                } else {
+                    "The notifications use this list. The sidebar count and the feed count the open questions."
+                }),
                 waiting,
                 cx,
             )],
             cx,
         );
+        // The Dock badge and the menu bar item are only on macOS (G-95).
+        let dock_badge = cfg!(target_os = "macos").then(|| {
+            self.switch_row(
+                "dock-badge",
+                "Dock badge",
+                "Show the count of the cards that wait for you on the Dock icon.",
+                |g| &mut g.dock_badge,
+                cx,
+            )
+        });
         let alerts = rows(
             [
-                self.switch_row(
+                Some(self.switch_row(
                     "notifications",
                     "Notifications",
-                    "Post a macOS notification when an agent moves a card to a status that waits for you.",
+                    "Post a notification when an agent moves a card to a status that waits for you.",
                     |g| &mut g.notifications,
                     cx,
-                ),
-                self.switch_row(
-                    "dock-badge",
-                    "Dock badge",
-                    "Show the count of the cards that wait for you on the Dock icon.",
-                    |g| &mut g.dock_badge,
-                    cx,
-                ),
-                self.switch_row(
+                )),
+                dock_badge,
+                Some(self.switch_row(
                     "sounds",
                     "Sounds",
                     "Play a sound when an agent asks you, sends a card to review or a lease expires.",
                     |g| &mut g.sounds,
                     cx,
-                ),
-            ],
+                )),
+            ]
+            .into_iter()
+            .flatten(),
             cx,
         );
         let menubar = rows(
@@ -281,11 +318,16 @@ impl KartaroApp {
             ],
             cx,
         );
-        page([
-            settings_group(IconName::Inbox.into(), "Waiting for me", waiting, cx),
-            settings_group(IconName::Bell.into(), "Alerts", alerts, cx),
-            settings_group(IconName::Menu.into(), "Menu bar", menubar, cx),
-        ])
+        let menubar = cfg!(target_os = "macos").then(|| settings_group(IconName::Menu.into(), "Menu bar", menubar, cx));
+        page(
+            [
+                Some(settings_group(IconName::Inbox.into(), "Waiting for me", waiting, cx)),
+                Some(settings_group(IconName::Bell.into(), "Alerts", alerts, cx)),
+                menubar,
+            ]
+            .into_iter()
+            .flatten(),
+        )
     }
 
     pub(super) fn render_terminals_page(&self, cx: &mut Context<Self>) -> AnyElement {

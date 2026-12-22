@@ -27,7 +27,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro done <id>` | Move a task to `done`. |
 | `kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]` | Print one event per line as the board changes. Stops with Ctrl-C. |
 | `kartaro open <id>` | Open the task dialog in the board GUI. Starts the GUI when it is closed. |
-| `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex, Gemini CLI and OpenCode (G-89). For OpenCode, it adds `mcp.kartaro` to `~/.config/opencode/opencode.json`. |
+| `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex, Gemini CLI, Pi (G-99) and OpenCode (G-89). For OpenCode, it adds `mcp.kartaro` to `~/.config/opencode/opencode.json`. |
 | `kartaro export [--json\|--md]` | Print all projects and tasks, including archived projects. JSON is the default. |
 | `kartaro dev seed <n>` | Hidden. Add `n` test tasks in project `seed`. |
 

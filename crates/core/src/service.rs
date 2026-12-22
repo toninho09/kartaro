@@ -872,8 +872,15 @@ impl Service {
         self.project(&key)
     }
 
-    /// Creates a project and links a repository identity in one transaction.
-    pub fn create_linked_project(&mut self, key: &str, name: &str, remote: &str) -> Result<(Project, String), Error> {
+    /// Creates a project and links a repository identity in one transaction. `path` is the local
+    /// folder of the repo (A-21).
+    pub fn create_linked_project(
+        &mut self,
+        key: &str,
+        name: &str,
+        remote: &str,
+        path: Option<&Path>,
+    ) -> Result<(Project, String), Error> {
         let key = clean_project_key(key)?;
         let name = name.trim();
         let name = if name.is_empty() { key.as_str() } else { name };
@@ -889,7 +896,10 @@ impl Service {
             return Err(Error::Forbidden(format!("{id} is already linked to another project")));
         }
         let project_id = insert_project(&tx, &key, name)?;
-        tx.execute("INSERT INTO project_repos (project_id, remote) VALUES (?1, ?2)", params![project_id, id])?;
+        tx.execute(
+            "INSERT INTO project_repos (project_id, remote, path) VALUES (?1, ?2, ?3)",
+            params![project_id, id, path.map(|p| p.to_string_lossy().into_owned())],
+        )?;
         record(&tx, "project.created", project_id, None)?;
         record(&tx, "project.updated", project_id, None)?;
         let project = find_project(&tx, &key)?;

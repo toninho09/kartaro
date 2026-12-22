@@ -43,13 +43,14 @@ pub struct ConnectTarget {
     pub config: &'static str,
 }
 
-/// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi has no MCP, so it
-/// is not here (G-89).
+/// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi needs a version
+/// with `pi mcp` (G-99).
 pub fn targets(exe: &str) -> Vec<ConnectTarget> {
-    let specs: [(&'static str, &'static str, &'static str, &[&str]); 3] = [
+    let specs: [(&'static str, &'static str, &'static str, &[&str]); 4] = [
         ("claude", "Claude Code", ".claude.json", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
         ("codex", "Codex", ".codex/config.toml", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
         ("gemini", "Gemini CLI", ".gemini/settings.json", &["mcp", "add", "--scope", "user", "kartaro", exe, "mcp"]),
+        ("pi", "Pi", ".pi/agent/mcp.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
     ];
     specs
         .into_iter()
@@ -133,6 +134,7 @@ fn config_file_with(target: &ConnectTarget, var: impl Fn(&str) -> Option<PathBuf
     let custom = match target.bin {
         "claude" => var("CLAUDE_CONFIG_DIR").map(|d| d.join(".claude.json")),
         "codex" => var("CODEX_HOME").map(|d| d.join("config.toml")),
+        "pi" => var("PI_CODING_AGENT_DIR").map(|d| d.join("mcp.json")),
         "opencode" => var("XDG_CONFIG_HOME").map(|d| d.join("opencode/opencode.json")),
         _ => None,
     };
@@ -228,7 +230,8 @@ static LOGIN_PATH: OnceLock<String> = OnceLock::new();
 pub fn login_shell_path() -> &'static str {
     LOGIN_PATH.get_or_init(|| {
         let current = std::env::var("PATH").unwrap_or_default();
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+        let shell = std::env::var("SHELL")
+            .unwrap_or_else(|_| if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" }.to_string());
         // fish separates `$PATH` with a space. The join makes the PATH.
         let is_fish = Path::new(&shell).file_name().is_some_and(|s| s == "fish");
         let print_path = if is_fish { "(string join : $PATH)" } else { "\"$PATH\"" };
@@ -292,16 +295,17 @@ mod tests {
     #[test]
     fn commands_for_the_clis() {
         let all = targets("/Applications/Kartaro App/kartaro");
-        assert_eq!(all.len(), 4);
-        assert!(all[3].args.is_empty());
+        assert_eq!(all.len(), 5);
+        assert!(all[4].args.is_empty());
         assert_eq!(
-            all[3].command,
+            all[4].command,
             r#""kartaro": {"type":"local","command":["/Applications/Kartaro App/kartaro","mcp"],"enabled":true}"#
         );
         assert_eq!(all[0].bin, "claude");
         assert_eq!(all[0].command, "claude mcp add --scope user kartaro -- '/Applications/Kartaro App/kartaro' mcp");
         assert_eq!(all[1].command, "codex mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
         assert_eq!(all[2].command, "gemini mcp add --scope user kartaro '/Applications/Kartaro App/kartaro' mcp");
+        assert_eq!(all[3].command, "pi mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
     }
 
     #[test]
@@ -346,6 +350,13 @@ mod tests {
         assert_eq!(status(&gemini, &home), ConnectState::Connected);
         std::fs::write(gemini_dir.join("settings.json"), "[mcp_servers]\nkartaro = {}\n").unwrap();
         assert_eq!(status(&gemini, &home), ConnectState::Unknown);
+
+        // Pi: JSON `mcpServers` in mcp.json.
+        let pi = target(".pi/agent/mcp.json");
+        assert_eq!(status(&pi, &home), ConnectState::NotConnected);
+        std::fs::create_dir_all(home.join(".pi/agent")).unwrap();
+        std::fs::write(home.join(".pi/agent/mcp.json"), r#"{"mcpServers": {"kartaro": {}}}"#).unwrap();
+        assert_eq!(status(&pi, &home), ConnectState::Connected);
 
         std::fs::remove_dir_all(&home).unwrap();
     }
@@ -416,6 +427,9 @@ mod tests {
         assert_eq!(config_file_with(&codex, custom), Some(PathBuf::from("/x/config.toml")));
         assert_eq!(config_file_with(&opencode, custom), Some(PathBuf::from("/g/opencode/opencode.json")));
         assert_eq!(config_file_with(&gemini, custom), Some(PathBuf::from("/h/.gemini/settings.json")));
+        let pi = target(".pi/agent/mcp.json");
+        assert_eq!(config_file_with(&pi, home), Some(PathBuf::from("/h/.pi/agent/mcp.json")));
+        assert_eq!(config_file_with(&pi, vars(&[("PI_CODING_AGENT_DIR", "/p")])), Some(PathBuf::from("/p/mcp.json")));
         assert_eq!(config_file_with(&claude, vars(&[])), None);
     }
 

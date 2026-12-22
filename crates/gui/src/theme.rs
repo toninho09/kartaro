@@ -1,8 +1,11 @@
 //! Kartaro Light and Kartaro Dark themes, status colors and icons.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
-use gpui::{App, AssetSource, BoxShadow, Hsla, SharedString, Styled, Window, px, rgb};
+use std::sync::atomic::{AtomicU16, Ordering};
+
+use gpui::{App, AssetSource, BoxShadow, Hsla, Pixels, SharedString, Styled, Window, rgb};
 use gpui_component::{ActiveTheme, Icon, Theme, ThemeMode, ThemeRegistry};
 use kartaro_core::Status;
 use kartaro_core::config::ThemeChoice;
@@ -90,6 +93,39 @@ pub fn init(cx: &mut App) {
     if let Some(dark) = dark {
         theme.dark_theme = dark;
     }
+}
+
+/// The font sizes at 100%. `FONT_SIZE` is `font.size` of `kartaro.json`.
+const FONT_SIZE: f32 = 14.;
+const MONO_FONT_SIZE: f32 = 13.;
+
+/// The zoom of the interface in percent (G-98). All windows use the same value.
+static ZOOM: AtomicU16 = AtomicU16::new(100);
+
+/// The zoom of the interface as a factor. 1.0 is the normal size.
+pub fn zoom() -> f32 {
+    f32::from(ZOOM.load(Ordering::Relaxed)) / 100.
+}
+
+/// A length of the interface at the current zoom. The views use it in place of `gpui::px`. For a
+/// real window coordinate, use `gpui::px`.
+pub fn px(value: f32) -> Pixels {
+    gpui::px(value * zoom())
+}
+
+/// Sets the zoom (G-98). The base font size scales the text and the components of gpui-component.
+pub fn set_zoom(percent: u16, cx: &mut App) {
+    ZOOM.store(percent, Ordering::Relaxed);
+    let theme = Theme::global_mut(cx);
+    // Each change of the theme reads the sizes from these configs, thus the zoom stays.
+    for config in [&mut theme.light_theme, &mut theme.dark_theme] {
+        let config = Rc::make_mut(config);
+        config.font_size = Some(FONT_SIZE * zoom());
+        config.mono_font_size = Some(MONO_FONT_SIZE * zoom());
+    }
+    let mode = theme.mode;
+    Theme::change(mode, None, cx);
+    cx.refresh_windows();
 }
 
 /// Applies a theme choice. `System` follows the appearance of the window.

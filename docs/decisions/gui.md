@@ -560,7 +560,7 @@
 ## G-89 — Pi, OpenCode and a custom agent
 
 - **Date**: 2026-12-21 · **Status**: Accepted
-- **Decision**: "Run agent" has five CLIs: Claude Code, Codex, Gemini CLI, OpenCode and Pi (`RUN_AGENTS`), then one custom agent from Settings → Agents (`custom_agent` in `config.toml`). The custom agent has a name, which is also its binary, and the two commands of G-86 (default `<name> {prompt}`). OpenCode defaults: `opencode --prompt {prompt}` in a terminal, `opencode run {prompt}` headless. Pi defaults: `pi {prompt}` and `pi -p {prompt}`. "Connect" and `kartaro connect` also register Kartaro in OpenCode. OpenCode has no `mcp add` command, so Kartaro adds `mcp.kartaro` to `~/.config/opencode/opencode.json` and keeps the other keys (the JSON keeps its key order). A file with comments (JSONC) does not change. Pi has no MCP, thus it has no "Connect" line. The "Run agent" menu has one submenu for each agent, and the submenu has the modes "In terminal", "In Kartaro" and "Headless" (request of the human, 2026-12-21). The palette keeps one item for each agent and mode, because the user types to search it.
+- **Decision**: "Run agent" has five CLIs: Claude Code, Codex, Gemini CLI, OpenCode and Pi (`RUN_AGENTS`), then one custom agent from Settings → Agents (`custom_agent` in `config.toml`). The custom agent has a name, which is also its binary, and the two commands of G-86 (default `<name> {prompt}`). OpenCode defaults: `opencode --prompt {prompt}` in a terminal, `opencode run {prompt}` headless. Pi defaults: `pi {prompt}` and `pi -p {prompt}`. "Connect" and `kartaro connect` also register Kartaro in OpenCode. OpenCode has no `mcp add` command, so Kartaro adds `mcp.kartaro` to `~/.config/opencode/opencode.json` and keeps the other keys (the JSON keeps its key order). A file with comments (JSONC) does not change. Pi has no MCP, thus it has no "Connect" line (changed by G-99). The "Run agent" menu has one submenu for each agent, and the submenu has the modes "In terminal", "In Kartaro" and "Headless" (request of the human, 2026-12-21). The palette keeps one item for each agent and mode, because the user types to search it.
 - **Reason**: Request of the human (2026-12-21): add Pi and OpenCode to "Run agent" and "Connect", and one custom agent with a name and commands. One custom agent is enough (KISS); the command fields already let the user change all the commands.
 
 ## G-90 — Agent terminals in the task dialog
@@ -593,3 +593,33 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The Settings dialog is 820 px wide. It has a list of pages on the left: General, Appearance, Notifications, Agents, Terminals, Sidebar, and, when a project board shows, Project and Columns; Archived projects shows when a project is archived. New settings in `config.toml`: `[gui] notifications` (macOS notifications, default on), `[gui] dock_badge` (default on), `[gui] menubar_counters` (default on; off hides only the text counters, the symbol stays), `[gui] terminal_font_size` (10 to 20, default 13) and `[gui] terminal_idle_s` (2 to 60, default 5). A terminal change applies to the open terminals at once. The General page shows the data folder, `config.toml` and the database path, and the version. The Project page has all the settings of a project: name, icon, color, place in the sidebar, "Pause agents", the agent rules, the repositories, archive and delete. The Sidebar page lists the saved filters and the project groups, with move, change and delete. A dialog that a Settings page opens goes back to Settings after "Save".
 - **Reason**: Decision of the human (2026-12-21): the old Settings was one long list. The human chose pages on the left, the new settings for notifications, the badge and the terminals, a full project page, the data and about part, and a page to manage the saved filters and the groups. The menu bar switch hides only the counters, so the item and its menu stay usable.
+
+## G-95 — Kartaro runs on Linux
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The GUI runs on Linux with Wayland and X11. This changes P-02. `menubar.rs` stays for macOS; `menubar_linux.rs` has the same functions without a menu bar item, a badge or a global shortcut. The close button quits the app on Linux. `ctrl` replaces `cmd`, but in a terminal the `ctrl` keys go to the shell. Notifications use `notify-send` and sounds use `canberra-gtk-play`. "Run agent" uses `$TERMINAL` or the first known terminal app.
+- **Reason**: The human asked for Linux support (2026-12-21). Without a menu bar item, a hidden window has no visible way back, so the close button quits. The system programs need no new dependency.
+
+## G-96 — Repository folder in the New project dialog
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The New project dialog has an optional "Repository folder" field. The project and its link are one transaction (`Service::create_linked_project`, which also saves the local folder).
+- **Reason**: The human asked for it (2026-12-21). Before, the user had to create the project and then link the folder in Settings.
+
+## G-97 — Remove the custom agent
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: In Settings → Agents, the command row of the custom agent has "Remove" next to "Save". It removes the agent and its commands from `config.toml`. The commands of a known agent stay.
+- **Reason**: The human could not find how to remove the agent (2026-12-21): the only way was to save an empty name.
+
+## G-98 — Zoom of the interface
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `[gui] zoom` in `config.toml` (80 to 200 percent, step 10, default 100) scales the interface. Settings → Appearance and `cmd-=`, `cmd--` and `cmd-0` change it. `theme::set_zoom` scales the font sizes in the theme configs, and the views use `theme::px` in place of `gpui::px`. The terminal font size is multiplied by the zoom.
+- **Reason**: The human asked for it (2026-12-21). GPUI has `Window::set_scale_factor` only for tests.
+
+## G-99 — Pi in Connect
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: "Connect" and `kartaro connect` also register Kartaro in Pi, with `pi mcp add kartaro -- <kartaro> mcp`. The state comes from `mcpServers` in `~/.pi/agent/mcp.json` (`PI_CODING_AGENT_DIR` changes the folder). This changes the Pi part of G-89.
+- **Reason**: The human asked for it (2026-12-21). Pi now has MCP and the `pi mcp` command (seen in Pi 1.11.0).

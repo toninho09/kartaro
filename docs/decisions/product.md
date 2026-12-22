@@ -8,7 +8,7 @@
 
 ## P-02 — macOS only in v1
 
-- **Date**: 2026-12-19 · **Status**: Accepted
+- **Date**: 2026-12-19 · **Status**: Changed by G-95
 - **Decision**: v1 supports only macOS.
 - **Reason**: Smaller scope. Notifications and the GPUI platform code are tested on one OS.
 - **Consequence**: `mac-notification-sys` and `gpui_platform` macOS code. No Linux or Windows build.

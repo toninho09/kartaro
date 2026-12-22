@@ -4,7 +4,7 @@ use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClipboardEntry, ClipboardItem, Context, ElementId, ExternalPaths, KeyDownEvent, Pixels,
-    SharedString, WeakEntity, Window, div, img, px,
+    SharedString, WeakEntity, Window, div, img,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
@@ -21,6 +21,7 @@ use kartaro_core::{
 use kartaro_core::{config, run};
 
 use super::dialogs::{PendingDiscard, TASK_W};
+use crate::theme::px;
 
 /// The smallest and the largest width of the task side of the split task dialog.
 const TASK_MIN_W: f32 = 420.;

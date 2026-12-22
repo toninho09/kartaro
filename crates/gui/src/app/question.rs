@@ -3,7 +3,7 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, div, px};
+use gpui::{AnyElement, App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
@@ -14,6 +14,7 @@ use kartaro_core::{Answer, Comment, Question, TaskDetail};
 use super::KartaroApp;
 use super::detail::rich_text;
 use crate::theme;
+use crate::theme::px;
 
 /// The events of the answer form.
 pub(super) enum AnswerFormEvent {

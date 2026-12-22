@@ -334,6 +334,21 @@ impl TerminalSession {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
+        // Linux uses ctrl-shift-c and ctrl-shift-v, because ctrl-c is a key of the shell (G-95).
+        #[cfg(not(target_os = "macos"))]
+        if ks.modifiers.control && ks.modifiers.shift {
+            match ks.key.to_ascii_lowercase().as_str() {
+                "v" => {
+                    self.paste(cx);
+                    return cx.stop_propagation();
+                }
+                "c" => {
+                    self.copy(cx);
+                    return cx.stop_propagation();
+                }
+                _ => {}
+            }
+        }
         if ks.modifiers.platform {
             match ks.key.as_str() {
                 "v" => self.paste(cx),

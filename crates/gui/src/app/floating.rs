@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, FocusHandle, FontWeight, WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, div,
-    px, size,
+    size,
 };
 use gpui_component::Root;
 use gpui_component::button::{Button, ButtonVariants};
@@ -11,6 +11,7 @@ use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{TaskDetail, age, now};
 
 use super::{Close, KartaroApp, avatar, owner_chip, tooltip_text};
+use crate::theme::px;
 use crate::{menubar, theme};
 
 /// The width of the window.

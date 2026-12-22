@@ -8,7 +8,7 @@ mod lists;
 mod project;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ElementId, SharedString, div, px};
+use gpui::{AnyElement, Context, ElementId, SharedString, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 
@@ -16,6 +16,7 @@ pub(in crate::app) use agents::AgentRow;
 
 use super::KartaroApp;
 use crate::theme;
+use crate::theme::px;
 
 /// The height of the body of the dialog. All pages have it, so the dialog does not change its size.
 const BODY_H: f32 = 560.;

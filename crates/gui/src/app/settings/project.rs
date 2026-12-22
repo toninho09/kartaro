@@ -1,7 +1,7 @@
 //! The pages Project, Columns and Archived projects of Settings (G-94).
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div, px};
+use gpui::{AnyElement, Context, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::Input;
@@ -14,6 +14,7 @@ use super::{choice, hint, page, rows, setting_block, setting_row, settings_group
 use crate::app::KartaroApp;
 use crate::app::projects::Section;
 use crate::theme;
+use crate::theme::px;
 
 impl KartaroApp {
     pub(super) fn render_project_page(&self, cx: &mut Context<Self>) -> AnyElement {

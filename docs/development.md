@@ -7,7 +7,7 @@
   Change the channel to `stable` when Rust 1.101 is released.
 - The GUI uses the `runtime_shaders` feature of `gpui_platform`. The Metal shaders compile when the app starts, so the build does not need Xcode.
   With Xcode installed (the `metal` tool), you can remove the feature. Then the start is faster.
-- macOS only.
+- macOS or Linux (G-95). The CI and the release build run on the two systems (T-14).
 
 ## Build profiles (`Cargo.toml`)
 
@@ -34,7 +34,7 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 
 ## CI (GitHub Actions)
 
-`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). The job runs on `macos-latest`, because the GUI uses AppKit. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
+`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). The job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14). On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 
@@ -58,6 +58,8 @@ kartaro                 # GUI
 ```
 
 ## Screenshots
+
+The screenshots work only on macOS: GPUI 0.3 cannot save a window image on Linux.
 
 Use screenshots to check the GUI and to update the docs. Agents can read the PNG files.
 

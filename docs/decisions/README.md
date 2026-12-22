@@ -19,7 +19,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | ID | Date | Status | Decision |
 |---|---|---|---|
 | P-01 | 2026-12-19 | Accepted | Kanban for humans and agents, like kanzo, with a native GPUI GUI. |
-| P-02 | 2026-12-19 | Accepted | macOS only in v1. |
+| P-02 | 2026-12-19 | Changed | macOS only in v1. Replaced by G-95. |
 | P-03 | 2026-12-19 | Accepted | Seven fixed columns, with `awaiting_human`. |
 | P-04 | 2026-12-19 | Accepted | After the human answers, the task goes back to `doing` with the same agent. |
 | P-05 | 2026-12-19 | Accepted | `agents_can_finish` per project, default `false`. |
@@ -184,6 +184,11 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-92 | 2026-12-21 | Accepted | Archived column: the last 10 cards, a search, "Archive N cards" and "Delete all archived cards". |
 | G-93 | 2026-12-21 | Accepted | Organize many projects: pins, groups, sidebar search, full delete with the typed key. |
 | G-94 | 2026-12-21 | Accepted | Settings with pages; notifications, Dock badge, menu bar counters and terminal settings. |
+| G-95 | 2026-12-21 | Accepted | Kartaro runs on Linux (Wayland and X11). |
+| G-96 | 2026-12-21 | Accepted | Link a repository folder in the New project dialog. |
+| G-97 | 2026-12-21 | Accepted | "Remove" button for the custom agent. |
+| G-98 | 2026-12-21 | Accepted | Zoom of the interface, 80% to 200%. |
+| G-99 | 2026-12-21 | Accepted | Pi in Connect. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -197,3 +202,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-11 | 2026-12-21 | Accepted | `alacritty_terminal` for the embedded terminals. |
 | T-12 | 2026-12-21 | Accepted | `make coverage`: each file of core, MCP and CLI has at least 90% line coverage; the GUI is not in the measure. |
 | T-13 | 2026-12-21 | Accepted | A `v*` tag builds the macOS arm64 binary and publishes a GitHub Release (`release.yml`). |
+| T-14 | 2026-12-21 | Accepted | The check and release workflows also run on Linux x86_64 (`ubuntu-24.04`). |

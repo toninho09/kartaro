@@ -2,18 +2,20 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div, px,
+    AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, OperatingSystem, SharedString, Subscription,
+    Window, div,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
-use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
 
-use kartaro_core::{Status, key_from_name};
+use kartaro_core::{Status, key_from_name, repo};
 
 use super::code::DIALOG_MARGIN;
 use super::{KartaroApp, NewCardForm, Scope, section_label};
+use crate::theme::px;
 
 const SETTINGS_W: f32 = 820.;
 const PROJECT_W: f32 = 400.;
@@ -59,7 +61,7 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["m"], desc: "Palette with \"Move to …\" commands" },
             HelpRow { keys: &["i"], desc: "Show \"Waiting for me\"" },
             HelpRow { keys: &["u"], desc: "Show \"My tasks\"" },
-            HelpRow { keys: &["cmd-z"], desc: "Undo the last change" },
+            HelpRow { keys: &["secondary-z"], desc: "Undo the last change" },
             HelpRow { keys: &["x"], desc: "Select or unselect the focused card" },
             HelpRow { keys: &["?"], desc: "Show this help" },
         ],
@@ -82,9 +84,11 @@ const HELP: &[HelpSection] = &[
     HelpSection {
         title: "General",
         rows: &[
-            HelpRow { keys: &["cmd-k"], desc: "Command palette" },
-            HelpRow { keys: &["cmd-/", "?"], desc: "Keyboard shortcuts" },
-            HelpRow { keys: &["cmd-q"], desc: "Quit" },
+            HelpRow { keys: &["secondary-k"], desc: "Command palette" },
+            HelpRow { keys: &["secondary-/", "?"], desc: "Keyboard shortcuts" },
+            HelpRow { keys: &["secondary-=", "secondary--"], desc: "Zoom in and out" },
+            HelpRow { keys: &["secondary-0"], desc: "Normal size" },
+            HelpRow { keys: &["secondary-q"], desc: "Quit" },
         ],
     },
 ];
@@ -94,7 +98,9 @@ fn kbd(key: &'static str) -> Kbd {
     if key.contains(' ') {
         Kbd::label(key)
     } else {
-        match Keystroke::parse(key) {
+        // `secondary` is cmd on macOS and ctrl on Linux.
+        let os = if cfg!(target_os = "macos") { OperatingSystem::Mac } else { OperatingSystem::Linux };
+        match Keystroke::parse_with_os(key, os) {
             Ok(stroke) => Kbd::new(stroke),
             Err(_) => Kbd::label(key),
         }
@@ -179,7 +185,7 @@ impl KartaroApp {
             let wide = cancel_app.upgrade().map(|a| a.read(cx).dialog_width(seq, width, window, cx));
             let dialog = match wide {
                 Some(w) if w > width => {
-                    let h = f32::from(window.viewport_size().height) - 2. * DIALOG_MARGIN;
+                    let h = f32::from(window.viewport_size().height) / crate::theme::zoom() - 2. * DIALOG_MARGIN;
                     // The wide body does not go in the scroll area of the dialog: there it gets the
                     // height of its content. Its two sides scroll alone and keep the dialog height.
                     let body = body.clone();
@@ -222,6 +228,7 @@ impl KartaroApp {
         self.answer_form = None;
         self.new_card = None;
         self.project_form = None;
+        self.project_folder = None;
         self.project_subs.clear();
         self.confirm_delete = false;
         self.group_edit = None;
@@ -707,7 +714,22 @@ impl KartaroApp {
             self.project_error = Some("Enter a name.".into());
             return cx.notify();
         }
-        match self.try_write(cx, |svc| svc.create_project(&key, &name)) {
+        // The project and its link are one write: a bad link creates no project (G-96).
+        let link = match self.project_folder.clone() {
+            Some(dir) => match repo::identities(&dir).into_iter().next() {
+                Some(id) => Some((id, dir)),
+                None => {
+                    self.project_error = Some(format!("cannot read the folder {}", dir.display()).into());
+                    return cx.notify();
+                }
+            },
+            None => None,
+        };
+        let created = self.try_write(cx, |svc| match &link {
+            Some((id, dir)) => svc.create_linked_project(&key, &name, id, Some(dir)).map(|(p, _)| p),
+            None => svc.create_project(&key, &name),
+        });
+        match created {
             Ok(p) => {
                 self.hide_terminal(cx);
                 self.scope = Some(Scope::Project(p.id));
@@ -721,6 +743,19 @@ impl KartaroApp {
         }
     }
 
+    /// Opens the folder dialog for the "New project" dialog (G-96).
+    fn pick_project_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.project_form.as_ref().map(|(name, _)| name.entity_id()) else { return };
+        self.pick_folder(cx, move |this, dir, cx| {
+            // The user can close the dialog while the folder dialog is open.
+            if this.project_form.as_ref().is_some_and(|(name, _)| name.entity_id() == form) {
+                this.project_folder = Some(dir);
+                this.project_error = None;
+                cx.notify();
+            }
+        });
+    }
+
     fn render_project_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some((name, key)) = &self.project_form else { return div().into_any_element() };
         let theme = cx.theme();
@@ -731,6 +766,46 @@ impl KartaroApp {
                 .child(Input::new(input))
                 .child(div().text_xs().text_color(theme.muted_foreground).child(help))
         };
+        let picked = self.project_folder.as_ref().map(|dir| SharedString::from(dir.display().to_string()));
+        let folder = v_flex()
+            .gap_1()
+            .child(div().text_sm().child("Repository folder (optional)"))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .when(picked.is_none(), |d| d.text_color(theme.muted_foreground))
+                            .child(picked.clone().unwrap_or_else(|| "No folder".into())),
+                    )
+                    .when(picked.is_some(), |row| {
+                        row.child(Button::new("project-folder-clear").label("Clear").ghost().small().on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.project_folder = None;
+                                this.project_error = None;
+                                cx.notify();
+                            }),
+                        ))
+                    })
+                    .child(
+                        Button::new("project-folder")
+                            .icon(IconName::FolderOpen)
+                            .label("Choose folder…")
+                            .outline()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_project_folder(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child("Links the repository, so the agents that start in this folder find the project."),
+            );
         v_flex()
             .gap_4()
             .child(field("Name", "The name in the sidebar.", name))
@@ -739,6 +814,7 @@ impl KartaroApp {
                 "Made from the name. You can change it. Task IDs use it, for example public-api#12.",
                 key,
             ))
+            .child(folder)
             .children(self.project_error.clone().map(|e| div().text_sm().text_color(theme.danger).child(e)))
             .child(
                 h_flex()

@@ -1,6 +1,7 @@
 //! The board window: state, data and actions. The views are in the submodules.
 
 mod activity;
+#[cfg(target_os = "macos")]
 pub(crate) mod answer_window;
 mod board;
 mod code;
@@ -20,7 +21,7 @@ mod terminals;
 mod views;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -30,7 +31,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, Keystroke,
     PathPromptOptions, Pixels, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions,
-    deferred, div, point, px,
+    deferred, div, point,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
@@ -43,6 +44,7 @@ use kartaro_core::{
     TaskUpdate, db, now, repo,
 };
 
+use crate::theme::px;
 use crate::{RunOptions, notify, sound, theme};
 use palette::PaletteState;
 use question::AnswerForm;
@@ -51,7 +53,7 @@ actions!(
     kartaro,
     [
         Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, MyTasks, Quit, Screenshot,
-        Help, Undo, SelectCard
+        Help, Undo, SelectCard, ZoomIn, ZoomOut, ZoomReset
     ]
 );
 
@@ -171,13 +173,24 @@ fn unix_us() -> u128 {
 
 /// Sets the terminal settings of `config.toml` for all terminals (G-94).
 pub fn set_terminal_prefs(gui: &config::GuiConfig, cx: &mut gpui::App) {
-    cx.set_global(crate::terminal::TerminalPrefs { font_size: gui.terminal_font_size(), idle: gui.terminal_idle() });
+    cx.set_global(crate::terminal::TerminalPrefs {
+        font_size: gui.terminal_font_size() * theme::zoom(),
+        idle: gui.terminal_idle(),
+    });
+}
+
+/// A shortcut of the app: cmd on macOS, ctrl on Linux (G-95). `KeyBinding::new` does not read `secondary-`.
+macro_rules! secondary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+    };
 }
 
 pub fn bindings() -> Vec<KeyBinding> {
     // A text field in the board (the search of Archived, G-92) gets its keys, not the shortcuts.
     let board = Some("Board && !Input");
-    vec![
+    #[allow(unused_mut)]
+    let mut bindings = vec![
         KeyBinding::new("k", Up, board),
         KeyBinding::new("j", Down, board),
         KeyBinding::new("h", Left, board),
@@ -192,15 +205,21 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", OpenDetail, board),
         KeyBinding::new("i", Inbox, board),
         KeyBinding::new("u", MyTasks, board),
-        KeyBinding::new("cmd-z", Undo, board),
+        KeyBinding::new(secondary!("z"), Undo, board),
         KeyBinding::new("x", SelectCard, board),
         KeyBinding::new("?", Help, board),
-        KeyBinding::new("cmd-/", Help, None),
+        KeyBinding::new(secondary!("/"), Help, None),
         KeyBinding::new("up", Up, Some("Palette")),
         KeyBinding::new("down", Down, Some("Palette")),
         KeyBinding::new("escape", Close, None),
-        KeyBinding::new("cmd-k", Palette, None),
-        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new(secondary!("k"), Palette, None),
+        KeyBinding::new(secondary!("q"), Quit, None),
+        // `+` is shift-= on many keyboards, and its own key on others.
+        KeyBinding::new(secondary!("="), ZoomIn, None),
+        KeyBinding::new(secondary!("+"), ZoomIn, None),
+        KeyBinding::new(secondary!("shift-="), ZoomIn, None),
+        KeyBinding::new(secondary!("-"), ZoomOut, None),
+        KeyBinding::new(secondary!("0"), ZoomReset, None),
         // A terminal gets escape, tab and shift-tab: vim and the shells need them (G-87).
         KeyBinding::new("escape", gpui::NoAction, Some("Terminal")),
         // gpui-component binds tab and shift-tab to move the focus. A terminal sends them to
@@ -209,8 +228,26 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-tab", gpui::NoAction, Some("Terminal")),
         // gpui-component also binds cmd-c. The terminal copies its own selection.
         KeyBinding::new("cmd-c", gpui::NoAction, Some("Terminal")),
-        KeyBinding::new("cmd-shift-s", Screenshot, None),
-    ]
+        KeyBinding::new(secondary!("shift-s"), Screenshot, None),
+    ];
+    // On Linux the shortcuts of the app use ctrl. In a terminal, these keys go to the shell (G-95).
+    #[cfg(not(target_os = "macos"))]
+    bindings.extend(
+        ["ctrl-c", "ctrl-k", "ctrl-q", "ctrl-z", "ctrl-/"]
+            .map(|key| KeyBinding::new(key, gpui::NoAction, Some("Terminal"))),
+    );
+    bindings
+}
+
+/// The height of a title bar. It grows with the zoom, but the window buttons need the normal height.
+fn title_bar_height() -> gpui::Pixels {
+    px(34.).max(gpui::px(34.))
+}
+
+/// The title bar of the main area. On Linux it draws the window buttons, and its close button
+/// does the same as the close request of the system (G-95).
+fn title_bar() -> TitleBar {
+    TitleBar::new().h(title_bar_height()).on_close_window(|_, _, cx| cx.defer(crate::menubar::close_main))
 }
 
 /// The state of the "New card" dialog. The text fields are the task fields of `KartaroApp`.
@@ -322,6 +359,8 @@ pub struct KartaroApp {
     /// `Some` while the "New project" dialog is open: name and key inputs.
     project_form: Option<(Entity<InputState>, Entity<InputState>)>,
     /// The last error of the "New project" dialog.
+    /// The repository folder of the "New project" dialog (G-96).
+    project_folder: Option<PathBuf>,
     project_error: Option<SharedString>,
     /// The key made from the name. The key input follows the name while it shows this value.
     key_suggestion: String,
@@ -599,6 +638,8 @@ impl KartaroApp {
         my_tasks_input.update(cx, |s, cx| s.set_value(config.gui.my_tasks_query.clone(), window, cx));
         let quick_add_shortcut = config.gui.quick_add_shortcut();
         theme::apply(theme, Some(window), cx);
+        theme::set_zoom(config.gui.zoom(), cx);
+        set_terminal_prefs(&config.gui, cx);
         crate::mark("theme");
 
         let mut app = KartaroApp {
@@ -653,6 +694,7 @@ impl KartaroApp {
             waiting_counts: Vec::new(),
             palette: None,
             project_form: None,
+            project_folder: None,
             project_error: None,
             key_suggestion: String::new(),
             project_subs: Vec::new(),
@@ -1379,6 +1421,7 @@ impl KartaroApp {
     }
 
     /// The detail of the task. The windows that are not the board use it.
+    #[cfg(target_os = "macos")]
     pub(super) fn detail_of(&self, reference: &str) -> Option<TaskDetail> {
         self.svc.task_detail(reference).ok()
     }
@@ -1721,9 +1764,18 @@ impl KartaroApp {
         }
     }
 
-    /// Opens the macOS folder dialog and links the git remote of that folder to the project.
+    /// Opens the folder dialog and links the git remote of that folder to the project.
     fn pick_repo_folder(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        self.pick_folder(cx, move |this, dir, cx| this.link_repo_folder(&key, &dir, cx));
+    }
+
+    /// Opens the folder dialog of the system and calls `done` with the folder.
+    fn pick_folder(
+        &mut self,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static,
+    ) {
         let options = PathPromptOptions {
             files: false,
             directories: true,
@@ -1732,9 +1784,15 @@ impl KartaroApp {
         };
         let rx = cx.prompt_for_paths(options);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(dir) = paths.into_iter().next() else { return };
-            let _ = this.update(cx, |this, cx| this.link_repo_folder(&key, &dir, cx));
+            let Ok(picked) = rx.await else { return };
+            let _ = this.update(cx, |this, cx| match picked {
+                Ok(paths) => {
+                    if let Some(dir) = paths.and_then(|p| p.into_iter().next()) {
+                        done(this, dir, cx);
+                    }
+                }
+                Err(e) => this.error(format!("cannot open the folder dialog: {e}"), cx),
+            });
         })
         .detach();
     }
@@ -1988,6 +2046,31 @@ impl KartaroApp {
         if let Err(e) = config::save(&db::home_dir(), &self.config) {
             self.error(e.to_string(), cx);
         }
+    }
+
+    /// Sets the zoom of the interface, in the limits, and saves it in `config.toml` (G-98).
+    fn set_zoom(&mut self, percent: u16, cx: &mut Context<Self>) {
+        let percent = percent.clamp(*config::ZOOMS.start(), *config::ZOOMS.end());
+        if percent == self.config.gui.zoom() {
+            return;
+        }
+        self.config.gui.zoom = percent;
+        self.save_config(cx);
+        theme::set_zoom(percent, cx);
+        set_terminal_prefs(&self.config.gui, cx);
+        // The lists of the grouped board keep the height of a card.
+        self.lane_scrolls = Self::new_lane_scrolls();
+        self.lanes.iter_mut().for_each(Vec::clear);
+        self.rebuild_lanes();
+        cx.notify();
+    }
+
+    fn zoom_in(&mut self, cx: &mut Context<Self>) {
+        self.set_zoom(self.config.gui.zoom() + config::ZOOM_STEP, cx);
+    }
+
+    fn zoom_out(&mut self, cx: &mut Context<Self>) {
+        self.set_zoom(self.config.gui.zoom() - config::ZOOM_STEP, cx);
     }
 
     /// Applies a theme and saves it in `config.toml`.
@@ -2270,117 +2353,118 @@ impl KartaroApp {
         let search_icon_color = cx.theme().muted_foreground;
         let bubble_border = cx.theme().title_bar;
         let theme = cx.theme();
-        TitleBar::new().pl(px(14.)).pr(px(10.)).child(
-            h_flex()
-                .flex_1()
-                .gap_2()
-                .child(mark)
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
-                .children(open.map(|n| {
-                    div()
-                        .id("open-count")
-                        .tooltip(tooltip_text("Open cards"))
-                        .child(count_pill(n.max(0) as usize, theme.muted_foreground))
-                }))
-                .child(div().flex_1())
-                .when(!selecting, |d| {
-                    d.child(
-                        div()
-                            .relative()
-                            .w(px(300.))
-                            .child(
-                                Input::new(&self.search)
-                                    .small()
-                                    .rounded(px(8.))
-                                    .prefix(Icon::new(IconName::Search).xsmall().text_color(search_icon_color))
-                                    .when(empty_search, |i| i.suffix(Kbd::label("/")))
-                                    .cleanable(true),
-                            )
-                            .children(
-                                self.suggestions
-                                    .as_ref()
-                                    .map(|s| deferred(self.render_suggestions(s, suggestion_top, cx))),
-                            ),
-                    )
-                    .children(filter_count)
-                    .child(self.render_views_menu(cx))
-                    // The feed has no columns, so it has no lanes.
-                    .when(!matches!(self.scope, Some(Scope::Inbox)), |d| d.child(self.render_group_menu(cx)))
-                    .when(can_add, |d| {
-                        d.child(
-                            Button::new("new-card")
-                                .icon(IconName::Plus)
-                                .label("New card")
-                                .primary()
-                                .small()
-                                .tooltip("New card")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_new_card(Status::Todo, None, window, cx)
-                                })),
-                        )
-                    })
-                })
-                .when(selecting, |d| d.child(self.render_selection_bar(cx)))
-                .children(self.project().map(|p| {
-                    let key = p.key.clone();
-                    let paused = p.paused;
-                    Button::new("pause-agents")
-                        .icon(if paused { IconName::Play } else { IconName::Pause })
-                        .ghost()
-                        .small()
-                        .tooltip(if paused { "Resume agents" } else { "Pause agents" })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let key = key.clone();
-                            this.write(cx, |svc| svc.set_paused(&Actor::Human, &key, !paused));
-                        }))
-                }))
-                .child(
-                    Button::new("commands")
-                        .ghost()
-                        .small()
-                        .child(Kbd::label("⌘K"))
-                        .tooltip("Command palette")
-                        .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
-                )
-                .child({
-                    // The bell has a bubble with the count of unread activity (G-78).
-                    let unread = self.unread_activity();
+        // In a small window or at a large zoom, the title and the filter get smaller (G-98). The bar of
+        // `TitleBar` is not narrower than its content. An absolute row has no effect on that width.
+        let row = h_flex()
+            .absolute()
+            .inset_0()
+            .gap_2()
+            .child(mark)
+            .child(div().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+            .children(open.map(|n| {
+                div()
+                    .id("open-count")
+                    .tooltip(tooltip_text("Open cards"))
+                    .child(count_pill(n.max(0) as usize, theme.muted_foreground))
+            }))
+            .child(div().flex_1())
+            .when(!selecting, |d| {
+                d.child(
                     div()
                         .relative()
+                        .w(px(300.))
+                        .min_w(px(90.))
                         .child(
-                            Button::new("activity")
-                                .icon(IconName::Bell)
-                                .ghost()
+                            Input::new(&self.search)
                                 .small()
-                                .tooltip("Activity")
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_activity(cx))),
+                                .rounded(px(8.))
+                                .prefix(Icon::new(IconName::Search).xsmall().text_color(search_icon_color))
+                                .when(empty_search, |i| i.suffix(Kbd::label("/")))
+                                .cleanable(true),
                         )
-                        .when(unread > 0, |d| {
-                            let accent = theme::hex(theme::ACCENT);
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .top(px(-3.))
-                                    .right(px(-3.))
-                                    .min_w(px(15.))
-                                    .h(px(15.))
-                                    .px(px(3.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .bg(accent)
-                                    .border_1()
-                                    .border_color(bubble_border)
-                                    .text_size(px(9.))
-                                    .line_height(px(13.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(gpui::white())
-                                    .child(if unread > 99 { "99+".to_string() } else { unread.to_string() }),
-                            )
-                        })
-                }),
-        )
+                        .children(
+                            self.suggestions.as_ref().map(|s| deferred(self.render_suggestions(s, suggestion_top, cx))),
+                        ),
+                )
+                .children(filter_count)
+                .child(self.render_views_menu(cx))
+                // The feed has no columns, so it has no lanes.
+                .when(!matches!(self.scope, Some(Scope::Inbox)), |d| d.child(self.render_group_menu(cx)))
+                .when(can_add, |d| {
+                    d.child(
+                        Button::new("new-card")
+                            .icon(IconName::Plus)
+                            .label("New card")
+                            .primary()
+                            .small()
+                            .tooltip("New card")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, None, window, cx)),
+                            ),
+                    )
+                })
+            })
+            .when(selecting, |d| d.child(self.render_selection_bar(cx)))
+            .children(self.project().map(|p| {
+                let key = p.key.clone();
+                let paused = p.paused;
+                Button::new("pause-agents")
+                    .icon(if paused { IconName::Play } else { IconName::Pause })
+                    .ghost()
+                    .small()
+                    .tooltip(if paused { "Resume agents" } else { "Pause agents" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let key = key.clone();
+                        this.write(cx, |svc| svc.set_paused(&Actor::Human, &key, !paused));
+                    }))
+            }))
+            .child(
+                Button::new("commands")
+                    .ghost()
+                    .small()
+                    .child(Kbd::label(if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl+K" }))
+                    .tooltip("Command palette")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
+            )
+            .child({
+                // The bell has a bubble with the count of unread activity (G-78).
+                let unread = self.unread_activity();
+                div()
+                    .relative()
+                    .child(
+                        Button::new("activity")
+                            .icon(IconName::Bell)
+                            .ghost()
+                            .small()
+                            .tooltip("Activity")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_activity(cx))),
+                    )
+                    .when(unread > 0, |d| {
+                        let accent = theme::hex(theme::ACCENT);
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-3.))
+                                .right(px(-3.))
+                                .min_w(px(15.))
+                                .h(px(15.))
+                                .px(px(3.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(accent)
+                                .border_1()
+                                .border_color(bubble_border)
+                                .text_size(px(9.))
+                                .line_height(px(13.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(gpui::white())
+                                .child(if unread > 99 { "99+".to_string() } else { unread.to_string() }),
+                        )
+                    })
+            });
+        title_bar().pl(px(14.)).pr(px(10.)).child(div().relative().flex_1().h_full().child(row))
     }
 
     // ------------------------------------------------------------- suggestions
@@ -2715,6 +2799,9 @@ impl Render for KartaroApp {
             .bg(theme.background)
             .text_color(theme.foreground)
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_in(cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_out(cx)))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.set_zoom(100, cx)))
             .on_action(cx.listener(|_, _: &Screenshot, window, _| screenshot_to_folder(window)))
             .on_action(cx.listener(|this, _: &Palette, window, cx| this.open_palette("", window, cx)))
             .on_action(cx.listener(Self::on_close))
@@ -3062,6 +3149,7 @@ fn shortcut_text(keystroke: &Keystroke) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn makes_the_text_of_a_shortcut() {
         let key = Keystroke {
@@ -3218,5 +3306,14 @@ mod tests {
         moved.status = Status::Doing;
         moved.position = 2.;
         assert!(matches_update(&moved, &after));
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    /// `KeyBinding::new` panics on a key that it cannot read.
+    #[test]
+    fn all_bindings_parse() {
+        assert!(!super::bindings().is_empty());
     }
 }

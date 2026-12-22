@@ -4,7 +4,7 @@
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, FontWeight, SharedString, Subscription, WeakEntity, Window,
-    WindowBounds, WindowKind, WindowOptions, div, linear_color_stop, linear_gradient, px, size,
+    WindowBounds, WindowKind, WindowOptions, div, linear_color_stop, linear_gradient, size,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -13,6 +13,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Root, Sizable, h_flex, v_flex}
 use kartaro_core::{Actor, NewTask, Project, Status};
 
 use super::{Close, KartaroApp};
+use crate::theme::px;
 use crate::{menubar, theme};
 
 /// The width of the window.

@@ -101,8 +101,12 @@ pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
 }
 
 /// Sends `SIGKILL` to the process group `pgid`. An empty group gives an error that the function ignores.
+///
+/// It uses the `kill` of the shell with `--`. `/bin/kill -KILL -<pgid>` of procps 4.0.4 (Ubuntu 24.04)
+/// reads the group incorrectly and can send the signal to all the processes of the user.
 fn kill_group(pgid: u32) {
-    let _ = Command::new("kill").arg("-KILL").arg(format!("-{pgid}")).stderr(Stdio::null()).status();
+    let script = format!("kill -s KILL -- -{pgid}");
+    let _ = Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status();
 }
 
 fn error_outcome(text: String) -> CheckOutcome {

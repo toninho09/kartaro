@@ -454,8 +454,7 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
                 out!("created project {}", p.key);
             } else {
                 let identity = current_identity()?;
-                let (p, id) = svc.create_linked_project(&key, &name, &identity)?;
-                svc.remember_repo_path(&std::env::current_dir()?)?;
+                let (p, id) = svc.create_linked_project(&key, &name, &identity, Some(&std::env::current_dir()?))?;
                 out!("created project {}", p.key);
                 out!("linked {id}");
             }

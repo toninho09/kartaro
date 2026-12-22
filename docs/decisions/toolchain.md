@@ -83,3 +83,10 @@
 - **Build time**: `check.yml` and `release.yml` use `sccache` (GitHub Actions cache) and `rust-cache`. `check.yml` runs once for each push: a pull request runs it only for a branch of a fork. A new push stops the old run of the same branch.
 - **Reason**: Decision of the human (2026-12-21): the same model as the release workflow of the project `sqln`. The GUI uses AppKit, thus there is no Linux build. A signature needs a paid Developer ID certificate.
 
+## T-14 — Linux in the check and release workflows
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `check.yml` and `release.yml` use a matrix: `macos-15` and `ubuntu-24.04`. The release has a second archive, `kartaro-<version>-x86_64-unknown-linux-gnu.tar.gz`, with the same content and a `.sha256` file. The release job publishes only when the two builds pass. This changes the "macOS only" part of T-09 and T-13.
+- **Reason**: The human asked for it (2026-12-21). Kartaro runs on Linux (G-95).
+- **Found by the check on Ubuntu**: `kill -KILL -<pgid>` of procps 4.0.4 reads the group incorrectly and can kill all the processes of the user. The time limit of the check command now uses `kill -s KILL -- -<pgid>` of `sh`.
+- **Consequence**: The Linux binary needs glibc 2.39 or newer. There is no Linux arm64 build and no `.deb`, AppImage or `.desktop` file.

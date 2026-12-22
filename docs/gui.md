@@ -48,6 +48,7 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 - Light, Dark and System (G-09). The default is System: it follows the macOS appearance and changes with it.
 - Change it in Settings → Appearance, or with the palette commands "Theme: Light", "Theme: Dark", "Theme: System".
 - The GUI saves the choice in `config.toml` (see [architecture.md](architecture.md#config-file)).
+- **Zoom** (G-98): Settings → Appearance has "−", the percent and "+". `cmd-=` and `cmd--` change the zoom by 10%, and `cmd-0` or a click on the percent gives 100%. The limits are 80% and 200%. The zoom changes all the windows and the terminals at once, and the GUI saves it in `config.toml` (`[gui] zoom`). An open quick add or answer window keeps its window size until it opens again.
 - `kartaro --theme <light|dark|system>` uses a theme for one run and does not save it.
 
 ![Board, light theme](images/board-light.png)
@@ -90,9 +91,9 @@ Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog
   - **Alerts**: "Notifications" turns the macOS notifications on or off (default on, `[gui] notifications`). "Dock badge" turns the badge of the Dock icon on or off (default on, `[gui] dock_badge`). "Sounds" turns the system sounds on or off (default off, G-42, `[gui] sounds`).
   - **Menu bar**: "Counters" shows or hides the counters next to the icon (default on, `[gui] menubar_counters`). The icon and its menu always stay. "Format" has one button for each format of the counters (G-75): "Code and number", "Name and number" and "Numbers" (`[gui] menubar_format`). The item of the menu bar changes at once.
 - **Agents**
-  - **Connect** (G-40): one line for each of `claude`, `codex`, `gemini` and `opencode` (G-89): the CLI name, its path when it is on the `PATH`, and the state from its config file (`Connected`, `Not connected` or `Unknown`). The config file is under `HOME`; `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME` change the folder, as in the CLIs. OpenCode has no `mcp add` command: "Connect" adds the entry `mcp.kartaro` (`{"type": "local", "command": [<kartaro>, "mcp"], "enabled": true}`) to `~/.config/opencode/opencode.json` and keeps the other keys. A file that is not plain JSON (for example with comments) does not change, and the line shows the error. Pi has no MCP, thus it has no line. Without `HOME`, the state is `Unknown`. "Connect" runs the command of `kartaro connect`. When the CLI is not on the `PATH`, the button is "Copy command" and copies the command to the clipboard. The result of the command, or "Copied", shows in the line. The GUI reads the `PATH` of the login shell one time at start (A-17). After 5 s the read stops and the GUI uses its own `PATH`.
+  - **Connect** (G-40): one line for each of `claude`, `codex`, `gemini`, `pi` (G-99) and `opencode` (G-89): the CLI name, its path when it is on the `PATH`, and the state from its config file (`Connected`, `Not connected` or `Unknown`). The config file is under `HOME`; `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` and `XDG_CONFIG_HOME` change the folder, as in the CLIs. OpenCode has no `mcp add` command: "Connect" adds the entry `mcp.kartaro` (`{"type": "local", "command": [<kartaro>, "mcp"], "enabled": true}`) to `~/.config/opencode/opencode.json` and keeps the other keys. A file that is not plain JSON (for example with comments) does not change, and the line shows the error. Pi needs a version with `pi mcp`. Without `HOME`, the state is `Unknown`. "Connect" runs the command of `kartaro connect`. When the CLI is not on the `PATH`, the button is "Copy command" and copies the command to the clipboard. The result of the command, or "Copied", shows in the line. The GUI reads the `PATH` of the login shell one time at start (A-17). After 5 s the read stops and the GUI uses its own `PATH`.
   - **Send to agent**: one prompt field for each agent of the board (`Service::agents()`): the empty field shows the default `Work on {ref} in Kartaro. Read the task with get_task, then move it to doing.` and "Save" writes the text in `[agent_prompts]` in `config.toml` (G-46). `{ref}` becomes the task reference.
-  - **Run agent** (G-86): three buttons for the terminal app (Terminal, iTerm2, Ghostty; `[gui] terminal_app`, default Terminal) and, for each CLI (Claude Code, Codex, Gemini CLI, OpenCode, Pi and the custom agent, G-89), two command fields: "In terminal" and "Headless". An empty field shows the default (`claude {prompt}` / `claude -p {prompt}`, `codex {prompt}` / `codex exec {prompt}`, `gemini -i {prompt}` / `gemini -p {prompt}`, `opencode --prompt {prompt}` / `opencode run {prompt}`, `pi {prompt}` / `pi -p {prompt}`, `<name> {prompt}` for the custom agent). "Save" writes `[agent_commands.<bin>]` in `config.toml`. `{prompt}` becomes the quoted prompt of the agent. The last line is "Custom agent": a name field and "Save". The name is the binary of the CLI, for example `aider`. "Save" writes `custom_agent` in `config.toml`, and the agent gets command fields and items in "Run agent". An empty name removes it. A name of a known CLI adds nothing.
+  - **Run agent** (G-86): three buttons for the terminal app (Terminal, iTerm2, Ghostty; `[gui] terminal_app`, default Terminal) and, for each CLI (Claude Code, Codex, Gemini CLI, OpenCode, Pi and the custom agent, G-89), two command fields: "In terminal" and "Headless". An empty field shows the default (`claude {prompt}` / `claude -p {prompt}`, `codex {prompt}` / `codex exec {prompt}`, `gemini -i {prompt}` / `gemini -p {prompt}`, `opencode --prompt {prompt}` / `opencode run {prompt}`, `pi {prompt}` / `pi -p {prompt}`, `<name> {prompt}` for the custom agent). "Save" writes `[agent_commands.<bin>]` in `config.toml`. `{prompt}` becomes the quoted prompt of the agent. The last line is "Custom agent": a name field and "Save". The name is the binary of the CLI, for example `aider`. "Save" writes `custom_agent` in `config.toml`, and the agent gets command fields and items in "Run agent". An empty name removes it. A name of a known CLI adds nothing. "Remove" in the row of the custom agent, next to "Save", removes it and its commands (G-97).
 - **Terminals**: "Font size" (10 to 20 points, default 13, `[gui] terminal_font_size`) and "Idle after" (2 to 60 seconds, default 5, `[gui] terminal_idle_s`): after this time with no output, a terminal shows as idle, not as working (G-88). "Save" applies the value to the open terminals at once. A value out of the range gives an error and does not save.
 - **Sidebar**: the saved filters (G-85) and the project groups (G-93). Each line has "Move up", "Move down", "Change…" or "Rename…" and "Delete". A deleted group does not delete its projects. "New group…" adds a group. A dialog that this page opens goes back to Settings when you save.
 - **Project** (when a project board shows):
@@ -112,6 +113,7 @@ Sidebar "New project" or the empty state button opens it.
 
 - **Name**: required. It shows in the sidebar.
 - **Key**: the GUI makes it from the name (`key_from_name` in `crates/core/src/model.rs`): lowercase ASCII words joined with `-`, accents removed. For example "Public API Gateway" gives `public-api-gateway`. The user can change it. After a change, the key does not follow the name. When the user clears the key, it follows the name again. Task IDs use the key, for example `public-api-gateway#12`.
+- **Repository folder** (optional, G-96): "Choose folder…" opens the folder dialog of the system. "Create project" creates the project and links the folder in one transaction, with the same rule as Settings → "Link repository folder…". When the link fails (for example the repository is in another project), the GUI creates no project and shows the error.
 - `Enter` in a field or "Create project" creates the project, closes the dialog and shows the new board. An error (for example a key that exists) shows in the dialog.
 
 ## Tooltips
@@ -135,7 +137,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Work | Control |
 |---|---|
 | Create a project | Sidebar "New project": type the name (the key comes from the name), then "Create project". |
-| Link a repository | Settings → "Link repository folder…": the macOS folder dialog. The GUI links the git remote of that folder (or `path:<folder>` when it has no remote). |
+| Link a repository | "Choose folder…" in the New project dialog, or Settings → "Link repository folder…": the folder dialog of the system. The GUI links the git remote of that folder (or `path:<folder>` when it has no remote). |
 | Let agents finish tasks | Settings → "Agents can finish" switch. |
 | Set the WIP limit | Settings → "WIP limit for doing" number, then "Save". 0 = no limit. |
 | Change the theme | Settings → Light / Dark / System. |
@@ -243,6 +245,7 @@ The floating window follows one card in a window of 320×400 px that stays above
 | `x` | Add or remove the focused card from the batch selection. |
 | `cmd-k` | Command palette. |
 | `?` or `cmd-/` | Keyboard shortcuts dialog. |
+| `cmd-=`, `cmd--`, `cmd-0` | Zoom in, zoom out, normal size (G-98). |
 | `Esc` | Close the palette or the dialog, or clear the batch selection. |
 | `cmd-q` | Quit. With running terminals, a dialog asks first (G-87). |
 
@@ -344,7 +347,21 @@ The sidebar section TERMINALS has one item for each open terminal and "New termi
 - `cmd-q` or "Quit Kartaro" with running terminals shows "Quit Kartaro?" with the count. "Quit" stops the processes (SIGHUP) and waits for at most 1 s. The terminals do not open again after a restart.
 - `--screenshot --open terminal` opens a new terminal before the capture (`make shot OPEN=terminal`).
 
+## Linux
+
+The GUI runs on Wayland and X11 (G-95). The differences from macOS:
+
+- `ctrl` replaces `cmd` in the shortcuts. In a terminal, `ctrl-c`, `ctrl-k`, `ctrl-q`, `ctrl-z` and `ctrl-/` go to the shell. `ctrl-shift-c` copies and `ctrl-shift-v` pastes.
+- There is no menu bar item, no Dock badge, no small answer window and no global shortcut. Settings does not show their options.
+- The close button quits the app. With running terminals, Kartaro asks first (G-87).
+- When the desktop draws no window frame (GNOME on Wayland), the header shows the window buttons.
+- The notifications use `notify-send`. The sounds use `canberra-gtk-play`. Without these programs there is no notification or no sound.
+- "Run agent" in a terminal window opens `$TERMINAL`, or the first known terminal app that is installed.
+- GPUI 0.3 cannot save a window image on Linux. `make shot`, `make docs-shots` and the screenshot shortcut work only on macOS.
+
 ## Menu bar and Dock
+
+This section is for macOS.
 
 Kartaro has an item in the macOS menu bar (G-15): the kanban symbol and one counter for each status of `[gui] waiting_statuses` that has cards, in board order (G-75). A status with no cards gives no counter. The tooltip of the item gives the name of each status, for example "Awaiting human: 2, Review: 5". `[gui] menubar_format` gives the text of the counters: `code` (the default) shows a code and the number, for example `A2 R5 ✓3` (`B`, `T`, `D`, `A`, `R` and `X` for Backlog, Todo, Doing, Awaiting human, Review and Archived, and `✓` for Done); `name` shows the name and the number, for example `Awaiting human 2 · Review 5 · Done 3`; `number` shows only the numbers, for example `2 · 5 · 3`. The symbol is the template PNG in `crates/gui/assets/menubar.png`, so it follows the light and dark menu bar (G-61). The total of the counters is the badge of the Dock icon. Settings → Notifications turns off the counters (`[gui] menubar_counters`; the symbol stays) and the badge (`[gui] dock_badge`) (G-94). Kartaro makes the item after the first frame of the board window. The Dock icon is the PNG in `crates/gui/assets/icon.png` (G-60): the accent square with the kanban symbol. The binary has no app bundle, so `menubar::set_app_icon` sets the icon with `NSApplication::setApplicationIconImage`.
 

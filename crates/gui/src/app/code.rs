@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::diff::{
@@ -23,6 +23,7 @@ use kartaro_core::{CodePatches, CodeRound, HUMAN, LineNote, LineRef, MAX_NOTE_LI
 use super::detail::segment;
 use super::{KartaroApp, avatar, tooltip_text};
 use crate::theme;
+use crate::theme::px;
 
 /// The width of the file list.
 const FILES_W: f32 = 220.;
@@ -136,7 +137,7 @@ impl KartaroApp {
         if seq != self.code_seq || !self.panel_visible(cx) {
             return width;
         }
-        (f32::from(window.viewport_size().width) - 2. * DIALOG_MARGIN).clamp(width, MAX_DIALOG_W)
+        (f32::from(window.viewport_size().width) / theme::zoom() - 2. * DIALOG_MARGIN).clamp(width, MAX_DIALOG_W)
     }
 
     /// `true` when the task dialog shows the right panel: the code or a terminal of the task (G-90).
