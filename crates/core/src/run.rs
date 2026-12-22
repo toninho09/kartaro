@@ -387,7 +387,8 @@ mod tests {
         let text = script_text(&req, None);
         assert!(text.contains("echo $$ > /r/session-7.pid\nclaude -p "), "{text}");
         assert!(text.ends_with("/kartaro session-end 7 > /dev/null 2>&1\n"), "{text}");
-        assert!(!text.contains("trap"), "{text}");
+        // Not `contains`: the PATH of macOS has a folder with the name `bootstrap`.
+        assert!(!text.lines().any(|line| line.starts_with("trap")), "{text}");
     }
 
     #[test]

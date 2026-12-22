@@ -2,7 +2,6 @@
 # On success a target prints one line. On failure it prints only the errors.
 
 SHELL := /bin/bash
-.SHELLFLAGS := -o pipefail -c
 .DEFAULT_GOAL := help
 
 # Data folder for manual runs. It keeps your real board (~/.kartaro) safe.
@@ -12,7 +11,8 @@ N ?= 5000
 
 CARGO_SHORT := --quiet --message-format short
 # Removes empty test binaries and blank lines from `cargo test` output.
-# awk always exits 0, so `pipefail` keeps the exit code of `cargo test`.
+# awk always exits 0, so `pipefail` keeps the exit code of `cargo test`. Each recipe sets it: the make of
+# macOS (3.81) ignores `.SHELLFLAGS`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
 .PHONY: help check fmt fmt-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots coverage clean
@@ -36,21 +36,21 @@ deny: ## Security, licenses and sources of the dependencies (needs cargo-deny an
 	@cargo deny --all-features --log-level error check && echo "deny: ok"
 
 test: ## All tests
-	@cargo test --quiet --workspace 2>&1 | $(TEST_FILTER)
+	@set -o pipefail; cargo test --quiet --workspace --no-fail-fast 2>&1 | $(TEST_FILTER)
 
 test-core: ## Core tests only (no GPUI build, fast)
-	@cargo test --quiet -p kartaro-core 2>&1 | $(TEST_FILTER)
+	@set -o pipefail; cargo test --quiet -p kartaro-core 2>&1 | $(TEST_FILTER)
 
 test-mcp: ## MCP tests only (no GPUI build)
-	@cargo test --quiet -p kartaro-mcp 2>&1 | $(TEST_FILTER)
+	@set -o pipefail; cargo test --quiet -p kartaro-mcp 2>&1 | $(TEST_FILTER)
 
 test-cli: ## CLI tests only (builds the binary, thus the GUI)
-	@cargo test --quiet -p kartaro 2>&1 | $(TEST_FILTER)
+	@set -o pipefail; cargo test --quiet -p kartaro 2>&1 | $(TEST_FILTER)
 
 coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
 	@# Without llvm-tools, cargo-llvm-cov waits for an answer that `2>/dev/null` hides.
 	@rustup component list --installed | grep -q '^llvm-tools' || { echo "coverage: run 'rustup component add llvm-tools-preview'"; exit 1; }
-	@cargo llvm-cov --quiet --workspace --summary-only --ignore-filename-regex 'crates/gui/' 2>/dev/null \
+	@set -o pipefail; cargo llvm-cov --quiet --workspace --summary-only --ignore-filename-regex 'crates/gui/' 2>/dev/null \
 	  | awk '$$1 ~ /\.rs$$/ || $$1 == "TOTAL" { gsub("%", "", $$10); if ($$10 + 0 < 90) { print $$1 ": " $$10 "%"; bad = 1 } total = $$10 } \
 	    END { if (bad) { print "coverage: under 90%"; exit 1 } print "coverage: ok (" total "% of lines)" }'
 
