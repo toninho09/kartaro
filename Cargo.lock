@@ -3566,7 +3566,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3578,7 +3578,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -3589,7 +3589,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-gui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -3609,7 +3609,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "kartaro-core",
