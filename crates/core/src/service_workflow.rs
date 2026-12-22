@@ -289,6 +289,25 @@ impl Service {
         load_runs(&self.conn, &format!("WHERE r.id > ?1 AND r.state IN {ACTIVE_RUNS} ORDER BY r.id"), 0)
     }
 
+    /// The last `limit` ended runs of all projects, newest first.
+    pub fn recent_runs(&self, limit: usize) -> Result<Vec<Run>, Error> {
+        let tail = format!(
+            "WHERE r.state NOT IN {ACTIVE_RUNS} AND r.ended_at IS NOT NULL ORDER BY r.ended_at DESC, r.id DESC LIMIT ?1"
+        );
+        load_runs(&self.conn, &tail, limit as i64)
+    }
+
+    /// The cards in `doing` with an agent, in the projects that are not archived: the ID and the
+    /// reference, newest first.
+    pub fn agents_at_work(&self) -> Result<Vec<(i64, String)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id, p.key || '#' || t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
+             WHERE t.status = 'doing' AND t.owner IS NOT NULL AND t.owner <> 'human' AND NOT p.archived \
+             ORDER BY t.status_at DESC, t.id DESC",
+        )?;
+        Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+    }
+
     /// The cards that the workflow of the project can start, also the blocked ones.
     pub fn run_candidates(&self, key: &str) -> Result<Vec<Candidate>, Error> {
         let project = find_project(&self.conn, key)?;

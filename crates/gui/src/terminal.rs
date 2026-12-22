@@ -379,6 +379,19 @@ impl TerminalSession {
         }
     }
 
+    /// The last line with text on the screen, for the "Agents" view (G-110).
+    pub fn last_line(&self) -> Option<String> {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let (lines, cols) = (term.screen_lines() as i32, term.columns());
+        (0..lines).rev().find_map(|line| {
+            let row = &grid[Line(line)];
+            let text: String = (0..cols).map(|c| row[Column(c)].c).collect();
+            // A line of only frame characters says nothing.
+            text.chars().any(char::is_alphanumeric).then(|| text.trim().to_string())
+        })
+    }
+
     /// The grid point and the cell side under a window position.
     fn grid_point(&self, position: gpui::Point<Pixels>) -> (GridPoint, Side) {
         let layout = self.layout.get();

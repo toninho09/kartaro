@@ -49,7 +49,7 @@ fn card_height(status: Status) -> f32 {
 }
 
 /// The text of the progress line: the first open step, else the last line of the work log (G-109).
-fn progress_text(t: &Task) -> Option<String> {
+pub(super) fn progress_text(t: &Task) -> Option<String> {
     if t.steps.is_empty() {
         let line = t.last_log.as_deref()?.lines().map(str::trim).find(|l| !l.is_empty())?;
         return Some(line.to_string());
@@ -96,14 +96,15 @@ impl KartaroApp {
     pub(super) fn render_board(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let empty = self.projects.is_empty();
         let inbox = matches!(self.scope, Some(Scope::Inbox));
-        let filtering = !self.search.read(cx).value().trim().is_empty();
+        let agents = self.scope == Some(Scope::Agents);
+        let filtering = !agents && !self.search.read(cx).value().trim().is_empty();
         // The feed replaces the columns, so it is the only source of cards.
         let no_matches =
             !empty && filtering && if inbox { self.inbox.is_empty() } else { self.columns.iter().all(Vec::is_empty) };
         if inbox {
             self.sync_inbox_forms(window, cx);
         }
-        let columns: Vec<AnyElement> = if empty || no_matches || inbox {
+        let columns: Vec<AnyElement> = if empty || no_matches || inbox || agents {
             Vec::new()
         } else {
             let (visible, hidden) = self.board_columns();
@@ -126,11 +127,17 @@ impl KartaroApp {
             .on_action(cx.listener(|this, _: &Left, w, cx| this.on_side(-1, w, cx)))
             .on_action(cx.listener(|this, _: &Right, w, cx| this.on_side(1, w, cx)))
             .on_action(cx.listener(|this, _: &NewCard, w, cx| this.run_cmd(Cmd::NewCard, w, cx)))
-            .on_action(cx.listener(|this, _: &Search, w, cx| this.search.update(cx, |s, cx| s.focus(w, cx))))
+            .on_action(cx.listener(|this, _: &Search, w, cx| {
+                // The "Agents" view has no search box.
+                if this.scope != Some(Scope::Agents) {
+                    this.search.update(cx, |s, cx| s.focus(w, cx))
+                }
+            }))
             .on_action(cx.listener(|this, _: &MoveCard, w, cx| this.open_palette("move ", w, cx)))
             .on_action(cx.listener(|this, _: &OpenDetail, w, cx| this.open_task(w, cx)))
             .on_action(cx.listener(|this, _: &super::Inbox, w, cx| this.run_cmd(Cmd::Inbox, w, cx)))
             .on_action(cx.listener(|this, _: &MyTasks, w, cx| this.run_cmd(Cmd::MyTasks, w, cx)))
+            .on_action(cx.listener(|this, _: &super::Agents, w, cx| this.run_cmd(Cmd::Agents, w, cx)))
             .on_action(cx.listener(|this, _: &Help, w, cx| this.open_help(w, cx)))
             .on_action(cx.listener(|this, _: &Undo, w, cx| this.undo(w, cx)))
             .on_action(cx.listener(|this, _: &SelectCard, w, cx| {
@@ -140,6 +147,7 @@ impl KartaroApp {
             .when(empty, |d| d.child(self.render_empty(cx)))
             .when(no_matches, |d| d.child(self.render_no_matches(cx)))
             .when(inbox && !no_matches, |d| d.child(self.render_inbox(cx)))
+            .when(agents && !empty, |d| d.child(self.render_agents(cx)))
             .children(columns)
     }
 

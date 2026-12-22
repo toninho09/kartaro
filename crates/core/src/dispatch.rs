@@ -2,6 +2,7 @@
 //! process of each run is `kartaro run-exec <id>` (`exec`): it holds a lock while the agent runs.
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -189,6 +190,50 @@ pub fn log_path(home: &Path, id: i64) -> PathBuf {
     runs_dir(home).join(format!("run-{id}.log"))
 }
 
+/// The bytes that `last_output` reads at the end of a log.
+const TAIL_BYTES: u64 = 8 * 1024;
+
+/// The last line with text in the output of a headless run, with no terminal codes.
+pub fn last_output(home: &Path, id: i64) -> Option<String> {
+    let mut file = File::open(log_path(home, id)).ok()?;
+    let size = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(TAIL_BYTES))).ok()?;
+    let mut bytes = Vec::new();
+    file.take(TAIL_BYTES).read_to_end(&mut bytes).ok()?;
+    last_line(&String::from_utf8_lossy(&bytes))
+}
+
+/// The last line with text, at most 200 characters. A carriage return starts the line again.
+fn last_line(text: &str) -> Option<String> {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // CSI: the parameters, then one final character.
+                Some('[') => {
+                    chars.by_ref().find(|c| ('@'..='~').contains(c));
+                }
+                // OSC: ends with BEL or ESC \.
+                Some(']') => {
+                    let mut last = ' ';
+                    chars.by_ref().find(|&c| {
+                        let end = c == '\u{7}' || (last == '\u{1b}' && c == '\\');
+                        last = c;
+                        end
+                    });
+                }
+                _ => {}
+            },
+            '\r' => plain.push('\n'),
+            c if c == '\n' || !c.is_control() => plain.push(c),
+            _ => plain.push(' '),
+        }
+    }
+    let line = plain.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    Some(line.chars().take(200).collect())
+}
+
 fn script(runs: &Path, id: i64) -> PathBuf {
     runs.join(format!("run-{id}.sh"))
 }
@@ -247,4 +292,30 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
         Err(e) => format!("cannot run the agent: {e}"),
     };
     svc.end_run(id, &reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_line_drops_the_terminal_codes() {
+        assert_eq!(last_line("one\n\u{1b}[32mRunning tests\u{1b}[0m\n\n").as_deref(), Some("Running tests"));
+        assert_eq!(last_line("10%\r55%\r").as_deref(), Some("55%"));
+        assert_eq!(last_line("\u{1b}]0;title\u{7}a\u{1b}]8;;x\u{1b}\\b\tc").as_deref(), Some("ab c"));
+        assert_eq!(last_line(" \n\u{1b}[0m"), None);
+        assert_eq!(last_line(&"é".repeat(500)), Some("é".repeat(200)));
+    }
+
+    #[test]
+    fn last_output_reads_the_end_of_the_log() {
+        let dir = std::env::temp_dir().join(format!("kartaro-last-output-{}", std::process::id()));
+        std::fs::create_dir_all(runs_dir(&dir)).unwrap();
+        assert_eq!(last_output(&dir, 1), None);
+        std::fs::write(log_path(&dir, 1), "").unwrap();
+        assert_eq!(last_output(&dir, 1), None);
+        std::fs::write(log_path(&dir, 1), "é".repeat(9000) + "\nend\n").unwrap();
+        assert_eq!(last_output(&dir, 1).as_deref(), Some("end"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -683,3 +683,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: A card in Doing shows its current step (or its last work log line), a bar of the steps and the time of work. Only the rows of the Doing column are higher.
 - **Reason**: The human sees what each agent does with no click. One height for each column keeps the virtual list fast.
+
+## G-110 — Agents view
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: "Agents" in the sidebar shows the agents of all projects: what needs the human, what works, the queue with the reasons and the last runs. Shortcut `a`.
+- **Reason**: The runs were visible only on each card. With many agents, the human needs one place to follow, stop and start them again.

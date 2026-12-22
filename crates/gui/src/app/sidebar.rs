@@ -41,6 +41,10 @@ impl KartaroApp {
         let inbox_count = (waiting > 0).then(|| (waiting, theme::question_color()));
         let my_tasks_icon = Icon::new(IconName::User).small().text_color(theme.muted_foreground).into_any_element();
         let my_tasks_count = (self.my_tasks_count > 0).then(|| (self.my_tasks_count, theme.muted_foreground));
+        let agents_icon = Icon::new(IconName::Bot).small().text_color(theme.muted_foreground).into_any_element();
+        let (agents, agents_failed) = self.agents_count(cx);
+        let agents_count = (agents > 0).then(|| (agents, theme::hex(theme::ACCENT)));
+        let danger = theme.danger;
         let views = self.render_view_items(cx);
         let terminals = self.render_terminal_items(cx);
         let new_terminal = plain_item("terminal-new", IconName::Plus.into(), "New terminal", cx)
@@ -122,6 +126,19 @@ impl KartaroApp {
                         Cmd::MyTasks,
                         cx,
                     ))
+                    .child(
+                        nav_item(
+                            "agents".into(),
+                            agents_icon,
+                            "Agents".into(),
+                            agents_count,
+                            self.scope == Some(Scope::Agents),
+                            Cmd::Agents,
+                            cx,
+                        )
+                        // A failed run waits for the human.
+                        .when(agents_failed, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(danger))),
+                    )
                     // With many projects the list scrolls. Settings stays at the bottom.
                     .child(
                         v_flex()

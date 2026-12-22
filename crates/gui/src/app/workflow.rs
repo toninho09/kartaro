@@ -60,7 +60,7 @@ impl Worker {
 }
 
 /// The label of a run, for example `review by claude: running`.
-fn run_text(run: &Run) -> String {
+pub(super) fn run_text(run: &Run) -> String {
     let mut text = format!("{} by {}: {}", run.rule.as_str(), run.agent, run.state.as_str());
     if let Some(verdict) = run.verdict {
         text += &format!(" ({})", verdict.as_str());
@@ -71,7 +71,7 @@ fn run_text(run: &Run) -> String {
     text
 }
 
-fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
+pub(super) fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
     let (icon, color) = match state {
         RunState::Queued => (Lucide::Clock, cx.theme().muted_foreground),
         RunState::Starting | RunState::Running => (Lucide::LoaderCircle, theme::hex(theme::ACCENT)),
@@ -115,6 +115,7 @@ impl KartaroApp {
                         }
                         if this.run_waiting != waiting {
                             this.run_waiting = waiting;
+                            this.reload_agents();
                             cx.notify();
                         }
                     }
@@ -180,6 +181,31 @@ impl KartaroApp {
         )
     }
 
+    /// The "Log", "Stop" and "Try again" buttons of a run. Only the `latest` run of a card can start again.
+    pub(super) fn run_buttons(&self, run: &Run, latest: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let id = run.id;
+        let mut buttons = Vec::new();
+        if run.headless && run.state != RunState::Queued {
+            let log = dispatch::log_path(&db::home_dir(), id);
+            let button = Button::new(("run-log", id as u64)).label("Log").ghost().xsmall();
+            buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
+        }
+        if run.state.active() {
+            let button = Button::new(("run-stop", id as u64)).label("Stop").outline().xsmall();
+            let stop = cx.listener(move |this, _, _, cx| {
+                this.write(cx, |svc| svc.cancel_run(&Actor::Human, id));
+            });
+            buttons.push(button.on_click(stop).into_any_element());
+        } else if latest && matches!(run.state, RunState::Failed | RunState::Cancelled) {
+            let button = Button::new(("run-retry", id as u64)).label("Try again").outline().xsmall();
+            let retry = cx.listener(move |this, _, _, cx| {
+                this.write(cx, |svc| svc.retry_run(&Actor::Human, id));
+            });
+            buttons.push(button.on_click(retry).into_any_element());
+        }
+        buttons
+    }
+
     /// The runs of the open task, newest first, with "Stop", "Try again" and "Log".
     pub(super) fn runs_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let waiting = self.run_waiting.get(&d.task.id);
@@ -193,7 +219,6 @@ impl KartaroApp {
             list = list.child(h_flex().gap_2().text_sm().child(icon).child(format!("Not started: {reason}")));
         }
         for (i, run) in d.runs.iter().enumerate() {
-            let id = run.id;
             let mut row = h_flex()
                 .gap_2()
                 .text_sm()
@@ -201,29 +226,7 @@ impl KartaroApp {
                 .child(div().min_w_0().child(run_text(run)))
                 .child(div().flex_none().text_xs().text_color(muted).child(format!("{} ago", age(run.started_at, now))))
                 .child(div().flex_1());
-            let log = dispatch::log_path(&db::home_dir(), id);
-            if run.headless && run.state != RunState::Queued {
-                row = row.child(
-                    Button::new(("run-log", id as u64))
-                        .label("Log")
-                        .ghost()
-                        .xsmall()
-                        .on_click(move |_, _, cx| cx.open_with_system(&log)),
-                );
-            }
-            if run.state.active() {
-                row = row.child(Button::new(("run-stop", id as u64)).label("Stop").outline().xsmall().on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.write(cx, |svc| svc.cancel_run(&Actor::Human, id));
-                    }),
-                ));
-            } else if i == 0 && matches!(run.state, RunState::Failed | RunState::Cancelled) {
-                row = row.child(Button::new(("run-retry", id as u64)).label("Try again").outline().xsmall().on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.write(cx, |svc| svc.retry_run(&Actor::Human, id));
-                    }),
-                ));
-            }
+            row = row.children(self.run_buttons(run, i == 0, cx));
             list = list.child(row);
             if let Some(branch) = run.branch.as_ref().filter(|_| i == 0) {
                 let text: SharedString = format!("Branch {branch}").into();

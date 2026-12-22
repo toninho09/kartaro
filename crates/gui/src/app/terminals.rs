@@ -112,7 +112,7 @@ impl KartaroApp {
     }
 
     /// The state of a terminal for the sidebar, the header and "Waiting for me" (G-88).
-    fn terminal_state(&self, s: &TerminalSession, cx: &gpui::App) -> TerminalState {
+    pub(super) fn terminal_state(&self, s: &TerminalSession, cx: &gpui::App) -> TerminalState {
         let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r)).copied();
         if let Some(code) = s.exit_code {
             TerminalState::Exited(code)
@@ -637,7 +637,7 @@ impl KartaroApp {
 
 /// The state of a terminal (G-88), from the most to the least important.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TerminalState {
+pub(super) enum TerminalState {
     /// The process ended with this exit code.
     Exited(i32),
     /// The task of the run is in `awaiting_human`.
@@ -653,7 +653,7 @@ enum TerminalState {
 /// The animated icon of a state (G-88): a green loader that turns while the terminal works, a
 /// bell in the question color that pulses when the terminal needs the human, and a still
 /// terminal icon when it is idle or ended. `id` must be unique in the window.
-fn state_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gpui::App) -> AnyElement {
+pub(super) fn state_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gpui::App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let still =
         |color| Icon::new(gpui_kit_assets::IconName::SquareTerminal).small().text_color(color).into_any_element();

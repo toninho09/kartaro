@@ -117,7 +117,7 @@ impl KartaroApp {
                 let query = self.cross_query().map(|q| format!("{q} status:review"))?;
                 self.svc.count_tasks(None, &query).ok()
             }
-            None | Some(Scope::Inbox) => None,
+            None | Some(Scope::Inbox | Scope::Agents) => None,
         }
     }
 
@@ -200,10 +200,12 @@ impl KartaroApp {
             Some(Scope::Project(id)) if self.projects.iter().any(|p| p.id == id) => Some(Scope::Project(id)),
             Some(Scope::Inbox) => Some(Scope::Inbox),
             Some(Scope::MyTasks) => Some(Scope::MyTasks),
+            Some(Scope::Agents) => Some(Scope::Agents),
             Some(Scope::View(i)) if i < self.config.gui.views.len() => Some(Scope::View(i)),
             _ => self.projects.first().map(|p| Scope::Project(p.id)),
         };
         self.scope = scope;
+        self.reload_agents();
         // The menu needs only the first cards. A counter needs no row.
         let waiting_query = self.config.gui.waiting_query();
         let waiting = waiting_query
@@ -235,7 +237,7 @@ impl KartaroApp {
             self.svc.inbox_count().unwrap_or(0)
         };
         self.filter_total = match scope {
-            None => 0,
+            None | Some(Scope::Agents) => 0,
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").unwrap_or(0),
             Some(Scope::Inbox) => self.inbox_count,
             Some(Scope::MyTasks) => self.my_tasks_count,
@@ -279,7 +281,7 @@ impl KartaroApp {
         let query = self.search.read(cx).value().to_string();
         let tasks = match self.scope {
             // The feed is not a board. It has no columns.
-            None | Some(Scope::Inbox) => Ok(Vec::new()),
+            None | Some(Scope::Inbox | Scope::Agents) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
             Some(Scope::MyTasks | Scope::View(_)) => match self.cross_query() {
                 Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),

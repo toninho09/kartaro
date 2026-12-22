@@ -452,3 +452,21 @@ fn a_worktree_uses_the_branch_that_exists() {
     assert!(folder.join(".git").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn recent_runs_and_agents_at_work() {
+    let mut s = setup(all_on());
+    let claude = Actor::agent("claude").unwrap();
+    add(&mut s, "a");
+    add(&mut s, "b");
+    let run = claim(&mut s);
+    assert!(s.recent_runs(20).unwrap().is_empty());
+    assert!(s.agents_at_work().unwrap().is_empty());
+    s.end_run(run.id, "stopped").unwrap();
+    assert_eq!(s.recent_runs(20).unwrap().iter().map(|r| r.id).collect::<Vec<_>>(), [run.id]);
+    assert!(s.recent_runs(0).unwrap().is_empty());
+    mv(&mut s, &claude, "api#2", Status::Doing);
+    mv(&mut s, &Actor::Human, "api#1", Status::Doing);
+    let work: Vec<String> = s.agents_at_work().unwrap().into_iter().map(|(_, r)| r).collect();
+    assert_eq!(work, ["api#2"]);
+}

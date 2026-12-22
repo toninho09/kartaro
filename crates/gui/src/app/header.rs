@@ -133,6 +133,9 @@ impl KartaroApp {
             (Some(Scope::MyTasks), _) => {
                 (view_mark(IconName::User.into(), theme::hex(theme::ACCENT)), "My tasks".into(), None)
             }
+            (Some(Scope::Agents), _) => {
+                (view_mark(IconName::Bot.into(), theme::hex(theme::ACCENT)), "Agents".into(), None)
+            }
             (Some(Scope::View(i)), _) => (
                 view_mark(Icon::new(gpui_kit_assets::IconName::Bookmark), theme::hex(theme::ACCENT)),
                 self.config.gui.views.get(i).map(|v| v.name.clone()).unwrap_or_default(),
@@ -181,7 +184,7 @@ impl KartaroApp {
                     .child(count_pill(n.max(0) as usize, theme.muted_foreground))
             }))
             .child(div().flex_1())
-            .when(!selecting, |d| {
+            .when(!selecting && self.scope != Some(Scope::Agents), |d| {
                 d.child(
                     div()
                         .relative()

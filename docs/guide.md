@@ -167,6 +167,7 @@ What an agent cannot do:
 | To do this | Do this |
 |---|---|
 | Add a card from any app | Settings → General → "Quick add": record a shortcut, for example `cmd-shift-k`. The shortcut opens a small window: a title, a project, `Enter`. The card is in `Backlog`. |
+| Follow the agents | Press `a`. The view "Agents" shows the agents of all projects, their last output line and the queue. |
 | See your tasks | Press `u`. The view "My tasks" uses the query of Settings → General → "My tasks" (default `is:human is:open`). |
 | Set the statuses that wait for you | Settings → Notifications: select the statuses and the format of the menu bar counters. The menu bar counters, the Dock badge and the notifications use this list. Switches turn off the notifications, the Dock badge, the sounds and the menu bar counters. |
 | Change the terminals | Settings → Terminals: the font size (10 to 20) and the idle time (2 to 60 s). The open terminals change at once. |

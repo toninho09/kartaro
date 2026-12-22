@@ -37,6 +37,7 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 
 ![Waiting for me feed](images/waiting-light.png)
 - **My tasks**: tasks of all projects that match `[gui] my_tasks_query` (default: `is:human is:open`). The sidebar shows the count. An empty query hides the view: no cards and no count.
+- **Agents** (G-110): the agents of all projects, see [Agents view](#agents-view-g-110). The sidebar shows the number of agents at work, and a red dot when a run failed.
 - **Saved filters** (G-85): `[[gui.views]]` in `config.toml`, each with `name` and `query`. Each saved filter is a view of all projects in the sidebar, as "My tasks", with the count of its tasks and the query as tooltip. A right click on the item opens a menu: "Edit…" (a dialog with the name and the query) and "Delete". The bookmark button next to the search box opens a menu: "Save current filter…" (a dialog that asks the name; disabled when the search box is empty) and one item for each saved filter. A click on an item puts its query in the search box of the current board. The name cannot be empty and is unique (`the filter name cannot be empty`, `a filter with the name '<name>' exists`).
 - The board, or the feed in "Waiting for me", is always visible. All work on an item happens in a dialog over it (see [Dialogs](#dialogs)).
 - **Column header**: status icon (G-78), name, count in a pill and a "+" button. The column has a gradient of the status color at the top. "+" opens the New card dialog with the status of that column. In a project view with a WIP limit, a 3 px bar under the `doing` header shows the number of cards against the limit, and the count pill is amber when the number of cards in `doing` of the project is at or above the limit; the tooltip is `WIP limit <n>` (P-17). The color uses all cards in `doing` of the project, not only the visible cards after the filter.
@@ -245,6 +246,7 @@ The floating window follows one card in a window of 320×400 px that stays above
 | `m` | Palette with "Move to ..." commands. |
 | `i` | Show "Waiting for me". |
 | `u` | Show "My tasks". |
+| `a` | Show "Agents". |
 | `cmd-z` | Undo the last human change of a card (move or field edit). |
 | `x` | Add or remove the focused card from the batch selection. |
 | `cmd-k` | Command palette. |
@@ -267,7 +269,7 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - Release the card (move to `todo`, clear the owner).
 - Toggle human-only.
 - Set or clear the priority.
-- Go to a project, to "Waiting for me" or to "My tasks".
+- Go to a project, to "Waiting for me", to "My tasks" or to "Agents".
 - Open view `<name>` and Apply filter `<name>` for each saved filter (G-85).
 - Run agent: `<CLI> in terminal`, `<CLI> in Kartaro` or `<CLI> headless` for the selected card (G-86, G-87).
 - New terminal, and Go to terminal `<name>` for each open terminal (G-87).
@@ -429,3 +431,16 @@ Builds with the `screenshot` feature can save a PNG of the window. GPUI draws th
 - A warning when the target is not the base of the next worktrees.
 
 Git runs on a background thread. The base branch is in Settings of the project → Workflow → Limits, when "Worktrees" is selected.
+
+## Agents view (G-110)
+
+`crates/gui/src/app/agents.rs`. The view has no filter box and no columns. An empty section does not show:
+
+| Section | Rows | Buttons |
+|---|---|---|
+| Needs attention | Runs that failed or wait for an answer; terminals that ask or rang the bell | "Try again", "Answer", "Terminal" |
+| Working | Active runs, the terminals of "Run agent", and the cards in Doing of other agents ("external", at most 50) | "Stop", "Log", "Terminal" |
+| Queue | The cards that the workflow does not start yet, with the reason | None |
+| Recent | The last 20 ended runs | "Log" |
+
+A row has the card (a click opens it), the last output line, the rule, the agent and the time. A headless run reads the end of its log. A terminal reads its screen. An external agent shows the progress text of its card (G-109), or for how long it gave no signal. The view reads the output each second on a background thread, only while it is open. An external agent has no "Stop": Kartaro does not control its process.

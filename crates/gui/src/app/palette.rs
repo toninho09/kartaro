@@ -19,6 +19,8 @@ pub(crate) enum Cmd {
     Project(i64),
     Inbox,
     MyTasks,
+    /// The "Agents" view (G-110).
+    Agents,
     /// Open the saved filter `n` as a view (G-85).
     View(usize),
     /// Put the query of the saved filter `n` in the filter box (G-85).
@@ -50,6 +52,7 @@ impl Cmd {
             Cmd::Project(_) => IconName::Folder.into(),
             Cmd::Inbox => IconName::Inbox.into(),
             Cmd::MyTasks => IconName::User.into(),
+            Cmd::Agents => IconName::Bot.into(),
             Cmd::View(_) | Cmd::ApplyFilter(_) => gpui_kit_assets::IconName::Bookmark.into(),
             Cmd::RunAgent(..) => IconName::Bot.into(),
             Cmd::Terminal(_) | Cmd::NewTerminal => gpui_kit_assets::IconName::SquareTerminal.into(),
@@ -78,6 +81,7 @@ impl Cmd {
             Cmd::NewCard => Some("N"),
             Cmd::Inbox => Some("I"),
             Cmd::MyTasks => Some("U"),
+            Cmd::Agents => Some("A"),
             Cmd::Help => Some("?"),
             Cmd::Undo => Some(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }),
             _ => None,
@@ -120,6 +124,11 @@ impl KartaroApp {
             Cmd::MyTasks => {
                 self.hide_terminal(cx);
                 self.scope = Some(Scope::MyTasks);
+                self.reload(cx);
+            }
+            Cmd::Agents => {
+                self.hide_terminal(cx);
+                self.scope = Some(Scope::Agents);
                 self.reload(cx);
             }
             Cmd::View(i) => {
@@ -221,6 +230,7 @@ impl KartaroApp {
         items.push(("Undo last change".into(), Cmd::Undo));
         items.push(("Go to Waiting for me".into(), Cmd::Inbox));
         items.push(("Go to My tasks".into(), Cmd::MyTasks));
+        items.push(("Go to Agents".into(), Cmd::Agents));
         items.push(("New terminal".into(), Cmd::NewTerminal));
         for t in &self.terminals {
             let t = t.read(cx);

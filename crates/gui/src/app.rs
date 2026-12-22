@@ -2,6 +2,7 @@
 
 mod actions;
 mod activity;
+mod agents;
 #[cfg(target_os = "macos")]
 pub(crate) mod answer_window;
 mod bench;
@@ -60,8 +61,8 @@ use undo::UndoEntry;
 actions!(
     kartaro,
     [
-        Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, MyTasks, Quit, Screenshot,
-        Help, Undo, SelectCard, ZoomIn, ZoomOut, ZoomReset
+        Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, MyTasks, Agents, Quit,
+        Screenshot, Help, Undo, SelectCard, ZoomIn, ZoomOut, ZoomReset
     ]
 );
 
@@ -104,6 +105,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", OpenDetail, board),
         KeyBinding::new("i", Inbox, board),
         KeyBinding::new("u", MyTasks, board),
+        KeyBinding::new("a", Agents, board),
         KeyBinding::new(secondary!("z"), Undo, board),
         KeyBinding::new("x", SelectCard, board),
         KeyBinding::new("?", Help, board),
@@ -167,6 +169,8 @@ enum Scope {
     Inbox,
     /// "My tasks": the tasks that match `[gui] my_tasks_query` in all projects.
     MyTasks,
+    /// The agents of all projects (G-110).
+    Agents,
     /// A saved filter (G-85): the tasks that match `[[gui.views]]` item `n` in all projects.
     View(usize),
 }
@@ -239,6 +243,8 @@ pub struct KartaroApp {
     workflow_form: settings::WorkflowForm,
     /// The run that each card shows, by task ID (P-32).
     board_runs: HashMap<i64, kartaro_core::Run>,
+    /// The "Agents" view (G-110).
+    agents_view: agents::AgentsView,
     /// Why the workflow does not start a card yet, by task ID.
     run_waiting: HashMap<i64, String>,
     /// The cards in review that have a branch to merge (P-34).
@@ -599,6 +605,7 @@ impl KartaroApp {
             check_timeout_input,
             workflow_form,
             board_runs: HashMap::new(),
+            agents_view: Default::default(),
             run_waiting: HashMap::new(),
             review_branches: HashMap::new(),
             merge_form: None,
@@ -769,6 +776,7 @@ impl KartaroApp {
         // A screenshot or a benchmark starts no agent.
         if opts.screenshot.is_none() && !bench_scroll && !bench_poll {
             app.start_dispatcher(cx);
+            app.start_agent_output(cx);
         }
         if let Some(path) = opts.screenshot {
             // Wait for a few frames, so the window shows the final layout.
@@ -947,7 +955,7 @@ impl KartaroApp {
         self.columns[self.cursor.0].get(self.cursor.1)
     }
 
-    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `my-tasks` or `view:<name>` (G-39, G-85).
+    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `my-tasks`, `agents` or `view:<name>` (G-39, G-85).
     fn last_view(&self) -> String {
         match self.scope {
             Some(Scope::Project(id)) => match self.projects.iter().find(|p| p.id == id) {
@@ -956,6 +964,7 @@ impl KartaroApp {
             },
             Some(Scope::Inbox) => "waiting".to_string(),
             Some(Scope::MyTasks) => "my-tasks".to_string(),
+            Some(Scope::Agents) => "agents".to_string(),
             Some(Scope::View(i)) => {
                 self.config.gui.views.get(i).map(|v| format!("view:{}", v.name)).unwrap_or_default()
             }
@@ -968,6 +977,7 @@ impl KartaroApp {
         match view {
             "waiting" => self.scope = Some(Scope::Inbox),
             "my-tasks" => self.scope = Some(Scope::MyTasks),
+            "agents" => self.scope = Some(Scope::Agents),
             other => {
                 if let Some(key) = other.strip_prefix("project:")
                     && let Some(id) = self.projects.iter().find(|p| p.key == key).map(|p| p.id)
