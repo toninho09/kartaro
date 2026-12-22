@@ -11,6 +11,7 @@ pub mod dispatch;
 pub mod filter;
 pub mod merge;
 pub mod model;
+pub mod plan;
 pub mod repo;
 pub mod run;
 mod service;
@@ -18,6 +19,7 @@ pub mod workflow;
 pub mod worktree;
 
 pub use model::*;
+pub use plan::{MAX_PLAN_ITEMS, Plan, PlanItem, PlanState};
 pub use service::{CardBranch, CardMerge, LEASE_SECS, OldBranch, Service};
 pub use workflow::{
     Candidate, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Rule, RuleKind, Run, RunState, Verdict, Workflow,

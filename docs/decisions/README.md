@@ -52,6 +52,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-32 | 2026-12-21 | Accepted | Workflow: a card that moves starts an agent; three rules for each project; `kartaro work`. |
 | P-33 | 2026-12-21 | Changed | A git worktree and a branch for each card, as an option of the workflow. |
 | P-34 | 2026-12-22 | Accepted | Merge of the branch of a card when the human approves it. |
+| P-35 | 2026-12-22 | Accepted | Plan with an agent, with a draft that the human approves. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -75,6 +76,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-21 | 2026-12-21 | Accepted | The agent sends the code of a task to review (`update_task` with `code`, `kartaro code`); a move to review needs a round. |
 | M-22 | 2026-12-21 | Accepted | The snapshot of a code round copies the images to `files/`: one version, 5 MB per image, 20 MB per round. |
 | M-23 | 2026-12-21 | Accepted | `review_task` gives the verdict of the reviewer agent. |
+| M-24 | 2026-12-22 | Accepted | `propose_plan` sends the draft of a plan. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -205,6 +207,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-108 | 2026-12-22 | Accepted | Merge dialog. |
 | G-109 | 2026-12-22 | Accepted | Progress on the card in Doing. |
 | G-110 | 2026-12-22 | Accepted | Agents view. |
+| G-111 | 2026-12-22 | Accepted | Draft of a plan. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

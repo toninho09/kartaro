@@ -294,6 +294,21 @@ CREATE TABLE merges (
 );
 CREATE INDEX merges_task ON merges(task_id, id);
 "#,
+    // 27: the plans of the agents (P-35).
+    r#"
+CREATE TABLE plans (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal       TEXT NOT NULL,
+    agent      TEXT NOT NULL,
+    state      TEXT NOT NULL,
+    items      TEXT NOT NULL DEFAULT '[]',
+    revision   INTEGER NOT NULL DEFAULT 0,
+    reason     TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Error, NewTask, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
-    Verdict, WaitEnd, check, parse_priority, repo,
+    Actor, CodeChange, CodeSpec, Error, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step,
+    TaskUpdate, Verdict, WaitEnd, check, parse_priority, repo,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
@@ -103,6 +103,29 @@ pub struct CreateArgs {
     pub project: Option<String>,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct PlanArgs {
+    /// The number of the plan from your prompt.
+    pub plan: i64,
+    /// The whole plan, in the order of the work: 1 to 50 tasks.
+    pub tasks: Vec<PlanTaskArg>,
+}
+
+/// One task of a plan.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct PlanTaskArg {
+    pub title: String,
+    /// Markdown: what to do and how to check it.
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    /// P0 (highest) to P3. Empty counts as P2.
+    pub priority: Option<String>,
+    /// The checklist steps.
+    pub steps: Option<Vec<String>>,
+    /// The positions in this list of the tasks that must finish first, for example `[1, 2]`.
+    pub waits_on: Option<Vec<usize>>,
+}
+
 /// One step of the checklist of a task.
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct StepArg {
@@ -110,6 +133,21 @@ pub struct StepArg {
     /// `true` when the step is done.
     #[serde(default)]
     pub done: bool,
+}
+
+fn plan_item(arg: PlanTaskArg) -> Result<PlanItem, String> {
+    let priority = match arg.priority.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(p) => Some(parse_priority(p).map_err(err)?),
+    };
+    Ok(PlanItem {
+        title: arg.title,
+        description: arg.description.unwrap_or_default(),
+        tags: arg.tags.unwrap_or_default(),
+        priority,
+        steps: arg.steps.unwrap_or_default(),
+        waits_on: arg.waits_on.unwrap_or_default(),
+    })
 }
 
 impl From<StepArg> for Step {
@@ -612,6 +650,18 @@ impl KartaroMcp {
         let actor = Actor::Agent(agent_name(&peer)?);
         let verdict = Verdict::parse(&args.verdict).map_err(err)?;
         self.with(|svc| Ok(format::task_line(&svc.review_task(&actor, &args.id, verdict, &args.comment)?)))
+    }
+
+    #[tool(
+        description = "Send the draft of a plan. Use it only when Kartaro started you to make a plan. No task is created: the human changes and approves the draft. A second call replaces the whole draft."
+    )]
+    async fn propose_plan(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<PlanArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let items = args.tasks.into_iter().map(plan_item).collect::<Result<Vec<_>, _>>()?;
+        self.with(|svc| {
+            let plan = svc.propose_plan(&actor, args.plan, &items)?;
+            Ok(format!("plan {} has {} tasks and waits for the human", plan.id, plan.items.len()))
+        })
     }
 
     #[tool(

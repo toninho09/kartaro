@@ -30,6 +30,8 @@ pub(crate) enum Cmd {
     /// Show the terminal with this ID (G-87).
     Terminal(u64),
     NewTerminal,
+    /// "Plan with agent…" for the current project (G-111).
+    Plan,
     NewCard,
     Release,
     ToggleHuman,
@@ -56,6 +58,7 @@ impl Cmd {
             Cmd::View(_) | Cmd::ApplyFilter(_) => gpui_kit_assets::IconName::Bookmark.into(),
             Cmd::RunAgent(..) => IconName::Bot.into(),
             Cmd::Terminal(_) | Cmd::NewTerminal => gpui_kit_assets::IconName::SquareTerminal.into(),
+            Cmd::Plan => gpui_kit_assets::IconName::ListOrdered.into(),
             Cmd::NewCard => IconName::Plus.into(),
             Cmd::Release => gpui_kit_assets::IconName::CornerUpLeft.into(),
             Cmd::ToggleHuman => IconName::User.into(),
@@ -144,6 +147,11 @@ impl KartaroApp {
             }
             Cmd::Terminal(id) => self.show_terminal(id, window, cx),
             Cmd::NewTerminal => self.new_terminal(window, cx),
+            Cmd::Plan => {
+                if let Some(key) = self.project().map(|p| p.key.clone()) {
+                    self.open_plan_goal(&key, window, cx);
+                }
+            }
             Cmd::NewCard => self.open_new_card(Status::Todo, None, window, cx),
             Cmd::Release => {
                 if let Some((r, _)) = selected {
@@ -244,6 +252,7 @@ impl KartaroApp {
             items.push((format!("Go to project {} ({})", p.name, p.key), Cmd::Project(p.id)));
         }
         if let Some(p) = self.project() {
+            items.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
             let state = if p.agents_can_finish { "on" } else { "off" };
             items.push((format!("Toggle agents can finish (now {state})"), Cmd::ToggleAgentsFinish));
             let pause = if p.paused {

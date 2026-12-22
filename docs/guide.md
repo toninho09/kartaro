@@ -68,6 +68,13 @@ kartaro add "Add rate limit" --tags auth,infra --priority P1 --waits-on api#3 --
 
 The sidebar shows the state of each terminal: a green icon while it works, a muted icon after 5 s without output, and a bell when it needs you. For a "Run agent" terminal, the bell also shows when the task waits for your answer, and the icon of the task status shows on the right. The terminal of an agent also shows the mark of its project. A terminal that rang the bell counts in "Waiting for me" and in the Dock badge. For Claude Code, run `claude config set --global preferredNotifChannel terminal_bell` so that it rings the bell when it waits for you.
 
+### Let an agent write the cards
+
+1. Right click the project, then "Plan with agent…". Write the goal and select the agent.
+2. Answer its questions in the terminal. The agent needs the Kartaro tools (section 3).
+3. Click "Open draft". Change, remove or reorder the cards.
+4. Click "Create cards". Until then, the board does not change.
+
 ## 5. The work loop
 
 The agent does this:

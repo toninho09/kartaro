@@ -806,7 +806,7 @@ impl KartaroApp {
             return !self.title_input.read(cx).value().trim().is_empty()
                 || !self.description.read(cx).value().trim().is_empty();
         }
-        false
+        self.plan_has_changes(cx)
     }
 
     /// The baseline of the open task dialog fields.

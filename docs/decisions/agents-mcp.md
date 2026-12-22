@@ -146,3 +146,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The tool `review_task(id, verdict, comment)` works only while a review run of the workflow is active on the card. The reviewer does not own the card. The tool has no line notes.
 - **Reason**: An agent cannot change the card of another agent. The run gives this one right, for this one card. Agents have no line notes in the other tools.
+
+## M-24 — `propose_plan` sends the draft of a plan
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The tool `propose_plan(plan, tasks)` sends the full draft in one call. `waits_on` has positions in the list. It works only while the plan is `planning` or `ready`.
+- **Reason**: The cards have no ID before the approval. One call for the full draft keeps the draft complete, and a new call is a simple way to change it.

@@ -551,6 +551,17 @@ impl KartaroApp {
             .child(header)
             .children(wip_bar)
             .children(archive_search)
+            // A project with no card: an agent can make the first cards (G-111).
+            .when(status == Status::Todo && can_add && self.filter_total == 0, |d| {
+                d.child(
+                    Button::new("plan-first")
+                        .label("Plan with agent…")
+                        .icon(IconName::Bot)
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.run_cmd(Cmd::Plan, window, cx))),
+                )
+            })
             .child(self.render_column_body(col, count, cx))
             .into_any_element()
     }

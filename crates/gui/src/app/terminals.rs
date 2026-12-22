@@ -90,6 +90,7 @@ impl KartaroApp {
         // A change of state updates the sidebar, "Waiting for me" and the Dock badge (G-88).
         self._subs.push(cx.subscribe(&session, |this, _, _: &TerminalEvent, cx| {
             this.update_menubar(cx);
+            this.fail_stopped_plans(cx);
             cx.notify();
         }));
         self.terminals.push(session);
@@ -252,6 +253,7 @@ impl KartaroApp {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };
         let session = self.terminals.remove(pos);
         session.update(cx, |s, _| s.shutdown());
+        self.fail_stopped_plans(cx);
         if self.terminal_open == Some(id) {
             self.hide_terminal(cx);
             if !window.has_active_dialog(cx) {
@@ -539,6 +541,7 @@ impl KartaroApp {
             ElementId::NamedInteger(format!("terminal-header-state-{place}").into(), id),
             cx,
         );
+        let plan = self.ready_plan(s.plan);
         let muted = cx.theme().muted_foreground;
         h_flex()
             .flex_1()
@@ -548,6 +551,13 @@ impl KartaroApp {
             .child(div().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().min_w_0().truncate().text_xs().text_color(muted).child(state))
             .child(div().flex_1())
+            .children(plan.map(|plan| {
+                Button::new("terminal-draft")
+                    .label("Open draft")
+                    .primary()
+                    .small()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.open_draft(plan, window, cx)))
+            }))
             .child(
                 Button::new(ElementId::NamedInteger(format!("terminal-close-{place}").into(), id))
                     .label("Close")

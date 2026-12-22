@@ -37,7 +37,7 @@ impl KartaroApp {
         let inbox_icon = Icon::new(IconName::Inbox).small().text_color(theme.muted_foreground).into_any_element();
         // A question waits for the human: the count has the color of questions (G-78).
         // The terminals that rang the bell count too (G-88).
-        let waiting = self.inbox_count + self.bell_terminals(cx).len();
+        let waiting = self.inbox_count + self.bell_terminals(cx).len() + self.waiting_plans();
         let inbox_count = (waiting > 0).then(|| (waiting, theme::question_color()));
         let my_tasks_icon = Icon::new(IconName::User).small().text_color(theme.muted_foreground).into_any_element();
         let my_tasks_count = (self.my_tasks_count > 0).then(|| (self.my_tasks_count, theme.muted_foreground));
@@ -378,6 +378,9 @@ fn project_menu(
             .item(PopupMenuItem::new("New group…").on_click(new))
             .item(PopupMenuItem::new("No group").on_click(none))
     });
+
+    let plan = project_action(&app, &key, |this, key, window, cx| this.open_plan_goal(key, window, cx));
+    menu = menu.item(PopupMenuItem::new("Plan with agent…").on_click(plan));
 
     // "Run agent" (G-91): the agent starts in the repo folder with no prompt. A headless run needs
     // a prompt, so the menu has only the terminal modes.

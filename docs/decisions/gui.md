@@ -689,3 +689,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: "Agents" in the sidebar shows the agents of all projects: what needs the human, what works, the queue with the reasons and the last runs. Shortcut `a`.
 - **Reason**: The runs were visible only on each card. With many agents, the human needs one place to follow, stop and start them again.
+
+## G-111 — Draft of a plan
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The draft is a dialog with one row for each card; a click opens the fields. A new draft of the agent does not replace the changes of the human without a click. The plans wait in "Waiting for me".
+- **Reason**: The human reads the plan as a list and changes only some cards. "Waiting for me" is the place for all that needs the human.

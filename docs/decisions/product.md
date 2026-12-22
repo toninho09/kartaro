@@ -204,3 +204,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: A human can merge the branch of a card in review. The human selects the target and the type (merge commit or squash). A conflict changes nothing, and the human can send the card back to the agent. The branch is deleted by default. The workflow has a base branch for new worktrees. Kartaro does not push. This changes P-33: Kartaro now merges, and it deletes a branch when the human asks.
 - **Reason**: Decision of the human (2026-12-22). With worktrees, each approved card needed a merge by hand, and the next cards waited for it. `git merge-tree` finds a conflict before a file changes.
+
+## P-35 — Plan with an agent, with a draft
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The human gives a goal, and an agent in a terminal writes a draft of the cards. The board gets the cards only after the human approves the draft. All the cards are created in one transaction. There is no headless mode.
+- **Reason**: Decision of the human (2026-12-22). To write each card by hand is slow. With the workflow on, a card in Todo starts an agent, thus the human must see the plan first.

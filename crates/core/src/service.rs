@@ -23,6 +23,8 @@ pub const LEASE_SECS: i64 = 7_200;
 
 #[path = "service_merge.rs"]
 mod service_merge;
+#[path = "service_plan.rs"]
+mod service_plan;
 #[path = "service_workflow.rs"]
 mod service_workflow;
 pub use service_merge::{CardBranch, CardMerge, OldBranch};
@@ -380,6 +382,70 @@ fn check_task_text(title: &str, description: &str, tags: &[String], steps: &[Ste
         return Err(Error::Invalid("a task has at most 500 steps".into()));
     }
     Ok(())
+}
+
+/// The checks of a new task that need no database.
+fn check_new_task(new: &NewTask) -> Result<(), Error> {
+    if new.title.trim().is_empty() {
+        return Err(Error::Invalid("title cannot be empty".into()));
+    }
+    check_priority(new.priority)?;
+    check_task_text(new.title.trim(), &new.description, &clean_tags(&new.tags), &new.steps)
+}
+
+/// Creates a task in the transaction of the caller. Call `check_new_task` first.
+fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
+    let title = new.title.trim();
+    let status = new.status.unwrap_or(Status::Todo);
+    if matches!(actor, Actor::Agent(_)) && !matches!(status, Status::Backlog | Status::Todo) {
+        return Err(Error::Forbidden("agents create tasks only in backlog or todo".into()));
+    }
+    let tags = clean_tags(&new.tags);
+    let ts = now();
+    let project = find_project(tx, project_key)?;
+    if project.archived {
+        return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
+    }
+    let dep_ids = new.waits_on.iter().map(|r| find_task_id(tx, r)).collect::<Result<Vec<_>, _>>()?;
+    let parent_id = match new.parent.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) => Some(check_parent(tx, None, project.id, r)?),
+        None => None,
+    };
+    let number: i64 = tx.query_row(
+        "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
+        [project.id],
+        |r| r.get(0),
+    )?;
+    let position = next_position(tx, project.id, status)?;
+    let steps = serde_json::to_string(&new.steps).map_err(|e| Error::Invalid(e.to_string()))?;
+    tx.execute(
+        "INSERT INTO tasks (project_id, number, title, description, status, position, priority, human_only,
+                                created_by, created_at, updated_at, status_at, steps, parent_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10, ?11, ?12)",
+        params![
+            project.id,
+            number,
+            title,
+            new.description,
+            status.as_str(),
+            position,
+            new.priority,
+            new.human,
+            actor.name(),
+            ts,
+            steps,
+            parent_id
+        ],
+    )?;
+    let id = tx.last_insert_rowid();
+    for tag in &tags {
+        tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![id, tag])?;
+    }
+    for dep in dep_ids {
+        tx.execute("INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)", params![id, dep])?;
+    }
+    record(tx, "task.created", project.id, Some(id))?;
+    load_task(tx, id)
 }
 
 const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
@@ -1572,64 +1638,9 @@ impl Service {
 
     pub fn create_task(&mut self, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
         actor.check()?;
-        let title = new.title.trim();
-        if title.is_empty() {
-            return Err(Error::Invalid("title cannot be empty".into()));
-        }
-        let status = new.status.unwrap_or(Status::Todo);
-        if matches!(actor, Actor::Agent(_)) && !matches!(status, Status::Backlog | Status::Todo) {
-            return Err(Error::Forbidden("agents create tasks only in backlog or todo".into()));
-        }
-        check_priority(new.priority)?;
-        let tags = clean_tags(&new.tags);
-        check_task_text(title, &new.description, &tags, &new.steps)?;
-        let ts = now();
-
+        check_new_task(&new)?;
         let tx = self.write()?;
-        let project = find_project(&tx, project_key)?;
-        if project.archived {
-            return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
-        }
-        let dep_ids = new.waits_on.iter().map(|r| find_task_id(&tx, r)).collect::<Result<Vec<_>, _>>()?;
-        let parent_id = match new.parent.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-            Some(r) => Some(check_parent(&tx, None, project.id, r)?),
-            None => None,
-        };
-        let number: i64 = tx.query_row(
-            "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
-            [project.id],
-            |r| r.get(0),
-        )?;
-        let position = next_position(&tx, project.id, status)?;
-        let steps = serde_json::to_string(&new.steps).map_err(|e| Error::Invalid(e.to_string()))?;
-        tx.execute(
-            "INSERT INTO tasks (project_id, number, title, description, status, position, priority, human_only,
-                                created_by, created_at, updated_at, status_at, steps, parent_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10, ?11, ?12)",
-            params![
-                project.id,
-                number,
-                title,
-                new.description,
-                status.as_str(),
-                position,
-                new.priority,
-                new.human,
-                actor.name(),
-                ts,
-                steps,
-                parent_id
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        for tag in &tags {
-            tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![id, tag])?;
-        }
-        for dep in dep_ids {
-            tx.execute("INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)", params![id, dep])?;
-        }
-        record(&tx, "task.created", project.id, Some(id))?;
-        let task = load_task(&tx, id)?;
+        let task = create_task_tx(&tx, actor, project_key, new)?;
         tx.commit()?;
         Ok(task)
     }

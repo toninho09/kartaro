@@ -240,6 +240,25 @@ A card in `review` with a branch of the workflow can merge when a human approves
 | The worktree has changes with no commit | The dialog says so and does not merge. |
 | An agent merges | `agents cannot merge a card` |
 
+## 21. Plan with an agent
+
+A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/core/src/service_plan.rs` has the rules.
+
+- Only the human starts, approves, discards or starts again a plan. The states are `planning`, `ready`, `approved`, `discarded` and `failed`.
+- The agent sends the full draft with `propose_plan`. Each new draft replaces the last one, while the plan is `planning` or `ready`.
+- A draft has 1 to 50 cards. `waits_on` has positions in the list, from 1. The texts, the tags and the priorities follow the rules of a new card.
+- The draft is not on the board. The approval creates all the cards and their dependencies in one transaction, in `todo` or `backlog`. Thus no agent claims a card before its dependencies exist.
+- The human can change, remove and reorder the cards before the approval. When a card goes away, the other cards do not wait for it.
+- When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
+
+| Cause | Error text |
+|---|---|
+| The plan is in a different state | `plan <n> is <state>` |
+| The draft has no card or too many | `a plan has 1 to 50 tasks` |
+| A position does not exist | `task <n>: waits_on <x> is not a position in the plan` |
+| The cards wait for each other | `these tasks wait in a cycle: <positions>` |
+| An agent starts, approves or discards a plan | `only the human can start, approve or discard a plan` |
+
 ## Other rules
 
 - An agent can edit a task with no owner, subject to the human-only rule.

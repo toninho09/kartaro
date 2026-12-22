@@ -236,6 +236,8 @@ impl KartaroApp {
         self.confirm_delete = false;
         self.group_edit = None;
         self.merge_form = None;
+        self.goal_form = None;
+        self.draft = None;
         self.delete_project = None;
         self.column_action = None;
         self.project_edit_key = None;

@@ -17,6 +17,7 @@ mod header;
 mod inbox;
 mod merge;
 pub(crate) mod palette;
+mod plan;
 mod prefs;
 mod projects;
 pub(crate) mod question;
@@ -250,6 +251,12 @@ pub struct KartaroApp {
     /// The cards in review that have a branch to merge (P-34).
     review_branches: HashMap<i64, CardBranch>,
     merge_form: Option<merge::MergeForm>,
+    /// The open plans (P-35), the goal dialog and the draft dialog.
+    plans: Vec<kartaro_core::Plan>,
+    /// The revision of each open plan at the last read. A higher revision sends a notification.
+    plan_revisions: Option<HashMap<i64, i64>>,
+    goal_form: Option<plan::GoalForm>,
+    draft: Option<plan::DraftForm>,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
@@ -609,6 +616,10 @@ impl KartaroApp {
             run_waiting: HashMap::new(),
             review_branches: HashMap::new(),
             merge_form: None,
+            plans: Vec::new(),
+            plan_revisions: None,
+            goal_form: None,
+            draft: None,
             failed_runs: None,
             title_input,
             tags_input,
@@ -776,6 +787,7 @@ impl KartaroApp {
         // A screenshot or a benchmark starts no agent.
         if opts.screenshot.is_none() && !bench_scroll && !bench_poll {
             app.start_dispatcher(cx);
+            app.fail_stopped_plans(cx);
             app.start_agent_output(cx);
         }
         if let Some(path) = opts.screenshot {
