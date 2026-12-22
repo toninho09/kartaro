@@ -4,7 +4,7 @@ use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClipboardEntry, ClipboardItem, Context, ElementId, ExternalPaths, KeyDownEvent, Pixels,
-    SharedString, WeakEntity, Window, div, img, px,
+    SharedString, WeakEntity, Window, div, img,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
@@ -14,13 +14,15 @@ use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::resizable::{h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
-use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{
-    Actor, Attachment, CommentKind, HUMAN, Status, Step, Task, TaskDetail, TaskUpdate, age, now, size_text,
+    Actor, AgentChoice, Attachment, CommentKind, Error, HUMAN, SessionOwner, Status, Step, Task, TaskDetail,
+    TaskUpdate, age, now, size_text,
 };
-use kartaro_core::{config, run};
+use kartaro_core::{config, connect, run, session};
 
 use super::dialogs::{PendingDiscard, TASK_W};
+use crate::theme::px;
 
 /// The smallest and the largest width of the task side of the split task dialog.
 const TASK_MIN_W: f32 = 420.;
@@ -59,7 +61,7 @@ fn attachment_markdown(a: &Attachment) -> String {
 }
 
 /// Runs when the user selects a value in a property menu.
-type OnPick<T> = fn(&mut KartaroApp, T, &mut Context<KartaroApp>);
+pub(super) type OnPick<T> = fn(&mut KartaroApp, T, &mut Context<KartaroApp>);
 
 /// The values loaded into the task dialog fields. The close guard compares the fields with these.
 #[derive(Clone, PartialEq)]
@@ -79,7 +81,8 @@ impl KartaroApp {
         let Some(t) = self.detail.as_ref().map(|d| &d.task) else { return div().into_any_element() };
         let reference = t.reference.clone();
         let status = t.status;
-        let project = t.project.clone();
+        // The reference has the key, so the name comes after it. An archived project has only the key here.
+        let project = self.projects.iter().find(|p| p.key == t.project).map_or(&t.project, |p| &p.name).clone();
         let weak = cx.entity().downgrade();
         let prompts = self.task_prompts(&reference);
         let menu_reference = reference.clone();
@@ -124,7 +127,7 @@ impl KartaroApp {
         }
     }
 
-    /// The "Send to agent" prompts of the task `reference`, one per agent (G-46). It reads the
+    /// The "Copy prompt for" prompts of the task `reference`, one per agent (G-46). It reads the
     /// agent names of the last reload: a card calls it at each render.
     pub(super) fn task_prompts(&self, reference: &str) -> Vec<(String, String)> {
         self.agent_names
@@ -149,12 +152,12 @@ impl KartaroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (project, reference) = match target {
+        let (project, reference, task) = match target {
             RunTarget::Task(reference) => match self.svc.task(reference) {
-                Ok(t) => (t.project, Some(reference)),
+                Ok(t) => (t.project, Some(reference), Some(t.id)),
                 Err(e) => return self.error(e.to_string(), cx),
             },
-            RunTarget::Project(key) => (key.to_string(), None),
+            RunTarget::Project(key) => (key.to_string(), None, None),
         };
         let repo = match self.svc.repo_path(&project) {
             Ok(Some(repo)) => repo,
@@ -163,10 +166,27 @@ impl KartaroApp {
         };
         // The name of the run: the task reference, else the project key.
         let name = reference.unwrap_or(&project);
-        let exe = std::env::current_exe().unwrap_or_else(|_| "kartaro".into());
+        let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+        // The defaults of the CLI (P-44).
+        let choice = self.config.resolve(AgentChoice::of(bin), mode);
         let template = self.config.command_for(bin, mode);
+        let template = match session::with_choice(&template, &choice) {
+            Ok(template) => template,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         let prompt = reference.map(|r| config::fill_prompt(&self.config.prompt_for(bin), r)).unwrap_or_default();
         let runs = kartaro_core::db::home_dir().join("runs");
+        // The task can continue this conversation later (P-45).
+        let (template, saved) = match task.map(SessionOwner::Task) {
+            None => (template, None),
+            Some(owner) => {
+                let command = session::prepare(&mut self.svc, owner, bin, &template, mode, &repo, false);
+                match command.and_then(|c| Ok((c, self.svc.last_session(owner)?.map(|s| s.id)))) {
+                    Ok(prepared) => prepared,
+                    Err(e) => return self.error(e.to_string(), cx),
+                }
+            }
+        };
         let request = run::RunRequest {
             reference: name,
             bin,
@@ -177,6 +197,7 @@ impl KartaroApp {
             runs: &runs,
             exe: &exe,
             terminal: self.config.gui.terminal_app,
+            session: saved,
         };
         match run::start(&request) {
             Ok(started) if mode == config::RunMode::Kartaro => {
@@ -184,21 +205,15 @@ impl KartaroApp {
                 let title = format!("{bin} {name}");
                 let agent = (project.clone(), reference.map(str::to_string));
                 let Some(id) = self.start_terminal(title, &repo, Some(program), Some(agent), cx) else {
+                    if let Some(Err(e)) = saved.map(|id| session::end(&mut self.svc, id)) {
+                        eprintln!("kartaro: cannot save the end of the conversation: {e}");
+                    }
                     return;
                 };
-                let Some(reference) = reference else {
-                    return self.show_terminal(id, window, cx);
-                };
-                // The terminal shows in a tab of the task dialog (G-90). Open the dialog first
-                // when it does not show this task.
-                self.detail_tab = super::terminals::DetailTab::Terminal(id);
-                let open =
-                    window.has_active_dialog(cx) && self.detail.as_ref().is_some_and(|d| d.task.reference == reference);
-                if !open && self.open_reference(reference, window, cx).is_err() {
-                    return;
-                }
-                if self.detail.as_ref().is_some_and(|d| d.task.reference == reference) {
-                    self.show_detail_terminal(id, window, cx);
+                self.set_terminal_conversation(id, saved, cx);
+                match reference {
+                    Some(reference) => self.show_task_terminal(reference, id, window, cx),
+                    None => self.show_terminal(id, window, cx),
                 }
             }
             Ok(started) => match (started.log, reference) {
@@ -210,8 +225,121 @@ impl KartaroApp {
                 }
                 _ => self.notice(format!("Started {bin} for {name} in {}", self.config.gui.terminal_app.label()), cx),
             },
+            Err(e) => {
+                if let Some(Err(e)) = saved.map(|id| session::end(&mut self.svc, id)) {
+                    eprintln!("kartaro: cannot save the end of the conversation: {e}");
+                }
+                self.error(e.to_string(), cx)
+            }
+        }
+    }
+
+    /// Shows the terminal `id` in a tab of the task dialog (G-90). Opens the dialog first when it
+    /// does not show this task.
+    fn show_task_terminal(&mut self, reference: &str, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        // The conversation runs now, so "Continue" must go (P-45).
+        self.reload(cx);
+        self.detail_tab = super::terminals::DetailTab::Terminal(id);
+        let shows = |this: &Self| this.detail.as_ref().is_some_and(|d| d.task.reference == reference);
+        let open = window.has_active_dialog(cx) && shows(self);
+        if !open && self.open_reference(reference, window, cx).is_err() {
+            return;
+        }
+        if shows(self) {
+            self.show_detail_terminal(id, window, cx);
+        }
+    }
+
+    /// Opens the last conversation of "Run agent" again, in a terminal of the task dialog (P-45).
+    fn continue_agent(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.start_conversation(reference, cx) {
+            Ok(Some(id)) => self.show_task_terminal(reference, id, window, cx),
+            // `start_terminal` shows its error.
+            Ok(None) => {}
             Err(e) => self.error(e.to_string(), cx),
         }
+    }
+
+    fn start_conversation(&mut self, reference: &str, cx: &mut Context<Self>) -> Result<Option<u64>, Error> {
+        let mode = config::RunMode::Kartaro;
+        let task = self.svc.task(reference)?;
+        // Read it again: a second click must not open the same conversation two times.
+        let Some(s) = self.svc.task_conversation(task.id)? else { return Ok(None) };
+        let choice = self.config.resolve(AgentChoice::of(&s.agent), mode);
+        let template = session::with_choice(&self.config.command_for(&s.agent, mode), &choice)?;
+        let template = session::continue_task(&mut self.svc, &s, &template)?;
+        let request = run::RunRequest {
+            reference,
+            bin: &s.agent,
+            mode,
+            template: &template,
+            prompt: "",
+            repo: &s.folder,
+            runs: &kartaro_core::db::home_dir().join("runs"),
+            exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
+            terminal: self.config.gui.terminal_app,
+            session: Some(s.id),
+        };
+        let started = run::start(&request).inspect_err(|_| {
+            let _ = session::end(&mut self.svc, s.id);
+        })?;
+        let program = ("/bin/sh".to_string(), vec![started.script.to_string_lossy().to_string()]);
+        let agent = (task.project, Some(reference.to_string()));
+        let id = self.start_terminal(format!("{} {reference}", s.agent), &s.folder, Some(program), Some(agent), cx);
+        match id {
+            Some(id) => self.set_terminal_conversation(id, Some(s.id), cx),
+            None => session::end(&mut self.svc, s.id)?,
+        }
+        Ok(id)
+    }
+
+    fn set_terminal_conversation(&self, id: u64, conversation: Option<i64>, cx: &mut Context<Self>) {
+        if let Some(t) = self.terminal(id, cx) {
+            t.update(cx, |t, _| t.conversation = conversation);
+        }
+    }
+
+    /// The running terminal of the saved conversation `id`.
+    fn conversation_terminal(&self, id: i64, cx: &gpui::App) -> Option<u64> {
+        let runs = |t: &&gpui::Entity<crate::terminal::TerminalSession>| {
+            t.read(cx).conversation == Some(id) && t.read(cx).running()
+        };
+        self.terminals.iter().find(runs).map(|t| t.read(cx).id)
+    }
+
+    /// The last conversation of "Run agent" (P-45): "Show terminal" while it runs in Kartaro, and
+    /// "Continue" after its end.
+    fn conversation_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = d.conversation.as_ref()?;
+        let reference = d.task.reference.clone();
+        let terminal = self.conversation_terminal(s.id, cx);
+        let (state, button) = if let Some(id) = terminal {
+            let show = cx.listener(move |this, _, window, cx| this.show_task_terminal(&reference, id, window, cx));
+            let button =
+                Button::new("agent-show").label("Show terminal").tooltip("The agent still runs").on_click(show);
+            ("running", Some(button))
+        } else if s.running {
+            ("open outside Kartaro", None)
+        } else if s.session.is_empty() {
+            ("cannot continue: conversation not found", None)
+        } else {
+            let go = cx.listener(move |this, _, window, cx| this.continue_agent(&reference, window, cx));
+            let tip = "Open the conversation with the agent again, in Kartaro";
+            ("ended", Some(Button::new("agent-continue").label("Continue").tooltip(tip).on_click(go)))
+        };
+        let text = format!("{state} · started {} ago", age(s.created_at, now()));
+        let row = h_flex()
+            .gap_2()
+            .text_sm()
+            .child(Icon::new(Lucide::Bot).small().text_color(cx.theme().muted_foreground))
+            .child(self.agent_label(&s.agent))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(text))
+            .child(div().flex_1())
+            .children(button.map(|b| b.outline().xsmall()));
+        // With runs, the section "Workflow" shows the total of the card.
+        let spent = d.total_spent.text().filter(|_| d.runs.is_empty());
+        let spent = spent.map(|text| div().pl_6().text_xs().text_color(cx.theme().muted_foreground).child(text));
+        Some(v_flex().gap_2().child(section_label("Conversation", cx)).child(row).children(spent).into_any_element())
     }
 
     /// Copies the ready prompt of `agent` for the open task (G-46).
@@ -228,6 +356,7 @@ impl KartaroApp {
             return muted("This task does not exist anymore.", cx);
         };
         self.sync_answer_form(&d, window, cx);
+        self.sync_detail_fields(&d.task, window, cx);
         let t = &d.task;
         let status = status_menu(
             t.status,
@@ -275,6 +404,7 @@ impl KartaroApp {
             .child(property(Lucide::Flag, "Priority", priority, cx))
             .child(property(Lucide::CircleUser, "Owner", owner, cx))
             .child(property(Lucide::User, "Human only", human.into_any_element(), cx))
+            .when(self.detail_agent, |d| d.child(property(Lucide::Bot, "Agent", self.agent_field(t, cx), cx)))
             .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
             .child(property(Lucide::Link, "Waits on", self.waits_field(&t.waits_on, t.waiting, cx), cx))
             .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
@@ -348,7 +478,8 @@ impl KartaroApp {
                     d.child(div().text_color(cx.theme().muted_foreground).child("(edited)"))
                 })
                 .when_some(c.note.as_ref(), |d, n| {
-                    let place = format!("on {}:{} · round {}", n.path, n.lines(), n.round);
+                    let state = if c.open_note() { "open" } else { "resolved" };
+                    let place = format!("on {}:{} · round {} · {state}", n.path, n.lines(), n.round);
                     d.child(div().text_color(cx.theme().muted_foreground).truncate().child(place))
                 });
             if c.kind == CommentKind::Note && !editing {
@@ -403,7 +534,7 @@ impl KartaroApp {
                     ),
                 );
             } else if open {
-                body = body.children(self.answer_form.clone().map(IntoElement::into_any_element));
+                body = body.child(muted("Answer it at the top", cx));
             } else if question && !c.questions.is_empty() {
                 let answer = kartaro_core::answer_of(&d.comment_list, c.id);
                 body = body.child(question::render_answered(c, answer, cx));
@@ -459,65 +590,25 @@ impl KartaroApp {
         }
 
         let created = format!("Created by {} · {} ago", t.created_by, age(t.created_at, now));
-        // A delete of a parent also deletes its subtasks (P-30).
-        let delete_label: SharedString = match (self.confirm_delete, t.children.1) {
-            (false, _) => "Delete".into(),
-            (true, 0) => "Click again to delete".into(),
-            (true, 1) => "Click again to delete with 1 subtask".into(),
-            (true, n) => format!("Click again to delete with {n} subtasks").into(),
-        };
-
         let body = v_flex()
             .gap_4()
             .pb_2()
+            // The agent waits for this answer, so it is the first thing in the dialog (G-121).
+            .children(self.answer_form.clone().map(|form| {
+                let color = theme::question_color();
+                div()
+                    .p_3()
+                    .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(color.opacity(0.4))
+                    .bg(color.opacity(0.06))
+                    .child(form)
+            }))
             .child(self.task_text(cx))
             .child(self.attachments_section(&d.attachments, cx))
             .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
-            .child({
-                let mut actions = h_flex().gap_2().child(
-                    Button::new("save").icon(IconName::Check).label("Save").primary().small().on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.save_detail(cx);
-                        },
-                    )),
-                );
-                if t.status == Status::Review {
-                    let approve_ref = t.reference.clone();
-                    let changes_ref = t.reference.clone();
-                    actions = actions
-                        .child(
-                            Button::new("approve-task")
-                                .icon(IconName::Check)
-                                .label("Approve")
-                                .primary()
-                                .small()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let reference = approve_ref.clone();
-                                    this.approve_task(&reference, window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("request-changes-task")
-                                .icon(gpui_kit_assets::IconName::MessageSquare)
-                                .label("Request changes")
-                                .outline()
-                                .small()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let reference = changes_ref.clone();
-                                    this.request_changes(&reference, window, cx);
-                                })),
-                        );
-                }
-                actions.child(
-                    Button::new("delete")
-                        .icon(IconName::Delete)
-                        .label(delete_label)
-                        .danger()
-                        .when(!self.confirm_delete, |b| b.ghost())
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
-                )
-            })
+            .children(self.runs_section(&d, cx))
+            .children(self.conversation_section(&d, cx))
             .child(
                 v_flex()
                     .gap_3()
@@ -562,10 +653,79 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// The reply box under the task dialog body. It adds a comment. Answers use the form in Activity.
+    /// The reply box and the actions of the task, under the dialog body. They do not scroll (G-121).
     pub(super) fn render_detail_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.discard.is_some() {
             return div().into_any_element();
+        }
+        let Some(d) = self.detail.clone() else { return div().into_any_element() };
+        let t = &d.task;
+        let review = t.status == Status::Review;
+        // A delete of a parent also deletes its subtasks (P-30).
+        let delete_label: SharedString = match (self.confirm_delete, t.children.1) {
+            (false, _) => "Delete".into(),
+            (true, 0) => "Click again to delete".into(),
+            (true, 1) => "Click again to delete with 1 subtask".into(),
+            (true, n) => format!("Click again to delete with {n} subtasks").into(),
+        };
+        let edited = self.fields_edited(cx);
+        let mut actions = h_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                Button::new("save")
+                    .icon(IconName::Check)
+                    .label("Save")
+                    .small()
+                    // In review, "Approve" is the one main action (G-121).
+                    .map(|b| if review { b.outline() } else { b.primary() })
+                    .disabled(!edited)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_detail(cx);
+                    })),
+            )
+            .child(
+                Button::new("delete")
+                    .icon(IconName::Delete)
+                    .label(delete_label)
+                    .danger()
+                    .when(!self.confirm_delete, |b| b.ghost())
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("send")
+                    .label("Comment")
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
+            );
+        if review {
+            let approve_ref = t.reference.clone();
+            let changes_ref = t.reference.clone();
+            let branch = self.review_branches.contains_key(&t.id);
+            actions = actions
+                .child(
+                    Button::new("request-changes-task")
+                        .icon(gpui_kit_assets::IconName::MessageSquare)
+                        .label("Request changes")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.request_changes(&changes_ref, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("approve-task")
+                        .icon(IconName::Check)
+                        .label(if branch { "Approve and merge…" } else { "Approve" })
+                        .primary()
+                        .small()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.approve(&approve_ref, window, cx);
+                        })),
+                );
         }
         let weak = cx.weak_entity();
         let on_paste = move |item: &ClipboardItem, window: &mut Window, cx: &mut App| {
@@ -583,15 +743,7 @@ impl KartaroApp {
                 this.drop_attachments(paths, PasteTarget::Reply, window, cx);
             }))
             .child(Textarea::new(&self.reply).on_paste(on_paste))
-            .child(
-                h_flex().justify_end().child(
-                    Button::new("send")
-                        .label("Comment")
-                        .outline()
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
-                ),
-            )
+            .child(actions)
             .into_any_element()
     }
 
@@ -769,10 +921,23 @@ impl KartaroApp {
             return;
         }
         if self.has_unsaved_changes(cx) {
-            self.open_discard(PendingDiscard::Switch(c, row), window, cx);
+            let reference = column[row].reference.clone();
+            self.open_discard(PendingDiscard::Switch(reference), window, cx);
         } else {
             self.select(c, row, window, cx);
         }
+    }
+
+    /// `true` when a field that "Save" writes differs from the value it was loaded with.
+    fn fields_edited(&self, cx: &Context<Self>) -> bool {
+        self.detail_baseline.as_ref().is_some_and(|base| {
+            base.title.as_str() != &*self.title_input.read(cx).value()
+                || base.parent.as_str() != self.parent_input.read(cx).value().trim()
+                || base.description.as_str() != &*self.description.read(cx).value()
+                || base.tags.as_str() != &*self.tags_input.read(cx).value()
+                || base.waits.as_str() != &*self.waits_input.read(cx).value()
+                || base.steps != self.steps
+        })
     }
 
     /// `true` when a field of the open dialog differs from the value it was loaded with.
@@ -782,28 +947,44 @@ impl KartaroApp {
         // The edit box keeps its text after a cancel, so only a comment in edit counts.
         let comment = self.editing_comment.is_some() && !self.comment_edit.read(cx).value().trim().is_empty();
         let answer = self.answer_form.as_ref().is_some_and(|f| f.read(cx).has_text(cx));
-        if let Some(base) = &self.detail_baseline {
-            let title = self.title_input.read(cx).value();
-            let description = self.description.read(cx).value();
-            let tags = self.tags_input.read(cx).value();
-            let waits = self.waits_input.read(cx).value();
-            let parent = self.parent_input.read(cx).value();
-            return base.title.as_str() != &*title
-                || base.parent.as_str() != parent.trim()
-                || base.description.as_str() != &*description
-                || base.tags.as_str() != &*tags
-                || base.waits.as_str() != &*waits
-                || base.steps != self.steps
-                || reply
-                || comment
-                || answer
-                || self.has_note_text(cx);
+        if self.detail_baseline.is_some() {
+            return self.fields_edited(cx) || reply || comment || answer || self.has_note_text(cx);
         }
         if self.new_card.is_some() {
             return !self.title_input.read(cx).value().trim().is_empty()
                 || !self.description.read(cx).value().trim().is_empty();
         }
-        false
+        if let Some((name, key)) = &self.project_form {
+            return [name, key].iter().any(|s| !s.read(cx).value().trim().is_empty());
+        }
+        self.plan_has_changes(cx) || self.schedule_has_changes(cx)
+    }
+
+    /// Puts a change of another writer in the fields that the user did not edit. An edited field
+    /// keeps its text.
+    fn sync_detail_fields(&mut self, t: &Task, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut base) = self.detail_baseline.clone() else { return };
+        let mut fields = [
+            (&self.title_input, &mut base.title, t.title.clone()),
+            (&self.tags_input, &mut base.tags, t.tags.join(", ")),
+            (&self.waits_input, &mut base.waits, t.waits_on.join(", ")),
+            (&self.parent_input, &mut base.parent, t.parent.clone().unwrap_or_default()),
+        ];
+        for (input, base, new) in &mut fields {
+            if **base != *new && input.read(cx).value().as_str() == base.as_str() {
+                input.update(cx, |s, cx| s.set_value(new.clone(), window, cx));
+                **base = new.clone();
+            }
+        }
+        if base.description != t.description && self.description.read(cx).value().as_str() == base.description {
+            self.description.update(cx, |s, cx| s.set_value(t.description.clone(), window, cx));
+            base.description = t.description.clone();
+        }
+        if base.steps != t.steps && self.steps == base.steps {
+            self.steps = t.steps.clone();
+            base.steps = t.steps.clone();
+        }
+        self.detail_baseline = Some(base);
     }
 
     /// The baseline of the open task dialog fields.
@@ -816,6 +997,13 @@ impl KartaroApp {
             parent: self.parent_input.read(cx).value().trim().to_string(),
             steps: self.steps.clone(),
         }
+    }
+
+    /// The agent of the workflow for this card, and its options (P-41, P-44).
+    fn agent_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let choice = t.agent.clone().unwrap_or_default();
+        self.card_picker.update(cx, |p, cx| p.sync(&choice, None, Some(&t.project), cx));
+        self.card_picker.clone().into_any_element()
     }
 
     // --------------------------------------------------------- new card dialog
@@ -925,7 +1113,7 @@ impl KartaroApp {
 
     /// The checklist of the open task: a checkbox for each step, a field and "Add", and a remove button.
     fn steps_field(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = v_flex().gap_1();
+        let mut list = v_flex().w_full().gap_1();
         for (i, step) in self.steps.iter().enumerate() {
             list = list.child(
                 h_flex()
@@ -1174,7 +1362,11 @@ fn status_menu(current: Status, on_pick: OnPick<Status>, cx: &mut Context<Kartar
 }
 
 /// A menu button for the priority: None or P0–P3. `on_pick` runs with the selected priority.
-fn priority_menu(current: Option<u8>, on_pick: OnPick<Option<u8>>, cx: &mut Context<KartaroApp>) -> AnyElement {
+pub(super) fn priority_menu(
+    current: Option<u8>,
+    on_pick: OnPick<Option<u8>>,
+    cx: &mut Context<KartaroApp>,
+) -> AnyElement {
     let weak = cx.entity().downgrade();
     let label = |p: Option<u8>| p.map_or("None".to_string(), |p| format!("P{p}"));
     Button::new("priority")
@@ -1354,6 +1546,22 @@ fn segments(text: &str) -> Vec<Segment> {
     parts
 }
 
+/// Renders `text` with Markdown. Agents write the text, so a click opens only the links of `safe_link`.
+pub(super) fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
+    TextView::markdown(id, text).on_link_click(|url, _, _, cx| {
+        if safe_link(url) {
+            cx.open_url(url);
+        }
+    })
+}
+
+/// `true` for a link to the web or to an email address. Other links can start a local file or an app.
+fn safe_link(url: &str) -> bool {
+    url.split_once(':').is_some_and(|(scheme, _)| {
+        ["http", "https", "mailto"].iter().any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+    })
+}
+
 /// Renders `text` with Markdown, and with task references (`key#number`) as links in the
 /// style of `ref_links`. A click on a reference opens its task dialog. `base` makes the IDs unique.
 pub(super) fn rich_text(
@@ -1365,7 +1573,7 @@ pub(super) fn rich_text(
     let base: SharedString = base.into();
     let parts = segments(text);
     if parts.iter().all(|p| matches!(p, Segment::Text(_))) {
-        return TextView::markdown(base, text.to_string()).w_full().into_any_element();
+        return markdown(base, text.to_string()).w_full().into_any_element();
     }
     let mut row = h_flex().flex_wrap().items_center().gap_1().text_sm();
     for (i, part) in parts.into_iter().enumerate() {
@@ -1373,7 +1581,7 @@ pub(super) fn rich_text(
             Segment::Text(text) => {
                 if !text.is_empty() {
                     let id = SharedString::from(format!("{base}-t{i}"));
-                    row = row.child(TextView::markdown(id, text));
+                    row = row.child(markdown(id, text));
                 }
             }
             Segment::Reference(reference) => {
@@ -1422,7 +1630,7 @@ pub(super) fn mode_label(mode: config::RunMode) -> &'static str {
 }
 
 /// The items of a card menu: "Copy reference", "Copy as Markdown", "Open in floating window"
-/// and "Send to agent" (G-38, G-46). The task dialog and the card context menu share it (G-63).
+/// and "Copy prompt for" (G-38, G-46). The task dialog and the card context menu share it (G-63).
 pub(super) fn fill_task_menu(
     mut menu: PopupMenu,
     reference: String,
@@ -1454,26 +1662,29 @@ pub(super) fn fill_task_menu(
     // The items are disabled for human-only and finished tasks.
     let run_app = app.clone();
     let agents = app.upgrade().map(|a| a.read(cx).config.run_agents()).unwrap_or_default();
-    let run_ref = reference.clone();
-    menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
-        for (bin, name) in &agents {
-            let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
-            menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
-                for mode in RUN_MODES {
-                    let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
-                    let item = PopupMenuItem::new(mode_label(mode)).disabled(!runnable);
-                    menu = menu.item(item.on_click(move |_, window, cx| {
-                        let _ = run_app
-                            .update(cx, |this, cx| this.run_agent(RunTarget::Task(&run_ref), &bin, mode, window, cx));
-                    }));
-                }
-                menu
-            });
-        }
-        menu
-    });
+    let run_ref = reference;
+    if !agents.is_empty() {
+        menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
+            for (bin, name) in &agents {
+                let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
+                menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
+                    for mode in RUN_MODES {
+                        let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
+                        let item = PopupMenuItem::new(mode_label(mode)).disabled(!runnable);
+                        menu = menu.item(item.on_click(move |_, window, cx| {
+                            let _ = run_app.update(cx, |this, cx| {
+                                this.run_agent(RunTarget::Task(&run_ref), &bin, mode, window, cx)
+                            });
+                        }));
+                    }
+                    menu
+                });
+            }
+            menu
+        });
+    }
     if !prompts.is_empty() {
-        menu = menu.submenu("Send to agent", window, cx, move |mut menu, _, _| {
+        menu = menu.submenu("Copy prompt for", window, cx, move |mut menu, _, _| {
             for (agent, text) in prompts.clone() {
                 let send_app = app.clone();
                 let click_agent = agent.clone();
@@ -1491,7 +1702,17 @@ pub(super) fn fill_task_menu(
 
 #[cfg(test)]
 mod tests {
-    use super::{Segment, segments};
+    use super::{Segment, safe_link, segments};
+
+    #[test]
+    fn only_web_and_email_links_open() {
+        for url in ["https://example.com", "HTTP://example.com", "mailto:a@example.com"] {
+            assert!(safe_link(url), "{url}");
+        }
+        for url in ["file:///tmp/x.command", "ssh://host", "vscode://file/x", "/tmp/x", "docs/a.md", ""] {
+            assert!(!safe_link(url), "{url}");
+        }
+    }
 
     #[test]
     fn splits_task_references() {

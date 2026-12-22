@@ -1,14 +1,14 @@
 # Kartaro documentation
 
-This folder has the reference of Kartaro: the rules, the tools, the GUI, the data and the code. [README.md](../README.md) shows the features. This index guides the reader.
+This folder has the reference of Kartaro: the rules, the tools, the GUI, the data and the code. [README.md](../README.md) is the presentation of the project. This index guides the reader to the reference.
 
 ## Start here
 
 | Document | Reader | Content |
 |---|---|---|
-| [README.md](../README.md) | All | The features with screenshots, the install, the MCP tools, the search syntax, the keyboard, the CLI. |
-| [guide.md](guide.md) | Users | The main flows step by step: a project, an agent, a task, an answer, a review. A table of problems and fixes. |
-| [mcp.md](mcp.md) | Agents and users | The MCP server: the tools, the questions, the code rounds, the reply format, the agent loop. |
+| [README.md](../README.md) | All | The presentation: the team of agents on one board, the flows with screenshots (plan, workflow, review, costs, schedules, memory), the other features of the board, the agents that connect, and the first steps. The technical reference is in the documents below. |
+| [guide.md](guide.md) | Users | The install (Homebrew, a release, from source). The main flows step by step: a project, an agent, a task, an answer, a review. A table of problems and fixes. |
+| [mcp.md](mcp.md) | Agents and users | The MCP server: the tools, the questions, the code rounds, the plans, the reply format, real replies, the agent loop. |
 | [search.md](search.md) | All | The search syntax of the GUI, the MCP and the CLI. |
 | [cli.md](cli.md) | Users | The commands of the `kartaro` binary. |
 

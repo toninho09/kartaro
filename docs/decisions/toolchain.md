@@ -83,3 +83,38 @@
 - **Build time**: `check.yml` and `release.yml` use `sccache` (GitHub Actions cache) and `rust-cache`. `check.yml` runs once for each push: a pull request runs it only for a branch of a fork. A new push stops the old run of the same branch.
 - **Reason**: Decision of the human (2026-12-21): the same model as the release workflow of the project `sqln`. The GUI uses AppKit, thus there is no Linux build. A signature needs a paid Developer ID certificate.
 
+## T-14 — Linux in the check and release workflows
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `check.yml` and `release.yml` use a matrix: `macos-15` and `ubuntu-24.04`. The release has a second archive, `kartaro-<version>-x86_64-unknown-linux-gnu.tar.gz`, with the same content and a `.sha256` file. The release job publishes only when the two builds pass. This changes the "macOS only" part of T-09 and T-13.
+- **Reason**: The human asked for it (2026-12-21). Kartaro runs on Linux (G-95).
+- **Found by the check on Ubuntu**: `kill -KILL -<pgid>` of procps 4.0.4 reads the group incorrectly and can kill all the processes of the user. The time limit of the check command now uses `kill -s KILL -- -<pgid>` of `sh`.
+- **Consequence**: The Linux binary needs glibc 2.39 or newer. There is no Linux arm64 build and no `.deb`, AppImage or `.desktop` file.
+
+## T-15 — Linux packages
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `scripts/package-linux.sh` makes the Linux files of a release: the archive (now with `kartaro.desktop` and `kartaro.png`), `kartaro-<version>-x86_64.AppImage`, and a `PKGBUILD` for the AUR package `kartaro-bin`. The AppImage is the pinned `type2-runtime` 20251108 (with a checked SHA-256) and a squashfs of the binary, the desktop file and the icon. It has no system libraries, so it has the same requirements as the archive. The sources are in `packaging/`.
+- **Executable path**: In an AppImage, `current_exe` is in a mount that goes away. `connect::kartaro_exe` gives the AppImage file, so "Connect" and "Run agent" write a path that stays.
+- **Reason**: The human asked for it (2026-12-21).
+- **Consequence**: The human publishes the `PKGBUILD` in the AUR, with an AUR account. There is no `.deb`, no `.rpm` and no arm64 build. This changes the consequence of T-14.
+
+## T-16 — Homebrew formula
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The tap `toninho09/homebrew-tap` has the formula `kartaro`. It installs the macOS arm64 binary of the GitHub Release.
+- **Reason**: The human asked for it (2026-12-21). Homebrew sets no quarantine flag on a formula, so the user does not need `xattr` and the project does not need a paid Apple certificate.
+- **Consequence**: Each release needs a new `url` and `sha256` in the tap. The formula has no Linux part, because v0.2.0 has no Linux binary.
+
+## T-17 — More Clippy rules and `cargo-deny`
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `Cargo.toml` turns on `unwrap_used`, `dbg_macro`, `todo` and `redundant_clone` for all the crates. `make deny` checks the security, the licenses and the sources of the dependencies, in its own CI job. `make check` does not run it.
+- **Reason**: The human asked for it (2026-12-22). The release build uses `panic = "abort"`, so an `unwrap()` that fails closes the app. No check looked at the dependencies. `make check` must work with no network.
+- **Consequence**: The CI can fail with no change in the code, when a dependency gets a security report. `deny.toml` accepts duplicate versions, because GPUI needs them, and MPL-2.0, which applies only to the files of that dependency.
+
+## T-18 — Screenshots on Linux
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: On Linux, the `screenshot` feature reads the pixels of the window from the X server with `x11rb`. The Makefile removes `WAYLAND_DISPLAY`, so the board uses X11 or XWayland.
+- **Reason**: The human asked to repair `make shot` on Linux. GPUI 0.3 has no `render_to_image` there, and a Wayland compositor does not give the pixels of a window to a program. GPUI already uses `x11rb`, so the release has no new dependency.

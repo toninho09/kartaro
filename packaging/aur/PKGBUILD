@@ -1,0 +1,27 @@
+# The release workflow replaces @VERSION@ and @SHA256@ (scripts/package-linux.sh).
+pkgname=kartaro-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Native kanban board shared by humans and AI agents, with MCP'
+arch=('x86_64')
+url='https://github.com/toninho09/kartaro'
+license=('MIT OR Apache-2.0')
+depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'hicolor-icon-theme' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11'
+         'vulkan-icd-loader' 'wayland')
+optdepends=('libnotify: notifications'
+            'libcanberra: sounds'
+            'git: code of a task')
+provides=('kartaro')
+conflicts=('kartaro')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/kartaro-$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+  cd "kartaro-$pkgver-x86_64-unknown-linux-gnu"
+  install -Dm755 kartaro "$pkgdir/usr/bin/kartaro"
+  install -Dm644 kartaro.desktop "$pkgdir/usr/share/applications/kartaro.desktop"
+  install -Dm644 kartaro.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/kartaro.png"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

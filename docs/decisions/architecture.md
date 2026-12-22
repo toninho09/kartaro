@@ -20,7 +20,7 @@
 
 ## A-04 — Change detection with `PRAGMA data_version`
 
-- **Date**: 2026-12-19 · **Status**: Accepted
+- **Date**: 2026-12-19 · **Status**: Changed (A-24: no timer on Linux)
 - **Decision**: Readers check `PRAGMA data_version` every 100 ms. When it changes, they read `events` after their cursor.
 - **Reason**: The check costs microseconds. No file watcher and no IPC.
 
@@ -126,3 +126,44 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: `project_repos.path` keeps the local folder of a linked repo (migration 23). "Link repository folder…" in the GUI and `kartaro project link <key>` (without a remote) save the folder at the link. A new link of the same repo with another folder changes the folder and records `project.updated`. `kartaro mcp` saves its folder at start when the repo has no folder. `Service::repo_path(key)` gives the first saved folder that exists.
 - **Reason**: Decision of the human (2026-12-21). "Run agent" (G-86) must start the agent in the repo folder. The GUI does not know the folder from the remote only.
+
+## A-22 — Daily backup of the database
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The GUI and `kartaro mcp` make one copy of the database each day (UTC) in `backups/kartaro-YYYY-MM-DD.db`, at start and then with a check each hour. The last 7 copies stay. `VACUUM INTO` makes the copy, so other processes can write at the same time. `kartaro restore` lists the copies and `kartaro restore <name>` puts one back. The code is in `crates/core/src/backup.rs`, not in `Service`, because a restore must work when the database does not open.
+- **Restore**: The backup API of SQLite writes the copy in the live database in one transaction, so the GUI and the MCP servers can stay open. The restored database has one event, `database.restored`, with a `seq` above all old cursors: each reader then reads everything again. The restore first saves the current database in `backups/before-restore-<time>.db`. Kartaro does not delete these files. A damaged database moves to `before-restore-<time>.damaged`; the open processes must then start again.
+- **Reason**: The human asked for it (2026-12-21). All the data is in one file.
+- **Consequence**: The copies do not contain `files/` (attachments and images of the code rounds). A restore brings back a deleted task without its files.
+
+## A-23 — `jiff` for the local time
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `crates/core` uses `jiff` for the time zone of the machine. Kartaro has its own parser for the cron expressions.
+- **Reason**: A schedule at 09:00 must stay at 09:00 when daylight saving time changes. The standard library has no time zones. The parser is short, so a second dependency is not necessary.
+
+## A-24 — Wait for a change with inotify
+
+- **Date**: 2026-12-22 · **Status**: Accepted (changes A-04 and the interval of the GUI)
+- **Decision**: On Linux, each reader sleeps until inotify reports a write in the data folder, then checks `PRAGMA data_version`. macOS keeps a timer of 100 ms, on a thread of its own in the GUI. The dispatcher works at a change, and each 5 s only while there is work.
+- **Reason**: The human wants the lowest use while idle (2026-12-22). With 2,000 cards, the idle GUI (release build) went from 5.9 ms to 0.9 ms of CPU for each second, and from 222 to 111 wakeups. About 100 of the 111 come from a thread of the NVIDIA driver. `kartaro watch` has 0.2 wakeups for each second.
+- **Consequence**: `crates/core` uses `rustix` on Linux; GPUI had it already. FSEvents and kqueue are not in use: their signals for a file that stays open are not verified, and a kqueue watch opens the database file, which can release the locks of SQLite. In the GUI on macOS, a change can show 50 ms later than before.
+
+## A-25 — `kartaro doctor`
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `kartaro doctor` checks the database, `config.toml`, the backups, git, the agent CLIs and the folders of the projects. It opens the database to read only, runs no migration and does not rename a bad `config.toml`.
+- **Reason**: The human approved the plan (2026-12-22). A check that repairs things can hide the problem.
+- **Consequence**: An old database can have tables that the check cannot read. Then it gives a warning.
+
+## A-26 — Review fixes in core
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**:
+  - `kartaro restore` keeps the last ID of each table. A row that an agent writes after the backup gets a new ID, so the files and the locks of a run do not mix (A-22). Two restores in one second give two copies of the database: `before-restore-<time>.db` and `before-restore-<time>-2.db`.
+  - `kartaro connect` writes a temporary file and renames it. A stop during the write does not lose the settings of the user. A symbolic link stays a link, also when its file does not exist, and the file keeps its permissions.
+  - A new merge of the same branch of a card replaces the choice to delete the branch of the older merges. Only the last merge decides.
+  - The cleanup keeps an archived card while its parent, or a card that waits on it, is not done or archived, because the dispatcher checks that the branch of that card is merged.
+  - `inbox` gives an error for a query that is alone invalid, for example `OR` at the start.
+  - OpenCode 2 accepts `--model=a/b` with `--variant`.
+  - `save_group` gives an error when the old group does not exist.
+- **Reason**: Review of the code before the commit of 0.3.0 (2026-12-22).

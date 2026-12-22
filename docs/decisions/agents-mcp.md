@@ -30,6 +30,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: Tools return short text, for example `api#12 [doing] P1 Fix login  tags:auth  owner:claude-code`. Not JSON.
 - **Reason**: Fewer tokens for agents.
+- **Changed by**: M-29 (each reply also has structured content).
 
 ## M-05 — Project from the git remote
 
@@ -67,6 +68,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The MCP server has `update_comment(id, comment_id, body)` and `delete_comment(id, comment_id)`. Each returns `<id> comment #<n> updated` or `deleted`. An agent changes only its own `note` comments. The comment lines of `get_task` start with `#<comment id>` and show `(edited)` after an edit.
 - **Reason**: An agent corrects its progress notes without a new note. The comment ID is the target of the two tools.
+- **Changed by**: M-30 (the two tools are removed; `get_task` still shows the ID and `(edited)`).
 
 ## M-11 — `wait_for_tasks`
 
@@ -140,3 +142,59 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: `repo::snapshot` copies each image file of the round (a path with an `image/*` MIME type) to `files/`, the directory of the attachments (A-19). It copies one version only: the version in the last commit of the round. A deleted image gives the version before the first commit. The limit is 5 MB for one image and 20 MB for all the images of one round; an image past a limit stays "not shown". `CodeFile.image` has the file name in `files/`. The rounds before this decision have no copy: their images stay "not shown". No migration: the `files` column of `code_rounds` is JSON.
 - **Reason**: Decision of the human (2026-12-21). The human wants to see the image of a commit in the task dialog. The GUI does not run git. A copy works after a rebase or a squash.
+
+## M-23 — `review_task` gives the verdict of the reviewer agent
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The tool `review_task(id, verdict, comment)` works only while a review run of the workflow is active on the card. The reviewer does not own the card. The tool has no line notes.
+- **Reason**: An agent cannot change the card of another agent. The run gives this one right, for this one card. Agents have no line notes in the other tools.
+
+## M-24 — `propose_plan` sends the draft of a plan
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The tool `propose_plan(plan, tasks)` sends the full draft in one call. `waits_on` has positions in the list. It works only while the plan is `planning` or `ready`.
+- **Reason**: The cards have no ID before the approval. One call for the full draft keeps the draft complete, and a new call is a simple way to change it.
+
+## M-25 — `get_plan` gives the review of the human
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The tool `get_plan(plan)` gives the draft with the changes and the comments of the human. `propose_plan` gets `was`, the old position of a task. The terminal gets only one line that tells the agent to call `get_plan`.
+- **Reason**: A long text in a terminal can break the input of the agent CLI. With `was`, the page shows what changed also when the title is new.
+
+## M-26 — The default prompts say what the next reader needs
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The default prompts give the work, its limits, the check and the report. The planner knows that a different agent does each task and sees only that task. The author commits only the files of the task and does not merge. The reviewer compares the code with the task, and asks for changes only when something must change before the merge.
+- **Reason**: Request of the human (2026-12-22). The short prompts did not tell the planner who reads the cards, and did not tell the reviewer what to check. A human merges the code (P-34).
+- **Changed by**: M-31 (shorter texts with the same rules).
+
+## M-27 — The first task has the memory of the project
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The first `get_task` or `next_task` of each project in a connection ends with the memory. The tool `get_memory` reads it again, and `remember` suggests a note.
+- **Reason**: An agent does not always call one more tool. The text in each reply would cost tokens each time. A planner reads no task, so its prompt says to call `get_memory`.
+
+## M-28 — Stricter MCP input payloads
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: All MCP tool argument structs use `#[serde(deny_unknown_fields)]`. `heartbeat` and `log` rename `reference` to `id` (no alias). `create_task.status`, `update_task.status` and `review_task.verdict` use local schema enums (`backlog`/`todo`, the 6 statuses without `awaiting_human`, and `approve`/`changes`). The schema exposes the size and range limits from `kartaro-core` (`minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`). `maxLength` counts characters and the core counts bytes, so the core gives the final error for text that is not ASCII. `priority` stays `Option<String>`, `code` stays a flat object, `timeout_s` above 300 stays clamped to 300 (M-13), and replies stay compact text (M-04).
+- **Reason**: Agents get clear contracts and catch typos early, without breaking clients that reject `anyOf` or changing the reply format.
+
+## M-29 — Structured content together with the text
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Each of the 20 tools declares an `outputSchema` and returns `structuredContent`. `content` keeps the compact text of M-04, not a copy of the JSON. The two have the same data, also the memory and the instructions. The JSON leaves out empty fields. Its times are ISO 8601 in UTC; the text keeps the ages. The schemas have no `anyOf`, `oneOf` or `null`, and no `uint` formats, because Claude Code warns about them. An error has only a text. The types are in `crates/mcp/src/output.rs`, separate from the JSON of `kartaro export`.
+- **Reason**: Decision of the human (2026-12-22). A script of an agent (code mode) can read fields and does not parse text. Claude Code shows only `structuredContent` to the model, and Codex 0.179.0 gives the two (tests with the real CLIs). Public reports say that Gemini CLI shows only the text. So each one must be complete. A script can compare times, but not ages.
+- **Cost**: The JSON is longer than the text. With the test data, `list_tasks` with 50 tasks has 3.7 KB of text and 6.0 KB of JSON (1.6 times), and a small full task has 198 and 403 bytes. The reply of `tools/list` goes from 17 KB to 42 KB because of the output schemas.
+
+## M-30 — Fewer tools and small schemas
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The MCP server has 16 tools. `heartbeat`, `update_comment`, `delete_comment` and `delete_attachment` are removed, with no alias. The rules stay in `Service`. `crates/mcp/src/schema.rs` removes from each schema what does not help the model: `$schema`, number formats, defaults, `null` for an optional field, the descriptions of shared types, and text limits above 1000 characters. The server still accepts `null`, and the core still checks the limits. The descriptions do not repeat the server instructions. A test keeps the descriptions and the input schemas under 11,000 bytes.
+- **Reason**: Request of the human (2026-12-22). Each session of an agent pays for the tools. The descriptions and the input schemas go from 16.2 KB to 9.6 KB, about 4,000 to 2,400 tokens. A write of the owner, also with `log`, renews the lease. An agent corrects a comment with a new comment. An agent could delete a file of the human.
+
+## M-31 — Shorter default prompts
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The nine default prompts keep each rule of M-26 with fewer words: 5,177 characters before, 4,682 now. A prompt does not explain what the tool descriptions say, for example what a note of `remember` is. A prompt that the user changed does not change.
+- **Reason**: Request of the human (2026-12-22). Each run of an agent pays for its prompt.

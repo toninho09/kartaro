@@ -1,3 +1,6 @@
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use kartaro_core::*;
 use std::time::Duration;
 
@@ -86,7 +89,7 @@ fn update_task_to_doing_uses_the_new_dependencies() {
     let dep = TaskUpdate { waits_on: Some(vec![open.reference.clone()]), ..Default::default() };
     s.update_task(&agent("claude"), &work.reference, dep).unwrap();
     let after = s.task(&work.reference).unwrap();
-    assert_eq!((after.status, after.waits_on.clone()), (Status::Todo, vec!["api#2".to_string()]));
+    assert_eq!((after.status, after.waits_on), (Status::Todo, vec!["api#2".to_string()]));
 
     // The dependency and the move to doing in one write: the write fails and nothing changes.
     // The dependency from the first write stays.
@@ -133,6 +136,48 @@ fn waits_on_rejects_a_cycle() {
     s.update_task(&Actor::Human, &b.reference, deps(&[&c.reference, &c.reference])).unwrap();
     s.update_task(&Actor::Human, &a.reference, deps(&[])).unwrap();
     assert!(s.task(&a.reference).unwrap().waits_on.is_empty());
+}
+
+#[test]
+fn a_subtask_cannot_wait_on_its_parent() {
+    let mut s = setup();
+    let parent = add(&mut s, "Parent", |_| {});
+    let sub = add(&mut s, "Sub", |n| n.parent = Some("api#1".into()));
+    let other = add(&mut s, "Other", |n| n.waits_on = vec!["api#1".into()]);
+    let deps = |r: &str| TaskUpdate { waits_on: Some(vec![r.into()]), ..Default::default() };
+    let parent_is = |r: &str| TaskUpdate { parent: Some(Some(r.into())), ..Default::default() };
+    let refused = |r: Result<Task, Error>, text: &str| {
+        let err = r.unwrap_err();
+        assert!(matches!(err, Error::Invalid(ref m) if m == text), "{err:?}");
+    };
+
+    // Directly, and through a task that waits on the parent.
+    refused(s.update_task(&Actor::Human, &sub.reference, deps("api#1")), "api#1 already waits on api#2");
+    refused(s.update_task(&Actor::Human, &sub.reference, deps("api#3")), "api#1 already waits on api#2");
+    // The parent cannot wait on a task that waits on it.
+    refused(s.update_task(&Actor::Human, &parent.reference, deps("api#3")), "api#3 already waits on api#1");
+    // A new parent for a task that waits on it.
+    refused(s.update_task(&Actor::Human, &other.reference, parent_is("api#1")), "api#1 already waits on api#3");
+    // A new subtask. The number is not used.
+    let new = NewTask {
+        title: "New".into(),
+        parent: Some("api#1".into()),
+        waits_on: vec!["api#3".into()],
+        ..Default::default()
+    };
+    refused(s.create_task(&Actor::Human, "api", new), "api#1 already waits on api#4");
+    assert_eq!(add(&mut s, "Next", |_| {}).reference, "api#4");
+
+    // A subtask that moves to a new parent can wait on its old parent.
+    let up = TaskUpdate { waits_on: Some(vec!["api#1".into()]), ..parent_is("api#4") };
+    s.update_task(&Actor::Human, &sub.reference, up).unwrap();
+    s.update_task(&Actor::Human, &sub.reference, deps("api#4")).unwrap_err();
+    let back = TaskUpdate { waits_on: Some(Vec::new()), ..parent_is("api#1") };
+    s.update_task(&Actor::Human, &sub.reference, back).unwrap();
+
+    // A subtask can wait on its sibling.
+    let sibling = add(&mut s, "Sibling", |n| n.parent = Some("api#1".into()));
+    s.update_task(&Actor::Human, &sub.reference, deps(&sibling.reference)).unwrap();
 }
 
 #[test]
@@ -267,7 +312,7 @@ fn agent_names_are_valid() {
     assert!(svc.task(&task.reference).unwrap().owner.is_none());
     let bad = Actor::Agent("bad name".into());
     let up = TaskUpdate { title: Some("x".into()), ..Default::default() };
-    assert!(svc.update_task(&bad, &task.reference, up.clone()).unwrap_err().to_string().starts_with("agent name"));
+    assert!(svc.update_task(&bad, &task.reference, up).unwrap_err().to_string().starts_with("agent name"));
     assert!(svc.create_task(&bad, "api", NewTask { title: "x".into(), ..Default::default() }).is_err());
     assert!(svc.add_log(&bad, &task.reference, "line").is_err());
     assert!(svc.delete_task(&bad, &task.reference).is_err());
@@ -725,8 +770,9 @@ fn sort_orders_tasks() {
     // The task changed last comes first with sort:updated and last with sort:-updated.
     std::thread::sleep(Duration::from_millis(1100));
     s.update_task(&Actor::Human, &a.reference, TaskUpdate { comment: Some("x".into()), ..Default::default() }).unwrap();
-    assert_eq!(titles(&s, p, "sort:updated", None), ["a", "b", "c"]);
-    assert_eq!(titles(&s, p, "sort:-updated", None), ["b", "c", "a"]);
+    // The clock can change its second between "b" and "c", so their order is not fixed.
+    assert_eq!(titles(&s, p, "sort:updated", None)[0], "a");
+    assert_eq!(titles(&s, p, "sort:-updated", None)[2], "a");
 }
 
 #[test]
@@ -817,6 +863,16 @@ fn reorder_projects() {
     s.reorder_project("api", Some("two")).unwrap();
     assert_eq!(keys(&s), ["api", "two"]);
     assert!(s.reorder_project("three", None).is_err());
+
+    // Many drops between the same neighbours use all the values between them.
+    s.archive_project("three", false).unwrap();
+    s.reorder_project("three", None).unwrap();
+    for _ in 0..40 {
+        s.reorder_project("three", Some("two")).unwrap();
+        assert_eq!(keys(&s), ["api", "three", "two"]);
+        s.reorder_project("two", Some("three")).unwrap();
+        assert_eq!(keys(&s), ["api", "two", "three"]);
+    }
 }
 
 #[test]
@@ -1311,6 +1367,9 @@ fn activity_lists_agent_changes_and_comments_newest_first() {
     assert_eq!(moved.reference, t.reference);
     assert_eq!(moved.old_value, "todo");
     assert_eq!(moved.new_value, "doing");
+    // The text has the names of the statuses and no age.
+    assert_eq!(moved.text(), format!("claude moved {} Todo→Doing", t.reference));
+    assert_eq!(items[0].text(), format!("pi commented on {}", t.reference));
     assert_eq!(s.activity(1).unwrap().len(), 1);
 }
 
@@ -1412,6 +1471,7 @@ fn inbox_lists_only_open_questions_newest_first() {
     // The search query applies.
     assert_eq!(s.inbox("first").unwrap().len(), 1);
     assert_eq!(s.inbox("review").unwrap().len(), 0);
+    assert!(s.inbox("OR first").is_err());
 
     // An answer removes the item.
     s.answer(&second.reference, &[answer(&[], Some("do it"))]).unwrap();
@@ -1437,6 +1497,7 @@ fn open_question_needs_the_status_a_question_and_no_answer() {
         created_at: 0,
         edited_at: None,
         note: None,
+        resolved: None,
     };
     let q = || vec![question("Q?", &[], false)];
     let comments = vec![comment(1, CommentKind::Note, vec![]), comment(2, CommentKind::Question, q())];
@@ -1467,14 +1528,16 @@ fn create_linked_project_rolls_back_on_a_bad_link() {
     s.create_project("other", "Other").unwrap();
     s.link_repo("other", "github.com/acme/shared", None).unwrap();
     let before = s.last_seq().unwrap();
-    let err = s.create_linked_project("new", "New", "github.com/acme/shared").unwrap_err();
+    let err = s.create_linked_project("new", "New", "github.com/acme/shared", None).unwrap_err();
     assert!(matches!(err, Error::Forbidden(_)), "{err}");
     assert!(s.project("new").is_err());
     assert!(s.events_since(before).unwrap().unwrap().is_empty());
-    let (p, id) = s.create_linked_project("web", "Web", "git@github.com:Acme/Web.git").unwrap();
+    let dir = std::env::temp_dir();
+    let (p, id) = s.create_linked_project("web", "Web", "git@github.com:Acme/Web.git", Some(&dir)).unwrap();
+    assert_eq!(s.repo_path("web").unwrap(), Some(dir));
     assert_eq!(p.key, "web");
     assert_eq!(id, "github.com/acme/web");
-    assert_eq!(p.repos, vec![id.clone()]);
+    assert_eq!(p.repos, vec![id]);
     let events = s.events_since(before).unwrap().unwrap();
     assert_eq!(events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["project.created", "project.updated"]);
 }
@@ -1537,7 +1600,7 @@ fn subtasks_rules() {
         .update_task(
             &Actor::Human,
             &parent.reference,
-            TaskUpdate { parent: Some(Some(other.reference.clone())), ..Default::default() },
+            TaskUpdate { parent: Some(Some(other.reference)), ..Default::default() },
         )
         .unwrap_err();
     assert!(err.to_string().contains("has subtasks"), "{err}");
@@ -1597,4 +1660,17 @@ fn delete_archived_removes_only_the_archived_tasks_of_the_project() {
     }
     let events = s.events_since(seq).unwrap().unwrap();
     assert_eq!(events.iter().filter(|e| e.kind == "task.deleted").count(), 3);
+}
+
+#[test]
+fn last_log_only_for_a_task_in_doing() {
+    let mut s = setup();
+    add(&mut s, "a", |_| {});
+    s.add_log(&Actor::Human, "api#1", "first").unwrap();
+    s.add_log(&Actor::Human, "api#1", &"é".repeat(300)).unwrap();
+    let last = |s: &Service| s.list_tasks(None, "", None).unwrap()[0].last_log.clone();
+    assert_eq!(last(&s), None);
+    let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", up).unwrap();
+    assert_eq!(last(&s), Some("é".repeat(200)));
 }

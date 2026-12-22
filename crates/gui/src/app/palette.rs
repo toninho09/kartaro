@@ -1,7 +1,7 @@
 //! The command palette (cmd-k) and the commands it runs.
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Context, Entity, Subscription, Window, div, px};
+use gpui::{App, ClickEvent, Context, Entity, Subscription, Window, div};
 use gpui_component::WindowExt;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
@@ -11,6 +11,7 @@ use kartaro_core::{Actor, Status, TaskUpdate};
 
 use super::{KartaroApp, Scope};
 use crate::theme;
+use crate::theme::px;
 
 #[derive(Clone)]
 pub(crate) enum Cmd {
@@ -18,6 +19,8 @@ pub(crate) enum Cmd {
     Project(i64),
     Inbox,
     MyTasks,
+    /// The "Agents" view (G-110).
+    Agents,
     /// Open the saved filter `n` as a view (G-85).
     View(usize),
     /// Put the query of the saved filter `n` in the filter box (G-85).
@@ -27,6 +30,15 @@ pub(crate) enum Cmd {
     /// Show the terminal with this ID (G-87).
     Terminal(u64),
     NewTerminal,
+    /// "Plan with agent…" for the current project (G-111).
+    Plan,
+    /// The tab "Plans" of the current project (P-38).
+    Plans,
+    /// The tab "Schedules" of the current project (P-47).
+    Schedules,
+    NewSchedule,
+    /// The tab "Costs" of the current project (P-52).
+    Costs,
     NewCard,
     Release,
     ToggleHuman,
@@ -49,9 +61,14 @@ impl Cmd {
             Cmd::Project(_) => IconName::Folder.into(),
             Cmd::Inbox => IconName::Inbox.into(),
             Cmd::MyTasks => IconName::User.into(),
+            Cmd::Agents => IconName::Bot.into(),
             Cmd::View(_) | Cmd::ApplyFilter(_) => gpui_kit_assets::IconName::Bookmark.into(),
             Cmd::RunAgent(..) => IconName::Bot.into(),
             Cmd::Terminal(_) | Cmd::NewTerminal => gpui_kit_assets::IconName::SquareTerminal.into(),
+            Cmd::Plans => gpui_kit_assets::IconName::ListOrdered.into(),
+            Cmd::Schedules | Cmd::NewSchedule => IconName::Calendar.into(),
+            Cmd::Costs => gpui_kit_assets::IconName::Coins.into(),
+            Cmd::Plan => gpui_kit_assets::IconName::ListOrdered.into(),
             Cmd::NewCard => IconName::Plus.into(),
             Cmd::Release => gpui_kit_assets::IconName::CornerUpLeft.into(),
             Cmd::ToggleHuman => IconName::User.into(),
@@ -77,8 +94,9 @@ impl Cmd {
             Cmd::NewCard => Some("N"),
             Cmd::Inbox => Some("I"),
             Cmd::MyTasks => Some("U"),
+            Cmd::Agents => Some("A"),
             Cmd::Help => Some("?"),
-            Cmd::Undo => Some("⌘Z"),
+            Cmd::Undo => Some(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }),
             _ => None,
         }
     }
@@ -98,7 +116,7 @@ const ROW_H: f32 = 34.;
 impl KartaroApp {
     pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
-        self.board_focus.focus(window, cx);
+        self.focus_main(window, cx);
         let selected = self.selected().map(|t| (t.reference.clone(), t.human));
         match cmd {
             Cmd::Move(status) => {
@@ -121,6 +139,11 @@ impl KartaroApp {
                 self.scope = Some(Scope::MyTasks);
                 self.reload(cx);
             }
+            Cmd::Agents => {
+                self.hide_terminal(cx);
+                self.scope = Some(Scope::Agents);
+                self.reload(cx);
+            }
             Cmd::View(i) => {
                 self.hide_terminal(cx);
                 self.scope = Some(Scope::View(i));
@@ -134,6 +157,24 @@ impl KartaroApp {
             }
             Cmd::Terminal(id) => self.show_terminal(id, window, cx),
             Cmd::NewTerminal => self.new_terminal(window, cx),
+            Cmd::Plan => {
+                if let Some(key) = self.project().map(|p| p.key.clone()) {
+                    self.open_plan_goal(&key, window, cx);
+                }
+            }
+            Cmd::Plans => {
+                self.hide_terminal(cx);
+                self.show_plans(None, cx);
+            }
+            Cmd::Schedules => {
+                self.hide_terminal(cx);
+                self.show_schedules(cx);
+            }
+            Cmd::Costs => {
+                self.hide_terminal(cx);
+                self.show_costs(cx);
+            }
+            Cmd::NewSchedule => self.open_schedule(None, None, window, cx),
             Cmd::NewCard => self.open_new_card(Status::Todo, None, window, cx),
             Cmd::Release => {
                 if let Some((r, _)) = selected {
@@ -178,19 +219,27 @@ impl KartaroApp {
         }
     }
 
-    /// Moves the current project one place up (-1) or down (1) in the visible list.
+    /// The index in `projects` of the project above (-1) or below (1) `pos` in the same sidebar section.
+    fn section_neighbour(&self, pos: usize, delta: i32) -> Option<usize> {
+        let gui = &self.config.gui;
+        let section = |i: &usize| {
+            let key = &self.projects[*i].key;
+            if gui.is_pinned(key) { (true, None) } else { (false, gui.group_of(key)) }
+        };
+        let own = section(&pos);
+        if delta < 0 {
+            (0..pos).rev().find(|i| section(i) == own)
+        } else {
+            (pos + 1..self.projects.len()).find(|i| section(i) == own)
+        }
+    }
+
+    /// Moves the current project one place up (-1) or down (1) in its sidebar section.
     fn move_project(&mut self, delta: i32, cx: &mut Context<Self>) {
         let Some(cur) = self.project().map(|p| (p.id, p.key.clone())) else { return };
         let Some(pos) = self.projects.iter().position(|p| p.id == cur.0) else { return };
-        let next = pos as i32 + delta;
-        if next < 0 || next as usize >= self.projects.len() {
-            return;
-        }
-        let before = if delta < 0 {
-            Some(self.projects[pos - 1].key.clone())
-        } else {
-            self.projects.get(pos + 2).map(|p| p.key.clone())
-        };
+        let Some(next) = self.section_neighbour(pos, delta) else { return };
+        let before = self.projects.get(if delta < 0 { next } else { next + 1 }).map(|p| p.key.clone());
         self.write(cx, |svc| svc.reorder_project(&cur.1, before.as_deref()));
     }
 
@@ -220,6 +269,7 @@ impl KartaroApp {
         items.push(("Undo last change".into(), Cmd::Undo));
         items.push(("Go to Waiting for me".into(), Cmd::Inbox));
         items.push(("Go to My tasks".into(), Cmd::MyTasks));
+        items.push(("Go to Agents".into(), Cmd::Agents));
         items.push(("New terminal".into(), Cmd::NewTerminal));
         for t in &self.terminals {
             let t = t.read(cx);
@@ -233,6 +283,11 @@ impl KartaroApp {
             items.push((format!("Go to project {} ({})", p.name, p.key), Cmd::Project(p.id)));
         }
         if let Some(p) = self.project() {
+            items.push((format!("Plans of {}", p.name), Cmd::Plans));
+            items.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
+            items.push((format!("Schedules of {}", p.name), Cmd::Schedules));
+            items.push((format!("Costs of {}", p.name), Cmd::Costs));
+            items.push((format!("New schedule in {}", p.name), Cmd::NewSchedule));
             let state = if p.agents_can_finish { "on" } else { "off" };
             items.push((format!("Toggle agents can finish (now {state})"), Cmd::ToggleAgentsFinish));
             let pause = if p.paused {
@@ -242,10 +297,10 @@ impl KartaroApp {
             };
             items.push(pause);
             if let Some(pos) = self.projects.iter().position(|x| x.id == p.id) {
-                if pos > 0 {
+                if self.section_neighbour(pos, -1).is_some() {
                     items.push(("Move project up".into(), Cmd::ProjectUp));
                 }
-                if pos + 1 < self.projects.len() {
+                if self.section_neighbour(pos, 1).is_some() {
                     items.push(("Move project down".into(), Cmd::ProjectDown));
                 }
             }
@@ -337,7 +392,7 @@ impl KartaroApp {
             .bg(theme.overlay)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.palette = None;
-                this.board_focus.focus(window, cx);
+                this.focus_main(window, cx);
                 cx.notify();
             }))
             .child(

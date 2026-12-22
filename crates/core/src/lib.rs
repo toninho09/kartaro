@@ -1,19 +1,46 @@
 //! kartaro-core: the data model, the SQLite store and the business rules.
 //! The GUI, the MCP server and the CLI use only this crate to read and write.
 
+pub mod backup;
 pub mod check;
 pub mod config;
+pub mod conflicts;
 pub mod connect;
 pub mod db;
 pub mod diff;
+pub mod dispatch;
+pub mod doctor;
 pub mod filter;
+pub mod merge;
+pub mod merge_check;
 pub mod model;
+pub mod models;
+pub mod plan;
+pub mod prompts;
+mod quota;
 pub mod repo;
 pub mod run;
+pub mod schedule;
 mod service;
+pub mod session;
+pub mod usage;
+pub mod watch;
+pub mod workflow;
+pub mod worktree;
 
 pub use model::*;
-pub use service::{LEASE_SECS, Service};
+pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState};
+pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
+pub use service::{
+    CardBranch, CardMerge, CheckCommand, Cleanup, LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES,
+    Note, OldBranch, Service, StorageUse, answer_note,
+};
+pub use session::{AgentSession, SessionOwner};
+pub use usage::{AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};
+pub use workflow::{
+    AgentChoice, COST_RANGE, Candidate, Concurrency, MINUTES_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route,
+    Rule, RuleKind, Run, RunState, TOKENS_RANGE, Verdict, Workflow,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

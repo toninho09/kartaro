@@ -1,0 +1,677 @@
+//! The business rules of the workflow (P-32): which cards start an agent, and when a run ends.
+
+use super::*;
+use crate::SessionOwner;
+use crate::config::{Config, RunMode};
+use crate::schedule::{local_date, local_text, local_zone};
+use crate::workflow::*;
+
+/// The time that a new process has to take its lock.
+const START_GRACE_SECS: i64 = 30;
+
+const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.agent, r.mode, r.prompt, r.state, \
+     r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
+     EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
+     AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at \
+     FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
+
+fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
+    let bad = |e: Error| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e));
+    let project: String = r.get(2)?;
+    Ok(Run {
+        id: r.get(0)?,
+        task_id: r.get(1)?,
+        reference: format!("{project}#{}", r.get::<_, i64>(3)?),
+        project,
+        rule: RuleKind::parse(&r.get::<_, String>(4)?).map_err(bad)?,
+        entry: r.get(5)?,
+        choice: AgentChoice { agent: r.get(6)?, model: r.get(18)?, effort: r.get(19)?, profile: r.get(20)? },
+        headless: r.get::<_, String>(7)? == "headless",
+        prompt: r.get(8)?,
+        state: RunState::parse(&r.get::<_, String>(9)?).map_err(bad)?,
+        reason: r.get(10)?,
+        folder: r.get(11)?,
+        branch: r.get(12)?,
+        verdict: r.get::<_, Option<String>>(13)?.map(|v| Verdict::parse(&v)).transpose().map_err(bad)?,
+        created_at: r.get(14)?,
+        started_at: r.get(15)?,
+        ended_at: r.get(16)?,
+        can_continue: r.get(17)?,
+        resume_at: r.get(21)?,
+    })
+}
+
+fn load_runs(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Run>, Error> {
+    let mut stmt = conn.prepare_cached(&format!("SELECT {RUN_COLUMNS} {tail}"))?;
+    Ok(stmt.query_map([id], run_from_row)?.collect::<Result<_, _>>()?)
+}
+
+fn find_run(conn: &Connection, id: i64) -> Result<Run, Error> {
+    load_runs(conn, "WHERE r.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no run {id}")))
+}
+
+pub(super) fn load_workflow(conn: &Connection, project_id: i64) -> Result<Workflow, Error> {
+    let text: String = conn.query_row("SELECT workflow FROM projects WHERE id = ?1", [project_id], |r| r.get(0))?;
+    serde_json::from_str(&text).map_err(|e| Error::Invalid(format!("the saved workflow is not valid: {e}")))
+}
+
+/// The ID of the last status change of the task and the status before it.
+fn last_entry(conn: &Connection, task_id: i64) -> Result<(i64, Option<String>), Error> {
+    Ok(conn
+        .query_row(
+            "SELECT id, old_value FROM task_changes WHERE task_id = ?1 AND field = 'status' ORDER BY id DESC LIMIT 1",
+            [task_id],
+            |r| Ok((r.get(0)?, Some(r.get(1)?))),
+        )
+        .optional()?
+        .unwrap_or((0, None)))
+}
+
+/// The ID of the last status change by the human. The limits of a card start again there.
+fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM task_changes WHERE task_id = ?1 AND field = 'status' AND actor_kind = 'human'",
+        [task_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// The runs with no end, so their slots are not free. A queued run has no slot, unless it waits for
+/// a usage limit in the shared folder (`Run::holds_folder`). The agents of the schedules use the
+/// same slots (P-47).
+pub(super) fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
+    Ok(conn.query_row(
+        "SELECT (SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
+         WHERE t.project_id = ?1 AND (r.state IN ('starting', 'running', 'waiting') \
+         OR (r.state = 'queued' AND r.resume_at IS NOT NULL AND r.branch IS NULL))) \
+         + (SELECT count(*) FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
+         WHERE s.project_id = ?1 AND r.state IN ('starting', 'running'))",
+        [project_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// The cards of the project that a rule can start, in start order: priority, then review, changes
+/// and work, then the board order.
+fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec<Candidate>, Error> {
+    if project.archived {
+        return Ok(Vec::new());
+    }
+    let day = service_session::day_budget(conn, project.id, wf)?;
+    let full = used_slots(conn, project.id)? >= wf.slots();
+    // A run that starts takes its card to `doing` in a moment, so it counts for the WIP limit.
+    let doing: i64 = conn.query_row(
+        "SELECT count(*) FROM tasks t WHERE t.project_id = ?1 AND (t.status = 'doing' OR (t.status = 'todo' AND EXISTS \
+         (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state IN ('starting', 'running'))))",
+        [project.id],
+        |r| r.get(0),
+    )?;
+    let has_folder: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM project_repos WHERE project_id = ?1 AND path IS NOT NULL)",
+        [project.id],
+        |r| r.get(0),
+    )?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {TASK_COLUMNS}, {WAITING_SQL} FROM tasks t JOIN projects p ON p.id = t.project_id \
+         WHERE t.project_id = ?1 AND t.human_only = 0 AND (t.status IN ('todo', 'review') \
+         OR EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state = 'queued'))"
+    ))?;
+    let tasks = stmt.query_map([project.id], task_row)?.collect::<Result<Vec<_>, _>>()?;
+    let mut found = Vec::new();
+    for task in tasks {
+        let runs = load_runs(conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
+        let active = runs.iter().find(|r| r.state.active());
+        let (entry, from) = last_entry(conn, task.id)?;
+        let resume = active.filter(|r| r.state == RunState::Queued);
+        let (kind, entry, headless, choice) = if let Some(run) = resume {
+            (run.rule, run.entry, run.headless, run.choice.clone())
+        } else {
+            let kind = match (task.status, from.as_deref()) {
+                (Status::Review, _) => RuleKind::Review,
+                (_, Some("review")) => RuleKind::Changes,
+                _ => RuleKind::Work,
+            };
+            let rule = wf.rule(kind);
+            if active.is_some()
+                || !rule.enabled
+                || runs.iter().any(|r| r.entry == entry && r.rule == kind)
+                || (kind == RuleKind::Review && task.status_at < wf.review_since)
+                || (kind != RuleKind::Review && task.owner.is_some())
+            {
+                continue;
+            }
+            (kind, entry, rule.headless, wf.agent_for(&task, kind))
+        };
+        let human = last_human_entry(conn, task.id)?;
+        let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
+        let author = kind != RuleKind::Review;
+        // The limits do not stop a run that the human started again.
+        let own_start = resume.is_none_or(|r| r.resume_at.is_some());
+        let budget = if own_start {
+            service_session::card_budget(conn, task.id, human, wf)?.or_else(|| day.clone())
+        } else {
+            None
+        };
+        let blocked = if project.paused {
+            Some("the project is paused".to_string())
+        } else if !has_folder {
+            Some("link the repository folder first".into())
+        } else if author && task.waiting && task.status == Status::Todo {
+            Some(waiting_text(&task))
+        } else if resume.is_none() && count >= wf.max_runs {
+            Some(format!("run limit ({count}/{}); move the card to start again", wf.max_runs))
+        } else if budget.is_some() {
+            budget
+        } else if let Some(at) = resume.and_then(|r| r.resume_at).filter(|at| *at > now()) {
+            Some(limit_text(&choice.limit_key(), at))
+        } else if full && !resume.is_some_and(Run::holds_folder) {
+            Some("waits for a free slot".into())
+        } else if author && task.status == Status::Todo && project.wip_limit > 0 && doing >= project.wip_limit {
+            Some(format!("WIP limit ({doing}/{})", project.wip_limit))
+        } else {
+            None
+        };
+        let order = (task.effective_priority(), 2 - RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
+        found.push((
+            order,
+            task.position,
+            Candidate {
+                task_id: task.id,
+                reference: task.reference,
+                project: project.key.clone(),
+                rule: kind,
+                entry,
+                choice,
+                headless,
+                concurrency: wf.concurrency,
+                resume: resume.map(|r| r.id),
+                blocked,
+            },
+        ));
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    Ok(found.into_iter().map(|(_, _, c)| c).collect())
+}
+
+/// For example `claude: usage limit until 17:40`. `agent` comes from `AgentChoice::limit_key`. Another day also shows its date.
+pub(crate) fn limit_text(agent: &str, until: i64) -> String {
+    let tz = local_zone();
+    let mut at = local_text(until, &tz);
+    if local_date(until, &tz) == local_date(now(), &tz) {
+        at = at.split_off(11);
+    }
+    format!("{agent}: usage limit until {at}")
+}
+
+fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Result<(), Error> {
+    let ended = (!state.active()).then(now);
+    tx.execute(
+        "UPDATE runs SET state = ?1, reason = ?2, ended_at = ?3 WHERE id = ?4",
+        params![state.as_str(), reason, ended, run.id],
+    )?;
+    let project: i64 = tx.query_row("SELECT project_id FROM tasks WHERE id = ?1", [run.task_id], |r| r.get(0))?;
+    record(tx, "run.changed", project, Some(run.task_id))
+}
+
+/// The state of an active run from its card and its process. `None` = no change. A headless run keeps
+/// its slot until its process ends (P-51): the agent can still write in the folder after its last move.
+fn next_state(conn: &Connection, run: &Run, alive: bool, exit: &str) -> Result<Option<(RunState, String)>, Error> {
+    let task = load_task(conn, run.task_id)?;
+    let (entry, _) = last_entry(conn, run.task_id)?;
+    let end = |state, reason: &str| Ok(Some((state, reason.to_string())));
+    let working = run.headless && alive && run.state == RunState::Running;
+    let done = || if working { Ok(None) } else { end(RunState::Done, "") };
+    let same_entry = entry == run.entry;
+    if run.rule == RuleKind::Review {
+        if run.verdict.is_some() {
+            return done();
+        }
+        if task.status != Status::Review || !same_entry {
+            return end(RunState::Cancelled, "the card left review");
+        }
+    } else {
+        match task.status {
+            Status::Review | Status::Done | Status::Archived => return done(),
+            Status::Backlog => return end(RunState::Cancelled, "the card went to backlog"),
+            Status::Todo if !same_entry => return end(RunState::Cancelled, "the card went back to todo"),
+            Status::AwaitingHuman => {
+                return if alive || run.state == RunState::Waiting { Ok(None) } else { end(RunState::Waiting, "") };
+            }
+            // The human answered after the process ended.
+            Status::Doing if run.state == RunState::Waiting => return end(RunState::Queued, ""),
+            _ => {}
+        }
+    }
+    if alive || run.state == RunState::Queued {
+        return Ok(None);
+    }
+    end(RunState::Failed, exit)
+}
+
+impl Service {
+    pub fn workflow(&self, key: &str) -> Result<Workflow, Error> {
+        load_workflow(&self.conn, find_project(&self.conn, key)?.id)
+    }
+
+    /// Saves the workflow of a project. Only a human can do it: a rule runs a command.
+    pub fn set_workflow(&mut self, actor: &Actor, key: &str, mut wf: Workflow) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot change the workflow".into()));
+        }
+        for (name, value, range) in [
+            ("parallel runs", wf.max_parallel, PARALLEL_RANGE),
+            ("runs per card", wf.max_runs, RUNS_RANGE),
+            ("review rounds", wf.review_rounds, ROUNDS_RANGE),
+            ("cents for a card", wf.card_cost_cents, COST_RANGE),
+            ("tokens for a card", wf.card_tokens, TOKENS_RANGE),
+            ("cents for a day", wf.day_cost_cents, COST_RANGE),
+            ("tokens for a day", wf.day_tokens, TOKENS_RANGE),
+            ("minutes of an agent", wf.max_minutes, MINUTES_RANGE),
+        ] {
+            if !range.contains(&value) {
+                return Err(Error::Invalid(format!("{name} must be {} to {}", range.start(), range.end())));
+            }
+        }
+        for kind in RuleKind::ALL {
+            let rule = wf.rule_mut(kind);
+            rule.prompt = rule.prompt.trim().into();
+            rule.choice = std::mem::take(&mut rule.choice).cleaned()?;
+        }
+        if wf.routes.len() > MAX_ROUTES {
+            return Err(Error::Invalid(format!("a project has at most {MAX_ROUTES} rules for the agents")));
+        }
+        for route in &mut wf.routes {
+            route.choice = std::mem::take(&mut route.choice).checked()?;
+            route.tag = clean_tags(&[std::mem::take(&mut route.tag)]).pop().unwrap_or_default();
+            if let Some(p) = route.priority {
+                check_priority(Some(p))?;
+            }
+            if route.tag.is_empty() && route.priority.is_none() {
+                return Err(Error::Invalid("give a tag or a priority".into()));
+            }
+        }
+        wf.base_branch = wf.base_branch.trim().into();
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        let old = load_workflow(&tx, p.id)?;
+        wf.review_since = if wf.review.enabled && !old.review.enabled { now() } else { old.review_since };
+        let text = serde_json::to_string(&wf).map_err(|e| Error::Invalid(e.to_string()))?;
+        tx.execute("UPDATE projects SET workflow = ?1 WHERE id = ?2", params![text, p.id])?;
+        record(&tx, "project.workflow", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The runs of a task, newest first.
+    pub fn runs(&self, task_id: i64) -> Result<Vec<Run>, Error> {
+        load_runs(&self.conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task_id)
+    }
+
+    pub fn run(&self, id: i64) -> Result<Run, Error> {
+        find_run(&self.conn, id)
+    }
+
+    /// The latest run of each task that has an active run or a failed latest run. The board shows them.
+    pub fn board_runs(&self) -> Result<Vec<Run>, Error> {
+        let runs = load_runs(
+            &self.conn,
+            "WHERE r.id > ?1 AND r.id = (SELECT MAX(id) FROM runs WHERE task_id = r.task_id) \
+             AND r.state NOT IN ('done', 'cancelled') AND t.status NOT IN ('done', 'archived')",
+            0,
+        )?;
+        // A failure is old when the card moved to another column after it.
+        let mut shown = Vec::new();
+        for run in runs {
+            let moved = run.state == RunState::Failed
+                && run.ended_at.unwrap_or(0) < self.task_status_at(run.task_id)?
+                && last_entry(&self.conn, run.task_id)?.0 != run.entry;
+            if !moved {
+                shown.push(run);
+            }
+        }
+        Ok(shown)
+    }
+
+    fn task_status_at(&self, task_id: i64) -> Result<i64, Error> {
+        Ok(self.conn.query_row("SELECT status_at FROM tasks WHERE id = ?1", [task_id], |r| r.get(0))?)
+    }
+
+    /// All the runs with work.
+    pub fn active_runs(&self) -> Result<Vec<Run>, Error> {
+        load_runs(&self.conn, &format!("WHERE r.id > ?1 AND r.state IN {ACTIVE_RUNS} ORDER BY r.id"), 0)
+    }
+
+    /// The last `limit` ended runs of all projects, newest first.
+    pub fn recent_runs(&self, limit: usize) -> Result<Vec<Run>, Error> {
+        let tail = format!(
+            "WHERE r.state NOT IN {ACTIVE_RUNS} AND r.ended_at IS NOT NULL ORDER BY r.ended_at DESC, r.id DESC LIMIT ?1"
+        );
+        load_runs(&self.conn, &tail, limit as i64)
+    }
+
+    /// The cards in `doing` with an agent, in the projects that are not archived: the ID and the
+    /// reference, newest first.
+    pub fn agents_at_work(&self) -> Result<Vec<(i64, String)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id, p.key || '#' || t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
+             WHERE t.status = 'doing' AND t.owner IS NOT NULL AND t.owner <> 'human' AND NOT p.archived \
+             ORDER BY t.status_at DESC, t.id DESC",
+        )?;
+        Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The cards that the workflow of the project can start, also the blocked ones.
+    pub fn run_candidates(&self, key: &str) -> Result<Vec<Candidate>, Error> {
+        let project = find_project(&self.conn, key)?;
+        candidates(&self.conn, &project, &load_workflow(&self.conn, project.id)?)
+    }
+
+    /// The number of cards that `kind` would start, if the human turned it on now.
+    pub fn count_rule_cards(&self, key: &str, kind: RuleKind) -> Result<usize, Error> {
+        let project = find_project(&self.conn, key)?;
+        let mut wf = load_workflow(&self.conn, project.id)?;
+        wf.rule_mut(kind).enabled = true;
+        // The review rule starts only the cards that go to review later.
+        let found = if kind == RuleKind::Review { Vec::new() } else { candidates(&self.conn, &project, &wf)? };
+        Ok(found.iter().filter(|c| c.rule == kind && c.resume.is_none()).count())
+    }
+
+    /// How many cards in `todo` each route selects, in the order of `Workflow::routes`.
+    pub fn count_route_cards(&self, key: &str) -> Result<Vec<usize>, Error> {
+        let project = find_project(&self.conn, key)?;
+        let routes = load_workflow(&self.conn, project.id)?.routes;
+        let mut counts = vec![0; routes.len()];
+        for task in self.list_tasks(Some(project.id), "status:todo", None)? {
+            let found = routes.iter().position(|r| r.matches(&task));
+            if let Some(i) = found.filter(|_| task.agent.is_none() && !task.human) {
+                counts[i] += 1;
+            }
+        }
+        Ok(counts)
+    }
+
+    /// Takes the run of a candidate. The check and the write are in one transaction, so two
+    /// dispatchers cannot start the same card. `None` when the card cannot start anymore. A new run
+    /// keeps the agent with the defaults of `config` (P-44).
+    pub fn claim_run(&mut self, candidate: &Candidate, config: &Config) -> Result<Option<Run>, Error> {
+        let tx = self.write()?;
+        let project = find_project(&tx, &candidate.project)?;
+        let wf = load_workflow(&tx, project.id)?;
+        if !candidates(&tx, &project, &wf)?.iter().any(|c| c == candidate && c.blocked.is_none()) {
+            return Ok(None);
+        }
+        let ts = now();
+        let id = match candidate.resume {
+            Some(id) => {
+                tx.execute("UPDATE runs SET started_at = ?1, resume_at = NULL WHERE id = ?2", params![ts, id])?;
+                id
+            }
+            None => {
+                let rule = wf.rule(candidate.rule);
+                let choice = wf.agent_for(&load_task(&tx, candidate.task_id)?, candidate.rule);
+                let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
+                let choice = config.resolve(choice, mode);
+                tx.execute(
+                    "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at,
+                       effort, profile)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10)",
+                    params![
+                        candidate.task_id,
+                        candidate.rule.as_str(),
+                        candidate.entry,
+                        choice.agent,
+                        choice.model,
+                        mode.as_str(),
+                        rule.prompt,
+                        ts,
+                        choice.effort,
+                        choice.profile
+                    ],
+                )?;
+                tx.last_insert_rowid()
+            }
+        };
+        set_state(&tx, &find_run(&tx, id)?, RunState::Starting, "")?;
+        let run = find_run(&tx, id)?;
+        tx.commit()?;
+        Ok(Some(run))
+    }
+
+    /// Saves the folder of the run.
+    pub fn set_run_folder(&mut self, id: i64, folder: &Path, branch: Option<&str>) -> Result<(), Error> {
+        let tx = self.write()?;
+        let run = find_run(&tx, id)?;
+        tx.execute(
+            "UPDATE runs SET folder = ?1, branch = ?2 WHERE id = ?3",
+            params![folder.to_string_lossy(), branch, id],
+        )?;
+        set_state(&tx, &run, run.state, &run.reason)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The process of the run starts. `false` when the run does not wait for a process.
+    pub fn begin_run(&mut self, id: i64) -> Result<bool, Error> {
+        let tx = self.write()?;
+        let run = find_run(&tx, id)?;
+        if run.state != RunState::Starting {
+            return Ok(false);
+        }
+        set_state(&tx, &run, RunState::Running, "")?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The process of the run ended, or did not start. `reason` is for a run that did not finish.
+    pub fn end_run(&mut self, id: i64, reason: &str) -> Result<(), Error> {
+        self.end_run_from(id, None, reason)
+    }
+
+    /// `end_run` for the process that started at `started_at`. A run that started again since then
+    /// has a new process, so the end of the old process does not change it.
+    pub fn end_run_from(&mut self, id: i64, started_at: Option<i64>, reason: &str) -> Result<(), Error> {
+        let tx = self.write()?;
+        let run = find_run(&tx, id)?;
+        if started_at.is_some_and(|at| at != run.started_at) {
+            return Ok(());
+        }
+        // A queued run has no process: a new start waits already.
+        if run.state.active()
+            && run.state != RunState::Queued
+            && let Some((state, reason)) = next_state(&tx, &run, false, reason)?
+        {
+            set_state(&tx, &run, state, &reason)?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    /// The CLI of the run ended at its usage limit (P-56): the run waits in the queue until `until`,
+    /// and no agent of this CLI starts before. `false` when the run did not fail.
+    pub(crate) fn wait_for_limit(&mut self, id: i64, started_at: i64, until: i64) -> Result<bool, Error> {
+        let tx = self.write()?;
+        let run = find_run(&tx, id)?;
+        let failed = run.state.active()
+            && run.state != RunState::Queued
+            && run.started_at == started_at
+            && matches!(next_state(&tx, &run, false, "")?, Some((RunState::Failed, _)));
+        if failed {
+            tx.execute("UPDATE runs SET resume_at = ?1 WHERE id = ?2", [until, id])?;
+            set_state(&tx, &run, RunState::Queued, &limit_text(&run.choice.limit_key(), until))?;
+        }
+        service_session::save_limit(&tx, &run.choice.limit_key(), until)?;
+        tx.commit()?;
+        Ok(failed)
+    }
+
+    /// The last write on the card of a run (P-57). `None` while the card waits for the human.
+    pub(crate) fn card_activity(&self, task_id: i64) -> Result<Option<i64>, Error> {
+        Ok(self.conn.query_row(
+            "SELECT CASE WHEN t.status <> 'awaiting_human' THEN MAX(t.updated_at, COALESCE( \
+               (SELECT created_at FROM events WHERE task_id = t.id ORDER BY seq DESC LIMIT 1), 0)) END \
+             FROM tasks t WHERE t.id = ?1",
+            [task_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Updates the active runs from their cards and their processes. `alive` is `true` when the
+    /// process of the run holds its lock.
+    pub fn settle_runs(&mut self, alive: impl Fn(i64) -> bool) -> Result<(), Error> {
+        for run in self.active_runs()? {
+            let process =
+                alive(run.id) || (run.state == RunState::Starting && now() - run.started_at < START_GRACE_SECS);
+            // The read is cheap. The write lock is only for a change.
+            if next_state(&self.conn, &run, process, "")?.is_none() {
+                continue;
+            }
+            let tx = self.write()?;
+            let current = find_run(&tx, run.id)?;
+            if current.state == run.state
+                && current.started_at == run.started_at
+                && let Some((state, reason)) = next_state(&tx, &current, process, "the agent process stopped")?
+            {
+                set_state(&tx, &current, state, &reason)?;
+                tx.commit()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts a failed run again, or a run that waits for a usage limit. The limit of the agent
+    /// goes away: the human wants a start now. The agent continues its conversation when it can (P-39). With
+    /// `fresh`, it starts over with a new one.
+    pub fn retry_run(&mut self, actor: &Actor, id: i64, fresh: bool) -> Result<(), Error> {
+        human_only(actor)?;
+        let tx = self.write()?;
+        let run = find_run(&tx, id)?;
+        let task = load_task(&tx, run.task_id)?;
+        let latest = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC LIMIT 1", run.task_id)?;
+        let waits = run.state == RunState::Queued && run.resume_at.is_some();
+        if !(waits || matches!(run.state, RunState::Failed | RunState::Cancelled)) || latest[0].id != id {
+            return Err(Error::Invalid("only the latest run can start again, after it failed".into()));
+        }
+        let fits = match run.rule {
+            RuleKind::Review => task.status == Status::Review,
+            _ => matches!(task.status, Status::Todo | Status::Doing),
+        };
+        if !fits || (task.status != Status::Doing && last_entry(&tx, task.id)?.0 != run.entry) {
+            return Err(Error::Invalid(format!(
+                "{} moved after the run; move the card to start again",
+                task.reference
+            )));
+        }
+        if fresh {
+            service_session::close_sessions(&tx, SessionOwner::Run(id))?;
+        }
+        tx.execute("UPDATE runs SET resume_at = NULL WHERE id = ?1", [id])?;
+        tx.execute("DELETE FROM agent_limits WHERE agent = ?1", [run.choice.limit_key()])?;
+        set_state(&tx, &run, RunState::Queued, "")?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stops a run. The process of a headless run ends itself when it sees the state.
+    pub fn cancel_run(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
+        human_only(actor)?;
+        let tx = self.write()?;
+        let run = find_run(&tx, id)?;
+        if !run.state.active() {
+            return Err(Error::Invalid("the run ended already".into()));
+        }
+        // The work of the card can be complete while the process still runs (P-51).
+        let state = match next_state(&tx, &run, false, "")? {
+            Some((RunState::Done, _)) => RunState::Done,
+            _ => RunState::Cancelled,
+        };
+        set_state(&tx, &run, state, "stopped by the human")?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The verdict of the reviewer agent. The card needs an active review run. With `Changes` the
+    /// card goes back to `todo` while the project has review rounds left; else it stays in review.
+    pub fn review_task(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        verdict: Verdict,
+        comment: &str,
+    ) -> Result<Task, Error> {
+        actor.check()?;
+        check_comment(comment)?;
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
+        let Some(run) = runs.iter().find(|r| {
+            r.rule == RuleKind::Review
+                && r.verdict.is_none()
+                && matches!(r.state, RunState::Starting | RunState::Running)
+        }) else {
+            return Err(Error::Forbidden(format!("{} has no active review run", task.reference)));
+        };
+        if task.status != Status::Review {
+            return Err(Error::Invalid(format!("{} is not in review", task.reference)));
+        }
+        let wf = load_workflow(&tx, task.project_id)?;
+        let human = last_human_entry(&tx, task.id)?;
+        let used = runs.iter().filter(|r| r.verdict == Some(Verdict::Changes) && r.entry >= human).count() as i64;
+        let body = format!("Review: {}\n\n{}", verdict.as_str(), comment.trim());
+        check_comment(&body)?;
+        let up = TaskUpdate { comment: Some(body), ..Default::default() };
+        let mut updated = update_task_tx(&tx, actor, &task.reference, up)?;
+        tx.execute("UPDATE runs SET verdict = ?1 WHERE id = ?2", params![verdict.as_str(), run.id])?;
+        // `settle_runs` ends a headless run when its process ends (P-51).
+        if !run.headless {
+            set_state(&tx, run, RunState::Done, "")?;
+        }
+        if verdict == Verdict::Changes && wf.changes.enabled && used < wf.review_rounds {
+            // The reviewer is not the owner. The move to `todo` clears the owner for all actors.
+            let ts = now();
+            let position = next_position(&tx, task.project_id, Status::Todo)?;
+            tx.execute(
+                "UPDATE tasks SET status = 'todo', owner = NULL, lease_at = NULL, position = ?1, status_at = ?2, \
+                 updated_at = ?2 WHERE id = ?3",
+                params![position, ts, task.id],
+            )?;
+            record(&tx, "task.moved", task.project_id, Some(task.id))?;
+            record_change(&tx, task.id, "status", task.status.as_str(), Status::Todo.as_str(), actor, ts)?;
+            if task.owner.is_some() {
+                record_change(&tx, task.id, "owner", &owner_text(task.owner.as_deref()), &owner_text(None), actor, ts)?;
+            }
+            updated = load_task(&tx, task.id)?;
+        }
+        tx.commit()?;
+        Ok(updated)
+    }
+
+    /// The dependencies of a task that are finished, for the branch check of the worktrees.
+    pub fn finished_dependencies(&self, task_id: i64) -> Result<Vec<(String, i64)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT p.key, t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
+             WHERE (t.id IN (SELECT waits_on_id FROM task_deps WHERE task_id = ?1) OR t.parent_id = ?1) \
+             AND t.status IN ('done', 'archived') AND t.project_id = (SELECT project_id FROM tasks WHERE id = ?1)",
+        )?;
+        Ok(stmt.query_map([task_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The worktree folders of the finished cards: the run, the task and the folder.
+    pub fn finished_worktrees(&self) -> Result<Vec<(i64, String, PathBuf)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT r.id, p.key || '#' || t.number, r.folder FROM runs r JOIN tasks t ON t.id = r.task_id \
+             JOIN projects p ON p.id = t.project_id WHERE r.branch IS NOT NULL AND r.folder IS NOT NULL \
+             AND t.status IN ('done', 'archived') AND NOT EXISTS \
+             (SELECT 1 FROM runs a WHERE a.task_id = t.id AND a.state IN ('queued', 'starting', 'running', 'waiting'))",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, PathBuf::from(r.get::<_, String>(2)?))))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+fn human_only(actor: &Actor) -> Result<(), Error> {
+    match actor {
+        Actor::Human => Ok(()),
+        Actor::Agent(_) => Err(Error::Forbidden("agents cannot start or stop a run".into())),
+    }
+}

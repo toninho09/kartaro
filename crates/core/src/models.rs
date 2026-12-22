@@ -1,0 +1,234 @@
+//! The models and the agent profiles that the agent CLIs know (P-44). Kartaro asks the CLI. The format
+//! of an answer can change with a new version of the CLI: then the list is empty and the user writes the name.
+
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use crate::Error;
+use crate::config::Config;
+use crate::connect;
+use crate::workflow::AgentChoice;
+
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// The names for `--model` of Claude Code. It has no command that lists the models.
+const CLAUDE_MODELS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
+
+/// The agents that OpenCode uses for its own work.
+const OPENCODE_INTERNAL: [&str; 3] = ["compaction", "summary", "title"];
+
+type Parse = fn(&str) -> Vec<String>;
+
+/// The arguments that list the models of a CLI, and the reader of the answer.
+fn model_command(bin: &str) -> Option<(&'static [&'static str], Parse)> {
+    match bin {
+        "opencode" | "agy" => Some((&["models"], first_words)),
+        "pi" => Some((&["--list-models"], pi_models)),
+        "codex" => Some((&["debug", "models"], codex_models)),
+        "cursor-agent" => Some((&["models"], cursor_models)),
+        _ => None,
+    }
+}
+
+/// The arguments that list the profiles of OpenCode, and the reader of the answer.
+fn opencode_agents(major: u32) -> (&'static [&'static str], Parse) {
+    if major >= 2 { (&["debug", "agents"], opencode_2_profiles) } else { (&["agent", "list"], opencode_profiles) }
+}
+
+/// The names of the models of `bin`. Empty: the CLI has no list. It can take some seconds.
+pub fn models(config: &Config, bin: &str) -> Result<Vec<String>, Error> {
+    if bin == "claude" {
+        return Ok(CLAUDE_MODELS.map(String::from).to_vec());
+    }
+    match model_command(bin) {
+        Some((args, parse)) => Ok(parse(&ask(bin, args, Path::new("/"))?)),
+        None => Ok(config.agent_defaults.get(bin).map(|d| d.models.clone()).unwrap_or_default()),
+    }
+}
+
+/// The agent profiles of `bin` that can do a task in `folder`. Empty: no profile, or no list.
+pub fn profiles(bin: &str, folder: &Path) -> Result<Vec<String>, Error> {
+    match bin {
+        "opencode" => {
+            let (args, parse) = opencode_agents(opencode_major());
+            Ok(parse(&ask(bin, args, folder)?))
+        }
+        "agy" => Ok(first_words(&ask(bin, &["agents"], folder)?)),
+        "claude" => {
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            let mut names = claude_profiles(&Path::new(&home).join(".claude/agents"));
+            names.extend(claude_profiles(&folder.join(".claude/agents")));
+            names.sort();
+            names.dedup();
+            Ok(names)
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// The major version of OpenCode. It updates itself, so each call asks (0.05 s). 0 = not known.
+pub(crate) fn opencode_major() -> u32 {
+    ask("opencode", &["--version"], Path::new("/")).map_or(0, |text| major(&text))
+}
+
+/// The first number of a text such as `opencode v2.6.6` or `1.19.5`.
+fn major(text: &str) -> u32 {
+    let start = text.trim_start_matches(|c: char| !c.is_ascii_digit());
+    start.split('.').next().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+}
+
+/// OpenCode 1 uses its default agent when it does not know the profile, or when the profile is a
+/// subagent. A different agent would be a surprise, so this is an error. OpenCode 2 gives its own error.
+pub(crate) fn check_profile(choice: &AgentChoice, folder: &Path) -> Result<(), String> {
+    if choice.agent != "opencode" || choice.profile.is_empty() || opencode_major() >= 2 {
+        return Ok(());
+    }
+    // Without a list, OpenCode decides.
+    known_profile(&choice.profile, &profiles(&choice.agent, folder).unwrap_or_default())
+}
+
+fn known_profile(profile: &str, names: &[String]) -> Result<(), String> {
+    if names.is_empty() || names.iter().any(|n| n == profile) {
+        return Ok(());
+    }
+    let names = names.join(", ");
+    Err(format!("OpenCode has no agent '{profile}' with the mode primary or all; it has {names}"))
+}
+
+fn ask(bin: &str, args: &[&str], folder: &Path) -> Result<String, Error> {
+    let path = connect::login_shell_path();
+    let program =
+        connect::find_on_path(bin, path).ok_or_else(|| Error::Invalid(format!("{bin} is not on the PATH")))?;
+    let mut command = Command::new(program);
+    command.args(args).env("PATH", path).current_dir(folder);
+    match connect::output_with_limit(command, LIMIT) {
+        Some(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        _ => Err(Error::Invalid(format!("{bin} {} gave no list", args.join(" ")))),
+    }
+}
+
+/// The first word of each line.
+fn first_words(text: &str) -> Vec<String> {
+    text.lines().filter_map(|l| l.split_whitespace().next()).map(String::from).collect()
+}
+
+/// A table with the columns `provider` and `model`.
+fn pi_models(text: &str) -> Vec<String> {
+    let rows = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>());
+    let mut rows = rows.skip_while(|r| !r.starts_with(&["provider", "model"]));
+    rows.next();
+    rows.filter(|r| r.len() > 2).map(|r| format!("{}/{}", r[0], r[1])).collect()
+}
+
+/// Lines such as `gpt-5 - GPT-5 (default)`, between a title and a tip, with an empty line around them.
+fn cursor_models(text: &str) -> Vec<String> {
+    let rows = text.lines().map(str::trim).skip_while(|l| *l != "Available models").skip(2);
+    first_words(&rows.take_while(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"))
+}
+
+/// JSON: `{"models": [{"slug": "…", "visibility": "list"}]}`.
+fn codex_models(text: &str) -> Vec<String> {
+    let json: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let models = json["models"].as_array().into_iter().flatten();
+    models.filter(|m| m["visibility"] != "hide").filter_map(|m| m["slug"].as_str()).map(String::from).collect()
+}
+
+/// Lines such as `build (primary)`. The permissions of the agent come after each line, as JSON.
+fn opencode_profiles(text: &str) -> Vec<String> {
+    let names = text.lines().filter_map(|l| l.strip_suffix(" (primary)").or_else(|| l.strip_suffix(" (all)")));
+    names.filter(|n| !n.starts_with(' ') && !OPENCODE_INTERNAL.contains(n)).map(String::from).collect()
+}
+
+/// JSON: `[{"id": "build", "mode": "primary", "hidden": false}]`.
+fn opencode_2_profiles(text: &str) -> Vec<String> {
+    let json: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let agents = json.as_array().into_iter().flatten();
+    let shown = agents.filter(|a| a["hidden"] != true && a["mode"] != "subagent");
+    shown.filter_map(|a| a["id"].as_str()).map(String::from).collect()
+}
+
+/// The `name:` at the start of each `.md` file in `folder`.
+fn claude_profiles(folder: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
+    files
+        .filter(|f| f.extension().is_some_and(|e| e == "md"))
+        .filter_map(|f| {
+            let text = std::fs::read_to_string(f).ok()?;
+            let mut head = text.strip_prefix("---")?.lines().skip(1).take_while(|l| *l != "---");
+            let name = head.find_map(|l| l.strip_prefix("name:"))?.trim().trim_matches(['"', '\'']).to_string();
+            (!name.is_empty()).then_some(name)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AgentDefaults;
+
+    #[test]
+    fn the_lists_of_the_clis() {
+        assert_eq!(first_words("opencode/big-pickle\nanthropic/x\n\n"), ["opencode/big-pickle", "anthropic/x"]);
+        assert_eq!(first_words("gemini-4-low\tGemini 4 (Low)\n"), ["gemini-4-low"]);
+        let pi = "provider       model     context  max-out\nclaude-bridge  fable-5   1M       128K\n";
+        assert_eq!(pi_models(pi), ["claude-bridge/fable-5"]);
+        assert!(pi_models("No models\n").is_empty());
+        let cursor = "Available models\n\nauto - Auto (current, default)\ngpt-5 - GPT-5\nx\n\nTip: use --model <id>\n";
+        assert_eq!(cursor_models(cursor), ["auto", "gpt-5", "x"]);
+        assert!(cursor_models("No models available for this account.\n").is_empty());
+        let codex = r#"{"models": [{"slug": "a", "visibility": "list"}, {"slug": "b", "visibility": "hide"}]}"#;
+        assert_eq!(codex_models(codex), ["a"]);
+        assert!(codex_models("x").is_empty());
+        let agents = "build (primary)\n  [\n  {\n    \"a\": \"b (all)\"\n  }\n]\nexplore (subagent)\n\
+                      title (primary)\nscout (all)\n";
+        assert_eq!(opencode_profiles(agents), ["build", "scout"]);
+        let agents = r#"[{"id": "review", "mode": "all", "hidden": false}, {"id": "explore", "mode": "subagent"},
+            {"id": "title", "mode": "primary", "hidden": true}]"#;
+        assert_eq!(opencode_2_profiles(agents), ["review"]);
+        assert_eq!((major("opencode v2.6.6\n"), major("1.19.5\n"), major("x")), (2, 1, 0));
+    }
+
+    #[test]
+    fn each_cli_has_its_command() {
+        assert_eq!(model_command("codex").unwrap().0, ["debug", "models"]);
+        assert_eq!(model_command("pi").unwrap().0, ["--list-models"]);
+        assert!(model_command("agy").is_some() && model_command("gemini").is_none());
+        assert_eq!((opencode_agents(1).0, opencode_agents(2).0), (&["agent", "list"][..], &["debug", "agents"][..]));
+        assert_eq!(ask("echo", &["a", "b"], Path::new("/")).unwrap(), "a b\n");
+        assert_eq!(ask("false", &["x"], Path::new("/")).unwrap_err().to_string(), "false x gave no list");
+    }
+
+    #[test]
+    fn a_known_list_must_have_the_profile() {
+        let names = ["build".to_string(), "review".to_string()];
+        assert!(known_profile("review", &names).is_ok() && known_profile("x", &[]).is_ok());
+        assert!(known_profile("explore", &names).unwrap_err().ends_with("it has build, review"));
+    }
+
+    #[test]
+    fn a_custom_agent_has_the_list_of_the_user() {
+        let mut config = Config::default();
+        assert!(models(&config, "aider").unwrap().is_empty());
+        let defaults = AgentDefaults { models: vec!["a".into()], ..Default::default() };
+        config.agent_defaults.insert("aider".into(), defaults);
+        assert_eq!(models(&config, "aider").unwrap(), ["a"]);
+        assert!(models(&config, "claude").unwrap().iter().any(|m| m == "opus"));
+        assert!(profiles("aider", Path::new("/")).unwrap().is_empty());
+        assert!(ask("no-such-cli", &[], Path::new("/")).is_err());
+        assert!(check_profile(&AgentChoice::of("opencode"), Path::new("/")).is_ok());
+    }
+
+    #[test]
+    fn claude_code_has_its_profiles_in_files() {
+        let dir = std::env::temp_dir().join(format!("kartaro-profiles-{}", std::process::id()));
+        let agents = dir.join(".claude/agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("a.md"), "---\nname: kartaro-review\nmodel: opus\n---\nname: no\n").unwrap();
+        std::fs::write(agents.join("b.md"), "no head").unwrap();
+        std::fs::write(agents.join("c.txt"), "---\nname: text\n---\n").unwrap();
+        assert_eq!(claude_profiles(&agents), ["kartaro-review"]);
+        assert!(profiles("claude", &dir).unwrap().iter().any(|p| p == "kartaro-review"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

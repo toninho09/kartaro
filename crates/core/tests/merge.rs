@@ -1,0 +1,452 @@
+//! The merge of the branch of a card (P-34), with real git repositories.
+
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use std::sync::atomic::AtomicBool;
+
+use kartaro_core::merge::{self, MergeCheck, MergeKind};
+use kartaro_core::merge_check::Outcome;
+use kartaro_core::*;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn commit(dir: &Path, file: &str, text: &str) {
+    std::fs::write(dir.join(file), text).unwrap();
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", file]);
+}
+
+/// A repository with the branch `main` and the file `a`.
+fn repo(name: &str) -> (PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("kartaro-merge-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("repo")).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let repo = dir.join("repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    commit(&repo, "a", "one\n");
+    (dir, repo)
+}
+
+/// A project whose card `api#1` is in review with a branch. The dispatcher starts no real agent.
+fn project(dir: &Path, repo: &Path, base: &str) -> (Service, dispatch::Dispatcher, PathBuf) {
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(repo)).unwrap();
+    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: base.into(), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.to_path_buf(), "/usr/bin/true".into(), true, None);
+    let (run, _) = d.tick(&mut s, &config::Config::default()).unwrap().remove(0);
+    let folder = PathBuf::from(run.folder.unwrap());
+    let b = NewTask { title: "b".into(), waits_on: vec!["api#1".into()], ..Default::default() };
+    s.create_task(&Actor::Human, "api", b).unwrap();
+    (s, d, folder)
+}
+
+fn review(s: &mut Service) {
+    let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", up).unwrap();
+    s.settle_runs(|_| false).unwrap();
+}
+
+fn blocked(s: &Service) -> Option<String> {
+    dispatch::queue(s, "api", &config::Config::default())
+        .unwrap()
+        .into_iter()
+        .find(|c| c.reference == "api#2")
+        .unwrap()
+        .blocked
+}
+
+#[test]
+fn a_merge_commit_and_a_squash_into_an_open_branch() {
+    let (dir, repo) = repo("kinds");
+    for (branch, kind, parents) in [("one", MergeKind::Merge, 3), ("two", MergeKind::Squash, 2)] {
+        git(&repo, &["checkout", "-q", "-b", branch]);
+        commit(&repo, branch, "x\ny\n");
+        commit(&repo, "a", &format!("one\n{branch}\n"));
+        git(&repo, &["checkout", "-q", "main"]);
+        // A change in another file stays.
+        std::fs::write(repo.join("local"), "mine").unwrap();
+        let p = merge::preview(&repo, branch, "main").unwrap();
+        assert_eq!((p.commits, p.files, p.merged, p.conflicts.len()), (2, 2, false, 0));
+        assert!(p.added >= 3, "{p:?}");
+        assert!(merge::merge(&repo, branch, "main", kind, " ").is_err());
+        let done = merge::merge(&repo, branch, "main", kind, "Title (api#1)").unwrap();
+        assert_eq!(git(&repo, &["rev-parse", "main"]), done.commit);
+        assert_eq!(git(&repo, &["rev-list", "--parents", "-1", "main"]).split(' ').count(), parents);
+        assert_eq!(git(&repo, &["log", "-1", "--format=%s"]), "Title (api#1)");
+        assert!(std::fs::read_to_string(repo.join("a")).unwrap().contains(branch));
+        assert_eq!(git(&repo, &["status", "--porcelain"]), "?? local");
+        // The same merge again finds the code in the target and makes no commit.
+        let again = merge::merge(&repo, branch, "main", kind, "x").unwrap();
+        assert_eq!(again.commit, done.commit);
+        std::fs::remove_file(repo.join("local")).unwrap();
+    }
+    assert_eq!(merge::targets(&repo), ["main", "one", "two"]);
+    assert_eq!(merge::current_branch(&repo).as_deref(), Some("main"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_target_that_is_not_open_and_a_local_change() {
+    let (dir, repo) = repo("target");
+    git(&repo, &["branch", "develop"]);
+    git(&repo, &["checkout", "-q", "-b", "work"]);
+    commit(&repo, "a", "two\n");
+    let done = merge::merge(&repo, "work", "develop", MergeKind::Merge, "m").unwrap();
+    assert_eq!(git(&repo, &["rev-parse", "develop"]), done.commit);
+    assert_eq!(merge::current_branch(&repo).as_deref(), Some("work"));
+
+    // `main` is open and has a change in the same file: git refuses and nothing changes.
+    git(&repo, &["checkout", "-q", "main"]);
+    let before = git(&repo, &["rev-parse", "main"]);
+    std::fs::write(repo.join("a"), "mine").unwrap();
+    assert!(merge::has_changes(&repo));
+    let e = merge::merge(&repo, "work", "main", MergeKind::Merge, "m").unwrap_err().to_string();
+    assert!(e.starts_with("main is open in"), "{e}");
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "mine");
+    assert!(merge::preview(&repo, "work", "nothing").is_err());
+
+    // A branch that is open, or that has another commit, stays.
+    assert!(!merge::delete_branch(&repo, "main", &before));
+    assert!(!merge::delete_branch(&repo, "work", &before));
+    assert!(merge::delete_branch(&repo, "work", &git(&repo, &["rev-parse", "work"])));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_conflict_changes_nothing() {
+    let (dir, repo) = repo("conflict");
+    git(&repo, &["checkout", "-q", "-b", "work"]);
+    commit(&repo, "a", "two\n");
+    git(&repo, &["checkout", "-q", "main"]);
+    commit(&repo, "a", "three\n");
+    let before = git(&repo, &["rev-parse", "main"]);
+    let p = merge::preview(&repo, "work", "main").unwrap();
+    assert_eq!((p.conflicts.as_slice(), p.merged), (&["a".to_string()][..], false));
+    assert!(merge::merge(&repo, "work", "main", MergeKind::Merge, "m").is_err());
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+    let text = merge::conflict_comment("main", &p.conflicts);
+    assert!(text.contains("`main`") && text.contains("- `a`"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_squash_finishes_the_card_and_starts_the_next() {
+    let (dir, repo) = repo("card");
+    let (mut s, mut d, folder) = project(&dir, &repo, "");
+    commit(&folder, "a", "two\n");
+    assert!(s.can_merge("api#1").is_err());
+    assert!(s.review_branches().unwrap().is_empty());
+    review(&mut s);
+    s.can_merge("api#1").unwrap();
+    let id = s.task("api#1").unwrap().id;
+    let card = s.review_branches().unwrap().remove(&id).unwrap();
+    assert_eq!((card.branch.as_str(), card.folder.as_ref()), ("kartaro/api-1", Some(&folder)));
+    assert_eq!(s.merge_prefs("api").unwrap(), merge::MergePrefs::default());
+
+    let merged = merge::merge(&repo, &card.branch, "main", MergeKind::Squash, "a (api#1)").unwrap();
+    assert!(s.finish_merge(&Actor::Agent("claude".into()), "api#1", &merged, true).is_err());
+    let task = s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
+    assert_eq!(task.status, Status::Done);
+    assert!(s.finish_merge(&Actor::Human, "api#1", &merged, true).is_err());
+    // A second merge that keeps the branch replaces the choice of the first merge.
+    let to = |status| TaskUpdate { status: Some(status), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", to(Status::Review)).unwrap();
+    s.finish_merge(&Actor::Human, "api#1", &merged, false).unwrap();
+    assert!(s.old_branches().unwrap().is_empty());
+    s.update_task(&Actor::Human, "api#1", to(Status::Review)).unwrap();
+    s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
+    assert_eq!(s.old_branches().unwrap().len(), 1);
+    let prefs = s.merge_prefs("api").unwrap();
+    assert_eq!((prefs.target.as_str(), prefs.kind), ("main", MergeKind::Squash));
+    let changes = s.task_detail("api#1").unwrap().changes;
+    assert!(changes.iter().any(|c| c.field == "merge" && c.new_value.starts_with("main (squash, ")));
+
+    // The branch is not in the history of `main`, but the saved merge is.
+    assert_eq!(blocked(&s), None);
+    let started = d.tick(&mut s, &config::Config::default()).unwrap();
+    assert_eq!(started[0].0.reference, "api#2");
+    assert!(!folder.exists());
+    assert!(merge::branch_commit(&repo, "kartaro/api-1").is_none());
+    assert!(s.old_branches().unwrap().is_empty());
+    let next = PathBuf::from(started[0].0.folder.clone().unwrap());
+    assert_eq!(std::fs::read_to_string(next.join("a")).unwrap(), "two\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_base_branch_decides_where_the_code_must_be() {
+    let (dir, repo) = repo("base");
+    git(&repo, &["branch", "develop"]);
+    commit(&repo, "only-main", "x");
+    let (mut s, mut d, folder) = project(&dir, &repo, " develop ");
+    assert!(!folder.join("only-main").exists(), "the worktree starts at develop");
+    commit(&folder, "a", "two\n");
+    review(&mut s);
+    // The merge goes to `main`, so `develop` does not have the code.
+    let merged = merge::merge(&repo, "kartaro/api-1", "main", MergeKind::Squash, "a").unwrap();
+    s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
+    assert_eq!(blocked(&s).as_deref(), Some("merge main first"));
+    // A new commit after the merge keeps the branch.
+    commit(&folder, "a", "three\n");
+    assert_eq!(blocked(&s).as_deref(), Some("merge kartaro/api-1 first"));
+    assert!(d.tick(&mut s, &config::Config::default()).unwrap().is_empty());
+    assert!(!folder.exists());
+    assert!(merge::branch_commit(&repo, "kartaro/api-1").is_some());
+    assert!(s.old_branches().unwrap().is_empty());
+
+    git(&repo, &["branch", "-D", "kartaro/api-1"]);
+    git(&repo, &["branch", "-f", "develop", "main"]);
+    assert_eq!(blocked(&s), None);
+    // The user removed the merge commit from the history: the saved merge does not stop the card.
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    git(&repo, &["branch", "-f", "develop", "main"]);
+    assert_eq!(blocked(&s), None);
+    git(&repo, &["branch", "-D", "develop"]);
+    assert_eq!(blocked(&s).as_deref(), Some("the base branch develop does not exist"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two cards that pass alone and fail together: the check needs at most one of the files.
+const CHECK: &str = "touch built; if [ -f one ] && [ -f two ]; then echo both; exit 7; fi";
+
+fn request(dir: &Path, repo: &Path, folder: Option<PathBuf>, command: &str) -> merge_check::Request {
+    merge_check::Request {
+        home: dir.into(),
+        repo: repo.into(),
+        reference: "api#1".into(),
+        card: CardBranch { branch: "work".into(), folder },
+        target: "main".into(),
+        kind: MergeKind::Squash,
+        message: "m".into(),
+        check: Some((command.into(), std::time::Duration::from_secs(20))),
+        passed: None,
+        force: false,
+    }
+}
+
+/// `main` has the file `two`, the worktree `tree` of the branch `work` has the file `one`.
+fn pair(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let (dir, repo) = repo(name);
+    let tree = dir.join("tree");
+    git(&repo, &["worktree", "add", "-q", "-b", "work", &tree.to_string_lossy()]);
+    commit(&tree, "one", "1");
+    commit(&repo, "two", "2");
+    (dir, repo, tree)
+}
+
+fn run_merge(r: &merge_check::Request) -> Result<merge_check::Outcome, Error> {
+    merge_check::run(r, &AtomicBool::new(false), || Ok(()))
+}
+
+#[test]
+fn the_check_of_the_merged_code_stops_a_merge() {
+    let (dir, repo, tree) = pair("check");
+    let before = git(&repo, &["rev-parse", "main"]);
+    for folder in [Some(tree.clone()), None] {
+        let r = request(&dir, &repo, folder, CHECK);
+        let Outcome::Failed(outcome) = run_merge(&r).unwrap() else { panic!("the check must fail") };
+        assert_eq!((outcome.exit, outcome.tail.as_str()), (Some(7), "both"));
+        let text = merge_check::comment("main", &outcome);
+        assert!(text.contains("`main`") && text.contains("exit 7") && text.contains("both"), "{text}");
+        assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+        assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
+        assert_eq!(git(&tree, &["status", "--porcelain"]), "");
+        assert!(!dir.join("merges/api-1").exists());
+        assert!(!merge_check::working(&dir, "api#1"));
+    }
+    // The commit passed alone, but the target has new code: the check runs all the same.
+    let mut r = request(&dir, &repo, Some(tree.clone()), CHECK);
+    r.passed = Some(git(&tree, &["rev-parse", "HEAD"]));
+    assert!(matches!(run_merge(&r).unwrap(), Outcome::Failed(_)));
+    // The card moved during the check.
+    r.check = Some(("true".into(), std::time::Duration::from_secs(20)));
+    let moved = || Err(Error::Invalid("moved".into()));
+    assert!(merge_check::run(&r, &AtomicBool::new(false), moved).is_err());
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+
+    r.check = Some((CHECK.into(), std::time::Duration::from_secs(20)));
+    r.force = true;
+    let Outcome::Merged(m) = run_merge(&r).unwrap() else { panic!("the human merges anyway") };
+    assert_eq!((m.check, git(&repo, &["rev-parse", "main"])), (MergeCheck::Failed, m.commit));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_target_that_moves_during_the_check_is_checked_again() {
+    let (dir, repo, tree) = pair("moves");
+    // The first check adds a commit to `main`.
+    let command = format!(
+        "echo x >> {0}/count; [ -f {0}/moved ] || {{ touch {0}/moved; cd {1} && git commit -q --allow-empty -m new; }}",
+        dir.display(),
+        repo.display()
+    );
+    let r = request(&dir, &repo, Some(tree.clone()), &command);
+    let Outcome::Merged(m) = run_merge(&r).unwrap() else { panic!("the second check passes") };
+    assert_eq!(m.check, MergeCheck::Passed);
+    assert_eq!(std::fs::read_to_string(dir.join("count")).unwrap(), "x\nx\n");
+    assert_eq!(git(&repo, &["log", "-1", "--format=%s", "main~1"]), "new");
+    // The code is there already: no check runs.
+    assert!(matches!(run_merge(&r).unwrap(), Outcome::Merged(m) if m.check == MergeCheck::None));
+    assert_eq!(std::fs::read_to_string(dir.join("count")).unwrap(), "x\nx\n");
+    // A target that always moves gives an error.
+    commit(&tree, "more", "1");
+    let command = format!("cd {} && git commit -q --allow-empty -m new", repo.display());
+    let e = run_merge(&request(&dir, &repo, Some(tree), &command)).unwrap_err().to_string();
+    assert!(e.contains("changed during the check"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_stop_and_a_crash_restore_the_worktree() {
+    let (dir, repo, tree) = pair("stop");
+    let before = git(&repo, &["rev-parse", "main"]);
+    let r = request(&dir, &repo, Some(tree.clone()), "touch built; sleep 30");
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let work = s.spawn(|| merge_check::run(&r, &stop, || Ok(())));
+        while !tree.join("built").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(merge_check::working(&dir, "api#1"));
+        // Only one merge of a card works at a time.
+        assert!(run_merge(&r).unwrap_err().to_string().contains("works already"));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(work.join().unwrap().unwrap(), Outcome::Stopped));
+    });
+    assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
+    assert!(!tree.join("built").exists());
+
+    // The state of a crash: the worktree has no branch, and the user made a file.
+    git(&tree, &["checkout", "-q", "--detach"]);
+    std::fs::write(tree.join("mine"), "x").unwrap();
+    let state = format!("{}\n{}\nwork", repo.display(), tree.display());
+    std::fs::write(dir.join("merges/api-1.lock"), state).unwrap();
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    d.tick(&mut s, &config::Config::default()).unwrap();
+    assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
+    assert!(git(&repo, &["stash", "list"]).contains("changes during the check of a merge"));
+    assert_eq!(std::fs::read_to_string(dir.join("merges/api-1.lock")).unwrap(), "");
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_commit_that_passed_on_the_way_to_review_is_not_checked_again() {
+    let (dir, repo) = repo("passed");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", "false", 60).unwrap();
+    commit(&folder, "one", "1");
+    let tip = git(&folder, &["rev-parse", "HEAD"]);
+    let spec = CodeSpec::Branch { branch: "kartaro/api-1".into(), base: "main".into() };
+    let code = Some(CodeChange::Round(repo::snapshot(&folder, &spec).unwrap()));
+    let up = TaskUpdate { status: Some(Status::Review), code, check: Some(3), ..Default::default() };
+    s.update_task(&Actor::Agent("claude".into()), "api#1", up).unwrap();
+    s.settle_runs(|_| false).unwrap();
+    let (check, passed) = s.check_for_merge("api#1").unwrap();
+    assert_eq!((check.as_ref().map(|c| c.0.as_str()), passed.as_ref()), (Some("false"), Some(&tip)));
+    let card = CardBranch { branch: "kartaro/api-1".into(), folder: Some(folder) };
+    let r = merge_check::Request { card, check, passed, ..request(&dir, &repo, None, "") };
+    let Outcome::Merged(m) = run_merge(&r).unwrap() else { panic!("the check passed already") };
+    assert_eq!(m.check, MergeCheck::Passed);
+    s.finish_merge(&Actor::Human, "api#1", &m, false).unwrap();
+    let changes = s.task_detail("api#1").unwrap().changes;
+    assert!(changes.iter().any(|c| c.field == "merge" && c.new_value.ends_with(", check passed)")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_old_changes_of_a_check_go_away() {
+    let (dir, repo) = repo("stashes");
+    let stash = |name: &str, message: &str, days: i64| {
+        std::fs::write(repo.join(name), "x").unwrap();
+        let date = format!("{} +0000", kartaro_core::now() - days * 86400);
+        let mut git = Command::new("git");
+        git.arg("-C").arg(&repo).args(["stash", "push", "-q", "-u", "-m", message]);
+        assert!(git.env("GIT_COMMITTER_DATE", date).status().unwrap().success());
+    };
+    let ours = "kartaro: changes during the check of a merge";
+    stash("a1", ours, 9);
+    stash("a2", "mine", 9);
+    stash("a3", ours, 8);
+    stash("a4", ours, 2);
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(&repo)).unwrap();
+    let mut tick = |days| {
+        let config = config::Config { merge_stash_days: days, ..Default::default() };
+        dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None).tick(&mut s, &config).unwrap();
+        git(&repo, &["stash", "list", "--format=%gs"]).lines().count()
+    };
+    assert_eq!(tick(0), 4, "0 keeps all the entries");
+    assert_eq!(tick(7), 2);
+    let list = git(&repo, &["stash", "list", "--format=%gs"]);
+    assert!(list.contains("mine") && list.contains(ours), "{list}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cards_that_change_the_same_files_have_a_conflict() {
+    let (dir, repo) = repo("between-cards");
+    commit(&repo, "long", "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    let (mut s, _, first) = project(&dir, &repo, "main");
+    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    let c = s.create_task(&Actor::Human, "api", NewTask { title: "c".into(), ..Default::default() }).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    let config = config::Config::default();
+    let run = d.tick(&mut s, &config).unwrap().into_iter().find(|(r, _)| r.task_id == c.id).unwrap().0;
+    let second = PathBuf::from(run.folder.unwrap());
+    for r in ["api#1", "api#3"] {
+        let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+        s.update_task(&Actor::Human, r, up).unwrap();
+    }
+    let a = s.task("api#1").unwrap().id;
+    // A new detector looks at once.
+    let look = |s: &Service| conflicts::Detector::default().look(s).unwrap().clone();
+    assert!(look(&s).is_empty());
+
+    // The same file with no commit: a weak warning on both cards.
+    std::fs::write(first.join("long"), "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n").unwrap();
+    std::fs::write(second.join("long"), "1\n2\n3\n4\n5\n6\n7\n8\nNINE\n").unwrap();
+    let found = look(&s);
+    assert_eq!(found[&a][0].text(), "Changes the same files as api#3: long");
+    assert_eq!(found[&c.id][0].reference, "api#1");
+    // With commits, git merges the two parts of the file.
+    for folder in [&first, &second] {
+        git(folder, &["commit", "-q", "-a", "-m", "x"]);
+    }
+    assert!(!look(&s)[&a][0].real);
+    commit(&first, "a", "two\n");
+    commit(&second, "a", "three\n");
+    let mut detector = conflicts::Detector::default();
+    assert_eq!(detector.look(&s).unwrap()[&a][0].text(), "Conflicts with api#3: a");
+    // The result stays for some time.
+    let done = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+    s.update_task(&Actor::Human, "api#3", done).unwrap();
+    assert!(!detector.look(&s).unwrap().is_empty());
+    assert!(look(&s).is_empty());
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Parallel, ..wf }).unwrap();
+    assert!(look(&s).is_empty());
+    let many = conflicts::Conflict { reference: "api#9".into(), files: vec!["f".into(); 5], real: true };
+    assert_eq!(many.text(), "Conflicts with api#9: f, f, f and 2 more");
+    let _ = std::fs::remove_dir_all(&dir);
+}

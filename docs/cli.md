@@ -9,10 +9,10 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro --timing --bench-scroll` `--bench-poll` | Also print the frame intervals of a scroll and the time of each reload. `scripts/perf.py` uses these flags. |
 | `kartaro --project <key>` | Open the GUI on the board of this project. |
 | `kartaro --theme light\|dark\|system` | Use this theme for this run only. The saved choice in `config.toml` does not change. |
-| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette` or `terminal` (a new terminal). `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
+| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `settings-agents`, `workflow`, `plan` (the dialog of the goal), `plan-page` (the draft that is `ready`), `plan-progress` (the first plan `approved` that is not finished), `plans`, `agents`, `costs`, `schedules`, `schedules-month`, `schedules-week`, `schedule`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette` or `terminal` (a new terminal). The targets without a project use the first project. `<task>@<path>` shows the image `path` of the code round large. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
 | `kartaro mcp` | Run the MCP server on stdio. Agents start this. At start, it removes the events above the limit of 5,000, as the GUI does. |
 | `kartaro add <title> [options]` | Add a task as the human. |
-| `kartaro project add <key> [--name <name>]` | Create a project and link the current repo in one transaction. |
+| `kartaro project add <key> [--name <name>] [--no-link]` | Create a project and link the current repo in one transaction. `--no-link` does not link the repo. |
 | `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. Without `remote`, the link also saves the folder of the repo for "Run agent" (A-21). |
 | `kartaro project check <key> <command> [--timeout <s>]` | Set the check command of a project (P-29). An agent move to `review` must pass it. An empty command removes the check. `--timeout`: 1 to 3600 seconds, default 300. |
 | `kartaro project list` | List projects, open counts, the check command and repos. |
@@ -21,14 +21,19 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro project archive <key> on\|off` | Archive or unarchive a project. The tasks stay. |
 | `kartaro project delete <key> [--force]` | Delete a project. It fails when the project has tasks, unless `--force` is given. |
 | `kartaro list [query] [-p <key>\|--all]` | List tasks, one line each. Default query: `is:open`. Use `--all` for all active projects. `-p all` lists the project named `all`, or all active projects if that key does not exist. |
+| `kartaro costs [-p <key>] [--days <n>]` | Print the time, the tokens and the cost of the agents of a project: the total, by source, by agent, by plan, and the 10 cards with the highest cost (P-52). `--days` counts today. Without it, all the time. |
 | `kartaro move <id> <status> [-c <text>]` | Move a task to a status, with an optional comment. |
 | `kartaro comment <id> <text>` | Add a comment. The text `-` reads the comment from stdin. |
 | `kartaro log <id> <text>` | Add a line to the work log of the task. The text `-` reads the line from stdin. |
 | `kartaro done <id>` | Move a task to `done`. |
 | `kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]` | Print one event per line as the board changes. Stops with Ctrl-C. |
 | `kartaro open <id>` | Open the task dialog in the board GUI. Starts the GUI when it is closed. |
-| `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex, Gemini CLI and OpenCode (G-89). For OpenCode, it adds `mcp.kartaro` to `~/.config/opencode/opencode.json`. |
+| `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Pi (G-99), OpenCode (G-89) and Cursor CLI (P-46). For OpenCode, it adds `mcp.kartaro` to `~/.config/opencode/opencode.json`. For Cursor CLI, it adds `mcpServers.kartaro` to `~/.cursor/mcp.json`. |
+| `kartaro doctor` | Check the data folder, git, the agent CLIs and the projects (A-25). It changes nothing. The exit code is 1 when there is an error. |
 | `kartaro export [--json\|--md]` | Print all projects and tasks, including archived projects. JSON is the default. |
+| `kartaro restore [name]` | Without a name, list the backups of the database, oldest first. With a name (`kartaro-2026-12-21`), put that backup in the database (A-22). The current database stays in `backups/before-restore-<time>.db` (`-2` for a second restore in the same second). The board and the agents can stay open: each table continues after its last ID of before the restore, so a row that an agent writes after the backup gets a new ID. |
+| `kartaro work [-p <key>]` | Start the headless agents of the workflows and the schedules (P-47) until `Ctrl+C` (P-32). Without `-p`, it looks at all projects. The rules that use a terminal start only in the board. After `Ctrl+C`, the agents that run continue. The board can stay open: a card starts one time. |
+| `kartaro run-exec <id>` | Hidden. The process of one run of the workflow. Kartaro starts it. |
 | `kartaro dev seed <n>` | Hidden. Add `n` test tasks in project `seed`. |
 
 ## `add` options
@@ -60,7 +65,7 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ## `watch`
 
-`kartaro watch` prints one event per line. It checks `PRAGMA data_version` every 100 ms and reads `events_since`. It has no daemon (A-01). Ctrl-C stops it.
+`kartaro watch` prints one event per line. It waits for a change of the database (A-24) and reads `events_since`. It has no daemon (A-01). Ctrl-C stops it.
 
 - Text line: `<iso time> <kind> <task id>`. A `task.deleted` event prints the row ID of the task. A project event prints the project key, also for `project.deleted`.
 - `-p <key>`: only events of this project. Default: all projects.
@@ -75,17 +80,64 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ## `connect`
 
-For each of `claude`, `codex` and `gemini` found on `PATH`, `connect` runs:
+`connect` registers the server in each agent CLI on `PATH`. For `claude`, `codex`, `agy`, `gemini` and `pi`, it runs:
 
 ```
 claude mcp add --scope user kartaro -- <kartaro path> mcp
 codex  mcp add kartaro -- <kartaro path> mcp
+agy mcp add kartaro -- <kartaro path> mcp
 gemini mcp add --scope user kartaro <kartaro path> mcp
+pi mcp add kartaro -- <kartaro path> mcp
 ```
 
+For `opencode` and `cursor-agent`, `connect` adds the server to their config file (G-89, P-46).
+
 If a command fails (for example, `kartaro` is registered already), `connect` prints the command so you can run it by hand. When one or more commands fail, `connect` exits with code 1.
-If no CLI is found, it prints the server command to register by hand.
+If no CLI is found, `connect` gives an error with the server command to register by hand.
 The GUI Settings → Agents does the same, shows the state from the CLI config files and reads the `PATH` of the login shell (A-17, G-40).
+
+## `costs`
+
+`kartaro costs -p <key> [--days <n>]` prints the time, the tokens and the cost of the agents of a project (P-52). `--days` counts today. Without it, all the time. The tables are the same as the tab Costs of the GUI: the total, by source, by agent, by plan, and the 10 cards with the highest cost. The output is plain text, for a report or a script:
+
+```text
+$ kartaro costs -p checkout --days 30
+total  31h 44m · 3.6M in · 1.2M out · 38M cache · $30.45+
+
+source
+  Workflow  28h 25m · 3.2M in · 1.1M out · 32M cache · $27.33+
+  Plans  1h 22m · 222k in · 65k out · 2.8M cache · $1.64
+  Run agent  46m · 96k in · 39k out · 1.1M cache · $0.82+
+  Schedules  1h 11m · 145k in · 50k out · 1.8M cache · $0.67
+
+agents
+  claude  11h 2m · 1.2M in · 428k out · 14M cache · $18.06
+  codex  9h 33m · 1.2M in · 351k out · 11M cache · $6.25
+  pi  5h 56m · 626k in · 234k out · 7.3M cache · $1.62
+  opencode  2h 56m · 303k in · 131k out · 3.0M cache · $4.52
+  gemini  2h 16m · 283k in · 91k out · 2.6M cache
+
+plans
+  Add Stripe payment intents to the checkout  11h 34m · 1.4M in · 429k out · 13M cache · $11.72+
+  Rate limiting for the public API  8h 38m · 837k in · 308k out · 8.7M cache · $7.90+
+  Move the session store to Postgres row-level security  10m · 84k in · 24k out · 833k cache · $0.44
+  Add a wishlist to the web app  13m · 18k in · 7.7k out · 538k cache · $0.08
+  Add GraphQL subscriptions to the API  17m · 52k in · 11k out · 199k cache · $0.07
+
+top cards
+  checkout#20  Upgrade to Vite 7  2h 37m · 289k in · 126k out · 3.6M cache · $3.16
+  checkout#1  Add the PaymentIntent table and migration  2h 22m · 273k in · 86k out · 2.5M cache · $2.43+
+  checkout#3  Create `POST /v1/checkout/intents`  1h 20m · 197k in · 74k out · 2.3M cache · $2.32
+  checkout#2  Wrap the Stripe client with retries and idempotency keys  2h 20m · 246k in · 80k out · 2.3M cache · $2.11+
+  checkout#5  Add the 3DS challenge flow to the web client  2h 46m · 350k in · 99k out · 2.7M cache · $2.11
+  checkout#27  Return `429` with `Retry-After`  2h 35m · 210k in · 90k out · 2.3M cache · $2.07
+  checkout#26  Add a token bucket to the API gateway  2h 9m · 173k in · 71k out · 2.7M cache · $2.02
+  checkout#24  Changelog draft for week 50  2h 12m · 227k in · 59k out · 3.1M cache · $1.95+
+  checkout#4  Sign and verify Stripe webhooks  2h 11m · 255k in · 72k out · 2.4M cache · $1.94
+  checkout#23  Changelog draft for week 49  2h 13m · 249k in · 88k out · 2.0M cache · $1.82+
+```
+
+A `+` after a number shows that some conversations have no value (an agent CLI that gives no tokens).
 
 ## Data folder
 

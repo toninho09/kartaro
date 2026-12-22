@@ -1,0 +1,341 @@
+//! The business rules of the plans (P-35).
+
+use super::*;
+use crate::plan::{
+    Draft, Plan, PlanContext, PlanItem, PlanProgress, PlanState, check_draft, check_items, check_summary, match_items,
+};
+
+fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
+                l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \
+                EXISTS (SELECT 1 FROM agent_sessions s WHERE s.plan_id = l.id AND s.closed = 0 AND s.session <> '' \
+                AND s.ended_at IS NOT NULL) \
+         FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
+    ))?;
+    let rows = stmt.query_map([id], |r| {
+        Ok(Plan {
+            id: r.get(0)?,
+            project: r.get(1)?,
+            goal: r.get(2)?,
+            choice: AgentChoice { agent: r.get(3)?, model: r.get(13)?, effort: r.get(14)?, profile: r.get(15)? },
+            state: PlanState::parse(&r.get::<_, String>(4)?),
+            items: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
+            revision: r.get(6)?,
+            reason: r.get(7)?,
+            created_at: r.get(8)?,
+            // An empty text is no draft.
+            edits: serde_json::from_str(&r.get::<_, String>(9)?).ok(),
+            asked: serde_json::from_str(&r.get::<_, String>(10)?).ok(),
+            previous: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
+            summary: r.get(12)?,
+            can_continue: r.get(16)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
+    load_plans(conn, "l.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no plan {id}")))
+}
+
+/// What the card `task_id` shows of its plan. `None`: no plan made the card.
+pub(super) fn load_plan_context(conn: &Connection, task_id: i64) -> Result<Option<PlanContext>, Error> {
+    let link: Option<(i64, u32)> = conn
+        .query_row("SELECT plan_id, plan_item FROM tasks WHERE id = ?1 AND plan_id IS NOT NULL", [task_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let Some((id, position)) = link else { return Ok(None) };
+    let Plan { goal, summary, items, .. } = load_plan(conn, id)?;
+    Ok(Some(PlanContext { id, goal, summary, position: position as usize, total: items.len() }))
+}
+
+fn need_human(actor: &Actor) -> Result<(), Error> {
+    match actor {
+        Actor::Human => Ok(()),
+        Actor::Agent(_) => Err(Error::Forbidden("only the human can start, change, approve or discard a plan".into())),
+    }
+}
+
+/// Changes the state of a plan and records the event.
+fn set_state(tx: &Transaction, plan: &Plan, state: PlanState, reason: &str) -> Result<(), Error> {
+    tx.execute(
+        "UPDATE plans SET state = ?1, reason = ?2, updated_at = ?3 WHERE id = ?4",
+        params![state.as_str(), reason, now(), plan.id],
+    )?;
+    record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)
+}
+
+fn json(value: &impl serde::Serialize) -> Result<String, Error> {
+    serde_json::to_string(value).map_err(|e| Error::Invalid(e.to_string()))
+}
+
+/// The new cards of a draft, without their dependencies.
+fn new_tasks(items: &[PlanItem], status: Status) -> Result<Vec<NewTask>, Error> {
+    check_items(items)?;
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let steps = item.steps.iter().map(|s| s.trim()).filter(|s| !s.is_empty());
+            let new = NewTask {
+                title: item.title.clone(),
+                description: item.description.clone(),
+                tags: item.tags.clone(),
+                priority: item.priority,
+                status: Some(status),
+                steps: steps.map(|s| Step { text: s.to_string(), done: false }).collect(),
+                ..Default::default()
+            };
+            check_new_task(&new).map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+            Ok(new)
+        })
+        .collect()
+}
+
+impl Service {
+    /// Starts a plan. The caller starts the agent. `choice` has the defaults already (`Config::resolve`).
+    pub fn start_plan(
+        &mut self,
+        actor: &Actor,
+        project_key: &str,
+        goal: &str,
+        choice: AgentChoice,
+    ) -> Result<Plan, Error> {
+        need_human(actor)?;
+        let choice = choice.checked()?;
+        let goal = goal.trim();
+        if goal.is_empty() {
+            return Err(Error::Invalid("the goal cannot be empty".into()));
+        }
+        if goal.len() > MAX_TEXT_BYTES {
+            return Err(Error::Invalid("goal is larger than 16 KiB".into()));
+        }
+        let tx = self.write()?;
+        let project = find_project(&tx, project_key)?;
+        if project.archived {
+            return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
+        }
+        tx.execute(
+            "INSERT INTO plans (project_id, goal, agent, state, created_at, updated_at, model, effort, profile) \
+             VALUES (?1, ?2, ?3, 'planning', ?4, ?4, ?5, ?6, ?7)",
+            params![project.id, goal, choice.agent, now(), choice.model, choice.effort, choice.profile],
+        )?;
+        let plan = load_plan(&tx, tx.last_insert_rowid())?;
+        record(&tx, "plan.changed", project.id, None)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// Saves the draft of the agent. A new draft replaces the draft before it. It also replaces the
+    /// changes of the human, when the agent got all of them with the request (P-36).
+    /// `summary` has the decisions for all the cards. `None` keeps the last text (P-37).
+    pub fn propose_plan(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        summary: Option<&str>,
+        items: &[PlanItem],
+    ) -> Result<Plan, Error> {
+        actor.check()?;
+        check_summary(summary.unwrap_or_default())?;
+        new_tasks(items, Status::Todo)?;
+        let text = json(&items)?;
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if !matches!(plan.state, PlanState::Planning | PlanState::Ready) {
+            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        let base = plan.base();
+        for (i, item) in items.iter().enumerate() {
+            if let Some(n) = item.was.filter(|n| *n == 0 || *n > base.len()) {
+                return Err(Error::Invalid(format!("task {}: was {n} is not a position in the last draft", i + 1)));
+            }
+        }
+        let last = plan.asked.as_ref().map_or(&plan.summary, |asked| &asked.summary);
+        let summary = summary.map_or(last.as_str(), str::trim).to_string();
+        let mut edits = plan.edits.clone();
+        if let Some(asked) = plan.asked.as_ref().filter(|_| !plan.has_news(&plan.draft())) {
+            // The cards that the human left out stay out.
+            let next =
+                Plan { items: items.to_vec(), revision: plan.revision + 1, summary: summary.clone(), ..plan.clone() };
+            let mut draft = next.agent_draft();
+            for (item, was) in draft.items.iter_mut().zip(match_items(&base, items)) {
+                item.skip = was.is_some_and(|n| asked.items[n].skip);
+            }
+            edits = draft.items.iter().any(|d| d.skip).then_some(draft);
+        }
+        let edits = edits.map(|d| json(&d)).transpose()?.unwrap_or_default();
+        tx.execute(
+            "UPDATE plans SET items = ?1, revision = revision + 1, previous = ?2, edits = ?3, asked = '', \
+                              summary = ?4 WHERE id = ?5",
+            params![text, json(&base)?, edits, summary, id],
+        )?;
+        set_state(&tx, &plan, PlanState::Ready, "")?;
+        let plan = load_plan(&tx, id)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// Saves the changes of the human. `None` goes back to the draft of the agent (P-36).
+    pub fn save_draft(&mut self, actor: &Actor, id: i64, draft: Option<&Draft>) -> Result<Plan, Error> {
+        self.write_draft(actor, id, draft, false)
+    }
+
+    /// Saves the draft and marks it as sent to the agent. The caller tells the agent (P-36).
+    /// The comments go to the request and leave the draft. The comments of a request with no answer
+    /// go again.
+    pub fn ask_plan_changes(&mut self, actor: &Actor, id: i64, draft: &Draft) -> Result<Plan, Error> {
+        self.write_draft(actor, id, Some(draft), true)
+    }
+
+    fn write_draft(&mut self, actor: &Actor, id: i64, draft: Option<&Draft>, ask: bool) -> Result<Plan, Error> {
+        need_human(actor)?;
+        if let Some(draft) = draft {
+            check_draft(draft)?;
+            for (i, d) in draft.items.iter().enumerate() {
+                check_task_text(&d.item.title, &d.item.description, &d.item.tags, &[])
+                    .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+            }
+            if draft.items.iter().map(|d| &d.comment).chain([&draft.notes]).any(|t| t.len() > MAX_TEXT_BYTES) {
+                return Err(Error::Invalid("comment is larger than 16 KiB".into()));
+            }
+        }
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if plan.state != PlanState::Ready {
+            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        let edits = draft.map(|d| if ask { json(&d.without_comments()) } else { json(d) }).transpose()?;
+        tx.execute("UPDATE plans SET edits = ?1 WHERE id = ?2", params![edits.unwrap_or_default(), id])?;
+        if let Some(mut request) = draft.filter(|_| ask).cloned() {
+            if let Some(sent) = &plan.asked {
+                request.add_comments(sent);
+            }
+            tx.execute("UPDATE plans SET asked = ?1 WHERE id = ?2", params![json(&request)?, id])?;
+        }
+        set_state(&tx, &plan, PlanState::Ready, "")?;
+        let plan = load_plan(&tx, id)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    pub fn plan(&self, id: i64) -> Result<Plan, Error> {
+        load_plan(&self.conn, id)
+    }
+
+    /// The plans that are not approved or discarded, newest first.
+    pub fn open_plans(&self) -> Result<Vec<Plan>, Error> {
+        load_plans(
+            &self.conn,
+            "l.id > ?1 AND l.state IN ('planning','ready','failed') AND p.archived = 0 ORDER BY l.id DESC",
+            0,
+        )
+    }
+
+    /// The plans of a project with their cards, newest first (P-38). A discarded plan is not in the
+    /// list. An approved plan is in the list while it has a card.
+    pub fn project_plans(&self, project_id: i64) -> Result<Vec<PlanProgress>, Error> {
+        let plans = load_plans(
+            &self.conn,
+            "l.project_id = ?1 AND l.state != 'discarded' AND (l.state != 'approved' \
+             OR EXISTS (SELECT 1 FROM tasks WHERE plan_id = l.id)) ORDER BY l.id DESC",
+            project_id,
+        )?;
+        let mut links = self.conn.prepare_cached("SELECT id, plan_item FROM tasks WHERE plan_id = ?1")?;
+        plans
+            .into_iter()
+            .map(|plan| {
+                let mut cards = vec![None; plan.items.len()];
+                let rows = links.query_map([plan.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, u32>(1)?)))?;
+                for row in rows {
+                    let (id, position) = row?;
+                    if let Some(card) = (position as usize).checked_sub(1).and_then(|n| cards.get_mut(n)) {
+                        *card = Some(load_task(&self.conn, id)?);
+                    }
+                }
+                let spent = self.plan_spent(plan.id)?;
+                Ok(PlanProgress { plan, cards, spent })
+            })
+            .collect()
+    }
+
+    /// Creates the cards of the draft in one transaction: no agent sees a card before its
+    /// dependencies exist. `summary` and `items` are the draft with the changes of the human. The plan
+    /// keeps them, and each card keeps its position in the plan (P-37).
+    pub fn approve_plan(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        summary: &str,
+        items: &[PlanItem],
+        status: Status,
+    ) -> Result<Vec<Task>, Error> {
+        need_human(actor)?;
+        if !matches!(status, Status::Backlog | Status::Todo) {
+            return Err(Error::Invalid("a plan creates cards in backlog or todo".into()));
+        }
+        check_summary(summary)?;
+        let new = new_tasks(items, status)?;
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if plan.state != PlanState::Ready {
+            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        let tasks =
+            new.into_iter().map(|new| create_task_tx(&tx, actor, &plan.project, new)).collect::<Result<Vec<_>, _>>()?;
+        // A card can wait for a later card, so the dependencies come after all the cards.
+        for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
+            tx.execute(
+                "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
+                params![id, i as i64 + 1, task.id],
+            )?;
+            for n in &item.waits_on {
+                tx.execute(
+                    "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
+                    params![task.id, tasks[n - 1].id],
+                )?;
+            }
+        }
+        let tasks = tasks.iter().map(|t| load_task(&tx, t.id)).collect::<Result<Vec<_>, _>>()?;
+        tx.execute(
+            "UPDATE plans SET items = ?1, summary = ?2, edits = '', asked = '', previous = '[]' WHERE id = ?3",
+            params![json(&items)?, summary.trim(), id],
+        )?;
+        set_state(&tx, &plan, PlanState::Approved, "")?;
+        tx.commit()?;
+        Ok(tasks)
+    }
+
+    pub fn discard_plan(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
+        need_human(actor)?;
+        self.move_plan(id, &[PlanState::Planning, PlanState::Ready, PlanState::Failed], PlanState::Discarded, "")
+    }
+
+    /// Puts a failed plan back in progress. The caller starts the agent again.
+    pub fn retry_plan(&mut self, actor: &Actor, id: i64) -> Result<Plan, Error> {
+        need_human(actor)?;
+        self.move_plan(id, &[PlanState::Failed], PlanState::Planning, "")?;
+        self.plan(id)
+    }
+
+    /// The agent stopped. A plan with a draft does not change.
+    pub fn fail_plan(&mut self, id: i64, reason: &str) -> Result<(), Error> {
+        if self.plan(id)?.state != PlanState::Planning {
+            return Ok(());
+        }
+        self.move_plan(id, &[PlanState::Planning], PlanState::Failed, reason)
+    }
+
+    fn move_plan(&mut self, id: i64, from: &[PlanState], to: PlanState, reason: &str) -> Result<(), Error> {
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if !from.contains(&plan.state) {
+            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        set_state(&tx, &plan, to, reason)?;
+        tx.commit()?;
+        Ok(())
+    }
+}

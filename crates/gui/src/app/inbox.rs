@@ -3,7 +3,7 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, Window, div, linear_color_stop, linear_gradient, px};
+use gpui::{AnyElement, Context, SharedString, Window, div, linear_color_stop, linear_gradient};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_component::{h_flex, v_flex};
 use kartaro_core::{InboxItem, Status, age, now};
@@ -12,12 +12,16 @@ use super::detail::rich_text;
 use super::question::AnswerForm;
 use super::{KartaroApp, owner_chip, tooltip_text};
 use crate::theme;
+use crate::theme::px;
 
 impl KartaroApp {
     /// Makes the forms agree with the items of the feed. A new question makes a new form. An
-    /// item that leaves the feed (for example an answered question) drops its form.
+    /// item that leaves the feed (for example an answered question) drops its form. The search box
+    /// only hides items: their forms stay, so the text that the user typed stays too.
     pub(super) fn sync_inbox_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.inbox_forms.retain(|f| self.inbox.iter().any(|i| i.question.id == f.read(cx).comment_id));
+        if self.search.read(cx).value().trim().is_empty() {
+            self.inbox_forms.retain(|f| self.inbox.iter().any(|i| i.question.id == f.read(cx).comment_id));
+        }
         let app = cx.weak_entity();
         for item in &self.inbox {
             let known = self.inbox_forms.iter().any(|f| f.read(cx).comment_id == item.question.id);
@@ -33,8 +37,10 @@ impl KartaroApp {
     /// shows when nothing waits.
     pub(super) fn render_inbox(&self, cx: &mut Context<Self>) -> AnyElement {
         let bells = self.render_bell_items(cx);
+        let plans = self.render_plan_items(cx);
+        let notes = self.render_note_items(cx);
         let theme = cx.theme();
-        if self.inbox.is_empty() && bells.is_empty() {
+        if self.inbox.is_empty() && bells.is_empty() && plans.is_empty() && notes.is_empty() {
             let green = theme::hex(theme::GREEN);
             return v_flex()
                 .flex_1()
@@ -62,12 +68,14 @@ impl KartaroApp {
         h_flex()
             .flex_1()
             .h_full()
+            .min_w_0()
             .min_h_0()
             .justify_center()
             .child(
                 v_flex()
                     .id("inbox")
                     .w_full()
+                    .min_w_0()
                     .max_w(px(760.))
                     .h_full()
                     .min_h_0()
@@ -76,7 +84,9 @@ impl KartaroApp {
                     .py_1()
                     .overflow_y_scroll()
                     .children(bells)
-                    .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx))),
+                    .children(plans)
+                    .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx)))
+                    .children(notes),
             )
             .into_any_element()
     }

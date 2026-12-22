@@ -1,20 +1,21 @@
-//! The Agents page of Settings: Connect (G-40), the prompts of "Send to agent" (G-46) and the
-//! commands of "Run agent" (G-86, G-89).
+//! The Agents page of Settings: Connect (G-40) and the commands of "Run agent" (G-86, G-89).
 
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, ClipboardItem, Context, Window, div, px};
-use gpui_component::button::Button;
+use gpui::{AnyElement, ClipboardItem, Context, Window, div};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::Status;
-use kartaro_core::config::{self, AgentCommands, RunMode, TerminalApp};
+use kartaro_core::config::{self, AgentCommands, AgentDefaults, AgentOption, RunMode, TerminalApp};
 use kartaro_core::connect::{self, ConnectState, ConnectTarget};
+use kartaro_core::{AgentChoice, Status};
 
 use super::{choice, hint, page, rows, setting_row, settings_group};
-use crate::app::KartaroApp;
+use crate::app::{AgentMenu, AgentPicked, AgentPicker, KartaroApp, list_value};
 use crate::theme;
+use crate::theme::px;
 
 /// The result text of a registration command that runs.
 const RUNNING: &str = "Running…";
@@ -32,7 +33,7 @@ pub(in crate::app) struct AgentRow {
 }
 
 /// The agent name at the start of a row.
-fn name_cell(name: impl Into<gpui::SharedString>) -> impl IntoElement {
+pub(super) fn name_cell(name: impl Into<gpui::SharedString>) -> impl IntoElement {
     div().w(px(NAME_W)).flex_none().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(name.into())
 }
 
@@ -51,9 +52,10 @@ impl KartaroApp {
                 None => "Not found on PATH".to_string(),
             };
             let button = if found {
+                let connected = matches!(row.state, ConnectState::Connected);
                 Button::new(("connect-agent", i))
-                    .label("Connect")
-                    .outline()
+                    .label(if connected { "Reconnect" } else { "Connect" })
+                    .map(|b| if connected { b.ghost() } else { b.outline() })
                     .small()
                     .disabled(row.result.as_deref() == Some(RUNNING))
                     .on_click(cx.listener(move |this, _, _, cx| this.connect_agent(i, cx)))
@@ -93,31 +95,8 @@ impl KartaroApp {
             ))
             .child(rows(connect_rows, cx));
 
-        let mut prompts = vec![hint(
-            "The prompt of \"Send to agent\" in the task dialog. {ref} becomes the task reference. An empty field uses the default.",
-            cx,
-        )];
-        for (i, (agent, input)) in self.prompt_inputs.iter().enumerate() {
-            let name = agent.clone();
-            prompts.push(
-                h_flex()
-                    .gap_2()
-                    .py_1p5()
-                    .items_center()
-                    .child(name_cell(agent.clone()))
-                    .child(div().flex_1().min_w_0().child(Input::new(input)))
-                    .child(Button::new(("save-agent-prompt", i)).label("Save").outline().small().on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            let name = name.clone();
-                            this.save_agent_prompt(i, &name, cx);
-                        },
-                    )))
-                    .into_any_element(),
-            );
-        }
-
         let mut terminals = h_flex().gap_1();
-        for (i, app) in TerminalApp::ALL.into_iter().enumerate() {
+        for (i, app) in TerminalApp::ALL.iter().copied().enumerate() {
             terminals = terminals.child(
                 choice(("terminal-app", i), app.label(), self.config.gui.terminal_app == app)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_terminal_app(app, cx))),
@@ -125,31 +104,56 @@ impl KartaroApp {
         }
         let muted = cx.theme().muted_foreground;
         let column = |text: &'static str| div().flex_1().min_w_0().text_xs().text_color(muted).child(text);
+        // The custom agent is after the known agents. Its row also has "Remove" (G-97), and all the
+        // rows keep the same width for the buttons, so the columns align.
+        let known = config::RUN_AGENTS.len();
+        let buttons_w = px(if self.command_inputs.len() > known { 128. } else { 52. });
         let mut commands = v_flex().gap_1p5().py_2().child(
             h_flex()
                 .gap_2()
                 .child(div().w(px(NAME_W)).flex_none())
                 .child(column("In a terminal and in Kartaro"))
                 .child(column("Headless"))
-                .child(div().w(px(52.)).flex_none()),
+                .child(div().w(buttons_w).flex_none()),
         );
         for (i, (bin, terminal, headless)) in self.command_inputs.iter().enumerate() {
             let bin = bin.clone();
-            commands = commands.child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(name_cell(bin.clone()))
-                    .child(div().flex_1().min_w_0().child(Input::new(terminal)))
-                    .child(div().flex_1().min_w_0().child(Input::new(headless)))
-                    .child(
-                        Button::new(("save-agent-command", i))
-                            .label("Save")
-                            .outline()
-                            .small()
-                            .on_click(cx.listener(move |this, _, _, cx| this.save_agent_command(i, &bin, cx))),
-                    ),
-            );
+            let show_bin = bin.clone();
+            let show = Checkbox::new(("show-agent", i))
+                .label(bin.clone())
+                .checked(!self.config.hidden_agents.contains(&bin))
+                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                    this.config.show_agent(&show_bin, *checked);
+                    this.save_config(cx);
+                    cx.notify();
+                }));
+            commands =
+                commands.child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().w(px(NAME_W)).flex_none().child(show))
+                        .child(div().flex_1().min_w_0().child(Input::new(terminal)))
+                        .child(div().flex_1().min_w_0().child(Input::new(headless)))
+                        .child(
+                            h_flex()
+                                .w(buttons_w)
+                                .flex_none()
+                                .gap_1()
+                                .child(
+                                    Button::new(("save-agent-command", i)).label("Save").outline().small().on_click(
+                                        cx.listener(move |this, _, _, cx| this.save_agent_command(i, &bin, cx)),
+                                    ),
+                                )
+                                .when(i >= known, |row| {
+                                    row.child(
+                                        Button::new("remove-custom-agent").label("Remove").ghost().small().on_click(
+                                            cx.listener(|this, _, window, cx| this.remove_custom_agent(window, cx)),
+                                        ),
+                                    )
+                                }),
+                        ),
+                );
         }
         let custom = h_flex().gap_2().child(div().w(px(200.)).child(Input::new(&self.custom_agent_input))).child(
             Button::new("save-custom-agent")
@@ -163,7 +167,7 @@ impl KartaroApp {
                 setting_row("Terminal app", Some("The app of \"In terminal\"."), terminals, cx),
                 v_flex()
                     .child(hint(
-                        "The commands of \"Run agent\". {prompt} becomes the prompt of the agent. An empty field uses the default.",
+                        "The commands of \"Run agent\". {prompt} becomes the prompt of the agent. {agent}, {model} and {effort} become the selected options. An empty field uses the default. Clear a checkbox to hide the agent in the menus and the commands.",
                         cx,
                     ))
                     .child(commands)
@@ -178,44 +182,153 @@ impl KartaroApp {
             cx,
         );
 
-        let mut groups = vec![settings_group(IconName::Bot.into(), "Connect", connect, cx)];
-        if !self.prompt_inputs.is_empty() {
-            groups.push(settings_group(
-                gpui_kit_assets::IconName::MessageSquare.into(),
-                "Send to agent",
-                rows(prompts, cx),
-                cx,
+        let mut grace = h_flex().gap_1();
+        for s in [5, 10, 30, 60] {
+            grace = grace.child(choice(("stop-grace", s), format!("{s} s"), self.config.stop_grace_s == s).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.config.stop_grace_s = s;
+                    this.save_config(cx);
+                    cx.notify();
+                }),
             ));
         }
-        groups.push(settings_group(gpui_kit_assets::IconName::Rocket.into(), "Run agent", run, cx));
-        page(groups)
-    }
-
-    /// Loads one prompt field per agent of the board (G-46).
-    pub(in crate::app) fn refresh_prompt_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let agents = self.agent_names.clone();
-        self.prompt_inputs = agents
-            .into_iter()
-            .map(|agent| {
-                let text = self.config.prompt_for(&agent);
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Prompt for {ref}"));
-                input.update(cx, |s, cx| s.set_value(text, window, cx));
-                (agent, input)
-            })
-            .collect();
-    }
-
-    /// Saves the prompt of the agent at `index` in `config.toml` (G-46).
-    fn save_agent_prompt(&mut self, index: usize, agent: &str, cx: &mut Context<Self>) {
-        let Some((_, input)) = self.prompt_inputs.get(index) else { return };
-        let text = input.read(cx).value().trim().to_string();
-        if text.is_empty() {
-            self.config.agent_prompts.remove(agent);
-        } else {
-            self.config.agent_prompts.insert(agent.to_string(), text);
+        let mut quiet = h_flex().gap_1();
+        for (minutes, label) in [(5, "5 min"), (15, "15 min"), (30, "30 min"), (60, "1 hour"), (0, "Never")] {
+            let picked = self.config.quiet_minutes == minutes;
+            quiet = quiet.child(choice(("quiet-minutes", minutes), label, picked).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.config.quiet_minutes = minutes;
+                    this.save_config(cx);
+                    cx.notify();
+                },
+            )));
         }
+        let mut stash = h_flex().gap_1();
+        for (days, label) in [(1, "1 day"), (7, "7 days"), (30, "30 days"), (0, "Never")] {
+            let picked = self.config.merge_stash_days == days;
+            stash = stash.child(choice(("stash-days", days), label, picked).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.config.merge_stash_days = days;
+                    this.save_config(cx);
+                    cx.notify();
+                },
+            )));
+        }
+        let cleanup = rows(
+            [
+                setting_row(
+                    "Warn when quiet for",
+                    Some(
+                        "A headless agent of the workflow with no output and no change on its card. It does not stop.",
+                    ),
+                    quiet,
+                    cx,
+                ),
+                setting_row(
+                    "Force stop after",
+                    Some("A cancelled headless agent has this time to end. Then Kartaro kills it."),
+                    grace,
+                    cx,
+                ),
+                setting_row(
+                    "Delete stashed changes after",
+                    Some("Changes in a worktree during the check of a merge go to git stash. Your own entries stay."),
+                    stash,
+                    cx,
+                ),
+            ],
+            cx,
+        );
+
+        page([
+            settings_group(IconName::Bot.into(), "Connect", connect, cx),
+            settings_group(IconName::Settings2.into(), "Defaults", self.defaults_group(cx), cx),
+            settings_group(gpui_kit_assets::IconName::Rocket.into(), "Run agent", run, cx),
+            settings_group(gpui_kit_assets::IconName::Clock.into(), "Stop and clean up", cleanup, cx),
+        ])
+    }
+
+    /// The agent, and the options of each CLI, when the user selects nothing else (P-44).
+    fn defaults_group(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.config.default_agent();
+        let agents = h_flex().gap_1().flex_wrap().children(self.config.run_agents().into_iter().enumerate().map(
+            |(i, (bin, name))| {
+                choice(("default-agent", i), name, bin == current).on_click(cx.listener(move |this, _, _, cx| {
+                    this.config.default_agent = bin.clone();
+                    this.save_config(cx);
+                    cx.notify();
+                }))
+            },
+        ));
+        let mut items = vec![
+            super::setting_block(
+                "Default agent",
+                Some("The plan starts with it. The stages of a workflow with \"Default agent\" use it."),
+                agents,
+                cx,
+            ),
+            hint(
+                "The options of each CLI. The plans, the workflows and \"Run agent\" use them. A profile is an agent \
+                 that you made in the CLI, for example with \"opencode agent create\".",
+                cx,
+            ),
+        ];
+        for (bin, picker) in &self.default_pickers {
+            if self.config.hidden_agents.contains(bin) {
+                continue;
+            }
+            let d = self.config.agent_defaults.get(bin).cloned().unwrap_or_default();
+            let saved = AgentChoice { agent: bin.clone(), model: d.model, effort: d.effort, profile: d.profile };
+            picker.update(cx, |p, cx| p.sync(&saved, None, None, cx));
+            let takes = [AgentOption::Profile, AgentOption::Model, AgentOption::Effort]
+                .into_iter()
+                .any(|o| self.config.takes(bin, o, None));
+            items.push(
+                h_flex()
+                    .gap_2()
+                    .py_1p5()
+                    .child(name_cell(self.agent_label(bin)))
+                    .child(div().flex_1().min_w_0().when(takes, |d| d.child(picker.clone())).when(!takes, |d| {
+                        d.child(hint("Write {agent}, {model} or {effort} in its command to select them.", cx))
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if !self.config.custom_agent.is_empty() {
+            let save = Button::new("save-custom-models").label("Save").outline().small();
+            let save = save.on_click(cx.listener(|this, _, _, cx| this.save_custom_models(cx)));
+            let field =
+                h_flex().gap_2().child(div().w(px(260.)).child(Input::new(&self.custom_models_input))).child(save);
+            let text = "Optional. The names for the list, with commas. Kartaro cannot ask this CLI.";
+            items.push(setting_row(format!("Models of {}", self.config.custom_agent), Some(text), field, cx));
+        }
+        rows(items, cx)
+    }
+
+    fn save_defaults(&mut self, choice: &AgentChoice, cx: &mut Context<Self>) {
+        let d = self.config.agent_defaults.entry(choice.agent.clone()).or_default();
+        (d.profile, d.model, d.effort) = (choice.profile.clone(), choice.model.clone(), choice.effort.clone());
+        self.clean_defaults(&choice.agent);
         self.save_config(cx);
         cx.notify();
+    }
+
+    fn save_custom_models(&mut self, cx: &mut Context<Self>) {
+        let bin = self.config.custom_agent.clone();
+        let models = list_value(&self.custom_models_input, cx);
+        self.config.agent_defaults.entry(bin.clone()).or_default().models = models;
+        self.clean_defaults(&bin);
+        // The next list shows the new names.
+        self.agent_lists.retain(|(_, agent, _), _| *agent != bin);
+        self.save_config(cx);
+        self.notice("Saved the models", cx);
+    }
+
+    /// `config.toml` keeps no empty section.
+    fn clean_defaults(&mut self, bin: &str) {
+        if self.config.agent_defaults.get(bin) == Some(&AgentDefaults::default()) {
+            self.config.agent_defaults.remove(bin);
+        }
     }
 
     /// Loads the "Run agent" command fields: one pair for each agent CLI (G-86).
@@ -232,7 +345,7 @@ impl KartaroApp {
         };
         self.command_inputs = self
             .config
-            .run_agents()
+            .all_agents()
             .into_iter()
             .map(|(bin, _)| {
                 let (terminal, headless) =
@@ -240,7 +353,16 @@ impl KartaroApp {
                 (bin, terminal, headless)
             })
             .collect();
+        self.default_pickers.clear();
+        for (bin, _) in self.config.all_agents() {
+            let picker = AgentPicker::new(AgentMenu::Fixed, window, cx);
+            cx.subscribe_in(&picker, window, |this, _, AgentPicked(choice), _, cx| this.save_defaults(choice, cx))
+                .detach();
+            self.default_pickers.push((bin, picker));
+        }
         let custom = self.config.custom_agent.clone();
+        let models = self.config.agent_defaults.get(&custom).map(|d| d.models.join(", ")).unwrap_or_default();
+        self.custom_models_input.update(cx, |s, cx| s.set_value(models, window, cx));
         self.custom_agent_input.update(cx, |s, cx| s.set_value(custom, window, cx));
     }
 
@@ -250,6 +372,14 @@ impl KartaroApp {
         self.save_config(cx);
         self.refresh_command_inputs(window, cx);
         self.notice("Saved the custom agent", cx);
+    }
+
+    /// Removes the custom agent and its command fields (G-97).
+    fn remove_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.remove_custom_agent();
+        self.save_config(cx);
+        self.refresh_command_inputs(window, cx);
+        self.notice("Removed the custom agent", cx);
     }
 
     /// Saves the "Run agent" commands of the CLI at `index` in `config.toml` (G-86).
@@ -278,7 +408,7 @@ impl KartaroApp {
     /// Reads the PATH and the state of the agent CLIs of "Connect" for Settings → Agents (G-40).
     /// The reads run in the background, because the login shell can take one second or more.
     pub(in crate::app) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
-        let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+        let exe = connect::kartaro_exe().ok();
         let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro").to_string();
         cx.spawn(async move |this, cx| {
             let rows = cx
@@ -328,7 +458,7 @@ impl KartaroApp {
         cx.notify();
         let path = connect::login_shell_path().to_string();
         cx.spawn(async move |this, cx| {
-            let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+            let exe = connect::kartaro_exe().ok();
             let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro").to_string();
             let job = target.clone();
             let output = cx.background_spawn(async move { connect::register(&job, &bin, &exe, &path) }).await;

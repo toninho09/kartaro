@@ -1,3 +1,6 @@
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use kartaro_core::Status;
 use kartaro_core::config::{self, Config, GuiConfig, MenuBarFormat, ThemeChoice};
 use std::path::PathBuf;
@@ -165,6 +168,8 @@ fn save_then_load() {
     cfg.gui.window_y = Some(20.0);
     cfg.gui.window_width = Some(1200.0);
     cfg.gui.window_height = Some(800.0);
+    cfg.gui.floating_x = Some(30.0);
+    cfg.gui.floating_y = Some(40.0);
     cfg.gui.last_view = Some("project:api".into());
     cfg.gui.menubar_format = MenuBarFormat::Name;
     config::save(&d, &cfg).unwrap();

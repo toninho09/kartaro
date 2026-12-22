@@ -7,7 +7,7 @@
   Change the channel to `stable` when Rust 1.101 is released.
 - The GUI uses the `runtime_shaders` feature of `gpui_platform`. The Metal shaders compile when the app starts, so the build does not need Xcode.
   With Xcode installed (the `metal` tool), you can remove the feature. Then the start is faster.
-- macOS only.
+- macOS or Linux (G-95). The CI and the release build run on the two systems (T-14).
 
 ## Build profiles (`Cargo.toml`)
 
@@ -28,21 +28,40 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+Clippy uses its default rules and the rules of `[workspace.lints.clippy]` in `Cargo.toml` (T-17):
+
+| Rule | It finds |
+|---|---|
+| `unwrap_used` | `unwrap()` outside the tests. Return the error, use `let … else`, or use `expect` with the reason why it cannot fail. |
+| `dbg_macro`, `todo` | Code that is not finished. |
+| `redundant_clone` | A `clone()` that is not necessary. This rule can be wrong: then add `#[allow(clippy::redundant_clone, reason = "…")]` to the line. |
+
+A new crate needs `[lints] workspace = true`. A new test file with helper functions needs `#![allow(clippy::unwrap_used)]`.
+
+`make deny` checks the dependencies with `cargo-deny` (`cargo install cargo-deny --locked`) and `deny.toml`: known security problems, crates with no maintainer, licenses and sources. It is not a part of `make check`, because it needs the network and a new report can make it fail with no change in the code. Run it when you change a dependency. When a new license appears, ask the human before you add it to `deny.toml`.
+
 `make` with no target lists all targets (`test-core`, `test-mcp`, `test-cli`, `build`, `run`, `seed`, `perf`, ...).
 `make test-cli` runs only the tests of the CLI (`-p kartaro`). It builds the binary, thus the GUI.
 Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your real board.
 
 ## CI (GitHub Actions)
 
-`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). The job runs on `macos-latest`, because the GUI uses AppKit. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
+`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). A second job runs `make deny` on Ubuntu (T-17). The first job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14). On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
+
+## Linux packages
+
+`scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.
 
 ## Tests
 
 | File | Covers |
 |---|---|
 | `crates/core/tests/service.rs` | Rules 1–7, concurrent claim (8 threads, one winner), owner rules, dependencies, events, `task_by_id`. |
+| `crates/core/tests/merge.rs` | Rule 20: merge, squash, conflict, base branch, deletion of the branch. |
+| `crates/core/tests/workflow.rs` | Rule 19: starts, limits, reviews, cancel, worktrees. |
+| `crates/core/tests/backup.rs` | Daily copies, restore with an open connection, damaged database. |
 | `crates/core/src/filter.rs` (unit) | Search parser. |
 | `crates/core/src/repo.rs` (unit) | Remote normalization. |
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |
@@ -59,36 +78,43 @@ kartaro                 # GUI
 
 ## Screenshots
 
+On Linux, the screenshots need an X server: X11, or XWayland in a Wayland session (T-18). `make docs-shots` also needs ImageMagick there.
+
 Use screenshots to check the GUI and to update the docs. Agents can read the PNG files.
 
 ```sh
 make shot                          # PNG of the GUI with the data in KHOME → screenshots/kartaro.png
 make shot OPEN=api#1 OUT=/tmp/a.png  # open a task dialog first
 make shot ACTIVITY=1 OUT=/tmp/a.png # open the activity panel first
-make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 14 names
+make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 26 names
 ```
 
 The names are `board`, `task`, `code`, `settings`, `waiting`, `group` (swimlanes by priority), `filter` (the
 filter chips), `select` (the selection bar), `quick-add`, `help` (the shortcuts), `my-tasks`, `palette`, `activity`
 and `code-image` (an image of a code round large).
 
+The names of the team are `team-board` (a project with plans and a workflow at work), `agents` (the view Agents),
+`workflow` (the page Workflow), `plan-goal` (the dialog of the goal), `plan` (the page of a draft), `plans` (the tab
+Plans), `plan-progress` (the progress of a plan), `costs` (the tab Costs), `schedules`, `schedules-month` (the
+calendar), `team-task` (a card at work in the workflow) and `team-code` (the code panel with the notes of a reviewer).
+
 The images of `docs/images` have a width of 1400 px. `scripts/docs-shots.sh` resamples them with `sips` after the capture:
 the capture has 2800 px and up to 4.8 MB, too heavy for a page of GitHub. The capture of the quick-add window is
 smaller (840 px), so the script does not resample it.
 
-- The `screenshot` cargo feature (`crates/gui`, `crates/cli`) enables `gpui/test-support`, because `Window::render_to_image` is only in that feature. Do not use it for releases.
+- The `screenshot` cargo feature (`crates/gui`, `crates/cli`) enables `gpui/test-support`, because `Window::render_to_image` is only in that feature. On Linux it also adds `x11rb`. Do not use it for releases.
 - The first build with the feature compiles GPUI again (about 2 minutes). Cargo keeps both builds, so later builds are fast.
-- `scripts/docs-shots.sh` holds the sample data. Change it when the docs need other states.
+- `scripts/docs-shots.sh` holds the sample data of the project `api`. `scripts/docs-team-seed.py` makes the data of the team in the project `checkout`: the plans, the runs of the workflow, the schedules, the conversations with their cost and a small git repository with two branches for the code rounds. Change them when the docs need other states.
 - `screenshots/` is in `.gitignore`. `docs/images/` is not.
 
 ## Performance runs
 
 ```sh
 make perf N=5000        # release build, 5,000 cards, time to the first frame
-scripts/perf.py target/release/kartaro /tmp/kartaro-perf --runs 5 --writes 10
+scripts/perf.py target/release/kartaro /tmp/kartaro-perf-new --runs 5 --writes 10
 ```
 
-`scripts/perf.py` starts the GUI some times and prints: the time from the process start to the first frame on the screen, the frame intervals and the CPU of a scroll of 3 s, the memory and the CPU of the idle GUI, and the time from a write of another process to the reload of the GUI. The first run after a build is slow. Read the other runs.
+`scripts/perf.py` starts the GUI some times and prints: the time from the process start to the first frame on the screen, the frame intervals and the CPU of a scroll of 3 s, the memory and the CPU of the idle GUI, and the time from a write of another process to the reload of the GUI. The home folder must not exist: the script does not delete it. The first run after a build is slow. Read the other runs.
 
 Targets (T-01): first frame < 100 ms, 120 fps with 5,000 cards, agent change visible < 250 ms, idle RAM < 60 MB.
 See [pending.md](pending.md) for the current numbers.
@@ -103,5 +129,5 @@ See [pending.md](pending.md) for the current numbers.
 
 1. Add the method to `Service` in `crates/core/src/service.rs`, with the rules and an event.
 2. Add a test in `crates/core/tests/service.rs`.
-3. Add the tool in `crates/mcp/src/lib.rs` with `#[tool(description = "...")]`. Keep the reply short text (use `format.rs`).
+3. Add the tool in `crates/mcp/src/lib.rs` with `#[tool(description = "...")]`. Give it an `output_schema`. Return a `Reply` with a short text (`format.rs`) and the same data (`output.rs`).
 4. Add the tool to [mcp.md](mcp.md).

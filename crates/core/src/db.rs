@@ -255,7 +255,273 @@ CREATE TRIGGER tasks_status_update BEFORE UPDATE OF status ON tasks
 WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'archived')
 BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
 "#,
+    // 25: the workflow of a project and the runs that it starts (P-32).
+    r#"
+ALTER TABLE projects ADD COLUMN workflow TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE runs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    rule       TEXT NOT NULL,
+    entry      INTEGER NOT NULL,
+    agent      TEXT NOT NULL,
+    mode       TEXT NOT NULL,
+    prompt     TEXT NOT NULL,
+    state      TEXT NOT NULL,
+    reason     TEXT NOT NULL DEFAULT '',
+    folder     TEXT,
+    branch     TEXT,
+    verdict    TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER
+);
+CREATE INDEX runs_task ON runs(task_id, id);
+CREATE UNIQUE INDEX runs_active ON runs(task_id) WHERE state IN ('queued', 'starting', 'running', 'waiting');
+"#,
+    // 26: the merge of the branch of a card (P-34).
+    r#"
+ALTER TABLE projects ADD COLUMN merge_prefs TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE merges (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id       INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    branch        TEXT NOT NULL,
+    branch_commit TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    merge_commit  TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    delete_branch INTEGER NOT NULL,
+    created_at    INTEGER NOT NULL
+);
+CREATE INDEX merges_task ON merges(task_id, id);
+"#,
+    // 27: the plans of the agents (P-35).
+    r#"
+CREATE TABLE plans (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal       TEXT NOT NULL,
+    agent      TEXT NOT NULL,
+    state      TEXT NOT NULL,
+    items      TEXT NOT NULL DEFAULT '[]',
+    revision   INTEGER NOT NULL DEFAULT 0,
+    reason     TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+"#,
+    // 28: the draft with the changes of the human, and the request to the agent (P-36).
+    r#"
+ALTER TABLE plans ADD COLUMN edits TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN asked TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN previous TEXT NOT NULL DEFAULT '[]';
+"#,
+    // 29: the decisions of a plan, and the plan of each card (P-37). `plan_item` is the position from 1.
+    r#"
+ALTER TABLE plans ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL;
+ALTER TABLE tasks ADD COLUMN plan_item INTEGER;
+CREATE INDEX idx_tasks_plan ON tasks(plan_id) WHERE plan_id IS NOT NULL;
+"#,
+    // 30: the conversations of the agents (P-39). `session` is empty when Kartaro does not know the ID.
+    r#"
+CREATE TABLE agent_sessions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id     INTEGER REFERENCES runs(id) ON DELETE CASCADE,
+    plan_id    INTEGER REFERENCES plans(id) ON DELETE CASCADE,
+    agent      TEXT NOT NULL,
+    session    TEXT NOT NULL,
+    folder     TEXT NOT NULL,
+    closed     INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER,
+    CHECK ((run_id IS NULL) <> (plan_id IS NULL))
+);
+CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
+"#,
+    // 31: the time, the tokens and the cost of a conversation (P-40). NULL: not known.
+    r#"
+ALTER TABLE agent_sessions ADD COLUMN work_secs INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN input INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN output INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN cache_read INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN cache_write INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN cost REAL;
+"#,
+    // 32: the agent of one card and the model of a run (P-41). NULL and '': the workflow or the CLI decides.
+    r#"
+ALTER TABLE tasks ADD COLUMN agent TEXT;
+ALTER TABLE tasks ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN model TEXT NOT NULL DEFAULT '';
+"#,
+    // 33: the check of a merge (P-42): '', 'passed' or 'failed' (the human merged all the same).
+    r#"
+ALTER TABLE merges ADD COLUMN check_result TEXT NOT NULL DEFAULT '';
+"#,
+    // 34: the memory of a project (P-43). `pending` = 1: the human did not accept the note yet.
+    r#"
+CREATE TABLE project_notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    body       TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    pending    INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX project_notes_project ON project_notes(project_id);
+"#,
+    // 35: the effort and the agent profile of a card, a run and a plan (P-44). '': the default.
+    r#"
+ALTER TABLE tasks ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN profile TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN profile TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN profile TEXT NOT NULL DEFAULT '';
+"#,
+    // 36: a conversation of "Run agent" belongs to a task (P-45). SQLite cannot change a CHECK, so the table is new.
+    r#"
+CREATE TABLE agent_sessions_new (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id      INTEGER REFERENCES runs(id) ON DELETE CASCADE,
+    plan_id     INTEGER REFERENCES plans(id) ON DELETE CASCADE,
+    task_id     INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    agent       TEXT NOT NULL,
+    session     TEXT NOT NULL,
+    folder      TEXT NOT NULL,
+    closed      INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER,
+    work_secs   INTEGER,
+    input       INTEGER,
+    output      INTEGER,
+    cache_read  INTEGER,
+    cache_write INTEGER,
+    cost        REAL,
+    CHECK ((run_id IS NOT NULL) + (plan_id IS NOT NULL) + (task_id IS NOT NULL) = 1)
+);
+INSERT INTO agent_sessions_new (id, run_id, plan_id, agent, session, folder, closed, created_at, started_at, ended_at,
+    work_secs, input, output, cache_read, cache_write, cost)
+SELECT id, run_id, plan_id, agent, session, folder, closed, created_at, started_at, ended_at,
+    work_secs, input, output, cache_read, cache_write, cost FROM agent_sessions;
+DROP TABLE agent_sessions;
+ALTER TABLE agent_sessions_new RENAME TO agent_sessions;
+CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
+CREATE INDEX agent_sessions_task ON agent_sessions(task_id) WHERE task_id IS NOT NULL;
+"#,
+    // 37: the schedules of a project and their starts (P-47). `action` and `timing` are JSON.
+    r#"
+CREATE TABLE schedules (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    action     TEXT NOT NULL,
+    timing     TEXT NOT NULL,
+    catch_up   INTEGER NOT NULL,
+    overlap    INTEGER NOT NULL,
+    next_at    INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX schedules_project ON schedules(project_id);
+CREATE INDEX schedules_next ON schedules(next_at) WHERE next_at IS NOT NULL;
+CREATE TABLE schedule_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+    due_at      INTEGER NOT NULL,
+    state       TEXT NOT NULL,
+    reason      TEXT NOT NULL DEFAULT '',
+    task_id     INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    agent       TEXT NOT NULL DEFAULT '',
+    model       TEXT NOT NULL DEFAULT '',
+    effort      TEXT NOT NULL DEFAULT '',
+    profile     TEXT NOT NULL DEFAULT '',
+    prompt      TEXT NOT NULL DEFAULT '',
+    folder      TEXT,
+    created_at  INTEGER NOT NULL,
+    started_at  INTEGER,
+    ended_at    INTEGER
+);
+CREATE INDEX schedule_runs_schedule ON schedule_runs(schedule_id);
+CREATE INDEX schedule_runs_task ON schedule_runs(task_id) WHERE task_id IS NOT NULL;
+"#,
+    // 38: an interval has a start (P-48). The next start does not change.
+    r#"
+UPDATE schedules
+SET timing = json_object('every', json_object('hours', json_extract(timing, '$.every'),
+                                              'start', coalesce(next_at, created_at)))
+WHERE json_type(timing, '$.every') = 'integer';
+"#,
+    // 39: a conversation belongs to a project (P-52), so its cost stays when the card, the plan or the
+    // start of a schedule goes away. SQLite cannot change a CHECK, so the table is new.
+    r#"
+CREATE TABLE agent_sessions_new (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id      INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    run_id          INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+    plan_id         INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+    task_id         INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    schedule_run_id INTEGER REFERENCES schedule_runs(id) ON DELETE SET NULL,
+    agent           TEXT NOT NULL,
+    session         TEXT NOT NULL,
+    folder          TEXT NOT NULL,
+    closed          INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL,
+    started_at      INTEGER NOT NULL,
+    ended_at        INTEGER,
+    work_secs       INTEGER,
+    input           INTEGER,
+    output          INTEGER,
+    cache_read      INTEGER,
+    cache_write     INTEGER,
+    cost            REAL,
+    CHECK ((run_id IS NOT NULL) + (plan_id IS NOT NULL) + (task_id IS NOT NULL) + (schedule_run_id IS NOT NULL) <= 1)
+);
+INSERT INTO agent_sessions_new (id, project_id, kind, run_id, plan_id, task_id, agent, session, folder, closed,
+    created_at, started_at, ended_at, work_secs, input, output, cache_read, cache_write, cost)
+SELECT s.id, COALESCE(t.project_id, l.project_id),
+    CASE WHEN s.run_id IS NOT NULL THEN 'run' WHEN s.plan_id IS NOT NULL THEN 'plan' ELSE 'task' END,
+    s.run_id, s.plan_id, s.task_id, s.agent, s.session, s.folder, s.closed,
+    s.created_at, s.started_at, s.ended_at, s.work_secs, s.input, s.output, s.cache_read, s.cache_write, s.cost
+FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN tasks t ON t.id = COALESCE(r.task_id, s.task_id)
+    LEFT JOIN plans l ON l.id = s.plan_id;
+DROP TABLE agent_sessions;
+ALTER TABLE agent_sessions_new RENAME TO agent_sessions;
+CREATE INDEX agent_sessions_project ON agent_sessions(project_id);
+CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
+CREATE INDEX agent_sessions_task ON agent_sessions(task_id) WHERE task_id IS NOT NULL;
+CREATE INDEX agent_sessions_schedule ON agent_sessions(schedule_run_id) WHERE schedule_run_id IS NOT NULL;
+"#,
+    // 40: the wait for the usage limit of an agent CLI (P-56). `resume_at` is on a queued run that
+    // Kartaro starts again by itself.
+    r#"
+ALTER TABLE runs ADD COLUMN resume_at INTEGER;
+CREATE TABLE agent_limits (
+    agent TEXT PRIMARY KEY,
+    until INTEGER NOT NULL
+);
+"#,
+    // 41: the changes of a code round since the round before it, and the state of a line note (P-58).
+    r#"
+ALTER TABLE code_rounds ADD COLUMN from_sha TEXT;
+ALTER TABLE code_rounds ADD COLUMN to_sha TEXT;
+ALTER TABLE code_rounds ADD COLUMN since_patch TEXT;
+ALTER TABLE comments ADD COLUMN resolved_at INTEGER;
+ALTER TABLE comments ADD COLUMN resolved_by TEXT;
+"#,
 ];
+
+/// The version of the schema that this program writes.
+pub(crate) fn schema_version() -> usize {
+    MIGRATIONS.len()
+}
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
 pub fn home_dir() -> PathBuf {
@@ -308,7 +574,8 @@ fn configure(conn: &Connection) -> Result<(), Error> {
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
-         PRAGMA temp_store = MEMORY;",
+         PRAGMA temp_store = MEMORY;
+         PRAGMA journal_size_limit = 4194304;",
     )?;
     Ok(())
 }
@@ -502,5 +769,67 @@ mod tests {
         let edited_at: Option<i64> =
             conn.query_row("SELECT edited_at FROM comments WHERE id = 1", [], |r| r.get(0)).unwrap();
         assert_eq!(edited_at, None);
+    }
+
+    #[test]
+    fn migration_37_adds_schedules_and_keeps_tasks() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..36].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 36).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 1);
+             INSERT INTO tasks (project_id, number, title, status, position, created_by, created_at, updated_at)
+             VALUES (1, 1, 'a', 'todo', 1, 'human', 0, 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let count = |table: &str| -> i64 {
+            conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((count("tasks"), count("schedules"), count("schedule_runs")), (1, 0, 0));
+    }
+
+    #[test]
+    fn migration_39_gives_a_conversation_its_project() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..38].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 38).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 1), (2, 'web', 'Web', 2);
+             INSERT INTO tasks (id, project_id, number, title, status, position, created_by, created_at, updated_at)
+             VALUES (1, 1, 1, 'a', 'todo', 1, 'human', 0, 0);
+             INSERT INTO plans (id, project_id, goal, agent, state, created_at, updated_at) VALUES (5, 2, 'g', 'pi', 'x', 0, 0);
+             INSERT INTO agent_sessions (id, plan_id, task_id, agent, session, folder, created_at, started_at, cost)
+             VALUES (3, NULL, 1, 'pi', 's', '/', 7, 7, 0.5), (4, 5, NULL, 'pi', 't', '/', 8, 8, NULL);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let mut stmt = conn.prepare("SELECT id, project_id, kind, cost FROM agent_sessions ORDER BY id").unwrap();
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        let rows: Vec<(i64, i64, String, Option<f64>)> = rows.map(Result::unwrap).collect();
+        assert_eq!(rows, [(3, 1, "task".into(), Some(0.5)), (4, 2, "plan".into(), None)]);
+    }
+
+    #[test]
+    fn migration_38_gives_an_interval_a_start() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..37].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 37).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 1);
+             INSERT INTO schedules (project_id, name, action, timing, next_at, catch_up, overlap, created_at, updated_at)
+             VALUES (1, 'a', '{}', '{"every":24}', 500, 1, 0, 7, 7), (1, 'b', '{}', '{"every":2}', NULL, 1, 0, 7, 7),
+                    (1, 'c', '{}', '{"once":9}', 9, 1, 0, 7, 7);"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let mut rows = conn.prepare("SELECT timing FROM schedules ORDER BY id").unwrap();
+        let timings: Vec<crate::Timing> = rows
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|text| serde_json::from_str(&text.unwrap()).unwrap())
+            .collect();
+        let every = |hours, start| crate::Timing::Every { hours, start };
+        assert_eq!(timings, [every(24, 500), every(2, 7), crate::Timing::Once(9)]);
     }
 }

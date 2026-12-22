@@ -106,7 +106,7 @@ def main():
     home = os.path.abspath(args.home)
 
     if os.path.exists(home):
-        subprocess.run(["rm", "-rf", home], check=True)
+        sys.exit(f"{home} exists; give a folder that does not exist")
     env = dict(os.environ, KARTARO_HOME=home)
     t = now_us()
     subprocess.run([binary, "dev", "seed", str(args.cards)], env=env, check=True, stdout=subprocess.DEVNULL)

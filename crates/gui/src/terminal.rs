@@ -110,6 +110,10 @@ pub struct TerminalSession {
     /// The project key of a "Run agent" in Kartaro, for a task or a project (G-91). `None` for
     /// a free shell.
     pub project: Option<String>,
+    /// The plan that the agent makes in this terminal (P-35).
+    pub plan: Option<i64>,
+    /// The saved conversation of "Run agent" that runs here (P-45).
+    pub conversation: Option<i64>,
     /// The title that the program sets (OSC 0 or 2).
     pub program_title: Option<String>,
     /// The program rang the bell. Input of the user or a click on the item clears it (G-88).
@@ -187,6 +191,8 @@ impl TerminalSession {
             exit_code: None,
             reference: None,
             project: None,
+            plan: None,
+            conversation: None,
             program_title: None,
             bell: false,
             visible: false,
@@ -305,6 +311,9 @@ impl TerminalSession {
         if self.exit_code.is_none() {
             self.exit_code = Some(code);
             self.idle_timer = None;
+            // Drop the PTY now. Its drop sends SIGHUP to the process ID, and the system can give
+            // this ID to a different process later. The text of the terminal stays.
+            drop(self.shutdown());
             cx.emit(TerminalEvent::Changed);
             cx.notify();
         }
@@ -334,6 +343,21 @@ impl TerminalSession {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
+        // Linux uses ctrl-shift-c and ctrl-shift-v, because ctrl-c is a key of the shell (G-95).
+        #[cfg(not(target_os = "macos"))]
+        if ks.modifiers.control && ks.modifiers.shift {
+            match ks.key.to_ascii_lowercase().as_str() {
+                "v" => {
+                    self.paste(cx);
+                    return cx.stop_propagation();
+                }
+                "c" => {
+                    self.copy(cx);
+                    return cx.stop_propagation();
+                }
+                _ => {}
+            }
+        }
         if ks.modifiers.platform {
             match ks.key.as_str() {
                 "v" => self.paste(cx),
@@ -358,10 +382,36 @@ impl TerminalSession {
         self.input(paste_bytes(&text, bracketed), cx);
     }
 
+    /// Writes one line to the program as a paste, then Enter. Enter comes a moment later: a program
+    /// can read an Enter in the same block as a part of the paste.
+    pub fn send_line(&mut self, text: &str, cx: &mut Context<Self>) {
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
+        self.input(paste_bytes(&line, bracketed), cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let _ = this.update(cx, |this, cx| this.input(b"\r".to_vec(), cx));
+        })
+        .detach();
+    }
+
     fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.term.lock().selection_to_string() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
+    }
+
+    /// The last line with text on the screen, for the "Agents" view (G-110).
+    pub fn last_line(&self) -> Option<String> {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let (lines, cols) = (term.screen_lines() as i32, term.columns());
+        (0..lines).rev().find_map(|line| {
+            let row = &grid[Line(line)];
+            let text: String = (0..cols).map(|c| row[Column(c)].c).collect();
+            // A line of only frame characters says nothing.
+            text.chars().any(char::is_alphanumeric).then(|| text.trim().to_string())
+        })
     }
 
     /// The grid point and the cell side under a window position.
@@ -424,18 +474,14 @@ impl TerminalSession {
             return;
         }
         self.scroll_rest -= lines as f32;
-        let mode = *self.term.lock().mode();
-        if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
-            // A full screen program (less, vim) gets arrow keys.
-            let key: &[u8] = match (lines > 0, mode.contains(TermMode::APP_CURSOR)) {
-                (true, true) => b"\x1bOA",
-                (true, false) => b"\x1b[A",
-                (false, true) => b"\x1bOB",
-                (false, false) => b"\x1b[B",
-            };
-            self.write(key.repeat(lines.unsigned_abs() as usize));
-        } else {
-            self.term.lock().scroll_display(Scroll::Delta(lines));
+        let (mode, offset) = {
+            let term = self.term.lock();
+            (*term.mode(), term.grid().display_offset() as i32)
+        };
+        let (point, _) = self.grid_point(event.position);
+        match wheel_bytes(mode, lines, point.column.0, (point.line.0 + offset).max(0) as usize) {
+            Some(bytes) => self.write(bytes),
+            None => self.term.lock().scroll_display(Scroll::Delta(lines)),
         }
         cx.notify();
     }
@@ -787,12 +833,37 @@ fn trim_runs(runs: Vec<TextRun>, len: usize) -> Vec<TextRun> {
 /// The bytes of a paste. With bracketed paste mode the program gets the text between markers.
 fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     if bracketed {
-        // The text must not end the paste early.
-        let clean = text.replace("\x1b[201~", "");
+        // The text must not end the paste early. One removal can join the parts of a new marker,
+        // so no ESC stays in the text.
+        let clean = text.replace('\x1b', "");
         format!("\x1b[200~{clean}\x1b[201~").into_bytes()
     } else {
         text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
     }
+}
+
+/// The bytes that a wheel move sends to the program, or `None` when the view scrolls its history.
+/// `lines` is positive for a move up. `col` and `row` are the cell under the mouse, from 0.
+fn wheel_bytes(mode: TermMode, lines: i32, col: usize, row: usize) -> Option<Vec<u8>> {
+    let up = lines > 0;
+    let one = if mode.intersects(TermMode::MOUSE_MODE) {
+        // The program asks for the mouse (Claude Code in full screen, tmux, htop): button 64 or 65.
+        let button = if up { 64 } else { 65 };
+        if mode.contains(TermMode::SGR_MOUSE) {
+            format!("\x1b[<{button};{};{}M", col + 1, row + 1).into_bytes()
+        } else {
+            // The old format has one byte for each value, thus at most 223.
+            let byte = |n: usize| (n.min(222) + 33) as u8;
+            vec![0x1b, b'[', b'M', button + 32, byte(col), byte(row)]
+        }
+    } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+        // A full screen program with no mouse (less, vim) gets arrow keys.
+        let start = if mode.contains(TermMode::APP_CURSOR) { b'O' } else { b'[' };
+        vec![0x1b, start, if up { b'A' } else { b'B' }]
+    } else {
+        return None;
+    };
+    Some(one.repeat(lines.unsigned_abs() as usize))
 }
 
 /// The bytes that a key sends, or `None` for plain text (the input handler sends it) and for
@@ -920,9 +991,22 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_goes_to_the_program_that_asks_for_it() {
+        let alt = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL;
+        let mouse = alt | TermMode::MOUSE_REPORT_CLICK;
+        assert_eq!(wheel_bytes(TermMode::ALTERNATE_SCROLL, 2, 0, 0), None);
+        assert_eq!(wheel_bytes(alt, 2, 0, 0).unwrap(), b"\x1b[A\x1b[A");
+        assert_eq!(wheel_bytes(alt | TermMode::APP_CURSOR, -1, 0, 0).unwrap(), b"\x1bOB");
+        assert_eq!(wheel_bytes(mouse | TermMode::SGR_MOUSE, 1, 4, 9).unwrap(), b"\x1b[<64;5;10M");
+        assert_eq!(wheel_bytes(mouse | TermMode::SGR_MOUSE, -2, 0, 0).unwrap(), b"\x1b[<65;1;1M\x1b[<65;1;1M");
+        assert_eq!(wheel_bytes(mouse, 1, 0, 500).unwrap(), [0x1b, b'[', b'M', 96, 33, 255]);
+    }
+
+    #[test]
     fn paste_modes() {
         assert_eq!(paste_bytes("a\nb", false), b"a\rb");
-        assert_eq!(paste_bytes("x\x1b[201~y", true), b"\x1b[200~xy\x1b[201~");
+        assert_eq!(paste_bytes("x\x1b[201~y", true), b"\x1b[200~x[201~y\x1b[201~");
+        assert_eq!(paste_bytes("\x1b[201\x1b[201~~\r", true), b"\x1b[200~[201[201~~\r\x1b[201~");
     }
 
     #[test]

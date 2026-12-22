@@ -1,0 +1,388 @@
+//! The header of the board, the toast and the celebration.
+
+use std::time::{Duration, Instant};
+
+use gpui::FontWeight;
+use gpui::prelude::*;
+use gpui::{AnyElement, Bounds, Context, SharedString, deferred, div, point};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::Input;
+use gpui_component::kbd::Kbd;
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex};
+use kartaro_core::{Actor, Status};
+
+use crate::theme;
+use crate::theme::px;
+
+use super::{KartaroApp, Scope, count_pill, title_bar, tooltip_text};
+
+/// The time a toast stays on the screen.
+pub(super) const TOAST: Duration = Duration::from_secs(6);
+
+impl KartaroApp {
+    /// Shows an error toast. The toast closes after `TOAST`.
+    pub(super) fn error(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.toast(text.into(), true, cx);
+    }
+
+    /// Shows a toast with an information icon, for example "Copied" (G-68). The toast closes after `TOAST`.
+    pub(super) fn notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.toast(text.into(), false, cx);
+    }
+
+    /// Shows a toast. `error` is `true` for an error and `false` for information.
+    pub(super) fn toast(&mut self, text: SharedString, error: bool, cx: &mut Context<Self>) {
+        self.message_id += 1;
+        let id = self.message_id;
+        self.message = Some((text, error));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.message_id == id {
+                    this.message = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Starts the 1.5 s confetti after a human move that empties the review column (G-42).
+    pub(super) fn celebrate(&mut self, cx: &mut Context<Self>) {
+        if !self.config.gui.celebrations {
+            return;
+        }
+        let start = Instant::now();
+        self.celebration_start = Some(start);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1600)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.celebration_start == Some(start) {
+                    this.celebration_start = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The confetti overlay of the celebration (G-42).
+    pub(super) fn render_celebration(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(start) = self.celebration_start else { return div().into_any_element() };
+        let accent = theme::hex(theme::ACCENT);
+        let colors = [accent, theme::hex(0x4cb782), theme::hex(0xeb5757), cx.theme().warning];
+        div()
+            .absolute()
+            .inset_0()
+            .child(gpui::canvas(
+                move |bounds, _, _| bounds,
+                move |_, bounds, window, _| {
+                    let t = Instant::now().saturating_duration_since(start).as_secs_f32() / 1.5;
+                    if t >= 1.0 {
+                        return;
+                    }
+                    let w = bounds.size.width.as_f32();
+                    let h = bounds.size.height.as_f32();
+                    let ox = bounds.origin.x.as_f32();
+                    let oy = bounds.origin.y.as_f32();
+                    for i in 0..56u32 {
+                        let seed = i.wrapping_mul(2_654_435_761);
+                        let rx = (seed % 1000) as f32 / 1000.;
+                        let delay = ((seed / 7) % 100) as f32 / 1000. * 0.25;
+                        let progress = ((t - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+                        if progress <= 0.0 || progress >= 1.0 {
+                            continue;
+                        }
+                        let sway = ((progress * std::f32::consts::TAU * 1.5) + i as f32).sin() * 24.0;
+                        let x = ox + rx * w + sway;
+                        let y = oy - 16.0 + progress * (h + 32.0);
+                        let color = colors[i as usize % colors.len()];
+                        window.paint_quad(gpui::fill(
+                            Bounds::new(point(gpui::px(x), gpui::px(y)), gpui::size(px(6.0), px(10.0))),
+                            color.opacity(1.0 - progress * 0.4),
+                        ));
+                    }
+                    if t < 1.0 {
+                        window.request_animation_frame();
+                    }
+                },
+            ))
+            .into_any_element()
+    }
+
+    pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // The title: the project mark and name, or the icon of a view in a tinted square (G-78).
+        let view_mark = |icon: Icon, color: gpui::Hsla| {
+            div()
+                .size(px(22.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(color.opacity(0.16))
+                .child(icon.xsmall().text_color(color))
+                .into_any_element()
+        };
+        let (mark, title, open): (AnyElement, String, Option<i64>) = match (self.scope, self.project()) {
+            (Some(Scope::Inbox), _) => {
+                (view_mark(IconName::Inbox.into(), theme::question_color()), "Waiting for me".into(), None)
+            }
+            (Some(Scope::MyTasks), _) => {
+                (view_mark(IconName::User.into(), theme::hex(theme::ACCENT)), "My tasks".into(), None)
+            }
+            (Some(Scope::Agents), _) => {
+                (view_mark(IconName::Bot.into(), theme::hex(theme::ACCENT)), "Agents".into(), None)
+            }
+            (Some(Scope::View(i)), _) => (
+                view_mark(Icon::new(gpui_kit_assets::IconName::Bookmark), theme::hex(theme::ACCENT)),
+                self.config.gui.views.get(i).map(|v| v.name.clone()).unwrap_or_default(),
+                None,
+            ),
+            (_, Some(p)) => {
+                (super::sidebar::project_mark(p, 22.).into_any_element(), p.name.clone(), Some(p.open_tasks))
+            }
+            (_, None) => (
+                view_mark(Icon::new(gpui_kit_assets::IconName::Kanban), cx.theme().muted_foreground),
+                "No project".into(),
+                None,
+            ),
+        };
+        let tabs = self.project().map(|_| self.render_project_tabs(cx));
+        let (plans, schedules, costs) = (self.plans_open(), self.schedules_open(), self.costs_open());
+        let can_add = self.project().is_some();
+        let selecting = !self.selection.is_empty();
+        let query = self.search.read(cx).value().to_string();
+        let terms = kartaro_core::filter::terms(&query);
+        let count_color = cx.theme().muted_foreground;
+        let filter_count: Option<AnyElement> = (!terms.is_empty()).then(|| {
+            let filtered: usize = if matches!(self.scope, Some(Scope::Inbox)) {
+                self.inbox.len()
+            } else {
+                // The Archived column shows only some of its cards.
+                let archived = Status::Archived.index();
+                let others: usize =
+                    self.columns.iter().enumerate().filter(|(i, _)| *i != archived).map(|(_, c)| c.len()).sum();
+                others + self.archived_total
+            };
+            let text = format!("{} of {} cards", format_number(filtered), format_number(self.filter_total));
+            div().text_xs().text_color(count_color).child(text).into_any_element()
+        });
+        let suggestion_top = if terms.is_empty() { 34. } else { 64. };
+        let empty_search = query.is_empty();
+        let search_icon_color = cx.theme().muted_foreground;
+        let bubble_border = cx.theme().title_bar;
+        let theme = cx.theme();
+        // In a small window or at a large zoom, the title and the filter get smaller (G-98). The bar of
+        // `TitleBar` is not narrower than its content. An absolute row has no effect on that width.
+        let row = h_flex()
+            .absolute()
+            .inset_0()
+            .gap_2()
+            .child(mark)
+            .child(
+                div()
+                    .min_w_0()
+                    // The filter gets smaller before the name of a project does.
+                    .when(tabs.is_some(), |d| d.flex_none().max_w(px(160.)))
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .children(open.map(|n| {
+                div()
+                    .id("open-count")
+                    .tooltip(tooltip_text("Open cards"))
+                    .child(count_pill(n.max(0) as usize, theme.muted_foreground))
+            }))
+            .children(tabs)
+            .child(div().flex_1())
+            .when(plans, |d| {
+                d.child(
+                    Button::new("plans-new").icon(IconName::Plus).label("Plan with agent").primary().small().on_click(
+                        cx.listener(|this, _, window, cx| this.run_cmd(super::palette::Cmd::Plan, window, cx)),
+                    ),
+                )
+            })
+            .when(schedules, |d| {
+                d.child(
+                    Button::new("schedules-new").icon(IconName::Plus).label("New schedule").primary().small().on_click(
+                        cx.listener(|this, _, window, cx| this.run_cmd(super::palette::Cmd::NewSchedule, window, cx)),
+                    ),
+                )
+            })
+            .when(!selecting && !plans && !schedules && !costs && self.scope != Some(Scope::Agents), |d| {
+                d.child(
+                    div()
+                        .relative()
+                        .w(px(300.))
+                        .min_w(px(90.))
+                        .child(
+                            Input::new(&self.search)
+                                .small()
+                                .rounded(px(8.))
+                                .prefix(Icon::new(IconName::Search).xsmall().text_color(search_icon_color))
+                                .when(empty_search, |i| i.suffix(Kbd::label("/")))
+                                .cleanable(true),
+                        )
+                        .children(
+                            self.suggestions.as_ref().map(|s| deferred(self.render_suggestions(s, suggestion_top, cx))),
+                        ),
+                )
+                .children(filter_count)
+                .child(self.render_views_menu(cx))
+                // The feed has no columns, so it has no lanes.
+                .when(!matches!(self.scope, Some(Scope::Inbox)), |d| d.child(self.render_group_menu(cx)))
+                .when(can_add, |d| {
+                    d.child(
+                        Button::new("new-card")
+                            .icon(IconName::Plus)
+                            .label("New card")
+                            .primary()
+                            .small()
+                            .tooltip("New card")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, None, window, cx)),
+                            ),
+                    )
+                })
+            })
+            .when(selecting && !plans, |d| d.child(self.render_selection_bar(cx)))
+            .children(self.project().map(|p| {
+                let key = p.key.clone();
+                let paused = p.paused;
+                Button::new("pause-agents")
+                    .icon(if paused { IconName::Play } else { IconName::Pause })
+                    .ghost()
+                    .small()
+                    .tooltip(if paused { "Resume agents" } else { "Pause agents" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let key = key.clone();
+                        this.write(cx, |svc| svc.set_paused(&Actor::Human, &key, !paused));
+                    }))
+            }))
+            .child(
+                Button::new("commands")
+                    .ghost()
+                    .small()
+                    .child(Kbd::label(if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl+K" }))
+                    .tooltip("Command palette")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
+            )
+            .child({
+                // The bell has a bubble with the count of unread activity (G-78).
+                let unread = self.unread_activity();
+                div()
+                    .relative()
+                    .child(
+                        Button::new("activity")
+                            .icon(IconName::Bell)
+                            .ghost()
+                            .small()
+                            .tooltip("Activity")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_activity(cx))),
+                    )
+                    .when(unread > 0, |d| {
+                        let accent = theme::hex(theme::ACCENT);
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-3.))
+                                .right(px(-3.))
+                                .min_w(px(15.))
+                                .h(px(15.))
+                                .px(px(3.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(accent)
+                                .border_1()
+                                .border_color(bubble_border)
+                                .text_size(px(9.))
+                                .line_height(px(13.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(gpui::white())
+                                .child(if unread > 99 { "99+".to_string() } else { unread.to_string() }),
+                        )
+                    })
+            });
+        title_bar(div().relative().flex_1().h_full().child(row)).pl(px(14.)).pr(px(10.))
+    }
+
+    pub(super) fn render_toast(
+        &self,
+        message: (SharedString, bool),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let (text, error) = message;
+        // An error shows the warning icon. Information shows the info icon in the accent color (G-68).
+        let (icon, color) = match error {
+            true => (IconName::TriangleAlert, theme.danger),
+            false => (IconName::Info, theme::hex(theme::ACCENT)),
+        };
+        // The icon is in a circle of its color (G-78).
+        let icon = div()
+            .size(px(26.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(color.opacity(0.16))
+            .child(Icon::new(icon).small().text_color(color));
+        div().absolute().bottom(px(16.)).right(px(16.)).child(
+            h_flex()
+                .max_w(px(440.))
+                .gap_2p5()
+                .pl_2()
+                .pr_1()
+                .py_2()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow(theme::lifted_shadow(cx))
+                .text_sm()
+                .child(icon)
+                .child(div().flex_1().child(text))
+                .child(Button::new("toast-close").icon(IconName::Close).ghost().xsmall().on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.message = None;
+                        cx.notify();
+                    },
+                ))),
+        )
+    }
+}
+
+/// Formats a count with `,` between thousands: `1234` → `1,234` (G-36).
+pub(super) fn format_number(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_counts_with_commas() {
+        assert_eq!(format_number(0), "0");
+        assert_eq!(format_number(999), "999");
+        assert_eq!(format_number(1234), "1,234");
+        assert_eq!(format_number(6009), "6,009");
+        assert_eq!(format_number(1234567), "1,234,567");
+    }
+}

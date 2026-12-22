@@ -1,0 +1,328 @@
+//! The workflow in the board (P-32, G-103): the dispatcher, the mark of a card and the runs in
+//! the task dialog.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, SharedString, div};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::config::Config;
+use kartaro_core::conflicts::{Conflicts, Detector};
+use kartaro_core::dispatch::{self, Dispatcher, TerminalStart};
+use kartaro_core::{Actor, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
+
+use super::{KartaroApp, section_label, tooltip_text};
+use crate::{notify, theme};
+
+/// The shortest time between two steps. It collects the writes that come together.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// The dispatcher and its own database connection. It works on a background thread, because it
+/// runs git and waits for the write lock.
+struct Worker {
+    svc: Service,
+    dispatcher: Dispatcher,
+    version: i64,
+    /// The time of the next step when the database does not change (`Dispatcher::pause`).
+    next: Option<Instant>,
+    detector: Detector,
+}
+
+/// The result of a step.
+struct StepResult {
+    /// The runs that need a terminal.
+    started: Vec<TerminalStart>,
+    /// Why the other cards wait.
+    waiting: HashMap<i64, String>,
+    /// The runs with no sign of work, and the time of the last sign (P-57).
+    quiet: HashMap<i64, i64>,
+    conflicts: Conflicts,
+}
+
+impl Worker {
+    fn new() -> Result<Self, Error> {
+        let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+        let svc = Service::open(&db::default_db_path())?;
+        Ok(Self {
+            svc,
+            dispatcher: Dispatcher::new(db::home_dir(), exe, true, None),
+            version: -1,
+            next: None,
+            detector: Detector::default(),
+        })
+    }
+
+    /// `None` when there is nothing to do.
+    fn step(&mut self, config: &Config) -> Result<Option<StepResult>, Error> {
+        let version = self.svc.data_version()?;
+        if version == self.version && self.next.is_some_and(|at| Instant::now() < at) {
+            return Ok(None);
+        }
+        // After an error, the next call tries again.
+        (self.version, self.next) = (version, None);
+        let started = self.dispatcher.tick(&mut self.svc, config)?;
+        let mut waiting = HashMap::new();
+        for p in self.svc.list_projects()? {
+            for c in dispatch::queue(&self.svc, &p.key, config)? {
+                waiting.extend(c.blocked.map(|reason| (c.task_id, reason)));
+            }
+        }
+        self.next = Some(Instant::now() + self.dispatcher.pause(&self.svc)?);
+        let quiet = dispatch::quiet_runs(&self.svc, &db::home_dir(), config.quiet_minutes)?;
+        let conflicts = self.detector.look(&self.svc)?.clone();
+        Ok(Some(StepResult { started, waiting, quiet, conflicts }))
+    }
+}
+
+/// The label of a run, for example `review by claude: running`.
+pub(super) fn run_text(run: &Run) -> String {
+    let agent = run.choice.text();
+    let mut text = format!("{} by {}: {}", run.rule.as_str(), agent, run.state.as_str());
+    if let Some(verdict) = run.verdict {
+        text += &format!(" ({})", verdict.as_str());
+    }
+    if !run.reason.is_empty() {
+        text += &format!(" ({})", run.reason);
+    }
+    text
+}
+
+pub(super) fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
+    let (icon, color) = match state {
+        RunState::Queued => (Lucide::Clock, cx.theme().muted_foreground),
+        RunState::Starting | RunState::Running => (Lucide::LoaderCircle, theme::hex(theme::ACCENT)),
+        RunState::Waiting => (Lucide::Clock, theme::question_color()),
+        RunState::Done => (Lucide::CircleCheck, theme::hex(theme::GREEN)),
+        RunState::Failed => (Lucide::TriangleAlert, cx.theme().danger),
+        RunState::Cancelled => (Lucide::CircleX, cx.theme().muted_foreground),
+    };
+    Icon::new(icon).xsmall().text_color(color)
+}
+
+impl KartaroApp {
+    /// Starts the loop of the dispatcher. `changes` has a message for each change of the database and
+    /// each few seconds (`watch_database`).
+    pub(super) fn start_dispatcher(&self, changes: async_channel::Receiver<()>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut worker: Option<Worker> = None;
+            let mut last_error = String::new();
+            loop {
+                cx.background_executor().timer(LOOK).await;
+                let Ok(config) = this.update(cx, |this, _| this.config.clone()) else { break };
+                let mut current = worker.take();
+                let (back, result) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        if current.is_none() {
+                            match Worker::new() {
+                                Ok(new) => current = Some(new),
+                                Err(e) => return (None, Err(e)),
+                            }
+                        }
+                        let result = current.as_mut().map_or(Ok(None), |w| w.step(&config));
+                        (current, result)
+                    })
+                    .await;
+                worker = back;
+                let updated = this.update(cx, |this, cx| match result {
+                    Ok(Some(StepResult { started, waiting, quiet, conflicts })) => {
+                        last_error.clear();
+                        for start in started.into_iter().filter(|(run, _)| !run.headless) {
+                            this.open_run_terminal(start, cx);
+                        }
+                        this.warn_quiet(&quiet);
+                        if this.quiet_runs != quiet || this.conflicts != conflicts {
+                            this.quiet_runs = quiet;
+                            this.conflicts = conflicts;
+                            cx.notify();
+                        }
+                        if this.run_waiting != waiting {
+                            this.run_waiting = waiting;
+                            this.reload_agents();
+                            cx.notify();
+                        }
+                    }
+                    Ok(None) => {}
+                    // The loop tries again. The same error shows one time.
+                    Err(e) => {
+                        let text = format!("workflow: {e}");
+                        if text != last_error {
+                            this.error(text.clone(), cx);
+                            last_error = text;
+                        }
+                    }
+                });
+                if updated.is_err() || changes.recv().await.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Opens the terminal of a run. It does not open a dialog and does not take the focus.
+    fn open_run_terminal(&mut self, (run, program): TerminalStart, cx: &mut Context<Self>) {
+        let title = format!("{} {}", run.choice.agent, run.reference);
+        let folder = run.folder.clone().unwrap_or_else(|| "/".into());
+        let agent = (run.project.clone(), Some(run.reference.clone()));
+        if self.start_terminal(title, Path::new(&folder), Some(program), Some(agent), cx).is_none()
+            && let Err(e) = self.svc.end_run(run.id, "cannot start the terminal")
+        {
+            self.error(e.to_string(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Reads the runs that the board shows. A new failure sends a notification.
+    pub(super) fn reload_runs(&mut self) {
+        self.review_branches = self.svc.review_branches().unwrap_or_default();
+        let Ok(runs) = self.svc.board_runs() else { return };
+        let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
+        if let Some(old) = self.failed_runs.replace(failed)
+            && self.config.gui.notifications
+        {
+            for run in runs.iter().filter(|r| r.state == RunState::Failed && !old.contains(&r.id)) {
+                notify::send(format!("{} failed on {}", run.choice.agent, run.reference), run.reason.clone());
+            }
+        }
+        self.board_runs = runs.into_iter().map(|r| (r.task_id, r)).collect();
+    }
+
+    /// Sends a notification for each run that is quiet now and was not at the last step (P-57).
+    fn warn_quiet(&self, quiet: &HashMap<i64, i64>) {
+        if !self.config.gui.notifications {
+            return;
+        }
+        for run in self.board_runs.values().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
+            if let Some(since) = quiet.get(&run.id) {
+                let title = format!("{} is quiet on {}", run.choice.agent, run.reference);
+                notify::send(title, format!("No activity for {}", age(*since, now())));
+            }
+        }
+    }
+
+    /// For example `no activity for 20m`, for a run with no sign of work.
+    pub(super) fn quiet_text(&self, run: &Run) -> Option<String> {
+        self.quiet_runs.get(&run.id).map(|since| format!("no activity for {}", age(*since, now())))
+    }
+
+    /// The mark of a card whose branch changes the same files as another card (P-59).
+    pub(super) fn conflict_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
+        let list = self.conflicts.get(&task_id)?;
+        let color = if list.iter().any(|c| c.real) { cx.theme().danger } else { cx.theme().muted_foreground };
+        let text = list.iter().map(|c| c.text()).collect::<Vec<_>>().join("\n");
+        let icon = Icon::new(Lucide::GitCompare).xsmall().text_color(color);
+        let mark = div().id(("card-conflict", task_id as u64)).flex_none().tooltip(tooltip_text(text)).child(icon);
+        Some(mark.into_any_element())
+    }
+
+    /// The mark of a card: the run, or why the workflow does not start it yet.
+    pub(super) fn run_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
+        let waiting = self.run_waiting.get(&task_id);
+        let (icon, text) = match (self.board_runs.get(&task_id), waiting) {
+            (Some(run), _) => match self.quiet_text(run) {
+                Some(quiet) => {
+                    let icon = Icon::new(Lucide::TriangleAlert).xsmall().text_color(theme::question_color());
+                    (icon, format!("Workflow: {}, {quiet}", run_text(run)))
+                }
+                None => (run_icon(run.state, cx), format!("Workflow: {}", run_text(run))),
+            },
+            (None, Some(reason)) => (run_icon(RunState::Queued, cx), format!("Workflow: {reason}")),
+            _ => return None,
+        };
+        Some(
+            div()
+                .id(("card-run", task_id as u64))
+                .flex_none()
+                .tooltip(tooltip_text(text))
+                .child(icon)
+                .into_any_element(),
+        )
+    }
+
+    /// The "Log", "Stop", "Continue" and "Start over" buttons of a run ("Try again" when the agent cannot continue). Only the `latest` run of a card can start again.
+    pub(super) fn run_buttons(&self, run: &Run, latest: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let id = run.id;
+        let mut buttons = Vec::new();
+        let log = dispatch::log_path(&db::home_dir(), id);
+        // The cleanup deletes old logs (P-53).
+        if run.headless && run.state != RunState::Queued && log.exists() {
+            let button = Button::new(("run-log", id as u64)).label("Log").ghost().xsmall();
+            buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
+        }
+        if run.state == RunState::Queued && run.resume_at.is_some() {
+            let start = cx.listener(move |this, _, _, cx| {
+                this.write(cx, |svc| svc.retry_run(&Actor::Human, id, false));
+            });
+            let button = Button::new(("run-start-now", id as u64)).label("Start now").outline().xsmall();
+            let button = button.tooltip("Do not wait for the usage limit");
+            buttons.push(button.on_click(start).into_any_element());
+        }
+        if run.state.active() {
+            let button = Button::new(("run-stop", id as u64)).label("Stop").outline().xsmall();
+            let stop = cx.listener(move |this, _, _, cx| {
+                if this.write(cx, |svc| svc.cancel_run(&Actor::Human, id)) {
+                    cx.background_spawn(async move { dispatch::stop_orphan(&db::home_dir(), id) }).detach();
+                }
+            });
+            buttons.push(button.on_click(stop).into_any_element());
+        } else if latest && matches!(run.state, RunState::Failed | RunState::Cancelled) {
+            let mut add = |key: &'static str, label: &'static str, tip: &'static str, fresh: bool| {
+                let retry = cx.listener(move |this, _, _, cx| {
+                    this.write(cx, |svc| svc.retry_run(&Actor::Human, id, fresh));
+                });
+                let button = Button::new((key, id as u64)).label(label).tooltip(tip).outline().xsmall();
+                buttons.push(button.on_click(retry).into_any_element());
+            };
+            if run.can_continue {
+                add("run-continue", "Continue", "The agent keeps its conversation", false);
+                add("run-retry", "Start over", "The agent starts with a new conversation", true);
+            } else {
+                add("run-retry", "Try again", "The agent starts with a new conversation", true);
+            }
+        }
+        buttons
+    }
+
+    /// The runs of the open task, newest first, with their buttons.
+    pub(super) fn runs_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let waiting = self.run_waiting.get(&d.task.id);
+        if d.runs.is_empty() && waiting.is_none() {
+            return None;
+        }
+        let (muted, now) = (cx.theme().muted_foreground, now());
+        let mut list = v_flex().gap_1p5();
+        if let Some(reason) = waiting {
+            let icon = run_icon(RunState::Queued, cx);
+            list = list.child(h_flex().gap_2().text_sm().child(icon).child(format!("Not started: {reason}")));
+        }
+        for (i, run) in d.runs.iter().enumerate() {
+            let mut row = h_flex()
+                .gap_2()
+                .text_sm()
+                .child(run_icon(run.state, cx))
+                .child(div().min_w_0().child(run_text(run)))
+                .child(div().flex_none().text_xs().text_color(muted).child(format!("{} ago", age(run.started_at, now))))
+                .child(div().flex_1());
+            row = row.children(self.run_buttons(run, i == 0, cx));
+            list = list.child(row);
+            if let Some(text) = d.spent.get(&run.id).and_then(Spent::text) {
+                list = list.child(div().pl_6().text_xs().text_color(muted).child(text));
+            }
+            if let Some(branch) = run.branch.as_ref().filter(|_| i == 0) {
+                let text: SharedString = format!("Branch {branch}").into();
+                list = list.child(div().pl_6().text_xs().text_color(muted).child(text));
+            }
+        }
+        // With "Run agent", the total is not the sum of the runs that show.
+        if d.total_spent.sessions > 0 && (d.spent.len() > 1 || d.conversation.is_some()) {
+            let text = d.total_spent.text().map(|text| format!("Total: {text}"));
+            list = list.children(text.map(|text| div().text_xs().text_color(muted).child(text)));
+        }
+        Some(v_flex().gap_2().child(section_label("Workflow", cx)).child(list).into_any_element())
+    }
+}

@@ -1,0 +1,864 @@
+//! The rules of the workflow (P-32, P-33).
+
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use kartaro_core::prompts::PromptKind;
+use kartaro_core::*;
+
+fn agent(name: &str) -> Actor {
+    Actor::Agent(name.into())
+}
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kartaro-workflow-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn all_on() -> Workflow {
+    let rule = Rule { enabled: true, headless: true, ..Default::default() };
+    Workflow { work: rule.clone(), changes: rule.clone(), review: rule, ..Default::default() }
+}
+
+/// A project with a folder and the workflow `wf`.
+fn setup(wf: Workflow) -> Service {
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    s
+}
+
+fn add(s: &mut Service, title: &str) -> Task {
+    s.create_task(&Actor::Human, "api", NewTask { title: title.into(), ..Default::default() }).unwrap()
+}
+
+fn mv(s: &mut Service, actor: &Actor, r: &str, status: Status) {
+    let code = (status == Status::Review).then_some(CodeChange::None);
+    s.update_task(actor, r, TaskUpdate { status: Some(status), code, ..Default::default() }).unwrap();
+}
+
+/// The first candidate and why it does not start.
+fn first(s: &Service) -> Option<(String, RuleKind, Option<String>)> {
+    s.run_candidates("api").unwrap().into_iter().next().map(|c| (c.reference, c.rule, c.blocked))
+}
+
+fn claim(s: &mut Service) -> Run {
+    let c = s.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()).expect("a card is ready");
+    let run = s.claim_run(&c, &config::Config::default()).unwrap().unwrap();
+    assert!(s.begin_run(run.id).unwrap());
+    run
+}
+
+fn state(s: &Service, run: &Run) -> RunState {
+    s.run(run.id).unwrap().state
+}
+
+#[test]
+fn a_card_in_todo_starts_one_time() {
+    let mut s = setup(all_on());
+    add(&mut s, "a");
+    let c = s.run_candidates("api").unwrap().remove(0);
+    let run = s.claim_run(&c, &config::Config::default()).unwrap().unwrap();
+    assert_eq!((run.rule, run.state, run.headless), (RuleKind::Work, RunState::Starting, true));
+    // A second dispatcher with the same candidate gets nothing. `next_task` skips the card.
+    assert!(s.claim_run(&c, &config::Config::default()).unwrap().is_none());
+    let pid = s.project("api").unwrap().id;
+    assert!(s.next_task("codex", pid, "").unwrap().is_none());
+
+    assert!(s.begin_run(run.id).unwrap());
+    assert!(!s.begin_run(run.id).unwrap());
+    // The process ends and the card did not move: a failure, with no automatic start.
+    s.end_run(run.id, "exit 1").unwrap();
+    let failed = s.run(run.id).unwrap();
+    assert_eq!((failed.state, failed.reason.as_str()), (RunState::Failed, "exit 1"));
+    assert!(first(&s).is_none());
+    assert_eq!(s.board_runs().unwrap().len(), 1);
+
+    assert!(s.retry_run(&agent("claude"), run.id, false).is_err());
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert!(s.retry_run(&Actor::Human, run.id, false).is_err());
+    let c = s.run_candidates("api").unwrap().remove(0);
+    assert_eq!(c.resume, Some(run.id));
+    assert_eq!(s.claim_run(&c, &config::Config::default()).unwrap().unwrap().id, run.id);
+}
+
+#[test]
+fn two_connections_start_a_card_one_time() {
+    let db = temp("claim").join("kartaro.db");
+    let mut s = Service::open(&db).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    s.set_workflow(&Actor::Human, "api", all_on()).unwrap();
+    add(&mut s, "a");
+    let candidate = s.run_candidates("api").unwrap().remove(0);
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let (db, c) = (db.clone(), candidate.clone());
+            std::thread::spawn(move || {
+                Service::open(&db).unwrap().claim_run(&c, &config::Config::default()).unwrap().is_some()
+            })
+        })
+        .collect();
+    assert_eq!(threads.into_iter().filter_map(|t| t.join().unwrap().then_some(())).count(), 1);
+}
+
+#[test]
+fn the_reasons_that_stop_a_card() {
+    let mut s = setup(all_on());
+    let a = add(&mut s, "a");
+    let blocked = |s: &Service| first(s).unwrap().2.unwrap_or_default();
+    s.set_paused(&Actor::Human, "api", true).unwrap();
+    assert_eq!(blocked(&s), "the project is paused");
+    s.set_paused(&Actor::Human, "api", false).unwrap();
+
+    // The card waits for a dependency, and is ready when the dependency ends.
+    let b =
+        s.create_task(&Actor::Human, "api", NewTask { title: "b".into(), human: true, ..Default::default() }).unwrap();
+    let up = TaskUpdate { waits_on: Some(vec![b.reference.clone()]), ..Default::default() };
+    s.update_task(&Actor::Human, &a.reference, up).unwrap();
+    assert_eq!(blocked(&s), "api#1 waits on api#2");
+    // A card for humans never starts.
+    assert_eq!(s.run_candidates("api").unwrap().len(), 1);
+    mv(&mut s, &Actor::Human, &b.reference, Status::Done);
+    assert_eq!(first(&s), Some(("api#1".into(), RuleKind::Work, None)));
+
+    // The WIP limit and the slots.
+    let c = add(&mut s, "c");
+    s.set_wip_limit(&Actor::Human, "api", 1).unwrap();
+    mv(&mut s, &Actor::Human, &c.reference, Status::Doing);
+    assert_eq!(blocked(&s), "WIP limit (1/1)");
+    s.set_wip_limit(&Actor::Human, "api", 0).unwrap();
+    claim(&mut s);
+    add(&mut s, "d");
+    assert_eq!(blocked(&s), "waits for a free slot");
+    let wf = Workflow { concurrency: Concurrency::Parallel, max_parallel: 2, ..all_on() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    assert_eq!(blocked(&s), "");
+
+    s.archive_project("api", true).unwrap();
+    assert!(first(&s).is_none());
+
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    s.set_workflow(&Actor::Human, "api", all_on()).unwrap();
+    add(&mut s, "a");
+    assert_eq!(blocked(&s), "link the repository folder first");
+}
+
+#[test]
+fn the_order_is_priority_then_review_before_work() {
+    let mut s = setup(all_on());
+    let a = add(&mut s, "a");
+    let b = add(&mut s, "b");
+    add(&mut s, "c");
+    mv(&mut s, &agent("claude"), &b.reference, Status::Doing);
+    mv(&mut s, &agent("claude"), &b.reference, Status::Review);
+    let order = |s: &Service| s.run_candidates("api").unwrap().into_iter().map(|c| c.reference).collect::<Vec<_>>();
+    assert_eq!(order(&s), ["api#2", "api#1", "api#3"]);
+    s.update_task(&Actor::Human, &a.reference, TaskUpdate { priority: Some(Some(0)), ..Default::default() }).unwrap();
+    assert_eq!(order(&s), ["api#1", "api#2", "api#3"]);
+}
+
+#[test]
+fn author_and_reviewer_work_in_rounds() {
+    let mut s = setup(Workflow { review_rounds: 1, max_runs: 4, ..all_on() });
+    let r = add(&mut s, "a").reference;
+    let (author, reviewer) = (agent("claude"), agent("codex"));
+    // No review run: no verdict.
+    assert!(s.review_task(&reviewer, &r, Verdict::Approve, "ok").is_err());
+
+    let work = claim(&mut s);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(state(&s, &work), RunState::Done);
+
+    let review = claim(&mut s);
+    assert_eq!(review.rule, RuleKind::Review);
+    let t = s.review_task(&reviewer, &r, Verdict::Changes, "src/a.rs:1 is wrong").unwrap();
+    assert_eq!((t.status, t.owner), (Status::Todo, None));
+    // The slot is free when the process ends (P-51), and its exit code does not change the result.
+    assert_eq!(state(&s, &review), RunState::Running);
+    s.end_run(review.id, "exit 0").unwrap();
+    assert_eq!(state(&s, &review), RunState::Done);
+
+    let changes = claim(&mut s);
+    assert_eq!(changes.rule, RuleKind::Changes);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.end_run(changes.id, "").unwrap();
+    assert_eq!(state(&s, &changes), RunState::Done);
+
+    // No rounds left: the card stays in review for the human.
+    let last = claim(&mut s);
+    let t = s.review_task(&reviewer, &r, Verdict::Changes, "still wrong").unwrap();
+    s.end_run(last.id, "exit 0").unwrap();
+    assert_eq!((t.status, t.owner.as_deref()), (Status::Review, Some("claude")));
+    assert!(first(&s).is_none());
+
+    // A move by the human starts the limits again.
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+    assert_eq!(first(&s), Some((r, RuleKind::Changes, None)));
+}
+
+#[test]
+fn the_run_limit_stops_a_card() {
+    let mut s = setup(Workflow { max_runs: 1, ..all_on() });
+    let r = add(&mut s, "a").reference;
+    claim(&mut s);
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    mv(&mut s, &agent("claude"), &r, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(first(&s).unwrap().2.unwrap(), "run limit (1/1); move the card to start again");
+}
+
+#[test]
+fn a_question_keeps_the_run_and_the_answer_continues_it() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    add(&mut s, "b");
+    let run = claim(&mut s);
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    let q = Question { header: String::new(), question: "Which?".into(), options: vec![], multi_select: false };
+    s.ask_human("claude", &r, &[q]).unwrap();
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Running);
+    s.end_run(run.id, "exit 0").unwrap();
+    assert_eq!(state(&s, &run), RunState::Waiting);
+    // The slot is not free: the folder can have changes.
+    assert_eq!(first(&s).unwrap().2.unwrap(), "waits for a free slot");
+    s.answer(&r, &[Answer { selected: vec![], other: Some("this".into()) }]).unwrap();
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(state(&s, &run), RunState::Queued);
+    let c = s.run_candidates("api").unwrap().remove(0);
+    assert_eq!((c.reference.as_str(), c.resume, c.blocked), (r.as_str(), Some(run.id), None));
+}
+
+#[test]
+fn a_human_move_or_stop_cancels_the_run() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let run = claim(&mut s);
+    mv(&mut s, &Actor::Human, &r, Status::Backlog);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+    let run = claim(&mut s);
+    assert!(s.cancel_run(&agent("claude"), run.id).is_err());
+    s.cancel_run(&Actor::Human, run.id).unwrap();
+    assert!(s.cancel_run(&Actor::Human, run.id).is_err());
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    assert!(first(&s).is_none());
+
+    // The card leaves review with no verdict.
+    mv(&mut s, &Actor::Human, &r, Status::Review);
+    let run = claim(&mut s);
+    mv(&mut s, &Actor::Human, &r, Status::Done);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    assert!(s.retry_run(&Actor::Human, run.id, false).is_err());
+}
+
+#[test]
+fn the_settings_are_checked() {
+    let mut s = setup(Workflow::default());
+    let r = add(&mut s, "a").reference;
+    assert!(first(&s).is_none(), "all the rules are off by default");
+    assert!(!s.workflow("api").unwrap().enabled());
+    assert_eq!(s.count_rule_cards("api", RuleKind::Work).unwrap(), 1);
+    assert_eq!(s.count_rule_cards("api", RuleKind::Changes).unwrap(), 0);
+    assert!(s.set_workflow(&agent("claude"), "api", all_on()).is_err());
+    let (parallel, runs, rounds) = (PARALLEL_RANGE, RUNS_RANGE, ROUNDS_RANGE);
+    for (step, ok) in [(0, true), (1, false)] {
+        for wf in [
+            Workflow { max_parallel: parallel.start() - step, ..all_on() },
+            Workflow { max_parallel: parallel.end() + step, ..all_on() },
+            Workflow { max_runs: runs.start() - step, ..all_on() },
+            Workflow { max_runs: runs.end() + step, ..all_on() },
+            Workflow { review_rounds: rounds.start() - step, ..all_on() },
+            Workflow { review_rounds: rounds.end() + step, ..all_on() },
+        ] {
+            assert_eq!(s.set_workflow(&Actor::Human, "api", wf.clone()).is_ok(), ok, "{wf:?}");
+        }
+    }
+    s.set_workflow(&Actor::Human, "api", Workflow::default()).unwrap();
+    let mut wf = all_on();
+    wf.work.choice.effort = "very high".into();
+    assert!(s.set_workflow(&Actor::Human, "api", wf).is_err());
+    // A card that was in review before the rule does not start.
+    mv(&mut s, &Actor::Human, &r, Status::Review);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    s.set_workflow(&Actor::Human, "api", all_on()).unwrap();
+    assert!(first(&s).is_none());
+    assert!(RuleKind::parse("x").is_err() && RunState::parse("x").is_err() && Verdict::parse("x").is_err());
+    assert_eq!(Verdict::parse("approve").unwrap(), Verdict::Approve);
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn a_card_has_its_own_worktree() {
+    let dir = temp("worktree");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = format!("path:{}", repo.display());
+    s.link_repo("api", &id, Some(&repo)).unwrap();
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Worktree, ..all_on() }).unwrap();
+    let a = add(&mut s, "a").reference;
+    let b = NewTask { title: "b".into(), waits_on: vec![a.clone()], ..Default::default() };
+    s.create_task(&Actor::Human, "api", b).unwrap();
+
+    // `true` is the process: this test starts no agent.
+    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, Some("api".into()));
+    let started = d.tick(&mut s, &config::Config::default()).unwrap();
+    assert_eq!(started.len(), 1);
+    let run = s.run(started[0].0.id).unwrap();
+    assert_eq!(run.branch.as_deref(), Some("kartaro/api-1"));
+    let folder = PathBuf::from(run.folder.unwrap());
+    assert!(std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap().contains("worktrees/api-1"));
+    // The worktree has no remote, and it is still the folder of the project.
+    assert_eq!(s.resolve_project(&folder).unwrap().unwrap().key, "api");
+
+    // A dependency that is done but not merged stops the next card.
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    std::fs::write(folder.join("left"), "x").unwrap();
+    mv(&mut s, &Actor::Human, &a, Status::Done);
+    assert!(d.tick(&mut s, &config::Config::default()).unwrap().is_empty());
+    assert_eq!(
+        dispatch::queue(&s, "api", &config::Config::default()).unwrap()[0].blocked.as_deref(),
+        Some("merge kartaro/api-1 first")
+    );
+    // The folder has a file with no commit, so it stays and the log says so one time.
+    assert!(folder.exists());
+    d.tick(&mut s, &config::Config::default()).unwrap();
+    assert_eq!(s.task_detail(&a).unwrap().logs.len(), 1);
+
+    std::fs::remove_file(folder.join("left")).unwrap();
+    git(&repo, &["merge", "-q", "kartaro/api-1"]);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    assert_eq!(d.tick(&mut s, &config::Config::default()).unwrap().len(), 1);
+    assert!(!folder.exists(), "the folder goes, the branch stays");
+    git(&repo, &["rev-parse", "--verify", "kartaro/api-1"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A project with a folder and the agent `fake`, a script that runs `body`.
+fn with_agent(name: &str, body: &str, headless: bool) -> (PathBuf, Service, config::Config) {
+    let dir = temp(name);
+    let fake = dir.join("fake.sh");
+    std::fs::write(&fake, body).unwrap();
+    let command = format!("/bin/sh {} {{prompt}}", fake.display());
+    let toml = format!("[agent_commands.fake]\nheadless = \"{command}\"\nterminal = \"{command}\"\n");
+    std::fs::write(dir.join("config.toml"), toml).unwrap();
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let work = Rule { enabled: true, headless, choice: AgentChoice::of("fake"), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    add(&mut s, "a");
+    let config = config::load(&dir).unwrap();
+    (dir, s, config)
+}
+
+fn dispatcher(dir: &Path, exe: &str, terminals: bool) -> dispatch::Dispatcher {
+    dispatch::Dispatcher::new(dir.to_path_buf(), exe.into(), terminals, None)
+}
+
+#[test]
+fn a_terminal_run_ends_and_starts_again_in_its_folder() {
+    let (dir, mut s, mut config) = with_agent("terminal", "exit 3\n", false);
+    config.set_prompt(PromptKind::Work, "Do {ref} my way").unwrap();
+    // Another project, or a caller with no terminals, starts nothing.
+    s.create_project("web", "Web").unwrap();
+    let mut other = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, Some("web".into()));
+    assert!(other.tick(&mut s, &config).unwrap().is_empty());
+    assert!(dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().is_empty());
+
+    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let (run, program) = d.tick(&mut s, &config).unwrap().remove(0);
+    assert_eq!(program, ("/usr/bin/true".to_string(), vec!["run-exec".to_string(), run.id.to_string()]));
+    dispatch::exec(&mut s, &dir, run.id).unwrap();
+    let ended = s.run(run.id).unwrap();
+    assert_eq!(ended.state, RunState::Failed);
+    assert!(ended.reason.contains("exit 3"), "{}", ended.reason);
+
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    let (again, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    assert_eq!((again.id, again.folder), (run.id, ended.folder));
+    let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    assert!(script.contains("Do api#1 my way You worked on this task before"), "{script}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_cancel_stops_a_headless_agent_and_its_children() {
+    let (dir, mut s, config) = with_agent("cancel", "sleep 60 &\necho $! > \"$(dirname \"$0\")/pid\"\nwait\n", true);
+    let (run, _) = dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().remove(0);
+    let home = dir.clone();
+    let id = run.id;
+    let process = std::thread::spawn(move || {
+        dispatch::exec(&mut Service::open(&home.join("kartaro.db")).unwrap(), &home, id).unwrap();
+    });
+    let start = std::time::Instant::now();
+    let pid = loop {
+        match std::fs::read_to_string(dir.join("pid")) {
+            Ok(pid) if pid.ends_with('\n') => break pid.trim().to_string(),
+            _ => assert!(start.elapsed().as_secs() < 20, "the agent did not start"),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    s.cancel_run(&Actor::Human, id).unwrap();
+    process.join().unwrap();
+    assert!(start.elapsed().as_secs() < 30, "the agent did not stop");
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    // The system can need a moment to collect it. A zombie is already stopped.
+    let pid: u32 = pid.parse().unwrap();
+    let gone = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        !kartaro_core::check::process_running(pid)
+    });
+    assert!(gone, "the child of the agent still runs");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_headless_run_keeps_its_slot_until_the_process_ends() {
+    let wf = all_on();
+    let headless = |r: &Rule| Rule { headless: true, ..r.clone() };
+    let mut s = setup(Workflow {
+        work: headless(&wf.work),
+        review: headless(&wf.review),
+        changes: headless(&wf.changes),
+        review_rounds: 1,
+        ..wf
+    });
+    let r = add(&mut s, "a").reference;
+    add(&mut s, "b");
+    let (author, reviewer) = (agent("claude"), agent("codex"));
+    let work = claim(&mut s);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &work), RunState::Running);
+    assert!(s.run_candidates("api").unwrap().iter().all(|c| c.blocked.is_some()), "the slot is not free");
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(state(&s, &work), RunState::Done);
+
+    // The reviewer keeps its slot after the verdict too, and gives one verdict only.
+    let review = claim(&mut s);
+    assert_eq!(review.rule, RuleKind::Review);
+    s.review_task(&reviewer, &r, Verdict::Changes, "wrong").unwrap();
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &review), RunState::Running);
+    assert!(s.review_task(&reviewer, &r, Verdict::Approve, "ok").is_err());
+    // A stop after the verdict does not change the result.
+    s.cancel_run(&Actor::Human, review.id).unwrap();
+    assert_eq!(state(&s, &review), RunState::Done);
+}
+
+#[test]
+fn a_card_that_moves_before_the_start_does_not_start_the_agent() {
+    let (dir, mut s, config) = with_agent("moved", "touch \"$(dirname \"$0\")/started\"\n", true);
+    let (run, _) = dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().remove(0);
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Done);
+    assert!(dispatch::exec(&mut s, &dir, run.id).is_err());
+    assert!(!dir.join("started").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_start_error_is_a_failed_run() {
+    let (dir, mut s, config) = with_agent("error", "", true);
+    assert!(dispatcher(&dir, "/no/such/kartaro", false).tick(&mut s, &config).unwrap().is_empty());
+    let run = s.board_runs().unwrap().remove(0);
+    assert_eq!(run.state, RunState::Failed);
+    assert!(run.reason.starts_with("cannot start the agent"), "{}", run.reason);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_worktree_uses_the_branch_that_exists() {
+    let dir = temp("branch");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    assert!(worktree::remove(&repo).is_err());
+    assert!(worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").is_err());
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let (folder, branch) = worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").unwrap();
+    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").unwrap(), (folder.clone(), branch.clone()));
+    // The user deletes the folder: the next run gets it again, on the same branch.
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").unwrap(), (folder.clone(), branch));
+    assert!(folder.join(".git").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_end_of_an_old_process_does_not_change_a_new_start() {
+    let mut s = setup(all_on());
+    add(&mut s, "a");
+    let run = claim(&mut s);
+    s.end_run_from(run.id, Some(run.started_at - 60), "exit 143").unwrap();
+    assert_eq!(state(&s, &run), RunState::Running);
+    s.end_run_from(run.id, Some(run.started_at), "exit 1").unwrap();
+    assert_eq!(state(&s, &run), RunState::Failed);
+}
+
+#[test]
+fn recent_runs_and_agents_at_work() {
+    let mut s = setup(all_on());
+    let claude = Actor::agent("claude").unwrap();
+    add(&mut s, "a");
+    add(&mut s, "b");
+    let run = claim(&mut s);
+    assert!(s.recent_runs(20).unwrap().is_empty());
+    assert!(s.agents_at_work().unwrap().is_empty());
+    s.end_run(run.id, "stopped").unwrap();
+    assert_eq!(s.recent_runs(20).unwrap().iter().map(|r| r.id).collect::<Vec<_>>(), [run.id]);
+    assert!(s.recent_runs(0).unwrap().is_empty());
+    mv(&mut s, &claude, "api#2", Status::Doing);
+    mv(&mut s, &Actor::Human, "api#1", Status::Doing);
+    let work: Vec<String> = s.agents_at_work().unwrap().into_iter().map(|(_, r)| r).collect();
+    assert_eq!(work, ["api#2"]);
+}
+
+#[test]
+fn an_agent_continues_its_conversation() {
+    let (dir, mut s, mut config) = with_agent("session", "exit 3\n", false);
+    let work = Rule { enabled: true, choice: AgentChoice::of("claude"), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    let command = config::AgentCommands { terminal: "/no/claude {prompt}".into(), ..Default::default() };
+    config.agent_commands.insert("claude".into(), command);
+    let mut stores = session::Stores::from_env();
+    stores.claude = dir.join("projects");
+    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let owner = SessionOwner::Run(run.id);
+    let script = || std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    let first = s.last_session(owner).unwrap().unwrap();
+    assert!(script().contains(&format!("/no/claude --session-id {} ", first.session)), "{}", script());
+    // The process can still work, so the conversation is not in the list of the ended ones.
+    assert!(s.unfinished_sessions().unwrap().is_empty());
+    assert!(!s.run(run.id).unwrap().can_continue);
+
+    std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
+    std::fs::write(dir.join(format!("projects/-api/{}.jsonl", first.session)), "").unwrap();
+    session::finish(&mut s, &stores, &first, None).unwrap();
+    s.end_run(run.id, "stopped").unwrap();
+    assert!(s.run(run.id).unwrap().can_continue);
+
+    // "Continue" keeps the conversation and sends the short prompt.
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    d.tick(&mut s, &config).unwrap();
+    assert!(script().contains(&format!("/no/claude --resume {} 'Continue your work on api#1", first.session)));
+    assert!(!script().contains("do not have that conversation"));
+    session::finish(&mut s, &stores, &first, None).unwrap();
+    s.end_run(run.id, "stopped").unwrap();
+
+    // The command of the user selects a conversation now, so Kartaro cannot continue this one.
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    let old = config.clone();
+    config.agent_commands.get_mut("claude").unwrap().terminal = "/no/claude -c {prompt}".into();
+    assert!(d.tick(&mut s, &config).unwrap().is_empty());
+    let failed = s.run(run.id).unwrap();
+    assert!(failed.state == RunState::Failed && failed.reason.contains("start over"), "{}", failed.reason);
+
+    // "Start over" makes a new conversation. One without a file cannot continue.
+    s.retry_run(&Actor::Human, run.id, true).unwrap();
+    d.tick(&mut s, &old).unwrap();
+    let second = s.last_session(owner).unwrap().unwrap();
+    assert_ne!(second.session, first.session);
+    assert!(script().contains(&format!("--session-id {}", second.session)));
+    assert!(script().contains("do not have that conversation"));
+    session::finish(&mut s, &stores, &second, None).unwrap();
+    s.end_run(run.id, "stopped").unwrap();
+    assert!(!s.run(run.id).unwrap().can_continue);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_dead_process_does_not_lose_its_conversation() {
+    let (dir, mut s, config) = with_agent("dead", "", false);
+    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    s.cancel_run(&Actor::Human, run.id).unwrap();
+    assert_eq!(s.unfinished_sessions().unwrap().len(), 1);
+    d.tick(&mut s, &config).unwrap();
+    assert!(s.unfinished_sessions().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_time_of_a_run_counts_one_time() {
+    let (dir, mut s, config) = with_agent("spent", "exit 0\n", false);
+    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let owner = SessionOwner::Run(run.id);
+    let stores = session::Stores::from_env();
+    let open = s.last_session(owner).unwrap().unwrap();
+    session::finish(&mut s, &stores, &open, Some(open.started_at + 90)).unwrap();
+    // The process ended already, so a second end changes nothing.
+    session::finish(&mut s, &stores, &open, Some(open.started_at + 500)).unwrap();
+    s.end_run(run.id, "stopped").unwrap();
+    let detail = s.task_detail("api#1").unwrap();
+    let spent = detail.spent[&run.id];
+    assert_eq!((spent.secs, spent.sessions, spent.with_tokens), (Some(90), 1, 0));
+    let found = |q: &str| s.list_tasks(None, q, None).unwrap().len();
+    assert_eq!((found("run:failed"), found("run:done,queued"), found("-run:done")), (1, 0, 1));
+    // The cost is not known, so no compare is true.
+    assert_eq!((found("cost:>=0"), found("cost:<5"), found("-cost:>1")), (0, 0, 1));
+
+    // A second conversation of the same run adds to the use of the run. Its end is not known.
+    s.retry_run(&Actor::Human, run.id, true).unwrap();
+    d.tick(&mut s, &config).unwrap();
+    let again = s.last_session(owner).unwrap().unwrap();
+    session::finish(&mut s, &stores, &again, None).unwrap();
+    let spent = s.task_detail("api#1").unwrap().spent[&run.id];
+    assert_eq!((spent.secs, spent.sessions), (Some(90), 2));
+    s.end_run(run.id, "stopped").unwrap();
+
+    // The human sends the card back from review: it counts for the author.
+    mv(&mut s, &Actor::Human, "api#1", Status::Review);
+    mv(&mut s, &Actor::Human, "api#1", Status::Todo);
+    let usage = s.agent_usage(None, 0).unwrap();
+    assert_eq!(usage.len(), 1);
+    assert_eq!((usage[0].agent.as_str(), usage[0].cards, usage[0].returned), ("fake", 1, 1));
+    assert_eq!(usage[0].spent, spent);
+    assert!(s.agent_usage(None, now() + 60).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_card_and_the_routes_select_the_agent() {
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/x", Some(std::path::Path::new("/"))).unwrap();
+    let choice = |agent: &str, model: &str| AgentChoice { model: model.into(), ..AgentChoice::of(agent) };
+    let route = |tag: &str, priority, agent: &str| Route { tag: tag.into(), priority, choice: choice(agent, "m") };
+    let work = Rule { enabled: true, choice: choice("", " base "), ..Default::default() };
+    let wf = Workflow {
+        work: work.clone(),
+        review: work,
+        concurrency: Concurrency::Parallel,
+        max_parallel: 16,
+        max_runs: 9,
+        routes: vec![route("Docs", Some(1), "pi"), route("docs", None, "codex"), route("", Some(0), "agy")],
+        ..Default::default()
+    };
+    s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    assert_eq!(s.workflow("api").unwrap().routes[0].tag, "docs");
+    let mut card = |tags: &[&str], priority, agent: Option<AgentChoice>| {
+        let new = NewTask {
+            title: "x".into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            priority,
+            ..Default::default()
+        };
+        let t = s.create_task(&Actor::Human, "api", new).unwrap();
+        let up = TaskUpdate { agent: Some(agent), ..Default::default() };
+        s.update_task(&Actor::Human, &t.reference, up).unwrap()
+    };
+    let cards = [
+        card(&["docs"], Some(1), None),
+        card(&["docs"], None, None),
+        card(&[], Some(0), None),
+        card(&["docs"], None, Some(choice(" gemini ", ""))),
+        card(&["other"], None, None),
+    ];
+    assert_eq!(s.count_route_cards("api").unwrap(), [1, 1, 1]);
+    for c in s.run_candidates("api").unwrap() {
+        s.claim_run(&c, &config::Config::default()).unwrap().unwrap();
+    }
+    let used = |s: &Service, t: &Task| {
+        let run = s.runs(t.id).unwrap().remove(0);
+        format!("{} {}", run.choice.agent, run.choice.model)
+    };
+    let all: Vec<String> = cards.iter().map(|t| used(&s, t)).collect();
+    assert_eq!(all, ["pi m", "codex m", "agy m", "gemini ", "claude base"]);
+
+    // The reviewer is the agent of the rule, also for a card with its own agent.
+    let t = &cards[3];
+    s.end_run(s.runs(t.id).unwrap()[0].id, "x").unwrap();
+    let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    let review = s.run_candidates("api").unwrap().into_iter().find(|c| c.task_id == t.id).unwrap();
+    s.claim_run(&review, &config::Config::default()).unwrap().unwrap();
+    assert_eq!(used(&s, t), "claude base");
+    assert!(s.task_detail(&t.reference).unwrap().changes.iter().any(|c| c.field == "agent" && c.new_value == "gemini"));
+
+    // Only a human selects the agent. The texts are safe for a shell.
+    let set = |s: &mut Service, actor: &Actor, agent| {
+        s.update_task(actor, "api#1", TaskUpdate { agent: Some(agent), ..Default::default() })
+    };
+    let error = set(&mut s, &Actor::Agent("claude".into()), None).unwrap_err();
+    assert!(matches!(error, Error::Forbidden(_)));
+    for bad in [choice("", "x"), choice("pi", "a b"), choice("pi", "-x"), choice("pi", "a;b")] {
+        assert!(set(&mut s, &Actor::Human, Some(bad)).is_err());
+    }
+    for bad in [route("", None, "pi"), route("a", None, " "), route("a", Some(9), "pi")] {
+        assert!(s.set_workflow(&Actor::Human, "api", Workflow { routes: vec![bad], ..wf.clone() }).is_err());
+    }
+    let many = vec![route("a", None, "pi"); 21];
+    assert!(s.set_workflow(&Actor::Human, "api", Workflow { routes: many, ..wf }).is_err());
+}
+
+#[test]
+fn a_run_keeps_the_defaults_of_its_start() {
+    let mut s = setup(all_on());
+    let task = add(&mut s, "a");
+    let mut config = config::Config { default_agent: "opencode".into(), ..Default::default() };
+    let defaults = |profile: &str, model: &str, effort: &str| config::AgentDefaults {
+        profile: profile.into(),
+        model: model.into(),
+        effort: effort.into(),
+        ..Default::default()
+    };
+    config.agent_defaults.insert("opencode".into(), defaults("", "a/b", "high"));
+    let c = s.run_candidates("api").unwrap().remove(0);
+    let run = s.claim_run(&c, &config).unwrap().unwrap();
+    assert_eq!(run.choice.text(), "opencode (a/b, high)");
+    config.agent_defaults.insert("opencode".into(), defaults("", "c", ""));
+    s.end_run(run.id, "x").unwrap();
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    let c = s.run_candidates("api").unwrap().remove(0);
+    assert_eq!(s.claim_run(&c, &config).unwrap().unwrap().choice, run.choice);
+
+    // The review has its own profile. The card keeps all the options too.
+    s.end_run(run.id, "x").unwrap();
+    let review = AgentChoice { profile: " review ".into(), ..AgentChoice::of("opencode") };
+    let up = TaskUpdate { agent: Some(Some(review.clone())), ..Default::default() };
+    s.update_task(&Actor::Human, &task.reference, up).unwrap();
+    assert_eq!(s.task(&task.reference).unwrap().agent.unwrap().text(), "opencode (review)");
+    let mut wf = all_on();
+    wf.review.choice = review;
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    mv(&mut s, &Actor::Human, &task.reference, Status::Review);
+    let c = s.run_candidates("api").unwrap().remove(0);
+    assert_eq!(s.claim_run(&c, &config).unwrap().unwrap().choice.text(), "opencode (review)");
+}
+
+#[test]
+fn an_old_workflow_keeps_its_agent() {
+    let old = r#"{"work": {"enabled": true, "agent": "claude", "model": "opus", "headless": true, "prompt": ""},
+        "routes": [{"tag": "docs", "priority": null, "choice": {"agent": "pi", "model": ""}}]}"#;
+    let wf: Workflow = serde_json::from_str(old).unwrap();
+    assert_eq!((wf.work.choice.text().as_str(), wf.work.headless), ("claude (opus)", true));
+    assert_eq!(wf.routes[0].choice, AgentChoice::of("pi"));
+    assert_eq!(wf.review.choice, AgentChoice::default());
+    assert_eq!(serde_json::from_str::<Workflow>(&serde_json::to_string(&wf).unwrap()).unwrap(), wf);
+}
+
+#[test]
+fn run_agent_keeps_the_conversation_of_the_task() {
+    let mut s = setup(Workflow::default());
+    let task = add(&mut s, "a").id;
+    let dir = temp("task-session");
+    let mut stores = session::Stores::from_env();
+    stores.claude = dir.join("projects");
+    let owner = SessionOwner::Task(task);
+    let template = "claude --model opus {prompt}";
+    let start = |s: &mut Service| {
+        let mode = config::RunMode::Headless;
+        session::prepare(s, owner, "claude", template, mode, &dir, false).unwrap();
+        s.last_session(owner).unwrap().unwrap()
+    };
+    let first = start(&mut s);
+    std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
+    std::fs::write(dir.join(format!("projects/-api/{}.jsonl", first.session)), "").unwrap();
+    // The agent still works.
+    assert!(s.task_detail("api#1").unwrap().conversation.unwrap().running);
+    assert!(s.task_conversation(task).unwrap().is_none());
+    session::finish(&mut s, &stores, &first, None).unwrap();
+    let open = s.task_detail("api#1").unwrap().conversation.unwrap();
+    assert_eq!((open.id, open.owner, open.running), (first.id, owner, false));
+    // "Run agent" is a part of the use of the agents (P-52).
+    assert_eq!(s.agent_usage(None, 0).unwrap()[0].cards, 1);
+    assert_eq!(s.card_costs().unwrap()[&task].sessions, 1);
+
+    let command = session::continue_task(&mut s, &open, template).unwrap();
+    assert_eq!(command, format!("claude --resume {} --model opus {{prompt}}", first.session));
+    assert!(s.task_conversation(task).unwrap().is_none(), "it runs again");
+    session::finish(&mut s, &stores, &first, None).unwrap();
+    assert!(s.task_conversation(task).unwrap().is_some());
+
+    // A new start replaces the old conversation. Without a file it cannot continue.
+    let second = start(&mut s);
+    session::end(&mut s, second.id).unwrap();
+    session::end(&mut s, second.id).unwrap();
+    assert!(s.task_conversation(task).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Saves a conversation of "Run agent" on a card with this cost, and one of `claude` has these tokens.
+fn spend(dir: &Path, task: &Task, started: i64, cost: f64, tokens: i64) {
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    conn.execute(
+        "INSERT INTO agent_sessions (project_id, kind, task_id, agent, session, folder, created_at, started_at, \
+         ended_at, input, output, cost) VALUES (?1, 'task', ?2, 'claude', '', '/', ?3, ?3, ?3, ?4, 0, ?5)",
+        (task.project_id, task.id, started, tokens, cost),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_budget_stops_the_new_runs() {
+    let dir = temp("budget");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let wf = Workflow { card_cost_cents: 500, concurrency: Concurrency::Parallel, ..all_on() };
+    s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    let a = add(&mut s, "a");
+    spend(&dir, &a, now() - 5, 4.99, 100);
+    assert_eq!(first(&s).unwrap().2, None);
+    let run = claim(&mut s);
+    spend(&dir, &a, now() - 5, 0.11, 100);
+    // The run at work continues, and the human can start it again.
+    s.end_run(run.id, "x").unwrap();
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert_eq!(first(&s).unwrap().2, None);
+    s.cancel_run(&Actor::Human, run.id).unwrap();
+    // A move by an agent is a new entry, but it does not start the count again.
+    mv(&mut s, &agent("claude"), "api#1", Status::Doing);
+    mv(&mut s, &agent("claude"), "api#1", Status::Review);
+    let reason = first(&s).unwrap().2.unwrap();
+    assert_eq!(reason, "card budget ($5.10/$5.00); move the card to start again");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    mv(&mut s, &Actor::Human, "api#1", Status::Todo);
+    assert_eq!(first(&s).unwrap().2, None);
+
+    // The budget of the day counts all the cards of the project, and only today.
+    spend(&dir, &a, now() - 3 * 86_400, 100., 9_000_000);
+    s.set_workflow(&Actor::Human, "api", Workflow { card_cost_cents: 0, day_tokens: 201, ..wf.clone() }).unwrap();
+    let today = first(&s).unwrap().2;
+    // Some seconds after midnight, the conversations are from yesterday.
+    if today.is_some() {
+        panic!("200 tokens are under the budget: {today:?}");
+    }
+    spend(&dir, &a, now(), 0., 2_000);
+    assert_eq!(first(&s).unwrap().2.unwrap(), "day budget (2.2k/201 tokens)");
+    assert_eq!(s.schedule_blocked("api").unwrap().unwrap(), "day budget (2.2k/201 tokens)");
+    let bad = Workflow { day_cost_cents: -1, ..wf };
+    assert!(s.set_workflow(&Actor::Human, "api", bad).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

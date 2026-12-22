@@ -11,7 +11,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 |---|---|---|---|
 | `kartaro-core` | `crates/core` | Model, SQLite, business rules, events, search, repo identity. | `rusqlite` (bundled), `serde` |
 | `kartaro-mcp` | `crates/mcp` | MCP server over stdio (`rmcp`), text replies. | core |
-| `kartaro-gui` | `crates/gui` | GPUI app, macOS notifications, menu bar item, Dock badge. | core, `gpui`, `gpui-component`, `objc2-app-kit` |
+| `kartaro-gui` | `crates/gui` | GPUI app and notifications. On macOS also the menu bar item and the Dock badge, on Linux the tray icon. | core, `gpui`, `gpui-component`, `objc2-app-kit`, `ksni` |
 | `kartaro` | `crates/cli` | The binary. `clap` commands. | core, mcp, gui |
 
 `kartaro-core` has no GPUI dependency. The core and MCP tests compile without the GUI.
@@ -22,7 +22,18 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 |---|---|
 | `crates/core/src/model.rs` | `Status`, `Actor`, `Project`, `Task`, `Comment`, `Event`, `NewTask`, `TaskUpdate`, ID and date helpers. |
 | `crates/core/src/db.rs` | Data folder, connection, PRAGMAs, migrations. |
+| `crates/core/src/backup.rs` | Daily copies of the database and the restore (A-22). |
 | `crates/core/src/service.rs` | `Service`: all reads and writes. |
+| `crates/core/src/workflow.rs`, `service_workflow.rs` | Types and rules of the workflow (P-32). |
+| `crates/core/src/plan.rs`, `service_plan.rs` | Types and rules of the plans of agents (P-35). |
+| `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs: start, continue, find the ID (P-39). |
+| `crates/core/src/watch.rs` | The wait for a change of the database (A-24). |
+| `crates/core/src/service_storage.rs` | The space of the data folder and the cleanup (P-53). |
+| `crates/core/src/service_memory.rs` | Rules of the memory of a project (P-43). |
+| `crates/core/src/merge_check.rs` | The check of the merged code before a merge (P-42). |
+| `crates/core/src/usage.rs` | The tokens and the cost from the files of the CLIs (P-40). |
+| `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
+| `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow, git worktrees (P-33). |
 | `crates/core/src/filter.rs` | Search parser to SQL `WHERE` with parameters. |
 | `crates/core/src/repo.rs` | Directory → repository identities. |
 
@@ -61,7 +72,7 @@ The GUI and the MCP server do not contain business rules. They only call `Servic
 ## Event feed
 
 Each write adds rows to `events` with an increasing `seq`. Kinds:
-`project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `seen`, `comment.added`, `comment.updated`, `comment.deleted`, `attachment.added`, `attachment.deleted`.
+`project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `seen`, `comment.added`, `comment.updated`, `comment.deleted`, `attachment.added`, `attachment.deleted`, `database.restored`.
 
 `seen` is the event of `mark_seen`: the human saw the changes of the agents on a task (G-43).
 
@@ -72,17 +83,25 @@ Each write adds rows to `events` with an increasing `seq`. Kinds:
 
 A future share mode can serve this feed over HTTP. No other change is necessary for that.
 
+## Backup
+
+The GUI and `kartaro mcp` make one copy of the database each day in `backups/` and keep 7 (A-22). A restore writes the copy in the live database and leaves one event, `database.restored`, with a `seq` above all cursors. So `events_since` returns `None` and each reader reads everything again. The copies do not contain `files/`.
+
 ## Change detection
 
 SQLite changes `PRAGMA data_version` when another connection commits. The check costs microseconds.
 
-- **GUI**: a timer on the GPUI foreground executor checks `data_version` every 50 ms.
+`Service::wait_change` sleeps until `data_version` changes (`crates/core/src/watch.rs`, A-24). On Linux, inotify on the data folder wakes the process at a write; a check each 5 s finds a lost signal. SQLite writes the file a moment before the other connections see the commit, so the checks after a signal are 10 ms apart for 50 ms. On macOS, and without inotify, the check is every 100 ms. The GUI, `kartaro mcp`, `kartaro watch` and `kartaro work` use it.
+
+- **GUI**: a thread of its own waits for the change and sends a message to the main thread. Two reads are 50 ms apart or more. Without a change, a message comes each 5 s for the sound of an expired lease (G-42).
   When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.
   After a write (its own, or of another process), the GUI reads the new events again for the board (G-66).
   When the view is one project with no filter and each event is of one task, the GUI loads only the tasks of
   the events (`task_by_id`) and puts their cards in the columns. Each other change reads the full board.
   After its own writes, the GUI moves its cursor to `last_seq()`. So it does not notify the user about the user's own actions.
-- **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and check `data_version` every 100 ms until the answer comes or the timeout ends. Other tools of the same server keep working.
+- **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and wait for a change until the answer comes or the timeout ends. Other tools of the same server keep working.
+
+- **Dispatcher** (the GUI and `kartaro work`): one step after a change, at most one each second. Without a change, `Dispatcher::pause` gives the time to the next step: 5 s while an agent works or a card waits for one, else the time of the next schedule, 60 s at most. The GUI looks at this time each 5 s.
 
 ## Concurrency
 
@@ -101,19 +120,25 @@ waiting_statuses = ["awaiting_human", "review"]  # the statuses that wait for th
 menubar_format = "code"                          # text of the menu bar counters: code, name or number (G-75)
 my_tasks_query = "is:human is:open"             # the query of the "My tasks" view
 quick_add_shortcut = "cmd-shift-k"              # global Quick add shortcut; absent = off
+zoom = 100                                      # interface size in percent, 80 to 200 (G-98)
 window_x = 100.0                                # board window from the last run
 window_y = 80.0
 window_width = 1400.0
 window_height = 860.0
+floating_x = 200.0                              # position of the floating card window (G-48)
+floating_y = 120.0
 last_view = "project:api"                       # project:<key>, waiting or my-tasks
 sounds = false                                  # system sounds for agent events (G-42)
-celebrations = true                             # confetti when a move empties the review column (G-52)
+celebrations = false                            # confetti when a move empties the review column (G-52, G-117)
 activity_seen_at = 1766000000                   # time the user last opened the activity bell (G-44)
 
 [gui.columns]
 api = ["backlog", "todo", "doing"]              # visible columns of project `api`, in order
 
-[agent_prompts]                                 # prompt per agent for "Send to agent" (G-46)
+[prompts]                                       # default prompts that the user changed (G-112)
+task = "Work on {ref} in Kartaro. Answer in Portuguese."
+
+[agent_prompts]                                 # prompt per agent for "Copy prompt for" (G-46)
 pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 ```
 
@@ -123,9 +148,11 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 - `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.
 - `[gui.columns]` gives the visible columns and their order for each project key (G-30). A column that is not in the list is hidden. An empty list gives all 7 columns: a board keeps at least one visible column. A project without a key uses all 7 columns in the default order. The Settings window and the hidden-column strip change the list.
 - `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, size and last view (G-39). The GUI writes them at quit. It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
+- `floating_x` and `floating_y` keep the position of the floating card window (G-48). The GUI writes them at quit and uses them only when the window crosses a display.
 - `sounds` turns the system sounds on or off (G-42). The default is `false`. The Settings window changes it.
 - `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread.
-- `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses `Work on {ref} in Kartaro. Read the task with get_task first.`. The Settings window changes the prompts.
+- `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume`, `continue`, `plan`, `plan_changes` and `plan_continue`. A missing or empty value uses the text of Kartaro. `{ref}` is the card. `plan` and `plan_changes` have `{goal}`, `{plan}` and `{project}`.
+- `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses the prompt `task`. The Settings window changes the prompts.
 
 - No file: the default values.
 - A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back.

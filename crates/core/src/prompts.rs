@@ -1,0 +1,140 @@
+//! The default prompts of the agents. The user can change each one in `[prompts]` of
+//! `config.toml` (G-112).
+
+/// A default prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptKind {
+    /// "Run agent" and "Copy prompt for" for a card.
+    Task,
+    /// The workflow rules.
+    Work,
+    Changes,
+    Review,
+    /// The text after the prompt of a workflow run that starts again.
+    Resume,
+    /// The prompt of a workflow run that continues its conversation.
+    Continue,
+    /// "Plan with agent".
+    Plan,
+    /// "Ask for changes" of a plan.
+    PlanChanges,
+    /// "Continue" for a plan that has no draft.
+    PlanContinue,
+}
+
+impl PromptKind {
+    pub const ALL: [PromptKind; 9] = [
+        Self::Task,
+        Self::Work,
+        Self::Changes,
+        Self::Review,
+        Self::Resume,
+        Self::Continue,
+        Self::Plan,
+        Self::PlanChanges,
+        Self::PlanContinue,
+    ];
+
+    /// The key in `[prompts]`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Task => "task",
+            Self::Work => "work",
+            Self::Changes => "changes",
+            Self::Review => "review",
+            Self::Resume => "resume",
+            Self::Continue => "continue",
+            Self::Plan => "plan",
+            Self::PlanChanges => "plan_changes",
+            Self::PlanContinue => "plan_continue",
+        }
+    }
+
+    /// The text of Kartaro.
+    pub fn builtin(self) -> &'static str {
+        match self {
+            Self::Task => {
+                "Work on {ref} in Kartaro. Read it with get_task, then move it to doing. Do only what the task \
+                 asks. If something important is not clear, ask before you write code."
+            }
+            Self::Work => {
+                "Work on {ref} in Kartaro. Read it with get_task, then move it to doing. Read the related code \
+                 and the rules of the repository before you change something. Do only what the task asks. If a \
+                 decision is not yours, call ask_human and do not guess. Check the result as the task says and \
+                 run the tests of the project. Commit only the files of this task and do not merge. Then move \
+                 the task to review with update_task: send the code and a comment with what you changed, how you \
+                 checked it and what is still open. If the human decides something that later tasks need and \
+                 the repository does not say, call remember."
+            }
+            Self::Changes => {
+                "The review of {ref} in Kartaro asks for changes. Read the latest comments and the line notes \
+                 with get_task, then move it to doing. Handle each point and change nothing else. If you do not \
+                 agree with a point or it is not clear, call ask_human. Run the tests of the project, commit \
+                 only the files of this task and do not merge. Then move the task to review with update_task: \
+                 send the code, a comment with what you did for each point, and in resolve_notes the IDs of the \
+                 line notes that you solved. If the human decides something that later tasks need and the \
+                 repository does not say, call remember."
+            }
+            Self::Review => {
+                "Review the code of {ref} in Kartaro. Read the task with get_task, then the commits of its \
+                 latest code round and the code around them. Check that the code does all that the task asks and \
+                 nothing else, has no bugs, has tests, follows the rules of the repository, and solves each \
+                 point of the reviews before. Run the tests if you can, but do not change files. Report only \
+                 problems that you confirmed in the code. Then call review_task: changes only when something \
+                 must change before the merge, else approve. In the comment, give the file, the line, the \
+                 problem and the fix of each point, the most important first, and mark the optional ones."
+            }
+            Self::Resume => {
+                "You worked on this task before, but you do not have that conversation. Read the latest \
+                 comments, the answers of the human and the steps. Look at git status and the last commits to \
+                 see what is done, and continue from there."
+            }
+            Self::Continue => {
+                "Continue your work on {ref} in Kartaro: you stopped before the end. Read it again with \
+                 get_task, because there can be new comments and answers. Look at git status to see what is \
+                 done. Then finish the work as the first message of this conversation says."
+            }
+            Self::Plan => {
+                "Make a plan for the project {project} in Kartaro. The goal:\n\n{goal}\n\nFirst call \
+                 get_memory with the project {project} and read the repository: its rules, the code that the \
+                 goal touches and the tests. If something important is not clear, ask me here before you send \
+                 the plan. Do not change files and do not create tasks.\n\nThen call propose_plan with plan \
+                 {plan}, a summary and the tasks:\n- Summary: in a few lines, the decisions that we made here \
+                 and the limits that all the tasks must follow.\n- A different agent does each task. It sees \
+                 only that task, the goal and the summary, so each description must be complete: why the task \
+                 exists, what to do, the files or the parts of the code to change, its decisions, what is not a \
+                 part of it, and how to check the result.\n- Make each task small: one agent can finish it and \
+                 one person can review it. Each task leaves the project in a state that works, with its \
+                 tests.\n- Use waits_on only when a task needs the code of an earlier task or changes the same \
+                 files. The other tasks can run at the same time.\n- Do not add work that the goal does not \
+                 need.\n\nI review the draft in Kartaro. If I ask for a change here, call propose_plan again \
+                 with the whole list, and give in `was` the old position of each task that you keep. If I \
+                 decide something that later plans need and the repository does not say, call remember."
+            }
+            Self::PlanContinue => {
+                "Continue the plan {plan} in Kartaro: you stopped before you sent it. If a question to me is \
+                 still open, ask it again. Else finish the plan and call propose_plan with plan {plan}, as the \
+                 first message of this conversation says."
+            }
+            Self::PlanChanges => {
+                "I reviewed the draft of plan {plan} in Kartaro. Call get_plan with plan {plan} to read my \
+                 changes and comments. Copy each text that I changed exactly as it is. Do what the comments \
+                 ask, also in the other tasks that they touch. If a comment is not clear, ask me here. Then \
+                 call propose_plan with plan {plan}, the summary and the whole list, also the tasks that I left \
+                 out, and give in `was` the position of each task in get_plan. A different agent does each task \
+                 and sees only that task, the goal and the summary, so each description must stay complete. Do \
+                 not change files. At the end, tell me in a few lines what you changed."
+            }
+        }
+    }
+
+    /// The fields that the text must have. Without them, the agent does not know its work.
+    pub fn required(self) -> &'static [&'static str] {
+        match self {
+            Self::Resume => &[],
+            Self::Plan => &["{goal}", "{plan}"],
+            Self::PlanChanges | Self::PlanContinue => &["{plan}"],
+            _ => &["{ref}"],
+        }
+    }
+}

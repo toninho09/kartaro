@@ -6,20 +6,65 @@ The columns of the board: `Backlog` → `Todo` → `Doing` → `Awaiting human` 
 
 ## 1. Install
 
-On a Mac with Apple silicon, you can download the binary from the GitHub Releases. See [README, From a release](../README.md#from-a-release). To build from source:
+Requirements: macOS or Linux, and Git. On Linux, use `ctrl` in place of `cmd` in the shortcuts.
 
-1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`; rustup installs it at the first command.
+### With Homebrew (macOS on Apple silicon)
+
+```sh
+brew install toninho09/tap/kartaro
+```
+
+Homebrew sets no quarantine flag on the binary, so no other step is necessary. The formula is in [homebrew-tap](https://github.com/toninho09/homebrew-tap).
+
+### From a release
+
+Download `kartaro-<version>-aarch64-apple-darwin.tar.gz` from [Releases](https://github.com/toninho09/kartaro/releases) (macOS on Apple silicon). The binary has no Apple signature. Remove the quarantine flag before the first start:
+
+```sh
+tar -xzf kartaro-*-aarch64-apple-darwin.tar.gz
+cd kartaro-*-aarch64-apple-darwin
+xattr -d com.apple.quarantine kartaro
+mv kartaro /usr/local/bin/      # or another folder in your PATH
+```
+
+On Linux (x86_64, glibc 2.39 or newer, for example Ubuntu 24.04), download `kartaro-<version>-x86_64-unknown-linux-gnu.tar.gz`:
+
+```sh
+tar -xzf kartaro-*-x86_64-unknown-linux-gnu.tar.gz
+mkdir -p ~/.local/bin
+mv kartaro-*-x86_64-unknown-linux-gnu/kartaro ~/.local/bin/   # or another folder in your PATH
+```
+
+To show Kartaro in the app menu of the desktop, copy the desktop file and the icon of the same folder:
+
+```sh
+install -Dm644 kartaro-*-x86_64-unknown-linux-gnu/kartaro.desktop -t ~/.local/share/applications/
+install -Dm644 kartaro-*-x86_64-unknown-linux-gnu/kartaro.png -t ~/.local/share/icons/hicolor/512x512/apps/
+```
+
+Or download `kartaro-<version>-x86_64.AppImage`, which is one file with no installation:
+
+```sh
+chmod +x kartaro-*-x86_64.AppImage
+./kartaro-*-x86_64.AppImage             # also with commands, for example `connect`
+```
+
+On Arch Linux, put the `PKGBUILD` of the release in an empty folder and run `makepkg -si` there.
+
+The binary needs a Vulkan driver and the libraries `libxkbcommon-x11`, `libxcb`, `fontconfig` and `libwayland-client`. Most desktops have them.
+
+### From source
+
+1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`, because GPUI 0.3 needs Rust 1.101; rustup installs it at the first command.
 2. Clone the repository and go into it: `git clone https://github.com/toninho09/kartaro && cd kartaro`.
 3. Install the binary: `cargo install --path crates/cli`. The first build compiles GPUI and takes some minutes.
 4. Verify: `kartaro --version` prints the version.
-
-Requirements: macOS and Git. See also [README, Install](../README.md#install).
 
 ## 2. Set up a project
 
 1. Open the board: `kartaro`.
 2. Create the project: click "New project" in the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
-3. Link the repository, when you made the project in the GUI: Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
+3. Link the repository: click "Choose folder…" in the New project dialog. For a project that exists, use Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
 4. Set the rules of the project in Settings → Project: "Agents can finish" (default off), "WIP limit for doing" (0 = no limit) and the visible columns.
 5. Check: `kartaro project list` shows the project with its open count and its repository.
 
@@ -29,14 +74,17 @@ Later, `kartaro project rename <key> <name>` changes the name (the key does not 
 
 ## 3. Connect an agent
 
-1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Gemini CLI and OpenCode, when they are on the `PATH`.
+1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi and OpenCode, when they are on the `PATH`.
 2. When a command fails, `connect` prints the command. Run it by hand:
 
    ```sh
    claude mcp add --scope user kartaro -- "$(command -v kartaro)" mcp
    codex  mcp add kartaro -- "$(command -v kartaro)" mcp
+   agy mcp add kartaro -- "$(command -v kartaro)" mcp
    gemini mcp add --scope user kartaro "$(command -v kartaro)" mcp
    ```
+
+   Cursor CLI asks before it uses a tool. A headless run cannot ask, so add `"Mcp(kartaro:*)"` to `permissions.allow` in `~/.cursor/cli-config.json`, and the shell commands and folders that the agent needs.
 
 3. Or use the GUI: Settings → Agents shows each CLI, its path and its state (`Connected`, `Not connected` or `Unknown`). "Connect" runs the same command. When the CLI is not on the `PATH`, "Copy command" copies the command.
 4. Start the agent in the folder of the repository. The agent starts `kartaro mcp` on stdio.
@@ -62,11 +110,20 @@ From a terminal:
 kartaro add "Add rate limit" --tags auth,infra --priority P1 --waits-on api#3 --human -d "Files: server.rs. Limit: 100 requests per minute."
 ```
 
-"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex, Gemini CLI, OpenCode, Pi or your custom agent (Settings → Agents) for the task: in a terminal window, in a terminal inside Kartaro (a tab of the task dialog, next to the code), or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. The right click on a project in the sidebar has "Run agent" too: the agent starts in the repo folder with no prompt, in a terminal window or in a terminal inside Kartaro. "Send to agent" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
+"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Pi or your custom agent (Settings → Agents) for the task: in a terminal window, in a terminal inside Kartaro (a tab of the task dialog, next to the code), or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. The right click on a project in the sidebar has "Run agent" too: the agent starts in the repo folder with no prompt, in a terminal window or in a terminal inside Kartaro. "Copy prompt for" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
 
 "New terminal" in the sidebar opens a shell inside Kartaro, in the repo folder of the current project. Click a terminal in the sidebar to show it; click a project to go back to the board. The shell continues to run. When terminals run, Kartaro asks before it quits.
 
 The sidebar shows the state of each terminal: a green icon while it works, a muted icon after 5 s without output, and a bell when it needs you. For a "Run agent" terminal, the bell also shows when the task waits for your answer, and the icon of the task status shows on the right. The terminal of an agent also shows the mark of its project. A terminal that rang the bell counts in "Waiting for me" and in the Dock badge. For Claude Code, run `claude config set --global preferredNotifChannel terminal_bell` so that it rings the bell when it waits for you.
+
+### Let an agent write the cards
+
+1. Right click the project, then "Plan with agent…". Write the goal and select the agent.
+2. Answer its questions in the terminal. The agent needs the Kartaro tools (section 3).
+3. The draft shows in stages. The cards of one stage can run at the same time. Select a card to read it. Edit it, clear its checkbox to leave it out, or add a card. Your changes save themselves.
+4. To get a better draft, write a comment on a card or on the plan, then click "Ask for changes". The new draft shows what changed.
+5. Click "Create … cards". Until then, the board does not change.
+6. Follow the plan in the tab "Plans" of the project. "Needs you" shows the cards that wait for your answer, your review or a new start.
 
 ## 5. The work loop
 
@@ -74,7 +131,7 @@ The agent does this:
 
 1. `next_task` claims a task in `Todo`: no owner, not human-only, not waiting. The card goes to `Doing` with its owner. The claim is atomic.
 2. `update_task` with a comment reports the progress. `log` adds a line to the work log. The human sees the comment, the log line and each change in one timeline in the task dialog, oldest first.
-3. Each write of the owner renews the lease of the claim. `heartbeat` renews it without a change.
+3. Each write of the owner renews the lease of the claim. A line with `log` also renews it.
 
 You see this on the board:
 
@@ -94,7 +151,7 @@ The agent calls `ask_human` with 1 to 4 questions: options with a description (o
   <img src="images/waiting-light.png" alt="The feed Waiting for me with a question of an agent and the answer form">
 </picture>
 
-1. See that a card waits for you: the count of "Waiting for me" in the sidebar, the counter of the menu bar item, a macOS notification with the title `<id> asks you`, and a sound (when the sounds are on).
+1. See that a card waits for you: the count of "Waiting for me" in the sidebar, the counter of the menu bar item, a system notification with the title `<id> asks you`, and a sound (when the sounds are on).
 2. Press `i`, or click "Waiting for me". The feed shows the open questions of all projects, the newest first.
 3. Answer each question: select the options, or write in "Other answer…". Each question needs one answer at least.
 4. Click "Send answer". The item leaves the feed. The card goes back to `Doing` for the same agent, and the lease starts again. The agent gets the answers from `ask_human` or `wait_for_decision`.
@@ -105,7 +162,9 @@ Other places to answer:
 - The Activity panel (the bell), with the same form.
 - The menu bar item: a click on a question opens a small answer window. The board window can stay closed. "Open in Kartaro" opens the board on the task.
 
-The timeout: `ask_human` blocks 120 s by default (maximum 300 s). On a timeout, the card stays in `Awaiting human`. The agent calls `wait_for_decision` or works on another task. When you move the card out of `Awaiting human` without an answer, the agent gets `<id> left awaiting_human without an answer`.
+The timeout: `ask_human` blocks 120 s by default (maximum 300 s, 0 = no limit). On a timeout, the card stays in `Awaiting human`. The agent calls `wait_for_decision` or works on another task. When you move the card out of `Awaiting human` without an answer, the agent gets `<id> left awaiting_human without an answer`.
+
+To keep an answer for the later tasks, click "Save to memory" below it. The memory of a project has the decisions that all its agents read. Agents can suggest a note, which waits for you in "Waiting for me". Change the notes in the settings of the project → Memory. Do not write passwords there.
 
 ## 7. Review the work
 
@@ -127,7 +186,29 @@ In a project with a linked repository, an agent can move a card to `Review` only
 
 With "Agents can finish" on, an agent can also move a card to `Done` or `Archived` without your review.
 
-Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`.
+Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`. The same command also runs on the merged code when you approve a card with a branch. If it fails, the target branch does not change.
+
+### Start the agents from the board
+
+A workflow starts an agent when a card moves. You write the cards and approve the result.
+
+1. Right click the project → "Settings…" → "Workflow".
+2. The diagram shows each agent in the column that starts it. Click "Author", select the agent and where it runs, then turn on its switch. If cards are ready, Kartaro shows how many agents start and asks you first.
+3. Turn on "Changes" to start the author again after "Request changes".
+4. Turn on "Reviewer" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Review rounds" to 1 or more.
+5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. "Base branch" is where new worktrees start.
+6. To use another agent or a cheaper model for some cards, add a row in "Agents by card", for example the tag `docs`. For one card, use "Agent" in the card.
+   To send the reviews to an agent that you made in the CLI, for example the agent `review` of OpenCode: click "Reviewer", select "OpenCode", then select `review` in "Profile". This agent needs permission for the tools of Kartaro. In OpenCode, give it the mode `primary` or `all`.
+   Settings → Agents → "Defaults" has the agent, the model and the effort for the plans, the workflows and "Run agent" when you select nothing else.
+7. When you approve a card with a branch, select the target and the type of merge. With a conflict, nothing changes, and you can send the card back to the agent.
+
+To change the text that the agents get, for all the projects, open Settings → Prompts.
+
+A headless agent cannot ask you for permissions. Set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". For example: `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
+
+After "Run agent", the task shows "Conversation". "Show terminal" goes to the agent that still runs. After its end, "Continue" opens the same conversation in a terminal in Kartaro. When an agent of the workflow stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Continue": the agent keeps its conversation. "Start over" gives it a new conversation. Some agents have only "Try again". The card and the view "Agents" show the time, the tokens and the cost. The tab "Costs" of a project shows the total of all its agents, by day, agent, plan and card. Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
+
+To do work at set times, open the tab "Schedules" of a project and click "New schedule". A schedule creates a card or runs an agent. It starts only while the board or `kartaro work` runs. "Month" and "Week" show the starts in a calendar.
 
 ## 8. Keep control
 
@@ -152,6 +233,7 @@ What an agent cannot do:
 | To do this | Do this |
 |---|---|
 | Add a card from any app | Settings → General → "Quick add": record a shortcut, for example `cmd-shift-k`. The shortcut opens a small window: a title, a project, `Enter`. The card is in `Backlog`. |
+| Follow the agents | Press `a`. The view "Agents" shows the agents of all projects, their last output line and the queue. |
 | See your tasks | Press `u`. The view "My tasks" uses the query of Settings → General → "My tasks" (default `is:human is:open`). |
 | Set the statuses that wait for you | Settings → Notifications: select the statuses and the format of the menu bar counters. The menu bar counters, the Dock badge and the notifications use this list. Switches turn off the notifications, the Dock badge, the sounds and the menu bar counters. |
 | Change the terminals | Settings → Terminals: the font size (10 to 20) and the idle time (2 to 60 s). The open terminals change at once. |
@@ -166,6 +248,7 @@ What an agent cannot do:
 | Keep a task visible | "…" → "Open in floating window": a small window that stays above the other apps. |
 | Open a task from a terminal or an agent | `kartaro open <id>`. The command starts the GUI when it is not running. |
 | Follow the board in a script | `kartaro watch --json` prints one event per line. |
+| Bring back an old state of the board | Kartaro copies the database one time each day and keeps 7 copies. `kartaro restore` lists them. `kartaro restore <name>` puts one back. The attached files are not in the copies. |
 | Export | `kartaro export --md` prints all the tasks as Markdown. |
 | See the keys | Press `?`. The list is in [gui.md, Keyboard](gui.md#keyboard). |
 
@@ -187,7 +270,7 @@ What an agent cannot do:
 
 ## 11. Learn more
 
-- [README](../README.md): the features, the MCP tools, the search syntax, the CLI.
+- [README](../README.md): the presentation of Kartaro and the first steps.
 - [mcp.md](mcp.md): the questions, the code rounds, the reply format, the agent loop.
 - [gui.md](gui.md): the layout, the dialogs, the code panel, the notifications, the menu bar.
 - [cli.md](cli.md): all the commands and the options.

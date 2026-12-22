@@ -1,0 +1,342 @@
+//! The saved conversations of the agents (P-39).
+
+use super::*;
+use crate::schedule::{hour_start, local_date, local_zone};
+use crate::session::{AgentSession, SessionOwner};
+use crate::usage::{AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent, TOP_CARDS, Usage, by_cost};
+use crate::workflow::Workflow;
+use jiff::tz::TimeZone;
+use std::collections::BTreeMap;
+
+const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id \
+     FROM agent_sessions s";
+
+const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
+     COALESCE(SUM(s.cache_read), 0), COALESCE(SUM(s.cache_write), 0), SUM(s.cost), \
+     COUNT(*), COUNT(s.input), COUNT(s.cost)";
+
+fn spent_row(r: &Row) -> rusqlite::Result<Spent> {
+    Ok(Spent {
+        secs: r.get(0)?,
+        input: r.get(1)?,
+        output: r.get(2)?,
+        cache_read: r.get(3)?,
+        cache_write: r.get(4)?,
+        cost: r.get(5)?,
+        sessions: r.get(6)?,
+        with_tokens: r.get(7)?,
+        with_cost: r.get(8)?,
+    })
+}
+
+fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
+    let owner = match (r.get(1)?, r.get(2)?, r.get(10)?) {
+        (Some(run), _, _) => SessionOwner::Run(run),
+        (_, Some(plan), _) => SessionOwner::Plan(plan),
+        (_, _, Some(run)) => SessionOwner::Schedule(run),
+        _ => SessionOwner::Task(r.get(8)?),
+    };
+    Ok(AgentSession {
+        id: r.get(0)?,
+        owner,
+        agent: r.get(3)?,
+        session: r.get(4)?,
+        folder: PathBuf::from(r.get::<_, String>(5)?),
+        created_at: r.get(6)?,
+        started_at: r.get(7)?,
+        running: r.get(9)?,
+    })
+}
+
+/// The column of the owner and its ID.
+fn owner_key(owner: SessionOwner) -> (&'static str, i64) {
+    match owner {
+        SessionOwner::Run(id) => ("run_id", id),
+        SessionOwner::Plan(id) => ("plan_id", id),
+        SessionOwner::Task(id) => ("task_id", id),
+        SessionOwner::Schedule(id) => ("schedule_run_id", id),
+    }
+}
+
+fn record_session(tx: &Transaction, id: i64) -> Result<(), Error> {
+    let (project, task): (i64, Option<i64>) = tx.query_row(
+        "SELECT s.project_id, COALESCE(r.task_id, s.task_id) FROM agent_sessions s \
+         LEFT JOIN runs r ON r.id = s.run_id WHERE s.id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    record(tx, "session.changed", project, task)
+}
+
+/// The next start of `owner` makes a new conversation.
+pub(super) fn close_sessions(tx: &Transaction, owner: SessionOwner) -> Result<(), Error> {
+    let (column, id) = owner_key(owner);
+    tx.execute(&format!("UPDATE agent_sessions SET closed = 1 WHERE {column} = ?1"), [id])?;
+    Ok(())
+}
+
+pub(super) fn save_limit(tx: &Transaction, agent: &str, until: i64) -> Result<(), Error> {
+    tx.execute("INSERT OR REPLACE INTO agent_limits (agent, until) VALUES (?1, ?2)", params![agent, until])?;
+    Ok(())
+}
+
+/// Why a card is over its budget (P-55). The count starts again at the last move by the human
+/// (`human` = the ID of this change).
+pub(super) fn card_budget(conn: &Connection, task_id: i64, human: i64, wf: &Workflow) -> Result<Option<String>, Error> {
+    if wf.card_cost_cents == 0 && wf.card_tokens == 0 {
+        return Ok(None);
+    }
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {SPENT_COLUMNS} FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id \
+         WHERE (r.task_id = ?1 AND r.entry >= ?2) OR (s.task_id = ?1 AND s.created_at >= \
+         COALESCE((SELECT created_at FROM task_changes WHERE id = ?2), 0))"
+    ))?;
+    let spent = stmt.query_row([task_id, human], spent_row)?;
+    let over = spent.over(wf.card_cost_cents, wf.card_tokens);
+    Ok(over.map(|over| format!("card budget ({over}); move the card to start again")))
+}
+
+/// Why a project is over its budget of today (P-55). All its conversations count, on the day of their start.
+pub(super) fn day_budget(conn: &Connection, project_id: i64, wf: &Workflow) -> Result<Option<String>, Error> {
+    if wf.day_cost_cents == 0 && wf.day_tokens == 0 {
+        return Ok(None);
+    }
+    let tz = local_zone();
+    let midnight = hour_start(local_date(now(), &tz), 0, &tz);
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.project_id = ?1 AND s.created_at >= ?2"
+    ))?;
+    let spent = stmt.query_row([project_id, midnight], spent_row)?;
+    Ok(spent.over(wf.day_cost_cents, wf.day_tokens).map(|over| format!("day budget ({over})")))
+}
+
+impl Service {
+    /// The conversation that `owner` can continue. `session` can be empty.
+    pub fn last_session(&self, owner: SessionOwner) -> Result<Option<AgentSession>, Error> {
+        let (column, id) = owner_key(owner);
+        let sql = format!("SELECT {SESSION_COLUMNS} WHERE s.{column} = ?1 AND s.closed = 0 ORDER BY s.id DESC LIMIT 1");
+        Ok(self.conn.query_row(&sql, [id], session_row).optional()?)
+    }
+
+    /// The ended conversation of "Run agent" that the human can continue on the task (P-45).
+    pub fn task_conversation(&self, task_id: i64) -> Result<Option<AgentSession>, Error> {
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} WHERE s.task_id = ?1 AND s.closed = 0 AND s.session <> '' \
+             AND s.ended_at IS NOT NULL ORDER BY s.id DESC LIMIT 1"
+        );
+        Ok(self.conn.query_row(&sql, [task_id], session_row).optional()?)
+    }
+
+    /// Saves a new conversation. The older ones of `owner` do not continue anymore.
+    pub(crate) fn open_session(
+        &mut self,
+        owner: SessionOwner,
+        agent: &str,
+        session: &str,
+        folder: &Path,
+    ) -> Result<(), Error> {
+        let tx = self.write()?;
+        close_sessions(&tx, owner)?;
+        let (column, id) = owner_key(owner);
+        let (kind, project) = match owner {
+            SessionOwner::Run(_) => {
+                (CostKind::Workflow, "SELECT t.project_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?1")
+            }
+            SessionOwner::Plan(_) => (CostKind::Plan, "SELECT project_id FROM plans WHERE id = ?1"),
+            SessionOwner::Task(_) => (CostKind::Task, "SELECT project_id FROM tasks WHERE id = ?1"),
+            SessionOwner::Schedule(_) => (
+                CostKind::Schedule,
+                "SELECT s.project_id FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id WHERE r.id = ?1",
+            ),
+        };
+        tx.execute(
+            &format!(
+                "INSERT INTO agent_sessions (project_id, kind, {column}, agent, session, folder, created_at, started_at) \
+                 VALUES (({project}), ?2, ?1, ?3, ?4, ?5, ?6, ?6)"
+            ),
+            params![id, kind.key(), agent, session, folder.to_string_lossy(), now()],
+        )?;
+        record_session(&tx, tx.last_insert_rowid())?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The agent starts again in the same conversation.
+    pub(crate) fn resume_session(&mut self, id: i64) -> Result<(), Error> {
+        let tx = self.write()?;
+        tx.execute("UPDATE agent_sessions SET started_at = ?1, ended_at = NULL WHERE id = ?2", [now(), id])?;
+        record_session(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Saves the ID and the use of a conversation. The use replaces the old one, because it counts
+    /// from the start of the conversation. The time from the last start to `end` adds to the work
+    /// time. A second save with the same `end` adds nothing.
+    pub(crate) fn save_session(
+        &mut self,
+        id: i64,
+        session: &str,
+        usage: Option<Usage>,
+        end: Option<i64>,
+        ended: bool,
+    ) -> Result<(), Error> {
+        let tx = self.write()?;
+        let changed = tx.execute(
+            "UPDATE agent_sessions SET session = ?1, ended_at = ?2 WHERE id = ?3 AND ended_at IS NULL",
+            params![session, ended.then(now), id],
+        )?;
+        if changed == 0 {
+            return Ok(());
+        }
+        if let Some(u) = usage {
+            tx.execute(
+                "UPDATE agent_sessions SET input = ?1, output = ?2, cache_read = ?3, cache_write = ?4, cost = ?5 \
+                 WHERE id = ?6",
+                params![u.input, u.output, u.cache_read, u.cache_write, u.cost, id],
+            )?;
+        }
+        if let Some(end) = end {
+            tx.execute(
+                "UPDATE agent_sessions SET work_secs = COALESCE(work_secs, 0) + MAX(0, ?1 - started_at), \
+                 started_at = MAX(started_at, ?1) WHERE id = ?2",
+                params![end, id],
+            )?;
+        }
+        record_session(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The usage limit with this name (`AgentChoice::limit_key`): the time when the agent can start
+    /// again (P-56). `None`: no limit now.
+    pub fn agent_limit(&self, agent: &str) -> Result<Option<i64>, Error> {
+        let sql = "SELECT until FROM agent_limits WHERE agent = ?1 AND until > ?2";
+        Ok(self.conn.query_row(sql, params![agent, now()], |r| r.get(0)).optional()?)
+    }
+
+    /// Saves a usage limit. No agent with this name of the limit starts before `until`.
+    pub(crate) fn set_agent_limit(&mut self, agent: &str, until: i64) -> Result<(), Error> {
+        let tx = self.write()?;
+        save_limit(&tx, agent, until)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The use of each run of a card, by the ID of the run.
+    pub(super) fn run_spent(&self, task_id: i64) -> Result<HashMap<i64, Spent>, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, s.run_id FROM agent_sessions s JOIN runs r ON r.id = s.run_id \
+             WHERE r.task_id = ?1 GROUP BY s.run_id"
+        ))?;
+        Ok(stmt.query_map([task_id], |r| Ok((r.get(9)?, spent_row(r)?)))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The use of each card: its runs and "Run agent". A card with no conversation is not in the map.
+    pub fn card_costs(&self) -> Result<HashMap<i64, Spent>, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, COALESCE(r.task_id, s.task_id) AS card FROM agent_sessions s \
+             LEFT JOIN runs r ON r.id = s.run_id WHERE card IS NOT NULL GROUP BY card"
+        ))?;
+        Ok(stmt.query_map([], |r| Ok((r.get(9)?, spent_row(r)?)))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The use of one card: its runs and "Run agent".
+    pub(super) fn card_spent(&self, task_id: i64) -> Result<Spent, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS} FROM agent_sessions s \
+             WHERE s.task_id = ?1 OR s.run_id IN (SELECT id FROM runs WHERE task_id = ?1)"
+        ))?;
+        Ok(stmt.query_row([task_id], spent_row)?)
+    }
+
+    /// The use of all the agents of a project (P-52), in the conversations that started at `since` or
+    /// later. `None`: all the conversations. `tz` gives the days.
+    pub fn project_costs(&self, key: &str, since: Option<i64>, tz: &TimeZone) -> Result<ProjectCosts, Error> {
+        let project = find_project(&self.conn, key)?;
+        let since = since.unwrap_or(0);
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, s.kind, s.created_at, t.number, t.title, l.id, l.goal FROM agent_sessions s \
+             LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN tasks t ON t.id = COALESCE(r.task_id, s.task_id) \
+             LEFT JOIN plans l ON l.id = COALESCE(s.plan_id, t.plan_id) \
+             WHERE s.project_id = ?1 AND s.created_at >= ?2 GROUP BY s.id"
+        ))?;
+        let mut rows = stmt.query(params![project.id, since])?;
+        let mut costs = ProjectCosts { agents: self.agent_usage(Some(project.id), since)?, ..Default::default() };
+        let mut kinds: HashMap<String, Spent> = HashMap::new();
+        let mut days = BTreeMap::new();
+        let mut cards: BTreeMap<i64, CardCost> = BTreeMap::new();
+        let mut plans: BTreeMap<i64, PlanCost> = BTreeMap::new();
+        while let Some(r) = rows.next()? {
+            let spent = spent_row(r)?;
+            costs.total.add(&spent);
+            kinds.entry(r.get(9)?).or_default().add(&spent);
+            days.entry(local_date(r.get(10)?, tz)).or_insert_with(Spent::default).add(&spent);
+            if let Some(number) = r.get::<_, Option<i64>>(11)? {
+                let title = r.get(12)?;
+                let new = || CardCost { reference: format!("{key}#{number}"), title, spent: Spent::default() };
+                cards.entry(number).or_insert_with(new).spent.add(&spent);
+            }
+            if let Some(id) = r.get::<_, Option<i64>>(13)? {
+                let goal = r.get(14)?;
+                plans.entry(id).or_insert_with(|| PlanCost { id, goal, spent: Spent::default() }).spent.add(&spent);
+            }
+        }
+        costs.kinds = CostKind::ALL.into_iter().filter_map(|k| Some((k, *kinds.get(k.key())?))).collect();
+        costs.days = days.into_iter().collect();
+        costs.cards = cards.into_values().collect();
+        costs.cards.sort_by(|a, b| by_cost(&a.spent, &b.spent));
+        costs.cards.truncate(TOP_CARDS);
+        costs.plans = plans.into_values().collect();
+        costs.plans.sort_by(|a, b| by_cost(&a.spent, &b.spent));
+        Ok(costs)
+    }
+
+    /// The use of a plan: its planner and the agents of its cards.
+    pub(super) fn plan_spent(&self, plan_id: i64) -> Result<Spent, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.plan_id = ?1 OR s.run_id IN \
+             (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1) \
+             OR s.task_id IN (SELECT id FROM tasks WHERE plan_id = ?1)"
+        ))?;
+        Ok(stmt.query_row([plan_id], spent_row)?)
+    }
+
+    /// The use of each agent CLI in the conversations that started at `since` or later (P-40).
+    /// No `project`: all the projects.
+    pub fn agent_usage(&self, project: Option<i64>, since: i64) -> Result<Vec<AgentUsage>, Error> {
+        // A card that comes back belongs to the agent of its last run that is not a review.
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, s.agent, COUNT(DISTINCT COALESCE(r.task_id, s.task_id)), \
+               (SELECT COUNT(*) FROM task_changes c WHERE c.field = 'status' AND c.old_value = 'review' \
+                AND c.new_value = 'todo' AND c.created_at >= ?1 \
+                AND (?2 IS NULL OR c.task_id IN (SELECT id FROM tasks WHERE project_id = ?2)) AND s.agent = \
+                  (SELECT w.agent FROM runs w WHERE w.task_id = c.task_id AND w.rule <> 'review' \
+                   AND w.created_at <= c.created_at ORDER BY w.id DESC LIMIT 1)) \
+             FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id WHERE s.created_at >= ?1 \
+               AND (?2 IS NULL OR s.project_id = ?2) \
+             GROUP BY s.agent ORDER BY COUNT(*) DESC, s.agent"
+        ))?;
+        let rows = stmt.query_map(params![since, project], |r| {
+            Ok(AgentUsage { agent: r.get(9)?, cards: r.get(10)?, returned: r.get(11)?, spent: spent_row(r)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The IDs of the conversations of `agent` that have an owner already.
+    pub(crate) fn known_sessions(&self, agent: &str) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare("SELECT session FROM agent_sessions WHERE agent = ?1 AND session <> ''")?;
+        Ok(stmt.query_map([agent], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The conversations with no saved end. A run that starts or runs is not in the list, and also not
+    /// a conversation whose card, plan or schedule is deleted. The caller checks that the process ended.
+    pub fn unfinished_sessions(&self) -> Result<Vec<AgentSession>, Error> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SESSION_COLUMNS} LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN schedule_runs c ON c.id = s.schedule_run_id \
+             WHERE s.ended_at IS NULL AND COALESCE(r.state, c.state, '') NOT IN ('starting', 'running') \
+             AND COALESCE(s.run_id, s.plan_id, s.task_id, s.schedule_run_id) IS NOT NULL"
+        ))?;
+        Ok(stmt.query_map([], session_row)?.collect::<Result<_, _>>()?)
+    }
+}

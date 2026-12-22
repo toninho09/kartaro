@@ -19,7 +19,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | ID | Date | Status | Decision |
 |---|---|---|---|
 | P-01 | 2026-12-19 | Accepted | Kanban for humans and agents, like kanzo, with a native GPUI GUI. |
-| P-02 | 2026-12-19 | Accepted | macOS only in v1. |
+| P-02 | 2026-12-19 | Changed | macOS only in v1. Replaced by G-95. |
 | P-03 | 2026-12-19 | Accepted | Seven fixed columns, with `awaiting_human`. |
 | P-04 | 2026-12-19 | Accepted | After the human answers, the task goes back to `doing` with the same agent. |
 | P-05 | 2026-12-19 | Accepted | `agents_can_finish` per project, default `false`. |
@@ -49,16 +49,45 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-29 | 2026-12-21 | Accepted | A check command per project blocks an agent move to review when it fails. |
 | P-30 | 2026-12-21 | Accepted | Subtasks with one level; the parent waits on them; delete of the parent deletes them. |
 | P-31 | 2026-12-21 | Accepted | The status `closed` is now `archived`; migration 24; `config.toml` keeps an alias. |
+| P-32 | 2026-12-21 | Accepted | Workflow: a card that moves starts an agent; three rules for each project; `kartaro work`. |
+| P-33 | 2026-12-21 | Changed | A git worktree and a branch for each card, as an option of the workflow. |
+| P-34 | 2026-12-22 | Accepted | Merge of the branch of a card when the human approves it. |
+| P-35 | 2026-12-22 | Accepted | Plan with an agent, with a draft that the human approves. |
+| P-36 | 2026-12-22 | Accepted | The changes of the human in the draft of a plan stay and go to the agent. |
+| P-37 | 2026-12-22 | Accepted | Each card of a plan shows the goal and the decisions of the plan. |
+| P-38 | 2026-12-22 | Accepted | Each project has a tab "Plans" with the progress of each plan. |
+| P-39 | 2026-12-22 | Accepted | An agent that stopped can continue its conversation. |
+| P-40 | 2026-12-22 | Accepted | The card, the plan and "Agents" show the time, the tokens and the cost of the agents. |
+| P-41 | 2026-12-22 | Accepted | The tag, the priority or the card itself selects the agent and the model. |
+| P-42 | 2026-12-22 | Accepted | The check command runs on the merged code before a merge. |
+| P-43 | 2026-12-22 | Accepted | Each project has a memory. Agents suggest notes and the human accepts them. |
+| P-44 | 2026-12-22 | Accepted | Default agent, and a profile, a model and an effort for each CLI. |
+| P-45 | 2026-12-22 | Accepted | Continue the conversation of "Run agent" on a task. |
+| P-46 | 2026-12-22 | Accepted | Cursor CLI (`cursor-agent`) in "Run agent", "Connect", the workflow and the plans. |
+| P-47 | 2026-12-22 | Accepted | Schedules of a project: a card or an agent at set times. |
+| P-48 | 2026-12-22 | Accepted | An interval counts from a start that the human selects. |
+| P-49 | 2026-12-22 | Accepted | The human wins an edit conflict; ignored files go with the worktree; backlog to `doing` on request. |
+| P-50 | 2026-12-22 | Accepted | Kill a cancelled agent after 10 s; delete the stash entries of merge checks after 7 days. Both are settings. |
+| P-51 | 2026-12-22 | Accepted | A headless run keeps its slot until its process ends. |
+| P-52 | 2026-12-22 | Accepted | The costs of a project, with "Run agent" and the schedules. |
+| P-53 | 2026-12-22 | Accepted | Cleanup of old content by the human, and a warning above a size limit. |
+| P-54 | 2026-12-22 | Accepted | Search: `OR` between two terms, ages, `cost:` and `run:`. |
+| P-55 | 2026-12-22 | Accepted | Budget of a card and of a day; no new agent starts at the limit. |
+| P-56 | 2026-12-22 | Accepted | A run waits for the usage limit of its CLI and continues after the reset. |
+| P-57 | 2026-12-22 | Accepted | Warning for a quiet agent, and a time limit that is off by default. |
+| P-58 | 2026-12-22 | Accepted | Changes since the last code round, and line notes that can be resolved. |
+| P-59 | 2026-12-22 | Accepted | Warning of conflicts between the cards with worktrees. |
+| P-60 | 2026-12-22 | Accepted | Usage limits, tokens and "Continue" for the other CLIs. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
-| M-04 | 2026-12-19 | Accepted | Compact text replies, not JSON. |
+| M-04 | 2026-12-19 | Accepted | Compact text replies, not JSON. Changed by M-29. |
 | M-05 | 2026-12-19 | Accepted | Project from the git remote of the agent directory. |
 | M-06 | 2026-12-19 | Accepted | Agent name from MCP `clientInfo.name`. |
 | M-07 | 2026-12-19 | Accepted | Structured questions (1–4, options, multi-select, other); `ask_human` blocks with a timeout. |
 | M-08 | 2026-12-19 | Accepted | `is:mine` and `owner:me` in MCP `list_tasks`. |
 | M-09 | 2026-12-19 | Accepted | `next_task` takes an optional query; a bad query is an error. |
-| M-10 | 2026-12-19 | Accepted | MCP `update_comment` and `delete_comment`; comment IDs and `(edited)` in `get_task`. |
+| M-10 | 2026-12-19 | Accepted | MCP `update_comment` and `delete_comment`; comment IDs and `(edited)` in `get_task`. Changed by M-30. |
 | M-11 | 2026-12-19 | Accepted | MCP `wait_for_tasks`: waits for status changes of other tasks; no owner rule; `doing→review` or `timeout`. |
 | M-12 | 2026-12-19 | Accepted | MCP `focus`: socket request and reply; returns the open task dialog reference or `no card open`. |
 | M-13 | 2026-12-20 | Accepted | MCP: `timeout_s` 0 waits with no limit in `ask_human`, `wait_for_decision` and `wait_for_tasks`. |
@@ -71,10 +100,19 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-20 | 2026-12-21 | Accepted | The owner agent can move a task out of `awaiting_human` with `update_task`. |
 | M-21 | 2026-12-21 | Accepted | The agent sends the code of a task to review (`update_task` with `code`, `kartaro code`); a move to review needs a round. |
 | M-22 | 2026-12-21 | Accepted | The snapshot of a code round copies the images to `files/`: one version, 5 MB per image, 20 MB per round. |
+| M-23 | 2026-12-21 | Accepted | `review_task` gives the verdict of the reviewer agent. |
+| M-24 | 2026-12-22 | Accepted | `propose_plan` sends the draft of a plan. |
+| M-25 | 2026-12-22 | Accepted | `get_plan` gives the review of the human; `was` in `propose_plan`. |
+| M-26 | 2026-12-22 | Accepted | The default prompts say what the next reader needs. |
+| M-27 | 2026-12-22 | Accepted | The first task of a connection has the memory of the project. |
+| M-28 | 2026-12-22 | Accepted | Stricter MCP input payloads: `id` in `heartbeat`/`log`, `deny_unknown_fields`, enums and schema limits. |
+| M-29 | 2026-12-22 | Accepted | Structured content with an output schema, together with the compact text. |
+| M-30 | 2026-12-22 | Accepted | 16 tools (no `heartbeat`, comment or attachment edits) and small tool schemas. |
+| M-31 | 2026-12-22 | Accepted | Shorter default prompts with the same rules. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
-| A-04 | 2026-12-19 | Accepted | Change detection with `PRAGMA data_version`. |
+| A-04 | 2026-12-19 | Changed (A-24) | Change detection with `PRAGMA data_version`. |
 | A-05 | 2026-12-19 | Changed | Migrations with `user_version`, not `rusqlite_migration`. |
 | A-06 | 2026-12-19 | Accepted | `config.toml` holds the GUI theme. |
 | A-07 | 2026-12-19 | Accepted | `list_tasks` sorts in Rust, not in SQLite. |
@@ -92,6 +130,11 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-19 | 2026-12-20 | Accepted | `attachments.file` holds only the file name (migration 19); the path is `files/` next to the database. |
 | A-20 | 2026-12-20 | Accepted | `kartaro add` prints `task_line`, the same line as `list`, `move`, `comment` and `done`. |
 | A-21 | 2026-12-21 | Accepted | A linked repo keeps its local folder (`project_repos.path`). |
+| A-22 | 2026-12-21 | Accepted | Daily backup of the database, 7 copies; `kartaro restore`. |
+| A-23 | 2026-12-22 | Accepted | `jiff` for the local time; own parser for cron. |
+| A-24 | 2026-12-22 | Accepted | Wait for a change with inotify, no timer while idle. |
+| A-25 | 2026-12-22 | Accepted | `kartaro doctor` checks the setup and changes nothing. |
+| A-26 | 2026-12-22 | Accepted | Review fixes in core: restore with the last IDs, safe write of the agent configs, the last merge decides the branch, cleanup with an open parent. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -184,6 +227,38 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-92 | 2026-12-21 | Accepted | Archived column: the last 10 cards, a search, "Archive N cards" and "Delete all archived cards". |
 | G-93 | 2026-12-21 | Accepted | Organize many projects: pins, groups, sidebar search, full delete with the typed key. |
 | G-94 | 2026-12-21 | Accepted | Settings with pages; notifications, Dock badge, menu bar counters and terminal settings. |
+| G-95 | 2026-12-21 | Accepted | Kartaro runs on Linux (Wayland and X11). |
+| G-96 | 2026-12-21 | Accepted | Link a repository folder in the New project dialog. |
+| G-97 | 2026-12-21 | Accepted | "Remove" button for the custom agent. |
+| G-98 | 2026-12-21 | Accepted | Zoom of the interface, 80% to 200%. |
+| G-99 | 2026-12-21 | Accepted | Pi in Connect. |
+| G-100 | 2026-12-21 | Accepted | Button for a test notification. |
+| G-101 | 2026-12-21 | Accepted | Tray icon on Linux (StatusNotifierItem, `ksni`). |
+| G-102 | 2026-12-21 | Accepted | Settings dialog of a project from the sidebar menu. |
+| G-103 | 2026-12-21 | Accepted | The workflow in the board: settings page, card marks, runs in the task dialog. |
+| G-104 | 2026-12-21 | Accepted | Checkbox to hide an agent in the menus and the commands. |
+| G-105 | 2026-12-21 | Changed | The page Workflow is a diagram of the columns and the stages. |
+| G-106 | 2026-12-21 | Accepted | The diagram shows each agent in the column that starts it. |
+| G-107 | 2026-12-22 | Accepted | `app.rs` in smaller files. |
+| G-108 | 2026-12-22 | Accepted | Merge dialog. |
+| G-109 | 2026-12-22 | Accepted | Progress on the card in Doing. |
+| G-110 | 2026-12-22 | Accepted | Agents view. |
+| G-111 | 2026-12-22 | Accepted | Draft of a plan. |
+| G-112 | 2026-12-22 | Accepted | The user can change the default prompts. |
+| G-113 | 2026-12-22 | Accepted | Page of a plan with stages, in place of the dialog of G-111. |
+| G-114 | 2026-12-22 | Accepted | Antigravity CLI (`agy`) in "Run agent" and "Connect". |
+| G-115 | 2026-12-22 | Accepted | Minimize and maximize on Linux, also when the desktop hides them. |
+| G-116 | 2026-12-22 | Accepted | "Send to agent" has the name "Copy prompt for". |
+| G-117 | 2026-12-22 | Accepted | `[gui] celebrations` is off by default. Replaces the default of G-52. |
+| G-118 | 2026-12-22 | Accepted | Tab "Schedules" beside "Board" and "Plans". |
+| G-119 | 2026-12-22 | Accepted | Calendar of the schedules, by month and by week. |
+| G-120 | 2026-12-22 | Accepted | Stop the headless agents of "Run agent" in the view "Agents". |
+| G-121 | 2026-12-22 | Accepted | Task dialog: the open question at the top, the actions at the bottom, one main action. |
+| G-122 | 2026-12-22 | Accepted | Small windows: a button for the file list and a scroll bar for the board. No red tags. |
+| G-123 | 2026-12-22 | Accepted | Tab "Costs", and the cost on the cards. |
+| G-124 | 2026-12-22 | Accepted | Page "Budget" in the project settings, with typed values. |
+| G-125 | 2026-12-22 | Accepted | Review fixes in the GUI: web links only in the Markdown, column confirmations on the confirmed cards, merge dialog with git reads in the background, project move in its section. |
+| G-126 | 2026-12-22 | Accepted | `--open` targets `agents`, `plan-page` and `plan-progress` for the screenshots of the team in the README. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -197,3 +272,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-11 | 2026-12-21 | Accepted | `alacritty_terminal` for the embedded terminals. |
 | T-12 | 2026-12-21 | Accepted | `make coverage`: each file of core, MCP and CLI has at least 90% line coverage; the GUI is not in the measure. |
 | T-13 | 2026-12-21 | Accepted | A `v*` tag builds the macOS arm64 binary and publishes a GitHub Release (`release.yml`). |
+| T-14 | 2026-12-21 | Accepted | The check and release workflows also run on Linux x86_64 (`ubuntu-24.04`). |
+| T-15 | 2026-12-21 | Accepted | Linux packages: desktop file, AppImage and `PKGBUILD` for the AUR. |
+| T-16 | 2026-12-21 | Accepted | Homebrew formula in `toninho09/homebrew-tap`. |
+| T-17 | 2026-12-22 | Accepted | More Clippy rules and `cargo-deny`. |
+| T-18 | 2026-12-22 | Accepted | Screenshots on Linux with the pixels of the X server. |

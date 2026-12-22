@@ -1,0 +1,242 @@
+//! The check of a merge (P-42): the check command of the project runs on the merged code before the
+//! target branch moves. Two cards can pass alone and fail together.
+//!
+//! The check uses the worktree of the card, because a new folder has no build files. The worktree
+//! has the merge commit for this time, then its branch again. A lock file in `merges/` tells the
+//! dispatcher about it, also after a crash.
+
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use crate::check::{self, CheckOutcome};
+use crate::merge::{self, MergeCheck, MergeKind, Merged};
+use crate::repo::run as git;
+use crate::{CardBranch, CheckCommand, Error};
+
+/// How many times a target that moves during the check starts the check again.
+const TRIES: usize = 3;
+/// The message of the changes in `git stash`.
+const STASH: &str = "kartaro: changes during the check of a merge";
+/// The part of the check output that goes in the comment for the agent.
+const COMMENT_CHARS: usize = 6000;
+
+pub struct Request {
+    /// The data folder of Kartaro.
+    pub home: PathBuf,
+    pub repo: PathBuf,
+    pub reference: String,
+    pub card: CardBranch,
+    pub target: String,
+    pub kind: MergeKind,
+    pub message: String,
+    /// The check command and its time limit. `None` = no check.
+    pub check: Option<CheckCommand>,
+    /// The check passed for this commit when the card went to review.
+    pub passed: Option<String>,
+    /// "Merge anyway": the check failed and the human merges all the same.
+    pub force: bool,
+}
+
+#[derive(Debug)]
+pub enum Outcome {
+    Merged(Merged),
+    /// The check failed. Nothing changed.
+    Failed(CheckOutcome),
+    /// The human stopped the check. Nothing changed.
+    Stopped,
+}
+
+/// Merges the branch of a card when the check passes. `allowed` runs after the check: the card can
+/// move while the check works.
+pub fn run(r: &Request, stop: &AtomicBool, allowed: impl Fn() -> Result<(), Error>) -> Result<Outcome, Error> {
+    let mut lock = Lock::take(&r.home, &r.reference)?;
+    for _ in 0..TRIES {
+        let mut p = merge::prepare(&r.repo, &r.card.branch, &r.target, r.kind, &r.message)?;
+        if !p.done() {
+            p.merged.check = match &r.check {
+                None => MergeCheck::None,
+                Some(_) if r.force => MergeCheck::Failed,
+                // The target has nothing new, so the merge has the code that passed.
+                Some(_) if p.same_code && r.passed.as_ref() == Some(&p.merged.branch_commit) => MergeCheck::Passed,
+                Some((command, limit)) => match lock.check(r, &p.merged.commit, command, *limit, stop)? {
+                    None => return Ok(Outcome::Stopped),
+                    Some(outcome) if !outcome.passed => return Ok(Outcome::Failed(outcome)),
+                    Some(_) => MergeCheck::Passed,
+                },
+            };
+        }
+        allowed()?;
+        if merge::branch_commit(&r.repo, &r.target).as_ref() == Some(&p.target_commit) {
+            merge::apply(&r.repo, &p)?;
+            return Ok(Outcome::Merged(p.merged));
+        }
+    }
+    Err(Error::Invalid(format!("{} changed during the check; try again", r.target)))
+}
+
+/// The worktree that the check can use: it is at the branch of the card and has no changes.
+pub fn usable(card: &CardBranch) -> Option<&Path> {
+    let folder = card.folder.as_deref().filter(|f| f.is_dir())?;
+    (merge::current_branch(folder).as_ref() == Some(&card.branch) && !merge::has_changes(folder)).then_some(folder)
+}
+
+/// The comment for the agent when the check of the merge failed.
+pub fn comment(target: &str, outcome: &CheckOutcome) -> String {
+    let report = outcome.report();
+    let skip = report.chars().count().saturating_sub(COMMENT_CHARS);
+    let report: String = report.chars().skip(skip).collect();
+    format!(
+        "The branch of this card has no conflict with `{target}`, but the merged code fails the check of the project. \
+         Merge `{target}` into the branch, run the check, fix the code and send the card to review again.\n\n\
+         ````\n{report}\n````"
+    )
+}
+
+fn folder(home: &Path) -> PathBuf {
+    home.join("merges")
+}
+
+fn lock_path(home: &Path, reference: &str) -> PathBuf {
+    folder(home).join(format!("{}.lock", reference.replace('#', "-")))
+}
+
+/// `true` while a merge of the card works. An agent must not start in the worktree.
+pub fn working(home: &Path, reference: &str) -> bool {
+    let Ok(file) = File::open(lock_path(home, reference)) else { return false };
+    matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))
+}
+
+/// The lock of one merge. The file has the folder to restore, or no text.
+struct Lock {
+    file: File,
+    home: PathBuf,
+    name: String,
+}
+
+impl Lock {
+    fn take(home: &Path, reference: &str) -> Result<Self, Error> {
+        let io = |e: std::io::Error| Error::Invalid(format!("cannot start the merge: {e}"));
+        std::fs::create_dir_all(folder(home)).map_err(io)?;
+        let path = lock_path(home, reference);
+        let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path).map_err(io)?;
+        // `working` can hold the shared lock for a moment.
+        for _ in 0..20 {
+            if file.try_lock().is_ok() {
+                let mut lock = Self { file, home: home.into(), name: reference.replace('#', "-") };
+                lock.recover()?;
+                return Ok(lock);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Err(Error::Invalid(format!("a merge of {reference} works already")))
+    }
+
+    fn write(&mut self, text: &str) -> Result<(), Error> {
+        let io = |e: std::io::Error| Error::Invalid(format!("cannot save the state of the merge: {e}"));
+        self.file.set_len(0).map_err(io)?;
+        self.file.rewind().map_err(io)?;
+        self.file.write_all(text.as_bytes()).map_err(io)?;
+        self.file.sync_all().map_err(io)
+    }
+
+    /// Runs the check command on `commit`. `None` when the human stopped it.
+    fn check(
+        &mut self,
+        r: &Request,
+        commit: &str,
+        command: &str,
+        limit: Duration,
+        stop: &AtomicBool,
+    ) -> Result<Option<CheckOutcome>, Error> {
+        let own = usable(&r.card).map(Path::to_path_buf);
+        let (dir, branch) = match own {
+            Some(dir) => (dir, r.card.branch.as_str()),
+            None => (folder(&self.home).join(&self.name), ""),
+        };
+        self.write(&format!("{}\n{}\n{branch}", r.repo.display(), dir.display()))?;
+        let path = dir.to_string_lossy();
+        let ready = if branch.is_empty() {
+            git(&r.repo, &["worktree", "prune"])
+                .and_then(|_| git(&r.repo, &["worktree", "add", "-q", "--detach", &path, commit]))
+        } else {
+            git(&dir, &["checkout", "-q", "--detach", commit])
+        };
+        let outcome = ready.map(|_| check::run_until(&dir, command, limit, stop));
+        let restored = restore(&r.repo, &dir, branch);
+        if restored.is_ok() {
+            self.write("")?;
+        }
+        let outcome = outcome?;
+        restored?;
+        Ok(outcome)
+    }
+
+    /// Restores the folder after a crash during the check.
+    fn recover(&mut self) -> Result<(), Error> {
+        let mut text = String::new();
+        let read = self.file.rewind().and_then(|_| self.file.read_to_string(&mut text));
+        read.map_err(|e| Error::Invalid(format!("cannot read the state of the merge: {e}")))?;
+        let mut lines = text.lines();
+        if let (Some(repo), Some(dir)) = (lines.next(), lines.next()) {
+            restore(Path::new(repo), Path::new(dir), lines.next().unwrap_or(""))?;
+            self.write("")?;
+        }
+        Ok(())
+    }
+}
+
+/// Puts `dir` back at `branch`, or removes it when it was only for the check. A change can be from the
+/// check, or from a user or an agent that worked in the folder at the same time. It goes in the stash
+/// of git, so no work is lost.
+fn restore(repo: &Path, dir: &Path, branch: &str) -> Result<(), Error> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    if branch.is_empty() {
+        return git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]).map(|_| ());
+    }
+    if merge::has_changes(dir) {
+        git(dir, &["stash", "push", "-q", "-u", "-m", STASH])?;
+    }
+    if merge::current_branch(dir).is_none() {
+        git(dir, &["checkout", "-q", branch])?;
+    }
+    Ok(())
+}
+
+/// Restores the folders of the merges that a crash stopped. The dispatcher calls it. A folder that
+/// git cannot restore stays in the list for the next call.
+pub(crate) fn recover(home: &Path) {
+    for entry in std::fs::read_dir(folder(home)).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "lock") || entry.metadata().is_ok_and(|m| m.len() == 0) {
+            continue;
+        }
+        let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else { continue };
+        if file.try_lock().is_ok() {
+            let _ = Lock { file, home: home.into(), name: String::new() }.recover();
+        }
+    }
+}
+
+/// Deletes the entries of `restore` in `git stash` that are older than `before`. The other entries
+/// are from the user and stay.
+pub(crate) fn drop_stashes(repo: &Path, before: i64) {
+    let list = git(repo, &["stash", "list", "--format=%H %ct %gs"]).unwrap_or_default();
+    // The last entry first, so the numbers of the others do not change.
+    for (i, line) in list.lines().enumerate().collect::<Vec<_>>().into_iter().rev() {
+        let mut words = line.splitn(3, ' ');
+        let (Some(sha), Some(time), Some(text)) = (words.next(), words.next(), words.next()) else { continue };
+        if !text.ends_with(&format!(": {STASH}")) || time.parse::<i64>().is_ok_and(|t| t >= before) {
+            continue;
+        }
+        // A new entry of the user moves the numbers.
+        let entry = format!("stash@{{{i}}}");
+        if git(repo, &["rev-parse", &entry]).is_ok_and(|now| now.trim() == sha) {
+            let _ = git(repo, &["stash", "drop", "-q", &entry]);
+        }
+    }
+}

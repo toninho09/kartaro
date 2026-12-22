@@ -8,11 +8,12 @@ use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, ListAlignment, ListState, SharedString, Window, div, linear_color_stop,
-    linear_gradient, list, px, relative, uniform_list,
+    linear_gradient, list, relative, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};
@@ -25,9 +26,12 @@ use super::{
     SelectCard, Undo, count_pill, owner_chip, priority_bars, tooltip_text,
 };
 use crate::theme;
+use crate::theme::px;
 
 /// The height of one card row, with the gap below the card. `uniform_list` needs a fixed height.
 const CARD_H: f32 = 92.;
+/// The height of the progress line of a card in Doing (G-109).
+const PROGRESS_H: f32 = 24.;
 const CARD_GAP: f32 = 8.;
 /// The space around a card in its row. The list clips its rows, thus the shadow of a card needs it.
 const CARD_INSET: f32 = 3.;
@@ -39,6 +43,25 @@ const EMPTY_COLUMN_W: f32 = 120.;
 const COLLAPSED_COLUMN_W: f32 = 48.;
 /// The number of tags a card shows.
 const CARD_TAGS: usize = 3;
+
+/// The height of a card row in the column of `status`. All the rows of a column have the same height.
+fn card_height(status: Status) -> f32 {
+    if status == Status::Doing { CARD_H + PROGRESS_H } else { CARD_H }
+}
+
+/// The text of the progress line: the first open step, else the last line of the work log (G-109).
+pub(super) fn progress_text(t: &Task) -> Option<String> {
+    if t.steps.is_empty() {
+        let line = t.last_log.as_deref()?.lines().map(str::trim).find(|l| !l.is_empty())?;
+        return Some(line.to_string());
+    }
+    let done = t.steps.iter().filter(|s| s.done).count();
+    let count = format!("{done}/{}", t.steps.len());
+    Some(match t.steps.iter().find(|s| !s.done) {
+        Some(step) => format!("{count} · {}", step.text),
+        None => count,
+    })
+}
 
 /// The value a card carries while the user drags it.
 #[derive(Clone)]
@@ -62,6 +85,9 @@ impl Render for DragPreview {
             .border_1()
             .border_color(cx.theme().drag_border)
             .bg(cx.theme().popover)
+            // GPUI draws the preview outside the root view, so it does not get the text style.
+            .font_family(cx.theme().font_family.clone())
+            .text_color(cx.theme().popover_foreground)
             .shadow(shadow)
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
@@ -74,14 +100,15 @@ impl KartaroApp {
     pub(super) fn render_board(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let empty = self.projects.is_empty();
         let inbox = matches!(self.scope, Some(Scope::Inbox));
-        let filtering = !self.search.read(cx).value().trim().is_empty();
+        let agents = self.scope == Some(Scope::Agents);
+        let filtering = !agents && !self.search.read(cx).value().trim().is_empty();
         // The feed replaces the columns, so it is the only source of cards.
         let no_matches =
             !empty && filtering && if inbox { self.inbox.is_empty() } else { self.columns.iter().all(Vec::is_empty) };
         if inbox {
             self.sync_inbox_forms(window, cx);
         }
-        let columns: Vec<AnyElement> = if empty || no_matches || inbox {
+        let columns: Vec<AnyElement> = if empty || no_matches || inbox || agents {
             Vec::new()
         } else {
             let (visible, hidden) = self.board_columns();
@@ -90,7 +117,8 @@ impl KartaroApp {
             columns.extend(hidden.into_iter().map(|status| self.render_hidden_column(status, cx).into_any_element()));
             columns
         };
-        h_flex()
+        let has_columns = !columns.is_empty();
+        let board = h_flex()
             .id("board")
             .key_context("Board")
             .track_focus(&self.board_focus)
@@ -101,14 +129,21 @@ impl KartaroApp {
             .gap_3()
             .items_start()
             .overflow_x_scroll()
+            .track_scroll(&self.board_scroll)
             .on_action(cx.listener(|this, _: &Left, w, cx| this.on_side(-1, w, cx)))
             .on_action(cx.listener(|this, _: &Right, w, cx| this.on_side(1, w, cx)))
             .on_action(cx.listener(|this, _: &NewCard, w, cx| this.run_cmd(Cmd::NewCard, w, cx)))
-            .on_action(cx.listener(|this, _: &Search, w, cx| this.search.update(cx, |s, cx| s.focus(w, cx))))
+            .on_action(cx.listener(|this, _: &Search, w, cx| {
+                // The "Agents" view has no search box.
+                if this.scope != Some(Scope::Agents) {
+                    this.search.update(cx, |s, cx| s.focus(w, cx))
+                }
+            }))
             .on_action(cx.listener(|this, _: &MoveCard, w, cx| this.open_palette("move ", w, cx)))
             .on_action(cx.listener(|this, _: &OpenDetail, w, cx| this.open_task(w, cx)))
             .on_action(cx.listener(|this, _: &super::Inbox, w, cx| this.run_cmd(Cmd::Inbox, w, cx)))
             .on_action(cx.listener(|this, _: &MyTasks, w, cx| this.run_cmd(Cmd::MyTasks, w, cx)))
+            .on_action(cx.listener(|this, _: &super::Agents, w, cx| this.run_cmd(Cmd::Agents, w, cx)))
             .on_action(cx.listener(|this, _: &Help, w, cx| this.open_help(w, cx)))
             .on_action(cx.listener(|this, _: &Undo, w, cx| this.undo(w, cx)))
             .on_action(cx.listener(|this, _: &SelectCard, w, cx| {
@@ -118,7 +153,18 @@ impl KartaroApp {
             .when(empty, |d| d.child(self.render_empty(cx)))
             .when(no_matches, |d| d.child(self.render_no_matches(cx)))
             .when(inbox && !no_matches, |d| d.child(self.render_inbox(cx)))
-            .children(columns)
+            .when(agents && !empty, |d| d.child(self.render_agents(cx)))
+            .children(columns);
+        // The bar shows only when the columns do not fit. It stays visible, so the user sees that
+        // there are more columns (G-122).
+        h_flex().relative().flex_1().h_full().min_w_0().child(board).when(has_columns, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::horizontal(&self.board_scroll).id("board-scrollbar").mode(ScrollbarMode::Always)),
+            )
+        })
     }
 
     /// The visible and the hidden columns of the current view, in the order of the board (G-30).
@@ -232,7 +278,7 @@ impl KartaroApp {
                                     div()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child("Register the agent CLIs on this Mac."),
+                                        .child("Register the agent CLIs on this computer."),
                                 )
                                 .child(
                                     Button::new("empty-connect-agent")
@@ -273,8 +319,9 @@ impl KartaroApp {
     /// The list of each column for the grouped board (G-70). A lane header and a card do not have
     /// the same height, thus the list measures the rows that it shows.
     pub(super) fn new_lane_scrolls() -> Vec<ListState> {
-        (0..Status::ALL.len())
-            .map(|_| ListState::new(0, ListAlignment::Top, px(0.)).with_uniform_item_height(px(CARD_H)))
+        Status::ALL
+            .into_iter()
+            .map(|s| ListState::new(0, ListAlignment::Top, px(0.)).with_uniform_item_height(px(card_height(s))))
             .collect()
     }
 
@@ -520,6 +567,17 @@ impl KartaroApp {
             .child(header)
             .children(wip_bar)
             .children(archive_search)
+            // A project with no card: an agent can make the first cards (G-111).
+            .when(status == Status::Todo && can_add && self.filter_total == 0, |d| {
+                d.child(
+                    Button::new("plan-first")
+                        .label("Plan with agent…")
+                        .icon(IconName::Bot)
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.run_cmd(Cmd::Plan, window, cx))),
+                )
+            })
             .child(self.render_column_body(col, count, cx))
             .into_any_element()
     }
@@ -625,13 +683,21 @@ impl KartaroApp {
         let menu_reference = t.reference.clone();
         let prompts = self.task_prompts(&t.reference);
         let runnable = can_run(t);
+        let marks = CardMarks {
+            unread: self.unread.contains(&t.id),
+            run: self.run_mark(t.id, cx),
+            conflict: self.conflict_mark(t.id, cx),
+            since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
+            branch: self.review_branches.contains_key(&t.id),
+            cost: self.card_cost(t.id, format!("card-cost-{id}-{}", lane.unwrap_or(usize::MAX)), cx),
+        };
         div()
             .id(element_id)
-            .h(px(CARD_H))
+            .h(px(card_height(Status::ALL[col])))
             .px(px(CARD_INSET))
             .pt(px(CARD_INSET))
             .pb(px(CARD_GAP - CARD_INSET))
-            .child(card(t, selected, in_selection, self.unread.contains(&t.id), actions_group, cx))
+            .child(card(t, selected, in_selection, marks, actions_group, cx))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 this.board_focus.focus(window, cx);
                 let mods = e.modifiers();
@@ -668,8 +734,10 @@ fn column_menu(menu: PopupMenu, status: Status, weak: gpui::WeakEntity<KartaroAp
         Status::Done => vec![(ColumnAction::Archive, app.done_references().len())],
         Status::Archived => {
             let mut items = vec![(ColumnAction::Delete, app.columns[status.index()].len())];
-            if app.project().is_some() {
-                items.push((ColumnAction::DeleteAll, app.archived_total));
+            // The action ignores the search box, so the count ignores it too.
+            if let Some(Scope::Project(id)) = app.scope {
+                let count = app.svc.count_tasks(Some(id), "status:archived").unwrap_or(0);
+                items.push((ColumnAction::DeleteAll, count));
             }
             items
         }
@@ -739,16 +807,31 @@ fn hero_icon(icon: Icon) -> impl IntoElement {
     )
 }
 
+/// What the app knows about a card that is not in its `Task`.
+struct CardMarks {
+    unread: bool,
+    run: Option<gpui::AnyElement>,
+    /// Another card changes the same files (P-59).
+    conflict: Option<gpui::AnyElement>,
+    /// The start of the work: the active run, else the time the card came into its column.
+    since: i64,
+    /// The card has a branch to merge (P-34).
+    branch: bool,
+    /// The cost of its agents (P-52).
+    cost: Option<gpui::AnyElement>,
+}
+
 /// One card: ID and priority, the title, then tags and the owner.
 /// A card in `review` has Approve and Request changes buttons (G-31).
 fn card(
     t: &Task,
     selected: bool,
     in_selection: bool,
-    unread: bool,
+    marks: CardMarks,
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
+    let CardMarks { unread, run: run_mark, conflict, since, branch, cost } = marks;
     let muted = cx.theme().muted_foreground;
     let accent_color = cx.theme().accent;
     let theme_radius = cx.theme().radius;
@@ -833,7 +916,10 @@ fn card(
         }
         _ => None,
     };
-    let steps = (!t.steps.is_empty()).then(|| {
+    let doing = t.status == Status::Doing;
+    let progress = doing.then(|| progress_line(t, since, now_ts, &actions_group, cx));
+    // A card in doing shows its steps and its time in the progress line.
+    let steps = (!doing && !t.steps.is_empty()).then(|| {
         let done = t.steps.iter().filter(|s| s.done).count();
         let all_done = done == t.steps.len();
         h_flex()
@@ -893,11 +979,11 @@ fn card(
                     .icon(IconName::Check)
                     .ghost()
                     .xsmall()
-                    .tooltip("Approve")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .tooltip(if branch { "Approve and merge…" } else { "Approve" })
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let reference = approve.clone();
-                        this.move_task(&reference, Status::Done, None, cx);
+                        this.approve(&reference, window, cx);
                     })),
             )
             .child(
@@ -966,7 +1052,7 @@ fn card(
         .border_color(border)
         .bg(background)
         .shadow(if selected { theme::focus_glow(theme_ring) } else { rest_shadow })
-        .when(!selected, |d| d.hover(move |d| d.border_color(hover_border).shadow(hover_shadow.clone())))
+        .when(!selected, |d| d.hover(move |d| d.border_color(hover_border).shadow(hover_shadow)))
         .cursor_pointer()
         .overflow_hidden()
         .when(t.waiting, |d| d.opacity(0.55))
@@ -1019,6 +1105,7 @@ fn card(
                         })
                         .child(div().flex_1().truncate().font_family(mono).child(t.reference.clone()))
                         .children(review)
+                        .children(cost)
                         .children(priority),
                 )
                 .child(title)
@@ -1030,15 +1117,62 @@ fn card(
                         .children(code)
                         .children(subtasks)
                         .children(steps)
+                        .children(conflict)
+                        .children(run_mark)
                         .children(no_signal)
-                        .child(in_column)
+                        .when(!doing, |d| d.child(in_column))
                         .children(owner),
+                )
+                .children(progress),
+        )
+}
+
+/// The last line of a card in Doing: a thin bar of the steps, the current step and the time of work (G-109).
+fn progress_line(t: &Task, since: i64, now: i64, id: &SharedString, cx: &gpui::App) -> impl IntoElement + use<> {
+    let muted = cx.theme().muted_foreground;
+    let text = progress_text(t);
+    let done = t.steps.iter().filter(|s| s.done).count();
+    let part = done as f32 / t.steps.len().max(1) as f32;
+    let color = theme::status_color(Status::Doing, cx);
+    let time = age(since, now);
+    v_flex()
+        .h(px(PROGRESS_H - 2.))
+        .gap_0p5()
+        .child(
+            div()
+                .w_full()
+                .flex_none()
+                .h(px(3.))
+                .rounded_full()
+                .when(!t.steps.is_empty(), |d| d.bg(muted.opacity(0.2)))
+                .child(div().h_full().w(gpui::relative(part)).rounded_full().bg(color)),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .text_color(muted)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("card-progress-{id}")))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .children(text.clone())
+                        .when_some(text, |d, text| d.tooltip(tooltip_text(text))),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("card-work-time-{id}")))
+                        .flex_none()
+                        .tooltip(tooltip_text(format!("Working for {time}")))
+                        .child(time),
                 ),
         )
 }
 
 /// A small rounded label in `color` on a tint of `color`, for tags (G-78).
-fn pill(text: SharedString, color: gpui::Hsla) -> gpui::Div {
+pub(super) fn pill(text: SharedString, color: gpui::Hsla) -> gpui::Div {
     div()
         .flex_none()
         .px_1p5()
@@ -1173,6 +1307,7 @@ mod tests {
             steps: Vec::new(),
             parent: None,
             children: (0, 0),
+            last_log: None,
             waiting: false,
             comments: 0,
             created_at: 0,
@@ -1181,7 +1316,21 @@ mod tests {
             lease_at: None,
             code_stat: None,
             checked: false,
+            agent: None,
         }
+    }
+
+    #[test]
+    fn progress_text_uses_the_steps_then_the_log() {
+        let mut t = task(1, None, None, &[]);
+        assert_eq!(progress_text(&t), None);
+        t.last_log = Some("\n  make test: ok \nmore".into());
+        assert_eq!(progress_text(&t).as_deref(), Some("make test: ok"));
+        let step = |text: &str, done| kartaro_core::Step { text: text.into(), done };
+        t.steps = vec![step("Read", true), step("Write tests", false), step("Fix", false)];
+        assert_eq!(progress_text(&t).as_deref(), Some("1/3 · Write tests"));
+        t.steps.iter_mut().for_each(|s| s.done = true);
+        assert_eq!(progress_text(&t).as_deref(), Some("3/3"));
     }
 
     #[test]

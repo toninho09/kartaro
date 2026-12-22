@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Kartaro is a native kanban board (Rust, GPUI, macOS) that humans and AI agents share.
+Kartaro is a native kanban board (Rust, GPUI, macOS and Linux) that humans and AI agents share.
 Humans use the GUI. Agents use MCP (`kartaro mcp`, stdio). Both open one SQLite file.
 
 ## Commands
@@ -13,6 +13,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Format | `make fmt` |
 | Fast tests while you work on core, MCP or the CLI | `make test-core`, `make test-mcp`, `make test-cli` |
 | Line coverage (core, MCP, CLI ≥ 90% for each file) | `make coverage` |
+| Check the dependencies (run after you change one) | `make deny` |
 | Build the binary | `make build` |
 | Open the GUI with test data | `make seed run` |
 | See the GUI (PNG you can read) | `make shot` (`OPEN=api#1` opens a task dialog) |
@@ -28,13 +29,27 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/service.rs` | All reads, writes and business rules. Start here. |
 | `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. |
 | `crates/core/src/db.rs` | Schema and migrations. |
+| `crates/core/src/backup.rs` | Daily copies of the database, restore. |
+| `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents, `worktree.rs` makes the worktrees. |
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
-| `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies. |
-| `crates/gui/src/app.rs` | GUI state, data and actions, header, toast. |
-| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `answer_window` (small window of the menu bar item). |
+| `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
+| `crates/gui/src/app.rs` | GUI state, start, navigation and the main render. |
+| `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
+| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `answer_window` (small window of the menu bar item). |
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
-| `crates/core/src/config.rs` | `config.toml` (the theme). |
+| `crates/core/src/config.rs` | `config.toml` (the theme). `prompts.rs` has the default prompts. |
 | `crates/cli/src/main.rs` | CLI commands. |
+| `crates/core/src/plan.rs`, `service_plan.rs` | Plan with an agent: the draft of the cards. |
+| `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |
+| `crates/core/src/models.rs` | The models and the profiles that the agent CLIs know. |
+| `crates/core/src/usage.rs` | The time, tokens and cost of the agents. |
+| `crates/core/src/schedule.rs`, `service_schedule.rs` | The schedules of a project. |
+| `crates/core/src/service_memory.rs` | The memory of a project. |
+| `crates/core/src/service_storage.rs` | The space of the data folder and the cleanup of old content. |
+| `crates/core/src/quota.rs`, `conflicts.rs` | The usage limit of an agent CLI. The conflicts between the cards. |
+| `crates/core/src/doctor.rs` | The checks of `kartaro doctor`. |
+| `crates/core/src/watch.rs` | The wait for a change of the database. |
+| `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. |
 | `docs/` | Documentation. `docs/pending.md` lists open work. |
 | `docs/decisions/` | Decisions with dates, by group. |
 
@@ -42,10 +57,10 @@ Read the doc for the area before you change it: `docs/business-rules.md`, `docs/
 
 ## Rules
 
-1. Put business rules only in `Service` (`crates/core/src/service.rs`). The GUI, MCP and CLI only call `Service`.
+1. Put business rules only in `Service` (`crates/core/src/service.rs`, `service_workflow.rs`). The GUI, MCP and CLI only call `Service`.
 2. Each write is one `IMMEDIATE` transaction and records an event (`record(...)`).
 3. Do not edit old entries in `MIGRATIONS`. Add a new entry at the end.
-4. Keep MCP replies short text. Use `crates/mcp/src/format.rs`. Do not return JSON.
+4. Each MCP reply has a short text (`crates/mcp/src/format.rs`) and the same data as structured content (`crates/mcp/src/output.rs`). When you change one, change the other (M-29).
 5. Do not decide a business rule yourself. If a task needs a rule that `docs/` does not give, ask the human.
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.

@@ -205,6 +205,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A task in `review` has "Approve" and "Request changes" next to "Save" in the task dialog and as icon buttons on the card (on hover or when the card is selected). "Approve" moves the task to `done`. From the dialog it closes the dialog; from the card it does not open the dialog. From the card, "Request changes" opens the dialog and puts the focus in the comment box. In the dialog, "Request changes" requires a comment. It saves the comment and moves the task to `todo` in one transaction. The move clears the owner. The agent reads the reason in `get_task`. Both actions use `Service::update_task` with `Actor::Human`, so the rule records `task.moved`. Drag and drop and the keyboard do not change.
 - **Reason**: The review decision is one click. The reason for the change goes in a comment of the task.
+- **Changed by**: G-121 (the actions are at the bottom of the dialog, not next to "Save").
 
 ## G-32 — Agent name chip with a fixed color
 
@@ -300,7 +301,7 @@
 ## G-48 — Floating card window
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: `crates/gui/src/app/floating.rs` holds one small window (`WindowKind::PopUp`, 320×400 px) that follows one card above the other apps. It shows the title, status, owner, age of the last change, and the last 20 comments and work log lines in time order. `KartaroApp::reload` reads the card again, thus the window updates with each sync of the board and after each write of the GUI (a write of the GUI connection does not change `data_version`). A click on the title opens the task dialog in the board window. "×" and Escape close it. There is one window: "Open in floating window" in the "…" menu of the task dialog and the command palette command with a selected card change its card or open it.
+- **Decision**: `crates/gui/src/app/floating.rs` holds one small window (`WindowKind::PopUp`, 320×400 px) that follows one card above the other apps. It shows the title, status, owner, age of the last change, and the last 20 comments and work log lines in time order. `KartaroApp::reload` reads the card again, thus the window updates with each sync of the board and after each write of the GUI (a write of the GUI connection does not change `data_version`). A click on the title opens the task dialog in the board window. "×" and Escape close it. There is one window: "Open in floating window" in the "…" menu of the task dialog and the command palette command with a selected card change its card or open it. Since 2026-12-21 the window opens at its last position: `[gui] floating_x` and `floating_y`, written at quit.
 - **Reason**: The user follows an agent in another app without the full board window.
 
 ## G-50 — Collapsed Done and Closed columns
@@ -560,7 +561,7 @@
 ## G-89 — Pi, OpenCode and a custom agent
 
 - **Date**: 2026-12-21 · **Status**: Accepted
-- **Decision**: "Run agent" has five CLIs: Claude Code, Codex, Gemini CLI, OpenCode and Pi (`RUN_AGENTS`), then one custom agent from Settings → Agents (`custom_agent` in `config.toml`). The custom agent has a name, which is also its binary, and the two commands of G-86 (default `<name> {prompt}`). OpenCode defaults: `opencode --prompt {prompt}` in a terminal, `opencode run {prompt}` headless. Pi defaults: `pi {prompt}` and `pi -p {prompt}`. "Connect" and `kartaro connect` also register Kartaro in OpenCode. OpenCode has no `mcp add` command, so Kartaro adds `mcp.kartaro` to `~/.config/opencode/opencode.json` and keeps the other keys (the JSON keeps its key order). A file with comments (JSONC) does not change. Pi has no MCP, thus it has no "Connect" line. The "Run agent" menu has one submenu for each agent, and the submenu has the modes "In terminal", "In Kartaro" and "Headless" (request of the human, 2026-12-21). The palette keeps one item for each agent and mode, because the user types to search it.
+- **Decision**: "Run agent" has five CLIs: Claude Code, Codex, Gemini CLI, OpenCode and Pi (`RUN_AGENTS`), then one custom agent from Settings → Agents (`custom_agent` in `config.toml`). The custom agent has a name, which is also its binary, and the two commands of G-86 (default `<name> {prompt}`). OpenCode defaults: `opencode --prompt {prompt}` in a terminal, `opencode run {prompt}` headless. Pi defaults: `pi {prompt}` and `pi -p {prompt}`. "Connect" and `kartaro connect` also register Kartaro in OpenCode. OpenCode has no `mcp add` command, so Kartaro adds `mcp.kartaro` to `~/.config/opencode/opencode.json` and keeps the other keys (the JSON keeps its key order). A file with comments (JSONC) does not change. Pi has no MCP, thus it has no "Connect" line (changed by G-99). The "Run agent" menu has one submenu for each agent, and the submenu has the modes "In terminal", "In Kartaro" and "Headless" (request of the human, 2026-12-21). The palette keeps one item for each agent and mode, because the user types to search it.
 - **Reason**: Request of the human (2026-12-21): add Pi and OpenCode to "Run agent" and "Connect", and one custom agent with a name and commands. One custom agent is enough (KISS); the command fields already let the user change all the commands.
 
 ## G-90 — Agent terminals in the task dialog
@@ -593,3 +594,208 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The Settings dialog is 820 px wide. It has a list of pages on the left: General, Appearance, Notifications, Agents, Terminals, Sidebar, and, when a project board shows, Project and Columns; Archived projects shows when a project is archived. New settings in `config.toml`: `[gui] notifications` (macOS notifications, default on), `[gui] dock_badge` (default on), `[gui] menubar_counters` (default on; off hides only the text counters, the symbol stays), `[gui] terminal_font_size` (10 to 20, default 13) and `[gui] terminal_idle_s` (2 to 60, default 5). A terminal change applies to the open terminals at once. The General page shows the data folder, `config.toml` and the database path, and the version. The Project page has all the settings of a project: name, icon, color, place in the sidebar, "Pause agents", the agent rules, the repositories, archive and delete. The Sidebar page lists the saved filters and the project groups, with move, change and delete. A dialog that a Settings page opens goes back to Settings after "Save".
 - **Reason**: Decision of the human (2026-12-21): the old Settings was one long list. The human chose pages on the left, the new settings for notifications, the badge and the terminals, a full project page, the data and about part, and a page to manage the saved filters and the groups. The menu bar switch hides only the counters, so the item and its menu stay usable.
+
+## G-95 — Kartaro runs on Linux
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The GUI runs on Linux with Wayland and X11. This changes P-02. `menubar.rs` stays for macOS; `menubar_linux.rs` has the same functions without a menu bar item, a badge or a global shortcut. The close button quits the app on Linux. `ctrl` replaces `cmd`, but in a terminal the `ctrl` keys go to the shell. Notifications use `notify-send` and sounds use `canberra-gtk-play`. "Run agent" uses `$TERMINAL` or the first known terminal app.
+- **Reason**: The human asked for Linux support (2026-12-21). Without a menu bar item, a hidden window has no visible way back, so the close button quits. The system programs need no new dependency.
+
+## G-96 — Repository folder in the New project dialog
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The New project dialog has an optional "Repository folder" field. The project and its link are one transaction (`Service::create_linked_project`, which also saves the local folder).
+- **Reason**: The human asked for it (2026-12-21). Before, the user had to create the project and then link the folder in Settings.
+
+## G-97 — Remove the custom agent
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: In Settings → Agents, the command row of the custom agent has "Remove" next to "Save". It removes the agent and its commands from `config.toml`. The commands of a known agent stay.
+- **Reason**: The human could not find how to remove the agent (2026-12-21): the only way was to save an empty name.
+
+## G-98 — Zoom of the interface
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `[gui] zoom` in `config.toml` (80 to 200 percent, step 10, default 100) scales the interface. Settings → Appearance and `cmd-=`, `cmd--` and `cmd-0` change it. `theme::set_zoom` scales the font sizes in the theme configs, and the views use `theme::px` in place of `gpui::px`. The terminal font size is multiplied by the zoom.
+- **Reason**: The human asked for it (2026-12-21). GPUI has `Window::set_scale_factor` only for tests.
+
+## G-99 — Pi in Connect
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: "Connect" and `kartaro connect` also register Kartaro in Pi, with `pi mcp add kartaro -- <kartaro> mcp`. The state comes from `mcpServers` in `~/.pi/agent/mcp.json` (`PI_CODING_AGENT_DIR` changes the folder). This changes the Pi part of G-89.
+- **Reason**: The human asked for it (2026-12-21). Pi now has MCP and the `pi mcp` command (seen in Pi 1.11.0).
+
+## G-100 — Test notification
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: Settings → Notifications → "Send test" posts a notification, also when `[gui] notifications` is off. A toast shows "Test notification sent" or the error, for example when `notify-send` is not installed.
+- **Reason**: The human asked for it (2026-12-21). The other notifications ignore errors, so the user does not see why none shows.
+
+## G-101 — Tray icon on Linux
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: On Linux, Kartaro has a tray icon (`crates/gui/src/menubar_linux.rs`). It uses StatusNotifierItem over D-Bus, with the crate `ksni`. The icon has a red dot when a card or a terminal waits for you. The menu has the same lines as the macOS menu. A click on a card always opens the board on the task, because the desktop does not give the position of the icon for the small answer window. A left click shows the board, when the desktop sends it. The close button still quits the app (G-95).
+- **Reason**: The human asked for it (2026-12-21). StatusNotifierItem has no text next to the icon, so the dot replaces the counters. GNOME shows no tray without an extension, and GPUI cannot hide a window on Linux, so a close button that only hides the window could leave no way back.
+
+## G-102 — Settings dialog of a project
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The project menu of the sidebar has "Settings…". It opens the Settings dialog with only the pages Project and Columns, for the project of the menu (`project_edit_key`). The board stays on its project. The two pages in Settings stay, for the project of the board.
+- **Reason**: The human asked for it (2026-12-21). Before, the user had to open the board of a project to change its settings.
+
+## G-103 — The workflow in the board
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The project settings have the page Workflow. A card shows a mark for a run, the queue or a failure. The task dialog lists the runs with "Log", "Stop" and "Try again". A failure sends a notification. A background thread starts the agents. A terminal rule opens a terminal and does not take the focus. A switch that starts agents at once asks first.
+- **Reason**: Decision of the human (P-32). An agent that starts alone must be easy to see and to stop.
+
+## G-104 — Hide agents
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: Each agent in Settings → Agents → "Run agent" has a checkbox (default on). `hidden_agents` in `config.toml` keeps the agents with no check. `Config::run_agents` does not return them, so the menus, the palette and the workflow list do not show them. Their commands stay saved. A workflow rule that uses a hidden agent continues to use it. "Connect" and "Send to agent" show all their agents.
+- **Reason**: Request of the human (2026-12-21). Most users have one or two of the CLIs. A stop of a workflow because of a display choice would be a surprise.
+
+## G-105 — The workflow as a diagram
+
+- **Date**: 2026-12-21 · **Status**: Changed (G-106 moves the stages into the columns)
+- **Decision**: The page Workflow shows the diagram Todo → Author → Review → Reviewer → Done, with "Changes" on the way back to Todo. A stage that is on has the accent color. A stage that is off is dashed. A click on a stage shows its options below the diagram. The concurrency is three cards. The limits have "−" and "+" and save at each click. The page stays in the settings dialog of the project.
+- **Reason**: Request of the human (2026-12-21). The three equal forms of G-103 did not show what occurs with a card.
+
+## G-106 — Each agent in the column that starts it
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The diagram of the page Workflow shows the columns Todo, Doing, Review and Done. The stages are in the columns, not between them: "Author" and "Changes" in Todo, "Reviewer" in Review. The arrows show only the moves of a card. This replaces the layout of G-105. "Runs in" is now "Opens in".
+- **Reason**: Request of the human (2026-12-21). A stage between two columns looked like a step after the column. The reviewer works while the card is in Review.
+
+## G-107 — `app.rs` in smaller files
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `crates/gui/src/app.rs` keeps the state, the start, the navigation and the main render. The writes, the reads, Undo, the changes of `config.toml`, the filter box, the header and the bench are in their own files in `crates/gui/src/app/`. This continues G-06.
+- **Reason**: The file had 3,316 lines. The work of 0.3.0 adds more code to the same areas.
+
+## G-108 — Merge dialog
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: "Approve and merge…" opens a dialog for a card with a branch. "Approve without merge" is in the dialog. Cards with no branch keep "Approve".
+- **Reason**: The target and the type are a choice for each merge (P-34).
+
+## G-109 — Progress on the card in Doing
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A card in Doing shows its current step (or its last work log line), a bar of the steps and the time of work. Only the rows of the Doing column are higher.
+- **Reason**: The human sees what each agent does with no click. One height for each column keeps the virtual list fast.
+
+## G-110 — Agents view
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: "Agents" in the sidebar shows the agents of all projects: what needs the human, what works, the queue with the reasons and the last runs. Shortcut `a`.
+- **Reason**: The runs were visible only on each card. With many agents, the human needs one place to follow, stop and start them again.
+
+## G-111 — Draft of a plan
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The draft is a dialog with one row for each card; a click opens the fields. A new draft of the agent does not replace the changes of the human without a click. The plans wait in "Waiting for me".
+- **Reason**: The human reads the plan as a list and changes only some cards. "Waiting for me" is the place for all that needs the human.
+
+## G-112 — The user can change the default prompts
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Settings has the page "Prompts" with all the default prompts. The changes are in `[prompts]` in `config.toml`. The order is: the text of the project (workflow) or of the agent, then the text of `[prompts]`, then the text of Kartaro. A text must keep its necessary fields: `{ref}`, or `{goal}` and `{plan}`. The prompts for one agent (G-46) move from the page "Agents" to this page.
+- **Reason**: Request of the human (2026-12-22). The same change in each project is slow. Without `{ref}` or `{plan}`, the agent does not know its card or its plan.
+
+## G-113 — Page of a plan with stages
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The draft of a plan is a page in place of the board, with one column for each stage of the dependencies, a panel and automatic save. It replaces the dialog of G-111. The stage comes from the dependencies, so a card has no drag and drop.
+- **Reason**: Decision of the human (2026-12-22). The list did not show the order and what can run at the same time, and a request for changes left the draft.
+
+## G-114 — Antigravity CLI
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: "Run agent" and "Connect" have Antigravity CLI (`agy`). Gemini CLI stays in the lists. A user can hide it (G-104). An empty config file of a CLI means "Not connected".
+- **Reason**: Request of the human (2026-12-22). Antigravity CLI replaced Gemini CLI for personal accounts in June 2026. Company licenses and paid API keys still use Gemini CLI.
+
+## G-115 — Minimize and maximize on GNOME
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: On Linux, the header adds "Minimize" and "Maximize" when the `button-layout` of the desktop does not have them. The other buttons keep the place of the setting.
+- **Reason**: Request of the human (2026-12-22). GNOME shows only "Close" by default, and `TitleBar` obeys this setting, so the board had no visible button for these actions.
+
+## G-116 — "Copy prompt for" in place of "Send to agent"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The submenu "Send to agent" (G-46) has the name "Copy prompt for". Its action does not change.
+- **Reason**: Request of the human (2026-12-22). The item only copies text. The old name looked like "Run agent".
+
+## G-117 — The celebration is off by default
+
+- **Date**: 2026-12-22
+- **Status**: Accepted. Replaces the default value of G-52.
+- **Decision**: `[gui] celebrations` is `false` by default. The switch in Settings → Appearance stays.
+- **Reason**: The user asked for it. The confetti is for the users who want it.
+- **Consequence**: Kartaro writes all the values of `config.toml`, so a file from an older version keeps `celebrations = true`. The user turns it off with the switch.
+
+## G-118 — Tab "Schedules"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The schedules have a tab beside "Board" and "Plans", and one dialog for a new schedule and for a change. Their agents also show in the view "Agents".
+- **Reason**: The human selected the tab. The settings of a project hide the next start and the history.
+
+## G-119 — Calendar of the schedules
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The tab "Schedules" has the views "List", "Month" and "Week". The calendar shows the next starts and the starts that occurred. The starts of one schedule in one day (month) or one hour (week) are one entry.
+- **Reason**: The human selected the two periods, the history and the clicks. The list does not show how the starts spread over the days. Without the groups, a schedule each 5 minutes fills a day with 288 entries.
+
+## G-120 — Stop the headless agents of "Run agent"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The view "Agents" shows the headless agents of "Run agent" with "Log" and "Stop". `run::start` writes `runs/<name>.agent` with the process ID, the card, the CLI and the time.
+- **Reason**: The human wants one place to see and stop all the headless agents. The runs of the workflow and of the schedules had "Stop" already.
+
+## G-121 — The question at the top and the actions at the bottom of the task dialog
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The form of the open question is above the title field, not in Activity. "Save", "Delete", "Comment", "Request changes" and "Approve" are under the reply box and do not scroll. "Save" is disabled when no field has a change. In review, only "Approve" has the accent color. The title row shows the name of the project, not its key.
+- **Reason**: The question was below all the properties, so the user did not see that an agent waited. The actions went out of view in a long card. Two buttons with the accent color did not show which one is the main action.
+
+## G-122 — Small windows, and no red tags
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A button at the start of the code panel header hides and shows the file list (session only). When the columns do not fit, the board shows a scroll bar at the bottom, and a selection scrolls to its column. The minimum width of a column stays 250 px. A tag whose color was red is now cyan. The other tags and the agents keep their colors.
+- **Reason**: Decision of the human. In a small window the file list used all the code panel, and nothing showed that the board had more columns. A red tag looked like P0.
+
+## G-123 — Tab "Costs"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The tab "Costs" is beside "Schedules". It shows the total, one bar for each day (each month for "All"), and lists by source, agent, plan and card. The range is 30 days at the start. A card shows its cost in line 1 only when a cost is known.
+- **Reason**: The human selected a page of its own (2026-12-22). A card with "not reported" on each line has no use.
+
+## G-124 — Page "Budget" in the project settings
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The budgets (P-55) and the time limit of an agent (P-57) are on their own page, after Workflow. The user types each value, with cents.
+- **Reason**: Decision of the human (2026-12-22). The fields were at the end of the long Workflow page, and buttons with steps of one dollar did not permit cents.
+
+## G-125 — Review fixes in the GUI
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**:
+  - Only `http`, `https` and `mailto` links open in the Markdown texts, because an agent writes the text. A link to a local file or to an app stays text.
+  - The confirmation of a column menu (G-58) acts on the cards that were there when the menu opened. The count of "Delete all archived cards" ignores the search box, as the action does. The count of the header includes all the archived cards of the view.
+  - The merge dialog reads git on a background thread. The result of an old open of the dialog does not go in a new form: a failed check of the old open shows a toast.
+  - "Move project up" and "Move project down" stay in the sidebar section of the project (G-93).
+  - The page of the agents shows the ranges of the usage when the longest range has usage.
+  - "Delete project" stays open when the write fails. A rule of the workflow does not change when the count of its cards gives an error. An Undo of many cards continues when one card fails. The move of a view reloads the board.
+  - A terminal that ended drops its PTY at once. The PTY sends SIGHUP to its process ID at its end, and the system can give the ID to a different process. The conversation of the agent ends also when the terminal ended before its close.
+- **Reason**: Review of the code before the commit of 0.3.0 (2026-12-22).
+
+## G-126 — Targets of `--open` for the screenshots of a team
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**:
+  - `--open` has three new targets for the screenshots of the docs: `agents` opens the view Agents, `plan-page` opens the page of the first plan that is `ready` of the first project, and `plan-progress` opens the progress of the first plan `approved` that is not finished.
+  - The screenshot of the view Agents waits 1300 ms, the other screenshots 800 ms. The loop that reads the output of the agents waits 1 s before its first read.
+  - `start_agent_output` starts also in a screenshot, before the guard that starts the dispatcher. It reads files only. It starts no agent.
+  - `scripts/docs-team-seed.py` makes the data of a team in the project `checkout` for `scripts/docs-shots.sh`.
+- **Reason**: The README shows the flows of a team of agents: the plan, the workflow, the review, the costs and the schedules. The screenshots need a board with many agents at work.

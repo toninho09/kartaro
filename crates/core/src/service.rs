@@ -13,6 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::filter::{Filter, Order, SortKey, WAITING_SQL};
 use crate::model::*;
+use crate::watch::Watch;
+use crate::workflow::AgentChoice;
 use crate::{Error, db, repo};
 
 /// Number of events to keep.
@@ -20,6 +22,25 @@ const EVENT_RETENTION: i64 = 5_000;
 
 /// The time without a signal from the owner agent before the lease expires (2 hours).
 pub const LEASE_SECS: i64 = 7_200;
+
+#[path = "service_memory.rs"]
+mod service_memory;
+#[path = "service_merge.rs"]
+mod service_merge;
+#[path = "service_plan.rs"]
+mod service_plan;
+#[path = "service_schedule.rs"]
+mod service_schedule;
+#[path = "service_session.rs"]
+mod service_session;
+#[path = "service_storage.rs"]
+mod service_storage;
+#[path = "service_workflow.rs"]
+mod service_workflow;
+pub use service_memory::{MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note, answer_note};
+pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
+pub use service_storage::{Cleanup, StorageUse};
+pub(crate) use service_workflow::limit_text;
 
 pub struct Service {
     conn: Connection,
@@ -37,6 +58,9 @@ impl Drop for Service {
     }
 }
 
+/// The states of a run that still has work (P-32).
+const ACTIVE_RUNS: &str = "('queued', 'starting', 'running', 'waiting')";
+
 const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.description, t.status, t.position, \
      t.priority, t.human_only, t.owner, t.created_by, t.created_at, t.updated_at, \
      (SELECT group_concat(tag, ' ') FROM (SELECT tag FROM task_tags WHERE task_id = t.id ORDER BY tag)), \
@@ -48,7 +72,9 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
      (SELECT added || ' ' || removed || ' ' || (check_secs IS NOT NULL) FROM code_rounds WHERE task_id = t.id ORDER BY round DESC LIMIT 1), \
      (SELECT pp.key || '#' || pt.number FROM tasks pt JOIN projects pp ON pp.id = pt.project_id WHERE pt.id = t.parent_id), \
      (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id), \
-     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'archived'))";
+     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'archived')), \
+     CASE WHEN t.status = 'doing' THEN (SELECT substr(l.body, 1, 200) FROM work_log l WHERE l.task_id = t.id ORDER BY l.id DESC LIMIT 1) END, \
+     t.agent, t.model, t.effort, t.profile";
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -120,6 +146,11 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         checked: code.as_deref().is_some_and(|s| s.ends_with(" 1")),
         parent: r.get(21)?,
         children: (r.get(23)?, r.get(22)?),
+        last_log: r.get(24)?,
+        agent: match r.get(25)? {
+            Some(agent) => Some(AgentChoice { agent, model: r.get(26)?, effort: r.get(27)?, profile: r.get(28)? }),
+            None => None,
+        },
     })
 }
 
@@ -144,7 +175,7 @@ fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(24)?;
+    t.waiting = r.get(29)?;
     Ok(t)
 }
 
@@ -213,6 +244,23 @@ fn task_files(conn: &Connection, tasks: &str, id: i64) -> Result<Vec<String>, Er
         for file in serde_json::from_str::<Vec<CodeFile>>(&json).unwrap_or_default() {
             names.extend(file.image);
         }
+    }
+    Ok(names)
+}
+
+/// The file names of `files/` that all the tasks point to, with the task.
+fn all_task_files(conn: &Connection) -> Result<Vec<(i64, String)>, Error> {
+    let pairs = |sql: &str| -> Result<Vec<(i64, String)>, Error> {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    };
+    let mut names = pairs("SELECT task_id, file FROM attachments")?;
+    for (task, json) in pairs("SELECT task_id, files FROM code_rounds")? {
+        // A name that Kartaro cannot read must not look like a free file.
+        let files: Vec<CodeFile> = serde_json::from_str(&json)
+            .map_err(|e| Error::Invalid(format!("a code round of the task {task} is damaged: {e}")))?;
+        names.extend(files.into_iter().filter_map(|f| f.image).map(|name| (task, name)));
     }
     Ok(names)
 }
@@ -371,6 +419,86 @@ fn check_task_text(title: &str, description: &str, tags: &[String], steps: &[Ste
     Ok(())
 }
 
+/// The checks of a new task that need no database.
+fn check_new_task(new: &NewTask) -> Result<(), Error> {
+    if new.title.trim().is_empty() {
+        return Err(Error::Invalid("title cannot be empty".into()));
+    }
+    check_priority(new.priority)?;
+    check_task_text(new.title.trim(), &new.description, &clean_tags(&new.tags), &new.steps)
+}
+
+/// Saves the agent of a card. `None`: the workflow selects it.
+fn set_task_agent(tx: &Transaction, id: i64, choice: Option<&AgentChoice>) -> Result<(), Error> {
+    let c = choice.cloned().unwrap_or_default();
+    tx.execute(
+        "UPDATE tasks SET agent = ?1, model = ?2, effort = ?3, profile = ?4 WHERE id = ?5",
+        params![choice.map(|c| &c.agent), c.model, c.effort, c.profile, id],
+    )?;
+    Ok(())
+}
+
+/// Creates a task in the transaction of the caller. Call `check_new_task` first.
+fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
+    let title = new.title.trim();
+    let status = new.status.unwrap_or(Status::Todo);
+    if matches!(actor, Actor::Agent(_)) && !matches!(status, Status::Backlog | Status::Todo) {
+        return Err(Error::Forbidden("agents create tasks only in backlog or todo".into()));
+    }
+    let tags = clean_tags(&new.tags);
+    let ts = now();
+    let project = find_project(tx, project_key)?;
+    if project.archived {
+        return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
+    }
+    let dep_ids = new.waits_on.iter().map(|r| find_task_id(tx, r)).collect::<Result<Vec<_>, _>>()?;
+    let parent_id = match new.parent.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) => Some(check_parent(tx, None, project.id, r)?),
+        None => None,
+    };
+    let number: i64 = tx.query_row(
+        "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
+        [project.id],
+        |r| r.get(0),
+    )?;
+    let position = next_position(tx, project.id, status)?;
+    let steps = serde_json::to_string(&new.steps).map_err(|e| Error::Invalid(e.to_string()))?;
+    tx.execute(
+        "INSERT INTO tasks (project_id, number, title, description, status, position, priority, human_only,
+                                created_by, created_at, updated_at, status_at, steps, parent_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10, ?11, ?12)",
+        params![
+            project.id,
+            number,
+            title,
+            new.description,
+            status.as_str(),
+            position,
+            new.priority,
+            new.human,
+            actor.name(),
+            ts,
+            steps,
+            parent_id
+        ],
+    )?;
+    let id = tx.last_insert_rowid();
+    for tag in &tags {
+        tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![id, tag])?;
+    }
+    // Only a new subtask can close a cycle: its parent waits on it. The error drops the transaction.
+    if parent_id.is_some()
+        && let Some(message) = cycle(tx, &format!("{}#{number}", project.key), id, parent_id, &dep_ids)?
+    {
+        return Err(Error::Invalid(message));
+    }
+    for dep in dep_ids {
+        tx.execute("INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)", params![id, dep])?;
+    }
+    record(tx, "task.created", project.id, Some(id))?;
+    load_task(tx, id)
+}
+
 const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
      (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
      (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','archived')), \
@@ -426,18 +554,37 @@ fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     .ok_or_else(|| Error::NotFound(format!("no task {reference}")))
 }
 
-/// The error of a dependency cycle: the new `waits_on` of the task `reference` reaches a task that
-/// waits on the task again. `None` when there is no cycle.
-fn cycle(conn: &Connection, reference: &str, task_id: i64, waits_on: &[i64]) -> Result<Option<String>, Error> {
+/// The error of a dependency cycle: a task that the task `reference` waits on (`waits_on`) reaches a
+/// task that waits on the task again. A parent waits on its subtasks (P-30), so `parent` waits on
+/// the task. `None` when there is no cycle.
+fn cycle(
+    conn: &Connection,
+    reference: &str,
+    task_id: i64,
+    parent: Option<i64>,
+    waits_on: &[i64],
+) -> Result<Option<String>, Error> {
     let mut stmt = conn.prepare_cached(
-        "SELECT p.key || '#' || t.number, d.waits_on_id FROM task_deps d JOIN tasks t ON t.id = d.task_id \
-         JOIN projects p ON p.id = t.project_id WHERE d.task_id = ?1",
+        "SELECT p.key || '#' || t.number, w.waits_on_id FROM tasks t JOIN projects p ON p.id = t.project_id \
+         JOIN (SELECT task_id, waits_on_id FROM task_deps WHERE task_id = ?1 \
+               UNION SELECT parent_id, id FROM tasks WHERE parent_id = ?1 AND id <> ?2) w ON w.task_id = t.id",
     )?;
+    if let Some(id) = parent
+        && waits_on.contains(&id)
+    {
+        return Ok(Some(format!("{} already waits on {reference}", load_task(conn, id)?.reference)));
+    }
     let mut seen: HashSet<i64> = waits_on.iter().copied().collect();
     let mut queue: VecDeque<i64> = waits_on.iter().copied().collect();
     while let Some(id) = queue.pop_front() {
         let deps: Vec<(String, i64)> =
-            stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            stmt.query_map([id, task_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        // The query skips the parent of the task in the database: a write can change it.
+        if let Some(parent) = parent
+            && deps.iter().any(|(_, waits_on_id)| *waits_on_id == parent)
+        {
+            return Ok(Some(format!("{} already waits on {reference}", load_task(conn, parent)?.reference)));
+        }
         // The task `id` closes the cycle: it waits on the task again.
         if let Some((from, _)) = deps.iter().find(|(_, waits_on_id)| *waits_on_id == task_id) {
             return Ok(Some(format!("{from} already waits on {reference}")));
@@ -544,7 +691,7 @@ fn load_attachments(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec
 
 /// The columns and the tables that `comment_row` reads. The task ID is the column 14.
 const COMMENT_COLUMNS: &str = "c.id, c.author, c.author_kind, c.kind, c.body, c.data, c.created_at, c.edited_at, \
-     c.round_id, c.path, c.line, c.side, c.code, r.round, c.task_id, c.start_line, c.start_side \
+     c.round_id, c.path, c.line, c.side, c.code, r.round, c.task_id, c.start_line, c.start_side, c.resolved_by, c.resolved_at \
      FROM comments c LEFT JOIN code_rounds r ON r.id = c.round_id";
 
 fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
@@ -583,7 +730,25 @@ fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
             }
             _ => None,
         },
+        resolved: r.get::<_, Option<String>>(17)?.zip(r.get(18)?),
     })
+}
+
+/// Resolves or opens a line note again (P-58). The caller checks the owner.
+fn set_resolved(tx: &Transaction, actor: &Actor, task: &Task, comment_id: i64, resolved: bool) -> Result<(), Error> {
+    let comment = find_comment(tx, task.id, comment_id)?;
+    if comment.note.is_none() {
+        return Err(Error::Invalid(format!("comment #{comment_id} is not a line note")));
+    }
+    // A second "resolved" keeps the first name and time.
+    if comment.resolved.is_some() != resolved {
+        let (by, at) = if resolved { (Some(actor.name()), Some(now())) } else { (None, None) };
+        tx.execute(
+            "UPDATE comments SET resolved_by = ?1, resolved_at = ?2 WHERE id = ?3",
+            params![by, at, comment.id],
+        )?;
+    }
+    Ok(())
 }
 
 fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
@@ -597,7 +762,7 @@ fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error>
 fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<CodeRound>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at,
-                check_secs
+                check_secs, since_patch IS NOT NULL
          FROM code_rounds WHERE task_id = ?1 ORDER BY round",
     )?;
     let mut rounds = stmt
@@ -620,6 +785,7 @@ fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<Code
                 combined: r.get(9)?,
                 created_at: r.get(10)?,
                 check_secs: r.get(11)?,
+                since: r.get(12)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -645,9 +811,25 @@ fn insert_round(tx: &Transaction, task_id: i64, actor: &Actor, snap: &CodeSnapsh
     let (added, removed) = snap.stat();
     let files = serde_json::to_string(&snap.files).map_err(|e| Error::Invalid(e.to_string()))?;
     tx.execute(
-        "INSERT INTO code_rounds (task_id, round, author_kind, author, branch, base, files, added, removed, patch, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![task_id, round, actor.kind(), actor.name(), snap.branch, snap.base, files, added, removed, snap.patch, ts],
+        "INSERT INTO code_rounds (task_id, round, author_kind, author, branch, base, files, added, removed, patch, created_at,
+             from_sha, to_sha, since_patch)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            task_id,
+            round,
+            actor.kind(),
+            actor.name(),
+            snap.branch,
+            snap.base,
+            files,
+            added,
+            removed,
+            snap.patch,
+            ts,
+            snap.range.as_ref().map(|r| &r.0),
+            snap.range.as_ref().map(|r| &r.1),
+            snap.since
+        ],
     )?;
     let round_id = tx.last_insert_rowid();
     for (ord, (c, patch)) in snap.commits.iter().enumerate() {
@@ -872,8 +1054,15 @@ impl Service {
         self.project(&key)
     }
 
-    /// Creates a project and links a repository identity in one transaction.
-    pub fn create_linked_project(&mut self, key: &str, name: &str, remote: &str) -> Result<(Project, String), Error> {
+    /// Creates a project and links a repository identity in one transaction. `path` is the local
+    /// folder of the repo (A-21).
+    pub fn create_linked_project(
+        &mut self,
+        key: &str,
+        name: &str,
+        remote: &str,
+        path: Option<&Path>,
+    ) -> Result<(Project, String), Error> {
         let key = clean_project_key(key)?;
         let name = name.trim();
         let name = if name.is_empty() { key.as_str() } else { name };
@@ -889,7 +1078,10 @@ impl Service {
             return Err(Error::Forbidden(format!("{id} is already linked to another project")));
         }
         let project_id = insert_project(&tx, &key, name)?;
-        tx.execute("INSERT INTO project_repos (project_id, remote) VALUES (?1, ?2)", params![project_id, id])?;
+        tx.execute(
+            "INSERT INTO project_repos (project_id, remote, path) VALUES (?1, ?2, ?3)",
+            params![project_id, id, path.map(|p| p.to_string_lossy().into_owned())],
+        )?;
         record(&tx, "project.created", project_id, None)?;
         record(&tx, "project.updated", project_id, None)?;
         let project = find_project(&tx, &key)?;
@@ -1046,7 +1238,7 @@ impl Service {
 
     /// Moves a project before the project `before`, or to the end when `before` is `None`.
     /// Only the visible (not archived) projects count. The new position is the middle value
-    /// between the neighbours.
+    /// between the neighbours. When no value is free between them, the projects get new positions.
     pub fn reorder_project(&mut self, key: &str, before: Option<&str>) -> Result<(), Error> {
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
@@ -1070,7 +1262,13 @@ impl Service {
                 }
                 let i = visible.iter().position(|(id, _)| *id == target_p.id).unwrap_or(visible.len());
                 match (i.checked_sub(1).map(|j| visible[j].1), visible.get(i).map(|x| x.1)) {
-                    (Some(a), Some(b)) => (a + b) / 2.,
+                    (Some(a), Some(b)) if a < (a + b) / 2. && (a + b) / 2. < b => (a + b) / 2.,
+                    (Some(_), Some(_)) => {
+                        for (n, (id, _)) in visible.iter().enumerate() {
+                            tx.execute("UPDATE projects SET position = ?1 WHERE id = ?2", params![n as f64, id])?;
+                        }
+                        i as f64 - 0.5
+                    }
                     (None, Some(b)) => b - 1.,
                     (Some(a), None) => a + 1.,
                     (None, None) => 0.,
@@ -1229,25 +1427,81 @@ impl Service {
         } else {
             Vec::new()
         };
-        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds, subtasks })
+        let runs = self.runs(task.id)?;
+        let plan = service_plan::load_plan_context(&self.conn, task.id)?;
+        let spent = self.run_spent(task.id)?;
+        let total_spent = self.card_spent(task.id)?;
+        let conversation = self.last_session(crate::SessionOwner::Task(task.id))?;
+        Ok(TaskDetail {
+            task,
+            comment_list,
+            blocks,
+            changes,
+            logs,
+            attachments,
+            rounds,
+            subtasks,
+            runs,
+            plan,
+            spent,
+            total_spent,
+            conversation,
+        })
     }
 
     /// The patches of the code round `round_id`, for the diff view (M-21).
     pub fn code_patches(&self, round_id: i64) -> Result<CodePatches, Error> {
-        let combined: Option<String> = self
+        let (combined, since) = self
             .conn
-            .query_row("SELECT patch FROM code_rounds WHERE id = ?1", [round_id], |r| r.get(0))
+            .query_row("SELECT patch, since_patch FROM code_rounds WHERE id = ?1", [round_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?
             .ok_or_else(|| Error::NotFound(format!("no code round {round_id}")))?;
         let mut stmt = self.conn.prepare_cached("SELECT patch FROM code_commits WHERE round_id = ?1 ORDER BY ord")?;
         let commits = stmt.query_map([round_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        Ok(CodePatches { combined, commits })
+        Ok(CodePatches { combined, commits, since })
+    }
+
+    /// The commits before and at the end of the last code round of a task, for `repo::since`.
+    pub fn last_round_range(&self, reference: &str) -> Result<Option<(String, String)>, Error> {
+        let sql = "SELECT from_sha, to_sha FROM code_rounds WHERE task_id = ?1 ORDER BY round DESC LIMIT 1";
+        let row = self.conn.query_row(sql, [find_task(&self.conn, reference)?.id], |r| {
+            Ok(r.get::<_, Option<String>>(0)?.zip(r.get(1)?))
+        });
+        Ok(row.optional()?.flatten())
+    }
+
+    /// Marks a line note as resolved, or opens it again (P-58). An agent resolves the notes of the
+    /// card that it owns. Only the human opens a note again.
+    pub fn resolve_note(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        comment_id: i64,
+        resolved: bool,
+    ) -> Result<(), Error> {
+        if resolved {
+            let up = TaskUpdate { resolve_notes: vec![comment_id], ..Default::default() };
+            return self.update_task(actor, reference, up).map(|_| ());
+        }
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("only the human can open a note again".into()));
+        }
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        set_resolved(&tx, actor, &task, comment_id, false)?;
+        record(&tx, "comment.updated", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// The open questions of the agents in all projects, newest question first (G-64).
     /// A task is in the list only when it waits for a decision and its question has no answer.
     /// `query` is the search syntax, for example a word of the title.
     pub fn inbox(&self, query: &str) -> Result<Vec<InboxItem>, Error> {
+        // Alone, a query with `OR` at its start or its end is an error. With the status term, it is not.
+        Filter::parse(query)?;
         let tasks = self.list_tasks(None, &format!("status:awaiting_human {query}"), None)?;
         let mut items = Vec::new();
         if tasks.is_empty() {
@@ -1550,64 +1804,9 @@ impl Service {
 
     pub fn create_task(&mut self, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
         actor.check()?;
-        let title = new.title.trim();
-        if title.is_empty() {
-            return Err(Error::Invalid("title cannot be empty".into()));
-        }
-        let status = new.status.unwrap_or(Status::Todo);
-        if matches!(actor, Actor::Agent(_)) && !matches!(status, Status::Backlog | Status::Todo) {
-            return Err(Error::Forbidden("agents create tasks only in backlog or todo".into()));
-        }
-        check_priority(new.priority)?;
-        let tags = clean_tags(&new.tags);
-        check_task_text(title, &new.description, &tags, &new.steps)?;
-        let ts = now();
-
+        check_new_task(&new)?;
         let tx = self.write()?;
-        let project = find_project(&tx, project_key)?;
-        if project.archived {
-            return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
-        }
-        let dep_ids = new.waits_on.iter().map(|r| find_task_id(&tx, r)).collect::<Result<Vec<_>, _>>()?;
-        let parent_id = match new.parent.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-            Some(r) => Some(check_parent(&tx, None, project.id, r)?),
-            None => None,
-        };
-        let number: i64 = tx.query_row(
-            "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
-            [project.id],
-            |r| r.get(0),
-        )?;
-        let position = next_position(&tx, project.id, status)?;
-        let steps = serde_json::to_string(&new.steps).map_err(|e| Error::Invalid(e.to_string()))?;
-        tx.execute(
-            "INSERT INTO tasks (project_id, number, title, description, status, position, priority, human_only,
-                                created_by, created_at, updated_at, status_at, steps, parent_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10, ?11, ?12)",
-            params![
-                project.id,
-                number,
-                title,
-                new.description,
-                status.as_str(),
-                position,
-                new.priority,
-                new.human,
-                actor.name(),
-                ts,
-                steps,
-                parent_id
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        for tag in &tags {
-            tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![id, tag])?;
-        }
-        for dep in dep_ids {
-            tx.execute("INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)", params![id, dep])?;
-        }
-        record(&tx, "task.created", project.id, Some(id))?;
-        let task = load_task(&tx, id)?;
+        let task = create_task_tx(&tx, actor, project_key, new)?;
         tx.commit()?;
         Ok(task)
     }
@@ -1813,7 +2012,6 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
     Ok(())
 }
 
-/// The body of `update_task`, in the transaction `tx`. Does not commit.
 /// The check that an update must pass (P-29). See `Service::check_for`.
 fn needed_check(
     conn: &Connection,
@@ -1821,12 +2019,19 @@ fn needed_check(
     task: &Task,
     up: &TaskUpdate,
 ) -> Result<Option<(String, Duration)>, Error> {
-    if !matches!(actor, Actor::Agent(_))
-        || up.status != Some(Status::Review)
-        || task.status == Status::Review
-        || matches!(up.code, Some(CodeChange::None))
-    {
+    let Actor::Agent(me) = actor else { return Ok(None) };
+    if up.status != Some(Status::Review) || task.status == Status::Review || matches!(up.code, Some(CodeChange::None)) {
         return Ok(None);
+    }
+    // A move that the agent cannot make does not run the check or write in the work log.
+    check_agent_move(conn, task, me, Status::Review)?;
+    // An agent move to `review` in a linked project needs new code (M-21). This error comes before
+    // the check runs, because a check can take minutes.
+    if up.code.is_none() && is_linked(conn, task.project_id)? && !has_fresh_round(conn, task.id)? {
+        return Err(Error::Invalid(format!(
+            "{} needs code: send code with commits, or branch and base, or none: true",
+            task.reference
+        )));
     }
     let (command, timeout): (String, i64) =
         conn.query_row("SELECT check_command, check_timeout_s FROM projects WHERE id = ?1", [task.project_id], |r| {
@@ -1838,6 +2043,7 @@ fn needed_check(
     Ok(Some((command, Duration::from_secs(timeout.max(1) as u64))))
 }
 
+/// The body of `update_task`, in the transaction `tx`. Does not commit.
 fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
     actor.check()?;
     let task = find_task(tx, reference)?;
@@ -1848,14 +2054,16 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     {
         return Err(Error::Forbidden(format!("{} is for humans only", task.reference)));
     }
+    // The agent selects the command that runs on the computer of the human.
+    if matches!(actor, Actor::Agent(_)) && up.agent.is_some() {
+        return Err(Error::Forbidden("agents cannot change the agent of a card".into()));
+    }
+    let agent = up.agent.clone().map(|a| a.map(AgentChoice::checked).transpose()).transpose()?;
     let dep_ids = match &up.waits_on {
         Some(refs) => {
             let ids = refs.iter().map(|r| find_task_id(tx, r)).collect::<Result<Vec<_>, _>>()?;
             if ids.contains(&task.id) {
                 return Err(Error::Invalid("a task cannot wait on itself".into()));
-            }
-            if let Some(message) = cycle(tx, &task.reference, task.id, &ids)? {
-                return Err(Error::Invalid(message));
             }
             Some(ids)
         }
@@ -1867,6 +2075,20 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         Some(None) => Some(None),
         None => None,
     };
+    // A write that only removes dependencies or the parent cannot make a cycle.
+    if dep_ids.as_ref().is_some_and(|ids| !ids.is_empty()) || matches!(parent_id, Some(Some(_))) {
+        let parent = match parent_id {
+            Some(id) => id,
+            None => tx.query_row("SELECT parent_id FROM tasks WHERE id = ?1", [task.id], |r| r.get(0))?,
+        };
+        let ids = match &dep_ids {
+            Some(ids) => ids.clone(),
+            None => column(tx, "SELECT waits_on_id FROM task_deps WHERE task_id = ?1", task.id)?,
+        };
+        if let Some(message) = cycle(tx, &task.reference, task.id, parent, &ids)? {
+            return Err(Error::Invalid(message));
+        }
+    }
 
     // Status rules and the new owner.
     let status = up.status.unwrap_or(task.status);
@@ -1874,6 +2096,7 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     if status != task.status {
         if let Actor::Agent(me) = actor {
             // Rule 6 uses the new dependencies when the write changes them.
+            #[allow(clippy::redundant_clone, reason = "false alarm: the function uses `task` later")]
             let mut moved = task.clone();
             if let Some(ids) = &dep_ids {
                 moved.waits_on = open_refs(tx, ids)?;
@@ -1898,24 +2121,11 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         return Err(Error::Forbidden(format!("{} belongs to {o}", task.reference)));
     }
 
-    // An agent move to `review` in a project with a check command needs a passed check (P-29).
+    // An agent move to `review` needs new code (M-21) and, in a project with a check command, a
+    // passed check (P-29).
     let check = needed_check(tx, actor, &task, &up)?;
     if check.is_some() && up.check.is_none() {
         return Err(Error::Invalid(format!("{} needs a passed check", task.reference)));
-    }
-
-    // An agent move to `review` in a linked project needs new code (M-21).
-    if status == Status::Review
-        && status != task.status
-        && matches!(actor, Actor::Agent(_))
-        && up.code.is_none()
-        && is_linked(tx, task.project_id)?
-        && !has_fresh_round(tx, task.id)?
-    {
-        return Err(Error::Invalid(format!(
-            "{} needs code: send code with commits, or branch and base, or none: true",
-            task.reference
-        )));
     }
 
     let ts = now();
@@ -1960,6 +2170,9 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     if let Some(parent_id) = parent_id {
         tx.execute("UPDATE tasks SET parent_id = ?1 WHERE id = ?2", params![parent_id, task.id])?;
     }
+    if let Some(choice) = &agent {
+        set_task_agent(tx, task.id, choice.as_ref())?;
+    }
     if let Some(tags) = &new_tags {
         tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;
         for tag in tags {
@@ -1978,6 +2191,17 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     if let Some(body) = &up.comment {
         insert_comment(tx, task.id, actor, CommentKind::Note, body, None, ts)?;
         record(tx, "comment.added", task.project_id, Some(task.id))?;
+    }
+    if !up.resolve_notes.is_empty() {
+        // The owner before the write or after it: an agent can resolve notes in the call that takes the card.
+        if let Actor::Agent(me) = actor
+            && ![&task.owner, &owner].into_iter().any(|o| o.as_ref() == Some(me))
+        {
+            return Err(Error::Forbidden(format!("only the owner of {} can resolve its notes", task.reference)));
+        }
+        for id in &up.resolve_notes {
+            set_resolved(tx, actor, &task, *id, true)?;
+        }
     }
     for note in &up.notes {
         insert_note(tx, task.id, actor, note, ts)?;
@@ -2014,6 +2238,12 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     if owner != task.owner {
         changes.push(("owner", owner_text(task.owner.as_deref()), owner_text(owner.as_deref())));
     }
+    if let Some(choice) = agent
+        && choice != task.agent
+    {
+        let text = |c: &Option<AgentChoice>| c.as_ref().map_or("by the workflow".into(), AgentChoice::text);
+        changes.push(("agent", text(&task.agent), text(&choice)));
+    }
     if new_title != task.title {
         changes.push(("title", task.title.clone(), new_title));
     }
@@ -2047,7 +2277,8 @@ impl Service {
         let agent = actor.name();
         let mut filter = self.task_filter(Some(project_id), query)?;
         filter.sql = format!(
-            "{} AND p.archived = 0 AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL}",
+            "{} AND p.archived = 0 AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL} \
+             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state IN {ACTIVE_RUNS})",
             filter.sql
         );
         let sql = format!(
@@ -2334,12 +2565,14 @@ impl Service {
     /// The wait also ends when the task is no longer in `awaiting_human`: the human moved the
     /// card without an answer (`WaitEnd::Left`).
     /// A task with no question comment gives `WaitEnd::NoQuestion` at once (M-19).
-    /// It checks `PRAGMA data_version` every 100 ms, so it costs almost nothing.
+    /// It sleeps until the database changes (A-24), so it costs almost nothing.
     pub fn wait_for_decision(&self, reference: &str, timeout: Option<std::time::Duration>) -> Result<WaitEnd, Error> {
         let end = timeout.map(|timeout| std::time::Instant::now() + timeout);
+        let mut watch = self.watch();
         let mut version = -1;
         loop {
-            let v = self.data_version()?;
+            let left = end.map(|end| end.saturating_duration_since(std::time::Instant::now()));
+            let v = self.wait_change(&mut watch, version, left)?;
             if v != version {
                 version = v;
                 // Read the status before the answer. An answer that comes between the two reads
@@ -2359,7 +2592,6 @@ impl Service {
             if end.is_some_and(|end| std::time::Instant::now() >= end) {
                 return Ok(WaitEnd::Timeout);
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
 
@@ -2368,6 +2600,25 @@ impl Service {
     /// SQLite changes this value when another connection commits.
     pub fn data_version(&self) -> Result<i64, Error> {
         Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
+
+    /// The signal for `wait_change`. Make it before the first read of the data.
+    pub fn watch(&self) -> Watch {
+        Watch::new(self.conn.path().filter(|p| !p.is_empty()).map(Path::new))
+    }
+
+    /// Sleeps until `data_version` is not `seen`, or until the end of `limit`. Returns `data_version`.
+    /// `None` has no limit. A process that waits here does almost no work (A-24).
+    pub fn wait_change(&self, watch: &mut Watch, seen: i64, limit: Option<Duration>) -> Result<i64, Error> {
+        let end = limit.map(|limit| std::time::Instant::now() + limit);
+        loop {
+            let version = self.data_version()?;
+            let left = end.map_or(Duration::MAX, |end| end.saturating_duration_since(std::time::Instant::now()));
+            if version != seen || left.is_zero() {
+                return Ok(version);
+            }
+            watch.sleep(left);
+        }
     }
 
     pub fn last_seq(&self) -> Result<i64, Error> {

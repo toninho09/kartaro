@@ -1,7 +1,7 @@
 //! The pages Project, Columns and Archived projects of Settings (G-94).
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div, px};
+use gpui::{AnyElement, Context, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::Input;
@@ -14,10 +14,11 @@ use super::{choice, hint, page, rows, setting_block, setting_row, settings_group
 use crate::app::KartaroApp;
 use crate::app::projects::Section;
 use crate::theme;
+use crate::theme::px;
 
 impl KartaroApp {
     pub(super) fn render_project_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(p) = self.project() else { return div().into_any_element() };
+        let Some(p) = self.edited_project() else { return div().into_any_element() };
         let key = p.key.clone();
         let muted = cx.theme().muted_foreground;
 
@@ -49,7 +50,7 @@ impl KartaroApp {
                         Some(icon) => button.icon(icon).tooltip(name.clone()),
                         None => button.label("Letter"),
                     };
-                    let (key, name) = (key.clone(), name.clone());
+                    let (key, name) = (key.clone(), name);
                     button.on_click(cx.listener(move |this, _, _, cx| this.save_project_icon(&key, &name, cx)))
                 }),
         );
@@ -218,7 +219,7 @@ impl KartaroApp {
 
         let archived = p.archived;
         let archive_key = key.clone();
-        let delete_key = key.clone();
+        let delete_key = key;
         let danger = rows(
             [
                 setting_row(
@@ -264,7 +265,7 @@ impl KartaroApp {
     }
 
     pub(super) fn render_columns_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(p) = self.project() else { return div().into_any_element() };
+        let Some(p) = self.edited_project() else { return div().into_any_element() };
         let key = p.key.clone();
         let list = self.config.gui.columns_for(&key);
         let mut items = Vec::new();
@@ -282,7 +283,7 @@ impl KartaroApp {
                             // The list comes from the config, so two clicks before a render do not lose one change.
                             let mut next = this.config.gui.columns_for(&key);
                             if *value {
-                                crate::app::add_column(&mut next, status);
+                                crate::app::prefs::add_column(&mut next, status);
                             } else {
                                 next.retain(|s| *s != status);
                             }
@@ -366,7 +367,7 @@ impl KartaroApp {
     }
 
     pub(in crate::app) fn save_project_name(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
         let name = self.project_name_input.read(cx).value().trim().to_string();
         self.write(cx, |svc| svc.rename_project(&key, &name));
     }

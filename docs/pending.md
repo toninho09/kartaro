@@ -9,10 +9,15 @@ Items marked **Decision** need an answer from the project owner before work star
 
 Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
+- Show `propose_plan` and `review_task` only to the agents that Kartaro starts for them (about 500 tokens). First test if each agent CLI gives its environment to the MCP server. **Decision**.
+- Structured content (M-29): test it with Gemini CLI, OpenCode, Pi and Cursor CLI. `get_task` is verified with Claude Code and Codex 0.179.0, and `list_tasks` with the code mode of Codex. `ask_human` and the memory are verified only with the `rmcp` client.
+- Codex: test "Continue" and the tokens with a real Codex (P-39, P-40). The arguments and the session files come from its documentation.
+- OpenCode 2: test "Continue" with a real run, headless and in a terminal (P-39, P-60). In a terminal it uses `opencode mini`.
+- Gemini CLI: test a run, "Continue" and the tokens (P-60). The arguments and the files come from its source code. `--session-id` needs a version from April 2026 or later.
+- Test a model and an effort with a real Codex and a real Gemini CLI (P-44). The list of the Codex models and its arguments are verified only without a run.
+- Cursor CLI: test a run, "Continue", a model with an effort and the list of the models with an account (P-46). The arguments are verified with the real CLI (2026.12.15) only up to its login. `--new-session-id` is not in its help, so a new version can remove it. Kartaro does not read its tokens.
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
-- The GUI splits the filter into terms for the chips with its own `filter_terms` (`crates/gui/src/app.rs`). The core splits the same text with `tokenize` (`crates/core/src/filter.rs`). Use one function in the core.
-- The floating window (G-48) opens at the center of the display each time. It does not remember its position.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
 - `is:mine` and `owner:me` work in the MCP tools only (`replace_mine` in `crates/mcp/src/lib.rs`). The GUI and the CLI do not replace them. This needs a rule: the GUI is the human, and the CLI has no agent name.
 
@@ -24,7 +29,7 @@ No missing items.
 
 | # | Item | Plan | Now | Next step |
 |---|---|---|---|---|
-| 9 | Release build | `profile.release` with LTO. | `.github/workflows/release.yml` builds it on a `v*` tag (T-13). Not run yet. | Push the tag `v0.2.0` after the merge, then check the GitHub Release. |
+| 9 | Release build | `profile.release` with LTO. | `.github/workflows/release.yml` builds it for macOS and Linux on a `v*` tag (T-13, T-14). The tag `v0.2.0` ran and published the macOS archive. The Linux jobs did not run yet. | Set the new version in `Cargo.toml`, push its tag, then check the files of the GitHub Release. Publish the `PKGBUILD` in the AUR (T-15). Set the new version in the Homebrew formula and add the Linux archive to it (T-16). |
 | 24 | Click on a notification | A click on the notification opens the task (`UNUserNotificationCenter` delegate). | Not built: an unbundled binary has no bundle identifier and `UNUserNotificationCenter` aborts (G-26). | Ship a signed app bundle with a bundle identifier, then add the delegate and call `menubar::open_in_app`. |
 
 ## Changed
@@ -46,7 +51,7 @@ No missing items.
 | 17 | Frame rate | 120 fps with 5,000 cards. | 60 Hz display: 2–4 frames over 16.7 ms in a scroll of 3 s; the draw of Kartaro is 0.1 ms per frame. A 120 Hz display is not tested. | `scripts/perf.py` scrolls for 3 s. Test on a 120 Hz display. |
 | 19 | GUI by hand | Layout, drag and drop, keyboard, palette, dialogs, answer buttons. | Screenshots (`make docs-shots`) show the board, the task dialog and Settings. Clicks, drag and drop and the keyboard are not tested. | Plan "Verification" step 3. |
 | 20 | macOS notification | Shows for each status in `[gui] waiting_statuses` (default `awaiting_human`, `review`). | The code runs. Not seen on screen. A click on the notification does not open the task (G-26). | Run an agent `ask_human` while the GUI is open. |
-| 21 | `kartaro connect` | Registers the server in Claude Code, Codex, Gemini CLI, OpenCode (G-89). | Never run. | Run it, then check `claude mcp list`. |
+| 21 | `kartaro connect` | Registers the server in Claude Code, Codex, Gemini CLI, Pi (G-99), OpenCode (G-89). | Never run. | Run it, then check `claude mcp list`. |
 | 22 | End-to-end with a real agent | Plan "Verification" step 3 (items 1–6). | Only the in-process `rmcp` test and a stdio smoke test. | Open Claude Code in a linked repo and follow the steps. |
 | 23 | Menu bar item, Dock badge, hide on close | The item shows the count and a menu with the cards. The Dock icon shows the badge. The close button hides the window. A card that asks you opens a small answer window (G-17). | The code runs. `make shot` shows the board. A screenshot of the small answer window shows the correct layout. The item, the badge, the close button and the clicks are not seen on screen. | Run `make seed run`. Check the item and the badge. Click a card that asks you: check the small window, send an answer, press `Esc`, click outside. Close the board window: check that the app stays active and that the small window opens without the board. Click the Dock icon. |
 | 25 | Run agent in iTerm2 and Ghostty (G-86) | A terminal run opens a window of the selected app with the agent in the repo folder. | `make test-core` runs a headless start and the script text. Terminal.app, iTerm2 and Ghostty are not seen on screen. | Settings → Agents → Run agent: select each app, then "Run agent" → "Claude Code in terminal" on a card of a linked project. |
@@ -58,10 +63,26 @@ No missing items.
 | 31 | Archived column (P-31, G-92) | Status `archived`, migration 24, last 10 cards, column search, "Archive N cards", "Delete all archived cards". | Migration test, `delete_archived` test, alias test of saved filters. `make shot` shows the last 10, the hint and `5 of 13` with a search. | Type in the search of Archived; run "Archive N cards" with a filter on; run "Delete all archived cards"; open an old `config.toml` with `closed`. |
 | 32 | Organize many projects (G-93) | Pins, groups (open/close, rename, move, delete), "Find a project", drop on a section header, "Delete project…" with the typed key, scroll of the sidebar list. | Config tests of groups and pins. `make shot` shows PINNED, two groups (one collapsed) and PROJECTS, and the search `i`. | Drag a project onto a group header; open and close a group; delete a project with tasks in the dialog. |
 | 33 | Settings with pages (G-94) | Pages on the left, notifications/badge/menu bar switches, terminal font and idle time, full Project page, Sidebar page. | Config test of the new settings. `make shot` of each page. | Turn off the Dock badge and the counters; change the terminal font with a terminal open; edit a saved filter from the Sidebar page and see Settings again. |
+| 35 | Tray icon (G-101) | The icon, the dot and the menu on KDE Plasma and on GNOME with the extension. | The D-Bus interface gives the icon, the tooltip and the menu; the menu commands work. No test in a real tray. | Move a card to review, then look at the icon and click the menu. |
+| 34 | Linux (G-95) | GUI on Wayland and X11, `ctrl` shortcuts, notifications, sounds, terminal windows. | Tests and clippy pass on Linux. The board opens on Wayland (GNOME) and X11. | Use the window buttons, the shortcuts, a notification, a sound and "Run agent" in a terminal window on Linux. Run `make check` on macOS. |
+| 36 | Usage limits of the CLIs (P-56, P-60) | A headless run waits for the reset and continues. | Unit tests with the fields of real interactive sessions. `claude -p` saves its conversation, but no headless run reached a limit yet. OpenCode 2: the reader agrees with two real records. Codex, Pi and Gemini CLI: from their source code. Antigravity CLI and Cursor CLI: from reports of users. | At the next usage limit, look at a headless run: it must be in the queue with the time of the reset. |
+| 37 | Warnings of a quiet agent and of conflicts (P-57, P-59) | A mark on the card, one notification. | Core tests. | Run two agents in worktrees that change the same file, and one agent with a long command. |
 
 ## Done (for reference)
 
-- Release workflow (2026-12-21, T-13): a `v*` tag builds `kartaro-<version>-aarch64-apple-darwin.tar.gz` with its `.sha256` and publishes a GitHub Release. The version is 0.2.0. README has "From a release".
+- Shorter default prompts (2026-12-22, M-31).
+- Fewer MCP tools and small schemas (2026-12-22, M-30): 16 tools, `schema.rs`, a test of the size.
+- Structured content in the MCP replies (2026-12-22, M-29): `output.rs`, an output schema for each tool, a test that compares each reply with its schema.
+- Stricter MCP input payloads (2026-12-22, M-28): `deny_unknown_fields` on each tool, `id` in `heartbeat` and `log`, schema enums for `status` and `verdict`, limits of the core in the schema.
+- Zombie processes (2026-12-22): `check::group_alive` and `check::process_running` count a zombie (`Z`) as stopped. Before, a cancelled agent stayed "alive" until the parent collected it, and the tests of a cancel waited for the grace time.
+- Review fixes (2026-12-22, A-26, G-125): restore with the last IDs of the tables, safe write of the agent configs, the last merge decides the branch, cleanup with an open parent, web links only in the Markdown, column confirmations on the confirmed cards, merge dialog with git reads in the background, project move in its section, PTY dropped at the end of a terminal.
+- The other CLIs (2026-12-22, P-60): usage limits of all the CLIs, tokens of Antigravity CLI and Gemini CLI, conversations of OpenCode 2 and Gemini CLI.
+- Limits and reviews (2026-12-22, P-54 to P-59, A-25): search with `OR`, ages, `cost:` and `run:`; `kartaro doctor`; budgets; usage limits; quiet agents and the time limit; changes since the last round; resolved notes; conflicts between cards.
+- Test notification (2026-12-21, G-100): `notify::post`, Settings → Notifications → "Send test".
+- Daily backup and `kartaro restore` (A-22), tray icon on Linux (G-101), Linux packages (T-15) (2026-12-21).
+- Review follow-up (2026-12-21): one term splitter in the core (`filter::terms`), the floating window keeps its position (`[gui] floating_x/y`), the Linux notification shows `\`, `<` and `&` as text, the confetti covers the window at each zoom. `make coverage` stops with a message when `llvm-tools` is not installed. `run.rs` has tests of the Linux terminals.
+- Linux in the workflows (2026-12-21, T-14): `check.yml` and `release.yml` run on macOS and Linux. A release has one more archive, `x86_64-unknown-linux-gnu`.
+- Release workflow (2026-12-21, T-13): a `v*` tag builds `kartaro-<version>-aarch64-apple-darwin.tar.gz` with its `.sha256` and publishes a GitHub Release. The version is 0.3.0 (no tag yet). README has "From a release".
 - Test coverage (2026-12-21, T-12): `make coverage`; new tests for `connect.rs` (register, config folders, time limit), MCP argument errors, CLI `watch` lines (`event_lines`, `event_line`), `connect_on`, `seed`, stdin for `comment`/`log`, `list -p all`, `kartaro mcp`; GUI tests of the Markdown copy, theme and sounds. Core, MCP and CLI: 93.9% of lines.
 - Settings with pages (2026-12-21, G-94): `crates/gui/src/app/settings/` (pages General, Appearance, Notifications, Agents, Terminals, Sidebar, Project, Columns, Archived projects), `[gui] notifications`, `dock_badge`, `menubar_counters`, `terminal_font_size`, `terminal_idle_s`, `menubar::Look`, `terminal::TerminalPrefs`, `move_view`, `close_dialog_to_settings`.
 - Organize many projects (2026-12-21, G-93): `gui.pinned` and `[[gui.groups]]` in `config.toml`, sidebar sections PINNED/groups/PROJECTS, "Find a project", project menu "Pin", "Move to group", "Delete project…" (dialog with the typed key, `delete_project` with `force`), group menu, scroll of the sidebar list.
@@ -107,7 +128,7 @@ No missing items.
 - GUI: sidebar, "Waiting for me", 7 virtual columns, dialogs (task, new card, settings, new project), answers, drag and drop, keyboard, palette, notifications, sync by `data_version`.
 - Menu bar item with the count and the cards that wait for the user, Dock badge, close button hides the board window (G-15). Statuses that wait for the user in `[gui] waiting_statuses`, with buttons in Settings (G-16). Small answer window from the menu bar item (G-17).
 - License files (MIT, Apache-2.0), `README.md`, this `docs/` folder, `AGENTS.md`, `docs/decisions/`.
-- CI: `make check` (format, clippy, tests), locally and on GitHub Actions on each push and pull request (T-09, 2026-12-20).
+- CI: `make check` (format, clippy, tests), locally and on GitHub Actions on each push and pull request (T-09, 2026-12-20). `make deny` checks the dependencies in its own job (T-17, 2026-12-22).
 - All work with the mouse (G-08): new project, link a repository folder, edit `waits_on`, delete a task (P-10).
 - Markdown (G-07): Edit/Preview for the description, Markdown in comments, clickable links.
 - Task change history (A-14): `task_changes`, the `changes:` line in `get_task` (5 changes) and the list in the task dialog Activity (all changes).
@@ -137,11 +158,32 @@ No missing items.
 - Unread dot on cards (G-43): `tasks.seen_at` (migration 12), `Service::unread`/`mark_seen` + event `seen`, accent dot on the card, cleared when the task dialog opens.
 - Activity center (G-44): `Service::activity(limit)`, bell right of `⌘K` with unread count, panel with All/Needs action filter and last 100 items, `[gui] activity_seen_at`, `--activity` screenshot flag.
 - Empty state steps (G-45): three numbered steps on "No projects yet": Create a project, Link a repository (text path), Connect an agent (Settings opens with Agents first).
-- Send to agent (G-46): `Service::agents()`, `[agent_prompts]` in `config.toml` with default prompt, Settings → Agents prompt fields, task dialog "…" → "Send to agent" copies with `{ref}` replaced.
+- Copy prompt for (G-46, before "Send to agent"): `Service::agents()`, `[agent_prompts]` in `config.toml` with default prompt, Settings → Agents prompt fields, task dialog "…" → "Copy prompt for" copies with `{ref}` replaced.
 - Focus (M-12): MCP `focus` sends `focus` on `gui.sock`; the GUI replies the open task dialog reference or an empty line; reply `the human is looking at <id>` or `no card open`.
 - Floating window (G-48): `crates/gui/src/app/floating.rs`; 320×400 `PopUp` over other apps; title, status, owner, age, last 20 comments and log lines; menu "…" and palette command; click title opens board dialog; `×` or Escape closes; one window.
 - Collapsed Done and Closed (G-50): 48 px strips in all projects and views; click opens, header click closes; session only; drag over expands and receives the drop.
 - Filter ranges (P-18): `a..b` inclusive on `created`, `updated`, `id`, `priority`, `comments`; open sides accepted; operator plus range is an error; date end covers the day.
 - Attachments (P-19): `attachments` table, `files/` copies, 10 MB limit, MCP `update_task attachments` and `delete_attachment`, GUI paste/drop inserts Markdown and shows thumbnails.
+- Merge of a card (P-34, G-108): `merge.rs`, table `merges` (migration 26), base branch of the worktrees.
+- Progress on the card in Doing (G-109) and the "Agents" view (G-110).
+- Plan with an agent (P-35, M-24, G-111): `plan.rs`, table `plans` (migration 27), tool `propose_plan`.
+- Page of a plan (P-36, M-25, G-113): `app/plan/`, stages, comments, migration 28, tool `get_plan`.
+- Tab "Plans" and the progress of a plan (P-38).
+- Small windows and tag colors (2026-12-22, G-122): button for the file list of the code panel, scroll bar of the board, no red tags.
+- Visual review (2026-12-22, G-121): the question and the actions of the task dialog, the age in the Activity panel, "Reconnect", a selected card opens Done and Archived.
+- Costs of a project (P-52, G-123): `project_costs`, `costs.rs`, `kartaro costs`, migration 39.
+- Schedules of a project (P-47, G-118): `schedule.rs`, `service_schedule.rs`, `schedules/`, migration 37.
+- Start of an interval, calendar in the dialog (P-48): `schedules/form.rs`, migration 38.
+- Calendar of the schedules (G-119): `schedules/calendar.rs`, `Schedule::starts`.
+- Memory of a project (P-43, M-27): `service_memory.rs`, migration 34, tools `remember` and `get_memory`.
+- Check of the merged code before a merge (P-42): `merge_check.rs`, migration 33.
+- Agent and model for each card (P-41): `Workflow.routes`, `tasks.agent`, migration 32.
+- Continue the conversation of "Run agent" (P-45): `continue_task`, `kartaro session-end`, migration 36.
+- Defaults, profile and effort of the agents (P-44): `Config::resolve`, `with_choice`, `agent_picker.rs`, migration 35.
+- Time, tokens and cost of the agents (P-40): `usage.rs`, migration 31.
+- Continue an agent in its conversation (P-39): `session.rs`, `agent_sessions`, migration 30.
+- Context of the plan in the cards (P-37): `plans.summary`, `tasks.plan_id`, migration 29.
+- Default prompts (G-112): `prompts.rs`, `[prompts]` in `config.toml`, page "Prompts" of Settings.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
+- README for a team of agents (2026-12-22, G-126): the README is a landing page (the pitch, the roles, the flows with screenshots: plan, workflow, review, costs, schedules, memory, the other features, the agents that connect, the first steps, the index of the docs) with 12 new pairs of screenshots (`team-board`, `agents`, `workflow`, `plan-goal`, `plan`, `plans`, `plan-progress`, `costs`, `schedules`, `schedules-month`, `team-task`, `team-code`). The technical parts moved to the docs: `mcp.md` has a section Examples with real replies, `cli.md` has the output of `costs`, `guide.md` has all the installs. `scripts/docs-team-seed.py` makes the data of the team.
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

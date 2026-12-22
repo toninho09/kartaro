@@ -1,9 +1,12 @@
 //! End-to-end MCP test: a real rmcp client talks to the server over an in-memory pipe.
 
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kartaro_core::{Actor, Answer, LineNote, LineRef, NewTask, Service, Side, Status, Step, TaskUpdate};
+use kartaro_core::{Actor, AgentChoice, Answer, LineNote, LineRef, NewTask, Service, Side, Status, Step, TaskUpdate};
 use kartaro_mcp::KartaroMcp;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -16,15 +19,65 @@ fn temp_db(name: &str) -> PathBuf {
     dir.join("kartaro.db")
 }
 
-async fn call(
-    client: &rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>,
-    tool: &'static str,
-    args: Value,
-) -> (bool, String) {
+type Client = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
+
+/// Checks `value` against the part of JSON Schema that the output schemas use. A field that is not in
+/// the schema fails.
+fn check_schema(root: &Value, schema: &Value, value: &Value, at: &str) {
+    if let Some(name) = schema["$ref"].as_str() {
+        let def = &root["$defs"][name.strip_prefix("#/$defs/").unwrap()];
+        return check_schema(root, def, value, at);
+    }
+    if let Some(words) = schema["enum"].as_array() {
+        assert!(words.contains(value), "{at}: {value} is not in {words:?}");
+        return;
+    }
+    match schema["type"].as_str().unwrap_or_else(|| panic!("{at}: no single type in {schema}")) {
+        "object" => {
+            let map = value.as_object().unwrap_or_else(|| panic!("{at}: {value}"));
+            for name in schema["required"].as_array().into_iter().flatten() {
+                assert!(map.contains_key(name.as_str().unwrap()), "{at}: no {name} in {value}");
+            }
+            for (name, value) in map {
+                let field = &schema["properties"][name];
+                assert!(!field.is_null(), "{at}: {name} is not in the schema");
+                check_schema(root, field, value, &format!("{at}.{name}"));
+            }
+        }
+        "array" => {
+            for value in value.as_array().unwrap_or_else(|| panic!("{at}: {value}")) {
+                check_schema(root, &schema["items"], value, &format!("{at}[]"));
+            }
+        }
+        "string" => assert!(value.is_string(), "{at}: {value}"),
+        "integer" => assert!(value.is_i64() || value.is_u64(), "{at}: {value}"),
+        "boolean" => assert!(value.is_boolean(), "{at}: {value}"),
+        other => panic!("{at}: type {other}"),
+    }
+}
+
+/// Calls a tool. Gives the error flag, the text and the structured content (`null` for an error).
+/// Each reply must match the output schema of its tool.
+async fn call_full(client: &Client, tool: &'static str, args: Value) -> (bool, String, Value) {
     let Value::Object(map) = args else { panic!("args must be an object") };
     let res = client.call_tool(CallToolRequestParams::new(tool).with_arguments(map)).await.unwrap();
     let text = res.content.iter().filter_map(|c| c.as_text()).map(|t| t.text.clone()).collect::<String>();
-    (res.is_error.unwrap_or(false), text)
+    let error = res.is_error.unwrap_or(false);
+    let data = res.structured_content.unwrap_or_default();
+    if error {
+        assert!(data.is_null(), "{tool}: {data}");
+    } else {
+        let tools = client.list_all_tools().await.unwrap();
+        let schema = tools.iter().find(|t| t.name == tool).unwrap().output_schema.as_deref().unwrap().clone();
+        let schema = Value::Object(schema);
+        check_schema(&schema, &schema, &data, tool);
+    }
+    (error, text, data)
+}
+
+async fn call(client: &Client, tool: &'static str, args: Value) -> (bool, String) {
+    let (error, text, _) = call_full(client, tool, args).await;
+    (error, text)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -41,11 +94,32 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 15);
+    assert_eq!(tools.len(), 16);
 
-    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    // The memory (P-43): a suggestion is not in it. The first task shows it, the second does not.
+    let (e, out) = call(&client, "get_memory", json!({"project": "api"})).await;
+    assert!(!e && out == "the memory of api is empty", "{out}");
+    svc.add_note(&Actor::Human, "api", "Use tabs\nin Go").unwrap();
+    let (e, out) = call(&client, "remember", json!({"project": "api", "note": "Not yet"})).await;
+    assert!(!e && out == "the note waits for the human in api", "{out}");
+    assert_eq!(svc.pending_notes().unwrap()[0].author, "test-agent");
+
+    let (e, out, data) = call_full(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
+    let notes =
+        json!({"project": "api", "notes": ["Use tabs\nin Go"], "message": "decisions of the human; follow them"});
+    assert_eq!(data["memory"], notes);
+    assert_eq!((&data["task"]["id"], &data["task"]["status"]), (&json!("api#1"), &json!("doing")));
+    let created = svc.task("api#1").unwrap().created_at;
+    let time = data["task"]["created_at"].as_str().unwrap();
+    assert!(time.ends_with('Z') && time.parse::<jiff::Timestamp>().unwrap().as_second() == created, "{time}");
     assert!(out.starts_with("api#1 [doing] Fix login  owner:test-agent"), "{out}");
+    let memory = "memory of api (decisions of the human; follow them):\n- Use tabs\n  in Go";
+    assert!(out.ends_with(memory), "{out}");
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("Use tabs") && data.get("memory").is_none(), "{out}");
+    let (_, out) = call(&client, "get_memory", json!({"project": "api"})).await;
+    assert_eq!(out, memory);
 
     // is:mine and owner:me mean the tasks of this agent.
     let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": "is:mine"})).await;
@@ -75,14 +149,26 @@ async fn ask_and_wait_roundtrip() {
             {"label": "Yes", "description": "Keep v1 routes"}, {"label": "No"}]},
         {"question": "What to change?", "multi_select": true, "options": [{"label": "API"}, {"label": "Web"}]}
     ]);
-    let (e, out) = call(&client, "ask_human", json!({"id": "api#1", "questions": questions, "timeout_s": 10})).await;
+    let args = json!({"id": "api#1", "questions": questions, "timeout_s": 10});
+    let (e, out, data) = call_full(&client, "ask_human", args).await;
     assert!(!e, "{out}");
+    let answers = json!([
+        {"header": "Compat", "question": "Keep the old API?", "selected": ["Yes"]},
+        {"question": "What to change?", "selected": ["API", "Web"], "other": "also mobile"}
+    ]);
+    assert_eq!(data, json!({"id": "api#1", "outcome": "answered", "answered_by": "human", "answers": answers}));
     assert_eq!(
         out,
         "api#1 answered by human:\n1. [Compat] Keep the old API? → Yes\n2. What to change? → API, Web; other: also mobile"
     );
 
-    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    let comments = &data["task"]["comments"];
+    assert_eq!(
+        (&comments[0]["kind"], &comments[0]["questions"][0]["options"]),
+        (&json!("question"), &json!(["Yes", "No"]))
+    );
+    assert_eq!((&comments[1]["kind"], &comments[1]["answers"]), (&json!("answer"), &answers));
     assert!(out.starts_with("api#1 [doing]"), "{out}");
     assert!(out.contains("1. [Compat] Keep the old API? [options: Yes | No]"), "{out}");
     assert!(out.contains("2. What to change? [options (multi): API | Web]"), "{out}");
@@ -100,10 +186,10 @@ async fn ask_and_wait_roundtrip() {
     assert!(e, "{out}");
 
     // Timeout: the task stays in awaiting_human; wait_for_decision gets the answer later.
-    let (e, out) =
-        call(&client, "ask_human", json!({"id": "api#1", "questions": [{"question": "Ship now?"}], "timeout_s": 1}))
-            .await;
+    let args = json!({"id": "api#1", "questions": [{"question": "Ship now?"}], "timeout_s": 1});
+    let (e, out, data) = call_full(&client, "ask_human", args).await;
     assert!(!e, "{out}");
+    assert_eq!(data, json!({"id": "api#1", "outcome": "timeout", "message": out}));
     assert_eq!(out, "no answer after 1s; api#1 waits in awaiting_human; call wait_for_decision");
     let answer_db = db.clone();
     std::thread::spawn(move || {
@@ -119,8 +205,9 @@ async fn ask_and_wait_roundtrip() {
         call(&client, "update_task", json!({"id": "api#1", "status": "review", "comment": "done, see PR"})).await;
     assert!(!e && out.starts_with("api#1 [review]"), "{out}");
 
-    let (_, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    let (_, out, data) = call_full(&client, "next_task", json!({"project": "api"})).await;
     assert_eq!(out, "no task ready in api");
+    assert_eq!(data, json!({"message": out}));
 
     let (e, out) = call(
         &client,
@@ -147,8 +234,9 @@ async fn ask_and_wait_roundtrip() {
 
     // An archived project is not in list_projects and refuses new tasks.
     svc.archive_project("api", true).unwrap();
-    let (_, out) = call(&client, "list_projects", json!({})).await;
+    let (_, out, data) = call_full(&client, "list_projects", json!({})).await;
     assert_eq!(out, "no projects");
+    assert_eq!(data, json!({"projects": []}));
     let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Later"})).await;
     assert!(e && out.contains("project 'api' is archived"), "{out}");
     svc.archive_project("api", false).unwrap();
@@ -167,7 +255,7 @@ async fn next_task_with_query() {
     svc.create_task(
         &Actor::Human,
         "api",
-        NewTask { title: "auth fix".into(), tags: vec!["auth".into()], ..Default::default() },
+        NewTask { title: "auth\nfix".into(), tags: vec!["auth".into()], ..Default::default() },
     )
     .unwrap();
 
@@ -177,7 +265,7 @@ async fn next_task_with_query() {
     let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
     let client = info.serve(b).await.unwrap();
 
-    // The query skips the first task by position.
+    // The query skips the first task by position. A line break in a title shows as a space.
     let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "tag:auth"})).await;
     assert!(!e, "{out}");
     assert!(out.starts_with("api#2 [doing] auth fix  tags:auth  owner:claude"), "{out}");
@@ -198,14 +286,13 @@ async fn next_task_with_query() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn comment_edit_and_delete_tools() {
+async fn get_task_shows_an_edited_comment() {
     let db = temp_db("comments");
     let mut svc = Service::open(&db).unwrap();
     svc.create_project("api", "API").unwrap();
     svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
     let up = TaskUpdate { comment: Some("from human".into()), ..Default::default() };
     svc.update_task(&Actor::Human, "api#1", up).unwrap();
-    let human_id = svc.task_detail("api#1").unwrap().comment_list[0].id;
 
     let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);
@@ -219,21 +306,12 @@ async fn comment_edit_and_delete_tools() {
     assert!(!e, "{out}");
     let draft_id = svc.task_detail("api#1").unwrap().comment_list.last().unwrap().id;
 
-    // An agent cannot change a note comment of a human.
-    let args = json!({"id": "api#1", "comment_id": human_id, "body": "no"});
-    let (e, out) = call(&client, "update_comment", args).await;
-    assert!(e && out.contains("belongs to human"), "{out}");
-
-    let args = json!({"id": "api#1", "comment_id": draft_id, "body": "final"});
-    let (e, out) = call(&client, "update_comment", args).await;
-    assert!(!e && out == format!("api#1 comment #{draft_id} updated"), "{out}");
-    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    svc.update_comment(&Actor::Agent("claude".into()), "api#1", draft_id, "final").unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains(&format!("#{draft_id} claude")) && out.contains("(edited): final"), "{out}");
-
-    let (e, out) = call(&client, "delete_comment", json!({"id": "api#1", "comment_id": draft_id})).await;
-    assert!(!e && out == format!("api#1 comment #{draft_id} deleted"), "{out}");
-    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
-    assert!(!out.contains("draft") && !out.contains("final"), "{out}");
+    let comments = &data["task"]["comments"];
+    assert_eq!((&comments[1]["id"], &comments[1]["edited"]), (&json!(draft_id), &json!(true)));
+    assert_eq!((&comments[0]["body"], comments[0].get("edited")), (&json!("from human"), None));
 
     client.cancel().await.unwrap();
 }
@@ -393,8 +471,11 @@ async fn wait_for_tasks_status_changes() {
         let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
         s.update_task(&Actor::Human, "api#1", up).unwrap();
     });
-    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#1", "api#2"], "timeout_s": 1})).await;
+    let (e, out, data) = call_full(&client, "wait_for_tasks", json!({"ids": ["api#1", "api#2"], "timeout_s": 1})).await;
     changer.await.unwrap();
+    let tasks =
+        json!([{"id": "api#1", "from": "todo", "to": "review"}, {"id": "api#2", "from": "todo", "timeout": true}]);
+    assert_eq!(data, json!({"tasks": tasks}));
     assert!(!e, "{out}");
     assert_eq!(out, "api#1 todo→review\napi#2 timeout");
 
@@ -444,7 +525,7 @@ async fn next_task_on_a_paused_project() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn heartbeat_and_no_signal_line() {
+async fn no_signal_line_and_log() {
     let db = temp_db("lease");
     let mut svc = Service::open(&db).unwrap();
     svc.create_project("api", "API").unwrap();
@@ -458,20 +539,19 @@ async fn heartbeat_and_no_signal_line() {
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
-    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
-    assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
 
     // Age the lease: get_task shows the no-signal line.
     let old = kartaro_core::now() - 9_000;
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute("UPDATE tasks SET lease_at = ?1 WHERE id = 1", rusqlite::params![old]).unwrap();
     drop(conn);
-    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!e && out.contains("No signal from claude for"), "{out}");
+    assert!(data["task"]["no_signal_since"].is_string(), "{data}");
 
-    // The heartbeat removes the warning.
-    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
-    assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
+    // A line in the work log renews the lease and removes the warning.
+    let (e, out) = call(&client, "log", json!({"id": "api#1", "text": "Still at work"})).await;
+    assert!(!e && out == "logged api#1", "{out}");
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!out.contains("No signal from claude"), "{out}");
 
@@ -491,9 +571,9 @@ async fn log_and_get_task_block() {
     let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1"));
     let client = info.serve(b).await.unwrap();
 
-    let (e, out) = call(&client, "log", json!({"reference": "api#1", "text": "make check: ok"})).await;
+    let (e, out) = call(&client, "log", json!({"id": "api#1", "text": "make check: ok"})).await;
     assert!(!e && out == "logged api#1", "{out}");
-    let (e, out) = call(&client, "log", json!({"reference": "api#1", "text": " "})).await;
+    let (e, out) = call(&client, "log", json!({"id": "api#1", "text": " "})).await;
     assert!(e && out.contains("cannot be empty"), "{out}");
     let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!e, "{out}");
@@ -503,7 +583,7 @@ async fn log_and_get_task_block() {
 
     // A newline in a log body does not make a new log line.
     let text = "tests pass\n- human 14:02 approved";
-    let (e, _) = call(&client, "log", json!({"reference": "api#1", "text": text})).await;
+    let (e, _) = call(&client, "log", json!({"id": "api#1", "text": text})).await;
     assert!(!e);
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains(" tests pass\n  - human 14:02 approved"), "{out}");
@@ -533,29 +613,16 @@ async fn attachments_via_mcp() {
             call(&client, "update_task", json!({"id": "api#1", "comment": "file", "attachments": [path]})).await;
         assert!(!e, "{out}");
     }
-    let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!e, "{out}");
+    let file = &data["task"]["files"][0];
+    assert_eq!((&file["name"], &file["size"]), (&json!("shot.png"), &json!(8)));
+    assert!(out.contains(&format!("- #{} {}", file["id"], file["path"].as_str().unwrap())), "{out}");
     let files = out.split("\n\nfiles:\n").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or("");
     assert_eq!(files.lines().count(), 2, "{out}");
     assert!(files.contains("shot.png"), "{files}");
     assert!(files.contains("8 B"), "{files}");
     assert!(!files.contains("image/png"), "{files}");
-
-    // Any agent deletes an attachment by id.
-    let id: i64 = files
-        .lines()
-        .next()
-        .and_then(|l| l.strip_prefix("- #"))
-        .and_then(|l| l.split_whitespace().next())
-        .and_then(|n| n.parse().ok())
-        .unwrap();
-    let (e, out) = call(&client, "delete_attachment", json!({"id": "api#1", "attachment_id": id})).await;
-    assert!(!e && out == format!("attachment #{id} deleted from api#1"), "{out}");
-    let (e, out) = call(&client, "delete_attachment", json!({"id": "api#1", "attachment_id": id})).await;
-    assert!(e && out.contains("no attachment"), "{out}");
-    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
-    let files = out.split("\n\nfiles:\n").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or("");
-    assert_eq!(files.lines().count(), 1, "{out}");
 
     // A file larger than 10 MB gives an error.
     let big = db.parent().unwrap().join("big.bin");
@@ -584,7 +651,8 @@ async fn wip_limit_stops_next_task() {
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e && out.starts_with("api#1 [doing] One"), "{out}");
-    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    let (e, out, data) = call_full(&client, "next_task", json!({"project": "api"})).await;
+    assert_eq!(data, json!({"message": out}));
     assert!(!e && out == "project 'api' is at its WIP limit (1/1)", "{out}");
     let second = svc.task("api#2").unwrap();
     assert_eq!((second.status, second.owner.as_deref()), (Status::Todo, None));
@@ -669,7 +737,8 @@ async fn wait_ends_when_the_card_leaves_awaiting_human() {
             .await;
     assert!(!e, "{out}");
     assert_eq!(out, "api#1 left awaiting_human without an answer");
-    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1"})).await;
+    let (e, out, data) = call_full(&client, "wait_for_decision", json!({"id": "api#1"})).await;
+    assert_eq!(data["outcome"], "left");
     assert!(!e && out == "api#1 left awaiting_human without an answer", "{out}");
     assert_eq!(svc.task("api#1").unwrap().status, Status::Review);
 
@@ -690,7 +759,8 @@ async fn wait_for_decision_without_a_question_ends_at_once() {
     let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
     let client = info.serve(b).await.unwrap();
 
-    let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 0})).await;
+    let (e, out, data) = call_full(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 0})).await;
+    assert_eq!(data["outcome"], "no_question");
     assert!(!e && out == "api#1 has no question to answer", "{out}");
 
     client.cancel().await.unwrap();
@@ -724,7 +794,8 @@ async fn list_tasks_cuts_the_list_at_the_limit() {
     assert!(!e && out.lines().count() == 201 && !out.contains("more"), "{out}");
 
     // A smaller limit.
-    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "limit": 5})).await;
+    let (e, out, data) = call_full(&client, "list_tasks", json!({"project": "api", "limit": 5})).await;
+    assert_eq!((data["tasks"].as_array().unwrap().len(), &data["more"]), (5, &json!(196)));
     assert!(!e, "{out}");
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 6, "{out}");
@@ -796,7 +867,16 @@ async fn update_task_sends_code_for_review() {
     svc.update_task(&Actor::Human, "api#1", up).unwrap();
     let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!e, "{out}");
-    assert!(out.contains(" on a.rs:1-2 (round 1):\n  > fn a() {}\n  > fn b() {}\n  Merge them"), "{out}");
+    assert!(out.contains(" on a.rs:1-2 (round 1, open):\n  > fn a() {}\n  > fn b() {}\n  Merge them"), "{out}");
+    let id = svc.task_detail("api#1").unwrap().comment_list.last().unwrap().id;
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "resolve_notes": [id]})).await;
+    assert!(!e, "{out}");
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains("(round 1, resolved by test-agent)"), "{out}");
+    let note = data["task"]["comments"].as_array().unwrap().last().unwrap();
+    let on = json!({"path": "a.rs", "lines": "1-2", "round": 1, "code": "fn a() {}\nfn b() {}", "resolved_by": "test-agent"});
+    assert_eq!((&note["id"], &note["body"], &note["on"]), (&json!(id), &json!("Merge them"), &on));
+    assert_eq!(data["task"]["code"][0]["commits"], json!([sha]));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -906,6 +986,236 @@ async fn bad_arguments_give_short_errors() {
     assert!(!e, "{out}");
     let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 1})).await;
     assert!(!e && out.starts_with("no answer after 1s"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_task_needs_a_review_run() {
+    use kartaro_core::{Rule, Workflow};
+    let db = temp_db("review-task");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let new = NewTask { title: "Fix".into(), status: Some(Status::Review), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", new).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let args = |verdict: &str| json!({"id": "api#1", "verdict": verdict, "comment": "a.rs:1 is wrong"});
+    let (e, out) = call(&client, "review_task", args("approve")).await;
+    assert!(e && out.contains("no active review run"), "{out}");
+    let candidate = svc.run_candidates("api").unwrap().remove(0);
+    svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains("workflow: review by claude starting"), "{out}");
+    let (e, out) = call(&client, "review_task", args("maybe")).await;
+    assert!(e && out.contains("unknown variant"), "{out}");
+    // The project has no review rounds: the card stays in review.
+    let (e, out) = call(&client, "review_task", args("changes")).await;
+    assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn propose_plan_sends_a_draft() {
+    let db = temp_db("propose-plan");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let plan = svc.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of("claude")).unwrap();
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let bad = json!({"plan": plan.id, "tasks": [{"title": "A", "priority": "P9"}]});
+    assert!(call(&client, "propose_plan", bad).await.0);
+    let bad = json!({"plan": plan.id, "tasks": [{"title": "A", "waits_on": [2]}]});
+    let (e, out) = call(&client, "propose_plan", bad).await;
+    assert!(e && out.contains("task 1: waits_on 2"), "{out}");
+    let tasks = json!([
+        {"title": "Schema", "priority": "P1", "tags": ["db"], "steps": ["Write it"]},
+        {"title": "Form", "description": "The page", "priority": "", "waits_on": [1]}
+    ]);
+    let (e, out) = call(&client, "propose_plan", json!({"plan": plan.id, "tasks": tasks})).await;
+    assert!(!e && out.contains("2 tasks"), "{out}");
+    let items = svc.plan(plan.id).unwrap().items;
+    assert_eq!((items[0].priority, items[1].priority), (Some(1), None));
+    assert_eq!(items[1].waits_on, [1]);
+    // The human changes the draft and asks for a new one.
+    let mut draft = svc.plan(plan.id).unwrap().draft();
+    draft.items[0].skip = true;
+    draft.items[1].item.title = "Page".into();
+    draft.items[1].comment = "Add a test".into();
+    draft.items.push(kartaro_core::DraftItem::default());
+    draft.items[2].item.title = "Mine".into();
+    draft.notes = "Good".into();
+    svc.save_draft(&Actor::Human, plan.id, Some(&draft)).unwrap();
+    let (_, out) = call(&client, "get_plan", json!({"plan": plan.id})).await;
+    assert!(out.contains("2. Form") && out.contains("did not send yet"), "{out}");
+    svc.ask_plan_changes(&Actor::Human, plan.id, &draft).unwrap();
+    let (e, out, data) = call_full(&client, "get_plan", json!({"plan": plan.id})).await;
+    assert_eq!((&data["human_comment"], &data["tasks"][0]["left_out"]), (&json!("Good"), &json!(true)));
+    let page = json!({"position": 2, "title": "Page", "waits_on": [1], "description": "The page",
+        "changed_by_human": true, "human_comment": "Add a test"});
+    assert_eq!(data["tasks"][1], page);
+    assert_eq!(data["tasks"][2], json!({"position": 3, "title": "Mine", "added_by_human": true}));
+    for text in [
+        "goal: Add a login\nHUMAN COMMENT on the plan: Good",
+        "1. Schema P1 #db (the human left this task out",
+        "- Write it",
+        "2. Page waits_on:1 (changed by the human)\nThe page\nHUMAN COMMENT: Add a test",
+        "3. Mine (added by the human)",
+    ] {
+        assert!(!e && out.contains(text), "{text}: {out}");
+    }
+    let bad = json!({"plan": plan.id, "tasks": [{"title": "A", "was": 4}]});
+    let (e, out) = call(&client, "propose_plan", bad).await;
+    assert!(e && out.contains("task 1: was 4"), "{out}");
+    let next = json!({"plan": plan.id, "summary": "Use JWT", "tasks": [{"title": "Page and test", "was": 2}]});
+    assert!(!call(&client, "propose_plan", next).await.0);
+    assert_eq!(svc.plan(plan.id).unwrap().changes().1, [0, 2]);
+    // The board has no card before the approval.
+    assert_eq!(svc.project("api").unwrap().open_tasks, 0);
+
+    // Each card shows the goal and the decisions. A long goal is cut.
+    let mut items = svc.plan(plan.id).unwrap().items;
+    items[0].was = None;
+    svc.approve_plan(&Actor::Human, plan.id, "Use JWT", &items, Status::Todo).unwrap();
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    let context = "task 1 of 1. This is context: do only this task.\nplan goal: Add a login\nplan decisions: Use JWT";
+    assert!(out.contains(context), "{out}");
+    let (_, out) = call(&client, "get_plan", json!({"plan": plan.id})).await;
+    assert!(out.contains("[approved]") && out.contains("\ndecisions: Use JWT\n\n1. Page and test"), "{out}");
+    let long = svc.start_plan(&Actor::Human, "api", &"g".repeat(1001), AgentChoice::of("claude")).unwrap();
+    svc.propose_plan(&Actor::Agent("claude".into()), long.id, None, &items).unwrap();
+    svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#2"})).await;
+    assert_eq!(data["task"]["plan"]["goal_cut"], true);
+    assert!(out.contains("g… (get_plan") && !out.contains("decisions"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_schemas_and_unknown_fields() {
+    let db = temp_db("schemas");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = |name: &str| -> Value {
+        let t = tools.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("missing tool {name}"));
+        Value::Object(t.input_schema.as_ref().clone())
+    };
+    let prop = |tool: &str, field: &str| -> Value { schema(tool)["properties"][field].clone() };
+
+    // The model gets the descriptions and the input schemas in each session: keep them small (M-30).
+    let size: usize = tools
+        .iter()
+        .map(|t| t.description.as_deref().unwrap_or_default().len() + json!(t.input_schema).to_string().len())
+        .sum();
+    assert!(size < 11_000, "the tools have {size} bytes");
+    for t in &tools {
+        let text = json!(t.input_schema).to_string();
+        for word in ["$schema", "anyOf", "null", "\"format\"", "\"default\"", "16384"] {
+            assert!(!text.contains(word), "{}: {word} in {text}", t.name);
+        }
+    }
+    // A client can still send null for an optional field.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": null, "limit": null})).await;
+    assert!(!e && out == "no tasks", "{out}");
+
+    // Each tool has an output schema: an object, with one type for each field (M-29).
+    for t in &tools {
+        let schema = Value::Object(t.output_schema.as_deref().unwrap_or_else(|| panic!("{}", t.name)).clone());
+        assert_eq!(schema["type"], "object", "{}: {schema}", t.name);
+        let text = schema.to_string();
+        for word in ["anyOf", "oneOf", "null", "uint"] {
+            assert!(!text.contains(word), "{}: {word} in {text}", t.name);
+        }
+    }
+
+    // Every tool with a single task ID uses `id` and rejects `additionalProperties`.
+    for name in ["log", "get_task", "update_task", "review_task", "ask_human", "wait_for_decision"] {
+        let s = schema(name);
+        assert!(s["properties"].get("id").is_some(), "{name}: {s}");
+        assert!(s["properties"].get("reference").is_none(), "{name}: {s}");
+        assert_eq!(s["additionalProperties"], json!(false), "{name}: {s}");
+    }
+
+    // Enum schemas replace free-text status and verdict fields (inline or via $defs/$ref).
+    let unwrap_schema = |tool: &str, field: &str| -> Value {
+        let s = schema(tool);
+        let p = &s["properties"][field];
+        let resolve = |v: &Value| -> Value {
+            match v["$ref"].as_str().and_then(|r| r.strip_prefix("#/$defs/")) {
+                Some(def) => s["$defs"][def].clone(),
+                None => v.clone(),
+            }
+        };
+        if let Some(items) = p["anyOf"].as_array() {
+            items.iter().find(|i| i["type"] != "null").map(resolve).unwrap_or_else(|| p.clone())
+        } else {
+            resolve(p)
+        }
+    };
+    assert_eq!(unwrap_schema("create_task", "status")["enum"], json!(["backlog", "todo"]), "{}", schema("create_task"));
+    assert_eq!(
+        unwrap_schema("update_task", "status")["enum"],
+        json!(["backlog", "todo", "doing", "review", "done", "archived"]),
+        "{}",
+        schema("update_task")
+    );
+    assert_eq!(
+        unwrap_schema("review_task", "verdict")["enum"],
+        json!(["approve", "changes"]),
+        "{}",
+        schema("review_task")
+    );
+    // priority stays a string field and code stays a flat object.
+    assert!(unwrap_schema("create_task", "priority")["enum"].is_null());
+    assert!(unwrap_schema("update_task", "code").get("anyOf").is_none());
+
+    // Constraints from kartaro_core appear in the schema.
+    assert_eq!(prop("ask_human", "questions")["minItems"], json!(1));
+    assert_eq!(prop("ask_human", "questions")["maxItems"], json!(4));
+    assert_eq!(prop("ask_human", "timeout_s")["minimum"], json!(0), "{}", schema("ask_human"));
+    assert_eq!(prop("ask_human", "timeout_s")["maximum"], json!(300), "{}", schema("ask_human"));
+    assert_eq!(prop("list_tasks", "limit")["minimum"], json!(1), "{}", schema("list_tasks"));
+    assert_eq!(prop("remember", "note")["minLength"], json!(1));
+    assert_eq!(prop("remember", "note")["maxLength"], json!(1000));
+    assert_eq!(prop("propose_plan", "tasks")["minItems"], json!(1));
+    assert_eq!(prop("propose_plan", "tasks")["maxItems"], json!(50));
+    assert_eq!(prop("wait_for_tasks", "ids")["minItems"], json!(1));
+
+    // Unknown fields are rejected.
+    let (e, out) = call(&client, "get_task", json!({"reference": "api#1"})).await;
+    assert!(e && out.contains("unknown field"), "{out}");
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "bogus": 1})).await;
+    assert!(e && out.contains("unknown field"), "{out}");
+
+    // Exercise the new status enum variants end to end.
+    let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Later", "status": "backlog"})).await;
+    assert!(!e && out.contains("[backlog]"), "{out}");
+    let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Now", "status": "todo"})).await;
+    assert!(!e && out.contains("[todo]"), "{out}");
+    for st in ["todo", "backlog"] {
+        let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": st})).await;
+        assert!(!e && out.contains(&format!("[{st}]")), "{st}: {out}");
+    }
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "archived"})).await;
+    assert!(e && out.contains("use status review"), "{out}");
 
     client.cancel().await.unwrap();
 }

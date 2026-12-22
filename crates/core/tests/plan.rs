@@ -1,0 +1,375 @@
+//! The plans of the agents (P-35).
+
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
+use kartaro_core::plan::{Change, can_wait, prompt, remove_item, stages, swap_items};
+use kartaro_core::prompts::PromptKind;
+use kartaro_core::*;
+
+fn setup() -> Service {
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    s
+}
+
+fn item(title: &str, waits_on: &[usize]) -> PlanItem {
+    PlanItem { title: title.into(), waits_on: waits_on.to_vec(), ..Default::default() }
+}
+
+fn agent() -> Actor {
+    Actor::Agent("claude".into())
+}
+
+#[test]
+fn a_draft_becomes_cards_only_after_the_approval() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", " Add a login ", AgentChoice::of("claude")).unwrap();
+    assert_eq!((plan.state, plan.goal.as_str(), plan.revision), (PlanState::Planning, "Add a login", 0));
+    let text = prompt(PromptKind::Plan.builtin(), &plan);
+    assert!(text.contains("Add a login") && text.contains(&format!("plan {}", plan.id)));
+
+    // The first card waits for a later card.
+    let mut items = vec![item("Form", &[2]), item("Schema", &[]), item("Test", &[1, 2])];
+    items[1].steps = vec!["Write it".into(), "  ".into()];
+    items[1].tags = vec!["DB".into()];
+    items[1].priority = Some(1);
+    let ready = s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    assert_eq!((ready.state, ready.revision, ready.items.len()), (PlanState::Ready, 1, 3));
+    assert_eq!(s.project("api").unwrap().open_tasks, 0);
+    // A new draft replaces the draft.
+    assert_eq!(s.propose_plan(&agent(), plan.id, None, &items).unwrap().revision, 2);
+
+    assert!(s.approve_plan(&agent(), plan.id, "", &items, Status::Todo).is_err());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Doing).is_err());
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).unwrap();
+    assert_eq!(tasks.iter().map(|t| t.reference.as_str()).collect::<Vec<_>>(), ["api#1", "api#2", "api#3"]);
+    assert_eq!(tasks[1].steps.len(), 1);
+    assert_eq!(s.next_task("claude", tasks[0].project_id, "").unwrap().unwrap().reference, "api#2");
+    assert!(s.next_task("claude", tasks[0].project_id, "").unwrap().is_none());
+
+    // The plan is closed.
+    assert!(s.open_plans().unwrap().is_empty());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).is_err());
+    assert!(s.propose_plan(&agent(), plan.id, None, &items).is_err());
+}
+
+#[test]
+fn a_bad_draft_changes_nothing() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
+    let bad = [
+        (vec![], "1 to 50"),
+        (vec![item("a", &[]); 51], "1 to 50"),
+        (vec![item("a", &[]), item(" ", &[])], "task 2: title cannot be empty"),
+        (vec![item("a", &[0])], "task 1: waits_on 0"),
+        (vec![item("a", &[2])], "task 1: waits_on 2"),
+        (vec![item("a", &[1])], "cycle: 1"),
+        (vec![item("a", &[]), item("b", &[3]), item("c", &[2])], "cycle: 2, 3"),
+    ];
+    for (items, text) in bad {
+        let e = s.propose_plan(&agent(), plan.id, None, &items).unwrap_err().to_string();
+        assert!(e.contains(text), "{e}");
+    }
+    assert_eq!(s.plan(plan.id).unwrap().state, PlanState::Planning);
+    // A bad change of the human creates no card.
+    s.propose_plan(&agent(), plan.id, None, &[item("a", &[])]).unwrap();
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &[item("a", &[]), item("", &[])], Status::Todo).is_err());
+    assert_eq!(s.project("api").unwrap().open_tasks, 0);
+}
+
+#[test]
+fn a_plan_can_fail_restart_and_end() {
+    let mut s = setup();
+    assert!(s.start_plan(&agent(), "api", "x", AgentChoice::of("claude")).is_err());
+    assert!(s.start_plan(&Actor::Human, "api", " ", AgentChoice::of("claude")).is_err());
+    assert!(s.start_plan(&Actor::Human, "api", &"x".repeat(17 * 1024), AgentChoice::of("claude")).is_err());
+    let id = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;
+    assert!(s.retry_plan(&Actor::Human, id).is_err());
+    s.fail_plan(id, "the terminal closed").unwrap();
+    let plan = s.plan(id).unwrap();
+    assert_eq!((plan.state, plan.reason.as_str()), (PlanState::Failed, "the terminal closed"));
+    assert!(s.propose_plan(&agent(), id, None, &[item("a", &[])]).is_err());
+    assert_eq!(s.retry_plan(&Actor::Human, id).unwrap().state, PlanState::Planning);
+    s.propose_plan(&agent(), id, None, &[item("a", &[])]).unwrap();
+    // The end of the terminal does not remove a draft.
+    s.fail_plan(id, "the terminal closed").unwrap();
+    assert_eq!(s.open_plans().unwrap()[0].state, PlanState::Ready);
+    assert!(s.discard_plan(&agent(), id).is_err());
+    s.discard_plan(&Actor::Human, id).unwrap();
+    assert_eq!(s.plan(id).unwrap().state, PlanState::Discarded);
+    assert!(s.plan(99).is_err());
+
+    s.archive_project("api", true).unwrap();
+    assert!(s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).is_err());
+}
+
+#[test]
+fn dependencies_follow_the_cards() {
+    let mut items = draft(vec![item("a", &[]), item("b", &[1]), item("c", &[1, 2])]).items;
+    swap_items(&mut items, 0, 1);
+    assert_eq!((items[0].item.title.as_str(), &items[0].item.waits_on[..]), ("b", &[2][..]));
+    assert_eq!(items[2].item.waits_on, [2, 1]);
+    remove_item(&mut items, 0);
+    assert_eq!(items, draft(vec![item("a", &[]), item("c", &[1])]).items);
+    remove_item(&mut items, 9);
+    swap_items(&mut items, 0, 9);
+    assert_eq!(items.len(), 2);
+}
+
+/// A draft with no origins.
+fn draft(items: Vec<PlanItem>) -> Draft {
+    let items = items.into_iter().map(|item| DraftItem { item, ..Default::default() }).collect();
+    Draft { items, ..Default::default() }
+}
+
+#[test]
+fn stages_follow_the_dependencies() {
+    // 1 → 2 and 3 → 4. Card 5 is alone.
+    let mut d = draft(vec![item("a", &[]), item("b", &[1]), item("c", &[1]), item("d", &[2, 3]), item("e", &[])]);
+    assert_eq!(stages(&d.items), [1, 2, 2, 3, 1]);
+    assert!(!can_wait(&d.items, 0, 3) && !can_wait(&d.items, 0, 0) && can_wait(&d.items, 4, 3));
+    // A card that is left out holds no card.
+    d.items[0].skip = true;
+    assert_eq!(stages(&d.items), [1, 1, 1, 2, 1]);
+    d.items[1].skip = true;
+    assert_eq!(d.selected(), [item("c", &[]), item("d", &[1]), item("e", &[])]);
+    // Later cards first, and a cycle.
+    let chain: Vec<_> = (1..=50).map(|n| item("x", if n < 50 { vec![n + 1] } else { vec![] }.as_slice())).collect();
+    assert_eq!(stages(&draft(chain).items)[0], 50);
+    assert_eq!(stages(&draft(vec![item("a", &[2]), item("b", &[1]), item("c", &[])]).items), [0, 0, 1]);
+}
+
+#[test]
+fn the_changes_of_the_human_stay_and_go_to_the_agent() {
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("kartaro.db");
+    let mut s = Service::open(&db).unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;
+    let empty = Draft::default();
+    assert!(s.save_draft(&Actor::Human, id, Some(&empty)).is_err(), "no draft yet");
+    let first = [item("a", &[]), item("b", &[1]), item("c", &[])];
+    let mut wrong = first.to_vec();
+    wrong[0].was = Some(1);
+    let e = s.propose_plan(&agent(), id, None, &wrong).unwrap_err().to_string();
+    assert!(e.contains("task 1: was 1 is not a position"), "{e}");
+    let plan = s.propose_plan(&agent(), id, None, &first).unwrap();
+    assert_eq!(plan.changes(), (vec![Change::Same; 3], vec![]));
+
+    // The human adds a card with no title yet, leaves one out and writes a comment.
+    let mut mine = plan.draft();
+    mine.items.push(DraftItem::default());
+    mine.items[2].skip = true;
+    mine.items[1].comment = "Split it".into();
+    mine.notes = "Small cards".into();
+    assert_eq!(mine.comments(), 2);
+    assert!(s.save_draft(&agent(), id, Some(&mine)).is_err());
+    s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
+    drop(s);
+    let mut s = Service::open(&db).unwrap();
+    assert_eq!(s.plan(id).unwrap().draft(), mine);
+    let mut bad = mine.clone();
+    bad.items[0].item.waits_on = vec![9];
+    assert!(s.save_draft(&Actor::Human, id, Some(&bad)).is_err());
+    bad = mine.clone();
+    bad.notes = "x".repeat(17 * 1024);
+    assert!(s.save_draft(&Actor::Human, id, Some(&bad)).is_err());
+    bad = draft(vec![item("a", &[]); 51]);
+    assert!(s.save_draft(&Actor::Human, id, Some(&bad)).is_err());
+
+    mine.items[3].item.title = "Mine".into();
+    let plan = s.ask_plan_changes(&Actor::Human, id, &mine).unwrap();
+    assert_eq!(plan.base()[3].title, "Mine");
+    // The comments leave the draft of the human. The agent gets them.
+    assert_eq!((plan.draft(), plan.draft().comments()), (mine.without_comments(), 0));
+    assert_eq!(plan.asked.as_ref(), Some(&mine));
+    assert!(!plan.has_news(&plan.draft()));
+    // A second request before the answer keeps the comments of the first one.
+    let mut again = plan.draft();
+    again.items[1].comment = "And test it".into();
+    assert!(plan.has_news(&again));
+    let plan = s.ask_plan_changes(&Actor::Human, id, &again).unwrap();
+    let asked = plan.asked.clone().unwrap();
+    assert_eq!((asked.items[1].comment.as_str(), asked.notes.as_str()), ("Split it\nAnd test it", "Small cards"));
+    assert_eq!(asked.comment_on(&plan.draft().items[1]), "Split it\nAnd test it");
+
+    // The new draft replaces the changes. The card that is out stays out.
+    let mut second = vec![item("new", &[]), item("a", &[]), item("b2", &[2]), item("c", &[]), item("Mine", &[1])];
+    second[2].was = Some(2);
+    let plan = s.propose_plan(&agent(), id, None, &second).unwrap();
+    use Change::*;
+    assert_eq!(plan.changes(), (vec![New, Same, Changed(1), Same, Changed(3)], vec![]));
+    assert!(plan.asked.is_none());
+    let now = plan.draft();
+    assert_eq!((now.revision, now.comments()), (2, 0));
+    assert_eq!(now.items.iter().map(|d| d.skip).collect::<Vec<_>>(), [false, false, false, true, false]);
+
+    // A change after the request stays when the agent sends the next draft.
+    let plan = s.ask_plan_changes(&Actor::Human, id, &now).unwrap();
+    let mut later = plan.draft();
+    later.items[0].item.title = "Later".into();
+    s.save_draft(&Actor::Human, id, Some(&later)).unwrap();
+    let plan = s.propose_plan(&agent(), id, None, &[item("a", &[])]).unwrap();
+    assert_eq!((plan.draft(), plan.revision), (later, 3));
+    assert_eq!(plan.changes().1, [0, 2, 3, 4]);
+    let plan = s.save_draft(&Actor::Human, id, None).unwrap();
+    assert_eq!(plan.draft(), plan.agent_draft());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_card_knows_its_plan() {
+    let mut s = setup();
+    let id = s.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of("claude")).unwrap().id;
+    let e = s.propose_plan(&agent(), id, Some(&"x".repeat(5000)), &[item("a", &[])]).unwrap_err().to_string();
+    assert!(e.contains("summary is larger"), "{e}");
+    let items = [item("a", &[]), item("b", &[1])];
+    assert_eq!(s.propose_plan(&agent(), id, Some(" Use JWT "), &items).unwrap().draft().summary, "Use JWT");
+    // The agent gets the text of the human. A draft with no summary keeps it.
+    let mut mine = s.plan(id).unwrap().draft();
+    mine.summary = "x".repeat(5000);
+    assert!(s.save_draft(&Actor::Human, id, Some(&mine)).is_err());
+    mine.summary = "Use cookies".into();
+    assert!(s.plan(id).unwrap().has_news(&mine));
+    s.ask_plan_changes(&Actor::Human, id, &mine).unwrap();
+    let plan = s.propose_plan(&agent(), id, None, &items).unwrap();
+    assert_eq!((plan.summary.as_str(), plan.edits), ("Use cookies", None));
+
+    // The human leaves the first card out. The plan keeps what the human approved.
+    let mut mine = s.plan(id).unwrap().draft();
+    mine.items[0].skip = true;
+    s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
+    s.approve_plan(&Actor::Human, id, "Use tokens", &mine.selected(), Status::Todo).unwrap();
+    let plan = s.plan(id).unwrap();
+    assert_eq!((plan.items, plan.edits, plan.summary.as_str()), (vec![item("b", &[])], None, "Use tokens"));
+    let context = s.task_detail("api#1").unwrap().plan.unwrap();
+    let expected = PlanContext { id, goal: "Add a login".into(), summary: "Use tokens".into(), position: 1, total: 1 };
+    assert_eq!(context, expected);
+    s.create_task(&Actor::Human, "api", NewTask { title: "alone".into(), ..Default::default() }).unwrap();
+    assert_eq!(s.task_detail("api#2").unwrap().plan, None);
+}
+
+#[test]
+fn the_progress_comes_from_the_cards() {
+    let mut s = setup();
+    s.create_project("web", "Web").unwrap();
+    let project = s.project("api").unwrap().id;
+    let gone = s.start_plan(&Actor::Human, "api", "gone", AgentChoice::of("claude")).unwrap();
+    s.discard_plan(&Actor::Human, gone.id).unwrap();
+    s.start_plan(&Actor::Human, "web", "other", AgentChoice::of("claude")).unwrap();
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
+    let list = s.project_plans(project).unwrap();
+    assert_eq!((list.len(), list[0].plan.id, list[0].cards.len(), list[0].finished()), (1, plan.id, 0, false));
+
+    let items = [item("a", &[]), item("b", &[1]), item("c", &[])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).unwrap();
+    let done = |s: &mut Service, reference: &str, status| {
+        s.update_task(&Actor::Human, reference, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
+    };
+    done(&mut s, &tasks[0].reference, Status::Done);
+    let p = s.project_plans(project).unwrap().remove(0);
+    assert_eq!((p.done(), p.finished()), ((1, 3), false));
+    assert_eq!(p.cards[1].as_ref().unwrap().title, "b");
+
+    // A deleted card does not count. An archived card is finished.
+    s.delete_task(&Actor::Human, &tasks[2].reference).unwrap();
+    done(&mut s, &tasks[1].reference, Status::Archived);
+    let p = s.project_plans(project).unwrap().remove(0);
+    assert!(p.cards[2].is_none());
+    assert_eq!((p.done(), p.finished()), ((2, 2), true));
+
+    // A plan with no card left is not in the list.
+    for t in &tasks[..2] {
+        s.delete_task(&Actor::Human, &t.reference).unwrap();
+    }
+    assert!(s.project_plans(project).unwrap().is_empty());
+}
+
+#[test]
+fn a_plan_continues_its_conversation() {
+    use kartaro_core::config::RunMode;
+    use kartaro_core::session::{self, Stores};
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = s.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("pi")).unwrap().id;
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-session-{}", std::process::id()));
+    let mut stores = Stores::from_env();
+    stores.pi = dir.clone();
+    let owner = SessionOwner::Plan(id);
+    let prepare = |s: &mut Service, resume| {
+        session::prepare(s, owner, "pi", "pi {prompt}", RunMode::Kartaro, std::path::Path::new("/"), resume)
+    };
+    assert!(prepare(&mut s, true).is_err());
+    let command = prepare(&mut s, false).unwrap();
+    let open = s.unfinished_sessions().unwrap().remove(0);
+    assert_eq!(open.owner, owner);
+    std::fs::create_dir_all(dir.join("--api--")).unwrap();
+    std::fs::write(dir.join(format!("--api--/1_{}.jsonl", open.session)), "").unwrap();
+    session::finish(&mut s, &stores, &open, None).unwrap();
+    s.fail_plan(id, "stopped").unwrap();
+    assert!(s.plan(id).unwrap().can_continue);
+    assert_eq!(prepare(&mut s, true).unwrap(), command);
+    // The process runs again.
+    assert!(!s.plan(id).unwrap().can_continue);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Saves a conversation of `owner` with a cost, as Pi reports it.
+fn spend(s: &mut Service, dir: &std::path::Path, owner: SessionOwner, cost: f64) {
+    use kartaro_core::session::{self, Stores};
+    let mode = kartaro_core::config::RunMode::Kartaro;
+    session::prepare(s, owner, "pi", "pi {prompt}", mode, std::path::Path::new("/"), false).unwrap();
+    let open = s.last_session(owner).unwrap().unwrap();
+    let mut stores = Stores::from_env();
+    stores.pi = dir.to_path_buf();
+    std::fs::create_dir_all(dir.join("--api--")).unwrap();
+    let line = format!(r#"{{"message":{{"usage":{{"input":8,"output":3,"cost":{{"total":{cost}}}}}}}}}"#);
+    std::fs::write(dir.join(format!("--api--/1_{}.jsonl", open.session)), line).unwrap();
+    session::finish(s, &stores, &open, None).unwrap();
+}
+
+#[test]
+fn the_costs_of_a_project() {
+    use kartaro_core::schedule::{local_date, local_zone};
+    let dir = std::env::temp_dir().join(format!("kartaro-costs-{}", std::process::id()));
+    let mut s = Service::open_in_memory().unwrap();
+    for key in ["api", "web"] {
+        s.create_project(key, key).unwrap();
+    }
+    let new = |title: &str| NewTask { title: title.into(), ..Default::default() };
+    let cheap = s.create_task(&Actor::Human, "api", new("cheap")).unwrap();
+    let dear = s.create_task(&Actor::Human, "api", new("dear")).unwrap();
+    let other = s.create_task(&Actor::Human, "web", new("other")).unwrap();
+    let plan = s.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("pi")).unwrap().id;
+    let tz = local_zone();
+    assert_eq!(s.project_costs("api", None, &tz).unwrap(), ProjectCosts::default());
+    spend(&mut s, &dir, SessionOwner::Task(cheap.id), 0.25);
+    spend(&mut s, &dir, SessionOwner::Task(dear.id), 0.5);
+    spend(&mut s, &dir, SessionOwner::Task(dear.id), 0.5);
+    spend(&mut s, &dir, SessionOwner::Plan(plan), 2.);
+    spend(&mut s, &dir, SessionOwner::Task(other.id), 8.);
+
+    let costs = s.project_costs("api", None, &tz).unwrap();
+    assert_eq!((costs.total.cost, costs.total.sessions), (Some(3.25), 4));
+    let kinds: Vec<_> = costs.kinds.iter().map(|(k, s)| (k.label(), s.cost)).collect();
+    assert_eq!(kinds, [("Plans", Some(2.)), ("Run agent", Some(1.25))]);
+    let cards: Vec<_> = costs.cards.iter().map(|c| (c.reference.as_str(), c.title.as_str(), c.spent.cost)).collect();
+    assert_eq!(cards, [("api#2", "dear", Some(1.)), ("api#1", "cheap", Some(0.25))]);
+    assert_eq!((costs.plans[0].id, costs.plans[0].goal.as_str(), costs.plans[0].spent.cost), (plan, "Goal", Some(2.)));
+    assert_eq!((costs.agents.len(), costs.agents[0].cards), (1, 2));
+    assert_eq!(costs.days.iter().map(|(_, s)| s.sessions).sum::<i64>(), 4);
+    assert!(costs.days.last().unwrap().0 <= local_date(now(), &tz));
+    assert_eq!(s.project_costs("api", Some(now() + 60), &tz).unwrap(), ProjectCosts::default());
+    assert!(s.project_costs("none", None, &tz).is_err());
+    assert_eq!(s.card_costs().unwrap()[&dear.id], costs.cards[0].spent);
+    assert_eq!(s.task_detail("api#2").unwrap().total_spent, costs.cards[0].spent);
+
+    // The cost stays in the project after the card goes away.
+    s.delete_task(&Actor::Human, "api#2").unwrap();
+    let after = s.project_costs("api", None, &tz).unwrap();
+    assert_eq!((after.total, after.cards.len()), (costs.total, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}

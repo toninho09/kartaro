@@ -3,7 +3,7 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, div, px};
+use gpui::{AnyElement, App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
@@ -14,6 +14,7 @@ use kartaro_core::{Answer, Comment, Question, TaskDetail};
 use super::KartaroApp;
 use super::detail::rich_text;
 use crate::theme;
+use crate::theme::px;
 
 /// The events of the answer form.
 pub(super) enum AnswerFormEvent {
@@ -220,7 +221,19 @@ pub(super) fn render_answered(q: &Comment, answer: Option<&Comment>, cx: &Contex
             pills = pills.child(pill(other, true, cx));
         }
         let id = SharedString::from(format!("answered-q-{}-{qi}", q.id));
-        list = list.child(v_flex().gap_1().child(question_title(question, id, cx.weak_entity(), cx)).child(pills));
+        // The human can keep the answer for the later tasks (P-43).
+        let save = a.map(|a| {
+            let text = kartaro_core::answer_note(question, a);
+            Button::new(SharedString::from(format!("remember-{}-{qi}", q.id)))
+                .icon(gpui_kit_assets::IconName::BookOpen)
+                .label("Save to memory")
+                .ghost()
+                .xsmall()
+                .tooltip("All the agents of the project read it")
+                .on_click(cx.listener(move |this, _, _, cx| this.remember_answer(&text, cx)))
+        });
+        let title = question_title(question, id, cx.weak_entity(), cx);
+        list = list.child(v_flex().gap_1().child(title).child(pills).child(h_flex().children(save)));
     }
     list.into_any_element()
 }

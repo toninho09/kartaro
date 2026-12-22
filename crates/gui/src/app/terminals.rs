@@ -8,23 +8,25 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, Context, ElementId, Entity, FontWeight, Transformation, Window,
-    bounce, div, ease_in_out, percentage, px,
+    bounce, div, ease_in_out, percentage,
 };
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_component::tab::{Tab, TabBar};
-use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, TitleBar, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
 
 use super::detail::RunTarget;
 use super::dialogs::DialogSpec;
 use super::palette::Cmd;
+use super::plan::PlanTab;
 use super::{KartaroApp, tooltip_text};
 use crate::terminal::{self, TerminalEvent, TerminalSession};
 use crate::theme;
+use crate::theme::px;
 
 /// The width of the terminal dialogs.
 const DIALOG_W: f32 = 400.;
@@ -87,10 +89,13 @@ impl KartaroApp {
             session
         });
         // A change of state updates the sidebar, "Waiting for me" and the Dock badge (G-88).
-        self._subs.push(cx.subscribe(&session, |this, _, _: &TerminalEvent, cx| {
+        // The subscription ends with the session.
+        cx.subscribe(&session, |this, _, _: &TerminalEvent, cx| {
             this.update_menubar(cx);
+            this.fail_stopped_plans(cx);
             cx.notify();
-        }));
+        })
+        .detach();
         self.terminals.push(session);
         self.reload_terminal_tasks(cx);
         Some(id)
@@ -105,17 +110,17 @@ impl KartaroApp {
         for reference in refs {
             if let Ok(t) = self.svc.task(&reference) {
                 let expired = t.lease_at.is_some_and(|l| kartaro_core::lease_expired(l, now));
-                self.terminal_tasks.insert(reference, (t.status, expired));
+                self.terminal_tasks.insert(reference, (t.status, expired, t.title));
             }
         }
     }
 
     /// The state of a terminal for the sidebar, the header and "Waiting for me" (G-88).
-    fn terminal_state(&self, s: &TerminalSession, cx: &gpui::App) -> TerminalState {
-        let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r)).copied();
+    pub(super) fn terminal_state(&self, s: &TerminalSession, cx: &gpui::App) -> TerminalState {
+        let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r));
         if let Some(code) = s.exit_code {
             TerminalState::Exited(code)
-        } else if task.is_some_and(|(status, _)| status == Status::AwaitingHuman) {
+        } else if task.is_some_and(|(status, ..)| *status == Status::AwaitingHuman) {
             TerminalState::Asks
         } else if s.bell {
             TerminalState::Bell
@@ -140,6 +145,11 @@ impl KartaroApp {
     /// Shows the terminal `id` in the main area and gives it the focus.
     pub(crate) fn show_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.terminal(id, cx) else { return };
+        // The terminal of an open plan shows on the page of the plan (G-113).
+        if let Some(plan) = session.read(cx).plan.filter(|id| self.plans.iter().any(|p| p.id == *id)) {
+            return self.open_plan(plan, PlanTab::Agent, window, cx);
+        }
+        self.close_plan_page(cx);
         // A dialog that stays open (for example "Discard changes?") keeps the focus.
         if !window.has_active_dialog(cx) {
             session.read(cx).focus_handle().clone().focus(window, cx);
@@ -149,15 +159,19 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Shows the board again in the main area.
+    /// Shows the board again in the main area, in place of a terminal, a plan or a tab of the project.
     pub(super) fn hide_terminal(&mut self, cx: &mut Context<Self>) {
         self.terminal_open = None;
+        self.plans_view = None;
+        self.leave_schedules();
+        self.leave_costs();
+        self.close_plan_page(cx);
         self.sync_terminal_visible(cx);
     }
 
     /// Sets `visible` of each terminal: the main area or the task dialog shows it (G-88, G-90).
     pub(super) fn sync_terminal_visible(&mut self, cx: &mut Context<Self>) {
-        let (main, dialog) = (self.terminal_open, self.dialog_terminal(cx));
+        let (main, dialog) = (self.terminal_open.or(self.plan_terminal(cx)), self.dialog_terminal(cx));
         for t in &self.terminals {
             t.update(cx, |s, cx| {
                 let shown = main == Some(s.id) || dialog == Some(s.id);
@@ -227,7 +241,7 @@ impl KartaroApp {
         }
     }
 
-    fn terminal(&self, id: u64, cx: &gpui::App) -> Option<Entity<TerminalSession>> {
+    pub(super) fn terminal(&self, id: u64, cx: &gpui::App) -> Option<Entity<TerminalSession>> {
         self.terminals.iter().find(|t| t.read(cx).id == id).cloned()
     }
 
@@ -250,11 +264,25 @@ impl KartaroApp {
     fn remove_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };
         let session = self.terminals.remove(pos);
-        session.update(cx, |s, _| s.shutdown());
+        let (ended, conversation) = session.update(cx, |s, _| (s.shutdown(), s.conversation));
+        if let Some(id) = conversation {
+            // The closed script cannot save the end. The dispatcher tries again after an error.
+            std::thread::spawn(move || {
+                if let Some(ended) = ended {
+                    let _ = ended.join();
+                }
+                let saved = kartaro_core::Service::open(&kartaro_core::db::default_db_path())
+                    .and_then(|mut svc| kartaro_core::session::end(&mut svc, id));
+                if let Err(e) = saved {
+                    eprintln!("kartaro: cannot save the end of the conversation: {e}");
+                }
+            });
+        }
+        self.fail_stopped_plans(cx);
         if self.terminal_open == Some(id) {
             self.hide_terminal(cx);
             if !window.has_active_dialog(cx) {
-                self.board_focus.focus(window, cx);
+                self.focus_main(window, cx);
             }
         }
         self.sync_terminal_visible(cx);
@@ -271,6 +299,7 @@ impl KartaroApp {
 
     /// Stops all terminals. The quit hook waits for the returned threads.
     pub(crate) fn shutdown_terminals(&mut self, cx: &mut Context<Self>) -> Vec<JoinHandle<()>> {
+        self.save_plan_page(cx);
         self.terminals.drain(..).filter_map(|t| t.update(cx, |s, _| s.shutdown())).collect()
     }
 
@@ -394,16 +423,16 @@ impl KartaroApp {
             let s = session.read(cx);
             let (id, title) = (s.id, s.title.to_string());
             let state = self.terminal_state(s, cx);
-            let open = self.terminal_open == Some(id);
+            let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
             let unseen = s.unseen() && !open && s.running();
-            let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r).map(|t| (r.clone(), *t)));
+            let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r));
             let tooltip = self.terminal_tooltip(s, state);
             let mark = state_icon(state, ("terminal-state", id), cx);
-            let task_mark = task.map(|(_, (status, expired))| {
-                if expired && status == Status::Doing {
+            let task_mark = task.map(|(status, expired, _)| {
+                if *expired && *status == Status::Doing {
                     Icon::new(gpui_kit_assets::IconName::Clock).xsmall().text_color(cx.theme().warning)
                 } else {
-                    theme::status_icon(status, cx).xsmall()
+                    theme::status_icon(*status, cx).xsmall()
                 }
             });
             // The terminal of an agent shows the mark of its project (G-91).
@@ -449,7 +478,7 @@ impl KartaroApp {
             TerminalState::Idle => "Idle".to_string(),
         }];
         if let Some(r) = &s.reference
-            && let Some((status, expired)) = self.terminal_tasks.get(r)
+            && let Some((status, expired, _)) = self.terminal_tasks.get(r)
         {
             let lease = if *expired { ", no signal for 2 h" } else { "" };
             parts.push(format!("{r}: {}{lease}", status.as_str()));
@@ -496,7 +525,7 @@ impl KartaroApp {
     pub(super) fn render_terminal_main(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.terminal_open?;
         let session = self.terminal(id, cx)?;
-        let header = TitleBar::new().pl(px(14.)).pr(px(10.)).child(self.terminal_header(&session, "main", cx));
+        let header = super::title_bar(self.terminal_header(&session, "main", cx)).pl(px(14.)).pr(px(10.));
         // The task dialog draws this terminal now: a view draws in one place only (G-90).
         let body = if self.dialog_terminal(cx) == Some(id) {
             div()
@@ -524,7 +553,7 @@ impl KartaroApp {
 
     /// The header row of a terminal: the state icon, the name, the state and "Close".
     /// `place` keeps the element IDs unique in the window.
-    fn terminal_header(
+    pub(super) fn terminal_header(
         &self,
         session: &Entity<TerminalSession>,
         place: &'static str,
@@ -581,7 +610,7 @@ impl KartaroApp {
             .icon(IconName::Plus)
             .ghost()
             .xsmall()
-            .disabled(!runnable)
+            .disabled(!runnable || agents.is_empty())
             .tooltip("Run an agent in Kartaro")
             .dropdown_menu(move |mut menu, _, _| {
                 for (bin, name) in &agents {
@@ -636,7 +665,7 @@ impl KartaroApp {
 
 /// The state of a terminal (G-88), from the most to the least important.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TerminalState {
+pub(super) enum TerminalState {
     /// The process ended with this exit code.
     Exited(i32),
     /// The task of the run is in `awaiting_human`.
@@ -649,10 +678,14 @@ enum TerminalState {
     Idle,
 }
 
+/// The steps of an animated icon. Each step draws the window again, so an animation at the full frame
+/// rate costs much more. The loader has 8 lines.
+const STEPS: usize = 8;
+
 /// The animated icon of a state (G-88): a green loader that turns while the terminal works, a
 /// bell in the question color that pulses when the terminal needs the human, and a still
 /// terminal icon when it is idle or ended. `id` must be unique in the window.
-fn state_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gpui::App) -> AnyElement {
+pub(super) fn state_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gpui::App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let still =
         |color| Icon::new(gpui_kit_assets::IconName::SquareTerminal).small().text_color(color).into_any_element();
@@ -660,16 +693,21 @@ fn state_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gpui::App) ->
         TerminalState::Working => Icon::new(gpui_kit_assets::IconName::LoaderCircle)
             .small()
             .text_color(theme::hex(theme::GREEN))
-            .with_animation(id, Animation::new(Duration::from_secs(1)).repeat(), |icon, delta| {
-                icon.transform(Transformation::rotate(percentage(delta)))
-            })
+            .with_animation(
+                id,
+                Animation::new(Duration::from_secs(1)).repeat_synced().with_steps(STEPS),
+                |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
+            )
             .into_any_element(),
         TerminalState::Asks | TerminalState::Bell => Icon::new(IconName::Bell)
             .small()
             .text_color(theme::question_color())
             .with_animation(
                 id,
-                Animation::new(Duration::from_millis(1400)).repeat().with_easing(bounce(ease_in_out)),
+                Animation::new(Duration::from_millis(1400))
+                    .repeat_synced()
+                    .with_steps(STEPS)
+                    .with_easing(bounce(ease_in_out)),
                 |icon, delta| icon.opacity(1. - delta * 0.6),
             )
             .into_any_element(),

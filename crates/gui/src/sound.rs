@@ -1,4 +1,4 @@
-//! Sounds: the comparison of two board states and the macOS system sounds (G-42).
+//! Sounds: the comparison of two board states and the system sounds (G-42).
 
 use std::collections::HashMap;
 
@@ -17,6 +17,7 @@ pub enum SoundEvent {
 
 impl SoundEvent {
     /// The name of the macOS system sound.
+    #[cfg(target_os = "macos")]
     pub fn sound_name(self) -> &'static str {
         match self {
             SoundEvent::Question => "Pop",
@@ -68,7 +69,7 @@ pub fn sound_events(
     events
 }
 
-/// Plays a macOS system sound. Other systems do nothing.
+/// Plays a system sound. Linux uses `canberra-gtk-play`; without it there is no sound (G-95).
 pub fn play(event: SoundEvent) {
     #[cfg(target_os = "macos")]
     {
@@ -80,7 +81,15 @@ pub fn play(event: SoundEvent) {
         }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = event;
+    {
+        let id = match event {
+            SoundEvent::Question => "message",
+            SoundEvent::Review => "complete",
+            SoundEvent::Lease => "dialog-warning",
+        };
+        // The thread waits for the end, so the process does not stay as a zombie.
+        std::thread::spawn(move || std::process::Command::new("canberra-gtk-play").args(["-i", id]).output());
+    }
 }
 
 #[cfg(test)]
@@ -133,6 +142,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn each_event_has_a_system_sound() {
         assert_eq!(SoundEvent::Question.sound_name(), "Pop");
         assert_eq!(SoundEvent::Review.sound_name(), "Glass");

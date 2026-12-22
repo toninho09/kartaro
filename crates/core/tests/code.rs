@@ -1,5 +1,8 @@
 //! Code rounds, the code rule of `review` and line notes (M-21).
 
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use kartaro_core::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,7 +91,7 @@ fn snapshot_of_commits_that_are_not_one_chain() {
     commit(&dir, "C");
     let c = head(&dir);
     // The order of the list does not matter.
-    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![c.clone(), a.clone()])).unwrap();
+    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![c.clone(), a])).unwrap();
     assert_eq!(snap.commits.iter().map(|(c, _)| c.subject.as_str()).collect::<Vec<_>>(), ["A", "C"]);
     assert!(snap.patch.is_none());
     assert_eq!(snap.files.len(), 1);
@@ -259,6 +262,8 @@ fn write_bytes(dir: &Path, file: &str, bytes: &[u8]) {
 /// A snapshot with one image file and no commit, for the tests of the service.
 fn snapshot_with_image(bytes: Vec<u8>) -> CodeSnapshot {
     CodeSnapshot {
+        range: None,
+        since: None,
         branch: None,
         base: None,
         commits: vec![],
@@ -359,6 +364,30 @@ fn delete_task_and_delete_project_remove_the_copies_of_the_images() {
 }
 
 #[test]
+fn snapshot_keeps_the_patch_of_files_with_special_names() {
+    let dir = repo("names");
+    let names = ["my notes.txt", "q\"uo te.txt", "back\\slash.txt", "tab\there.txt", "bell\u{1}.txt", "é ã.txt"];
+    for name in names {
+        write(&dir, name, "text\n");
+    }
+    commit(&dir, "Names");
+    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
+    assert_eq!(snap.files.len(), names.len());
+    let patch = snap.patch.as_deref().unwrap();
+    assert_eq!(patch.matches("diff --git ").count(), names.len(), "{patch}");
+    assert_eq!(snap.commits[0].1.matches("diff --git ").count(), names.len());
+
+    // A change of the mode has no `+++` line: the path comes from the header.
+    for name in ["my notes.txt", "q\"uo te.txt"] {
+        git(&dir, &["update-index", "--chmod=+x", name]);
+    }
+    git(&dir, &["commit", "-q", "-m", "Mode"]);
+    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
+    assert_eq!(snap.patch.as_deref().unwrap().matches("new mode 100755").count(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn agent_move_to_review_needs_a_passed_check() {
     let dir = repo("check");
     let (mut s, t) = setup(true);
@@ -371,14 +400,20 @@ fn agent_move_to_review_needs_a_passed_check() {
     assert_eq!((p.check_command.as_str(), p.check_timeout_s), ("make check", 60));
 
     let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
-    let up = to_review(Some(CodeChange::Round(snap.clone())));
+    let up = to_review(Some(CodeChange::Round(snap)));
     assert_eq!(
         s.check_for(&agent(), &t.reference, &up).unwrap(),
         Some(("make check".into(), std::time::Duration::from_secs(60)))
     );
     // A human move and `none: true` skip the check.
     assert_eq!(s.check_for(&human, &t.reference, &up).unwrap(), None);
+    // The check does not run for an agent that cannot move the task.
+    let other = Actor::Agent("other".into());
+    assert!(matches!(s.check_for(&other, &t.reference, &up), Err(Error::Forbidden(_))));
     assert_eq!(s.check_for(&agent(), &t.reference, &to_review(Some(CodeChange::None))).unwrap(), None);
+    // A move without the needed code gives the error before the check runs (M-21).
+    let err = s.check_for(&agent(), &t.reference, &to_review(None)).unwrap_err();
+    assert!(err.to_string().contains("needs code"), "{err}");
     // No move to review: no check.
     let comment = TaskUpdate { comment: Some("hi".into()), ..Default::default() };
     assert_eq!(s.check_for(&agent(), &t.reference, &comment).unwrap(), None);
@@ -425,4 +460,103 @@ fn repo_path_is_saved_at_link() {
     s.link_repo("api", &id, Some(&dir)).unwrap();
     assert_eq!(s.repo_path("api").unwrap(), Some(dir.clone()));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The changes of the branch `work` since `last`.
+fn since(dir: &Path, last: &CodeSnapshot, base: &str) -> Option<String> {
+    let spec = CodeSpec::Branch { branch: "work".into(), base: base.into() };
+    let snap = repo::snapshot(dir, &spec).unwrap();
+    repo::since(dir, last.range.as_ref().unwrap(), &snap)
+}
+
+#[test]
+fn the_changes_since_the_last_round() {
+    let dir = repo("since");
+    write(&dir, "a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    commit(&dir, "Base");
+    git(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "b.txt", "first\n");
+    commit(&dir, "Round 1");
+    let spec = CodeSpec::Branch { branch: "work".into(), base: "main".into() };
+    let first = repo::snapshot(&dir, &spec).unwrap();
+
+    // The same base: only the new commit.
+    write(&dir, "c.txt", "second\n");
+    commit(&dir, "Fix");
+    let text = since(&dir, &first, "main").unwrap();
+    assert!(text.contains("+second") && !text.contains("first"), "{text}");
+
+    // A rebase brings the change of another card. It does not show.
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "a.txt", "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    commit(&dir, "Other card");
+    git(&dir, &["checkout", "-q", "work"]);
+    git(&dir, &["rebase", "-q", "main"]);
+    let text = since(&dir, &first, "main").unwrap();
+    assert!(text.contains("+second") && !text.contains("ONE") && !text.contains("first"), "{text}");
+    // No change gives an empty patch.
+    let second = repo::snapshot(&dir, &spec).unwrap();
+    assert_eq!(since(&dir, &second, "main").as_deref(), Some(""));
+
+    // The last round has a conflict with the new base.
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "b.txt", "different\n");
+    commit(&dir, "Conflict");
+    git(&dir, &["branch", "-q", "-D", "work"]);
+    git(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "b.txt", "both\n");
+    commit(&dir, "Round 3");
+    assert_eq!(since(&dir, &first, "main"), None);
+    // A commit that is not there.
+    let gone = ("1".repeat(40), "2".repeat(40));
+    assert_eq!(repo::since(&dir, &gone, &repo::snapshot(&dir, &spec).unwrap()), None);
+
+    // The service keeps the range and the patch.
+    let (mut s, t) = setup(true);
+    assert_eq!(s.last_round_range(&t.reference).unwrap(), None);
+    let round = CodeSnapshot { since: Some("diff".into()), ..first.clone() };
+    s.update_task(&agent(), &t.reference, to_review(Some(CodeChange::Round(round)))).unwrap();
+    assert_eq!(s.last_round_range(&t.reference).unwrap(), first.range);
+    let saved = s.task_detail(&t.reference).unwrap().rounds.remove(0);
+    assert!(saved.since);
+    assert_eq!(s.code_patches(saved.id).unwrap().since.as_deref(), Some("diff"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_owner_and_the_human_resolve_a_note() {
+    let (mut s, t) = setup(true);
+    let r = t.reference.as_str();
+    s.update_task(&agent(), r, to_review(Some(CodeChange::Round(snapshot())))).unwrap();
+    let round_id = s.task_detail(r).unwrap().rounds[0].id;
+    let at = LineRef {
+        round_id,
+        round: 0,
+        path: "lib.rs".into(),
+        start: 1,
+        start_side: Side::New,
+        line: 1,
+        side: Side::New,
+        code: "fn a() {}".into(),
+    };
+    let notes = vec![LineNote { at, body: "Rename it".into() }];
+    let up = TaskUpdate { status: Some(Status::Todo), notes, comment: Some("See".into()), ..Default::default() };
+    s.update_task(&Actor::Human, r, up).unwrap();
+    let find = |s: &Service| s.task_detail(r).unwrap().comment_list.into_iter().find(|c| c.note.is_some()).unwrap();
+    let id = find(&s).id;
+    assert!(find(&s).open_note());
+
+    // Without the card, an agent cannot resolve. It can in the call that takes the card.
+    assert!(matches!(s.resolve_note(&agent(), r, id, true), Err(Error::Forbidden(_))));
+    let up = TaskUpdate { status: Some(Status::Doing), resolve_notes: vec![id], ..Default::default() };
+    s.update_task(&agent(), r, up).unwrap();
+    assert_eq!(find(&s).resolved.unwrap().0, "claude");
+    // The second one keeps the first name.
+    s.resolve_note(&Actor::Human, r, id, true).unwrap();
+    assert_eq!(find(&s).resolved.unwrap().0, "claude");
+    assert!(matches!(s.resolve_note(&agent(), r, id, false), Err(Error::Forbidden(_))));
+    s.resolve_note(&Actor::Human, r, id, false).unwrap();
+    assert!(find(&s).open_note());
+    let plain = s.task_detail(r).unwrap().comment_list.into_iter().find(|c| c.note.is_none()).unwrap();
+    assert!(s.resolve_note(&Actor::Human, r, plain.id, true).is_err());
 }

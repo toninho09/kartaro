@@ -175,7 +175,7 @@ fn set_app_icon(mtm: MainThreadMarker) {
 }
 
 /// Hides the board window. The item in the menu bar stays (G-15).
-pub fn hide_main(cx: &mut App) {
+pub fn close_main(cx: &mut App) {
     if !cx.has_global::<MenuBar>() {
         return;
     }

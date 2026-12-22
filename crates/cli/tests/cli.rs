@@ -1,5 +1,8 @@
 //! Runs the `kartaro` binary on a temporary data folder (`KARTARO_HOME`).
 
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -242,6 +245,9 @@ fn an_error_gives_the_message_on_stderr_and_the_exit_code_1() {
     assert!(error(&["move", "api#9", "doing"]).contains("no task api#9"));
     assert!(error(&["move", "api#9", "nope"]).contains("unknown status 'nope'"));
     assert!(error(&["add", "Fix login", "-p", "api", "--priority", "P9"]).contains("P9"));
+    assert!(error(&["watch", "-p", "nope"]).contains("no project 'nope'"));
+    // The script of a run can end after the deletion of its conversation. This is not an error.
+    assert_eq!(home.ok(&["session-end", "99"]), "");
 }
 
 impl Home {
@@ -302,4 +308,199 @@ fn dev_seed_and_mcp_stop_when_stdin_closes() {
     // `kartaro mcp` ends when the client closes stdin.
     let out = home.run(&["mcp"]);
     assert!(out.status.code().is_some(), "kartaro mcp must end");
+}
+
+#[test]
+fn restore_lists_the_backups_and_puts_one_back() {
+    let home = Home::new("restore");
+    assert!(String::from_utf8_lossy(&home.run(&["restore"]).stdout).starts_with("no backups in "));
+    assert!(home.run(&["project", "add", "api", "--no-link"]).status.success());
+    assert!(home.run(&["add", "First", "-p", "api"]).status.success());
+    // `kartaro mcp` makes the daily copy. It ends when stdin closes, so stdin stays open here.
+    let mut mcp = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .arg("mcp")
+        .env("KARTARO_HOME", &home.dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut name = String::new();
+    for _ in 0..100 {
+        name = String::from_utf8_lossy(&home.run(&["restore"]).stdout).trim().to_string();
+        if name.starts_with("kartaro-") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    mcp.kill().unwrap();
+    mcp.wait().unwrap();
+    assert!(name.starts_with("kartaro-"), "{name}");
+
+    assert!(home.run(&["add", "Second", "-p", "api"]).status.success());
+    let out = home.run(&["restore", &name]);
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(text.contains(&format!("restored {name}")) && text.contains("before-restore-"), "{text}");
+    let list = String::from_utf8_lossy(&home.run(&["list", "-p", "api"]).stdout).to_string();
+    assert!(list.contains("First") && !list.contains("Second"), "{list}");
+
+    // A damaged database does not stop the restore.
+    for file in ["kartaro.db-wal", "kartaro.db-shm"] {
+        let _ = std::fs::remove_file(home.dir.join(file));
+    }
+    std::fs::write(home.dir.join("kartaro.db"), "x".repeat(8192)).unwrap();
+    let text = String::from_utf8_lossy(&home.run(&["restore", &name]).stdout).to_string();
+    assert!(text.contains("was damaged"), "{text}");
+    assert!(!home.run(&["restore", "no-such-backup"]).status.success());
+}
+
+/// The headless agent of the workflow test. It talks to `kartaro mcp` as a real agent does.
+const FAKE_AGENT: &str = r#"#!/bin/sh
+call() {
+  { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; sleep 1; } | "$KARTARO_BIN" mcp
+}
+case "$1" in
+  Hang*) echo $$ > "$KARTARO_HOME/pid"; sleep 60 ;;
+  Review*)
+    if [ -f "$KARTARO_HOME/reviewed" ]; then verdict=approve; else verdict=changes; touch "$KARTARO_HOME/reviewed"; fi
+    call review_task "{\"id\":\"api#1\",\"verdict\":\"$verdict\",\"comment\":\"see a.rs:1\"}" ;;
+  *)
+    call update_task '{"id":"api#1","status":"doing"}'
+    call update_task '{"id":"api#1","status":"review","code":{"none":true}}' ;;
+esac
+"#;
+
+#[test]
+fn work_runs_the_author_and_the_reviewer() {
+    use kartaro_core::{Actor, AgentChoice, Rule, RunState, Service, Status, Workflow};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let home = Home::new("work");
+    let agent = home.dir.join("fake.sh");
+    std::fs::write(&agent, FAKE_AGENT).unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        home.dir.join("config.toml"),
+        format!("[agent_commands.fake]\nheadless = \"{} {{prompt}}\"\n", agent.display()),
+    )
+    .unwrap();
+    let repo = home.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    home.ok_in(&repo, &["project", "add", "api"]);
+
+    let mut svc = Service::open(&home.dir.join("kartaro.db")).unwrap();
+    let rule = Rule { enabled: true, headless: true, choice: AgentChoice::of("fake"), ..Default::default() };
+    let mut wf = Workflow { work: rule.clone(), changes: rule.clone(), review: rule, ..Default::default() };
+    wf.review_rounds = 1;
+    svc.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    home.ok(&["add", "First", "-p", "api"]);
+
+    let mut work = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["work", "-p", "api"])
+        .env("KARTARO_HOME", &home.dir)
+        .env("KARTARO_BIN", env!("CARGO_BIN_EXE_kartaro"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !done() && start.elapsed() < Duration::from_secs(40) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        done().then_some(()).ok_or(what.to_string())
+    };
+    let runs = |r: &str| svc.task_detail(r).unwrap().runs;
+    // Work, review (changes), changes, review (approve).
+    let first = wait("the four runs", &|| {
+        let runs = runs("api#1");
+        runs.len() == 4 && runs.iter().all(|r| r.state == RunState::Done)
+    });
+
+    // The command ends at its next line, because nothing reads its output. The agent continues.
+    let mut lines = work.stdout.take().unwrap();
+    let mut line = [0; 17];
+    std::io::Read::read_exact(&mut lines, &mut line).unwrap();
+    assert_eq!(&line, b"waiting for cards");
+    drop(lines);
+
+    // An agent that dies gives a failed run.
+    wf.work.prompt = "Hang".into();
+    Service::open(&home.dir.join("kartaro.db")).unwrap().set_workflow(&Actor::Human, "api", wf).unwrap();
+    home.ok(&["add", "Second", "-p", "api"]);
+    let pid = home.dir.join("pid");
+    let started = wait("the second agent", &|| std::fs::read_to_string(&pid).is_ok_and(|p| p.ends_with('\n')));
+    if let Ok(pid) = std::fs::read_to_string(&pid) {
+        let _ = Command::new("kill").args(["-KILL", pid.trim()]).status();
+    }
+    let failed = wait("the failed run", &|| runs("api#2").first().is_some_and(|r| r.state == RunState::Failed));
+    let _ = work.kill();
+    let _ = work.wait();
+    let log = |id: i64| std::fs::read_to_string(home.dir.join(format!("runs/run-{id}.log"))).unwrap_or_default();
+    assert_eq!(first, Ok(()), "{:?}\n{}", runs("api#1"), log(1));
+    assert_eq!((started, failed), (Ok(()), Ok(())), "{:?}", runs("api#2"));
+    let task = svc.task_detail("api#1").unwrap();
+    assert_eq!(task.task.status, Status::Review);
+    assert_eq!(task.comment_list.len(), 2);
+    let error = home.error(&["run-exec", "1"]);
+    assert!(error.contains("does not wait for a start"), "{error}");
+}
+
+#[test]
+fn work_runs_the_agent_of_a_schedule() {
+    use kartaro_core::schedule::local_zone;
+    use kartaro_core::{Actor, AgentChoice, ScheduleAction, ScheduleDraft, ScheduleState, Service, Timing};
+    use std::time::{Duration, Instant};
+
+    let home = Home::new("schedule");
+    let config = "[agent_commands.fake]\nheadless = \"echo did {prompt}\"\n";
+    std::fs::write(home.dir.join("config.toml"), config).unwrap();
+    let repo = home.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    home.ok_in(&repo, &["project", "add", "api"]);
+    let mut svc = Service::open(&home.dir.join("kartaro.db")).unwrap();
+    let draft = ScheduleDraft {
+        name: "Logs".into(),
+        action: ScheduleAction::Agent { choice: AgentChoice::of("fake"), prompt: "the logs".into() },
+        timing: Timing::Every { hours: 1, start: 0 },
+        catch_up: true,
+        overlap: false,
+    };
+    let id = svc.save_schedule(&Actor::Human, "api", None, draft, &local_zone()).unwrap().id;
+    svc.run_schedule_now(&Actor::Human, id).unwrap();
+
+    let mut work = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["work", "-p", "api"])
+        .env("KARTARO_HOME", &home.dir)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while svc.schedule_runs(id).unwrap()[0].state.active() && start.elapsed() < Duration::from_secs(40) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    work.kill().unwrap();
+    work.wait().unwrap();
+    let run = svc.schedule_runs(id).unwrap().remove(0);
+    assert_eq!((run.state, run.reason.as_str()), (ScheduleState::Done, ""));
+    let log = std::fs::read_to_string(home.dir.join(format!("runs/schedule-{}.log", run.id))).unwrap();
+    assert_eq!(log, "did the logs\n");
+    let costs = home.ok(&["costs", "-p", "api", "--days", "7"]);
+    assert!(costs.starts_with("total  "), "{costs}");
+    assert!(costs.contains("\nsource\n  Schedules  ") && costs.contains("\nagents\n  fake  "), "{costs}");
+    home.ok_in(&home.dir, &["project", "add", "web"]);
+    assert_eq!(home.ok(&["costs", "-p", "web"]).trim(), "no agent ran");
+    // A run starts one time.
+    assert!(!home.error(&["schedule-exec", &run.id.to_string()]).is_empty());
+}
+
+#[test]
+fn doctor_changes_no_file_and_fails_on_an_error() {
+    let home = Home::new("doctor");
+    std::fs::write(home.dir.join("config.toml"), "not toml").unwrap();
+    let out = home.run(&["doctor"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stdout).contains("error config.toml:"), "{}", text(&out.stdout));
+    assert_eq!(std::fs::read_dir(&home.dir).unwrap().count(), 1);
 }

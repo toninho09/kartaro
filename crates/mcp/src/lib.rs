@@ -1,18 +1,27 @@
 //! kartaro-mcp: the MCP server for agents.
 //!
 //! The server talks stdio. It opens the same SQLite file as the GUI.
-//! Replies are compact text to keep the token cost low.
+//! Each reply has a compact text and the same data as structured content (M-29).
 
 mod format;
+mod output;
+mod schema;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Error, NewTask, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
-    WaitEnd, check, parse_priority, repo,
+    Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
+    MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
+    Verdict, WaitEnd, check, parse_priority, plan::MAX_SUMMARY_BYTES, repo,
 };
+use output::{
+    DecisionOut, DetailOut, FocusOut, MemoryOut, NoteSent, PlanOut, PlanSent, ProjectOut, ProjectsOut, Reply, TaskDone,
+    TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
+};
+use rmcp::handler::server::common::schema_for_output;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
 use serde::Deserialize;
@@ -33,30 +42,112 @@ fn wait_time(timeout_s: Option<u64>) -> Option<Duration> {
     }
 }
 
-type ToolResult = Result<String, String>;
+/// An error is only a text.
+type ToolResult<T> = Result<Reply<T>, String>;
 
 #[derive(Clone)]
 pub struct KartaroMcp {
     db_path: PathBuf,
     cwd: PathBuf,
     svc: Arc<Mutex<Service>>,
+    /// The projects whose memory this connection got already (P-43).
+    remembered: Arc<Mutex<HashSet<i64>>>,
+}
+
+/// Status accepted when creating a task.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CreateStatusArg {
+    Backlog,
+    Todo,
+}
+
+impl From<CreateStatusArg> for Status {
+    fn from(s: CreateStatusArg) -> Self {
+        match s {
+            CreateStatusArg::Backlog => Status::Backlog,
+            CreateStatusArg::Todo => Status::Todo,
+        }
+    }
+}
+
+/// Status accepted when updating a task (`awaiting_human` requires `ask_human`).
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStatusArg {
+    Backlog,
+    Todo,
+    Doing,
+    Review,
+    Done,
+    Archived,
+}
+
+impl From<UpdateStatusArg> for Status {
+    fn from(s: UpdateStatusArg) -> Self {
+        match s {
+            UpdateStatusArg::Backlog => Status::Backlog,
+            UpdateStatusArg::Todo => Status::Todo,
+            UpdateStatusArg::Doing => Status::Doing,
+            UpdateStatusArg::Review => Status::Review,
+            UpdateStatusArg::Done => Status::Done,
+            UpdateStatusArg::Archived => Status::Archived,
+        }
+    }
+}
+
+/// Verdict accepted by `review_task`.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictArg {
+    Approve,
+    Changes,
+}
+
+impl From<VerdictArg> for Verdict {
+    fn from(v: VerdictArg) -> Self {
+        match v {
+            VerdictArg::Approve => Verdict::Approve,
+            VerdictArg::Changes => Verdict::Changes,
+        }
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RememberArgs {
+    /// One decision or rule. Say when it applies.
+    #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
+    pub note: String,
+    /// Default: the current repo.
+    pub project: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryArgs {
+    /// Default: the current repo.
+    pub project: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NextArgs {
-    /// Search that limits the claim. Examples: `tag:auth`, `priority:<=P1`, `is:mine`. Empty = any ready task.
+    /// Limits the claim, with the search of list_tasks.
     pub query: Option<String>,
-    /// Project key. Leave empty to use the project of the current repo.
+    /// Default: the current repo.
     pub project: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ListArgs {
-    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `owner:claude`, free text. Empty = open tasks.
+    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `is:mine`, `owner:claude`, `tag:a OR tag:b`, `updated:<7d`, free text. Default: open tasks.
     pub query: Option<String>,
-    /// Project key. Leave empty for the current repo. Use `*` for all projects.
+    /// Default: the current repo. `*`: all projects.
     pub project: Option<String>,
-    /// Maximum number of tasks in the reply. The default is 200.
+    /// Default 200.
+    #[schemars(range(min = 1))]
     pub limit: Option<usize>,
 }
 
@@ -64,52 +155,106 @@ pub struct ListArgs {
 const LIST_LIMIT: usize = 200;
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct IdArg {
-    /// Task ID, for example `api#12`.
+    /// For example `api#12`.
     pub id: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct HeartbeatArgs {
-    /// Task ID, for example `api#12`.
-    pub reference: String,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LogArgs {
-    /// Task ID, for example `api#12`.
-    pub reference: String,
+    pub id: String,
     /// One short line of work, for example `make check: ok`.
+    #[schemars(length(min = 1))]
     pub text: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateArgs {
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub title: String,
-    /// Markdown.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub description: Option<String>,
     pub tags: Option<Vec<String>>,
-    /// P0 (highest) to P3. Empty counts as P2.
+    /// P0 (highest) to P3. Default P2.
     pub priority: Option<String>,
-    /// `todo` (default) or `backlog`.
-    pub status: Option<String>,
-    /// Task IDs this task waits on, for example `["api#3"]`.
+    /// Default `todo`.
+    pub status: Option<CreateStatusArg>,
+    /// The task IDs that must finish first.
     pub waits_on: Option<Vec<String>>,
-    /// The checklist steps.
+    #[schemars(length(max = MAX_STEPS))]
     pub steps: Option<Vec<StepArg>>,
-    /// The parent task, for example `api#3`. The new task is a subtask of it.
+    /// The ID of the parent task.
     pub parent: Option<String>,
-    /// Project key. Leave empty for the current repo.
+    /// Default: the current repo.
     pub project: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanArgs {
+    /// The number of the plan from your prompt.
+    pub plan: i64,
+    /// The decisions and the limits that all the tasks must follow, at most 4 KiB. Default: the last text.
+    #[schemars(length(max = MAX_SUMMARY_BYTES))]
+    pub summary: Option<String>,
+    /// The whole plan, in the order of the work.
+    #[schemars(length(min = 1, max = MAX_PLAN_ITEMS))]
+    pub tasks: Vec<PlanTaskArg>,
+}
+
+/// One task of a plan.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanTaskArg {
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
+    pub title: String,
+    /// Markdown: what to do and how to check it.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    /// P0 (highest) to P3. Default P2.
+    pub priority: Option<String>,
+    #[schemars(length(max = MAX_STEPS))]
+    pub steps: Option<Vec<String>>,
+    /// The positions in this list, from 1, of the tasks that must finish first.
+    pub waits_on: Option<Vec<usize>>,
+    /// The position of this task in the last draft or in get_plan. Absent for a new task.
+    pub was: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetPlanArgs {
+    /// The number of the plan from your prompt.
+    pub plan: i64,
 }
 
 /// One step of the checklist of a task.
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct StepArg {
     pub text: String,
-    /// `true` when the step is done.
     #[serde(default)]
     pub done: bool,
+}
+
+fn plan_item(arg: PlanTaskArg) -> Result<PlanItem, String> {
+    let priority = match arg.priority.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(p) => Some(parse_priority(p).map_err(err)?),
+    };
+    Ok(PlanItem {
+        title: arg.title,
+        description: arg.description.unwrap_or_default(),
+        tags: arg.tags.unwrap_or_default(),
+        priority,
+        steps: arg.steps.unwrap_or_default(),
+        waits_on: arg.waits_on.unwrap_or_default(),
+        was: arg.was,
+    })
 }
 
 impl From<StepArg> for Step {
@@ -119,14 +264,17 @@ impl From<StepArg> for Step {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateArgs {
-    /// Task ID, for example `api#12`.
+    /// For example `api#12`.
     pub id: String,
-    /// backlog, todo, doing, review, done, archived. `todo` gives the task back.
-    pub status: Option<String>,
-    /// Comment added in the same change. Max 16 KiB.
+    pub status: Option<UpdateStatusArg>,
+    /// Max 16 KiB.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub comment: Option<String>,
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub title: Option<String>,
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub description: Option<String>,
     /// Replaces all tags.
     pub tags: Option<Vec<String>>,
@@ -135,26 +283,32 @@ pub struct UpdateArgs {
     /// Replaces all dependencies.
     pub waits_on: Option<Vec<String>>,
     /// Replaces the whole checklist.
+    #[schemars(length(max = MAX_STEPS))]
     pub steps: Option<Vec<StepArg>>,
-    /// The parent task, for example `api#3`. An empty text removes the parent.
+    /// An empty text removes the parent.
     pub parent: Option<String>,
-    /// Local file paths to attach. Adds to the existing attachments. Max 10 MB each.
+    /// Local file paths to add, max 10 MB each.
     pub attachments: Option<Vec<String>>,
-    /// The code of the task for the human review. Send it with or before status review.
+    /// The code for the review: `commits`, or `branch` with `base`, or `none: true`.
     pub code: Option<CodeArg>,
+    /// The comment IDs of the line notes that you solved.
+    pub resolve_notes: Option<Vec<i64>>,
 }
 
 /// The code of a task: give `commits`, or `branch` with `base`, or `none: true`.
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CodeArg {
-    /// Only the commits of this task (SHAs, oldest or newest first). Use it when the branch has
-    /// other work.
+    /// The SHAs of this task only. Use it when the branch has other work.
+    #[schemars(length(min = 1))]
     pub commits: Option<Vec<String>>,
-    /// A branch whose commits after `base` are all the work of this task.
+    /// A branch with only the work of this task after `base`.
+    #[schemars(length(min = 1))]
     pub branch: Option<String>,
-    /// The base of `branch`, for example `main`. Needed with `branch`.
+    /// For example `main`.
+    #[schemars(length(min = 1))]
     pub base: Option<String>,
-    /// `true` when the task has no code (docs, research).
+    /// The task has no code (docs, research).
     pub none: Option<bool>,
 }
 
@@ -175,31 +329,46 @@ impl CodeArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct AskArgs {
-    /// Task ID. You must own it (status doing).
+#[serde(deny_unknown_fields)]
+pub struct ReviewArgs {
     pub id: String,
-    /// 1 to 4 questions. The human answers all of them at once.
+    pub verdict: VerdictArg,
+    /// The result of the review. For each problem, give the file, the line and what to change.
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
+    pub comment: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AskArgs {
+    pub id: String,
+    #[schemars(length(min = 1, max = MAX_QUESTIONS))]
     pub questions: Vec<QuestionArg>,
-    /// Seconds to wait for the answer, 0 to 300. 0 waits with no limit. Default 120.
+    /// Seconds. 0 waits with no limit. Default 120.
+    #[schemars(range(min = 0, max = MAX_WAIT_S))]
     pub timeout_s: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct QuestionArg {
-    /// Very short label, max 12 characters, for example "Auth" or "Approach".
+    /// A short label, for example "Auth".
+    #[schemars(length(max = MAX_HEADER_CHARS))]
     pub header: Option<String>,
-    /// The complete question. Give the context needed to decide. End it with a question mark.
+    /// The complete question, with the context needed to decide.
+    #[schemars(length(min = 1))]
     pub question: String,
-    /// 2 to 4 choices when there are clear choices; at most 4. Put your recommended choice first.
-    /// The human can always type another answer, so do not add an "Other" choice.
+    /// The clear choices, your recommended one first. The human can always type another answer.
+    #[schemars(length(max = MAX_OPTIONS))]
     pub options: Option<Vec<OptionArg>>,
-    /// The human can select more than one option. Needs 2 or more options.
     pub multi_select: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OptionArg {
     /// 1 to 5 words.
+    #[schemars(length(min = 1))]
     pub label: String,
     /// What this choice means, or its trade-offs.
     pub description: Option<String>,
@@ -225,45 +394,22 @@ impl From<QuestionArg> for Question {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WaitArgs {
-    /// Task ID.
     pub id: String,
-    /// Seconds to wait, 0 to 300. 0 waits with no limit. Default 120.
+    /// Seconds. 0 waits with no limit. Default 120.
+    #[schemars(range(min = 0, max = MAX_WAIT_S))]
     pub timeout_s: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WaitTasksArgs {
-    /// Task IDs to wait on, for example `["api#3", "api#7"]`.
+    #[schemars(length(min = 1))]
     pub ids: Vec<String>,
-    /// Seconds to wait, 0 to 300. 0 waits with no limit. Default 120.
+    /// Seconds. 0 waits with no limit. Default 120.
+    #[schemars(range(min = 0, max = MAX_WAIT_S))]
     pub timeout_s: Option<u64>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct UpdateCommentArgs {
-    /// Task ID, for example `api#12`.
-    pub id: String,
-    /// Comment ID from `get_task`, for example `3`.
-    pub comment_id: i64,
-    /// New text. Max 16 KiB.
-    pub body: String,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct CommentIdArgs {
-    /// Task ID, for example `api#12`.
-    pub id: String,
-    /// Comment ID from `get_task`, for example `3`.
-    pub comment_id: i64,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct AttachmentArgs {
-    /// Task ID, for example `api#12`.
-    pub id: String,
-    /// Attachment ID from `get_task`, for example `3`.
-    pub attachment_id: i64,
 }
 
 fn err(e: Error) -> String {
@@ -315,16 +461,12 @@ fn replace_mine(query: &str, agent: &str) -> String {
         .join(" ")
 }
 
-fn parse_status(s: Option<&str>) -> Result<Option<Status>, String> {
-    s.map(Status::parse).transpose().map_err(err)
-}
-
 impl KartaroMcp {
     pub fn new(db_path: PathBuf, cwd: PathBuf) -> Result<KartaroMcp, Error> {
         let mut svc = Service::open(&db_path)?;
         // Save the folder of the agent as the repo folder of its project, for "Run agent" (A-21).
         svc.remember_repo_path(&cwd)?;
-        Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)) })
+        Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)), remembered: Arc::default() })
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Service) -> Result<T, Error>) -> Result<T, String> {
@@ -332,8 +474,26 @@ impl KartaroMcp {
         f(&mut svc).map_err(err)
     }
 
+    /// The reply with a full task. The first task of a project in this connection also has the memory of the
+    /// project (P-43).
+    fn detail(&self, svc: &Service, reference: &str) -> Result<Reply<DetailOut>, Error> {
+        let d = svc.task_detail(reference)?;
+        let mut text = format::task_detail(&d);
+        let mut memory = None;
+        let mut seen = self.remembered.lock().unwrap_or_else(|p| p.into_inner());
+        if !seen.contains(&d.task.project_id) {
+            let notes = svc.memory(&d.task.project)?;
+            if !notes.is_empty() {
+                text += &format!("\n\n{}", format::memory(&d.task.project, &notes));
+                memory = Some(MemoryOut::new(&d.task.project, &notes));
+            }
+            seen.insert(d.task.project_id);
+        }
+        Ok(Reply::new(text, DetailOut { task: Some(TaskFull::from(&d)), memory, message: None }))
+    }
+
     /// Waits for the human answer on a separate connection, so the wait does not block other tools.
-    async fn wait(&self, id: String, timeout_s: Option<u64>) -> ToolResult {
+    async fn wait(&self, id: String, timeout_s: Option<u64>) -> ToolResult<DecisionOut> {
         let limit = wait_time(timeout_s);
         let path = self.db_path.clone();
         let reference = id.clone();
@@ -342,19 +502,21 @@ impl KartaroMcp {
         })
         .await
         .map_err(|e| format!("error: {e}"))??;
-        Ok(match end {
-            WaitEnd::Answer(question, answer) => format::decision(&id, &question, &answer),
+        let text = match &end {
+            WaitEnd::Answer(question, answer) => format::decision(&id, question, answer),
             WaitEnd::NoQuestion => format::no_question(&id),
             WaitEnd::Timeout => format!(
                 "no answer after {}s; {id} waits in awaiting_human; call wait_for_decision",
                 limit.unwrap_or_default().as_secs()
             ),
             WaitEnd::Left => format::left_awaiting_human(&id),
-        })
+        };
+        let data = DecisionOut::new(id, &end, &text);
+        Ok(Reply::new(text, data))
     }
 
     /// Waits until all the tasks changed status, or the limit. Uses a separate connection, like `wait`.
-    async fn wait_tasks(&self, ids: Vec<String>, timeout_s: Option<u64>) -> ToolResult {
+    async fn wait_tasks(&self, ids: Vec<String>, timeout_s: Option<u64>) -> ToolResult<WaitedOut> {
         if ids.is_empty() {
             return Err("give at least one task ID".into());
         }
@@ -377,12 +539,14 @@ impl KartaroMcp {
                 }
             }
             let end = limit.map(|limit| std::time::Instant::now() + limit);
+            let mut watch = svc.watch();
             let mut version = -1;
             loop {
                 if waiting.iter().all(|(_, _, new)| new.is_some()) {
                     break;
                 }
-                let v = svc.data_version().map_err(err)?;
+                let left = end.map(|end| end.saturating_duration_since(std::time::Instant::now()));
+                let v = svc.wait_change(&mut watch, version, left).map_err(err)?;
                 if v != version {
                     version = v;
                     for ((_, _, new), &(id, cursor)) in waiting.iter_mut().zip(&checkpoints) {
@@ -394,13 +558,12 @@ impl KartaroMcp {
                 if end.is_some_and(|end| std::time::Instant::now() >= end) {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(100));
             }
             Ok(waiting)
         })
         .await
         .map_err(|e| format!("error: {e}"))??;
-        Ok(format::waited_tasks(&results))
+        Ok(Reply::new(format::waited_tasks(&results), WaitedOut::new(&results)))
     }
 
     fn project(&self, svc: &Service, key: Option<&str>) -> Result<Project, Error> {
@@ -419,60 +582,63 @@ impl KartaroMcp {
 #[tool_router]
 impl KartaroMcp {
     #[tool(
-        description = "The task the human has open in the Kartaro GUI. Use it when the human says \"this task\" or asks what you think without a reference. Returns \"the human is looking at api#12\" or \"no card open\"."
+        description = "The task that the human has open in the Kartaro GUI. Use it when the human says \"this task\" without a reference.",
+        output_schema = schema_for_output::<FocusOut>()
     )]
-    async fn focus(&self) -> ToolResult {
+    async fn focus(&self) -> ToolResult<FocusOut> {
         // The socket read blocks. It runs on a thread, so the other tools continue.
         let path = kartaro_core::db::gui_socket_path();
         let reference = tokio::task::spawn_blocking(move || gui_focus_at(&path)).await.unwrap_or(None);
-        Ok(format::focus(reference.as_deref()))
+        Ok(Reply::new(format::focus(reference.as_deref()), FocusOut { id: reference }))
     }
 
     #[tool(
-        description = "List projects: key, open task count, linked repos. `*` marks the project of the current repo."
+        description = "List the projects. `*` marks the project of the current repo.",
+        output_schema = schema_for_output::<ProjectsOut>()
     )]
-    async fn list_projects(&self) -> ToolResult {
+    async fn list_projects(&self) -> ToolResult<ProjectsOut> {
         self.with(|svc| {
             let current = svc.resolve_project(&self.cwd)?.map(|p| p.id);
             let projects = svc.list_projects()?;
-            if projects.is_empty() {
-                return Ok("no projects".into());
-            }
-            Ok(projects
+            let list = projects.iter().map(|p| ProjectOut::new(p, Some(p.id) == current)).collect();
+            let lines: Vec<String> = projects
                 .iter()
                 .map(|p| {
                     let mark = if Some(p.id) == current { "*" } else { " " };
                     format!("{mark}{} \"{}\" open:{} repos:{}", p.key, p.name, p.open_tasks, p.repos.join(","))
                 })
-                .collect::<Vec<_>>()
-                .join("\n"))
+                .collect();
+            let text = if lines.is_empty() { "no projects".into() } else { lines.join("\n") };
+            Ok(Reply::new(text, ProjectsOut { projects: list }))
         })
     }
 
     #[tool(
-        description = "Claim the next task and move it to doing. Order: priority, then board order. Skips human-only and waiting tasks. An optional query limits the selection with the search syntax. Returns the full task."
+        description = "Claim the next ready task and move it to doing, by priority and board order. Returns the full task.",
+        output_schema = schema_for_output::<DetailOut>()
     )]
-    async fn next_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<NextArgs>) -> ToolResult {
+    async fn next_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<NextArgs>) -> ToolResult<DetailOut> {
         let agent = agent_name(&peer)?;
         let query = args.query.as_deref().map(str::trim).filter(|q| !q.is_empty()).unwrap_or("");
         let filter = replace_mine(query, &agent);
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
             match svc.next_task(&agent, p.id, &filter) {
-                Ok(Some(t)) => Ok(format::task_detail(&svc.task_detail(&t.reference)?)),
-                Ok(None) if query.is_empty() => Ok(format!("no task ready in {}", p.key)),
-                Ok(None) => Ok(format!("no task ready in {} for {query}", p.key)),
+                Ok(Some(t)) => self.detail(svc, &t.reference),
+                Ok(None) if query.is_empty() => Ok(DetailOut::no_task(format!("no task ready in {}", p.key))),
+                Ok(None) => Ok(DetailOut::no_task(format!("no task ready in {} for {query}", p.key))),
                 // A paused project and the WIP limit are replies, not errors, for the agent.
-                Err(e @ (Error::Paused(_) | Error::WipLimit { .. })) => Ok(e.to_string()),
+                Err(e @ (Error::Paused(_) | Error::WipLimit { .. })) => Ok(DetailOut::no_task(e.to_string())),
                 Err(e) => Err(e),
             }
         })
     }
 
     #[tool(
-        description = "List tasks, one line each. Uses the board search syntax. `is:mine` and `owner:me` mean tasks owned by you."
+        description = "List tasks, one line each.",
+        output_schema = schema_for_output::<TasksOut>()
     )]
-    async fn list_tasks(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ListArgs>) -> ToolResult {
+    async fn list_tasks(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ListArgs>) -> ToolResult<TasksOut> {
         let agent = agent_name(&peer)?;
         self.with(|svc| {
             let pid = match args.project.as_deref().map(str::trim) {
@@ -483,30 +649,70 @@ impl KartaroMcp {
             let query = replace_mine(query, &agent);
             let limit = args.limit.unwrap_or(LIST_LIMIT);
             let tasks = svc.list_tasks(pid, &query, Some(limit))?;
-            if tasks.is_empty() {
-                return Ok("no tasks".into());
-            }
+            let mut more = 0;
             let mut lines: Vec<String> = tasks.iter().map(format::task_line).collect();
             if lines.len() == limit {
                 // The list is cut: say how many tasks the query does not show.
-                let more = svc.count_tasks(pid, &query)?.saturating_sub(lines.len());
+                more = svc.count_tasks(pid, &query)?.saturating_sub(lines.len());
                 if more > 0 {
                     lines.push(format!("... {more} more; add a query"));
                 }
             }
-            Ok(lines.join("\n"))
+            let text = if lines.is_empty() { "no tasks".into() } else { lines.join("\n") };
+            let tasks = tasks.iter().map(TaskOut::from).collect();
+            Ok(Reply::new(text, TasksOut { tasks, more: i64::try_from(more).unwrap_or(i64::MAX) }))
         })
     }
 
-    #[tool(description = "Get one task with description and comments.")]
-    async fn get_task(&self, Parameters(args): Parameters<IdArg>) -> ToolResult {
-        self.with(|svc| Ok(format::task_detail(&svc.task_detail(&args.id)?)))
+    #[tool(
+        description = "Get one task with description and comments.",
+        output_schema = schema_for_output::<DetailOut>()
+    )]
+    async fn get_task(&self, Parameters(args): Parameters<IdArg>) -> ToolResult<DetailOut> {
+        self.with(|svc| self.detail(svc, &args.id))
     }
 
-    #[tool(description = "Create a task in todo or backlog.")]
-    async fn create_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CreateArgs>) -> ToolResult {
+    #[tool(
+        description = "Suggest one short note for the project memory: a decision of the human, or a rule that later tasks need and the repository does not say. The human accepts it. No passwords, task state or facts from the code.",
+        output_schema = schema_for_output::<NoteSent>()
+    )]
+    async fn remember(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<RememberArgs>,
+    ) -> ToolResult<NoteSent> {
         let actor = Actor::Agent(agent_name(&peer)?);
-        let status = parse_status(args.status.as_deref())?;
+        self.with(|svc| {
+            let p = self.project(svc, args.project.as_deref())?;
+            svc.add_note(&actor, &p.key, &args.note)?;
+            let text = format!("the note waits for the human in {}", p.key);
+            Ok(Reply::new(text.clone(), NoteSent { project: p.key, message: text }))
+        })
+    }
+
+    #[tool(
+        description = "Read the decisions and rules that the human accepted. The first task of a project already shows them.",
+        output_schema = schema_for_output::<MemoryOut>()
+    )]
+    async fn get_memory(&self, Parameters(args): Parameters<MemoryArgs>) -> ToolResult<MemoryOut> {
+        self.with(|svc| {
+            let p = self.project(svc, args.project.as_deref())?;
+            let notes = svc.memory(&p.key)?;
+            Ok(Reply::new(format::memory(&p.key, &notes), MemoryOut::new(&p.key, &notes)))
+        })
+    }
+
+    #[tool(
+        description = "Create a task in todo or backlog.",
+        output_schema = schema_for_output::<TaskReply>()
+    )]
+    async fn create_task(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<CreateArgs>,
+    ) -> ToolResult<TaskReply> {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let status = args.status.map(Status::from);
         let priority = match args.priority.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(p) => Some(parse_priority(p).map_err(err)?),
@@ -524,14 +730,20 @@ impl KartaroMcp {
                 steps: args.steps.unwrap_or_default().into_iter().map(Step::from).collect(),
                 parent: args.parent.filter(|p| !p.trim().is_empty()),
             };
-            Ok(format!("created {}", format::task_line(&svc.create_task(&actor, &p.key, new)?)))
+            let task = svc.create_task(&actor, &p.key, new)?;
+            Ok(TaskReply::reply(format!("created {}", format::task_line(&task)), &task))
         })
     }
 
     #[tool(
-        description = "Change a task and add a comment in one atomic call. Use status review when your work is done, with code: the commits of this task (also on a branch with other work), or branch and base. In a project linked to a repo, review needs new code or code none: true. When the project has a check command, the move to review runs it in your folder first; on a failure the task does not move and you get the end of the output. Use status todo to give the task back."
+        description = "Change a task and add a comment in one call. In a project linked to a repo, status review needs `code`. It runs the check command of the project first: on a failure the task does not move and you get the end of the output. Status todo gives the task back.",
+        output_schema = schema_for_output::<TaskReply>()
     )]
-    async fn update_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<UpdateArgs>) -> ToolResult {
+    async fn update_task(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<UpdateArgs>,
+    ) -> ToolResult<TaskReply> {
         let actor = Actor::Agent(agent_name(&peer)?);
         let priority = match args.priority.as_deref().map(str::trim) {
             None => None,
@@ -539,7 +751,9 @@ impl KartaroMcp {
             Some(p) => Some(Some(parse_priority(p).map_err(err)?)),
         };
         let up = TaskUpdate {
-            status: parse_status(args.status.as_deref())?,
+            // Only a human selects the agent of a card (P-41).
+            agent: None,
+            status: args.status.map(Status::from),
             comment: args.comment,
             title: args.title,
             description: args.description,
@@ -551,6 +765,7 @@ impl KartaroMcp {
             position: None,
             code: None,
             notes: Vec::new(),
+            resolve_notes: args.resolve_notes.unwrap_or_default(),
             parent: args.parent.map(|p| Some(p).filter(|p| !p.trim().is_empty())),
             check: None,
         };
@@ -560,10 +775,13 @@ impl KartaroMcp {
             Some(None) => Some(CodeChange::None),
             Some(Some(spec)) => {
                 let dir = self.cwd.clone();
-                let snap = tokio::task::spawn_blocking(move || repo::snapshot(&dir, &spec))
-                    .await
-                    .map_err(|e| format!("error: {e}"))?
-                    .map_err(err)?;
+                let last = self.with(|svc| svc.last_round_range(&args.id))?;
+                let read = move || {
+                    let mut snap = repo::snapshot(&dir, &spec)?;
+                    snap.since = last.and_then(|last| repo::since(&dir, &last, &snap));
+                    Ok::<_, Error>(snap)
+                };
+                let snap = tokio::task::spawn_blocking(read).await.map_err(|e| format!("error: {e}"))?.map_err(err)?;
                 Some(CodeChange::Round(snap))
             }
         };
@@ -591,36 +809,79 @@ impl KartaroMcp {
         self.with(|svc| {
             // The change and the files go in one transaction. A bad change changes nothing.
             let task = svc.update_task_with_files(&actor, &args.id, up, &files)?;
-            Ok(format::task_line(&task))
+            Ok(TaskReply::reply(format::task_line(&task), &task))
         })
     }
 
     #[tool(
-        description = "Renew the lease of a task you own. Call it while you work on a long task. Without a signal for 2 hours, the task shows a no-signal warning."
+        description = "Give the verdict of your code review. Only when Kartaro started you as the reviewer. approve: the human decides next. changes: the task goes back to the author if the project permits it, else it stays in review with your comment.",
+        output_schema = schema_for_output::<TaskReply>()
     )]
-    async fn heartbeat(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<HeartbeatArgs>) -> ToolResult {
+    async fn review_task(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<ReviewArgs>,
+    ) -> ToolResult<TaskReply> {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let verdict = Verdict::from(args.verdict);
+        self.with(|svc| {
+            let task = svc.review_task(&actor, &args.id, verdict, &args.comment)?;
+            Ok(TaskReply::reply(format::task_line(&task), &task))
+        })
+    }
+
+    #[tool(
+        description = "Send the draft of a plan. Only when Kartaro started you to plan. It creates no task: the human changes and approves the draft. A new call replaces the whole draft.",
+        output_schema = schema_for_output::<PlanSent>()
+    )]
+    async fn propose_plan(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<PlanArgs>,
+    ) -> ToolResult<PlanSent> {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let items = args.tasks.into_iter().map(plan_item).collect::<Result<Vec<_>, _>>()?;
+        self.with(|svc| {
+            let plan = svc.propose_plan(&actor, args.plan, args.summary.as_deref(), &items)?;
+            let task_count = plan.items.len();
+            let text = format!("plan {} has {task_count} tasks and waits for the human", plan.id);
+            Ok(Reply::new(text.clone(), PlanSent { plan: plan.id, task_count, message: text }))
+        })
+    }
+
+    #[tool(
+        description = "Read a plan with the changes and the comments of the human. Use it when the human asks for changes, or to see the whole plan of your task.",
+        output_schema = schema_for_output::<PlanOut>()
+    )]
+    async fn get_plan(&self, Parameters(args): Parameters<GetPlanArgs>) -> ToolResult<PlanOut> {
+        self.with(|svc| {
+            let plan = svc.plan(args.plan)?;
+            Ok(Reply::new(format::plan(&plan), PlanOut::from(&plan)))
+        })
+    }
+
+    #[tool(
+        description = "Add one short line to the work log of a task. As each write of the owner, it renews your claim: without a write for 2 hours, the task shows a warning.",
+        output_schema = schema_for_output::<TaskDone>()
+    )]
+    async fn log(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<LogArgs>) -> ToolResult<TaskDone> {
         let actor = Actor::Agent(agent_name(&peer)?);
         self.with(|svc| {
-            let t = svc.heartbeat(&actor, &args.reference)?;
-            Ok(format::heartbeat(&t.reference))
+            svc.add_log(&actor, &args.id, &args.text)?;
+            let text = format::logged(&args.id);
+            Ok(TaskDone::reply(args.id, text))
         })
     }
 
     #[tool(
-        description = "Add one short line to the work log of a task. Use it for the steps of the work, separate from comments. The log is append-only."
+        description = "Ask the human 1 to 4 questions about a task that you own in doing. Blocks until the answer or timeout_s. After the answer, the task is back in doing. On a timeout, call wait_for_decision.",
+        output_schema = schema_for_output::<DecisionOut>()
     )]
-    async fn log(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<LogArgs>) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer)?);
-        self.with(|svc| {
-            svc.add_log(&actor, &args.reference, &args.text)?;
-            Ok(format::logged(&args.reference))
-        })
-    }
-
-    #[tool(
-        description = "Ask the human 1 to 4 questions about a task you own (status doing), like a question tool of your harness. The task moves to awaiting_human and the human answers in the Kartaro board. Blocks until the answer or timeout_s (0 waits with no limit). After the answer, the task is back in doing. On timeout, the task stays in awaiting_human: call wait_for_decision."
-    )]
-    async fn ask_human(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<AskArgs>) -> ToolResult {
+    async fn ask_human(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<AskArgs>,
+    ) -> ToolResult<DecisionOut> {
         let agent = agent_name(&peer)?;
         let questions: Vec<Question> = args.questions.into_iter().map(Question::from).collect();
         let reference = self.with(|svc| Ok(svc.ask_human(&agent, &args.id, &questions)?.reference))?;
@@ -628,53 +889,19 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Wait for the human answer to your last ask_human. Returns the answer at once when the human already answered. Use it also after ask_human ended without the answer, for example when your client ended the call. Blocks up to timeout_s (0 waits with no limit). When the answer comes, the task is back in doing."
+        description = "Wait for the answer to your last ask_human, after a timeout or when your client ended that call. Returns at once when the human already answered.",
+        output_schema = schema_for_output::<DecisionOut>()
     )]
-    async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult {
+    async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult<DecisionOut> {
         self.wait(args.id, args.timeout_s).await
     }
 
     #[tool(
-        description = "Wait until all the tasks change status, or timeout_s (0 waits with no limit). Use it to wait on other tasks. One line for each task: `api#7 doing→review` or `api#7 timeout`."
+        description = "Wait until all the tasks change status, or timeout_s.",
+        output_schema = schema_for_output::<WaitedOut>()
     )]
-    async fn wait_for_tasks(&self, Parameters(args): Parameters<WaitTasksArgs>) -> ToolResult {
+    async fn wait_for_tasks(&self, Parameters(args): Parameters<WaitTasksArgs>) -> ToolResult<WaitedOut> {
         self.wait_tasks(args.ids, args.timeout_s).await
-    }
-
-    #[tool(
-        description = "Edit one of your note comments on a task. Use the comment id from get_task. Question and answer comments do not change."
-    )]
-    async fn update_comment(
-        &self,
-        peer: Peer<RoleServer>,
-        Parameters(args): Parameters<UpdateCommentArgs>,
-    ) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer)?);
-        self.with(|svc| {
-            let c = svc.update_comment(&actor, &args.id, args.comment_id, &args.body)?;
-            Ok(format::comment_changed(&args.id, c.id, "updated"))
-        })
-    }
-
-    #[tool(
-        description = "Delete one of your note comments on a task. Use the comment id from get_task. Question and answer comments do not change."
-    )]
-    async fn delete_comment(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CommentIdArgs>) -> ToolResult {
-        let actor = Actor::Agent(agent_name(&peer)?);
-        self.with(|svc| {
-            svc.delete_comment(&actor, &args.id, args.comment_id)?;
-            Ok(format::comment_changed(&args.id, args.comment_id, "deleted"))
-        })
-    }
-
-    #[tool(
-        description = "Delete an attachment of a task. Use the attachment id from get_task. Any agent can delete an attachment."
-    )]
-    async fn delete_attachment(&self, Parameters(args): Parameters<AttachmentArgs>) -> ToolResult {
-        self.with(|svc| {
-            svc.delete_attachment(&args.id, args.attachment_id)?;
-            Ok(format::attachment_deleted(&args.id, args.attachment_id))
-        })
     }
 }
 
@@ -693,8 +920,9 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
 }
 
 #[tool_handler(
+    router = schema::ROUTER,
     name = "kartaro",
-    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
+    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
 )]
 impl rmcp::ServerHandler for KartaroMcp {}
 
@@ -751,5 +979,6 @@ mod tests {
             "owner:\"claude code\" -owner:\"claude code\" tag:x"
         );
         assert_eq!(replace_mine("owner:claude", "claude"), "owner:claude");
+        assert_eq!(replace_mine("is:mine OR no:owner", "claude"), "owner:\"claude\" OR no:owner");
     }
 }

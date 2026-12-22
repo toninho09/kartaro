@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::Error;
+use crate::workflow::AgentChoice;
 
 /// The fixed columns of a board, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -21,6 +22,11 @@ pub enum Status {
 }
 
 impl Status {
+    /// `true` for `done` and `archived`: the card waits for no work.
+    pub fn finished(self) -> bool {
+        matches!(self, Status::Done | Status::Archived)
+    }
+
     pub const ALL: [Status; 7] = [
         Status::Backlog,
         Status::Todo,
@@ -248,6 +254,12 @@ pub struct Task {
     /// `true` when the latest code round has a passed check (P-29).
     #[serde(skip)]
     pub checked: bool,
+    /// The start of the last work log line. Only for a task in `doing` (G-109).
+    #[serde(skip)]
+    pub last_log: Option<String>,
+    /// The agent that the human selected for the card (P-41). `None`: the workflow decides.
+    #[serde(skip)]
+    pub agent: Option<AgentChoice>,
 }
 
 /// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).
@@ -328,6 +340,16 @@ pub struct Comment {
     /// The code line of a line note (M-21). `None` for a comment on the task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<LineRef>,
+    /// Who marked the line note as resolved, and when (P-58). `None`: the note is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<(String, i64)>,
+}
+
+impl Comment {
+    /// `true` for a line note that nobody resolved (P-58).
+    pub fn open_note(&self) -> bool {
+        self.note.is_some() && self.resolved.is_none()
+    }
 }
 
 /// The answer of the question comment `question_id`: the first `answer` comment after it
@@ -494,6 +516,17 @@ pub struct TaskDetail {
     pub rounds: Vec<CodeRound>,
     /// The subtasks, in board order (P-30).
     pub subtasks: Vec<Task>,
+    /// The runs of the workflow, newest first (P-32).
+    pub runs: Vec<crate::Run>,
+    /// The plan that made the task (P-37).
+    pub plan: Option<crate::plan::PlanContext>,
+    /// The time and the tokens of each run, by the ID of the run (P-40).
+    pub spent: std::collections::HashMap<i64, crate::Spent>,
+    /// The use of all the agents of the card: the runs and "Run agent" (P-52).
+    pub total_spent: crate::Spent,
+    /// The last conversation of "Run agent" (P-45).
+    #[serde(skip)]
+    pub conversation: Option<crate::AgentSession>,
 }
 
 /// One item of the inbox (the "Waiting for me" feed, G-64): a task that waits for a human
@@ -573,6 +606,10 @@ pub struct CodeSnapshot {
     pub patch: Option<String>,
     /// The images of the round, in the order of `files`.
     pub images: Vec<CodeImage>,
+    /// The commits before and at the end of the code. `None` when the commits are not one chain.
+    pub range: Option<(String, String)>,
+    /// The changes since the last round (`repo::since`). `None`: not known.
+    pub since: Option<String>,
 }
 
 impl CodeSnapshot {
@@ -584,6 +621,7 @@ impl CodeSnapshot {
 
 /// The code change of an update.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant, reason = "an update has one value and does not live long")]
 pub enum CodeChange {
     /// Add this snapshot as the next round.
     Round(CodeSnapshot),
@@ -611,6 +649,9 @@ pub struct CodeRound {
     /// `true` when the round has one patch of all the commits together.
     #[serde(skip)]
     pub combined: bool,
+    /// `true` when Kartaro knows the changes since the last round (P-58).
+    #[serde(skip)]
+    pub since: bool,
     pub created_at: i64,
     /// The seconds of the check that passed before the move to review (P-29). `None` = no check.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -624,6 +665,8 @@ pub struct CodePatches {
     pub combined: Option<String>,
     /// The patch of each commit, in the order of `CodeRound::commits`.
     pub commits: Vec<String>,
+    /// The changes since the last round, without the changes that a rebase brought (P-58).
+    pub since: Option<String>,
 }
 
 /// The side of a diff line: the old file or the new file.
@@ -703,7 +746,7 @@ pub const MAX_CODE_ROUND_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 pub fn size_text(size: i64) -> String {
     if size < 1024 {
         format!("{size} B")
-    } else if size < 1024 * 1024 {
+    } else if size <= 1023 * 1024 {
         format!("{} KB", (size + 1023) / 1024)
     } else {
         format!("{:.1} MB", size as f64 / (1024.0 * 1024.0))
@@ -750,16 +793,22 @@ pub struct ActivityItem {
 }
 
 impl ActivityItem {
-    /// One line, for example `pi moved api#12 todo→doing · 2h ago` (G-44).
-    pub fn line(&self, now: i64) -> String {
-        let text = match self.kind.as_str() {
-            "moved" => format!("{} moved {} {}→{}", self.author, self.reference, self.old_value, self.new_value),
+    /// One line without the age, for example `pi moved api#12 Todo→Doing` (G-44).
+    pub fn text(&self) -> String {
+        let status = |s: &str| Status::parse(s).map_or_else(|_| s.to_string(), |s| s.label().to_string());
+        match self.kind.as_str() {
+            "moved" => format!(
+                "{} moved {} {}→{}",
+                self.author,
+                self.reference,
+                status(&self.old_value),
+                status(&self.new_value)
+            ),
             "changed" => format!("{} changed {} on {}", self.author, self.field, self.reference),
             "question" => format!("{} asks you on {}", self.author, self.reference),
             "answer" => format!("{} answered on {}", self.author, self.reference),
             _ => format!("{} commented on {}", self.author, self.reference),
-        };
-        format!("{text} · {} ago", age(self.created_at, now))
+        }
     }
 }
 
@@ -843,8 +892,12 @@ pub struct TaskUpdate {
     pub code: Option<CodeChange>,
     /// The line notes of a review (M-21). Each note becomes one comment.
     pub notes: Vec<LineNote>,
+    /// The comment IDs of the line notes that are resolved now (P-58).
+    pub resolve_notes: Vec<i64>,
     /// The parent task (P-30). `Some(None)` removes the parent.
     pub parent: Option<Option<String>>,
+    /// The agent of the card (P-41). Only a human can set it. `Some(None)`: the workflow decides.
+    pub agent: Option<Option<AgentChoice>>,
     /// The seconds of a passed check (P-29). Only the MCP server sets this, after it runs the check.
     pub check: Option<u32>,
 }
@@ -863,7 +916,9 @@ impl TaskUpdate {
             && self.position.is_none()
             && self.code.is_none()
             && self.notes.is_empty()
+            && self.resolve_notes.is_empty()
             && self.parent.is_none()
+            && self.agent.is_none()
     }
 
     /// `true` when the update has a comment and no other change.
@@ -1074,6 +1129,7 @@ mod tests {
             created_at: id,
             edited_at: None,
             note: None,
+            resolved: None,
         }
     }
 

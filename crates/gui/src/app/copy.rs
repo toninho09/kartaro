@@ -169,6 +169,7 @@ mod tests {
             waits_on: vec!["api#3".into()],
             parent: None,
             children: (0, 0),
+            last_log: None,
             waiting: false,
             comments: 0,
             created_at: 0,
@@ -178,6 +179,7 @@ mod tests {
             lease_at: None,
             code_stat: None,
             checked: false,
+            agent: None,
         }
     }
 
@@ -193,6 +195,7 @@ mod tests {
             created_at,
             edited_at: None,
             note: None,
+            resolved: None,
         }
     }
 
@@ -205,6 +208,11 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
+            plan: None,
+            spent: Default::default(),
+            total_spent: Default::default(),
+            conversation: None,
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -229,6 +237,11 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
+            plan: None,
+            spent: Default::default(),
+            total_spent: Default::default(),
+            conversation: None,
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -244,6 +257,11 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
+            plan: None,
+            spent: Default::default(),
+            total_spent: Default::default(),
+            conversation: None,
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -285,6 +303,11 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
+            plan: None,
+            spent: Default::default(),
+            total_spent: Default::default(),
+            conversation: None,
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -326,6 +349,11 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
+            plan: None,
+            spent: Default::default(),
+            total_spent: Default::default(),
+            conversation: None,
             logs: vec![kartaro_core::WorkLogEntry {
                 id: 1,
                 author_kind: "agent".into(),

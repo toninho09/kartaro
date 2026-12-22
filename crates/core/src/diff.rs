@@ -32,23 +32,65 @@ fn chunk_paths(chunk: &str) -> (String, Option<String>) {
             break;
         }
         if let Some(p) = line.strip_prefix("rename from ").or_else(|| line.strip_prefix("copy from ")) {
-            from = Some(p.to_string());
+            from = Some(unquote(p));
         } else if let Some(p) = line.strip_prefix("rename to ").or_else(|| line.strip_prefix("copy to ")) {
-            to = Some(p.to_string());
-        } else if let Some(p) = line.strip_prefix("+++ b/") {
-            to.get_or_insert_with(|| p.to_string());
-        } else if let Some(p) = line.strip_prefix("--- a/") {
-            from.get_or_insert_with(|| p.to_string());
+            to = Some(unquote(p));
+        } else if let Some(p) = line.strip_prefix("+++ ").and_then(|p| side_path(p, "b/")) {
+            to.get_or_insert(p);
+        } else if let Some(p) = line.strip_prefix("--- ").and_then(|p| side_path(p, "a/")) {
+            from.get_or_insert(p);
         }
     }
     // Without a rename, the header is `a/<path> b/<path>` with the same path two times.
     let same = || {
         let half = header.len().saturating_sub(1) / 2;
-        header.get(2..half).unwrap_or(header).to_string()
+        header.get(..half).and_then(|p| side_path(p, "a/")).unwrap_or_else(|| header.to_string())
     };
     let path = to.unwrap_or_else(same);
     let old = from.filter(|f| *f != path);
     (path, old)
+}
+
+/// The path of a `---` or `+++` line without its prefix. Git adds a tab after a path with a space.
+/// `None` for `/dev/null`.
+fn side_path(text: &str, prefix: &str) -> Option<String> {
+    unquote(text.strip_suffix('\t').unwrap_or(text)).strip_prefix(prefix).map(String::from)
+}
+
+/// The path that git wrote. Git puts a path with `"`, `\` or a control character in quotes, with
+/// the escapes of C.
+fn unquote(text: &str) -> String {
+    let Some(inner) = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')) else { return text.to_string() };
+    let mut out = Vec::with_capacity(inner.len());
+    let mut bytes = inner.bytes().peekable();
+    while let Some(b) = bytes.next() {
+        if b != b'\\' {
+            out.push(b);
+            continue;
+        }
+        match bytes.next() {
+            Some(b'a') => out.push(7),
+            Some(b'b') => out.push(8),
+            Some(b't') => out.push(b'\t'),
+            Some(b'n') => out.push(b'\n'),
+            Some(b'v') => out.push(11),
+            Some(b'f') => out.push(12),
+            Some(b'r') => out.push(b'\r'),
+            // One byte as three octal digits.
+            Some(d @ b'0'..=b'7') => {
+                let mut value = u32::from(d - b'0');
+                for _ in 0..2 {
+                    if let Some(d) = bytes.next_if(|d| (b'0'..=b'7').contains(d)) {
+                        value = value * 8 + u32::from(d - b'0');
+                    }
+                }
+                out.push(value as u8);
+            }
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
@@ -81,5 +123,12 @@ Binary files a/logo.png and b/logo.png differ
         );
         assert_eq!(chunks.iter().map(|(_, t)| *t).collect::<String>(), PATCH);
         assert_eq!(chunk_paths(chunks[1].1).1.as_deref(), Some("old name.txt"));
+    }
+
+    #[test]
+    fn git_quotes_a_path_with_the_escapes_of_c() {
+        assert_eq!(unquote("plain"), "plain");
+        assert_eq!(unquote(r#""a\tb\n\"c\\\303\251""#), "a\tb\n\"c\\é");
+        assert_eq!(unquote(r#""\a\b\v\f\r""#), "\u{7}\u{8}\u{b}\u{c}\r");
     }
 }

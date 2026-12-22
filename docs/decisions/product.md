@@ -8,7 +8,7 @@
 
 ## P-02 — macOS only in v1
 
-- **Date**: 2026-12-19 · **Status**: Accepted
+- **Date**: 2026-12-19 · **Status**: Changed by G-95
 - **Decision**: v1 supports only macOS.
 - **Reason**: Smaller scope. Notifications and the GPUI platform code are tested on one OS.
 - **Consequence**: `mac-notification-sys` and `gpui_platform` macOS code. No Linux or Windows build.
@@ -186,3 +186,194 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The last status is `archived` (label "Archived") in the database, MCP, the CLI and the search (`status:archived`). Migration 24 changes the tasks and the status history, and makes the status triggers again. The input accepts only `archived`; `closed` gives `unknown status`. Only the load of `config.toml` accepts `closed` (a serde alias), and the load changes `status:closed` in the saved filters to `status:archived`. Without the alias, an old `config.toml` becomes `config.toml.bad` and the user loses the settings.
 - **Reason**: Decision of the human (2026-12-21). The last column is an archive of old cards, not a second Done.
+
+## P-32 — Workflow: a card that moves starts an agent
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: Each project has three rules: `work`, `changes` and `review` ([rule 19](../business-rules.md#19-workflow)). Each rule selects the agent, the mode and the prompt. The board and `kartaro work` start the agents. The state of the card decides, not the event. A failed run does not start again alone. The moves of agents also start runs, with a limit for each card that starts again at a move by a human. A reviewer can send a card back for the number of rounds of the project (default 0). A human gives the final approval.
+- **Reason**: Decision of the human (2026-12-21). The human moves cards and does not start each agent. The decision by state also covers the moves while Kartaro was closed, and the event feed is pruned.
+
+## P-33 — A git worktree for each card
+
+- **Date**: 2026-12-21 · **Status**: Changed (P-34 adds the merge and the deletion of the branch)
+- **Decision**: The concurrency of a project is one agent at a time (default), many agents in the same folder, or one worktree for each card. Kartaro makes the folder and the branch `kartaro/<key>-<number>`. In `done`, it removes the folder and keeps the branch; it does not merge and does not use `--force`. A card does not start while the branch of a dependency is not merged. Rule 10 of `AGENTS.md` (no worktrees) is for the development of Kartaro, not for this function.
+- **Reason**: Decision of the human (2026-12-21). Agents that work at the same time need separate folders. Without the merge check, an agent works without the code that it depends on.
+
+## P-34 — Merge of the branch when the human approves
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A human can merge the branch of a card in review. The human selects the target and the type (merge commit or squash). A conflict changes nothing, and the human can send the card back to the agent. The branch is deleted by default. The workflow has a base branch for new worktrees. Kartaro does not push. This changes P-33: Kartaro now merges, and it deletes a branch when the human asks.
+- **Reason**: Decision of the human (2026-12-22). With worktrees, each approved card needed a merge by hand, and the next cards waited for it. `git merge-tree` finds a conflict before a file changes.
+
+## P-35 — Plan with an agent, with a draft
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The human gives a goal, and an agent in a terminal writes a draft of the cards. The board gets the cards only after the human approves the draft. All the cards are created in one transaction. There is no headless mode.
+- **Reason**: Decision of the human (2026-12-22). To write each card by hand is slow. With the workflow on, a card in Todo starts an agent, thus the human must see the plan first.
+
+## P-36 — The changes of the human in a plan stay
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro saves the changes and the comments of the human in a draft, apart from the draft of the agent. A request for changes sends that draft to the agent. The next draft replaces the changes only when the agent got all of them. The human can leave out cards.
+- **Reason**: Request of the human (2026-12-22). The changes were lost when the dialog closed, and the agent did not know them.
+
+## P-37 — The cards of a plan know the plan
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A plan has a summary with the decisions for all the cards. The approval keeps the final draft in the plan and the position of each card. `get_task` shows the goal, the summary and the position. A card with no description gives a warning, not an error.
+- **Reason**: Request of the human (2026-12-22). A different agent does each card, and it did not know the goal or the decisions of the conversation.
+
+## P-38 — Tab "Plans" with the progress
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Each project has the tab "Plans" next to the board. An approved plan stays there and shows its real cards in stages. The progress comes from the cards; no state of the progress is in the database.
+- **Reason**: Decision of the human (2026-12-22). A plan disappeared after the approval, so nobody could see how far the goal was. A saved state can differ from the cards.
+
+## P-39 — An agent continues its conversation
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro saves the conversation ID of each agent that the workflow or a plan starts. After a stop, "Continue" starts the CLI in the same conversation and "Start over" makes a new one. An answer of the human also continues the conversation. Claude Code and Pi get an ID from Kartaro. For OpenCode, Antigravity CLI and Codex, Kartaro finds the ID in the files of the CLI. It saves an ID only when exactly one conversation fits. A failed continue does not start a new conversation by itself.
+- **Reason**: Decision of the human (2026-12-22). An agent that stopped lost all that it knew. A real test (2026-12-22) continued Claude Code, Pi, OpenCode and Antigravity CLI. A wrong conversation is worse than a new one. The files of the CLIs are internal, so Kartaro only reads them and works without them.
+
+## P-40 — The time, the tokens and the cost of the agents
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro reads the use of each conversation of the workflow and the plans from the files of the CLI. The card, the plan and the view "Agents" show it. Input, output and cache are separate. The cost is only what the CLI reports. Missing numbers show as "not reported" or with a `+`.
+- **Reason**: Decision of the human (2026-12-22). Nobody could see what a card or an agent costs. The cache is most of the tokens, so one sum would be misleading. An own price table gets old. A continued conversation has cumulative numbers, so the new numbers replace the old ones.
+- **Change** (2026-12-22): P-52 adds the total of a project, and counts "Run agent" and the agents of the schedules.
+
+## P-41 — The agent for each card
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The list "Agents by card" of a project selects an agent and a model by tag, by priority, or by both. The first row that matches wins. The human can also select the agent and the model of one card, and this choice wins. The choices are for the author (`work` and `changes`), not for the reviewer. Each stage also has a model. Only a human changes these values.
+- **Reason**: Decision of the human (2026-12-22). A small card does not need the most expensive model. The value decides which command runs on the computer of the human, so an agent must not change it. A model that the command cannot take stops the run, because a run with a different model would be a surprise.
+
+## P-42 — The check before a merge
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Before a merge, the check command of the project runs on the merged code. A failure stops the merge. The human can send the card back to the agent or merge anyway. The check runs in the worktree of the card, not in a new folder.
+- **Reason**: Decision of the human (2026-12-22). Two cards can pass alone and fail together. The target branch must not move before the result is known. A new folder has no build files, so a check there is slow or fails.
+- **Change** (2026-12-22): Changes in the worktree after the check go to `git stash`. Before, `git reset --hard` and `git clean` removed them. A user or an agent CLI that is still open can edit the folder during the check, and that work was lost.
+
+## P-43 — The memory of a project
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Each project has short notes that all its agents read. An agent suggests a note, and the human accepts, changes or discards it. The human can also write a note. A note has at most 1000 characters and the memory at most 8 KiB.
+- **Reason**: Decision of the human (2026-12-22). Agents asked the same questions again. A wrong note goes to all the agents, so the human accepts each one. The limits keep the token cost low.
+
+## P-44 — The defaults, the profile and the effort of the agents
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Settings has a default agent, and a profile, a model and an effort for each CLI. The plan, the stages of the workflow, "Agents by card" and the card can select other values. "Run agent" uses only the defaults. A run saves its values at the start. The lists of the models come from the CLI, and the custom agent has an optional list of the user.
+- **Reason**: Decision of the human (2026-12-22). A model name is for one CLI only, so one default for all the CLIs has no use. The human wants to send the reviews to an agent that they made in OpenCode. Such a profile can have its own model, so the default model must not replace it.
+
+## P-45 — Continue the conversation of "Run agent"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro saves the conversation of "Run agent" on a task. After the agent ends, the task shows "Continue", which opens the conversation in a terminal in Kartaro and sends no prompt. The task keeps only the last conversation. Its use does not count in the usage of the agents.
+- **Reason**: Request of the human (2026-12-22). A closed terminal lost the conversation. The human started this agent, so the human writes the next message. The script of the run saves the end, because Kartaro does not see the process in an external terminal. The script does not trap signals: a trap kept the agent alive after its terminal closed. The dispatcher finds a script that stopped with its process ID.
+- **Change** (2026-12-22): The use of "Run agent" counts (P-52).
+
+## P-46 — Cursor CLI
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Cursor CLI is an agent of Kartaro, with the binary `cursor-agent`. Its installer also makes the name `agent`, which is too general. Kartaro selects the ID of a conversation (`--new-session-id`) and continues it with `--resume`. The effort goes into the model: `'<model>[effort=high]'`. "Connect" writes `~/.cursor/mcp.json`, because the CLI has no `mcp add`. The headless command has `--trust`, but not `--force`.
+- **Reason**: Request of the human (2026-12-22). Without `--trust`, a headless run stops in each new folder, for example a worktree. `--force` allows all the commands: only the user can decide that, in Settings → Agents.
+- **Consequence**: In a headless run, Cursor CLI refuses the tools that its permissions do not allow. The guide shows the permission for Kartaro. Kartaro does not show the tokens and the cost of Cursor CLI.
+
+## P-47 — Schedules of a project
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A schedule creates a card or runs a headless agent with no card ([rule 23](../business-rules.md#23-schedules-of-a-project)). The time is one time, days of the week, an interval or a cron expression. A late start and an overlap are options of each schedule. An agent of a schedule uses a slot of the workflow. A paused project gets cards, but no agents. Only humans change the schedules.
+- **Reason**: Request of the human (2026-12-22), who selected these rules. The dispatcher of the workflow already looks at the board at short intervals, so no new process is necessary.
+- **Consequence**: Nothing starts when the board and `kartaro work` are closed. The time and the cost of these agents are not in "Usage".
+- **Change** (2026-12-22): The use of the agents of a schedule counts (P-52), for the starts after this change.
+
+## P-48 — An interval has a start
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A schedule each N hours counts from a start that the human selects, not from the last start. Migration 38 uses the next start of the old schedules as their start.
+- **Reason**: The human could not select the time when an interval starts. With a fixed start, a late start does not move the next times.
+
+## P-49 — Rules after the review
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The text of the human replaces the text of an agent when both change the same field of a card. The worktree of a finished card goes away with the files that git ignores. An agent can move a card from `backlog` to `doing` when the human asks for it.
+- **Reason**: Decision of the human (2026-12-22), after a review of the code found these cases. The code did this already.
+
+## P-50 — The end of a cancelled agent and the old stash entries
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro kills a cancelled headless agent that does not end in 10 seconds. Kartaro deletes the changes that the check of a merge put in `git stash` after 7 days. The human can change the two times in Settings → Agents, or in `config.toml` (`stop_grace_s`, `merge_stash_days`).
+- **Reason**: Decision of the human (2026-12-22). An agent that ignores `SIGTERM` worked for ever. The stash entries had no end.
+- **Consequence**: The slot is free at the cancel, so another agent can start before the old process ends. This time is now short.
+
+## P-51 — A headless run keeps its slot until its process ends
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A headless run is `done` only when its card is complete and its process ended. A terminal run does not change: its slot is free when the card is complete.
+- **Reason**: Decision of the human (2026-12-22). The agent can still write in the folder after its last move of the card, and the next agent started in the same folder.
+- **Consequence**: An agent that does not end keeps the next card and the merge of its card waiting. The human stops it in the view "Agents" (G-120).
+
+## P-52 — The costs of a project
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Each project has the total time, tokens and cost of all the agents that Kartaro started: the workflow, the plans, "Run agent" and the schedules. The tab "Costs" and `kartaro costs` show it. The cards on the board, the cards of a plan and the list of the plans show their cost. The use stays in the total when the card, the plan or the schedule is deleted. There is no limit and no warning.
+- **Reason**: Decision of the human (2026-12-22). A total without "Run agent" and the schedules is less than the real cost. Kartaro deletes the old starts of a schedule, so their use must not go with them. Some CLIs do not report a cost, so a limit is not reliable.
+- **Consequence**: The CLI gives only the total of a conversation, so all its use counts on the day of its start. There is no list by model: a conversation does not save its model.
+
+## P-53 — Cleanup of old content and a size limit
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Settings → Storage deletes the cards that are archived for more than 30, 90 or 180 days, the files that no card uses, and the scripts and logs of the agents that ended. The human sees the numbers first and clicks two times. Above a size limit (default 1 GB), Kartaro shows a message and deletes nothing.
+- **Reason**: Decision of the human (2026-12-22). Nothing removed the files in `runs/`, and the archived cards had no end.
+- **Consequence**: The worktrees do not count for the limit, because the cleanup cannot remove them. The files of deleted attachments are in no backup.
+
+## P-54 — Search: `OR`, ages, cost and runs
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `OR` joins the two terms next to it, before AND. There are no parentheses. `created:` and `updated:` accept an age, for example `<7d`. `cost:` compares the dollars of a card, and `run:` the state of its last run.
+- **Reason**: The human approved the plan (2026-12-22). Kartaro puts terms before a query (`status:awaiting_human <query>`), so a weak `OR` would show cards that are not in the view.
+- **Consequence**: The word `OR` in capital letters needs quotes to be text, also in a saved filter.
+
+## P-55 — Budget of a card and of a day
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The workflow of a project has a limit in dollars and in tokens for a card and for a day. At a limit, the agents at work continue and no new run or schedule starts. All the conversations count, but "Run agent" and the plans are not blocked.
+- **Reason**: Decision of the human (2026-12-22). Claude Code gives its cost only at the end, and a stopped process gives none, so a stop in the middle loses work and the cost.
+- **Consequence**: The use can go above the limit. A conversation counts on the day of its start, as in "Costs".
+
+## P-56 — A run waits for the usage limit of its CLI
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A headless Claude Code that ends at its usage limit goes back to the queue and continues its conversation after the reset. The other agents of this CLI wait too. There is no change to a different agent.
+- **Reason**: Decision of the human (2026-12-22). The conversation file has the time of the reset (`quotaLimits.resetsAt`).
+- **Consequence**: The other CLIs fail as before: their format is not known. In a shared folder, the waiting run keeps its slot.
+
+## P-57 — Quiet agents and a time limit
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The board warns about a headless run with no activity for 15 minutes and does not stop it. A time limit for each project, off by default, stops a headless agent.
+- **Reason**: Decision of the human (2026-12-22). A long build looks the same as an agent that hangs.
+- **Consequence**: Gemini CLI and Antigravity CLI give few signs, so they can give a wrong warning.
+
+## P-58 — Changes since the last round and resolved notes
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A code round keeps the changes since the round before it, without the changes that a rebase brings. A line note is open or resolved. The human and the owner agent resolve it; only the human opens it again. An open note does not stop the approval.
+- **Reason**: Decision of the human (2026-12-22). In a second review, the human must read only what changed.
+- **Consequence**: Rounds from before this decision have no such changes. The notes from before are open.
+
+## P-59 — Warning of conflicts between cards
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: With worktrees, a card shows the other cards that have a git conflict with it (strong) or change the same files (weak). Nothing is blocked.
+- **Reason**: Decision of the human (2026-12-22). A conflict that shows only at the merge is late.
+- **Consequence**: The result can be 30 seconds old. A conflict from a rename, with no file in common, does not show.
+
+## P-60 — The other CLIs get the limits, the tokens and "Continue"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: P-56 applies to all the CLIs of the list when they give the time of the reset. Claude Code and Codex have one limit for the account; the others have one for each model. Kartaro also reads the tokens of Antigravity CLI and Gemini CLI, and the conversations of OpenCode 2 and Gemini CLI.
+- **Reason**: The human wants the same functions for all the official CLIs, when possible (2026-12-22). OpenCode and Pi use many providers, so a limit of one model must not stop the others.
+- **Consequence**: Antigravity CLI, Gemini CLI and Cursor CLI only print the limit, so a new text of the CLI can hide it: then the run fails as before. Cursor CLI and custom agents still give no tokens.

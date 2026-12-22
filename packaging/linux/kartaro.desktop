@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Kartaro
+GenericName=Kanban board
+Comment=Kanban board for humans and AI agents
+Exec=kartaro
+Icon=kartaro
+Terminal=false
+Categories=Development;ProjectManagement;
+Keywords=kanban;board;tasks;agents;mcp;
+StartupNotify=true
+StartupWMClass=kartaro

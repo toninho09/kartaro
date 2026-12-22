@@ -2,7 +2,7 @@
 
 use std::io::Read;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Event, NewTask, Project, Service, Status, TaskUpdate, civil_time, db, parse_priority,
-    repo,
+    Actor, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service, Spent, Status, TaskUpdate, backup,
+    civil_time, config, connect, db, dispatch, doctor, parse_priority, repo, schedule, usage,
 };
 
 #[derive(Parser)]
@@ -24,7 +24,7 @@ struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "PATH")]
     screenshot: Option<std::path::PathBuf>,
-    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette`, `terminal` (a new terminal), or `<task>@<path>` to show the image `path` of the code round large.
+    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `palette`, `terminal` (a new terminal), or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
     open: Option<String>,
@@ -62,6 +62,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Check the data, git, the agent CLIs and the projects. It changes nothing.
+    Doctor,
     /// Run the MCP server on stdio (agents start this).
     Mcp,
     /// Add a task.
@@ -107,6 +109,15 @@ enum Cmd {
         /// List tasks from all active projects.
         #[arg(long)]
         all: bool,
+    },
+    /// Print the time, the tokens and the cost of the agents of a project.
+    Costs {
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// Only the last N days, with today. Default: all the time.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..=36500))]
+        days: Option<i64>,
     },
     /// Move a task to another status.
     Move {
@@ -180,6 +191,26 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Put a backup in the database. Without a name, list the backups.
+    Restore {
+        /// The name of a backup, for example kartaro-2026-12-21.
+        name: Option<String>,
+    },
+    /// Start the headless agents of the workflows and the schedules. Runs until Ctrl+C.
+    Work {
+        /// Project key. Default: all projects.
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// The process of one run of the workflow. Kartaro starts it.
+    #[command(hide = true)]
+    RunExec { id: i64 },
+    /// The process of one agent of a schedule. Kartaro starts it.
+    #[command(hide = true)]
+    ScheduleExec { id: i64 },
+    /// Saves the end of a conversation of "Run agent". The script of the run calls it.
+    #[command(hide = true)]
+    SessionEnd { id: i64 },
     /// Developer tools.
     #[command(hide = true)]
     Dev {
@@ -279,17 +310,114 @@ fn main() -> Result<()> {
             }
             let svc = Service::open(&path)?;
             kartaro_gui::mark("db open");
+            if opts.screenshot.is_none() {
+                start_backups(path);
+            }
             kartaro_gui::run(svc, opts)
         }
         Some(Cmd::Mcp) => {
             // The event table stays small also when only agents use the database (rule 7).
             let mut svc = Service::open(&path)?;
             let _ = svc.prune_events();
+            start_backups(path.clone());
             kartaro_mcp::serve_stdio(path)?
         }
+        // The restore does not open the database first: the database can be damaged.
+        Some(Cmd::Restore { name }) => restore(&path, name.as_deref())?,
+        // The doctor changes nothing. An open of the service can change the schema.
+        Some(Cmd::Doctor) => doctor()?,
         Some(cmd) => run(cmd, &mut Service::open(&path)?)?,
     }
     Ok(())
+}
+
+/// Prints what can stop Kartaro from working. The exit code is 1 when there is an error.
+fn doctor() -> Result<()> {
+    let list = doctor::run(&db::home_dir(), connect::login_shell_path());
+    for f in &list {
+        out!("{:<5} {}: {}", f.level.as_str(), f.name, f.detail);
+        if !f.fix.is_empty() {
+            out!("      fix: {}", f.fix);
+        }
+    }
+    let count = |level| list.iter().filter(|f| f.level == level).count();
+    let errors = count(doctor::Level::Error);
+    out!("{errors} errors, {} warnings", count(doctor::Level::Warn));
+    if errors > 0 {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// Makes the daily copy of the database now and then checks each hour (A-22).
+fn start_backups(path: PathBuf) {
+    std::thread::spawn(move || {
+        loop {
+            if let Err(e) = backup::daily(&path) {
+                eprintln!("kartaro: the daily backup failed: {e}");
+            }
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    });
+}
+
+/// Lists the backups, or puts the backup `name` in the database.
+fn restore(path: &Path, name: Option<&str>) -> Result<()> {
+    let Some(name) = name else {
+        let names = backup::list(path)?;
+        if names.is_empty() {
+            out!("no backups in {}", backup::dir(path).display());
+        }
+        for name in names {
+            out!("{name}");
+        }
+        return Ok(());
+    };
+    let restored = backup::restore(path, name)?;
+    out!("restored {name}");
+    if let Some(before) = &restored.before {
+        out!("the old database is in {}", before.display());
+    }
+    if restored.damaged {
+        out!("the old database was damaged; start the board and the agents again");
+    }
+    Ok(())
+}
+
+/// Starts the headless agents of the workflows until the process stops (P-32).
+fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
+    let project = project.map(|key| svc.project(&key).map(|p| p.key)).transpose()?;
+    let home = db::home_dir();
+    let mut dispatcher = dispatch::Dispatcher::new(home.clone(), connect::kartaro_exe()?, false, project.clone());
+    out!("waiting for cards; the rules that use a terminal start only in the board");
+    let mut enabled = false;
+    for p in svc.list_projects()? {
+        if project.as_ref().is_none_or(|key| *key == p.key) {
+            enabled |= svc.workflow(&p.key)?.enabled() || svc.schedules(&p.key)?.iter().any(|s| s.enabled);
+        }
+    }
+    if !enabled {
+        out!("no workflow and no schedule is on; turn one on in the board");
+    }
+    let mut watch = svc.watch();
+    loop {
+        let version = svc.data_version()?;
+        // An error of one step (for example a busy database) does not stop the command.
+        match config::load(&home).and_then(|config| dispatcher.tick(svc, &config)) {
+            Ok(started) => {
+                for (run, _) in started {
+                    out!("{} {} started ({})", run.reference, run.choice.agent, run.rule.as_str());
+                }
+            }
+            Err(e) => eprintln!("kartaro: {e}"),
+        }
+        // One second collects the writes that come together.
+        std::thread::sleep(Duration::from_secs(1));
+        let pause = dispatcher.pause(svc).unwrap_or(Duration::from_secs(5));
+        if let Err(e) = svc.wait_change(&mut watch, version, Some(pause)) {
+            eprintln!("kartaro: {e}");
+        }
+    }
 }
 
 fn current_project(svc: &Service, key: Option<&str>) -> Result<Project> {
@@ -310,7 +438,7 @@ fn current_identity() -> Result<String> {
 
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        Cmd::Mcp => unreachable!(),
+        Cmd::Mcp | Cmd::Doctor | Cmd::Restore { .. } => unreachable!(),
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {
@@ -327,6 +455,10 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             let t = svc.create_task(&Actor::Human, &p.key, new)?;
             out!("{}", kartaro_mcp::task_line(&t));
         }
+        Cmd::Work { project } => work(project, svc)?,
+        Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
+        Cmd::ScheduleExec { id } => dispatch::exec_schedule(svc, &db::home_dir(), id)?,
+        Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
         Cmd::Project { command } => project(command, svc)?,
         Cmd::List { query, project, all } => {
             let pid = match project.as_deref() {
@@ -343,6 +475,12 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 out!("{}", kartaro_mcp::task_line(&t));
             }
         }
+        Cmd::Costs { project, days } => {
+            let tz = schedule::local_zone();
+            let since = days.map(|days| usage::since_days(days, kartaro_core::now(), &tz));
+            let costs = svc.project_costs(&current_project(svc, project.as_deref())?.key, since, &tz)?;
+            print_costs(&costs)?;
+        }
         Cmd::Move { id, status, comment } => {
             let up = TaskUpdate { status: Some(Status::parse(&status)?), comment, ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
@@ -353,7 +491,9 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 (Some(branch), Some(base)) => CodeSpec::Branch { branch, base },
                 _ => CodeSpec::Commits(commits),
             };
-            let snap = repo::snapshot(&std::env::current_dir()?, &spec)?;
+            let dir = std::env::current_dir()?;
+            let mut snap = repo::snapshot(&dir, &spec)?;
+            snap.since = svc.last_round_range(&id)?.and_then(|last| repo::since(&dir, &last, &snap));
             let up = TaskUpdate { code: Some(CodeChange::Round(snap)), ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
             out!("{}", kartaro_mcp::task_line(&t));
@@ -397,7 +537,7 @@ fn open_task(id: &str) -> Result<()> {
     let line = format!("open {id}\n");
     let mut reply = send_open(&path, &line);
     if reply == Sent::NoGui {
-        Command::new(std::env::current_exe()?).spawn().context("cannot start the kartaro gui")?;
+        Command::new(kartaro_core::connect::kartaro_exe()?).spawn().context("cannot start the kartaro gui")?;
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(5) && reply == Sent::NoGui {
             reply = send_open(&path, &line);
@@ -454,8 +594,7 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
                 out!("created project {}", p.key);
             } else {
                 let identity = current_identity()?;
-                let (p, id) = svc.create_linked_project(&key, &name, &identity)?;
-                svc.remember_repo_path(&std::env::current_dir()?)?;
+                let (p, id) = svc.create_linked_project(&key, &name, &identity, Some(&std::env::current_dir()?))?;
                 out!("created project {}", p.key);
                 out!("linked {id}");
             }
@@ -536,7 +675,7 @@ fn export(svc: &Service, md: bool) -> Result<()> {
 
 /// Registers the MCP server in each agent CLI on the PATH of the login shell.
 fn connect() -> Result<()> {
-    let exe = std::env::current_exe()?.canonicalize()?;
+    let exe = kartaro_core::connect::kartaro_exe()?;
     let exe = exe.to_str().context("the binary path is not UTF-8")?;
     // A CLI that a GUI started does not have the PATH of the login shell.
     let (lines, failed) = connect_on(exe, kartaro_core::connect::login_shell_path())?;
@@ -566,10 +705,32 @@ fn connect_on(exe: &str, path: &str) -> Result<(Vec<String>, usize)> {
     }
     if lines.is_empty() {
         bail!(
-            "no agent CLI found (claude, codex, gemini, opencode). Register `{exe} mcp` as a stdio MCP server by hand"
+            "no agent CLI found (claude, codex, agy, gemini, pi, opencode, cursor-agent). Register `{exe} mcp` as a stdio MCP server by hand"
         );
     }
     Ok((lines, failed))
+}
+
+fn print_costs(costs: &ProjectCosts) -> Result<()> {
+    let text = |spent: &Spent| spent.text().unwrap_or_default();
+    if costs.total.sessions == 0 {
+        out!("no agent ran");
+        return Ok(());
+    }
+    out!("total  {}", text(&costs.total));
+    let kinds = costs.kinds.iter().map(|(kind, spent)| (kind.label().to_string(), spent)).collect();
+    let agents = costs.agents.iter().map(|a| (a.agent.clone(), &a.spent)).collect();
+    let plans = costs.plans.iter().map(|p| (p.goal.lines().next().unwrap_or_default().to_string(), &p.spent)).collect();
+    let cards = costs.cards.iter().map(|c| (format!("{}  {}", c.reference, c.title), &c.spent)).collect();
+    let sections: [(&str, Vec<(String, &Spent)>); 4] =
+        [("source", kinds), ("agents", agents), ("plans", plans), ("top cards", cards)];
+    for (name, rows) in sections.into_iter().filter(|(_, rows)| !rows.is_empty()) {
+        out!("\n{name}");
+        for (label, spent) in rows {
+            out!("  {label}  {}", text(spent));
+        }
+    }
+    Ok(())
 }
 
 fn seed(svc: &mut Service, count: usize) -> Result<()> {
@@ -608,17 +769,14 @@ struct WatchSpec<'a> {
 fn watch(svc: &mut Service, project: Option<&str>, json: bool, with_task: bool, kind: Option<&str>) -> Result<()> {
     let project_id = project.map(|key| svc.project(key).map(|p| p.id)).transpose()?;
     let spec = WatchSpec { project_id, kind, json, with_task };
+    let mut watch = svc.watch();
     let mut version = svc.data_version()?;
     let mut cursor = svc.last_seq()?;
     loop {
-        let v = svc.data_version()?;
-        if v != version {
-            version = v;
-            for line in event_lines(svc, &mut cursor, &spec)? {
-                out!("{line}");
-            }
+        version = svc.wait_change(&mut watch, version, None)?;
+        for line in event_lines(svc, &mut cursor, &spec)? {
+            out!("{line}");
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

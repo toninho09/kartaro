@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/mcp", "crates/gui", "crates/cli"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -11,12 +11,19 @@ license = "MIT OR Apache-2.0"
 kartaro-core = { path = "crates/core" }
 kartaro-mcp = { path = "crates/mcp" }
 kartaro-gui = { path = "crates/gui" }
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 anyhow = "1"
 toml = "1"
+jiff = "1"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+redundant_clone = "warn"
+todo = "warn"
+unwrap_used = "warn"
 
 [profile.release]
 lto = "fat"

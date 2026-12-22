@@ -1,7 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    CodeRound, Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, lease_expired, now, size_text,
+    CodeRound, Comment, CommentKind, Draft, Note, Plan, Run, RunState, Status, Task, TaskDetail, age, lease_expired,
+    now, size_text,
 };
 use std::fmt::Write;
 
@@ -17,11 +18,6 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
         .join("\n")
 }
 
-/// The reply of `heartbeat`: `lease of api#12 renews for 2h` (P-15).
-pub fn heartbeat(reference: &str) -> String {
-    format!("lease of {reference} renews for {}h", LEASE_SECS / 3600)
-}
-
 /// The reply of `focus` (G-47).
 pub fn focus(reference: Option<&str>) -> String {
     match reference {
@@ -35,15 +31,30 @@ pub fn logged(reference: &str) -> String {
     format!("logged {reference}")
 }
 
-/// The reply of `delete_attachment`: `attachment #3 deleted from api#12` (P-19).
-pub fn attachment_deleted(reference: &str, attachment_id: i64) -> String {
-    format!("attachment #{attachment_id} deleted from {reference}")
+/// What an agent does with the memory.
+pub const MEMORY_RULE: &str = "decisions of the human; follow them";
+
+/// The memory of a project (P-43).
+pub fn memory(key: &str, notes: &[Note]) -> String {
+    if notes.is_empty() {
+        return format!("the memory of {key} is empty");
+    }
+    let mut s = format!("memory of {key} ({MEMORY_RULE}):");
+    for note in notes {
+        let _ = write!(s, "\n- {}", note.body.replace('\n', "\n  "));
+    }
+    s
 }
 
 /// The UTC time of a timestamp as `HH:MM`.
 fn hhmm(ts: i64) -> String {
     let secs = ts.rem_euclid(86_400);
     format!("{:02}:{:02}", secs / 3600, (secs % 3600) / 60)
+}
+
+/// A title can have a line break. A list reply has one line for each task.
+fn one_line(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
 }
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
@@ -53,7 +64,7 @@ pub fn task_line(t: &Task) -> String {
     if let Some(p) = t.priority {
         let _ = write!(s, " P{p}");
     }
-    let _ = write!(s, " {}", t.title);
+    let _ = write!(s, " {}", one_line(&t.title));
     if !t.tags.is_empty() {
         let _ = write!(s, "  tags:{}", t.tags.join(","));
     }
@@ -99,19 +110,54 @@ pub fn round_line(r: &CodeRound) -> String {
     line
 }
 
+/// The part of the goal of a plan that each task shows.
+const GOAL_CHARS: usize = 1000;
+/// The number of changes that a full task shows.
+pub const MAX_CHANGES: usize = 5;
+/// What an agent does with the plan of a task.
+pub const PLAN_CONTEXT: &str = "This is context: do only this task.";
+
+/// The start of the goal of a plan, and `true` when it is cut.
+pub fn goal_start(goal: &str) -> (String, bool) {
+    (goal.chars().take(GOAL_CHARS).collect(), goal.chars().count() > GOAL_CHARS)
+}
+
+/// The owner and its last signal, when the lease is expired. Only for a task in `doing` (P-15).
+pub fn no_signal(d: &TaskDetail, now: i64) -> Option<(&str, i64)> {
+    let lease = d.task.lease_at.filter(|lease| d.task.status == Status::Doing && lease_expired(*lease, now))?;
+    Some((d.task.owner.as_deref()?, lease))
+}
+
+/// The run of the workflow that a full task shows: the last one, when it is active or failed.
+pub fn shown_run(d: &TaskDetail) -> Option<&Run> {
+    d.runs.first().filter(|r| r.state.active() || r.state == RunState::Failed)
+}
+
 /// The task line, the description and the comments.
 pub fn task_detail(d: &TaskDetail) -> String {
     let now = now();
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
     let _ = write!(s, "\nin {} for {}", d.task.status, age(d.task.status_at, now));
-    // The warning is only for a task in doing (P-15).
-    let expired = (d.task.status == Status::Doing)
-        .then_some(d.task.lease_at)
-        .flatten()
-        .filter(|lease| lease_expired(*lease, now));
-    if let (Some(owner), Some(lease)) = (&d.task.owner, expired) {
+    if let Some((owner, lease)) = no_signal(d, now) {
         let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
+    }
+    if let Some(run) = shown_run(d) {
+        let _ = write!(s, "\nworkflow: {} by {} {}", run.rule.as_str(), run.choice.agent, run.state.as_str());
+        if !run.reason.is_empty() {
+            let _ = write!(s, " ({})", run.reason);
+        }
+    }
+    if let Some(p) = &d.plan {
+        let _ = write!(s, "\nplan {} · task {} of {}. {PLAN_CONTEXT}", p.id, p.position, p.total);
+        let (goal, cut) = goal_start(&p.goal);
+        let _ = write!(s, "\nplan goal: {goal}");
+        if cut {
+            let _ = write!(s, "… (get_plan {} has the full text)", p.id);
+        }
+        if !p.summary.is_empty() {
+            let _ = write!(s, "\nplan decisions: {}", p.summary);
+        }
     }
     if !d.blocks.is_empty() {
         let list: Vec<String> = d.blocks.iter().map(|b| format!("{} ({})", b.reference, b.status)).collect();
@@ -120,12 +166,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
     if !d.subtasks.is_empty() {
         s.push_str("\nsubtasks:");
         for t in &d.subtasks {
-            let _ = write!(s, "\n- {} [{}] {}", t.reference, t.status, t.title);
+            let _ = write!(s, "\n- {} [{}] {}", t.reference, t.status, one_line(&t.title));
         }
     }
     if !d.changes.is_empty() {
         s.push_str("\nchanges:");
-        for c in d.changes.iter().take(5) {
+        for c in d.changes.iter().take(MAX_CHANGES) {
             let _ = write!(s, "\n- {}", c.line(now));
         }
     }
@@ -163,7 +209,11 @@ pub fn task_detail(d: &TaskDetail) -> String {
             let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}", c.id, c.author, age(c.created_at, now));
             // A line note: the place, then each quoted code line, then the body on its own line.
             if let Some(at) = &c.note {
-                let _ = write!(s, " on {}:{} (round {}):", at.path, at.lines(), at.round);
+                let state = match &c.resolved {
+                    Some((by, _)) => format!("resolved by {by}"),
+                    None => "open".into(),
+                };
+                let _ = write!(s, " on {}:{} (round {}, {state}):", at.path, at.lines(), at.round);
                 for line in at.code.lines() {
                     let _ = write!(s, "\n  > {}", line.trim_end());
                 }
@@ -214,11 +264,6 @@ pub fn task_detail(d: &TaskDetail) -> String {
     s
 }
 
-/// `api#3 comment #12 updated` (or another verb).
-pub fn comment_changed(reference: &str, comment_id: i64, verb: &str) -> String {
-    format!("{reference} comment #{comment_id} {verb}")
-}
-
 /// `[Header] question`, or only the question when it has no header.
 fn question_line(q: &kartaro_core::Question) -> String {
     if q.header.is_empty() { q.question.trim().to_string() } else { format!("[{}] {}", q.header, q.question.trim()) }
@@ -265,6 +310,66 @@ pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String
     }
     for line in answer_lines(&question.questions, answer) {
         let _ = write!(s, "\n{line}");
+    }
+    s
+}
+
+/// The draft that the agent sees: the one that the human sent, else its own.
+pub fn sent_draft(p: &Plan) -> Draft {
+    p.asked.clone().unwrap_or_else(|| p.agent_draft())
+}
+
+/// `true` when the human has changes that they did not send.
+pub fn unsent_changes(p: &Plan) -> bool {
+    p.asked.is_none() && p.edits.is_some()
+}
+
+/// The draft of a plan for its agent. The numbers are the positions for `was`.
+pub fn plan(p: &Plan) -> String {
+    let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
+    let draft = sent_draft(p);
+    if !draft.summary.trim().is_empty() {
+        let _ = write!(s, "\ndecisions: {}", draft.summary.trim());
+        if draft.summary != p.summary {
+            s.push_str(" (changed by the human)");
+        }
+    }
+    if !draft.notes.trim().is_empty() {
+        let _ = write!(s, "\nHUMAN COMMENT on the plan: {}", draft.notes.trim());
+    }
+    for (i, d) in draft.items.iter().enumerate() {
+        let item = &d.item;
+        let _ = write!(s, "\n\n{}. {}", i + 1, one_line(&item.title));
+        if let Some(p) = item.priority {
+            let _ = write!(s, " P{p}");
+        }
+        for tag in &item.tags {
+            let _ = write!(s, " #{tag}");
+        }
+        if !item.waits_on.is_empty() {
+            let list: Vec<_> = item.waits_on.iter().map(usize::to_string).collect();
+            let _ = write!(s, " waits_on:{}", list.join(","));
+        }
+        if d.skip {
+            s.push_str(" (the human left this task out: it will not be created)");
+        }
+        if d.origin.is_none() {
+            s.push_str(" (added by the human)");
+        } else if draft.edited(p, i) {
+            s.push_str(" (changed by the human)");
+        }
+        if !item.description.trim().is_empty() {
+            let _ = write!(s, "\n{}", item.description.trim());
+        }
+        for step in &item.steps {
+            let _ = write!(s, "\n- {step}");
+        }
+        if !d.comment.trim().is_empty() {
+            let _ = write!(s, "\nHUMAN COMMENT: {}", d.comment.trim());
+        }
+    }
+    if unsent_changes(p) {
+        s.push_str("\n\nThe human has changes that they did not send yet.");
     }
     s
 }

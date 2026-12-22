@@ -3,7 +3,7 @@
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, Hsla, SharedString, Window, div, linear_color_stop, linear_gradient, px,
+    AnyElement, ClickEvent, Context, ElementId, Hsla, SharedString, Window, div, linear_color_stop, linear_gradient,
 };
 use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -14,6 +14,7 @@ use super::palette::Cmd;
 use super::projects::Section;
 use super::{KartaroApp, SIDEBAR_W, Scope, count_pill, tooltip_text};
 use crate::theme;
+use crate::theme::px;
 use kartaro_core::config::RunMode;
 
 impl KartaroApp {
@@ -36,10 +37,15 @@ impl KartaroApp {
         let inbox_icon = Icon::new(IconName::Inbox).small().text_color(theme.muted_foreground).into_any_element();
         // A question waits for the human: the count has the color of questions (G-78).
         // The terminals that rang the bell count too (G-88).
-        let waiting = self.inbox_count + self.bell_terminals(cx).len();
+        let waiting =
+            self.inbox_count + self.bell_terminals(cx).len() + self.waiting_plans() + self.memory_form.pending.len();
         let inbox_count = (waiting > 0).then(|| (waiting, theme::question_color()));
         let my_tasks_icon = Icon::new(IconName::User).small().text_color(theme.muted_foreground).into_any_element();
         let my_tasks_count = (self.my_tasks_count > 0).then(|| (self.my_tasks_count, theme.muted_foreground));
+        let agents_icon = Icon::new(IconName::Bot).small().text_color(theme.muted_foreground).into_any_element();
+        let (agents, agents_failed) = self.agents_count(cx);
+        let agents_count = (agents > 0).then(|| (agents, theme::hex(theme::ACCENT)));
+        let danger = theme.danger;
         let views = self.render_view_items(cx);
         let terminals = self.render_terminal_items(cx);
         let new_terminal = plain_item("terminal-new", IconName::Plus.into(), "New terminal", cx)
@@ -65,7 +71,14 @@ impl KartaroApp {
             .border_r_1()
             .border_color(theme.sidebar_border)
             // The empty title bar keeps space for the macOS window buttons and moves the window.
-            .child(TitleBar::new().bg(theme.sidebar).border_color(theme.sidebar))
+            // The Linux window buttons are in the title bar of the main area.
+            .child(
+                TitleBar::new()
+                    .h(super::title_bar_height())
+                    .window_controls(false)
+                    .bg(theme.sidebar)
+                    .border_color(theme.sidebar),
+            )
             .child(
                 v_flex()
                     .flex_1()
@@ -114,6 +127,19 @@ impl KartaroApp {
                         Cmd::MyTasks,
                         cx,
                     ))
+                    .child(
+                        nav_item(
+                            "agents".into(),
+                            agents_icon,
+                            "Agents".into(),
+                            agents_count,
+                            self.scope == Some(Scope::Agents),
+                            Cmd::Agents,
+                            cx,
+                        )
+                        // A failed run waits for the human.
+                        .when(agents_failed, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(danger))),
+                    )
                     // With many projects the list scrolls. Settings stays at the bottom.
                     .child(
                         v_flex()
@@ -308,7 +334,7 @@ fn project_action(
     }
 }
 
-/// The context menu of a project: rename, "Run agent" (G-91), icon and color (G-62).
+/// The context menu of a project: settings (G-102), rename, "Run agent" (G-91), icon and color (G-62).
 fn project_menu(
     mut menu: PopupMenu,
     key: String,
@@ -320,7 +346,10 @@ fn project_menu(
     let rename = project_action(&app, &key, move |this, key, window, cx| {
         this.open_rename_project(key.to_string(), name.clone(), window, cx)
     });
-    menu = menu.item(PopupMenuItem::new("Rename…").on_click(rename));
+    let settings = project_action(&app, &key, |this, key, window, cx| this.open_project_settings(key, window, cx));
+    menu = menu
+        .item(PopupMenuItem::new("Settings…").on_click(settings))
+        .item(PopupMenuItem::new("Rename…").on_click(rename));
 
     // Pin and group (G-93).
     let (pinned, groups) = app
@@ -351,27 +380,32 @@ fn project_menu(
             .item(PopupMenuItem::new("No group").on_click(none))
     });
 
+    let plan = project_action(&app, &key, |this, key, window, cx| this.open_plan_goal(key, window, cx));
+    menu = menu.item(PopupMenuItem::new("Plan with agent…").on_click(plan));
+
     // "Run agent" (G-91): the agent starts in the repo folder with no prompt. A headless run needs
     // a prompt, so the menu has only the terminal modes.
     let run_app = app.clone();
     let run_key = key.clone();
     let agents = app.upgrade().map(|a| a.read(cx).config.run_agents()).unwrap_or_default();
-    menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
-        for (bin, name) in &agents {
-            let (run_app, run_key, bin) = (run_app.clone(), run_key.clone(), bin.clone());
-            menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
-                for mode in [RunMode::Terminal, RunMode::Kartaro] {
-                    let bin = bin.clone();
-                    let run = project_action(&run_app, &run_key, move |this, key, window, cx| {
-                        this.run_agent(RunTarget::Project(key), &bin, mode, window, cx)
-                    });
-                    menu = menu.item(PopupMenuItem::new(mode_label(mode)).on_click(run));
-                }
-                menu
-            });
-        }
-        menu
-    });
+    if !agents.is_empty() {
+        menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
+            for (bin, name) in &agents {
+                let (run_app, run_key, bin) = (run_app.clone(), run_key.clone(), bin.clone());
+                menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
+                    for mode in [RunMode::Terminal, RunMode::Kartaro] {
+                        let bin = bin.clone();
+                        let run = project_action(&run_app, &run_key, move |this, key, window, cx| {
+                            this.run_agent(RunTarget::Project(key), &bin, mode, window, cx)
+                        });
+                        menu = menu.item(PopupMenuItem::new(mode_label(mode)).on_click(run));
+                    }
+                    menu
+                });
+            }
+            menu
+        });
+    }
     menu = menu.separator();
 
     let icon_app = app.clone();
@@ -525,6 +559,9 @@ impl Render for ProjectDragPreview {
             .border_1()
             .border_color(cx.theme().drag_border)
             .bg(cx.theme().popover)
+            // GPUI draws the preview outside the root view, so it does not get the text style.
+            .font_family(cx.theme().font_family.clone())
+            .text_color(cx.theme().popover_foreground)
             .shadow(theme::lifted_shadow(cx))
             .text_sm()
             .opacity(0.95)

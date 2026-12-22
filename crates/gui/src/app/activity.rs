@@ -1,13 +1,14 @@
 //! The activity center: the bell in the header and the panel of agent activity (G-44).
 
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, div, px};
+use gpui::{ClickEvent, Context, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
-use kartaro_core::{Status, now};
+use kartaro_core::{Status, age, now};
 
 use super::{KartaroApp, avatar};
 use crate::theme;
+use crate::theme::px;
 
 /// The filter of the activity panel.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -91,7 +92,15 @@ impl KartaroApp {
                     // The author avatar, the status of the task and the line (G-78).
                     .child(avatar(&item.author, 22.))
                     .child(theme::status_icon(item.status, cx).xsmall())
-                    .child(div().flex_1().min_w_0().truncate().child(item.line(now_ts)))
+                    .child(div().flex_1().min_w_0().truncate().child(item.text()))
+                    // The age has its own place, so a long line does not cut it.
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("{} ago", age(item.created_at, now_ts))),
+                    )
                     .when(unread, |d| d.child(div().size(px(6.)).flex_none().rounded_full().bg(accent)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.close_activity(cx);
