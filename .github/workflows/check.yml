@@ -60,6 +60,70 @@ jobs:
           shared-key: check
       - run: make check
 
+  # Windows is experimental. This job proves that GPUI builds, links and opens a window there.
+  windows:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: beta
+          components: rustfmt, clippy
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.19.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: check-windows
+      - name: Tools of the runner
+        run: |
+          make --version | head -1
+          awk --version | head -1
+          pwsh --version
+          where git
+      - name: GPUI window
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe/src"
+          cp Cargo.lock "$RUNNER_TEMP/probe/"
+          cd "$RUNNER_TEMP/probe"
+          cat > Cargo.toml <<'TOML'
+          [package]
+          name = "probe"
+          version = "0.0.0"
+          edition = "2024"
+          [dependencies]
+          gpui = "=0.3.0"
+          gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+          gpui-component = "=1.0.0"
+          TOML
+          cat > src/main.rs <<'RUST'
+          use gpui::{App, AppContext, Context, IntoElement, ParentElement, Render, Window, WindowOptions, div};
+          struct Probe;
+          impl Render for Probe {
+              fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                  println!("probe: first render");
+                  cx.defer(|cx| cx.quit());
+                  div().child("probe")
+              }
+          }
+          fn main() {
+              gpui_platform::application().run(|cx: &mut App| {
+                  gpui_component::init(cx);
+                  cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Probe)).expect("window");
+                  println!("probe: window open");
+              });
+          }
+          RUST
+          cargo build
+          timeout 60 target/debug/probe.exe
+
   # The dependencies (T-17). `deny.toml` has the two systems, so one job is sufficient.
   deny:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

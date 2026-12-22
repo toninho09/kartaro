@@ -1,0 +1,3 @@
+# Git for Windows must not change the line ends of the shell scripts.
+*.sh text eol=lf
+Makefile text eol=lf
