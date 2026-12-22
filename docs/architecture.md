@@ -27,6 +27,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/workflow.rs`, `service_workflow.rs` | Types and rules of the workflow (P-32). |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Types and rules of the plans of agents (P-35). |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs: start, continue, find the ID (P-39). |
+| `crates/core/src/usage.rs` | The tokens and the cost from the files of the CLIs (P-40). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
 | `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow, git worktrees (P-33). |
 | `crates/core/src/filter.rs` | Search parser to SQL `WHERE` with parameters. |

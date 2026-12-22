@@ -154,7 +154,7 @@ To change the text that the agents get, for all the projects, open Settings → 
 
 A headless agent cannot ask you for permissions. Set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". For example: `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
 
-When an agent stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Continue": the agent keeps its conversation. "Start over" gives it a new conversation. Some agents have only "Try again". Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
+When an agent stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Continue": the agent keeps its conversation. "Start over" gives it a new conversation. Some agents have only "Try again". The card and the view "Agents" show the time, the tokens and the cost. Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
 
 ## 8. Keep control
 

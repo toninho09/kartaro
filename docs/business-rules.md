@@ -215,6 +215,21 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.
 - A failed plan continues in the same way, with the prompt `plan_continue`. "Ask for changes" with a closed terminal also continues the conversation.
 
+**Use** (P-40). `crates/core/src/usage.rs` reads the tokens and the cost of a conversation when its process ends, or when the card is done and the CLI stays open.
+
+| CLI | Tokens | Cost |
+|---|---|---|
+| Claude Code | Yes, with subagents | Yes. A process that was killed gives no cost |
+| Pi | Yes | Yes |
+| OpenCode | Yes, with subagents | When the model has a price |
+| Codex | Yes (not tested) | No |
+| Antigravity CLI, Gemini CLI, custom | No | No |
+
+- The numbers of a continued conversation replace the old ones. "Start over" makes a new conversation, which adds to the run.
+- The work time goes from the start of the process to the end of the run. When the process died and nobody saw it, that part of the time is not known. A plan has no work time of its planner.
+- "Back from review" counts each move of a card from `review` to `todo` for the agent of its last run that is not a review.
+- "Run agent" and the terminals of the user do not count.
+
 **Review.** `review_task(actor, reference, verdict, comment)` needs an active `review` run on the card: `<id> has no active review run`. The reviewer does not own the card.
 
 - `approve`: the comment is saved and the card stays in `review`. A human approves.

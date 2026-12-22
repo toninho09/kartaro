@@ -49,7 +49,15 @@ impl KartaroApp {
                     .when(p.finished(), |d| d.child(badge("Finished", theme::hex(theme::GREEN)))),
             )
             .child(progress_bar(p, cx))
-            .child(div().text_xs().text_color(muted).child(self.progress_text(p)))
+            .child(
+                h_flex()
+                    .gap_4()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(self.progress_text(p))
+                    .child(div().flex_1())
+                    .children(p.spent.text()),
+            )
             .when(!summary.is_empty(), |d| {
                 d.child(section_label("Decisions for all the cards", cx)).child(
                     div()

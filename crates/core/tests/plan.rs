@@ -308,7 +308,7 @@ fn a_plan_continues_its_conversation() {
     assert_eq!(open.owner, owner);
     std::fs::create_dir_all(dir.join("--api--")).unwrap();
     std::fs::write(dir.join(format!("--api--/1_{}.jsonl", open.session)), "").unwrap();
-    session::finish(&mut s, &stores, &open).unwrap();
+    session::finish(&mut s, &stores, &open, None).unwrap();
     s.fail_plan(id, "stopped").unwrap();
     assert!(s.plan(id).unwrap().can_continue);
     assert_eq!(prepare(&mut s, true).unwrap(), command);

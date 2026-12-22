@@ -182,6 +182,8 @@ pub struct PlanProgress {
     pub plan: Plan,
     /// The card of each item of the plan. `None`: the card is deleted, or the plan has no cards yet.
     pub cards: Vec<Option<crate::Task>>,
+    /// The use of the planner and of the runs of the cards (P-40).
+    pub spent: crate::Spent,
 }
 
 impl PlanProgress {

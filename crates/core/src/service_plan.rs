@@ -248,7 +248,8 @@ impl Service {
                         *card = Some(load_task(&self.conn, id)?);
                     }
                 }
-                Ok(PlanProgress { plan, cards })
+                let spent = self.plan_spent(plan.id)?;
+                Ok(PlanProgress { plan, cards, spent })
             })
             .collect()
     }

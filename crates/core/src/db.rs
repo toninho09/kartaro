@@ -340,6 +340,15 @@ CREATE TABLE agent_sessions (
 CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NULL;
 CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
 "#,
+    // 31: the time, the tokens and the cost of a conversation (P-40). NULL: not known.
+    r#"
+ALTER TABLE agent_sessions ADD COLUMN work_secs INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN input INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN output INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN cache_read INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN cache_write INTEGER;
+ALTER TABLE agent_sessions ADD COLUMN cost REAL;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

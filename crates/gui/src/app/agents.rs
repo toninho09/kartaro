@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div};
-use gpui_component::button::Button;
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::{Run, RunState, Task, age, db, dispatch, lease_expired, now};
+use kartaro_core::{AgentUsage, Run, RunState, Task, age, db, dispatch, lease_expired, now};
 
 use super::terminals::TerminalState;
 use super::workflow::{run_icon, run_text};
@@ -23,6 +23,8 @@ const OUTPUT: Duration = Duration::from_secs(1);
 const RECENT: usize = 20;
 /// The most cards of agents that Kartaro did not start.
 const EXTERNAL: usize = 50;
+/// The time ranges of "Usage", in days.
+const USAGE_DAYS: [i64; 2] = [7, 30];
 
 /// The data of the view. A reload fills it while the view is open. `at_work` is always correct,
 /// because the sidebar shows its count.
@@ -37,6 +39,9 @@ pub(super) struct AgentsView {
     queue: Vec<(Task, String)>,
     titles: HashMap<String, String>,
     output: HashMap<Source, String>,
+    /// The index in `USAGE_DAYS`.
+    usage_range: usize,
+    usage: Vec<AgentUsage>,
 }
 
 /// Where the last output line comes from.
@@ -129,6 +134,8 @@ impl KartaroApp {
             (&a.project, a.effective_priority(), a.number).cmp(&(&b.project, b.effective_priority(), b.number))
         });
         self.agents_view.queue = queue;
+        let days = USAGE_DAYS[self.agents_view.usage_range];
+        self.agents_view.usage = self.svc.agent_usage(now() - days * 86_400).unwrap_or_default();
         let runs = self.board_runs.values().chain(&self.agents_view.recent);
         self.agents_view.titles =
             runs.filter_map(|r| task(r.task_id).map(|t| (r.reference.clone(), t.title))).collect();
@@ -234,7 +241,8 @@ impl KartaroApp {
             .collect();
         let recent: Vec<Row> = self.agents_view.recent.iter().map(|r| self.run_row(r, now, cx)).collect();
         let muted = cx.theme().muted_foreground;
-        if attention.is_empty() && working.is_empty() && queue.is_empty() && recent.is_empty() {
+        let usage = self.render_usage(cx);
+        if usage.is_none() && attention.is_empty() && working.is_empty() && queue.is_empty() && recent.is_empty() {
             return v_flex()
                 .flex_1()
                 .h_full()
@@ -281,7 +289,77 @@ impl KartaroApp {
                 .child(count_pill(count, color));
             list = list.child(v_flex().flex_none().gap_2().child(header).child(group));
         }
+        list = list.children(usage);
         h_flex().flex_1().h_full().min_h_0().justify_center().child(list).into_any_element()
+    }
+
+    /// The time, the tokens and the cost of each agent CLI (P-40). `None`: no agent ran in the longest range.
+    fn render_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = &self.agents_view;
+        // With an empty short range, the user can still select the long one.
+        if view.usage.is_empty() && view.recent.is_empty() && view.usage_range == 0 {
+            return None;
+        }
+        let ranges = h_flex().gap_1().children(USAGE_DAYS.iter().enumerate().map(|(i, days)| {
+            let button = Button::new(("usage-range", i)).label(format!("{days} days")).xsmall();
+            let button = if i == view.usage_range { button.outline() } else { button.ghost() };
+            button.on_click(cx.listener(move |this, _, _, cx| {
+                this.agents_view.usage_range = i;
+                this.reload_agents();
+                cx.notify();
+            }))
+        }));
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let last = view.usage.len().saturating_sub(1);
+        let rows = view.usage.iter().enumerate().map(|(i, u)| {
+            let mut facts = vec![format!("{} card{}", u.cards, if u.cards == 1 { "" } else { "s" })];
+            if u.returned > 0 {
+                facts.push(format!("{} back from review", u.returned));
+            }
+            facts.extend(u.spent.time_text());
+            h_flex()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .when(i < last, |d| d.border_b_1().border_color(theme.border))
+                .child(div().flex_none().w(px(120.)).child(owner_chip(&u.agent, ("usage-agent", i))))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_sm().child(facts.join(" · ")))
+                        .child(div().text_xs().text_color(muted).child(u.spent.tokens_text())),
+                )
+                .child(div().flex_none().text_sm().children(u.spent.cost_text()))
+        });
+        let header = h_flex()
+            .gap_2()
+            .px_1()
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Usage"))
+            .child(div().flex_1())
+            .child(ranges);
+        let group = v_flex()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow(theme::card_shadow(cx))
+            .overflow_hidden()
+            .children(rows)
+            .when(view.usage.is_empty(), |d| {
+                d.child(div().px_3().py_2().text_sm().text_color(muted).child("No agent ran in this time."))
+            });
+        let note = "The workflow and the plans only. The cost is what the CLI reports; with a subscription it is not a bill. + means that some numbers are missing.";
+        Some(
+            v_flex()
+                .flex_none()
+                .gap_2()
+                .child(header)
+                .child(group)
+                .child(div().px_1().text_xs().text_color(muted).child(note))
+                .into_any_element(),
+        )
     }
 
     fn run_row(&self, run: &Run, now: i64, cx: &mut Context<Self>) -> Row {

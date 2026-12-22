@@ -133,8 +133,18 @@ pub fn prepare(
     Ok(command.unwrap_or_else(|| template.to_string()))
 }
 
-/// The agent process ended: finds the ID of its conversation and saves the end.
-pub fn finish(svc: &mut Service, stores: &Stores, s: &AgentSession) -> Result<(), Error> {
+/// The agent process ended: finds the ID of its conversation, and saves its use and the end.
+/// `end` is the end of the work. `None`: not known.
+pub fn finish(svc: &mut Service, stores: &Stores, s: &AgentSession, end: Option<i64>) -> Result<(), Error> {
+    save(svc, stores, s, end, true)
+}
+
+/// Saves the use of an agent that ended its work and whose process still runs.
+pub(crate) fn measure(svc: &mut Service, stores: &Stores, s: &AgentSession, end: i64) -> Result<(), Error> {
+    save(svc, stores, s, Some(end), false)
+}
+
+fn save(svc: &mut Service, stores: &Stores, s: &AgentSession, end: Option<i64>, ended: bool) -> Result<(), Error> {
     let id = if s.session.is_empty() {
         let known = svc.known_sessions(&s.agent)?;
         stores.find(&s.agent, &s.folder, s.created_at, &known).unwrap_or_default()
@@ -143,7 +153,8 @@ pub fn finish(svc: &mut Service, stores: &Stores, s: &AgentSession) -> Result<()
     } else {
         String::new()
     };
-    svc.end_session(s.id, &id)
+    let usage = crate::usage::read(stores, &s.agent, &id);
+    svc.save_session(s.id, &id, usage, end, ended)
 }
 
 /// The folders where the CLIs keep their conversations.
@@ -173,11 +184,15 @@ impl Stores {
         }
     }
 
-    /// The file of a conversation of Claude Code or Pi.
+    /// The file of a conversation of Claude Code, Pi or Codex.
     pub(crate) fn file(&self, agent: &str, id: &str) -> Option<PathBuf> {
         let (root, end) = match agent {
             "claude" => (&self.claude, format!("{id}.jsonl")),
             "pi" => (&self.pi, format!("_{id}.jsonl")),
+            "codex" => {
+                let end = format!("-{id}.jsonl");
+                return self.codex_files().find(|f| f.to_string_lossy().ends_with(&end));
+            }
             _ => return None,
         };
         // One folder for each project.
@@ -234,11 +249,15 @@ impl Stores {
         Ok(ids)
     }
 
+    fn codex_files(&self) -> impl Iterator<Item = PathBuf> + use<> {
+        let days = entries(&self.codex).into_iter().flat_map(|y| entries(&y)).flat_map(|m| entries(&m));
+        days.flat_map(|d| entries(&d))
+    }
+
     /// Codex keeps one file for each conversation in `sessions/<year>/<month>/<day>`. The first
     /// line has the ID and the folder. Not tested with a real Codex.
     fn find_codex(&self, folder: &Path, time: &std::ops::RangeInclusive<i64>) -> Vec<String> {
-        let days = entries(&self.codex).into_iter().flat_map(|y| entries(&y)).flat_map(|m| entries(&m));
-        let files = days.flat_map(|d| entries(&d)).filter(|f| created(f).is_some_and(|t| time.contains(&t)));
+        let files = self.codex_files().filter(|f| created(f).is_some_and(|t| time.contains(&t)));
         let id = |file: PathBuf| {
             let mut line = String::new();
             BufReader::new(std::fs::File::open(file).ok()?).read_line(&mut line).ok()?;

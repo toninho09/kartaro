@@ -497,7 +497,7 @@ fn an_agent_continues_its_conversation() {
 
     std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
     std::fs::write(dir.join(format!("projects/-api/{}.jsonl", first.session)), "").unwrap();
-    session::finish(&mut s, &stores, &first).unwrap();
+    session::finish(&mut s, &stores, &first, None).unwrap();
     s.end_run(run.id, "stopped").unwrap();
     assert!(s.run(run.id).unwrap().can_continue);
 
@@ -506,7 +506,7 @@ fn an_agent_continues_its_conversation() {
     d.tick(&mut s, &config).unwrap();
     assert!(script().contains(&format!("/no/claude --resume {} 'Continue your work on api#1", first.session)));
     assert!(!script().contains("do not have that conversation"));
-    session::finish(&mut s, &stores, &first).unwrap();
+    session::finish(&mut s, &stores, &first, None).unwrap();
     s.end_run(run.id, "stopped").unwrap();
 
     // The command of the user selects a conversation now, so Kartaro cannot continue this one.
@@ -524,7 +524,7 @@ fn an_agent_continues_its_conversation() {
     assert_ne!(second.session, first.session);
     assert!(script().contains(&format!("--session-id {}", second.session)));
     assert!(script().contains("do not have that conversation"));
-    session::finish(&mut s, &stores, &second).unwrap();
+    session::finish(&mut s, &stores, &second, None).unwrap();
     s.end_run(run.id, "stopped").unwrap();
     assert!(!s.run(run.id).unwrap().can_continue);
     let _ = std::fs::remove_dir_all(&dir);
@@ -539,5 +539,41 @@ fn a_dead_process_does_not_lose_its_conversation() {
     assert_eq!(s.unfinished_sessions().unwrap().len(), 1);
     d.tick(&mut s, &config).unwrap();
     assert!(s.unfinished_sessions().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_time_of_a_run_counts_one_time() {
+    let (dir, mut s, config) = with_agent("spent", "exit 0\n", false);
+    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let owner = SessionOwner::Run(run.id);
+    let stores = session::Stores::from_env();
+    let open = s.last_session(owner).unwrap().unwrap();
+    session::finish(&mut s, &stores, &open, Some(open.started_at + 90)).unwrap();
+    // The process ended already, so a second end changes nothing.
+    session::finish(&mut s, &stores, &open, Some(open.started_at + 500)).unwrap();
+    s.end_run(run.id, "stopped").unwrap();
+    let detail = s.task_detail("api#1").unwrap();
+    let spent = detail.spent[&run.id];
+    assert_eq!((spent.secs, spent.sessions, spent.with_tokens), (Some(90), 1, 0));
+
+    // A second conversation of the same run adds to the use of the run. Its end is not known.
+    s.retry_run(&Actor::Human, run.id, true).unwrap();
+    d.tick(&mut s, &config).unwrap();
+    let again = s.last_session(owner).unwrap().unwrap();
+    session::finish(&mut s, &stores, &again, None).unwrap();
+    let spent = s.task_detail("api#1").unwrap().spent[&run.id];
+    assert_eq!((spent.secs, spent.sessions), (Some(90), 2));
+    s.end_run(run.id, "stopped").unwrap();
+
+    // The human sends the card back from review: it counts for the author.
+    mv(&mut s, &Actor::Human, "api#1", Status::Review);
+    mv(&mut s, &Actor::Human, "api#1", Status::Todo);
+    let usage = s.agent_usage(0).unwrap();
+    assert_eq!(usage.len(), 1);
+    assert_eq!((usage[0].agent.as_str(), usage[0].cards, usage[0].returned), ("fake", 1, 1));
+    assert_eq!(usage[0].spent, spent);
+    assert!(s.agent_usage(now() + 60).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

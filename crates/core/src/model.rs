@@ -506,6 +506,8 @@ pub struct TaskDetail {
     pub runs: Vec<crate::Run>,
     /// The plan that made the task (P-37).
     pub plan: Option<crate::plan::PlanContext>,
+    /// The time and the tokens of each run, by the ID of the run (P-40).
+    pub spent: std::collections::HashMap<i64, crate::Spent>,
 }
 
 /// One item of the inbox (the "Waiting for me" feed, G-64): a task that waits for a human

@@ -133,7 +133,7 @@ impl KartaroApp {
         // Before the plans fail, so that "Continue" shows with the failure.
         for s in self.svc.unfinished_sessions().unwrap_or_default() {
             if matches!(s.owner, SessionOwner::Plan(id) if !running.contains(&id)) {
-                self.write(cx, |svc| session::finish(svc, &Stores::from_env(), &s));
+                self.write(cx, |svc| session::finish(svc, &Stores::from_env(), &s, None));
             }
         }
         let stopped: Vec<i64> = self

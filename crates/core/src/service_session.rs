@@ -2,9 +2,28 @@
 
 use super::*;
 use crate::session::{AgentSession, SessionOwner};
+use crate::usage::{AgentUsage, Spent, Usage};
 
 const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at \
      FROM agent_sessions s";
+
+const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
+     COALESCE(SUM(s.cache_read), 0), COALESCE(SUM(s.cache_write), 0), SUM(s.cost), \
+     COUNT(*), COUNT(s.input), COUNT(s.cost)";
+
+fn spent_row(r: &Row) -> rusqlite::Result<Spent> {
+    Ok(Spent {
+        secs: r.get(0)?,
+        input: r.get(1)?,
+        output: r.get(2)?,
+        cache_read: r.get(3)?,
+        cache_write: r.get(4)?,
+        cost: r.get(5)?,
+        sessions: r.get(6)?,
+        with_tokens: r.get(7)?,
+        with_cost: r.get(8)?,
+    })
+}
 
 fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
     let owner = match r.get(1)? {
@@ -88,16 +107,78 @@ impl Service {
         Ok(())
     }
 
-    /// Saves the end of the process and the ID of the conversation.
-    pub(crate) fn end_session(&mut self, id: i64, session: &str) -> Result<(), Error> {
+    /// Saves the ID and the use of a conversation. The use replaces the old one, because it counts
+    /// from the start of the conversation. The time from the last start to `end` adds to the work
+    /// time. A second save with the same `end` adds nothing.
+    pub(crate) fn save_session(
+        &mut self,
+        id: i64,
+        session: &str,
+        usage: Option<Usage>,
+        end: Option<i64>,
+        ended: bool,
+    ) -> Result<(), Error> {
         let tx = self.write()?;
-        tx.execute(
+        let changed = tx.execute(
             "UPDATE agent_sessions SET session = ?1, ended_at = ?2 WHERE id = ?3 AND ended_at IS NULL",
-            params![session, now(), id],
+            params![session, ended.then(now), id],
         )?;
+        if changed == 0 {
+            return Ok(());
+        }
+        if let Some(u) = usage {
+            tx.execute(
+                "UPDATE agent_sessions SET input = ?1, output = ?2, cache_read = ?3, cache_write = ?4, cost = ?5 \
+                 WHERE id = ?6",
+                params![u.input, u.output, u.cache_read, u.cache_write, u.cost, id],
+            )?;
+        }
+        if let Some(end) = end {
+            tx.execute(
+                "UPDATE agent_sessions SET work_secs = COALESCE(work_secs, 0) + MAX(0, ?1 - started_at), \
+                 started_at = MAX(started_at, ?1) WHERE id = ?2",
+                params![end, id],
+            )?;
+        }
         record_session(&tx, id)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The use of each run of a card, by the ID of the run.
+    pub(super) fn run_spent(&self, task_id: i64) -> Result<HashMap<i64, Spent>, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, s.run_id FROM agent_sessions s JOIN runs r ON r.id = s.run_id \
+             WHERE r.task_id = ?1 GROUP BY s.run_id"
+        ))?;
+        Ok(stmt.query_map([task_id], |r| Ok((r.get(9)?, spent_row(r)?)))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The use of a plan: its planner and the runs of its cards.
+    pub(super) fn plan_spent(&self, plan_id: i64) -> Result<Spent, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.plan_id = ?1 OR s.run_id IN \
+             (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1)"
+        ))?;
+        Ok(stmt.query_row([plan_id], spent_row)?)
+    }
+
+    /// The use of each agent CLI in the conversations that started at `since` or later (P-40).
+    pub fn agent_usage(&self, since: i64) -> Result<Vec<AgentUsage>, Error> {
+        // A card that comes back belongs to the agent of its last run that is not a review.
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, s.agent, COUNT(DISTINCT r.task_id), \
+               (SELECT COUNT(*) FROM task_changes c WHERE c.field = 'status' AND c.old_value = 'review' \
+                AND c.new_value = 'todo' AND c.created_at >= ?1 AND s.agent = \
+                  (SELECT w.agent FROM runs w WHERE w.task_id = c.task_id AND w.rule <> 'review' \
+                   AND w.created_at <= c.created_at ORDER BY w.id DESC LIMIT 1)) \
+             FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id WHERE s.created_at >= ?1 \
+             GROUP BY s.agent ORDER BY COUNT(*) DESC, s.agent"
+        ))?;
+        let rows = stmt.query_map([since], |r| {
+            Ok(AgentUsage { agent: r.get(9)?, cards: r.get(10)?, returned: r.get(11)?, spent: spent_row(r)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The IDs of the conversations of `agent` that have an owner already.

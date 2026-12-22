@@ -1,0 +1,353 @@
+//! The time, the tokens and the cost of the agents (P-40). The numbers come from the files of the
+//! CLIs, which Kartaro only reads. A file that Kartaro cannot read gives no numbers.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::session::{Stores, open};
+
+/// The use of one conversation, from its start.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Usage {
+    /// The new input, without the cache.
+    pub input: i64,
+    pub output: i64,
+    pub cache_read: i64,
+    pub cache_write: i64,
+    /// US dollars. `None`: the CLI does not give it.
+    pub cost: Option<f64>,
+}
+
+impl Usage {
+    fn add(&mut self, other: Usage) {
+        self.input += other.input;
+        self.output += other.output;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+        if let Some(cost) = other.cost {
+            *self.cost.get_or_insert(0.) += cost;
+        }
+    }
+
+    /// A cost of 0 with tokens is a model with no known price.
+    fn known(mut self) -> Option<Usage> {
+        self.cost = self.cost.filter(|c| *c > 0.);
+        (self.input + self.output + self.cache_read + self.cache_write > 0).then_some(self)
+    }
+}
+
+/// The sum of some conversations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Spent {
+    /// The work time. `None`: not known.
+    pub secs: Option<i64>,
+    pub input: i64,
+    pub output: i64,
+    pub cache_read: i64,
+    pub cache_write: i64,
+    pub cost: Option<f64>,
+    /// The number of conversations, and how many of them have tokens and a cost.
+    pub sessions: i64,
+    pub with_tokens: i64,
+    pub with_cost: i64,
+}
+
+impl Spent {
+    pub fn add(&mut self, other: &Spent) {
+        if let Some(secs) = other.secs {
+            *self.secs.get_or_insert(0) += secs;
+        }
+        self.input += other.input;
+        self.output += other.output;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+        if let Some(cost) = other.cost {
+            *self.cost.get_or_insert(0.) += cost;
+        }
+        self.sessions += other.sessions;
+        self.with_tokens += other.with_tokens;
+        self.with_cost += other.with_cost;
+    }
+
+    pub fn time_text(&self) -> Option<String> {
+        self.secs.map(|s| match s {
+            0..60 => format!("{s}s"),
+            60..3600 => format!("{}m", s / 60),
+            _ => format!("{}h {}m", s / 3600, s % 3600 / 60),
+        })
+    }
+
+    /// The tokens, for example `12k in · 3.4k out · 1.2M cache`.
+    pub fn tokens_text(&self) -> String {
+        if self.with_tokens == 0 {
+            return "tokens not reported".into();
+        }
+        let cache = self.cache_read + self.cache_write;
+        let plus = if self.with_tokens < self.sessions { "+" } else { "" };
+        format!("{}{plus} in · {}{plus} out · {}{plus} cache", count(self.input), count(self.output), count(cache))
+    }
+
+    /// `+`: some conversations have no cost.
+    pub fn cost_text(&self) -> Option<String> {
+        self.cost.map(|c| format!("${c:.2}{}", if self.with_cost < self.sessions { "+" } else { "" }))
+    }
+
+    /// All the facts in one line. `None`: there is no conversation.
+    pub fn text(&self) -> Option<String> {
+        let facts = [self.time_text(), Some(self.tokens_text()), self.cost_text()];
+        (self.sessions > 0).then(|| facts.into_iter().flatten().collect::<Vec<_>>().join(" · "))
+    }
+}
+
+/// The use of one agent CLI in the runs and the plans.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AgentUsage {
+    pub agent: String,
+    /// The number of cards with a run of the agent.
+    pub cards: i64,
+    /// How many times a card of the agent went from review back to todo.
+    pub returned: i64,
+    pub spent: Spent,
+}
+
+/// A short number: `950`, `3.4k`, `120k`, `1.2M`.
+fn count(n: i64) -> String {
+    let short = |v: f64, unit: &str| if v < 10. { format!("{v:.1}{unit}") } else { format!("{v:.0}{unit}") };
+    match n {
+        ..1_000 => n.to_string(),
+        1_000..999_500 => short(n as f64 / 1e3, "k"),
+        _ => short(n as f64 / 1e6, "M"),
+    }
+}
+
+/// The use of the conversation `id` of `agent`. `None`: the CLI does not give it.
+pub(crate) fn read(stores: &Stores, agent: &str, id: &str) -> Option<Usage> {
+    if id.is_empty() {
+        return None;
+    }
+    match agent {
+        "claude" => read_claude(&stores.file(agent, id)?),
+        "pi" => read_pi(&stores.file(agent, id)?),
+        "codex" => read_codex(&stores.file(agent, id)?),
+        "opencode" => read_opencode(&stores.opencode, id).ok()?,
+        _ => None,
+    }
+}
+
+/// The JSON lines of a file. A line that is not JSON is left out.
+fn lines(file: &Path) -> impl Iterator<Item = Value> + use<> {
+    let file = std::fs::File::open(file).ok().map(BufReader::new);
+    file.into_iter().flat_map(|f| f.split(b'\n').map_while(Result::ok)).filter_map(|l| serde_json::from_slice(&l).ok())
+}
+
+fn number(value: &Value, key: &str) -> i64 {
+    value[key].as_i64().unwrap_or(0)
+}
+
+/// `cost-state` has the total of the conversation with its subagents. Claude Code writes it at the
+/// end of the process. A process that was killed has messages after it: then the sum of the
+/// messages is the use, with no cost.
+fn read_claude(file: &Path) -> Option<Usage> {
+    let mut total = None;
+    // One message can have many lines. The last one has the final numbers.
+    let mut messages: HashMap<String, Usage> = HashMap::new();
+    let mut add = |line: &Value| {
+        let (message, usage) = (&line["message"], &line["message"]["usage"]);
+        let Some(id) = message["id"].as_str().filter(|_| line["type"] == "assistant" && usage.is_object()) else {
+            return false;
+        };
+        let usage = Usage {
+            input: number(usage, "input_tokens"),
+            output: number(usage, "output_tokens"),
+            cache_read: number(usage, "cache_read_input_tokens"),
+            cache_write: number(usage, "cache_creation_input_tokens"),
+            cost: None,
+        };
+        // An error message of the CLI itself uses nothing.
+        let real = usage != Usage::default();
+        if real {
+            messages.insert(id.to_string(), usage);
+        }
+        real
+    };
+    for line in lines(file) {
+        if line["type"] == "cost-state" {
+            let mut sum = Usage { cost: line["totalCostUSD"].as_f64(), ..Default::default() };
+            for model in line["modelUsage"].as_object().into_iter().flat_map(|m| m.values()) {
+                sum.add(Usage {
+                    input: number(model, "inputTokens"),
+                    output: number(model, "outputTokens"),
+                    cache_read: number(model, "cacheReadInputTokens"),
+                    cache_write: number(model, "cacheCreationInputTokens"),
+                    cost: None,
+                });
+            }
+            total = Some(sum);
+        } else if add(&line) {
+            total = None;
+        }
+    }
+    if total.is_none() {
+        let agents = std::fs::read_dir(file.with_extension("").join("subagents"));
+        for agent in agents.into_iter().flatten().flatten() {
+            lines(&agent.path()).for_each(|line| {
+                add(&line);
+            });
+        }
+    }
+    total.unwrap_or_else(|| sum(messages.into_values())).known()
+}
+
+fn sum(list: impl Iterator<Item = Usage>) -> Usage {
+    list.fold(Usage::default(), |mut all, one| {
+        all.add(one);
+        all
+    })
+}
+
+fn read_pi(file: &Path) -> Option<Usage> {
+    let one = |line: Value| {
+        let usage = &line["message"]["usage"];
+        Usage {
+            input: number(usage, "input"),
+            output: number(usage, "output"),
+            cache_read: number(usage, "cacheRead"),
+            cache_write: number(usage, "cacheWrite"),
+            cost: usage["cost"]["total"].as_f64(),
+        }
+    };
+    sum(lines(file).map(one)).known()
+}
+
+/// The last `token_count` has the total. Not tested with a real Codex.
+fn read_codex(file: &Path) -> Option<Usage> {
+    let totals = lines(file).filter(|l| l["payload"]["type"] == "token_count");
+    let total = totals.map(|l| l["payload"]["info"]["total_token_usage"].clone()).filter(Value::is_object).last()?;
+    let cached = number(&total, "cached_input_tokens");
+    Usage {
+        input: (number(&total, "input_tokens") - cached).max(0),
+        output: number(&total, "output_tokens"),
+        cache_read: cached,
+        ..Default::default()
+    }
+    .known()
+}
+
+/// A subagent is a child conversation.
+fn read_opencode(db: &Path, id: &str) -> rusqlite::Result<Option<Usage>> {
+    let conn = open(db)?;
+    let usage = conn.query_row(
+        "WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT s.id FROM session s JOIN tree ON s.parent_id = tree.id) \
+         SELECT COALESCE(SUM(tokens_input), 0), COALESCE(SUM(tokens_output + tokens_reasoning), 0), \
+                COALESCE(SUM(tokens_cache_read), 0), COALESCE(SUM(tokens_cache_write), 0), SUM(cost) \
+         FROM session WHERE id IN tree",
+        [id],
+        |r| {
+            Ok(Usage {
+                input: r.get(0)?,
+                output: r.get(1)?,
+                cache_read: r.get(2)?,
+                cache_write: r.get(3)?,
+                cost: r.get(4)?,
+            })
+        },
+    )?;
+    Ok(usage.known())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn usage(input: i64, output: i64, cache_read: i64, cache_write: i64, cost: Option<f64>) -> Option<Usage> {
+        Some(Usage { input, output, cache_read, cache_write, cost })
+    }
+
+    #[test]
+    fn each_cli_gives_its_use() {
+        let dir = std::env::temp_dir().join(format!("kartaro-usage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stores = Stores {
+            claude: dir.join("claude"),
+            codex: dir.join("codex"),
+            pi: dir.join("pi"),
+            opencode: dir.join("opencode.db"),
+            agy: dir.join("agy"),
+        };
+        for agent in ["claude", "pi", "codex", "opencode", "agy"] {
+            assert_eq!(read(&stores, agent, "x"), None);
+            assert_eq!(read(&stores, agent, ""), None);
+        }
+        let write = |path: &str, text: &str| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+
+        let message = |id: &str, out: i64| {
+            format!(
+                r#"{{"type":"assistant","message":{{"id":"{id}","usage":{{"input_tokens":2,"output_tokens":{out},"cache_read_input_tokens":10,"cache_creation_input_tokens":5}}}}}}"#
+            )
+        };
+        let state = r#"{"type":"cost-state","totalCostUSD":0.5,"modelUsage":{"a":{"inputTokens":3,"outputTokens":40,"cacheReadInputTokens":7,"cacheCreationInputTokens":1},"b":{"inputTokens":1,"outputTokens":2}}}"#;
+        write("claude/-r/c.jsonl", &format!("{}\nnot json\n{state}\n", message("m1", 9)));
+        assert_eq!(read(&stores, "claude", "c"), usage(4, 42, 7, 1, Some(0.5)));
+        // The process was killed after the last total. A message counts one time.
+        let killed = [message("m1", 9), state.into(), message("m2", 1), message("m2", 6)].join("\n");
+        write("claude/-r/k.jsonl", &killed);
+        write("claude/-r/k/subagents/agent-1.jsonl", &message("m3", 100));
+        assert_eq!(read(&stores, "claude", "k"), usage(6, 115, 30, 15, None));
+
+        let pi = r#"{"message":{"usage":{"input":8,"output":3,"cacheRead":2,"cacheWrite":1,"cost":{"total":0.25}}}}"#;
+        write("pi/--r--/1_p.jsonl", &format!("{{\"type\":\"session\"}}\n{pi}\n{pi}\n"));
+        assert_eq!(read(&stores, "pi", "p"), usage(16, 6, 4, 2, Some(0.5)));
+
+        let codex = |n: i64| {
+            format!(
+                r#"{{"payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":{n},"cached_input_tokens":4,"output_tokens":5}}}}}}}}"#
+            )
+        };
+        let empty = r#"{"payload":{"type":"token_count","info":null}}"#;
+        write("codex/2026/01/02/rollout-1-d.jsonl", &[codex(6), codex(10), empty.into()].join("\n"));
+        assert_eq!(read(&stores, "codex", "d"), usage(6, 5, 4, 0, None));
+
+        let db = rusqlite::Connection::open(&stores.opencode).unwrap();
+        db.execute_batch(
+            "CREATE TABLE session (id TEXT, parent_id TEXT, cost REAL, tokens_input INTEGER, tokens_output INTEGER, \
+             tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER);
+             INSERT INTO session VALUES ('o', NULL, 0, 1, 2, 3, 4, 5), ('child', 'o', 0, 10, 0, 0, 0, 0), \
+             ('other', NULL, 1.5, 7, 0, 0, 0, 0);",
+        )
+        .unwrap();
+        assert_eq!(read(&stores, "opencode", "o"), usage(11, 5, 4, 5, None));
+        assert_eq!(read(&stores, "opencode", "other"), usage(7, 0, 0, 0, Some(1.5)));
+        assert_eq!(read(&stores, "opencode", "none"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_texts_show_what_is_missing() {
+        assert_eq!(Spent::default().text(), None);
+        let one = Spent { sessions: 1, ..Default::default() };
+        assert_eq!(one.text().unwrap(), "tokens not reported");
+        let mut all = Spent {
+            secs: Some(3_725),
+            input: 950,
+            output: 3_400,
+            cache_read: 1_200_000,
+            cache_write: 0,
+            cost: Some(0.421),
+            sessions: 1,
+            with_tokens: 1,
+            with_cost: 1,
+        };
+        assert_eq!(all.text().unwrap(), "1h 2m · 950 in · 3.4k out · 1.2M cache · $0.42");
+        all.add(&one);
+        assert_eq!(all.text().unwrap(), "1h 2m · 950+ in · 3.4k+ out · 1.2M+ cache · $0.42+");
+        assert_eq!([count(999), count(12_300), count(999_600)], ["999", "12k", "1.0M"]);
+    }
+}

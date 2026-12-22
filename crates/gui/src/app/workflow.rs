@@ -12,7 +12,7 @@ use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::Config;
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart};
-use kartaro_core::{Actor, Error, Run, RunState, Service, TaskDetail, age, connect, db, now};
+use kartaro_core::{Actor, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
 
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::{notify, theme};
@@ -236,10 +236,19 @@ impl KartaroApp {
                 .child(div().flex_1());
             row = row.children(self.run_buttons(run, i == 0, cx));
             list = list.child(row);
+            if let Some(text) = d.spent.get(&run.id).and_then(Spent::text) {
+                list = list.child(div().pl_6().text_xs().text_color(muted).child(text));
+            }
             if let Some(branch) = run.branch.as_ref().filter(|_| i == 0) {
                 let text: SharedString = format!("Branch {branch}").into();
                 list = list.child(div().pl_6().text_xs().text_color(muted).child(text));
             }
+        }
+        if d.spent.len() > 1 {
+            let mut total = Spent::default();
+            d.spent.values().for_each(|s| total.add(s));
+            let text = total.text().map(|text| format!("Total: {text}"));
+            list = list.children(text.map(|text| div().text_xs().text_color(muted).child(text)));
         }
         Some(v_flex().gap_2().child(section_label("Workflow", cx)).child(list).into_any_element())
     }

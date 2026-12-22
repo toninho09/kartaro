@@ -40,10 +40,18 @@ impl Dispatcher {
     pub fn tick(&mut self, svc: &mut Service, config: &Config) -> Result<Vec<TerminalStart>, Error> {
         let runs = runs_dir(&self.home);
         svc.settle_runs(|id| alive(&runs, id))?;
-        // A process that died did not save the end of its conversation.
         for s in svc.unfinished_sessions()? {
-            if matches!(s.owner, SessionOwner::Run(id) if !alive(&runs, id)) {
-                session::finish(svc, &Stores::from_env(), &s)?;
+            let SessionOwner::Run(id) = s.owner else { continue };
+            let run = svc.run(id)?;
+            let end = run.ended_at.filter(|end| *end >= s.started_at);
+            if !alive(&runs, id) {
+                // The process died and did not save its end. The end of a failed run is the time
+                // when Kartaro saw it, not the end of the work.
+                let end = end.filter(|_| run.state != RunState::Failed);
+                session::finish(svc, &Stores::from_env(), &s, end)?;
+            } else if let Some(end) = end.filter(|end| *end > s.started_at) {
+                // The card is done and the CLI stays open in its terminal.
+                session::measure(svc, &Stores::from_env(), &s, end)?;
             }
         }
         self.clean_worktrees(svc)?;
@@ -309,7 +317,8 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
     };
     // Before the end of the run, so that "Continue" shows with the failure.
     if let Some(s) = svc.last_session(SessionOwner::Run(id))? {
-        session::finish(svc, &Stores::from_env(), &s)?;
+        let end = svc.run(id)?.ended_at.filter(|end| *end >= s.started_at).unwrap_or_else(crate::now);
+        session::finish(svc, &Stores::from_env(), &s, Some(end))?;
     }
     svc.end_run(id, &reason)
 }

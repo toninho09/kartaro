@@ -1320,7 +1320,8 @@ impl Service {
         };
         let runs = self.runs(task.id)?;
         let plan = service_plan::load_plan_context(&self.conn, task.id)?;
-        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds, subtasks, runs, plan })
+        let spent = self.run_spent(task.id)?;
+        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds, subtasks, runs, plan, spent })
     }
 
     /// The patches of the code round `round_id`, for the diff view (M-21).

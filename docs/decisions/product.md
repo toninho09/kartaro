@@ -234,3 +234,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Kartaro saves the conversation ID of each agent that the workflow or a plan starts. After a stop, "Continue" starts the CLI in the same conversation and "Start over" makes a new one. An answer of the human also continues the conversation. Claude Code and Pi get an ID from Kartaro. For OpenCode, Antigravity CLI and Codex, Kartaro finds the ID in the files of the CLI. It saves an ID only when exactly one conversation fits. A failed continue does not start a new conversation by itself.
 - **Reason**: Decision of the human (2026-12-22). An agent that stopped lost all that it knew. A real test (2026-12-22) continued Claude Code, Pi, OpenCode and Antigravity CLI. A wrong conversation is worse than a new one. The files of the CLIs are internal, so Kartaro only reads them and works without them.
+
+## P-40 — The time, the tokens and the cost of the agents
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro reads the use of each conversation of the workflow and the plans from the files of the CLI. The card, the plan and the view "Agents" show it. Input, output and cache are separate. The cost is only what the CLI reports. Missing numbers show as "not reported" or with a `+`.
+- **Reason**: Decision of the human (2026-12-22). Nobody could see what a card or an agent costs. The cache is most of the tokens, so one sum would be misleading. An own price table gets old. A continued conversation has cumulative numbers, so the new numbers replace the old ones.
