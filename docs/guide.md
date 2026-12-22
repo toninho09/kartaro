@@ -137,7 +137,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 
 With "Agents can finish" on, an agent can also move a card to `Done` or `Archived` without your review.
 
-Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`.
+Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`. The same command also runs on the merged code when you approve a card with a branch. If it fails, the target branch does not change.
 
 ### Start the agents from the board
 

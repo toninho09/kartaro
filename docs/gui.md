@@ -437,6 +437,7 @@ Builds with the `screenshot` feature can save a PNG of the window. GPUI draws th
 - The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch" (on).
 - "Approve without merge" only moves the card. A drag to Done does the same.
 - With a conflict, the main button is "Ask the agent to fix".
+- When the project has a check command (P-42), the dialog shows the seconds of the check and "Stop the check". After a failure it shows the end of the output, "Ask the agent to fix" and "Merge anyway". The merge continues when the user closes the dialog.
 - A warning when the target is not the base of the next worktrees.
 
 Git runs on a background thread. The base branch is in Settings of the project → Workflow → Limits, when "Worktrees" is selected.

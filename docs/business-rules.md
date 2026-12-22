@@ -262,6 +262,14 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - When a folder has the target branch open, `git merge --ff-only` updates it there. Git refuses when it would replace a local change. Else only the branch moves. A target that moved at the same time gives an error, and the human tries again.
 - Kartaro does not push. The merge runs no commit hooks and does not sign the commit.
 - `finish_merge` saves the merge and moves the card to `done` in one transaction. When the code is already in the target, there is no new commit, and the card only goes to `done`. Thus the human can approve again after a crash.
+- **Check** (P-42): when the project has a check command, it runs on the merged code before the target moves. `crates/core/src/merge_check.rs` has the steps:
+  1. Git makes the merge commit in no branch.
+  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. The files that the check made and git does not ignore go away. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`.
+  3. When the check passes, the target moves. When the target got a new commit during the check, the merge starts again, three times at most.
+  4. When the check fails, nothing changes. The human can send the card to `todo` with the output in a comment, or merge anyway. The history of the card shows `check passed` or `check failed`.
+  - The check does not run again when the code of the merge is the code that passed on the way to `review`, or when the target already has the code.
+  - The human can stop the check. While it works, no agent starts for the card and the worktree stays.
+  - `merges/<key>-<number>.lock` has the folder to restore. After a crash, the next step of the dispatcher restores it. Changes in the folder go to `git stash`.
 - After a conflict, the human can send the card to `todo` with a comment that lists the files. The `changes` rule then starts the agent.
 - The deletion of the branch occurs after the worktree goes away, and only when the branch has no newer commit.
 - A dependency is merged when its branch, or its saved merge commit, is in the base branch.
@@ -273,6 +281,8 @@ A card in `review` with a branch of the workflow can merge when a human approves
 | The card has an active run | `an agent still works on <id>` |
 | The worktree has changes with no commit | The dialog says so and does not merge. |
 | An agent merges | `agents cannot merge a card` |
+| A merge of the card works already | `a merge of <id> works already` |
+| The target moved three times during the check | `<target> changed during the check; try again` |
 
 ## 21. Plan with an agent
 

@@ -30,7 +30,7 @@ mod service_plan;
 mod service_session;
 #[path = "service_workflow.rs"]
 mod service_workflow;
-pub use service_merge::{CardBranch, CardMerge, OldBranch};
+pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 
 pub struct Service {
     conn: Connection,

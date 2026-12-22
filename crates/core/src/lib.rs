@@ -10,6 +10,7 @@ pub mod diff;
 pub mod dispatch;
 pub mod filter;
 pub mod merge;
+pub mod merge_check;
 pub mod model;
 pub mod plan;
 pub mod prompts;
@@ -23,7 +24,7 @@ pub mod worktree;
 
 pub use model::*;
 pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState};
-pub use service::{CardBranch, CardMerge, LEASE_SECS, OldBranch, Service};
+pub use service::{CardBranch, CardMerge, CheckCommand, LEASE_SECS, OldBranch, Service};
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentUsage, Spent};
 pub use workflow::{

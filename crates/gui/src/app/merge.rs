@@ -1,17 +1,22 @@
 //! The merge dialog of a card in review (P-34, G-108).
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div};
+use gpui::{AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::merge::{self, MergeKind, Merged, Preview};
-use kartaro_core::{Actor, CardBranch, Concurrency, RuleKind, Status, TaskUpdate};
+use kartaro_core::check::CheckOutcome;
+use kartaro_core::merge::{self, MergeKind, Preview};
+use kartaro_core::merge_check::{self, Outcome, Request};
+use kartaro_core::{Actor, CardBranch, Concurrency, RuleKind, Service, Status, TaskUpdate, db};
 
 use super::dialogs::{DialogSpec, PendingDiscard};
 use super::{KartaroApp, section_label};
@@ -39,6 +44,17 @@ pub(super) struct MergeForm {
     changes_rule: bool,
     /// `None` while git calculates.
     preview: Option<Result<Preview, String>>,
+    /// The project has a check command, which runs on the merged code (P-42).
+    checks: bool,
+    /// The check needs a new folder, because the worktree of the card is not usable.
+    new_folder: bool,
+    /// The check of the merged code failed.
+    failed: Option<CheckOutcome>,
+    /// The output of the check. The error is most often at its end.
+    output: ScrollHandle,
+    /// Ends the check.
+    stop: Arc<AtomicBool>,
+    started: Instant,
     /// The merge is in progress.
     busy: bool,
     /// The number of the last calculation. An older result is not shown.
@@ -115,6 +131,8 @@ impl KartaroApp {
             .or_else(|| targets.first().cloned())
             .unwrap_or_default();
         let base = if wf.base_branch.is_empty() { current } else { Some(wf.base_branch.clone()) };
+        let checks = self.svc.check_for_merge(reference).is_ok_and(|(check, _)| check.is_some());
+        let new_folder = checks && merge_check::usable(&card).is_none();
         let message = format!("{} ({reference})", task.title);
         let message = cx.new(|cx| InputState::new(window, cx).default_value(message));
         let spec = DialogSpec {
@@ -136,6 +154,12 @@ impl KartaroApp {
             base: base.filter(|_| wf.concurrency == Concurrency::Worktree),
             changes_rule: wf.rule(RuleKind::Changes).enabled,
             preview: None,
+            checks,
+            new_folder,
+            failed: None,
+            output: ScrollHandle::new(),
+            stop: Arc::default(),
+            started: Instant::now(),
             busy: false,
             seq: 0,
         });
@@ -147,6 +171,7 @@ impl KartaroApp {
         let Some(form) = &mut self.merge_form else { return };
         form.seq += 1;
         form.preview = None;
+        form.failed = None;
         cx.notify();
         let (seq, reference) = (form.seq, form.reference.clone());
         if let Err(e) = self.svc.can_merge(&reference) {
@@ -167,21 +192,57 @@ impl KartaroApp {
         .detach();
     }
 
-    /// Merges on a background thread, then moves the card to Done.
-    fn run_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Checks and merges on a background thread, then moves the card to Done. `force` merges after a
+    /// failed check.
+    fn run_merge(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.merge_form.as_mut().filter(|f| !f.busy) else { return };
         let reference = form.reference.clone();
         if let Err(e) = self.svc.can_merge(&reference) {
             return self.error(e.to_string(), cx);
         }
+        let (command, passed) = match self.svc.check_for_merge(&reference) {
+            Ok(found) => found,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        form.checks = command.is_some();
         form.busy = true;
+        form.failed = None;
+        form.stop = Arc::default();
+        form.started = Instant::now();
         cx.notify();
-        let (repo, card, target, kind) = (form.repo.clone(), form.card.clone(), form.target.clone(), form.kind);
-        let (message, delete) = (form.message.read(cx).value().to_string(), form.delete_branch);
+        let (stop, delete) = (form.stop.clone(), form.delete_branch);
+        let request = Request {
+            home: db::home_dir(),
+            repo: form.repo.clone(),
+            reference: reference.clone(),
+            card: form.card.clone(),
+            target: form.target.clone(),
+            kind: form.kind,
+            message: form.message.read(cx).value().to_string(),
+            check: command,
+            passed,
+            force,
+        };
         let work = cx.background_executor().spawn(async move {
-            check(&repo, &card, &target)?;
-            merge::merge(&repo, &card.branch, &target, kind, &message).map_err(|e| e.to_string())
+            check(&request.repo, &request.card, &request.target)?;
+            // The card can move while the check works.
+            let allowed = || Service::open(&db::default_db_path())?.can_merge(&request.reference);
+            merge_check::run(&request, &stop, allowed).map_err(|e| e.to_string())
         });
+        // Shows the seconds of the check.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let busy = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.merge_form.as_ref().is_some_and(|f| f.busy)
+                });
+                if !busy.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| this.finish_merge(&reference, result, delete, window, cx));
@@ -192,7 +253,7 @@ impl KartaroApp {
     fn finish_merge(
         &mut self,
         reference: &str,
-        result: Result<Merged, String>,
+        result: Result<Outcome, String>,
         delete: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -200,7 +261,23 @@ impl KartaroApp {
         // The user can close the dialog during the merge. The card must go to Done all the same.
         let open = self.merge_form.as_ref().is_some_and(|f| f.reference == reference);
         let saved = match result {
-            Ok(merged) => {
+            Ok(Outcome::Failed(outcome)) => {
+                match self.merge_form.as_mut().filter(|_| open) {
+                    Some(form) => {
+                        form.busy = false;
+                        form.failed = Some(outcome);
+                        form.output.scroll_to_bottom();
+                        cx.notify();
+                    }
+                    None => self.error(format!("{reference} did not merge: {}", outcome.summary()), cx),
+                }
+                return;
+            }
+            Ok(Outcome::Stopped) => {
+                self.notice(format!("Stopped the check. {reference} did not merge."), cx);
+                false
+            }
+            Ok(Outcome::Merged(merged)) => {
                 let saved =
                     self.write(cx, |svc| svc.finish_merge(&Actor::Human, reference, &merged, delete).map(|_| ()));
                 if saved {
@@ -228,12 +305,15 @@ impl KartaroApp {
         }
     }
 
-    /// Sends the card back to Todo with a comment about the conflict.
+    /// Sends the card back to Todo with a comment about the conflict or the failed check.
     fn send_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.merge_form else { return };
-        let Some(Ok(p)) = &form.preview else { return };
-        let reference = form.reference.clone();
-        let comment = Some(merge::conflict_comment(&form.target, &p.conflicts));
+        let comment = match (&form.failed, &form.preview) {
+            (Some(outcome), _) => merge_check::comment(&form.target, outcome),
+            (None, Some(Ok(p))) => merge::conflict_comment(&form.target, &p.conflicts),
+            _ => return,
+        };
+        let (reference, comment) = (form.reference.clone(), Some(comment));
         let up = TaskUpdate { status: Some(Status::Todo), comment, ..Default::default() };
         if self.move_task_with(&reference, up, cx) {
             window.close_dialog(cx);
@@ -299,6 +379,11 @@ impl KartaroApp {
         let mut summary = v_flex().gap_1().p_3().rounded(cx.theme().radius).bg(cx.theme().muted.opacity(0.5));
         let mut ready = false;
         let mut conflict = false;
+        let next = if form.changes_rule {
+            "The card can go back to Todo, and the workflow starts the agent."
+        } else {
+            "The card can go back to Todo, but the stage \"Changes\" is off: no agent starts."
+        };
         match &form.preview {
             None => summary = summary.child(line(Lucide::Clock.into(), muted, "Calculating the merge…".into())),
             Some(Err(e)) => summary = summary.child(line(IconName::TriangleAlert.into(), danger, e.clone().into())),
@@ -313,12 +398,7 @@ impl KartaroApp {
                     let more = p.conflicts.len() - CONFLICTS_SHOWN;
                     summary = summary.child(small(format!("and {more} more")).pl_6());
                 }
-                let next = if form.changes_rule {
-                    "Nothing changed. The card can go back to Todo, and the workflow starts the agent."
-                } else {
-                    "Nothing changed. The card can go back to Todo, but the stage \"Changes\" is off: no agent starts."
-                };
-                summary = summary.child(small(next.into()).pl_6().pt_1());
+                summary = summary.child(small(format!("Nothing changed. {next}")).pl_6().pt_1());
             }
             Some(Ok(p)) if p.merged => {
                 ready = true;
@@ -336,6 +416,37 @@ impl KartaroApp {
                 );
                 summary = summary.child(line(IconName::CircleCheck.into(), green, text.into()));
             }
+        }
+        if let Some(outcome) = &form.failed {
+            let text = format!("The merged code fails: {}. {} did not change.", outcome.summary(), form.target);
+            summary = summary.child(line(IconName::TriangleAlert.into(), danger, text.into()));
+            if !outcome.tail.is_empty() {
+                let output = div()
+                    .id("merge-output")
+                    .max_h(px(220.))
+                    .overflow_y_scroll()
+                    .track_scroll(&form.output)
+                    .p_2()
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().background)
+                    .text_xs()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .child(SharedString::from(outcome.tail.clone()));
+                summary = summary.child(output);
+            }
+            summary = summary.child(small(next.into()).pl_6().pt_1());
+        } else if form.busy && form.checks {
+            let text = format!("Checking the merged code… {} s", form.started.elapsed().as_secs());
+            summary = summary.child(line(Lucide::Clock.into(), muted, text.into()));
+            let text = "You can close this dialog. The check and the merge continue.";
+            summary = summary.child(small(text.into()).pl_6());
+        } else if form.checks && ready && !form.preview.as_ref().is_some_and(|p| p.as_ref().is_ok_and(|p| p.merged)) {
+            let text = if form.new_folder {
+                "The check runs before the merge, in a new folder: the worktree of the card is not usable. The build starts from zero."
+            } else {
+                "The check of the project runs on the merged code before the merge."
+            };
+            summary = summary.child(small(text.into()).pl_6());
         }
         let other_base = form.base.as_ref().filter(|b| **b != form.target).map(|base| {
             let text = format!("New worktrees start at {base}. The cards that wait for this one do not start yet.");
@@ -359,7 +470,8 @@ impl KartaroApp {
             .small()
             .disabled(busy)
             .on_click(cx.listener(move |this, _, window, cx| this.approve_task(&reference, window, cx)));
-        let main = if conflict {
+        let failed = form.failed.is_some();
+        let main = if conflict || failed {
             Button::new("merge-fix")
                 .label("Ask the agent to fix")
                 .primary()
@@ -367,15 +479,35 @@ impl KartaroApp {
                 .on_click(cx.listener(|this, _, window, cx| this.send_conflict(window, cx)))
         } else {
             Button::new("merge-run")
-                .label(if busy { "Merging…" } else { "Approve and merge" })
+                .label(match (busy, form.checks) {
+                    (true, true) => "Checking…",
+                    (true, false) => "Merging…",
+                    _ => "Approve and merge",
+                })
                 .icon(Lucide::GitMerge)
                 .primary()
                 .small()
                 .disabled(!ready || busy)
-                .on_click(cx.listener(|this, _, window, cx| this.run_merge(window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.run_merge(false, window, cx)))
         };
+        let anyway = failed.then(|| {
+            Button::new("merge-anyway")
+                .label("Merge anyway")
+                .outline()
+                .small()
+                .on_click(cx.listener(|this, _, window, cx| this.run_merge(true, window, cx)))
+        });
+        let stop = (busy && form.checks).then(|| {
+            Button::new("merge-stop").label("Stop the check").outline().small().on_click(cx.listener(
+                |this, _, _, _| {
+                    if let Some(form) = &this.merge_form {
+                        form.stop.store(true, Ordering::Relaxed);
+                    }
+                },
+            ))
+        });
         let cancel = Button::new("merge-cancel")
-            .label("Cancel")
+            .label(if form.busy { "Close" } else { "Cancel" })
             .outline()
             .small()
             .on_click(cx.listener(|this, _, window, cx| this.try_close_dialog(window, cx)));
@@ -399,7 +531,16 @@ impl KartaroApp {
                 v_flex().gap_1p5().child(section_label("Commit message", cx)).child(Input::new(&form.message).small()),
             )
             .child(delete)
-            .child(h_flex().gap_2().child(only).child(div().flex_1()).child(cancel).child(main))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .when(!failed, |d| d.child(only))
+                    .child(div().flex_1())
+                    .child(cancel)
+                    .children(stop)
+                    .children(anyway)
+                    .child(main),
+            )
             .into_any_element()
     }
 

@@ -153,6 +153,7 @@ No missing items.
 - Plan with an agent (P-35, M-24, G-111): `plan.rs`, table `plans` (migration 27), tool `propose_plan`.
 - Page of a plan (P-36, M-25, G-113): `app/plan/`, stages, comments, migration 28, tool `get_plan`.
 - Tab "Plans" and the progress of a plan (P-38).
+- Check of the merged code before a merge (P-42): `merge_check.rs`, migration 33.
 - Agent and model for each card (P-41): `Workflow.routes`, `tasks.agent`, migration 32.
 - Time, tokens and cost of the agents (P-40): `usage.rs`, migration 31.
 - Continue an agent in its conversation (P-39): `session.rs`, `agent_sessions`, migration 30.

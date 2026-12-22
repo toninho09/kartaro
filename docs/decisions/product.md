@@ -246,3 +246,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The list "Agents by card" of a project selects an agent and a model by tag, by priority, or by both. The first row that matches wins. The human can also select the agent and the model of one card, and this choice wins. The choices are for the author (`work` and `changes`), not for the reviewer. Each stage also has a model. Only a human changes these values.
 - **Reason**: Decision of the human (2026-12-22). A small card does not need the most expensive model. The value decides which command runs on the computer of the human, so an agent must not change it. A model that the command cannot take stops the run, because a run with a different model would be a surprise.
+
+## P-42 — The check before a merge
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Before a merge, the check command of the project runs on the merged code. A failure stops the merge. The human can send the card back to the agent or merge anyway. The check runs in the worktree of the card, not in a new folder.
+- **Reason**: Decision of the human (2026-12-22). Two cards can pass alone and fail together. The target branch must not move before the result is known. A new folder has no build files, so a check there is slow or fails.

@@ -4,6 +4,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The number of output lines that a failure keeps.
@@ -48,10 +49,15 @@ impl CheckOutcome {
 /// Runs `sh -c <command>` in `dir`. The command runs in its own process group. At the time limit,
 /// the function kills the whole group. Stdout and stderr go to one pipe.
 pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
+    run_until(dir, command, timeout, &AtomicBool::new(false)).unwrap_or_else(|| error_outcome("stopped".into()))
+}
+
+/// The same as `run`, but `stop` ends the command. Then the result is `None`.
+pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool) -> Option<CheckOutcome> {
     let start = Instant::now();
     let (mut reader, writer) = match std::io::pipe() {
         Ok(pipe) => pipe,
-        Err(e) => return error_outcome(format!("cannot start the check: {e}")),
+        Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
     };
     let spawned = writer.try_clone().and_then(|stderr| {
         Command::new("sh")
@@ -66,7 +72,7 @@ pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
     });
     let mut child = match spawned {
         Ok(child) => child,
-        Err(e) => return error_outcome(format!("cannot start the check: {e}")),
+        Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
     };
     // The `Command` holds the write ends until it drops. The read ends when all the writers close.
     let output = std::thread::spawn(move || {
@@ -75,9 +81,15 @@ pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
         bytes
     });
     let mut timed_out = false;
+    let mut stopped = false;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
+            Ok(None) if stop.load(Ordering::Relaxed) => {
+                stopped = true;
+                kill_group(child.id());
+                break child.wait().ok();
+            }
             Ok(None) if start.elapsed() >= timeout => {
                 timed_out = true;
                 kill_group(child.id());
@@ -90,14 +102,17 @@ pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
     // A process of the group can keep the pipe open after the shell ends. Kill the group so the read ends.
     kill_group(child.id());
     let bytes = output.join().unwrap_or_default();
+    if stopped {
+        return None;
+    }
     let exit = if timed_out { None } else { status.and_then(|s| s.code()) };
-    CheckOutcome {
+    Some(CheckOutcome {
         passed: exit == Some(0),
         exit,
         timed_out,
         secs: start.elapsed().as_secs() as u32,
         tail: tail(&String::from_utf8_lossy(&bytes), TAIL_LINES),
-    }
+    })
 }
 
 /// Sends `SIGKILL` to the process group `pgid`. An empty group gives an error that the function ignores.
@@ -146,6 +161,20 @@ mod tests {
         let lines: Vec<&str> = out.tail.lines().collect();
         assert_eq!(lines.len(), TAIL_LINES);
         assert_eq!(lines.last(), Some(&"100"));
+    }
+
+    #[test]
+    fn a_stop_ends_the_command() {
+        let stop = AtomicBool::new(false);
+        let start = Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                stop.store(true, Ordering::Relaxed);
+            });
+            assert_eq!(run_until(&dir(), "sleep 30 & sleep 30", Duration::from_secs(20), &stop), None);
+        });
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

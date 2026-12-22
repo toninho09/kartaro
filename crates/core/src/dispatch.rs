@@ -12,7 +12,7 @@ use crate::config::{self, Config};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
 use crate::session::{self, SessionOwner, Stores};
-use crate::{Actor, Candidate, Concurrency, Error, Run, RunState, Service, merge, worktree};
+use crate::{Actor, Candidate, Concurrency, Error, Run, RunState, Service, merge, merge_check, worktree};
 
 /// The files of the runs: `<home>/runs`.
 pub struct Dispatcher {
@@ -54,6 +54,7 @@ impl Dispatcher {
                 session::measure(svc, &Stores::from_env(), &s, end)?;
             }
         }
+        merge_check::recover(&self.home);
         self.clean_worktrees(svc)?;
         let mut started = Vec::new();
         for project in svc.list_projects()? {
@@ -73,7 +74,9 @@ impl Dispatcher {
     }
 
     fn next(&self, svc: &Service, key: &str) -> Result<Option<Candidate>, Error> {
-        Ok(queue(svc, key)?.into_iter().find(|c| c.blocked.is_none() && (c.headless || self.terminals)))
+        // The check of a merge uses the worktree of the card (P-42).
+        let ready = |c: &Candidate| c.blocked.is_none() && (c.headless || self.terminals);
+        Ok(queue(svc, key)?.into_iter().find(|c| ready(c) && !merge_check::working(&self.home, &c.reference)))
     }
 
     /// Prepares the folder and the script. Starts the process of a headless run.
@@ -155,7 +158,8 @@ impl Dispatcher {
         let busy: Vec<_> =
             list.iter().filter(|(id, _, f)| f.is_dir() && alive(&runs, *id)).map(|x| x.2.clone()).collect();
         for (_, reference, folder) in list {
-            if !folder.is_dir() || busy.contains(&folder) || self.kept.contains(&folder) {
+            let merging = merge_check::working(&self.home, &reference);
+            if !folder.is_dir() || merging || busy.contains(&folder) || self.kept.contains(&folder) {
                 continue;
             }
             if let Err(e) = worktree::remove(&folder) {

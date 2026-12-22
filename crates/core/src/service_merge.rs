@@ -1,7 +1,10 @@
 //! The business rules of the merge of a card (P-34).
 
 use super::*;
-use crate::merge::{MergeKind, MergePrefs, Merged};
+use crate::merge::{MergeCheck, MergeKind, MergePrefs, Merged};
+
+/// A check command and its time limit.
+pub type CheckCommand = (String, Duration);
 
 /// The branch of a card and its folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +64,23 @@ impl Service {
         check_merge(&self.conn, &find_task(&self.conn, reference)?)
     }
 
+    /// The check command of the project with its time limit, and the commit of the card that passed
+    /// it on the way to review (P-42).
+    pub fn check_for_merge(&self, reference: &str) -> Result<(Option<CheckCommand>, Option<String>), Error> {
+        let task = find_task(&self.conn, reference)?;
+        let project = find_project(&self.conn, &task.project)?;
+        let limit = Duration::from_secs(project.check_timeout_s.max(1) as u64);
+        let check = Some(project.check_command).filter(|c| !c.is_empty()).map(|c| (c, limit));
+        let passed = self.conn.query_row(
+            "SELECT c.sha FROM code_commits c JOIN code_rounds r ON r.id = c.round_id \
+             WHERE r.id = (SELECT id FROM code_rounds WHERE task_id = ?1 ORDER BY round DESC LIMIT 1) \
+             AND r.check_secs IS NOT NULL ORDER BY c.ord DESC LIMIT 1",
+            [task.id],
+            |r| r.get(0),
+        );
+        Ok((check, passed.optional()?))
+    }
+
     /// The last choice of the project in the merge dialog.
     pub fn merge_prefs(&self, key: &str) -> Result<MergePrefs, Error> {
         let id = find_project(&self.conn, key)?.id;
@@ -84,8 +104,8 @@ impl Service {
         check_merge(&tx, &task)?;
         let ts = now();
         tx.execute(
-            "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at, check_result)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 task.id,
                 merged.branch,
@@ -94,7 +114,8 @@ impl Service {
                 merged.commit,
                 merged.kind.as_str(),
                 delete_branch,
-                ts
+                ts,
+                merged.check.as_str()
             ],
         )?;
         let prefs = MergePrefs { target: merged.target.clone(), kind: merged.kind };
@@ -102,7 +123,12 @@ impl Service {
         tx.execute("UPDATE projects SET merge_prefs = ?1 WHERE id = ?2", params![prefs, task.project_id])?;
         let short = merged.commit.get(..7).unwrap_or(&merged.commit);
         let how = if merged.kind == MergeKind::Squash { "squash, " } else { "" };
-        let text = format!("{} ({how}{short})", merged.target);
+        let check = match merged.check {
+            MergeCheck::None => "",
+            MergeCheck::Passed => ", check passed",
+            MergeCheck::Failed => ", check failed",
+        };
+        let text = format!("{} ({how}{short}{check})", merged.target);
         record_change(&tx, task.id, "merge", &merged.branch, &text, actor, ts)?;
         let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };
         let task = update_task_tx(&tx, actor, reference, up)?;

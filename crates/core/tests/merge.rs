@@ -6,7 +6,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use kartaro_core::merge::{self, MergeKind};
+use std::sync::atomic::AtomicBool;
+
+use kartaro_core::merge::{self, MergeCheck, MergeKind};
+use kartaro_core::merge_check::Outcome;
 use kartaro_core::*;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -204,5 +207,154 @@ fn the_base_branch_decides_where_the_code_must_be() {
     assert_eq!(blocked(&s), None);
     git(&repo, &["branch", "-D", "develop"]);
     assert_eq!(blocked(&s).as_deref(), Some("the base branch develop does not exist"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two cards that pass alone and fail together: the check needs at most one of the files.
+const CHECK: &str = "touch built; if [ -f one ] && [ -f two ]; then echo both; exit 7; fi";
+
+fn request(dir: &Path, repo: &Path, folder: Option<PathBuf>, command: &str) -> merge_check::Request {
+    merge_check::Request {
+        home: dir.into(),
+        repo: repo.into(),
+        reference: "api#1".into(),
+        card: CardBranch { branch: "work".into(), folder },
+        target: "main".into(),
+        kind: MergeKind::Squash,
+        message: "m".into(),
+        check: Some((command.into(), std::time::Duration::from_secs(20))),
+        passed: None,
+        force: false,
+    }
+}
+
+/// `main` has the file `two`, the worktree `tree` of the branch `work` has the file `one`.
+fn pair(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let (dir, repo) = repo(name);
+    let tree = dir.join("tree");
+    git(&repo, &["worktree", "add", "-q", "-b", "work", &tree.to_string_lossy()]);
+    commit(&tree, "one", "1");
+    commit(&repo, "two", "2");
+    (dir, repo, tree)
+}
+
+fn run_merge(r: &merge_check::Request) -> Result<merge_check::Outcome, Error> {
+    merge_check::run(r, &AtomicBool::new(false), || Ok(()))
+}
+
+#[test]
+fn the_check_of_the_merged_code_stops_a_merge() {
+    let (dir, repo, tree) = pair("check");
+    let before = git(&repo, &["rev-parse", "main"]);
+    for folder in [Some(tree.clone()), None] {
+        let r = request(&dir, &repo, folder, CHECK);
+        let Outcome::Failed(outcome) = run_merge(&r).unwrap() else { panic!("the check must fail") };
+        assert_eq!((outcome.exit, outcome.tail.as_str()), (Some(7), "both"));
+        let text = merge_check::comment("main", &outcome);
+        assert!(text.contains("`main`") && text.contains("exit 7") && text.contains("both"), "{text}");
+        assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+        assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
+        assert_eq!(git(&tree, &["status", "--porcelain"]), "");
+        assert!(!dir.join("merges/api-1").exists());
+        assert!(!merge_check::working(&dir, "api#1"));
+    }
+    // The commit passed alone, but the target has new code: the check runs all the same.
+    let mut r = request(&dir, &repo, Some(tree.clone()), CHECK);
+    r.passed = Some(git(&tree, &["rev-parse", "HEAD"]));
+    assert!(matches!(run_merge(&r).unwrap(), Outcome::Failed(_)));
+    // The card moved during the check.
+    r.check = Some(("true".into(), std::time::Duration::from_secs(20)));
+    let moved = || Err(Error::Invalid("moved".into()));
+    assert!(merge_check::run(&r, &AtomicBool::new(false), moved).is_err());
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+
+    r.check = Some((CHECK.into(), std::time::Duration::from_secs(20)));
+    r.force = true;
+    let Outcome::Merged(m) = run_merge(&r).unwrap() else { panic!("the human merges anyway") };
+    assert_eq!((m.check, git(&repo, &["rev-parse", "main"])), (MergeCheck::Failed, m.commit));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_target_that_moves_during_the_check_is_checked_again() {
+    let (dir, repo, tree) = pair("moves");
+    // The first check adds a commit to `main`.
+    let command = format!(
+        "echo x >> {0}/count; [ -f {0}/moved ] || {{ touch {0}/moved; cd {1} && git commit -q --allow-empty -m new; }}",
+        dir.display(),
+        repo.display()
+    );
+    let r = request(&dir, &repo, Some(tree.clone()), &command);
+    let Outcome::Merged(m) = run_merge(&r).unwrap() else { panic!("the second check passes") };
+    assert_eq!(m.check, MergeCheck::Passed);
+    assert_eq!(std::fs::read_to_string(dir.join("count")).unwrap(), "x\nx\n");
+    assert_eq!(git(&repo, &["log", "-1", "--format=%s", "main~1"]), "new");
+    // The code is there already: no check runs.
+    assert!(matches!(run_merge(&r).unwrap(), Outcome::Merged(m) if m.check == MergeCheck::None));
+    assert_eq!(std::fs::read_to_string(dir.join("count")).unwrap(), "x\nx\n");
+    // A target that always moves gives an error.
+    commit(&tree, "more", "1");
+    let command = format!("cd {} && git commit -q --allow-empty -m new", repo.display());
+    let e = run_merge(&request(&dir, &repo, Some(tree), &command)).unwrap_err().to_string();
+    assert!(e.contains("changed during the check"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_stop_and_a_crash_restore_the_worktree() {
+    let (dir, repo, tree) = pair("stop");
+    let before = git(&repo, &["rev-parse", "main"]);
+    let r = request(&dir, &repo, Some(tree.clone()), "touch built; sleep 30");
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let work = s.spawn(|| merge_check::run(&r, &stop, || Ok(())));
+        while !tree.join("built").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(merge_check::working(&dir, "api#1"));
+        // Only one merge of a card works at a time.
+        assert!(run_merge(&r).unwrap_err().to_string().contains("works already"));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(work.join().unwrap().unwrap(), Outcome::Stopped));
+    });
+    assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
+    assert!(!tree.join("built").exists());
+
+    // The state of a crash: the worktree has no branch, and the user made a file.
+    git(&tree, &["checkout", "-q", "--detach"]);
+    std::fs::write(tree.join("mine"), "x").unwrap();
+    let state = format!("{}\n{}\nwork", repo.display(), tree.display());
+    std::fs::write(dir.join("merges/api-1.lock"), state).unwrap();
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    d.tick(&mut s, &config::Config::default()).unwrap();
+    assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
+    assert!(git(&repo, &["stash", "list"]).contains("the check of a merge stopped"));
+    assert_eq!(std::fs::read_to_string(dir.join("merges/api-1.lock")).unwrap(), "");
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_commit_that_passed_on_the_way_to_review_is_not_checked_again() {
+    let (dir, repo) = repo("passed");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", "false", 60).unwrap();
+    commit(&folder, "one", "1");
+    let tip = git(&folder, &["rev-parse", "HEAD"]);
+    let spec = CodeSpec::Branch { branch: "kartaro/api-1".into(), base: "main".into() };
+    let code = Some(CodeChange::Round(repo::snapshot(&folder, &spec).unwrap()));
+    let up = TaskUpdate { status: Some(Status::Review), code, check: Some(3), ..Default::default() };
+    s.update_task(&Actor::Agent("claude".into()), "api#1", up).unwrap();
+    s.settle_runs(|_| false).unwrap();
+    let (check, passed) = s.check_for_merge("api#1").unwrap();
+    assert_eq!((check.as_ref().map(|c| c.0.as_str()), passed.as_ref()), (Some("false"), Some(&tip)));
+    let card = CardBranch { branch: "kartaro/api-1".into(), folder: Some(folder) };
+    let r = merge_check::Request { card, check, passed, ..request(&dir, &repo, None, "") };
+    let Outcome::Merged(m) = run_merge(&r).unwrap() else { panic!("the check passed already") };
+    assert_eq!(m.check, MergeCheck::Passed);
+    s.finish_merge(&Actor::Human, "api#1", &m, false).unwrap();
+    let changes = s.task_detail("api#1").unwrap().changes;
+    assert!(changes.iter().any(|c| c.field == "merge" && c.new_value.ends_with(", check passed)")));
     let _ = std::fs::remove_dir_all(&dir);
 }

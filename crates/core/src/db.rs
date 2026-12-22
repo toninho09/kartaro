@@ -355,6 +355,10 @@ ALTER TABLE tasks ADD COLUMN agent TEXT;
 ALTER TABLE tasks ADD COLUMN model TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN model TEXT NOT NULL DEFAULT '';
 "#,
+    // 33: the check of a merge (P-42): '', 'passed' or 'failed' (the human merged all the same).
+    r#"
+ALTER TABLE merges ADD COLUMN check_result TEXT NOT NULL DEFAULT '';
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

@@ -63,6 +63,43 @@ pub struct Merged {
     /// The new commit, or the commit of the target when it already had the code.
     pub commit: String,
     pub kind: MergeKind,
+    pub check: MergeCheck,
+}
+
+/// The check of the merged code (P-42).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MergeCheck {
+    /// The project has no check command, or the merge made no commit.
+    #[default]
+    None,
+    Passed,
+    /// The human merged after a failure.
+    Failed,
+}
+
+impl MergeCheck {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MergeCheck::None => "",
+            MergeCheck::Passed => "passed",
+            MergeCheck::Failed => "failed",
+        }
+    }
+}
+
+/// A merge commit that is in no branch yet.
+pub(crate) struct Prepared {
+    pub merged: Merged,
+    pub target_commit: String,
+    /// The result has the same files as the branch.
+    pub same_code: bool,
+}
+
+impl Prepared {
+    /// The target already has the code: there is no new commit.
+    pub fn done(&self) -> bool {
+        self.merged.commit == self.target_commit
+    }
 }
 
 fn local(branch: &str) -> String {
@@ -156,16 +193,34 @@ pub fn preview(repo: &Path, branch: &str, target: &str) -> Result<Preview, Error
 
 /// Merges `branch` into `target`. An error leaves the target as it was.
 pub fn merge(repo: &Path, branch: &str, target: &str, kind: MergeKind, message: &str) -> Result<Merged, Error> {
+    let p = prepare(repo, branch, target, kind, message)?;
+    apply(repo, &p)?;
+    Ok(p.merged)
+}
+
+/// Makes the merge commit and changes no branch.
+pub(crate) fn prepare(
+    repo: &Path,
+    branch: &str,
+    target: &str,
+    kind: MergeKind,
+    message: &str,
+) -> Result<Prepared, Error> {
     let p = preview(repo, branch, target)?;
-    let done = |commit: String| Merged {
-        branch: branch.into(),
-        branch_commit: p.branch_commit.clone(),
-        target: target.into(),
-        commit,
-        kind,
+    let done = |commit: String, same_code: bool| Prepared {
+        merged: Merged {
+            branch: branch.into(),
+            branch_commit: p.branch_commit.clone(),
+            target: target.into(),
+            commit,
+            kind,
+            check: MergeCheck::None,
+        },
+        target_commit: p.target_commit.clone(),
+        same_code,
     };
     if p.merged {
-        return Ok(done(p.target_commit.clone()));
+        return Ok(done(p.target_commit.clone(), false));
     }
     if !p.conflicts.is_empty() {
         return Err(Error::Invalid(format!("{branch} has a conflict with {target}")));
@@ -179,18 +234,28 @@ pub fn merge(repo: &Path, branch: &str, target: &str, kind: MergeKind, message: 
     }
     args.extend(["-m", message.trim()]);
     let commit = run(repo, &args)?.trim().to_string();
+    let branch_tree = run(repo, &["rev-parse", &format!("{}^{{tree}}", p.branch_commit)])?;
+    Ok(done(commit, branch_tree.trim() == p.tree))
+}
+
+/// Moves the target to the merge commit.
+pub(crate) fn apply(repo: &Path, p: &Prepared) -> Result<(), Error> {
+    if p.done() {
+        return Ok(());
+    }
+    let (target, commit) = (&p.merged.target, &p.merged.commit);
     match open_in(repo, target) {
         // Git refuses when the folder has a change in one of the files, or when the target moved.
         Some(folder) => {
-            run(&folder, &["merge", "--ff-only", "--quiet", &commit])
+            run(&folder, &["merge", "--ff-only", "--quiet", commit])
                 .map_err(|e| Error::Invalid(format!("{target} is open in {} ({e})", folder.display())))?;
         }
         // The old commit makes git refuse when the target moved.
         None => {
-            run(repo, &["update-ref", "-m", "kartaro: merge", &local(target), &commit, &p.target_commit])?;
+            run(repo, &["update-ref", "-m", "kartaro: merge", &local(target), commit, &p.target_commit])?;
         }
     }
-    Ok(done(commit))
+    Ok(())
 }
 
 /// Deletes a merged branch, only when it is still at `commit` and no folder has it open.
