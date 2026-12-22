@@ -6,14 +6,59 @@ The columns of the board: `Backlog` → `Todo` → `Doing` → `Awaiting human` 
 
 ## 1. Install
 
-On a Mac with Apple silicon or on Linux x86_64, you can download the binary from the GitHub Releases. See [README, From a release](../README.md#from-a-release). To build from source:
+Requirements: macOS or Linux, and Git. On Linux, use `ctrl` in place of `cmd` in the shortcuts.
 
-1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`; rustup installs it at the first command.
+### With Homebrew (macOS on Apple silicon)
+
+```sh
+brew install toninho09/tap/kartaro
+```
+
+Homebrew sets no quarantine flag on the binary, so no other step is necessary. The formula is in [homebrew-tap](https://github.com/toninho09/homebrew-tap).
+
+### From a release
+
+Download `kartaro-<version>-aarch64-apple-darwin.tar.gz` from [Releases](https://github.com/toninho09/kartaro/releases) (macOS on Apple silicon). The binary has no Apple signature. Remove the quarantine flag before the first start:
+
+```sh
+tar -xzf kartaro-*-aarch64-apple-darwin.tar.gz
+cd kartaro-*-aarch64-apple-darwin
+xattr -d com.apple.quarantine kartaro
+mv kartaro /usr/local/bin/      # or another folder in your PATH
+```
+
+On Linux (x86_64, glibc 2.39 or newer, for example Ubuntu 24.04), download `kartaro-<version>-x86_64-unknown-linux-gnu.tar.gz`:
+
+```sh
+tar -xzf kartaro-*-x86_64-unknown-linux-gnu.tar.gz
+mkdir -p ~/.local/bin
+mv kartaro-*-x86_64-unknown-linux-gnu/kartaro ~/.local/bin/   # or another folder in your PATH
+```
+
+To show Kartaro in the app menu of the desktop, copy the desktop file and the icon of the same folder:
+
+```sh
+install -Dm644 kartaro-*-x86_64-unknown-linux-gnu/kartaro.desktop -t ~/.local/share/applications/
+install -Dm644 kartaro-*-x86_64-unknown-linux-gnu/kartaro.png -t ~/.local/share/icons/hicolor/512x512/apps/
+```
+
+Or download `kartaro-<version>-x86_64.AppImage`, which is one file with no installation:
+
+```sh
+chmod +x kartaro-*-x86_64.AppImage
+./kartaro-*-x86_64.AppImage             # also with commands, for example `connect`
+```
+
+On Arch Linux, put the `PKGBUILD` of the release in an empty folder and run `makepkg -si` there.
+
+The binary needs a Vulkan driver and the libraries `libxkbcommon-x11`, `libxcb`, `fontconfig` and `libwayland-client`. Most desktops have them.
+
+### From source
+
+1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`, because GPUI 0.3 needs Rust 1.101; rustup installs it at the first command.
 2. Clone the repository and go into it: `git clone https://github.com/toninho09/kartaro && cd kartaro`.
 3. Install the binary: `cargo install --path crates/cli`. The first build compiles GPUI and takes some minutes.
 4. Verify: `kartaro --version` prints the version.
-
-Requirements: macOS or Linux, and Git. On Linux, use `ctrl` in place of `cmd` in the shortcuts. See also [README, Install](../README.md#install).
 
 ## 2. Set up a project
 
@@ -225,7 +270,7 @@ What an agent cannot do:
 
 ## 11. Learn more
 
-- [README](../README.md): the features, the MCP tools, the search syntax, the CLI.
+- [README](../README.md): the presentation of Kartaro and the first steps.
 - [mcp.md](mcp.md): the questions, the code rounds, the reply format, the agent loop.
 - [gui.md](gui.md): the layout, the dialogs, the code panel, the notifications, the menu bar.
 - [cli.md](cli.md): all the commands and the options.

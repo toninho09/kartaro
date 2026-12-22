@@ -436,7 +436,7 @@ A render runs no SQL (G-67). The reload reads the agent names for the "Copy prom
 Builds with the `screenshot` feature can save a PNG of the window. On macOS, GPUI draws the frame to an image (`Window::render_to_image`), so the screen recording permission is not necessary. On Linux, `crates/gui/src/x11_shot.rs` reads the window from the X server (T-18).
 
 - `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
-- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|plan|plans|costs|schedules|schedules-month|schedules-week|schedule|new-project|help|quick-add|my-tasks|waiting|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
+- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|plan|plan-page|plan-progress|plans|costs|schedules|schedules-month|schedules-week|schedule|agents|new-project|help|quick-add|my-tasks|waiting|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
 - `make shot`, `make docs-shots`: see [development.md](development.md#screenshots).
 
 ## Start time

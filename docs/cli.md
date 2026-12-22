@@ -9,7 +9,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro --timing --bench-scroll` `--bench-poll` | Also print the frame intervals of a scroll and the time of each reload. `scripts/perf.py` uses these flags. |
 | `kartaro --project <key>` | Open the GUI on the board of this project. |
 | `kartaro --theme light\|dark\|system` | Use this theme for this run only. The saved choice in `config.toml` does not change. |
-| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `settings-agents`, `workflow` and `plan` (of the first project), `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `palette` or `terminal` (a new terminal). `<task>@<path>` shows the image `path` of the code round large. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
+| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `settings-agents`, `workflow`, `plan` (the dialog of the goal), `plan-page` (the draft that is `ready`), `plan-progress` (the first plan `approved` that is not finished), `plans`, `agents`, `costs`, `schedules`, `schedules-month`, `schedules-week`, `schedule`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette` or `terminal` (a new terminal). The targets without a project use the first project. `<task>@<path>` shows the image `path` of the code round large. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
 | `kartaro mcp` | Run the MCP server on stdio. Agents start this. At start, it removes the events above the limit of 5,000, as the GUI does. |
 | `kartaro add <title> [options]` | Add a task as the human. |
 | `kartaro project add <key> [--name <name>] [--no-link]` | Create a project and link the current repo in one transaction. `--no-link` does not link the repo. |
@@ -95,6 +95,49 @@ For `opencode` and `cursor-agent`, `connect` adds the server to their config fil
 If a command fails (for example, `kartaro` is registered already), `connect` prints the command so you can run it by hand. When one or more commands fail, `connect` exits with code 1.
 If no CLI is found, `connect` gives an error with the server command to register by hand.
 The GUI Settings → Agents does the same, shows the state from the CLI config files and reads the `PATH` of the login shell (A-17, G-40).
+
+## `costs`
+
+`kartaro costs -p <key> [--days <n>]` prints the time, the tokens and the cost of the agents of a project (P-52). `--days` counts today. Without it, all the time. The tables are the same as the tab Costs of the GUI: the total, by source, by agent, by plan, and the 10 cards with the highest cost. The output is plain text, for a report or a script:
+
+```text
+$ kartaro costs -p checkout --days 30
+total  31h 44m · 3.6M in · 1.2M out · 38M cache · $30.45+
+
+source
+  Workflow  28h 25m · 3.2M in · 1.1M out · 32M cache · $27.33+
+  Plans  1h 22m · 222k in · 65k out · 2.8M cache · $1.64
+  Run agent  46m · 96k in · 39k out · 1.1M cache · $0.82+
+  Schedules  1h 11m · 145k in · 50k out · 1.8M cache · $0.67
+
+agents
+  claude  11h 2m · 1.2M in · 428k out · 14M cache · $18.06
+  codex  9h 33m · 1.2M in · 351k out · 11M cache · $6.25
+  pi  5h 56m · 626k in · 234k out · 7.3M cache · $1.62
+  opencode  2h 56m · 303k in · 131k out · 3.0M cache · $4.52
+  gemini  2h 16m · 283k in · 91k out · 2.6M cache
+
+plans
+  Add Stripe payment intents to the checkout  11h 34m · 1.4M in · 429k out · 13M cache · $11.72+
+  Rate limiting for the public API  8h 38m · 837k in · 308k out · 8.7M cache · $7.90+
+  Move the session store to Postgres row-level security  10m · 84k in · 24k out · 833k cache · $0.44
+  Add a wishlist to the web app  13m · 18k in · 7.7k out · 538k cache · $0.08
+  Add GraphQL subscriptions to the API  17m · 52k in · 11k out · 199k cache · $0.07
+
+top cards
+  checkout#20  Upgrade to Vite 7  2h 37m · 289k in · 126k out · 3.6M cache · $3.16
+  checkout#1  Add the PaymentIntent table and migration  2h 22m · 273k in · 86k out · 2.5M cache · $2.43+
+  checkout#3  Create `POST /v1/checkout/intents`  1h 20m · 197k in · 74k out · 2.3M cache · $2.32
+  checkout#2  Wrap the Stripe client with retries and idempotency keys  2h 20m · 246k in · 80k out · 2.3M cache · $2.11+
+  checkout#5  Add the 3DS challenge flow to the web client  2h 46m · 350k in · 99k out · 2.7M cache · $2.11
+  checkout#27  Return `429` with `Retry-After`  2h 35m · 210k in · 90k out · 2.3M cache · $2.07
+  checkout#26  Add a token bucket to the API gateway  2h 9m · 173k in · 71k out · 2.7M cache · $2.02
+  checkout#24  Changelog draft for week 50  2h 12m · 227k in · 59k out · 3.1M cache · $1.95+
+  checkout#4  Sign and verify Stripe webhooks  2h 11m · 255k in · 72k out · 2.4M cache · $1.94
+  checkout#23  Changelog draft for week 49  2h 13m · 249k in · 88k out · 2.0M cache · $1.82+
+```
+
+A `+` after a number shows that some conversations have no value (an agent CLI that gives no tokens).
 
 ## Data folder
 

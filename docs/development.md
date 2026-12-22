@@ -86,12 +86,17 @@ Use screenshots to check the GUI and to update the docs. Agents can read the PNG
 make shot                          # PNG of the GUI with the data in KHOME → screenshots/kartaro.png
 make shot OPEN=api#1 OUT=/tmp/a.png  # open a task dialog first
 make shot ACTIVITY=1 OUT=/tmp/a.png # open the activity panel first
-make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 14 names
+make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 26 names
 ```
 
 The names are `board`, `task`, `code`, `settings`, `waiting`, `group` (swimlanes by priority), `filter` (the
 filter chips), `select` (the selection bar), `quick-add`, `help` (the shortcuts), `my-tasks`, `palette`, `activity`
 and `code-image` (an image of a code round large).
+
+The names of the team are `team-board` (a project with plans and a workflow at work), `agents` (the view Agents),
+`workflow` (the page Workflow), `plan-goal` (the dialog of the goal), `plan` (the page of a draft), `plans` (the tab
+Plans), `plan-progress` (the progress of a plan), `costs` (the tab Costs), `schedules`, `schedules-month` (the
+calendar), `team-task` (a card at work in the workflow) and `team-code` (the code panel with the notes of a reviewer).
 
 The images of `docs/images` have a width of 1400 px. `scripts/docs-shots.sh` resamples them with `sips` after the capture:
 the capture has 2800 px and up to 4.8 MB, too heavy for a page of GitHub. The capture of the quick-add window is
@@ -99,7 +104,7 @@ smaller (840 px), so the script does not resample it.
 
 - The `screenshot` cargo feature (`crates/gui`, `crates/cli`) enables `gpui/test-support`, because `Window::render_to_image` is only in that feature. On Linux it also adds `x11rb`. Do not use it for releases.
 - The first build with the feature compiles GPUI again (about 2 minutes). Cargo keeps both builds, so later builds are fast.
-- `scripts/docs-shots.sh` holds the sample data. Change it when the docs need other states.
+- `scripts/docs-shots.sh` holds the sample data of the project `api`. `scripts/docs-team-seed.py` makes the data of the team in the project `checkout`: the plans, the runs of the workflow, the schedules, the conversations with their cost and a small git repository with two branches for the code rounds. Change them when the docs need other states.
 - `screenshots/` is in `.gitignore`. `docs/images/` is not.
 
 ## Performance runs

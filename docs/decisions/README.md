@@ -254,6 +254,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-123 | 2026-12-22 | Accepted | Tab "Costs", and the cost on the cards. |
 | G-124 | 2026-12-22 | Accepted | Page "Budget" in the project settings, with typed values. |
 | G-125 | 2026-12-22 | Accepted | Review fixes in the GUI: web links only in the Markdown, column confirmations on the confirmed cards, merge dialog with git reads in the background, project move in its section. |
+| G-126 | 2026-12-22 | Accepted | `--open` targets `agents`, `plan-page` and `plan-progress` for the screenshots of the team in the README. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

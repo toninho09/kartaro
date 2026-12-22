@@ -789,3 +789,13 @@
   - "Delete project" stays open when the write fails. A rule of the workflow does not change when the count of its cards gives an error. An Undo of many cards continues when one card fails. The move of a view reloads the board.
   - A terminal that ended drops its PTY at once. The PTY sends SIGHUP to its process ID at its end, and the system can give the ID to a different process. The conversation of the agent ends also when the terminal ended before its close.
 - **Reason**: Review of the code before the commit of 0.3.0 (2026-12-22).
+
+## G-126 — Targets of `--open` for the screenshots of a team
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**:
+  - `--open` has three new targets for the screenshots of the docs: `agents` opens the view Agents, `plan-page` opens the page of the first plan that is `ready` of the first project, and `plan-progress` opens the progress of the first plan `approved` that is not finished.
+  - The screenshot of the view Agents waits 1300 ms, the other screenshots 800 ms. The loop that reads the output of the agents waits 1 s before its first read.
+  - `start_agent_output` starts also in a screenshot, before the guard that starts the dispatcher. It reads files only. It starts no agent.
+  - `scripts/docs-team-seed.py` makes the data of a team in the project `checkout` for `scripts/docs-shots.sh`.
+- **Reason**: The README shows the flows of a team of agents: the plan, the workflow, the review, the costs and the schedules. The screenshots need a board with many agents at work.

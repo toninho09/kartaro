@@ -99,6 +99,175 @@ g add -A
 g commit -q -m "Add the app icon"
 (cd "$repo" && "$bin" code api#5 --branch release-1.0 --base main >/dev/null)
 
+# The repo of the project "checkout": a team of agents works on it. Two branches are the code of
+# the cards in review.
+shop="$KARTARO_HOME/checkout"
+mkdir -p "$shop/src/cart" "$shop/src/coupons" "$shop/tests"
+c() { git -C "$shop" -c user.name=claude-code -c user.email=agent@example.com "$@" >/dev/null; }
+c init -q -b main
+cat >"$shop/Cargo.toml" <<'TOML'
+[package]
+name = "checkout"
+version = "2.4.0"
+edition = "2024"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+sqlx = { version = "0.8", features = ["postgres", "runtime-tokio"] }
+TOML
+cat >"$shop/src/cart/merge.rs" <<'RS'
+use crate::cart::{Cart, CartError, Line};
+
+/// Merges the cart of a guest into the cart of the user that signs in.
+pub fn merge(cart: &Cart, other: &Cart) -> Result<Cart, CartError> {
+    let mut merged = cart.clone();
+    for item in &other.items {
+        match merged.items.iter_mut().find(|l| l.product == item.product) {
+            Some(line) => line.qty += item.qty,
+            None => merged.items.push(Line { product: item.product, qty: item.qty }),
+        }
+    }
+    Ok(merged)
+}
+
+/// Saves the merged cart. Two tabs can call this at the same time.
+pub async fn save(pool: &sqlx::PgPool, cart: &Cart) -> Result<(), CartError> {
+    sqlx::query("UPDATE carts SET items = $1 WHERE id = $2")
+        .bind(serde_json::to_value(&cart.items)?)
+        .bind(cart.id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+RS
+cat >"$shop/src/coupons/apply.rs" <<'RS'
+use crate::coupons::{Coupon, CouponError};
+
+/// Applies a coupon to a total. The total is in cents.
+pub fn apply(coupon: &Coupon, total: i64) -> Result<i64, CouponError> {
+    if coupon.value < 0 {
+        return Err(CouponError::Negative);
+    }
+    let discount = total * i64::from(coupon.value) / 100;
+    Ok(total - discount)
+}
+RS
+cat >"$shop/tests/cart_test.rs" <<'RS'
+use checkout::cart::{Cart, Line};
+
+#[test]
+fn merge_adds_the_new_items() {
+    let cart = Cart { id: 1, items: vec![Line { product: 7, qty: 1 }] };
+    let guest = Cart { id: 2, items: vec![Line { product: 8, qty: 2 }] };
+    let merged = checkout::cart::merge(&cart, &guest).unwrap();
+    assert_eq!(merged.items.len(), 2);
+}
+RS
+cat >"$shop/tests/coupons_test.rs" <<'RS'
+use checkout::coupons::{apply, Coupon};
+
+#[test]
+fn a_coupon_of_10_percent() {
+    let coupon = Coupon { code: "WELCOME10".into(), value: 10 };
+    assert_eq!(apply(&coupon, 4000).unwrap(), 3600);
+}
+RS
+echo "pub mod cart;
+pub mod coupons;" >"$shop/src/lib.rs"
+echo "pub struct Cart { pub id: i64, pub items: Vec<Line> }
+pub struct Line { pub product: i64, pub qty: i64 }
+#[derive(Debug)]
+pub struct CartError;
+pub mod merge;" >"$shop/src/cart/mod.rs"
+echo "pub struct Coupon { pub code: String, pub value: u8 }
+#[derive(Debug, PartialEq)]
+pub enum CouponError { Negative }
+pub mod apply;" >"$shop/src/coupons/mod.rs"
+c add -A
+c commit -q -m "Start the checkout service"
+c remote add origin https://github.com/acme/checkout.git
+# The branch of checkout#13 "Fix the race in the cart merge".
+c checkout -q -b fix/cart-merge-race
+cat >"$shop/src/cart/merge.rs" <<'RS'
+use crate::cart::{Cart, CartError, Line};
+
+/// Merges the cart of a guest into the cart of the user that signs in.
+pub fn merge(cart: &Cart, other: &Cart) -> Result<Cart, CartError> {
+    let mut merged = cart.clone();
+    for item in &other.items {
+        match merged.items.iter_mut().find(|l| l.product == item.product) {
+            Some(line) => line.qty += item.qty,
+            None => merged.items.push(Line { product: item.product, qty: item.qty }),
+        }
+    }
+    Ok(merged)
+}
+
+/// Saves the merged cart. Two tabs can call this at the same time, so the row is locked.
+pub async fn save(pool: &sqlx::PgPool, cart: &Cart) -> Result<(), CartError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT id FROM carts WHERE id = $1 FOR UPDATE").bind(cart.id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE carts SET items = $1 WHERE id = $2")
+        .bind(serde_json::to_value(&cart.items)?)
+        .bind(cart.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+RS
+c commit -q -a -m "Lock the cart row before the merge"
+cat >>"$shop/tests/cart_test.rs" <<'RS'
+
+#[test]
+fn two_tabs_add_the_same_item() {
+    let cart = Cart { id: 1, items: vec![Line { product: 7, qty: 1 }] };
+    let tab = Cart { id: 1, items: vec![Line { product: 7, qty: 1 }] };
+    let merged = checkout::cart::merge(&cart, &tab).unwrap();
+    assert_eq!(merged.items.len(), 1);
+    assert_eq!(merged.items[0].qty, 2);
+}
+RS
+c commit -q -a -m "Test two tabs that add the same item"
+# The branch of checkout#14 "Reject coupons below zero".
+c checkout -q main
+c checkout -q -b fix/coupon-below-zero
+cat >"$shop/src/coupons/apply.rs" <<'RS'
+use crate::coupons::{Coupon, CouponError};
+
+/// Applies a coupon to a total. The total is in cents.
+pub fn apply(coupon: &Coupon, total: i64) -> Result<i64, CouponError> {
+    if coupon.value < 0 {
+        return Err(CouponError::Negative);
+    }
+    let discount = total * i64::from(coupon.value) / 100;
+    Ok(total - discount)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_coupon_below_zero_is_rejected() {
+        let coupon = Coupon { code: "BUG".into(), value: 0 };
+        assert_eq!(apply(&coupon, 1000), Err(CouponError::Negative));
+    }
+}
+RS
+cat >>"$shop/tests/coupons_test.rs" <<'RS'
+
+#[test]
+fn a_coupon_below_zero_is_rejected() {
+    let coupon = Coupon { code: "BUG".into(), value: 0 };
+    assert_eq!(apply(&coupon, 1000).is_err(), true);
+}
+RS
+c commit -q -a -m "Reject a coupon below zero"
+c checkout -q main
+# The cards, the runs, the plans, the schedules and 30 days of cost.
+python3 "$root/scripts/docs-team-seed.py" "$KARTARO_HOME" "$shop"
+
 # An agent takes api#3 (P0) and api#2 (P1), then asks a question on api#2.
 call() { printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' "$1" "$2" "$3"; }
 {
@@ -126,6 +295,19 @@ for theme in light dark; do
     "$bin" --theme "$theme" --screenshot "$out/palette-$theme.png" --project api --open palette
     "$bin" --theme "$theme" --screenshot "$out/activity-$theme.png" --project api --activity
     "$bin" --theme "$theme" --screenshot "$out/code-image-$theme.png" --project api --open api#5@assets/icon.png
+    # The team of agents on "checkout".
+    "$bin" --theme "$theme" --screenshot "$out/team-board-$theme.png" --project checkout
+    "$bin" --theme "$theme" --screenshot "$out/agents-$theme.png" --open agents
+    "$bin" --theme "$theme" --screenshot "$out/workflow-$theme.png" --open workflow
+    "$bin" --theme "$theme" --screenshot "$out/plan-goal-$theme.png" --open plan
+    "$bin" --theme "$theme" --screenshot "$out/plan-$theme.png" --project checkout --open plan-page
+    "$bin" --theme "$theme" --screenshot "$out/plans-$theme.png" --project checkout --open plans
+    "$bin" --theme "$theme" --screenshot "$out/plan-progress-$theme.png" --project checkout --open plan-progress
+    "$bin" --theme "$theme" --screenshot "$out/costs-$theme.png" --open costs
+    "$bin" --theme "$theme" --screenshot "$out/schedules-$theme.png" --open schedules
+    "$bin" --theme "$theme" --screenshot "$out/schedules-month-$theme.png" --open schedules-month
+    "$bin" --theme "$theme" --screenshot "$out/team-task-$theme.png" --project checkout --open checkout#9
+    "$bin" --theme "$theme" --screenshot "$out/team-code-$theme.png" --project checkout --open checkout#13
 done
 
 # The docs show the images at 1400 px. A capture of 2800 px is too heavy for a page of GitHub.

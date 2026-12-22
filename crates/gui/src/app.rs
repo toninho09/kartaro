@@ -867,6 +867,7 @@ impl KartaroApp {
         let restore =
             (opts.project.is_none() && opts.open.is_none()).then(|| app.config.gui.last_view.clone()).flatten();
         let quick_add = opts.open.as_deref() == Some("quick-add");
+        let agents = opts.open.as_deref() == Some("agents");
         if let Some(target) = opts.open {
             // The dialogs need the window root, so open them after the first frame.
             cx.defer_in(window, move |this, window, cx| match target.as_str() {
@@ -927,6 +928,30 @@ impl KartaroApp {
                     this.scope = Some(Scope::Inbox);
                     this.reload(cx);
                 }
+                "agents" => {
+                    this.scope = Some(Scope::Agents);
+                    this.reload(cx);
+                }
+                "plan-page" => {
+                    if let Some(key) = this.projects.first().map(|p| p.key.clone())
+                        && let Some(plan) = this
+                            .plans
+                            .iter()
+                            .filter(|p| p.project == key)
+                            .find(|p| p.state == kartaro_core::PlanState::Ready)
+                            .or_else(|| this.plans.iter().find(|p| p.project == key))
+                    {
+                        this.open_plan(plan.id, plan::PlanTab::Card, window, cx);
+                    }
+                }
+                "plan-progress" => {
+                    let in_progress = |p: &kartaro_core::PlanProgress| {
+                        p.plan.state == kartaro_core::PlanState::Approved && !p.finished()
+                    };
+                    if let Some(plan) = this.project_plans.iter().find(|p| in_progress(p)) {
+                        this.show_plans(Some(plan.plan.id), cx);
+                    }
+                }
                 reference => {
                     let _ = this.open_reference(reference, window, cx);
                 }
@@ -936,17 +961,20 @@ impl KartaroApp {
             cx.defer_in(window, move |this, _, cx| this.restore_view(&view, cx));
         }
         let (changes, run_changes) = watch_database();
+        // The Agents view reads the output of the agents from files. This starts no agent.
+        app.start_agent_output(cx);
         // A screenshot or a benchmark starts no agent.
         if opts.screenshot.is_none() && !bench_scroll && !bench_poll {
             app.start_dispatcher(run_changes, cx);
             app.fail_stopped_plans(cx);
-            app.start_agent_output(cx);
             app.start_storage_check(cx);
         }
         if let Some(path) = opts.screenshot {
             // Wait for a few frames, so the window shows the final layout.
             cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(800)).await;
+                // The Agents view reads the output of the agents after one second.
+                let millis = if agents { 1300 } else { 800 };
+                cx.background_executor().timer(Duration::from_millis(millis)).await;
                 let _ = this.update_in(cx, |_, window, cx| {
                     // The quick-add window is a second window. The capture takes it, not the board.
                     let other =
