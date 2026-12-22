@@ -99,6 +99,9 @@ impl KartaroApp {
             return vec![Project, Workflow, Budget, Memory, Columns];
         }
         let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Sidebar];
+        if !crate::platform::HAS_ALERTS {
+            pages.retain(|page| *page != Notifications);
+        }
         if self.project().is_some() {
             pages.extend([Project, Workflow, Budget, Memory, Columns]);
         }

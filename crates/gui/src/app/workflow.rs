@@ -2,7 +2,6 @@
 //! the task dialog.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
@@ -167,9 +166,9 @@ impl KartaroApp {
     /// Opens the terminal of a run. It does not open a dialog and does not take the focus.
     fn open_run_terminal(&mut self, (run, program): TerminalStart, cx: &mut Context<Self>) {
         let title = format!("{} {}", run.choice.agent, run.reference);
-        let folder = run.folder.clone().unwrap_or_else(|| "/".into());
+        let folder = run.folder.clone().map_or_else(kartaro_core::platform::root_dir, Into::into);
         let agent = (run.project.clone(), Some(run.reference.clone()));
-        if self.start_terminal(title, Path::new(&folder), Some(program), Some(agent), cx).is_none()
+        if self.start_terminal(title, &folder, Some(program), Some(agent), cx).is_none()
             && let Err(e) = self.svc.end_run(run.id, "cannot start the terminal")
         {
             self.error(e.to_string(), cx);

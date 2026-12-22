@@ -72,7 +72,7 @@ struct Layout {
     font_size: Pixels,
 }
 
-/// The thread of the PTY. Its end drops the PTY, which sends SIGHUP to the process.
+/// The thread of the PTY. Its end drops the PTY, which sends SIGHUP to the process, or closes its console on Windows.
 type LoopThread = JoinHandle<(EventLoop<Pty, Listener>, State)>;
 
 /// The settings of the terminals (G-94): the font size and the time without output after which
@@ -156,13 +156,13 @@ pub struct Started {
 /// Starts `program` (or the login shell of the user when `None`) in `cwd`.
 pub fn start(id: u64, title: String, cwd: &Path, program: Option<(String, Vec<String>)>) -> std::io::Result<Started> {
     let options = tty::Options {
-        shell: program.map(|(p, args)| Shell::new(p, args)),
+        shell: program.map(|(p, args)| Shell::new(crate::platform::pty_program(p), args)),
         working_directory: Some(cwd.to_path_buf()),
-        drain_on_exit: true,
         env: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]
             .into_iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
+        ..crate::platform::pty_base()
     };
     let pty = tty::new(&options, window_size(START_SIZE, Layout::default()), id)?;
     let (tx, events) = async_channel::unbounded();

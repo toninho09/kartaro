@@ -3,7 +3,7 @@
 //! does not have. There are no business rules here.
 //!
 //! - Processes: `spawn_tree`, `ask_tree_to_stop`, `kill_tree`, `tree_alive`, `process_running`,
-//!   `command_of`, `all_commands`. A process tree is an agent or a check with all its children.
+//!   `command_of`, `all_commands`, `leave_console`. A process tree is an agent or a check with all its children.
 //! - Shell: `shell_command`, `quote`, `script_text`, `script_path`, `script_program`, `login_shell_path`,
 //!   `shell_ready`, `use_shell`.
 //! - Files: `user_home`, `env_path`, `program_in`, `make_executable`, `real_path`, `root_dir`.

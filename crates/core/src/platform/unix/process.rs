@@ -72,6 +72,11 @@ pub fn all_commands() -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// A program of a Unix system has no console window of its own.
+pub fn leave_console() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

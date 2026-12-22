@@ -1,7 +1,7 @@
 //! The terminals of the Kartaro window (G-87): start, show, rename and close a terminal, the
 //! sidebar items with the state of each terminal (G-88), the header and the confirmation at quit.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -18,6 +18,7 @@ use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
+use kartaro_core::platform;
 
 use super::detail::RunTarget;
 use super::dialogs::DialogSpec;
@@ -53,7 +54,7 @@ impl KartaroApp {
     /// project, else in the home folder.
     pub(super) fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let repo = self.project().and_then(|p| self.svc.repo_path(&p.key).ok().flatten());
-        let cwd = repo.unwrap_or_else(|| std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into()));
+        let cwd = repo.unwrap_or_else(|| platform::user_home().unwrap_or_else(platform::root_dir));
         let title = cwd.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Terminal".into());
         if let Some(id) = self.start_terminal(title, &cwd, None, None, cx) {
             self.show_terminal(id, window, cx);

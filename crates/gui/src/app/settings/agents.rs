@@ -8,7 +8,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::config::{self, AgentCommands, AgentDefaults, AgentOption, RunMode, TerminalApp};
+use kartaro_core::config::{self, AgentCommands, AgentDefaults, AgentOption, RunMode, TerminalApp, WindowsShell};
 use kartaro_core::connect::{self, ConnectState, ConnectTarget};
 use kartaro_core::{AgentChoice, Status};
 
@@ -102,6 +102,22 @@ impl KartaroApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_terminal_app(app, cx))),
             );
         }
+        let shell = crate::platform::HAS_SHELL_CHOICE.then(|| {
+            let mut shells = h_flex().gap_1();
+            for (i, shell) in WindowsShell::ALL.into_iter().enumerate() {
+                shells = shells.child(
+                    choice(("windows-shell", i), shell.label(), self.config.windows.shell == shell).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.config.windows.shell = shell;
+                            this.save_config(cx);
+                            cx.notify();
+                        }),
+                    ),
+                );
+            }
+            let help = "The shell that runs the agents and the check command of each project.";
+            setting_row("Shell", Some(help), shells, cx)
+        });
         let muted = cx.theme().muted_foreground;
         let column = |text: &'static str| div().flex_1().min_w_0().text_xs().text_color(muted).child(text);
         // The custom agent is after the known agents. Its row also has "Remove" (G-97), and all the
@@ -164,21 +180,24 @@ impl KartaroApp {
         );
         let run = rows(
             [
-                setting_row("Terminal app", Some("The app of \"In terminal\"."), terminals, cx),
-                v_flex()
+                Some(setting_row("Terminal app", Some("The app of \"In terminal\"."), terminals, cx)),
+                shell,
+                Some(v_flex()
                     .child(hint(
                         "The commands of \"Run agent\". {prompt} becomes the prompt of the agent. {agent}, {model} and {effort} become the selected options. An empty field uses the default. Clear a checkbox to hide the agent in the menus and the commands.",
                         cx,
                     ))
                     .child(commands)
-                    .into_any_element(),
-                setting_row(
+                    .into_any_element()),
+                Some(setting_row(
                     "Custom agent",
                     Some("The command of one more agent CLI. It gets its own row above."),
                     custom,
                     cx,
-                ),
-            ],
+                )),
+            ]
+            .into_iter()
+            .flatten(),
             cx,
         );
 

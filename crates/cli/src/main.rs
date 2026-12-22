@@ -293,6 +293,9 @@ fn main() -> Result<()> {
     }
     match cli.command {
         None => {
+            if kartaro_core::platform::leave_console() {
+                return Ok(());
+            }
             #[allow(unused_mut)]
             let mut opts = kartaro_gui::RunOptions {
                 started: cli.timing.then_some(started),
@@ -845,7 +848,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kartaro-cli-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let listener = std::os::unix::net::UnixListener::bind(dir.join("gui.sock")).unwrap();
+        let listener = kartaro_core::platform::ipc::bind(&dir.join("gui.sock")).unwrap();
         // SAFETY: the caller holds `HOME`, so no other test runs. The variable is set before the
         // thread starts.
         unsafe { std::env::set_var("KARTARO_HOME", &dir) };

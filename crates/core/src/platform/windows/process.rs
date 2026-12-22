@@ -10,6 +10,7 @@ use std::process::{Child, Command};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use windows_sys::Win32::System::Console::GetConsoleProcessList;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JobObjectBasicAccountingInformation, QueryInformationJobObject, TerminateJobObject,
@@ -155,6 +156,24 @@ pub fn all_commands() -> Option<String> {
     let system = processes(ProcessesToUpdate::All).ok()?;
     let lines: Vec<String> = system.processes().values().map(line).collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// A double click gives the program a console window that shows nothing. This starts the program again
+/// without the window and returns `true`: the caller then ends. A console stays, so the programs that
+/// Kartaro starts, for example `git`, do not open a window each time.
+pub fn leave_console() -> bool {
+    const MARK: &str = "KARTARO_NO_CONSOLE";
+    let mut ids = [0; 2];
+    // SAFETY: the buffer has the length that the call gets.
+    let count = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) };
+    // A shell in the same console is a second process: the user started Kartaro there.
+    if count != 1 || std::env::var_os(MARK).is_some() {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let mut command = Command::new(exe);
+    command.args(std::env::args_os().skip(1)).env(MARK, "1").creation_flags(CREATE_NO_WINDOW);
+    command.spawn().is_ok()
 }
 
 #[cfg(test)]

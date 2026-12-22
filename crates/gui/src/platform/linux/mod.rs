@@ -37,3 +37,17 @@ pub(crate) const HAS_DOCK_BADGE: bool = false;
 pub(crate) const HAS_QUICK_ADD_SHORTCUT: bool = false;
 /// `true` when Kartaro can have to draw the buttons of the window (G-115).
 pub(crate) const DRAWS_WINDOW_BUTTONS: bool = true;
+/// `true` when the system shows notifications and plays sounds.
+pub(crate) const HAS_ALERTS: bool = true;
+/// `true` when the user selects the shell of the agents (A-28).
+pub(crate) const HAS_SHELL_CHOICE: bool = false;
+
+/// The options of a PTY that depend on the system.
+pub(crate) fn pty_base() -> alacritty_terminal::tty::Options {
+    alacritty_terminal::tty::Options { drain_on_exit: true, ..Default::default() }
+}
+
+/// The program of a PTY as the system needs it.
+pub(crate) fn pty_program(program: String) -> String {
+    program
+}

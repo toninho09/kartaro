@@ -361,7 +361,7 @@ call() {
     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; sleep 1; } | "$KARTARO_BIN" mcp
 }
 case "$1" in
-  Hang*) echo $$ > "$KARTARO_HOME/pid"; sleep 60 ;;
+  Hang*) cat /proc/$$/winpid > "$KARTARO_HOME/pid" 2> /dev/null || echo $$ > "$KARTARO_HOME/pid"; sleep 60 ;;
   Review*)
     if [ -f "$KARTARO_HOME/reviewed" ]; then verdict=approve; else verdict=changes; touch "$KARTARO_HOME/reviewed"; fi
     call review_task "{\"id\":\"api#1\",\"verdict\":\"$verdict\",\"comment\":\"see a.rs:1\"}" ;;
@@ -374,16 +374,18 @@ esac
 #[test]
 fn work_runs_the_author_and_the_reviewer() {
     use kartaro_core::{Actor, AgentChoice, Rule, RunState, Service, Status, Workflow};
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     let home = Home::new("work");
     let agent = home.dir.join("fake.sh");
     std::fs::write(&agent, FAKE_AGENT).unwrap();
-    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    kartaro_core::platform::make_executable(&agent).unwrap();
     std::fs::write(
         home.dir.join("config.toml"),
-        format!("[agent_commands.fake]\nheadless = \"{} {{prompt}}\"\n", agent.display()),
+        format!(
+            "[agent_commands.fake]\nheadless = \"{} {{prompt}}\"\n",
+            agent.display().to_string().replace('\\', "/")
+        ),
     )
     .unwrap();
     let repo = home.dir.join("repo");
@@ -432,7 +434,8 @@ fn work_runs_the_author_and_the_reviewer() {
     let pid = home.dir.join("pid");
     let started = wait("the second agent", &|| std::fs::read_to_string(&pid).is_ok_and(|p| p.ends_with('\n')));
     if let Ok(pid) = std::fs::read_to_string(&pid) {
-        let _ = Command::new("kill").args(["-KILL", pid.trim()]).status();
+        let kill = if cfg!(windows) { ["taskkill", "/F", "/PID"].as_slice() } else { &["kill", "-KILL"] };
+        let _ = Command::new(kill[0]).args(&kill[1..]).arg(pid.trim()).status();
     }
     let failed = wait("the failed run", &|| runs("api#2").first().is_some_and(|r| r.state == RunState::Failed));
     let _ = work.kill();
