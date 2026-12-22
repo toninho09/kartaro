@@ -43,6 +43,7 @@ impl KartaroApp {
         let workflow = self.prompt_rows(&[Work, Changes, Review, Resume], cx);
         let plan = self.prompt_rows(&[Plan, PlanChanges], cx);
         let mut groups = vec![
+            self.render_restore_prompts(cx),
             settings_group(IconName::Bot.into(), "Cards", general, cx),
             settings_group(
                 Icon::new(Lucide::Workflow),
@@ -80,6 +81,53 @@ impl KartaroApp {
         page(groups)
     }
 
+    /// "Restore all defaults" at the top of the page. It asks first, because the texts of the user go away.
+    fn render_restore_prompts(&self, cx: &mut Context<Self>) -> AnyElement {
+        let confirm = self.confirm_restore_prompts;
+        let text = if confirm {
+            "This deletes all your texts on this page, also the texts for one agent. The texts of the projects stay."
+        } else {
+            "The texts that Kartaro gives to the agents."
+        };
+        h_flex()
+            .gap_2()
+            .child(div().flex_1().min_w_0().text_xs().text_color(cx.theme().muted_foreground).child(text))
+            .when(confirm, |d| {
+                d.child(Button::new("restore-prompts-cancel").label("Cancel").ghost().small().on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.confirm_restore_prompts = false;
+                        cx.notify();
+                    },
+                )))
+            })
+            .child(
+                Button::new("restore-prompts")
+                    .label(if confirm { "Restore all" } else { "Restore all defaults" })
+                    .small()
+                    .map(|b| if confirm { b.danger() } else { b.outline() })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.confirm_restore_prompts {
+                            this.restore_prompts(window, cx);
+                        } else {
+                            this.confirm_restore_prompts = true;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Deletes the texts of the user: the default prompts and the prompts for one agent.
+    fn restore_prompts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.prompts.clear();
+        self.config.agent_prompts.clear();
+        self.save_config(cx);
+        self.refresh_prompt_inputs(window, cx);
+        self.refresh_rule_defaults(window, cx);
+        self.notice("Restored the default prompts", cx);
+        cx.notify();
+    }
+
     fn prompt_rows(&self, kinds: &[PromptKind], cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let mut items = Vec::new();
@@ -102,11 +150,9 @@ impl KartaroApp {
                     h_flex()
                         .gap_2()
                         .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(note))
-                        .when(custom, |d| {
-                            d.child(Button::new(("reset-prompt", i)).label("Use default").ghost().small().on_click(
-                                cx.listener(move |this, _, window, cx| this.save_default_prompt(kind, "", window, cx)),
-                            ))
-                        })
+                        .child(Button::new(("reset-prompt", i)).label("Restore default").ghost().small().on_click(
+                            cx.listener(move |this, _, window, cx| this.save_default_prompt(kind, "", window, cx)),
+                        ))
                         .child(Button::new(("save-prompt", i)).label("Save").outline().small().on_click(cx.listener(
                             move |this, _, window, cx| {
                                 let text = this.default_prompt_inputs[i].read(cx).value().to_string();
@@ -125,15 +171,17 @@ impl KartaroApp {
             return self.error(e.to_string(), cx);
         }
         self.save_config(cx);
+        let restore = text.trim().is_empty();
         let text = self.config.prompt(kind).to_string();
         self.default_prompt_inputs[kind as usize].update(cx, |s, cx| s.set_value(text, window, cx));
         self.refresh_rule_defaults(window, cx);
-        self.notice("Saved the prompt", cx);
+        self.notice(if restore { "Restored the default prompt" } else { "Saved the prompt" }, cx);
         cx.notify();
     }
 
     /// Loads the fields: the default prompts, and one prompt for each agent of the board (G-46).
     pub(in crate::app) fn refresh_prompt_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_restore_prompts = false;
         self.default_prompt_inputs = PromptKind::ALL
             .map(|kind| {
                 let text = self.config.prompt(kind).to_string();

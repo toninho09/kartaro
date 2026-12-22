@@ -158,3 +158,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The tool `get_plan(plan)` gives the draft with the changes and the comments of the human. `propose_plan` gets `was`, the old position of a task. The terminal gets only one line that tells the agent to call `get_plan`.
 - **Reason**: A long text in a terminal can break the input of the agent CLI. With `was`, the page shows what changed also when the title is new.
+
+## M-26 — The default prompts say what the next reader needs
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The default prompts give the work, its limits, the check and the report. The planner knows that a different agent does each task and sees only that task. The author commits only the files of the task and does not merge. The reviewer compares the code with the task, and asks for changes only when something must change before the merge.
+- **Reason**: Request of the human (2026-12-22). The short prompts did not tell the planner who reads the cards, and did not tell the reviewer what to check. A human merges the code (P-34).

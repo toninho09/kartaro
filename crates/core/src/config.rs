@@ -462,14 +462,22 @@ impl RunMode {
 }
 
 /// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
-pub const RUN_AGENTS: [(&str, &str); 5] =
-    [("claude", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini CLI"), ("opencode", "OpenCode"), ("pi", "Pi")];
+pub const RUN_AGENTS: [(&str, &str); 6] = [
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("agy", "Antigravity CLI"),
+    ("gemini", "Gemini CLI"),
+    ("opencode", "OpenCode"),
+    ("pi", "Pi"),
+];
 
 /// The default command of `bin` in `mode` (G-86). An unknown CLI gets `<bin> {prompt}`.
 pub fn default_command(bin: &str, mode: RunMode) -> String {
     let text = match (bin, mode) {
         ("claude", RunMode::Headless) => "claude -p {prompt}",
         ("codex", RunMode::Headless) => "codex exec {prompt}",
+        ("agy", RunMode::Terminal | RunMode::Kartaro) => "agy -i {prompt}",
+        ("agy", RunMode::Headless) => "agy -p {prompt}",
         ("gemini", RunMode::Terminal | RunMode::Kartaro) => "gemini -i {prompt}",
         ("gemini", RunMode::Headless) => "gemini -p {prompt}",
         ("opencode", RunMode::Terminal | RunMode::Kartaro) => "opencode --prompt {prompt}",
@@ -681,6 +689,8 @@ mod tests {
         assert_eq!(cfg.command_for("claude", RunMode::Terminal), "claude {prompt}");
         assert_eq!(cfg.command_for("claude", RunMode::Headless), "claude -p {prompt}");
         assert_eq!(cfg.command_for("codex", RunMode::Headless), "codex exec {prompt}");
+        assert_eq!(cfg.command_for("agy", RunMode::Terminal), "agy -i {prompt}");
+        assert_eq!(cfg.command_for("agy", RunMode::Headless), "agy -p {prompt}");
         assert_eq!(cfg.command_for("gemini", RunMode::Terminal), "gemini -i {prompt}");
         assert_eq!(cfg.command_for("gemini", RunMode::Kartaro), "gemini -i {prompt}");
         assert_eq!(cfg.command_for("opencode", RunMode::Terminal), "opencode --prompt {prompt}");

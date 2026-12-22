@@ -707,3 +707,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The draft of a plan is a page in place of the board, with one column for each stage of the dependencies, a panel and automatic save. It replaces the dialog of G-111. The stage comes from the dependencies, so a card has no drag and drop.
 - **Reason**: Decision of the human (2026-12-22). The list did not show the order and what can run at the same time, and a request for changes left the draft.
+
+## G-114 — Antigravity CLI
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: "Run agent" and "Connect" have Antigravity CLI (`agy`). Gemini CLI stays in the lists. A user can hide it (G-104). An empty config file of a CLI means "Not connected".
+- **Reason**: Request of the human (2026-12-22). Antigravity CLI replaced Gemini CLI for personal accounts in June 2026. Company licenses and paid API keys still use Gemini CLI.

@@ -382,6 +382,8 @@ pub struct KartaroApp {
     prompt_inputs: Vec<(String, Entity<InputState>)>,
     /// The fields of the default prompts, in the order of `PromptKind::ALL` (G-112).
     default_prompt_inputs: Vec<Entity<TextareaState>>,
+    /// `true` while "Restore all defaults" waits for the confirmation.
+    confirm_restore_prompts: bool,
     /// The "Run agent" command fields in Settings, one pair (terminal, headless) per CLI (G-86).
     command_inputs: Vec<(String, Entity<InputState>, Entity<InputState>)>,
     /// The name (binary) of the custom agent of "Run agent" in Settings (G-89).
@@ -687,6 +689,7 @@ impl KartaroApp {
             terminal_idle_input,
             prompt_inputs: Vec::new(),
             default_prompt_inputs: Vec::new(),
+            confirm_restore_prompts: false,
             command_inputs: Vec::new(),
             custom_agent_input,
             floating: None,

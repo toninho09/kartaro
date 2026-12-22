@@ -60,9 +60,10 @@ pub struct ConnectTarget {
 /// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi needs a version
 /// with `pi mcp` (G-99).
 pub fn targets(exe: &str) -> Vec<ConnectTarget> {
-    let specs: [(&'static str, &'static str, &'static str, &[&str]); 4] = [
+    let specs: [(&'static str, &'static str, &'static str, &[&str]); 5] = [
         ("claude", "Claude Code", ".claude.json", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
         ("codex", "Codex", ".codex/config.toml", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
+        ("agy", "Antigravity CLI", ".gemini/config/mcp_config.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
         ("gemini", "Gemini CLI", ".gemini/settings.json", &["mcp", "add", "--scope", "user", "kartaro", exe, "mcp"]),
         ("pi", "Pi", ".pi/agent/mcp.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
     ];
@@ -167,6 +168,10 @@ pub fn status(target: &ConnectTarget, path: &Path) -> ConnectState {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ConnectState::NotConnected,
         Err(_) => return ConnectState::Unknown,
     };
+    // Antigravity CLI makes an empty file before the first server.
+    if text.trim().is_empty() {
+        return ConnectState::NotConnected;
+    }
     match target.bin {
         "codex" => status_toml(&text),
         "opencode" => status_json(&text, "mcp"),
@@ -324,17 +329,18 @@ mod tests {
     #[test]
     fn commands_for_the_clis() {
         let all = targets("/Applications/Kartaro App/kartaro");
-        assert_eq!(all.len(), 5);
-        assert!(all[4].args.is_empty());
+        assert_eq!(all.len(), 6);
+        assert!(all[5].args.is_empty());
         assert_eq!(
-            all[4].command,
+            all[5].command,
             r#""kartaro": {"type":"local","command":["/Applications/Kartaro App/kartaro","mcp"],"enabled":true}"#
         );
         assert_eq!(all[0].bin, "claude");
         assert_eq!(all[0].command, "claude mcp add --scope user kartaro -- '/Applications/Kartaro App/kartaro' mcp");
         assert_eq!(all[1].command, "codex mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
-        assert_eq!(all[2].command, "gemini mcp add --scope user kartaro '/Applications/Kartaro App/kartaro' mcp");
-        assert_eq!(all[3].command, "pi mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
+        assert_eq!(all[2].command, "agy mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
+        assert_eq!(all[3].command, "gemini mcp add --scope user kartaro '/Applications/Kartaro App/kartaro' mcp");
+        assert_eq!(all[4].command, "pi mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
     }
 
     #[test]
@@ -372,6 +378,14 @@ mod tests {
         std::fs::write(codex_dir.join("config.toml"), "mcp_servers = \"oops\"\n").unwrap();
         assert_eq!(status(&codex, &home), ConnectState::Unknown);
 
+        // Antigravity CLI: an empty file, then JSON `mcpServers`.
+        let agy = target(".gemini/config/mcp_config.json");
+        let agy_file = home.join(agy.config);
+        std::fs::create_dir_all(agy_file.parent().unwrap()).unwrap();
+        std::fs::write(&agy_file, "").unwrap();
+        assert_eq!(status(&agy, &home), ConnectState::NotConnected);
+        std::fs::write(&agy_file, r#"{"mcpServers": {"kartaro": {}}}"#).unwrap();
+        assert_eq!(status(&agy, &home), ConnectState::Connected);
         // Gemini: JSON `mcpServers` in settings.json.
         let gemini_dir = home.join(".gemini");
         std::fs::create_dir_all(&gemini_dir).unwrap();

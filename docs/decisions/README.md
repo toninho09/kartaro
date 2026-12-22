@@ -79,6 +79,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-23 | 2026-12-21 | Accepted | `review_task` gives the verdict of the reviewer agent. |
 | M-24 | 2026-12-22 | Accepted | `propose_plan` sends the draft of a plan. |
 | M-25 | 2026-12-22 | Accepted | `get_plan` gives the review of the human; `was` in `propose_plan`. |
+| M-26 | 2026-12-22 | Accepted | The default prompts say what the next reader needs. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -212,6 +213,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-111 | 2026-12-22 | Accepted | Draft of a plan. |
 | G-112 | 2026-12-22 | Accepted | The user can change the default prompts. |
 | G-113 | 2026-12-22 | Accepted | Page of a plan with stages, in place of the dialog of G-111. |
+| G-114 | 2026-12-22 | Accepted | Antigravity CLI (`agy`) in "Run agent" and "Connect". |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
