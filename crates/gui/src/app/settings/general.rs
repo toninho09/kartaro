@@ -13,8 +13,8 @@ use kartaro_core::{Status, db};
 
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
-use crate::theme;
 use crate::theme::px;
+use crate::{notify, theme};
 
 /// The keys of a shortcut for the display, for example `["⌘", "⇧", "K"]` (G-57).
 fn shortcut_caps(text: &str) -> Vec<String> {
@@ -292,6 +292,17 @@ impl KartaroApp {
                     |g| &mut g.notifications,
                     cx,
                 )),
+                Some(setting_row(
+                    "Test notification",
+                    Some("Post one now, also when the notifications are off."),
+                    Button::new("test-notification")
+                        .icon(IconName::Bell)
+                        .label("Send test")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.test_notification(cx))),
+                    cx,
+                )),
                 dock_badge,
                 Some(self.switch_row(
                     "sounds",
@@ -379,6 +390,18 @@ impl KartaroApp {
             .checked(on)
             .on_click(cx.listener(move |this, value: &bool, _, cx| this.set_switch(field, *value, cx)));
         setting_row(label, Some(hint), switch, cx)
+    }
+
+    /// Posts a test notification and shows the result in a toast (G-100).
+    fn test_notification(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async { notify::post("Kartaro", "This is a test notification.") }).await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => this.notice("Test notification sent", cx),
+                Err(e) => this.error(format!("cannot send the notification: {e}"), cx),
+            });
+        })
+        .detach();
     }
 
     /// Sets a `bool` of `GuiConfig`, saves `config.toml` and updates the menu bar item and the Dock.

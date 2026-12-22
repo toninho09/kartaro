@@ -94,7 +94,7 @@ The agent calls `ask_human` with 1 to 4 questions: options with a description (o
   <img src="images/waiting-light.png" alt="The feed Waiting for me with a question of an agent and the answer form">
 </picture>
 
-1. See that a card waits for you: the count of "Waiting for me" in the sidebar, the counter of the menu bar item, a macOS notification with the title `<id> asks you`, and a sound (when the sounds are on).
+1. See that a card waits for you: the count of "Waiting for me" in the sidebar, the counter of the menu bar item, a system notification with the title `<id> asks you`, and a sound (when the sounds are on).
 2. Press `i`, or click "Waiting for me". The feed shows the open questions of all projects, the newest first.
 3. Answer each question: select the options, or write in "Other answer…". Each question needs one answer at least.
 4. Click "Send answer". The item leaves the feed. The card goes back to `Doing` for the same agent, and the lease starts again. The agent gets the answers from `ask_human` or `wait_for_decision`.

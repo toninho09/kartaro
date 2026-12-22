@@ -45,7 +45,7 @@ Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime
 
 ## Themes
 
-- Light, Dark and System (G-09). The default is System: it follows the macOS appearance and changes with it.
+- Light, Dark and System (G-09). The default is System: it follows the appearance of the desktop and changes with it.
 - Change it in Settings → Appearance, or with the palette commands "Theme: Light", "Theme: Dark", "Theme: System".
 - The GUI saves the choice in `config.toml` (see [architecture.md](architecture.md#config-file)).
 - **Zoom** (G-98): Settings → Appearance has "−", the percent and "+". `cmd-=` and `cmd--` change the zoom by 10%, and `cmd-0` or a click on the percent gives 100%. The limits are 80% and 200%. The zoom changes all the windows and the terminals at once, and the GUI saves it in `config.toml` (`[gui] zoom`). An open quick add or answer window keeps its window size until it opens again.
@@ -83,12 +83,12 @@ Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog
 - **General**
   - **My tasks**: the query field and "Save". Kartaro saves the query in `config.toml` (`[gui] my_tasks_query`). The view "My tasks" uses this query. The query uses the [search syntax](search.md).
   - **Quick add**: the global shortcut record field (G-28, G-57). Kartaro saves the shortcut in `config.toml` (`[gui] quick_add_shortcut`). A click on the field starts the record: press a modifier and a key, for example `cmd-shift-k`, `ctrl-alt-space` or `cmd-f2`. At least one of `cmd`, `ctrl` or `alt` is necessary. The field shows the keys as key caps. `Esc` cancels the record, `Backspace` clears the shortcut and "Clear" turns it off. When macOS cannot register the shortcut (another app has it, or the key is not on the keyboard layout), an error toast shows, Kartaro does not save it and the old shortcut stays active.
-  - **Data**: the data folder (`KARTARO_HOME`) with "Open in Finder", the settings file `config.toml` with "Open config.toml" (Kartaro reads it at start), and the path of the database.
+  - **Data**: the data folder (`KARTARO_HOME`) with "Open in Finder" ("Open folder" on Linux), the settings file `config.toml` with "Open config.toml" (Kartaro reads it at start), and the path of the database.
   - **About**: the version of Kartaro.
 - **Appearance**: Light / Dark / System, and the "Celebration" switch for the confetti (default on, G-52, `[gui] celebrations`).
 - **Notifications**
   - **Waiting for me**: one button for each status (G-16). The selected statuses are the statuses that wait for you. Kartaro saves the list in `config.toml` (`[gui] waiting_statuses`). The notifications, the Dock badge and the menu bar counters use this list. The view "Waiting for me" is a feed of open questions and does not use this list (G-64).
-  - **Alerts**: "Notifications" turns the macOS notifications on or off (default on, `[gui] notifications`). "Dock badge" turns the badge of the Dock icon on or off (default on, `[gui] dock_badge`). "Sounds" turns the system sounds on or off (default off, G-42, `[gui] sounds`).
+  - **Alerts**: "Notifications" turns the system notifications on or off (default on, `[gui] notifications`). "Send test" posts a test notification, also when the notifications are off, and a toast shows the result or the error (G-100). "Dock badge" turns the badge of the Dock icon on or off (default on, `[gui] dock_badge`). "Sounds" turns the system sounds on or off (default off, G-42, `[gui] sounds`).
   - **Menu bar**: "Counters" shows or hides the counters next to the icon (default on, `[gui] menubar_counters`). The icon and its menu always stay. "Format" has one button for each format of the counters (G-75): "Code and number", "Name and number" and "Numbers" (`[gui] menubar_format`). The item of the menu bar changes at once.
 - **Agents**
   - **Connect** (G-40): one line for each of `claude`, `codex`, `gemini`, `pi` (G-99) and `opencode` (G-89): the CLI name, its path when it is on the `PATH`, and the state from its config file (`Connected`, `Not connected` or `Unknown`). The config file is under `HOME`; `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` and `XDG_CONFIG_HOME` change the folder, as in the CLIs. OpenCode has no `mcp add` command: "Connect" adds the entry `mcp.kartaro` (`{"type": "local", "command": [<kartaro>, "mcp"], "enabled": true}`) to `~/.config/opencode/opencode.json` and keeps the other keys. A file that is not plain JSON (for example with comments) does not change, and the line shows the error. Pi needs a version with `pi mcp`. Without `HOME`, the state is `Unknown`. "Connect" runs the command of `kartaro connect`. When the CLI is not on the `PATH`, the button is "Copy command" and copies the command to the clipboard. The result of the command, or "Copied", shows in the line. The GUI reads the `PATH` of the login shell one time at start (A-17). After 5 s the read stops and the GUI uses its own `PATH`.
@@ -228,7 +228,7 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 
 ## Floating window
 
-The floating window follows one card in a window of 320×400 px that stays above the other apps (G-48). Open it with "Open in floating window" in the "…" menu of the task dialog, or with the command palette command "Open in floating window" for the selected card. It shows the title, the status, the owner, the age of the last change, and the last 20 comments and log lines in time order. The list updates with each sync of the board and after each change from the GUI. A click on the title shows the card dialog in the board. "×" or Escape closes the window. There is one window: opening another card replaces its content.
+The floating window follows one card in a window of 320×400 px that stays above the other apps (G-48). Open it with "Open in floating window" in the "…" menu of the task dialog, or with the command palette command "Open in floating window" for the selected card. It shows the title, the status, the owner, the age of the last change, and the last 20 comments and log lines in time order. The list updates with each sync of the board and after each change from the GUI. A click on the title shows the card dialog in the board. "×" or Escape closes the window. There is one window: opening another card replaces its content. The window opens at its last position, also after a restart (`[gui] floating_x`, `floating_y`). The first time it opens at the center of the display. On Wayland the desktop selects the position.
 
 ## Keyboard
 
@@ -309,7 +309,7 @@ The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or 
 
 ## Notifications
 
-When the event feed shows a task that moved to a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`), the GUI sends a macOS notification. For `awaiting_human`, the title is "<id> asks you" and the text is the first open question. For `review`, the title is "<id> is ready for review" and the text is the title of the task. For each other status, the title is "<id> is <status>" and the text is the title of the task.
+When the event feed shows a task that moved to a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`), the GUI sends a system notification. For `awaiting_human`, the title is "<id> asks you" and the text is the first open question. For `review`, the title is "<id> is ready for review" and the text is the title of the task. For each other status, the title is "<id> is <status>" and the text is the title of the task.
 The GUI does not notify about changes that the user made in the same window.
 Settings → Notifications → "Notifications" turns them off (`[gui] notifications`, G-94).
 A click on the notification does not open the task (G-26). The binary has no app bundle; `UNUserNotificationCenter` needs a bundle identifier and aborts without one. Use the menu bar item to open a task.

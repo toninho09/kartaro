@@ -160,6 +160,11 @@ pub struct GuiConfig {
     pub window_width: Option<f32>,
     #[serde(default)]
     pub window_height: Option<f32>,
+    /// The position of the floating card window (G-48).
+    #[serde(default)]
+    pub floating_x: Option<f32>,
+    #[serde(default)]
+    pub floating_y: Option<f32>,
     /// The view of the last run: `project:<key>`, `waiting` or `my-tasks` (G-39).
     #[serde(default)]
     pub last_view: Option<String>,
@@ -237,6 +242,8 @@ impl Default for GuiConfig {
             window_y: None,
             window_width: None,
             window_height: None,
+            floating_x: None,
+            floating_y: None,
             last_view: None,
             sounds: false,
             celebrations: true,

@@ -11,8 +11,6 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
-- The GUI splits the filter into terms for the chips with its own `filter_terms` (`crates/gui/src/app.rs`). The core splits the same text with `tokenize` (`crates/core/src/filter.rs`). Use one function in the core.
-- The floating window (G-48) opens at the center of the display each time. It does not remember its position.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
 - `is:mine` and `owner:me` work in the MCP tools only (`replace_mine` in `crates/mcp/src/lib.rs`). The GUI and the CLI do not replace them. This needs a rule: the GUI is the human, and the CLI has no agent name.
 
@@ -24,7 +22,7 @@ No missing items.
 
 | # | Item | Plan | Now | Next step |
 |---|---|---|---|---|
-| 9 | Release build | `profile.release` with LTO. | `.github/workflows/release.yml` builds it for macOS and Linux on a `v*` tag (T-13, T-14). Not run yet. | Push the tag `v0.2.0` after the merge, then check the GitHub Release. |
+| 9 | Release build | `profile.release` with LTO. | `.github/workflows/release.yml` builds it for macOS and Linux on a `v*` tag (T-13, T-14). The tag `v0.2.0` ran and published the macOS archive. The Linux jobs did not run yet. | Set the new version in `Cargo.toml`, push its tag, then check the two archives of the GitHub Release. |
 | 24 | Click on a notification | A click on the notification opens the task (`UNUserNotificationCenter` delegate). | Not built: an unbundled binary has no bundle identifier and `UNUserNotificationCenter` aborts (G-26). | Ship a signed app bundle with a bundle identifier, then add the delegate and call `menubar::open_in_app`. |
 
 ## Changed
@@ -62,6 +60,8 @@ No missing items.
 
 ## Done (for reference)
 
+- Test notification (2026-12-21, G-100): `notify::post`, Settings → Notifications → "Send test".
+- Review follow-up (2026-12-21): one term splitter in the core (`filter::terms`), the floating window keeps its position (`[gui] floating_x/y`), the Linux notification shows `\`, `<` and `&` as text, the confetti covers the window at each zoom. `make coverage` stops with a message when `llvm-tools` is not installed. `run.rs` has tests of the Linux terminals.
 - Linux in the workflows (2026-12-21, T-14): `check.yml` and `release.yml` run on macOS and Linux. A release has one more archive, `x86_64-unknown-linux-gnu`.
 - Release workflow (2026-12-21, T-13): a `v*` tag builds `kartaro-<version>-aarch64-apple-darwin.tar.gz` with its `.sha256` and publishes a GitHub Release. The version is 0.2.0. README has "From a release".
 - Test coverage (2026-12-21, T-12): `make coverage`; new tests for `connect.rs` (register, config folders, time limit), MCP argument errors, CLI `watch` lines (`event_lines`, `event_line`), `connect_on`, `seed`, stdin for `comment`/`log`, `list -p all`, `kartaro mcp`; GUI tests of the Markdown copy, theme and sounds. Core, MCP and CLI: 93.9% of lines.

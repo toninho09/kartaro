@@ -45,6 +45,8 @@ test-cli: ## CLI tests only (builds the binary, thus the GUI)
 	@cargo test --quiet -p kartaro 2>&1 | $(TEST_FILTER)
 
 coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
+	@# Without llvm-tools, cargo-llvm-cov waits for an answer that `2>/dev/null` hides.
+	@rustup component list --installed | grep -q '^llvm-tools' || { echo "coverage: run 'rustup component add llvm-tools-preview'"; exit 1; }
 	@cargo llvm-cov --quiet --workspace --summary-only --ignore-filename-regex 'crates/gui/' 2>/dev/null \
 	  | awk '$$1 ~ /\.rs$$/ || $$1 == "TOTAL" { gsub("%", "", $$10); if ($$10 + 0 < 90) { print $$1 ": " $$10 "%"; bad = 1 } total = $$10 } \
 	    END { if (bad) { print "coverage: under 90%"; exit 1 } print "coverage: ok (" total "% of lines)" }'

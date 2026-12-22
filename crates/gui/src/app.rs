@@ -358,9 +358,9 @@ pub struct KartaroApp {
     palette: Option<PaletteState>,
     /// `Some` while the "New project" dialog is open: name and key inputs.
     project_form: Option<(Entity<InputState>, Entity<InputState>)>,
-    /// The last error of the "New project" dialog.
     /// The repository folder of the "New project" dialog (G-96).
     project_folder: Option<PathBuf>,
+    /// The last error of the "New project" dialog.
     project_error: Option<SharedString>,
     /// The key made from the name. The key input follows the name while it shows this value.
     key_suggestion: String,
@@ -1133,7 +1133,7 @@ impl KartaroApp {
                         let y = oy - 16.0 + progress * (h + 32.0);
                         let color = colors[i as usize % colors.len()];
                         window.paint_quad(gpui::fill(
-                            Bounds::new(point(px(x), px(y)), gpui::size(px(6.0), px(10.0))),
+                            Bounds::new(point(gpui::px(x), gpui::px(y)), gpui::size(px(6.0), px(10.0))),
                             color.opacity(1.0 - progress * 0.4),
                         ));
                     }
@@ -1165,7 +1165,6 @@ impl KartaroApp {
         }
     }
 
-    /// Reloads projects, the visible columns and the open task.
     /// Puts the database in the GUI: the counts, then the full board.
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload_counts(cx);
@@ -2337,7 +2336,7 @@ impl KartaroApp {
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
         let query = self.search.read(cx).value().to_string();
-        let terms = filter_terms(&query);
+        let terms = kartaro_core::filter::terms(&query);
         let count_color = cx.theme().muted_foreground;
         let filter_count: Option<AnyElement> = (!terms.is_empty()).then(|| {
             let filtered: usize = if matches!(self.scope, Some(Scope::Inbox)) {
@@ -2618,7 +2617,7 @@ impl KartaroApp {
     /// The row of filter terms under the header (G-36). `None` when the filter has no terms.
     fn render_filter_chips(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let text = self.search.read(cx).value().to_string();
-        let terms = filter_terms(&text);
+        let terms = kartaro_core::filter::terms(&text);
         if terms.is_empty() {
             return None;
         }
@@ -2661,7 +2660,7 @@ impl KartaroApp {
 
     fn remove_filter_term(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.search.read(cx).value().to_string();
-        let mut terms = filter_terms(&text);
+        let mut terms = kartaro_core::filter::terms(&text);
         if index >= terms.len() {
             return;
         }
@@ -3011,7 +3010,7 @@ pub(super) fn priority_bars(priority: u8, cx: &gpui::App) -> AnyElement {
 
 /// Adds `term` to the filter text, or removes it when it is already a term (G-33).
 fn toggle_filter_term(filter: &str, term: &str) -> String {
-    let mut terms = filter_terms(filter);
+    let mut terms = kartaro_core::filter::terms(filter);
     if terms.iter().any(|t| t == term) {
         terms.retain(|t| t != term);
     } else {
@@ -3055,31 +3054,6 @@ pub(super) fn owner_chip(owner: &str, id: impl Into<gpui::ElementId>) -> AnyElem
 pub(super) fn tooltip_text(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
     let text: SharedString = text.into();
     move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
-}
-
-/// Splits the filter text into terms at spaces. Double quotes keep spaces (see `filter.rs`).
-fn filter_terms(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut quoted = false;
-    for c in text.chars() {
-        match c {
-            '"' => {
-                quoted = !quoted;
-                cur.push(c);
-            }
-            c if c.is_whitespace() && !quoted => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            c => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
 }
 
 /// Formats a count with `,` between thousands: `1234` → `1,234` (G-36).
@@ -3166,15 +3140,6 @@ mod tests {
             key_char: None,
         };
         assert!(shortcut_text(&no_key).is_none());
-    }
-
-    #[test]
-    fn splits_filter_terms_with_quotes() {
-        assert!(filter_terms("").is_empty());
-        assert!(filter_terms("   ").is_empty());
-        assert_eq!(filter_terms("  tag:api   status:todo "), ["tag:api", "status:todo"]);
-        assert_eq!(filter_terms("tag:\"needs review\" owner:me"), ["tag:\"needs review\"", "owner:me"]);
-        assert_eq!(filter_terms("tag:\"a b\" c"), ["tag:\"a b\"", "c"]);
     }
 
     #[test]

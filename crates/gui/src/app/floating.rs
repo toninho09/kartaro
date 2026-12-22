@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, FocusHandle, FontWeight, WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, div,
-    size,
+    point, size,
 };
 use gpui_component::Root;
 use gpui_component::button::{Button, ButtonVariants};
@@ -46,8 +46,13 @@ pub(crate) fn open(app: WeakEntity<KartaroApp>, reference: &str, cx: &mut App) {
             return;
         }
     }
+    let size = size(px(W), px(H));
+    let saved = app.read_with(cx, |app, _| app.config.gui.floating_x.zip(app.config.gui.floating_y)).ok().flatten();
+    let bounds = saved
+        .and_then(|(x, y)| crate::on_display(Bounds::new(point(gpui::px(x), gpui::px(y)), size), cx))
+        .unwrap_or_else(|| Bounds::centered(None, size, cx));
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(W), px(H)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
         kind: WindowKind::PopUp,
         is_movable: true,
@@ -68,6 +73,15 @@ impl FloatingWindow {
     fn new(app: WeakEntity<KartaroApp>, reference: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // The next window opens at this position. The app saves the config at quit.
+        cx.observe_window_bounds(window, |this, window, cx| {
+            let origin = window.bounds().origin;
+            let _ = this.app.update(cx, |app, _| {
+                app.config.gui.floating_x = Some(f32::from(origin.x));
+                app.config.gui.floating_y = Some(f32::from(origin.y));
+            });
+        })
+        .detach();
         let detail = app.update(cx, |app, _| app.svc.task_detail(&reference).ok()).ok().flatten();
         Self { app, reference, detail, focus }
     }

@@ -189,6 +189,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-97 | 2026-12-21 | Accepted | "Remove" button for the custom agent. |
 | G-98 | 2026-12-21 | Accepted | Zoom of the interface, 80% to 200%. |
 | G-99 | 2026-12-21 | Accepted | Pi in Connect. |
+| G-100 | 2026-12-21 | Accepted | Button for a test notification. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

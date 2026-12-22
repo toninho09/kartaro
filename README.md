@@ -81,7 +81,7 @@ The agent asks 1 to 4 questions with `ask_human`: options with a description, on
 
 - The feed **Waiting for me** (`i`) shows the open questions of all projects, each one with its answer form.
 - The menu bar item counts the cards that wait for you. A click on a question opens a small answer window. The board window can stay closed.
-- A macOS notification and a sound (optional) tell you that a card waits for you.
+- A system notification and a sound (optional) tell you that a card waits for you.
 - **Send answer** moves the card back to `Doing` for the same agent. The answer starts a new lease.
 - When the call of `ask_human` ends before your answer, the agent calls `wait_for_decision`.
 

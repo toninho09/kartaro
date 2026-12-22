@@ -163,26 +163,35 @@ const LINUX_TERMINALS: &[(&str, &[&str])] = &[
     ("xterm", &["-e"]),
 ];
 
-/// Opens a window of the terminal app that runs the script (G-95). `Terminal` is `$TERMINAL`, or
-/// the first terminal of `LINUX_TERMINALS`. The terminal runs until the user closes it, so the
-/// function does not wait for its end.
+/// Opens a window of the terminal app that runs the script (G-95).
 #[cfg(not(target_os = "macos"))]
 fn open_terminal(app: TerminalApp, script: &Path) -> Result<(), Error> {
     let chosen = std::env::var("TERMINAL").unwrap_or_default();
-    let mut list: Vec<(&str, &[&str])> = Vec::new();
+    open_first(&terminal_list(app, &chosen), app, script)
+}
+
+/// The terminals to try, in order. `Terminal` is `chosen` (`$TERMINAL`), then `LINUX_TERMINALS`.
+#[cfg(not(target_os = "macos"))]
+fn terminal_list(app: TerminalApp, chosen: &str) -> Vec<(&str, &'static [&'static str])> {
     if app == TerminalApp::Ghostty {
-        list.push(("ghostty", &["-e"]));
-    } else {
-        if !chosen.is_empty() {
-            let name = Path::new(&chosen).file_name().unwrap_or_default();
-            let known = LINUX_TERMINALS.iter().find(|(bin, _)| name == *bin);
-            list.push((&chosen, known.map_or(&["-e"], |(_, args)| args)));
-        }
-        list.extend(LINUX_TERMINALS);
+        return vec![("ghostty", &["-e"])];
     }
+    let mut list = LINUX_TERMINALS.to_vec();
+    if !chosen.is_empty() {
+        let name = Path::new(chosen).file_name().unwrap_or_default();
+        let known = LINUX_TERMINALS.iter().find(|(bin, _)| name == *bin);
+        list.insert(0, (chosen, known.map_or(&["-e"], |(_, args)| args)));
+    }
+    list
+}
+
+/// Opens the first terminal of `list` that exists. The terminal runs until the user closes it,
+/// so the function does not wait for its end.
+#[cfg(not(target_os = "macos"))]
+fn open_first(list: &[(&str, &[&str])], app: TerminalApp, script: &Path) -> Result<(), Error> {
     for (bin, args) in list {
         let mut command = Command::new(bin);
-        command.args(args).arg(script).process_group(0);
+        command.args(*args).arg(script).process_group(0);
         match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
             Ok(mut child) => {
                 std::thread::spawn(move || child.wait());
@@ -309,6 +318,43 @@ mod tests {
         assert!(text.contains("touch "), "{text}");
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(!marker.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn terminal_variable_comes_first() {
+        assert_eq!(terminal_list(TerminalApp::Terminal, ""), LINUX_TERMINALS);
+        assert_eq!(terminal_list(TerminalApp::Ghostty, "kitty"), [("ghostty", &["-e"] as &[&str])]);
+        // A known terminal keeps its arguments, also with a path. Another one gets `-e`.
+        let list = terminal_list(TerminalApp::Terminal, "/opt/bin/wezterm");
+        assert_eq!(list[0], ("/opt/bin/wezterm", &["start", "--"] as &[&str]));
+        assert_eq!(list[1..], *LINUX_TERMINALS);
+        assert_eq!(terminal_list(TerminalApp::Terminal, "myterm")[0], ("myterm", &["-e"] as &[&str]));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn opens_the_first_terminal_that_exists() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-t-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("opened");
+        let missing: (&str, &[&str]) = ("/no/such/terminal", &["-e"]);
+        // `touch` stands for the terminal: it gets the path as the script.
+        open_first(&[missing, ("touch", &["--"])], TerminalApp::Terminal, &file).unwrap();
+        for _ in 0..100 {
+            if file.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(file.exists());
+        let err = open_first(&[missing], TerminalApp::Ghostty, &file).unwrap_err();
+        assert_eq!(err.to_string(), "cannot open Ghostty: no terminal app found");
+        // A folder is not a program: the error is not "not found".
+        let folder = dir.to_string_lossy();
+        let err = open_first(&[(&folder, &[])], TerminalApp::Terminal, &file).unwrap_err();
+        assert!(err.to_string().starts_with(&format!("cannot open {folder}: ")), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

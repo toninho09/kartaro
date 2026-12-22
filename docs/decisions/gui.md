@@ -300,7 +300,7 @@
 ## G-48 — Floating card window
 
 - **Date**: 2026-12-19 · **Status**: Accepted
-- **Decision**: `crates/gui/src/app/floating.rs` holds one small window (`WindowKind::PopUp`, 320×400 px) that follows one card above the other apps. It shows the title, status, owner, age of the last change, and the last 20 comments and work log lines in time order. `KartaroApp::reload` reads the card again, thus the window updates with each sync of the board and after each write of the GUI (a write of the GUI connection does not change `data_version`). A click on the title opens the task dialog in the board window. "×" and Escape close it. There is one window: "Open in floating window" in the "…" menu of the task dialog and the command palette command with a selected card change its card or open it.
+- **Decision**: `crates/gui/src/app/floating.rs` holds one small window (`WindowKind::PopUp`, 320×400 px) that follows one card above the other apps. It shows the title, status, owner, age of the last change, and the last 20 comments and work log lines in time order. `KartaroApp::reload` reads the card again, thus the window updates with each sync of the board and after each write of the GUI (a write of the GUI connection does not change `data_version`). A click on the title opens the task dialog in the board window. "×" and Escape close it. There is one window: "Open in floating window" in the "…" menu of the task dialog and the command palette command with a selected card change its card or open it. Since 2026-12-21 the window opens at its last position: `[gui] floating_x` and `floating_y`, written at quit.
 - **Reason**: The user follows an agent in another app without the full board window.
 
 ## G-50 — Collapsed Done and Closed columns
@@ -623,3 +623,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: "Connect" and `kartaro connect` also register Kartaro in Pi, with `pi mcp add kartaro -- <kartaro> mcp`. The state comes from `mcpServers` in `~/.pi/agent/mcp.json` (`PI_CODING_AGENT_DIR` changes the folder). This changes the Pi part of G-89.
 - **Reason**: The human asked for it (2026-12-21). Pi now has MCP and the `pi mcp` command (seen in Pi 1.11.0).
+
+## G-100 — Test notification
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: Settings → Notifications → "Send test" posts a notification, also when `[gui] notifications` is off. A toast shows "Test notification sent" or the error, for example when `notify-send` is not installed.
+- **Reason**: The human asked for it (2026-12-21). The other notifications ignore errors, so the user does not see why none shows.

@@ -88,33 +88,27 @@ fn parse_order(value: &str) -> Option<Order> {
     Some(Order { key, desc: default_desc != reverse })
 }
 
-/// Splits on spaces. Double quotes keep spaces: `"login page"`, `tag:"needs review"`.
-fn tokenize(query: &str) -> Vec<(String, bool)> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
+/// Splits a query into its terms at spaces. Double quotes keep spaces: `"login page"`,
+/// `tag:"needs review"`. The terms keep their quotes, so the GUI can join them again.
+pub fn terms(query: &str) -> Vec<String> {
     let mut quoted = false;
-    let mut literal = false;
-    for c in query.chars() {
-        match c {
-            '"' => {
-                if !quoted && (cur.is_empty() || cur == "-") {
-                    literal = true;
-                }
-                quoted = !quoted;
-            }
-            c if c.is_whitespace() && !quoted => {
-                if !cur.is_empty() {
-                    out.push((std::mem::take(&mut cur), literal));
-                }
-                literal = false;
-            }
-            c => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push((cur, literal));
-    }
-    out
+    query
+        .split(|c: char| {
+            quoted ^= c == '"';
+            c.is_whitespace() && !quoted
+        })
+        .filter(|term| !term.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The terms without their quotes. `true` marks literal text: a term that starts with a quote.
+fn tokenize(query: &str) -> Vec<(String, bool)> {
+    terms(query)
+        .into_iter()
+        .map(|term| (term.replace('"', ""), term.strip_prefix('-').unwrap_or(&term).starts_with('"')))
+        .filter(|(text, _)| !text.is_empty())
+        .collect()
 }
 
 /// Splits `a..b` into its two sides. An open side is `None`: `..3` gives `(None, Some("3"))`.
@@ -335,6 +329,18 @@ mod tests {
         let f = Filter::parse("  ").unwrap();
         assert_eq!(f.sql, "1");
         assert!(f.params.is_empty());
+    }
+
+    #[test]
+    fn splits_terms_with_quotes() {
+        assert!(terms("   ").is_empty());
+        assert_eq!(terms("  tag:api   status:todo "), ["tag:api", "status:todo"]);
+        assert_eq!(terms(r#"tag:"needs review" owner:me"#), [r#"tag:"needs review""#, "owner:me"]);
+        assert_eq!(terms(r#"a "b c"#), ["a", r#""b c"#]);
+        assert_eq!(
+            tokenize(r#""a b" -"c d" tag:"e f" "" g"#),
+            [("a b".into(), true), ("-c d".into(), true), ("tag:e f".into(), false), ("g".into(), false)]
+        );
     }
 
     #[test]

@@ -144,5 +144,10 @@ fn remembered_bounds(gui: &GuiConfig, cx: &App) -> Option<Bounds<Pixels>> {
     if f32::from(bounds.size.width) < 200. || f32::from(bounds.size.height) < 200. {
         return None;
     }
+    on_display(bounds, cx)
+}
+
+/// `bounds` when they cross a display.
+fn on_display(bounds: Bounds<Pixels>, cx: &App) -> Option<Bounds<Pixels>> {
     cx.displays().iter().any(|display| display.bounds().intersects(&bounds)).then_some(bounds)
 }
