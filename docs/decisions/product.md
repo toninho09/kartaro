@@ -222,3 +222,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: A plan has a summary with the decisions for all the cards. The approval keeps the final draft in the plan and the position of each card. `get_task` shows the goal, the summary and the position. A card with no description gives a warning, not an error.
 - **Reason**: Request of the human (2026-12-22). A different agent does each card, and it did not know the goal or the decisions of the conversation.
+
+## P-38 — Tab "Plans" with the progress
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Each project has the tab "Plans" next to the board. An approved plan stays there and shows its real cards in stages. The progress comes from the cards; no state of the progress is in the database.
+- **Reason**: Decision of the human (2026-12-22). A plan disappeared after the approval, so nobody could see how far the goal was. A saved state can differ from the cards.

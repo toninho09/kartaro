@@ -80,7 +80,7 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["up", "down", "left", "right"], desc: "Select a card" },
             HelpRow { keys: &["space"], desc: "Create the card or leave it out" },
             HelpRow { keys: &["enter"], desc: "Edit the card" },
-            HelpRow { keys: &["escape"], desc: "Back to the board" },
+            HelpRow { keys: &["escape"], desc: "Go back" },
         ],
     },
     HelpSection {

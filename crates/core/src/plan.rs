@@ -174,6 +174,28 @@ pub struct PlanContext {
     pub total: usize,
 }
 
+/// A plan with the cards that it created (P-38).
+#[derive(Clone, Debug)]
+pub struct PlanProgress {
+    pub plan: Plan,
+    /// The card of each item of the plan. `None`: the card is deleted, or the plan has no cards yet.
+    pub cards: Vec<Option<crate::Task>>,
+}
+
+impl PlanProgress {
+    /// The finished cards and all the cards. A deleted card does not count.
+    pub fn done(&self) -> (usize, usize) {
+        let cards = self.cards.iter().flatten();
+        (cards.clone().filter(|t| t.status.finished()).count(), cards.count())
+    }
+
+    /// `true` when the plan has cards and all of them are finished.
+    pub fn finished(&self) -> bool {
+        let (done, all) = self.done();
+        self.plan.state == PlanState::Approved && done == all
+    }
+}
+
 /// How a card compares with the draft before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {

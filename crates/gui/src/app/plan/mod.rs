@@ -1,9 +1,12 @@
 //! The plan of an agent (P-35, P-36, G-113): the start of the agent and the items in "Waiting for me".
-//! `goal` is the dialog of the goal. `page` is the page of a plan, with `stages` and `panel`.
+//! `goal` is the dialog of the goal. `page` is the page of a draft, with `stages` and `panel`.
+//! `list` is the tab "Plans" of a project, and `progress` the page of a plan with cards (P-38).
 
 mod goal;
+mod list;
 mod page;
 mod panel;
+mod progress;
 mod stages;
 
 use std::collections::HashMap;
@@ -23,6 +26,7 @@ use crate::theme;
 use crate::theme::px;
 
 pub(super) use goal::GoalForm;
+pub(super) use list::PlansView;
 pub(super) use page::{PlanPage, PlanTab};
 
 impl KartaroApp {
@@ -83,7 +87,7 @@ impl KartaroApp {
     }
 
     /// Starts the agent of a plan that failed again.
-    fn retry_plan(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn retry_plan(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         match self.try_write(cx, |svc| svc.retry_plan(&Actor::Human, id)) {
             Ok(plan) => self.run_plan(&plan, PromptKind::Plan, window, cx),
             Err(e) => self.error(e.to_string(), cx),
@@ -125,6 +129,10 @@ impl KartaroApp {
             }
         }
         self.plans = plans;
+        self.project_plans = match self.scope {
+            Some(super::Scope::Project(id)) => self.svc.project_plans(id).unwrap_or_default(),
+            _ => Vec::new(),
+        };
     }
 
     /// The number of plans that wait for the user.

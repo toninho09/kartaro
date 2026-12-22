@@ -76,6 +76,7 @@ The sidebar shows the state of each terminal: a green icon while it works, a mut
 3. The draft shows in stages. The cards of one stage can run at the same time. Select a card to read it. Edit it, clear its checkbox to leave it out, or add a card. Your changes save themselves.
 4. To get a better draft, write a comment on a card or on the plan, then click "Ask for changes". The new draft shows what changed.
 5. Click "Create … cards". Until then, the board does not change.
+6. Follow the plan in the tab "Plans" of the project. "Needs you" shows the cards that wait for your answer, your review or a new start.
 
 ## 5. The work loop
 

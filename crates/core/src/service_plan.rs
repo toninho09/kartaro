@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::plan::{
-    Draft, Plan, PlanContext, PlanItem, PlanState, check_draft, check_items, check_summary, match_items,
+    Draft, Plan, PlanContext, PlanItem, PlanProgress, PlanState, check_draft, check_items, check_summary, match_items,
 };
 
 fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
@@ -222,6 +222,32 @@ impl Service {
             "l.id > ?1 AND l.state IN ('planning','ready','failed') AND p.archived = 0 ORDER BY l.id DESC",
             0,
         )
+    }
+
+    /// The plans of a project with their cards, newest first (P-38). A discarded plan is not in the
+    /// list. An approved plan is in the list while it has a card.
+    pub fn project_plans(&self, project_id: i64) -> Result<Vec<PlanProgress>, Error> {
+        let plans = load_plans(
+            &self.conn,
+            "l.project_id = ?1 AND l.state != 'discarded' AND (l.state != 'approved' \
+             OR EXISTS (SELECT 1 FROM tasks WHERE plan_id = l.id)) ORDER BY l.id DESC",
+            project_id,
+        )?;
+        let mut links = self.conn.prepare_cached("SELECT id, plan_item FROM tasks WHERE plan_id = ?1")?;
+        plans
+            .into_iter()
+            .map(|plan| {
+                let mut cards = vec![None; plan.items.len()];
+                let rows = links.query_map([plan.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, u32>(1)?)))?;
+                for row in rows {
+                    let (id, position) = row?;
+                    if let Some(card) = (position as usize).checked_sub(1).and_then(|n| cards.get_mut(n)) {
+                        *card = Some(load_task(&self.conn, id)?);
+                    }
+                }
+                Ok(PlanProgress { plan, cards })
+            })
+            .collect()
     }
 
     /// Creates the cards of the draft in one transaction: no agent sees a card before its

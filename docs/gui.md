@@ -281,6 +281,7 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - New terminal, and Go to terminal `<name>` for each open terminal (G-87).
 - Move project up / Move project down (the current project).
 - Plan with agent in `<project>` (P-35).
+- Plans of `<project>` (P-38).
 - New card.
 - Undo last change.
 - Toggle `agents_can_finish` of the current project.
@@ -466,6 +467,8 @@ The page of the plan (`page.rs`) takes the place of the board. It opens when the
 - **Ask for changes**: sends one line to the terminal of the agent (the prompt "Changes to a plan", G-112). The agent reads your changes and comments with `get_plan`. The comment fields become empty, and the panel shows the text below "Sent to the agent" until the new draft. The button is off until you write or change something more. When the agent stopped, the button is "Ask again": Kartaro starts the agent again with the same request.
 - **A new draft**: a note counts the new, changed and removed cards until "Got it". When you changed the draft after the request, your changes stay and "Use the new draft" replaces them.
 - **Create**: "Create in" selects Todo or Backlog. A note shows when the workflow can start agents for the cards of stage 1.
+- **Tab "Plans"** (`list.rs`, P-38): the header of a project has "Board" and "Plans". The list has the drafts, the plans in progress and the finished plans. The count is the number of plans that are not finished. `Esc` goes back one level.
+- **Progress** (`progress.rs`, P-38): a plan with cards shows its progress, its decisions, the cards that need you and the stages with the real cards: status, agent, time in the status and why a card does not move. A click opens the card. The page opens after "Create cards" too.
 - **A plan that failed** shows its reason with "Try again" and "Discard".
 
 Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the fields, `Esc` closes the fields, then the page.

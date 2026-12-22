@@ -16,7 +16,7 @@ use super::page::{PlanTab, badge};
 use crate::theme;
 use crate::theme::px;
 
-const STAGE_W: f32 = 236.;
+pub(super) const STAGE_W: f32 = 236.;
 /// The number of tags that a card shows.
 const TAGS: usize = 3;
 

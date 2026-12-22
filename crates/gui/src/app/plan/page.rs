@@ -14,7 +14,7 @@ use kartaro_core::prompts::PromptKind;
 use kartaro_core::{Actor, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status, plan};
 
 use super::super::{Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, section_label, split_list};
-use super::cards;
+use super::{PlansView, cards};
 use crate::theme;
 use crate::theme::px;
 
@@ -416,7 +416,7 @@ impl KartaroApp {
         self.select_plan_tab(PlanTab::Agent, window, cx);
     }
 
-    /// Creates the cards that are not left out and shows the board of the project.
+    /// Creates the cards that are not left out and shows their progress (P-38).
     fn approve_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = &self.plan_page else { return };
         if let Some(i) = page.draft.items.iter().position(|d| !d.skip && d.item.title.trim().is_empty()) {
@@ -431,6 +431,7 @@ impl KartaroApp {
                 self.close_plan_page(cx);
                 if let Some(task) = tasks.first() {
                     self.scope = Some(Scope::Project(task.project_id));
+                    self.plans_view = Some(PlansView { project: task.project_id, open: Some(id) });
                     self.reload(cx);
                 }
                 self.focus_main(window, cx);
@@ -561,7 +562,7 @@ impl KartaroApp {
                     .icon(Icon::new(Lucide::ArrowLeft))
                     .ghost()
                     .small()
-                    .tooltip("Back to the board (Esc)")
+                    .tooltip("Back (Esc)")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.close_plan_page(cx);
                         this.focus_main(window, cx);

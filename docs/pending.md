@@ -151,6 +151,7 @@ No missing items.
 - Progress on the card in Doing (G-109) and the "Agents" view (G-110).
 - Plan with an agent (P-35, M-24, G-111): `plan.rs`, table `plans` (migration 27), tool `propose_plan`.
 - Page of a plan (P-36, M-25, G-113): `app/plan/`, stages, comments, migration 28, tool `get_plan`.
+- Tab "Plans" and the progress of a plan (P-38).
 - Context of the plan in the cards (P-37): `plans.summary`, `tasks.plan_id`, migration 29.
 - Default prompts (G-112): `prompts.rs`, `[prompts]` in `config.toml`, page "Prompts" of Settings.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).

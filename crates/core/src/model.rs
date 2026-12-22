@@ -21,6 +21,11 @@ pub enum Status {
 }
 
 impl Status {
+    /// `true` for `done` and `archived`: the card waits for no work.
+    pub fn finished(self) -> bool {
+        matches!(self, Status::Done | Status::Archived)
+    }
+
     pub const ALL: [Status; 7] = [
         Status::Backlog,
         Status::Todo,

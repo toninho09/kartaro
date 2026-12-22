@@ -20,7 +20,7 @@ pub mod workflow;
 pub mod worktree;
 
 pub use model::*;
-pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanState};
+pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState};
 pub use service::{CardBranch, CardMerge, LEASE_SECS, OldBranch, Service};
 pub use workflow::{
     Candidate, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Rule, RuleKind, Run, RunState, Verdict, Workflow,

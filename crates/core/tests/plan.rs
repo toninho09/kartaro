@@ -250,3 +250,40 @@ fn a_card_knows_its_plan() {
     s.create_task(&Actor::Human, "api", NewTask { title: "alone".into(), ..Default::default() }).unwrap();
     assert_eq!(s.task_detail("api#2").unwrap().plan, None);
 }
+
+#[test]
+fn the_progress_comes_from_the_cards() {
+    let mut s = setup();
+    s.create_project("web", "Web").unwrap();
+    let project = s.project("api").unwrap().id;
+    let gone = s.start_plan(&Actor::Human, "api", "gone", "claude").unwrap();
+    s.discard_plan(&Actor::Human, gone.id).unwrap();
+    s.start_plan(&Actor::Human, "web", "other", "claude").unwrap();
+    let plan = s.start_plan(&Actor::Human, "api", "x", "claude").unwrap();
+    let list = s.project_plans(project).unwrap();
+    assert_eq!((list.len(), list[0].plan.id, list[0].cards.len(), list[0].finished()), (1, plan.id, 0, false));
+
+    let items = [item("a", &[]), item("b", &[1]), item("c", &[])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).unwrap();
+    let done = |s: &mut Service, reference: &str, status| {
+        s.update_task(&Actor::Human, reference, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
+    };
+    done(&mut s, &tasks[0].reference, Status::Done);
+    let p = s.project_plans(project).unwrap().remove(0);
+    assert_eq!((p.done(), p.finished()), ((1, 3), false));
+    assert_eq!(p.cards[1].as_ref().unwrap().title, "b");
+
+    // A deleted card does not count. An archived card is finished.
+    s.delete_task(&Actor::Human, &tasks[2].reference).unwrap();
+    done(&mut s, &tasks[1].reference, Status::Archived);
+    let p = s.project_plans(project).unwrap().remove(0);
+    assert!(p.cards[2].is_none());
+    assert_eq!((p.done(), p.finished()), ((2, 2), true));
+
+    // A plan with no card left is not in the list.
+    for t in &tasks[..2] {
+        s.delete_task(&Actor::Human, &t.reference).unwrap();
+    }
+    assert!(s.project_plans(project).unwrap().is_empty());
+}

@@ -266,6 +266,10 @@ pub struct KartaroApp {
     goal_form: Option<plan::GoalForm>,
     /// The plan that the main area shows in place of the board (G-113).
     plan_page: Option<plan::PlanPage>,
+    /// The plans of the project of the board (P-38).
+    project_plans: Vec<kartaro_core::PlanProgress>,
+    /// The tab "Plans", when it is open.
+    plans_view: Option<plan::PlansView>,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
@@ -633,6 +637,8 @@ impl KartaroApp {
             plan_revisions: None,
             goal_form: None,
             plan_page: None,
+            project_plans: Vec::new(),
+            plans_view: None,
             failed_runs: None,
             title_input,
             tags_input,
@@ -1105,6 +1111,8 @@ impl KartaroApp {
             self.confirm_delete_selection = false;
         } else if self.plan_page.is_some() && self.terminal_open.is_none() {
             return self.leave_plan_page(window, cx);
+        } else if self.terminal_open.is_none() && self.leave_plans(cx) {
+            // `leave_plans` closed one level.
         }
         self.focus_main(window, cx);
         cx.notify();
@@ -1138,7 +1146,8 @@ impl Render for KartaroApp {
         }
         let sidebar = self.render_sidebar(cx);
         // An open terminal or an open plan takes the place of the board (G-87, G-113).
-        let main = match self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx)) {
+        let main = self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx));
+        let main = match main.or_else(|| self.render_plans(cx)) {
             Some(terminal) => terminal,
             None => {
                 let header = self.render_header(cx);

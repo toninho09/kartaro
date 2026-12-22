@@ -150,6 +150,8 @@ impl KartaroApp {
                 None,
             ),
         };
+        let tabs = self.project().map(|_| self.render_project_tabs(cx));
+        let plans = self.plans_open();
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
         let query = self.search.read(cx).value().to_string();
@@ -176,15 +178,32 @@ impl KartaroApp {
             .inset_0()
             .gap_2()
             .child(mark)
-            .child(div().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(
+                div()
+                    .min_w_0()
+                    // The filter gets smaller before the name of a project does.
+                    .when(tabs.is_some(), |d| d.flex_none().max_w(px(160.)))
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
             .children(open.map(|n| {
                 div()
                     .id("open-count")
                     .tooltip(tooltip_text("Open cards"))
                     .child(count_pill(n.max(0) as usize, theme.muted_foreground))
             }))
+            .children(tabs)
             .child(div().flex_1())
-            .when(!selecting && self.scope != Some(Scope::Agents), |d| {
+            .when(plans, |d| {
+                d.child(
+                    Button::new("plans-new").icon(IconName::Plus).label("Plan with agent").primary().small().on_click(
+                        cx.listener(|this, _, window, cx| this.run_cmd(super::palette::Cmd::Plan, window, cx)),
+                    ),
+                )
+            })
+            .when(!selecting && !plans && self.scope != Some(Scope::Agents), |d| {
                 d.child(
                     div()
                         .relative()
@@ -220,7 +239,7 @@ impl KartaroApp {
                     )
                 })
             })
-            .when(selecting, |d| d.child(self.render_selection_bar(cx)))
+            .when(selecting && !plans, |d| d.child(self.render_selection_bar(cx)))
             .children(self.project().map(|p| {
                 let key = p.key.clone();
                 let paused = p.paused;
