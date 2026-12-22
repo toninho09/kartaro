@@ -52,6 +52,8 @@ pub(super) struct AgentsView {
     /// The index in `USAGE_DAYS`.
     usage_range: usize,
     usage: Vec<AgentUsage>,
+    /// An agent ran in the longest range of `USAGE_DAYS`.
+    has_usage: bool,
 }
 
 /// Where the last output line comes from.
@@ -187,8 +189,11 @@ impl KartaroApp {
             (&a.project, a.effective_priority(), a.number).cmp(&(&b.project, b.effective_priority(), b.number))
         });
         self.agents_view.queue = queue;
-        let days = USAGE_DAYS[self.agents_view.usage_range];
-        self.agents_view.usage = self.svc.agent_usage(None, now() - days * 86_400).unwrap_or_default();
+        let usage = |days: i64| self.svc.agent_usage(None, now() - days * 86_400).unwrap_or_default();
+        let (days, longest) = (USAGE_DAYS[self.agents_view.usage_range], USAGE_DAYS[1]);
+        self.agents_view.usage = usage(days);
+        self.agents_view.has_usage =
+            !self.agents_view.usage.is_empty() || (days != longest && !usage(longest).is_empty());
         let finished = |r: &&Run| {
             let left = |t: Task| matches!(t.status, Status::Review | Status::Done | Status::Archived);
             r.verdict.is_some() || (r.rule != RuleKind::Review && task(r.task_id).is_some_and(left))
@@ -385,7 +390,7 @@ impl KartaroApp {
     fn render_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = &self.agents_view;
         // With an empty short range, the user can still select the long one.
-        if view.usage.is_empty() && view.recent.is_empty() && view.usage_range == 0 {
+        if !view.has_usage {
             return None;
         }
         let ranges = h_flex().gap_1().children(USAGE_DAYS.iter().enumerate().map(|(i, days)| {

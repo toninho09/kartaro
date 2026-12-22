@@ -154,3 +154,16 @@
 - **Decision**: `kartaro doctor` checks the database, `config.toml`, the backups, git, the agent CLIs and the folders of the projects. It opens the database to read only, runs no migration and does not rename a bad `config.toml`.
 - **Reason**: The human approved the plan (2026-12-22). A check that repairs things can hide the problem.
 - **Consequence**: An old database can have tables that the check cannot read. Then it gives a warning.
+
+## A-26 — Review fixes in core
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**:
+  - `kartaro restore` keeps the last ID of each table. A row that an agent writes after the backup gets a new ID, so the files and the locks of a run do not mix (A-22). Two restores in one second give two copies of the database: `before-restore-<time>.db` and `before-restore-<time>-2.db`.
+  - `kartaro connect` writes a temporary file and renames it. A stop during the write does not lose the settings of the user. A symbolic link stays a link, also when its file does not exist, and the file keeps its permissions.
+  - A new merge of the same branch of a card replaces the choice to delete the branch of the older merges. Only the last merge decides.
+  - The cleanup keeps an archived card while its parent, or a card that waits on it, is not done or archived, because the dispatcher checks that the branch of that card is merged.
+  - `inbox` gives an error for a query that is alone invalid, for example `OR` at the start.
+  - OpenCode 2 accepts `--model=a/b` with `--variant`.
+  - `save_group` gives an error when the old group does not exist.
+- **Reason**: Review of the code before the commit of 0.3.0 (2026-12-22).

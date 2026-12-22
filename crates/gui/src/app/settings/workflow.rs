@@ -162,7 +162,11 @@ impl KartaroApp {
             self.select_stage(kind, cx);
         }
         let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
-        let count = if on { self.svc.count_rule_cards(&key, kind).unwrap_or_default() } else { 0 };
+        let count = match on.then(|| self.svc.count_rule_cards(&key, kind)).transpose() {
+            Ok(count) => count.unwrap_or_default(),
+            // Without the count, the user cannot confirm.
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         if count > 0 {
             self.workflow_form.confirm = Some((kind, count));
             return cx.notify();

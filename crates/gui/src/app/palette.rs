@@ -219,19 +219,27 @@ impl KartaroApp {
         }
     }
 
-    /// Moves the current project one place up (-1) or down (1) in the visible list.
+    /// The index in `projects` of the project above (-1) or below (1) `pos` in the same sidebar section.
+    fn section_neighbour(&self, pos: usize, delta: i32) -> Option<usize> {
+        let gui = &self.config.gui;
+        let section = |i: &usize| {
+            let key = &self.projects[*i].key;
+            if gui.is_pinned(key) { (true, None) } else { (false, gui.group_of(key)) }
+        };
+        let own = section(&pos);
+        if delta < 0 {
+            (0..pos).rev().find(|i| section(i) == own)
+        } else {
+            (pos + 1..self.projects.len()).find(|i| section(i) == own)
+        }
+    }
+
+    /// Moves the current project one place up (-1) or down (1) in its sidebar section.
     fn move_project(&mut self, delta: i32, cx: &mut Context<Self>) {
         let Some(cur) = self.project().map(|p| (p.id, p.key.clone())) else { return };
         let Some(pos) = self.projects.iter().position(|p| p.id == cur.0) else { return };
-        let next = pos as i32 + delta;
-        if next < 0 || next as usize >= self.projects.len() {
-            return;
-        }
-        let before = if delta < 0 {
-            Some(self.projects[pos - 1].key.clone())
-        } else {
-            self.projects.get(pos + 2).map(|p| p.key.clone())
-        };
+        let Some(next) = self.section_neighbour(pos, delta) else { return };
+        let before = self.projects.get(if delta < 0 { next } else { next + 1 }).map(|p| p.key.clone());
         self.write(cx, |svc| svc.reorder_project(&cur.1, before.as_deref()));
     }
 
@@ -289,10 +297,10 @@ impl KartaroApp {
             };
             items.push(pause);
             if let Some(pos) = self.projects.iter().position(|x| x.id == p.id) {
-                if pos > 0 {
+                if self.section_neighbour(pos, -1).is_some() {
                     items.push(("Move project up".into(), Cmd::ProjectUp));
                 }
-                if pos + 1 < self.projects.len() {
+                if self.section_neighbour(pos, 1).is_some() {
                     items.push(("Move project down".into(), Cmd::ProjectDown));
                 }
             }

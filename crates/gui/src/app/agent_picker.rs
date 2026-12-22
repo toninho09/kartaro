@@ -52,6 +52,8 @@ pub(super) struct AgentPicker {
     mode: Option<RunMode>,
     /// The project of the profiles. `None` = the home folder.
     project: Option<String>,
+    /// The folder of the profiles. `set_open` reads it, because a render runs no SQL (G-67).
+    folder: PathBuf,
     open: Option<AgentOption>,
     search: Entity<InputState>,
 }
@@ -92,7 +94,16 @@ impl AgentPicker {
                 _ => {}
             })
             .detach();
-            Self { app, menu, choice: AgentChoice::default(), mode: None, project: None, open: None, search }
+            Self {
+                app,
+                menu,
+                choice: AgentChoice::default(),
+                mode: None,
+                project: None,
+                folder: PathBuf::new(),
+                open: None,
+                search,
+            }
         })
     }
 
@@ -146,11 +157,9 @@ impl AgentPicker {
         self.pick(option, found.unwrap_or(text), cx);
     }
 
-    fn list_key(&self, option: AgentOption, cx: &gpui::App) -> AgentListKey {
-        let folder = (option == AgentOption::Profile)
-            .then(|| self.app.upgrade()?.read(cx).profile_folder(self.project.as_deref()))
-            .flatten();
-        (name(option), self.choice.agent.clone(), folder.unwrap_or_default())
+    fn list_key(&self, option: AgentOption) -> AgentListKey {
+        let folder = if option == AgentOption::Profile { self.folder.clone() } else { PathBuf::new() };
+        (name(option), self.choice.agent.clone(), folder)
     }
 
     /// The names of the list. `Err` has the text for a list that is not ready.
@@ -159,7 +168,7 @@ impl AgentPicker {
             return Ok(session::efforts(&self.choice.agent).iter().map(|e| e.to_string()).collect());
         }
         let Some(app) = self.app.upgrade() else { return Ok(Vec::new()) };
-        match app.read(cx).agent_lists.get(&self.list_key(option, cx)) {
+        match app.read(cx).agent_lists.get(&self.list_key(option)) {
             Some(AgentList::Ready(names)) => Ok(names.clone()),
             Some(AgentList::Failed(e)) => Err(e.clone()),
             Some(AgentList::Loading) | None => Err("Reading the list…".into()),
@@ -174,6 +183,11 @@ impl AgentPicker {
             return cx.notify();
         }
         self.open = Some(option);
+        if option == AgentOption::Profile
+            && let Some(app) = self.app.upgrade()
+        {
+            self.folder = app.read(cx).profile_folder(self.project.as_deref()).unwrap_or_default();
+        }
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.load(option, false, cx);
         // The popover takes the focus when it opens.
@@ -183,7 +197,7 @@ impl AgentPicker {
 
     fn load(&mut self, option: AgentOption, again: bool, cx: &mut Context<Self>) {
         if option != AgentOption::Effort {
-            let key = self.list_key(option, cx);
+            let key = self.list_key(option);
             let _ = self.app.update(cx, |app, cx| app.load_agent_list(key, again, cx));
         }
     }

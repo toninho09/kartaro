@@ -1471,6 +1471,7 @@ fn inbox_lists_only_open_questions_newest_first() {
     // The search query applies.
     assert_eq!(s.inbox("first").unwrap().len(), 1);
     assert_eq!(s.inbox("review").unwrap().len(), 0);
+    assert!(s.inbox("OR first").is_err());
 
     // An answer removes the item.
     s.answer(&second.reference, &[answer(&[], Some("do it"))]).unwrap();

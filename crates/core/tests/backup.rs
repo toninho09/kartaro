@@ -111,6 +111,29 @@ fn restore_works_with_an_open_connection() {
 }
 
 #[test]
+fn restore_does_not_use_the_id_of_a_later_run_again() {
+    let home = Home::new("run-ids");
+    let mut svc = home.open();
+    svc.create_project("api", "").unwrap();
+    add(&mut svc, "card");
+    backup::daily(&home.db()).unwrap();
+    let name = backup::list(&home.db()).unwrap().remove(0);
+    let insert = || {
+        let conn = rusqlite::Connection::open(home.db()).unwrap();
+        conn.execute(
+            "INSERT INTO runs (task_id, rule, entry, agent, mode, prompt, state, created_at, started_at)
+             SELECT id, 'todo', 0, 'claude', 'headless', '', 'done', 0, 0 FROM tasks",
+            [],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    };
+    let last = insert();
+    backup::restore(&home.db(), &name).unwrap();
+    assert_eq!(insert(), last + 1);
+}
+
+#[test]
 fn restore_replaces_a_damaged_or_missing_database() {
     let home = Home::new("damaged");
     let mut svc = home.open();

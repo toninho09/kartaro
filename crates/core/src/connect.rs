@@ -139,7 +139,33 @@ fn add_server(bin: &str, file: &Path, exe: &str) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
-    std::fs::write(file, text + "\n").map_err(|e| e.to_string())
+    replace_file(file, &(text + "\n")).map_err(|e| e.to_string())
+}
+
+/// Writes a temporary file, then renames it. A stop during the write does not lose the settings of the
+/// user. A symbolic link stays a link, also when its file does not exist, and the file keeps its
+/// permissions.
+fn replace_file(file: &Path, text: &str) -> std::io::Result<()> {
+    let file = match std::fs::canonicalize(file) {
+        Ok(real) => real,
+        // A link to a file that does not exist yet. Its target can be relative to the link.
+        Err(_) => std::fs::read_link(file)
+            .map_or_else(|_| file.to_path_buf(), |target| file.parent().unwrap_or(Path::new("")).join(target)),
+    };
+    let mut tmp = file.clone().into_os_string();
+    tmp.push(".kartaro-tmp");
+    let write = || {
+        let mut out = std::fs::File::create(&tmp)?;
+        if let Ok(old) = std::fs::metadata(&file) {
+            out.set_permissions(old.permissions())?;
+        }
+        std::io::Write::write_all(&mut out, text.as_bytes())?;
+        out.sync_all()?;
+        std::fs::rename(&tmp, &file)
+    };
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// Quotes a shell word when it has characters that are not plain.
@@ -541,6 +567,43 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         assert!(add_server("opencode", &folder, "/bin/kartaro").is_err());
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_server_keeps_the_link_and_the_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("kartaro-connect-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (real, link) = (dir.join("real.json"), dir.join("link.json"));
+        std::fs::write(&real, r#"{"key": 1}"#).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        add_server("opencode", &link, "/bin/kartaro").unwrap();
+        assert!(link.is_symlink());
+        let text = std::fs::read_to_string(&real).unwrap();
+        assert!(text.contains("\"key\": 1") && text.contains("kartaro"), "{text}");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_server_keeps_a_link_to_a_file_that_does_not_exist() {
+        let dir = std::env::temp_dir().join(format!("kartaro-connect-dangling-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (real, link) = (dir.join("real.json"), dir.join("link.json"));
+        // The target is relative, as most managers of the dot files make it.
+        std::os::unix::fs::symlink("real.json", &link).unwrap();
+        add_server("opencode", &link, "/bin/kartaro").unwrap();
+        assert!(link.is_symlink());
+        let text = std::fs::read_to_string(&real).unwrap();
+        assert!(text.contains("kartaro"), "{text}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Writes an executable shell script `name` in `dir`.

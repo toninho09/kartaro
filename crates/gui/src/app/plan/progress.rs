@@ -3,7 +3,6 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, div};
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
@@ -23,48 +22,47 @@ impl KartaroApp {
         let (column_bg, radius) = (theme.muted.opacity(0.5), theme.radius_lg);
         let question = theme::question_color();
         let summary = p.plan.summary.trim().to_string();
-        let top = v_flex()
-            .id("plan-progress-top")
-            .flex_none()
-            .max_h(px(260.))
-            .overflow_y_scroll()
-            .gap_2()
-            .px_4()
-            .py_3()
-            .border_b_1()
-            .border_color(border)
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .child(
-                        Button::new("plan-progress-back")
-                            .icon(Icon::new(Lucide::ArrowLeft))
-                            .ghost()
-                            .xsmall()
-                            .tooltip("All the plans (Esc)")
-                            .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
-                    )
-                    .child(div().flex_1().min_w_0().text_sm().child(p.plan.goal.clone()))
-                    .when(p.finished(), |d| d.child(badge("Finished", theme::hex(theme::GREEN)))),
-            )
-            .child(progress_bar(p, cx))
-            .child(
-                h_flex()
-                    .gap_4()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(self.progress_text(p))
-                    .child(div().flex_1())
-                    .children(p.spent.text()),
-            )
-            .when(!summary.is_empty(), |d| {
-                d.child(section_label("Decisions for all the cards", cx)).child(
-                    div()
-                        .text_sm()
-                        .child(TextView::markdown(("plan-summary", p.plan.id as u64), summary).selectable(true)),
+        let top =
+            v_flex()
+                .id("plan-progress-top")
+                .flex_none()
+                .max_h(px(260.))
+                .overflow_y_scroll()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .border_b_1()
+                .border_color(border)
+                .child(
+                    h_flex()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            Button::new("plan-progress-back")
+                                .icon(Icon::new(Lucide::ArrowLeft))
+                                .ghost()
+                                .xsmall()
+                                .tooltip("All the plans (Esc)")
+                                .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
+                        )
+                        .child(div().flex_1().min_w_0().text_sm().child(p.plan.goal.clone()))
+                        .when(p.finished(), |d| d.child(badge("Finished", theme::hex(theme::GREEN)))),
                 )
-            });
+                .child(progress_bar(p, cx))
+                .child(
+                    h_flex()
+                        .gap_4()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(self.progress_text(p))
+                        .child(div().flex_1())
+                        .children(p.spent.text()),
+                )
+                .when(!summary.is_empty(), |d| {
+                    d.child(section_label("Decisions for all the cards", cx)).child(div().text_sm().child(
+                        crate::app::detail::markdown(("plan-summary", p.plan.id as u64), summary).selectable(true),
+                    ))
+                });
         let needs: Vec<(&Task, &str)> =
             p.cards.iter().flatten().filter_map(|t| self.needs_user(t).map(|why| (t, why))).collect();
         let needs = (!needs.is_empty()).then(|| {

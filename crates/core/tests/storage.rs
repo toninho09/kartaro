@@ -68,6 +68,12 @@ fn deletes_only_old_archived_cards() {
     let child = card(&mut svc, "child", Some(&parent), Status::Todo);
     let merged = card(&mut svc, "merged", None, Status::Archived);
     let worktree = card(&mut svc, "worktree", None, Status::Archived);
+    let needed = card(&mut svc, "needed", None, Status::Archived);
+    let waits = card(&mut svc, "waits", None, Status::Todo);
+    let up = TaskUpdate { waits_on: Some(vec![needed.clone()]), ..Default::default() };
+    svc.update_task(&Actor::Human, &waits, up).unwrap();
+    let open_parent = card(&mut svc, "open parent", None, Status::Todo);
+    let part = card(&mut svc, "part", Some(&open_parent), Status::Archived);
     let gone = svc.add_attachment_bytes(&Actor::Human, &old, "a.txt", None, b"abc").unwrap();
     let kept = svc.add_attachment_bytes(&Actor::Human, &done, "b.txt", None, b"abc").unwrap();
     home.sql(&format!(
@@ -89,7 +95,7 @@ fn deletes_only_old_archived_cards() {
     assert!(svc.task(&old).is_err());
     assert!(!PathBuf::from(gone.file).exists());
     assert!(PathBuf::from(kept.file).exists());
-    for reference in [done, parent, child, merged, worktree, new] {
+    for reference in [done, parent, child, merged, worktree, needed, part, new] {
         assert!(svc.task(&reference).is_ok(), "{reference}");
     }
     assert_eq!(svc.cleanup_preview(90).unwrap(), Default::default());

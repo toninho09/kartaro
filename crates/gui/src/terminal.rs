@@ -311,6 +311,9 @@ impl TerminalSession {
         if self.exit_code.is_none() {
             self.exit_code = Some(code);
             self.idle_timer = None;
+            // Drop the PTY now. Its drop sends SIGHUP to the process ID, and the system can give
+            // this ID to a different process later. The text of the terminal stays.
+            drop(self.shutdown());
             cx.emit(TerminalEvent::Changed);
             cx.notify();
         }

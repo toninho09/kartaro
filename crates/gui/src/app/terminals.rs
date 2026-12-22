@@ -265,10 +265,12 @@ impl KartaroApp {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };
         let session = self.terminals.remove(pos);
         let (ended, conversation) = session.update(cx, |s, _| (s.shutdown(), s.conversation));
-        if let (Some(ended), Some(id)) = (ended, conversation) {
+        if let Some(id) = conversation {
             // The closed script cannot save the end. The dispatcher tries again after an error.
             std::thread::spawn(move || {
-                let _ = ended.join();
+                if let Some(ended) = ended {
+                    let _ = ended.join();
+                }
                 let saved = kartaro_core::Service::open(&kartaro_core::db::default_db_path())
                     .and_then(|mut svc| kartaro_core::session::end(&mut svc, id));
                 if let Err(e) = saved {

@@ -734,8 +734,10 @@ fn column_menu(menu: PopupMenu, status: Status, weak: gpui::WeakEntity<KartaroAp
         Status::Done => vec![(ColumnAction::Archive, app.done_references().len())],
         Status::Archived => {
             let mut items = vec![(ColumnAction::Delete, app.columns[status.index()].len())];
-            if app.project().is_some() {
-                items.push((ColumnAction::DeleteAll, app.archived_total));
+            // The action ignores the search box, so the count ignores it too.
+            if let Some(Scope::Project(id)) = app.scope {
+                let count = app.svc.count_tasks(Some(id), "status:archived").unwrap_or(0);
+                items.push((ColumnAction::DeleteAll, count));
             }
             items
         }

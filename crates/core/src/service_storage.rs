@@ -137,12 +137,15 @@ fn old_content(conn: &Connection, files: &Path, home: &Path, days: u32) -> Resul
 
 /// The archived cards that did not change their status after `before`, with their subtasks, and the
 /// number of cards without the subtasks. A card stays while an agent, a worktree, a branch to delete
-/// or a subtask that is not old needs it.
+/// or a subtask that is not old needs it. It also stays while its parent or a card that waits on it
+/// is not finished: the dispatcher checks that its branch is merged.
 fn old_tasks(conn: &Connection, before: i64) -> Result<(Vec<(i64, i64)>, usize), Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.project_id, t.parent_id FROM tasks t WHERE t.status = 'archived' AND t.status_at < ?1 \
          AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state IN {ACTIVE_RUNS}) \
-         AND NOT EXISTS (SELECT 1 FROM merges m WHERE m.task_id = t.id AND m.delete_branch = 1)"
+         AND NOT EXISTS (SELECT 1 FROM merges m WHERE m.task_id = t.id AND m.delete_branch = 1) \
+         AND NOT EXISTS (SELECT 1 FROM tasks w WHERE w.status NOT IN ('done', 'archived') AND (w.id = t.parent_id \
+           OR w.id IN (SELECT d.task_id FROM task_deps d WHERE d.waits_on_id = t.id)))"
     ))?;
     let rows = stmt.query_map([before], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let mut list: Vec<(i64, i64, Option<i64>)> = rows.collect::<Result<_, _>>()?;

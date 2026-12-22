@@ -37,7 +37,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 - The answer is an `answer` comment (`data` = answers JSON, body = readable text). The human cannot answer the same question twice.
 - The answer starts a new lease for the task owner.
 - The task moves to `doing` with the same owner.
-- `ask_human` blocks until the answer (default 120 s, max 300 s). On timeout, the task stays in `awaiting_human`.
+- `ask_human` blocks until the answer (default 120 s, max 300 s, 0 = no limit). On timeout, the task stays in `awaiting_human`.
 - When the human moves the task out of `awaiting_human` without an answer, `ask_human` and `wait_for_decision` end at once with no answer.
 - When the task has no `question` comment (the human moved the card to `awaiting_human`, or the agent never asked), `wait_for_decision` ends at once with no answer (M-19).
 - `wait_for_decision` returns the first `answer` after the last `question`.
@@ -88,7 +88,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 
 ## 10. Task history
 
-- `update_task` records one row in `task_changes` for each changed field: `status`, `priority`, `tags`, `owner`, `title` and `parent`. Description and `waits_on` are not recorded.
+- `update_task` records one row in `task_changes` for each changed field: `status`, `priority`, `tags`, `owner`, `title`, `parent`, `agent` and `code` (a new code round). Description and `waits_on` are not recorded.
 - `create_task` does not record a row.
 - `toggle_tag(actor, reference, tag, on)` adds one tag (`on` is `true`) or removes one tag. It reads the tags and writes them in one transaction (rule 2), so a change of the tags that starts at the same time is not lost. The tag has the same clean-up as `update_task`. More than one tag in the call gives `give one tag`. When the task has the tag already (or does not have it), the task does not change and no event is recorded.
 - The rows are in the same transaction as the event (rule 7).
@@ -335,7 +335,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - `finish_merge` saves the merge and moves the card to `done` in one transaction. When the code is already in the target, there is no new commit, and the card only goes to `done`. Thus the human can approve again after a crash.
 - **Check** (P-42): when the project has a check command, it runs on the merged code before the target moves. `crates/core/src/merge_check.rs` has the steps:
   1. Git makes the merge commit in no branch.
-  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. Changes in the folder that git does not ignore go to `git stash`: they can be from the check, or from a user or an agent that worked there at the same time. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`.
+  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. Changes in the folder that git does not ignore go to `git stash`: they can be from the check, or from a user or an agent that worked there at the same time. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`. Kartaro removes this folder and its changes after the check.
   3. When the check passes, the target moves. When the target got a new commit during the check, the merge starts again, three times at most.
   4. When the check fails, nothing changes. The human can send the card to `todo` with the output in a comment, or merge anyway. The history of the card shows `check passed` or `check failed`.
   - The check does not run again when the code of the merge is the code that passed on the way to `review`, or when the target already has the code.
@@ -344,6 +344,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
   - The dispatcher deletes these entries of `git stash` after `merge_stash_days` (default 7; 0 = never), at its start and each hour (P-50). It knows them by their message, `kartaro: changes during the check of a merge`. The other entries stay.
 - After a conflict, the human can send the card to `todo` with a comment that lists the files. The `changes` rule then starts the agent.
 - The deletion of the branch occurs after the worktree goes away, and only when the branch has no newer commit.
+- When a card has more than one merge of the same branch, only the last merge decides the deletion of the branch. The older merges do not delete it.
 - A dependency is merged when its branch, or its saved merge commit, is in the base branch.
 - Undo does not revert a merge. A move to `done` in another way does not merge.
 
@@ -435,7 +436,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 `clean_up(actor, days)` deletes old content (P-53). Only the human can do it: `agents cannot clean up`. `cleanup_preview(days)` gives the same numbers and deletes nothing.
 
-- **Cards**: the cards in `archived` for more than `days` days, in all the projects, with their subtasks, comments, code rounds and files. A card stays when a subtask is not old or not archived, when a run is active, when its worktree exists, or when its merged branch waits for the delete.
+- **Cards**: the cards in `archived` for more than `days` days, in all the projects, with their subtasks, comments, code rounds and files. A card stays when a subtask is not old or not archived, when a run is active, when its worktree exists, when its merged branch waits for the delete, or when its parent or a card that waits on it is not finished.
 - **Files**: the files in `files/` that no card uses, and the scripts, logs and locks in `runs/` of the agents that ended. A file that changed in the last hour stays.
 - **Events**: the last 5,000 stay. Then `VACUUM` gives the space of the database back.
 - The costs of a project stay (P-52). The deleted cards stay in the daily backups for up to 7 days. The files of the attachments are in no backup.

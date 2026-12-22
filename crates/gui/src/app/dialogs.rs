@@ -463,7 +463,16 @@ impl KartaroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.column_action = Some((action, count));
+        // The action changes only the cards that the human confirms, not the cards that come later.
+        let references = match action {
+            ColumnAction::Archive => self.done_references(),
+            ColumnAction::Delete => {
+                self.columns[Status::Archived.index()].iter().map(|t| t.reference.clone()).collect()
+            }
+            ColumnAction::DeleteAll => Vec::new(),
+        };
+        let count = if matches!(action, ColumnAction::DeleteAll) { count } else { references.len() };
+        self.column_action = Some((action, count, references));
         let spec = DialogSpec {
             width: CONFIRM_W,
             title: |_, _, _| Self::title_part("Confirm"),
@@ -475,7 +484,7 @@ impl KartaroApp {
 
     /// The body of the confirmation dialog: the count, the effect and the buttons (G-58).
     pub(super) fn render_column_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some((action, count)) = self.column_action else { return div().into_any_element() };
+        let Some((action, count, _)) = self.column_action else { return div().into_any_element() };
         let cards = cards_text(count);
         let (heading, note, button, danger) = match action {
             ColumnAction::Archive => {
@@ -517,9 +526,10 @@ impl KartaroApp {
                             .when(!danger, |b| b.primary())
                             .small()
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                let references = this.column_action.take().map(|(_, _, r)| r).unwrap_or_default();
                                 match action {
-                                    ColumnAction::Archive => this.archive_done(cx),
-                                    ColumnAction::Delete => this.delete_archived_cards(cx),
+                                    ColumnAction::Archive => this.archive_done(references, cx),
+                                    ColumnAction::Delete => this.delete_archived_cards(references, cx),
                                     ColumnAction::DeleteAll => this.delete_all_archived(cx),
                                 }
                                 window.close_dialog(cx);

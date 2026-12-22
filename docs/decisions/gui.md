@@ -776,3 +776,16 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The budgets (P-55) and the time limit of an agent (P-57) are on their own page, after Workflow. The user types each value, with cents.
 - **Reason**: Decision of the human (2026-12-22). The fields were at the end of the long Workflow page, and buttons with steps of one dollar did not permit cents.
+
+## G-125 — Review fixes in the GUI
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**:
+  - Only `http`, `https` and `mailto` links open in the Markdown texts, because an agent writes the text. A link to a local file or to an app stays text.
+  - The confirmation of a column menu (G-58) acts on the cards that were there when the menu opened. The count of "Delete all archived cards" ignores the search box, as the action does. The count of the header includes all the archived cards of the view.
+  - The merge dialog reads git on a background thread. The result of an old open of the dialog does not go in a new form: a failed check of the old open shows a toast.
+  - "Move project up" and "Move project down" stay in the sidebar section of the project (G-93).
+  - The page of the agents shows the ranges of the usage when the longest range has usage.
+  - "Delete project" stays open when the write fails. A rule of the workflow does not change when the count of its cards gives an error. An Undo of many cards continues when one card fails. The move of a view reloads the board.
+  - A terminal that ended drops its PTY at once. The PTY sends SIGHUP to its process ID at its end, and the system can give the ID to a different process. The conversation of the agent ends also when the terminal ended before its close.
+- **Reason**: Review of the code before the commit of 0.3.0 (2026-12-22).

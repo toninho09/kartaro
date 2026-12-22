@@ -248,9 +248,10 @@ impl KartaroApp {
         if !self.delete_key_typed(cx) {
             return;
         }
-        let Some(d) = self.delete_project.take() else { return };
-        if self.write(cx, |svc| svc.delete_project(&Actor::Human, &d.key, true)) {
-            self.config.gui.forget_project(&d.key);
+        let Some(key) = self.delete_project.as_ref().map(|d| d.key.clone()) else { return };
+        if self.write(cx, |svc| svc.delete_project(&Actor::Human, &key, true)) {
+            self.delete_project = None;
+            self.config.gui.forget_project(&key);
             self.save_config(cx);
             window.close_dialog(cx);
             cx.notify();

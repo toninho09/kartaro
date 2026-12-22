@@ -139,14 +139,20 @@ pub(crate) fn opencode_2(command: &str) -> Result<String, Error> {
     let mut words: Vec<String> = command.split(' ').map(String::from).collect();
     if let Some(i) = words.iter().position(|w| w == "--variant") {
         let effort = words.drain(i..words.len().min(i + 2)).next_back().unwrap_or_default();
-        let model = words.iter().position(|w| w == "--model" || w == "-m").and_then(|i| words.get_mut(i + 1));
-        let Some(model) = model else {
+        let (at, start) = match words.iter().position(|w| w == "--model" || w == "-m") {
+            Some(i) => (i + 1, ""),
+            None => (words.iter().position(|w| w.starts_with("--model=")).unwrap_or(words.len()), "--model="),
+        };
+        let Some(word) = words.get_mut(at) else {
             return Err(Error::Invalid(format!("OpenCode 2 needs a model for the effort {effort}")));
         };
-        *model = connect::quote(&format!("{}#{effort}", model.trim_matches('\'')));
+        let model = word[start.len()..].trim_matches('\'');
+        *word = format!("{start}{}", connect::quote(&format!("{model}#{effort}")));
     }
     let subcommand = words.get(1).is_some_and(|w| matches!(w.as_str(), "run" | "mini"));
-    if !subcommand && words.iter().any(|w| matches!(w.as_str(), "--agent" | "--model" | "-m")) {
+    if !subcommand
+        && words.iter().any(|w| matches!(w.as_str(), "--agent" | "--model" | "-m") || w.starts_with("--model="))
+    {
         words.insert(1, "mini".into());
     }
     Ok(words.join(" "))
@@ -654,6 +660,7 @@ mod tests {
                 "opencode run --agent r --model a/b --variant high {prompt}",
                 "opencode run --agent r --model 'a/b#high' {prompt}",
             ),
+            ("opencode --model=a/b --variant high {prompt}", "opencode mini --model='a/b#high' {prompt}"),
             ("opencode --agent r --prompt {prompt}", "opencode mini --agent r --prompt {prompt}"),
             ("opencode run --agent r {prompt}", "opencode run --agent r {prompt}"),
             ("opencode --prompt {prompt}", "opencode --prompt {prompt}"),

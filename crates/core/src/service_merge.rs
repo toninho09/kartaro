@@ -119,6 +119,11 @@ impl Service {
         let task = find_task(&tx, reference)?;
         check_merge(&tx, &task)?;
         let ts = now();
+        // The last choice for the branch replaces the choice of an older merge.
+        tx.execute(
+            "UPDATE merges SET delete_branch = 0 WHERE task_id = ?1 AND branch = ?2",
+            params![task.id, merged.branch],
+        )?;
         tx.execute(
             "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at, check_result)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",

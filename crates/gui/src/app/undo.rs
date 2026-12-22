@@ -78,14 +78,19 @@ impl KartaroApp {
                 Ok(_) => self.error(format!("{first_ref} {verb} since; nothing to undo"), cx),
             };
         };
+        // An error of one card does not stop the other cards of the batch.
         let result = self.try_write(cx, |svc| {
-            for e in &entries {
-                svc.update_task(&Actor::Human, &e.reference, e.revert.clone())?;
-            }
-            Ok(())
+            let revert = |e: &UndoEntry| svc.update_task(&Actor::Human, &e.reference, e.revert.clone()).err();
+            Ok(entries.iter().filter_map(revert).collect::<Vec<_>>())
         });
-        if let Err(e) = result {
-            return self.error(e.to_string(), cx);
+        match result.as_deref() {
+            Ok([]) => {}
+            Ok([e]) if entries.len() == 1 => return self.error(e.to_string(), cx),
+            Ok([e, ..]) => {
+                let failed = result.as_ref().map_or(0, Vec::len);
+                return self.error(format!("Undo failed for {failed} of {} cards: {e}", entries.len()), cx);
+            }
+            Err(e) => return self.error(e.to_string(), cx),
         }
         // One card keeps the old messages. Many cards show a count; a card that changed since does not run.
         let skipped = total - entries.len();

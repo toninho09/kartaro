@@ -165,6 +165,14 @@ fn a_squash_finishes_the_card_and_starts_the_next() {
     let task = s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
     assert_eq!(task.status, Status::Done);
     assert!(s.finish_merge(&Actor::Human, "api#1", &merged, true).is_err());
+    // A second merge that keeps the branch replaces the choice of the first merge.
+    let to = |status| TaskUpdate { status: Some(status), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", to(Status::Review)).unwrap();
+    s.finish_merge(&Actor::Human, "api#1", &merged, false).unwrap();
+    assert!(s.old_branches().unwrap().is_empty());
+    s.update_task(&Actor::Human, "api#1", to(Status::Review)).unwrap();
+    s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
+    assert_eq!(s.old_branches().unwrap().len(), 1);
     let prefs = s.merge_prefs("api").unwrap();
     assert_eq!((prefs.target.as_str(), prefs.kind), ("main", MergeKind::Squash));
     let changes = s.task_detail("api#1").unwrap().changes;

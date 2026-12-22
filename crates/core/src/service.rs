@@ -1500,6 +1500,8 @@ impl Service {
     /// A task is in the list only when it waits for a decision and its question has no answer.
     /// `query` is the search syntax, for example a word of the title.
     pub fn inbox(&self, query: &str) -> Result<Vec<InboxItem>, Error> {
+        // Alone, a query with `OR` at its start or its end is an error. With the status term, it is not.
+        Filter::parse(query)?;
         let tasks = self.list_tasks(None, &format!("status:awaiting_human {query}"), None)?;
         let mut items = Vec::new();
         if tasks.is_empty() {

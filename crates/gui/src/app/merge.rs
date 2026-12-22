@@ -31,6 +31,7 @@ const CONFLICTS_SHOWN: usize = 8;
 pub(super) struct MergeForm {
     task_id: i64,
     reference: String,
+    title: String,
     repo: PathBuf,
     card: CardBranch,
     /// The branches that can be the target.
@@ -53,7 +54,8 @@ pub(super) struct MergeForm {
     failed: Option<CheckOutcome>,
     /// The output of the check. The error is most often at its end.
     output: ScrollHandle,
-    /// Ends the check.
+    /// Ends the check. Each open of the dialog and each run has its own, so the result of an old open
+    /// or run does not go in the form.
     stop: Arc<AtomicBool>,
     started: Instant,
     /// The merge is in progress.
@@ -128,16 +130,7 @@ impl KartaroApp {
         };
         let prefs = self.svc.merge_prefs(&project).unwrap_or_default();
         let wf = self.svc.workflow(&project).unwrap_or_default();
-        let targets = merge::targets(&repo);
-        let current = merge::current_branch(&repo);
-        let target = Some(prefs.target)
-            .filter(|t| targets.contains(t))
-            .or_else(|| current.clone().filter(|t| targets.contains(t)))
-            .or_else(|| targets.first().cloned())
-            .unwrap_or_default();
-        let base = if wf.base_branch.is_empty() { current } else { Some(wf.base_branch.clone()) };
         let checks = self.svc.check_for_merge(reference).is_ok_and(|(check, _)| check.is_some());
-        let new_folder = checks && merge_check::usable(&card).is_none();
         let message = format!("{} ({reference})", task.title);
         let message = cx.new(|cx| InputState::new(window, cx).default_value(message));
         let spec = DialogSpec {
@@ -147,29 +140,54 @@ impl KartaroApp {
             footer: None,
         };
         self.open_dialog(spec, window, cx);
+        let read = (repo.clone(), card.clone());
+        // Another open of the dialog makes another `stop`, thus an old result does not go in a new form.
+        let stop = Arc::<AtomicBool>::default();
         self.merge_form = Some(MergeForm {
             task_id: task.id,
             reference: reference.to_string(),
+            title: task.title,
             repo,
             card,
-            targets,
-            target,
+            targets: Vec::new(),
+            target: String::new(),
             kind: prefs.kind,
             message,
             delete_branch: true,
-            base: base.filter(|_| wf.concurrency == Concurrency::Worktree),
+            base: None,
             changes_rule: wf.rule(RuleKind::Changes).enabled,
             preview: None,
             checks,
-            new_folder,
+            new_folder: false,
             failed: None,
             output: ScrollHandle::new(),
-            stop: Arc::default(),
+            stop: stop.clone(),
             started: Instant::now(),
             busy: false,
             seq: 0,
         });
-        self.preview_merge(cx);
+        let work = cx.background_executor().spawn(async move {
+            let (repo, card) = read;
+            let new_folder = checks && merge_check::usable(&card).is_none();
+            (merge::targets(&repo), merge::current_branch(&repo), new_folder)
+        });
+        cx.spawn(async move |this, cx| {
+            let (targets, current, new_folder) = work.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(form) = this.merge_form.as_mut().filter(|f| Arc::ptr_eq(&f.stop, &stop)) else { return };
+                form.target = Some(prefs.target)
+                    .filter(|t| targets.contains(t))
+                    .or_else(|| current.clone().filter(|t| targets.contains(t)))
+                    .or_else(|| targets.first().cloned())
+                    .unwrap_or_default();
+                form.targets = targets;
+                form.new_folder = new_folder;
+                let base = if wf.base_branch.is_empty() { current } else { Some(wf.base_branch) };
+                form.base = base.filter(|_| wf.concurrency == Concurrency::Worktree);
+                this.preview_merge(cx);
+            });
+        })
+        .detach();
     }
 
     /// Calculates the merge on a background thread.
@@ -179,7 +197,7 @@ impl KartaroApp {
         form.preview = None;
         form.failed = None;
         cx.notify();
-        let (seq, reference) = (form.seq, form.reference.clone());
+        let (seq, reference, stop) = (form.seq, form.reference.clone(), form.stop.clone());
         if let Err(e) = self.svc.can_merge(&reference) {
             form.preview = Some(Err(e.to_string()));
             return;
@@ -189,7 +207,7 @@ impl KartaroApp {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(form) = this.merge_form.as_mut().filter(|f| f.seq == seq && f.reference == reference) {
+                if let Some(form) = this.merge_form.as_mut().filter(|f| f.seq == seq && Arc::ptr_eq(&f.stop, &stop)) {
                     form.preview = Some(result);
                     cx.notify();
                 }
@@ -229,6 +247,7 @@ impl KartaroApp {
             passed,
             force,
         };
+        let run = stop.clone();
         let work = cx.background_executor().spawn(async move {
             check(&request.repo, &request.card, &request.target)?;
             // The card can move while the check works.
@@ -251,7 +270,8 @@ impl KartaroApp {
         .detach();
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
-            let _ = this.update_in(cx, |this, window, cx| this.finish_merge(&reference, result, delete, window, cx));
+            let _ =
+                this.update_in(cx, |this, window, cx| this.finish_merge(&reference, &run, result, delete, window, cx));
         })
         .detach();
     }
@@ -259,6 +279,7 @@ impl KartaroApp {
     fn finish_merge(
         &mut self,
         reference: &str,
+        run: &Arc<AtomicBool>,
         result: Result<Outcome, String>,
         delete: bool,
         window: &mut Window,
@@ -266,9 +287,11 @@ impl KartaroApp {
     ) {
         // The user can close the dialog during the merge. The card must go to Done all the same.
         let open = self.merge_form.as_ref().is_some_and(|f| f.reference == reference);
+        // A dialog that opened again for the same card does not show the result of the old run.
+        let own = self.merge_form.as_ref().is_some_and(|f| Arc::ptr_eq(&f.stop, run));
         let saved = match result {
             Ok(Outcome::Failed(outcome)) => {
-                match self.merge_form.as_mut().filter(|_| open) {
+                match self.merge_form.as_mut().filter(|_| own) {
                     Some(form) => {
                         form.busy = false;
                         form.failed = Some(outcome);
@@ -303,7 +326,7 @@ impl KartaroApp {
             if self.review_count() == Some(0) {
                 self.celebrate(cx);
             }
-        } else if open {
+        } else if own {
             if let Some(form) = &mut self.merge_form {
                 form.busy = false;
             }
@@ -522,7 +545,6 @@ impl KartaroApp {
             .outline()
             .small()
             .on_click(cx.listener(|this, _, window, cx| this.try_close_dialog(window, cx)));
-        let title = self.svc.task(&form.reference).map(|t| t.title).unwrap_or_default();
 
         v_flex()
             .gap_4()
@@ -532,7 +554,7 @@ impl KartaroApp {
                     .text_base()
                     .font_weight(FontWeight::MEDIUM)
                     .truncate()
-                    .child(format!("{} {title}", form.reference)),
+                    .child(format!("{} {}", form.reference, form.title)),
             )
             .child(branches)
             .child(summary)

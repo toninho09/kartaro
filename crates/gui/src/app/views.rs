@@ -105,6 +105,7 @@ impl KartaroApp {
             other => other,
         };
         self.save_config(cx);
+        self.reload(cx);
         cx.notify();
     }
 

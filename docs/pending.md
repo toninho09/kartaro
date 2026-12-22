@@ -68,6 +68,7 @@ No missing items.
 
 ## Done (for reference)
 
+- Review fixes (2026-12-22, A-26, G-125): restore with the last IDs of the tables, safe write of the agent configs, the last merge decides the branch, cleanup with an open parent, web links only in the Markdown, column confirmations on the confirmed cards, merge dialog with git reads in the background, project move in its section, PTY dropped at the end of a terminal.
 - The other CLIs (2026-12-22, P-60): usage limits of all the CLIs, tokens of Antigravity CLI and Gemini CLI, conversations of OpenCode 2 and Gemini CLI.
 - Limits and reviews (2026-12-22, P-54 to P-59, A-25): search with `OR`, ages, `cost:` and `run:`; `kartaro doctor`; budgets; usage limits; quiet agents and the time limit; changes since the last round; resolved notes; conflicts between cards.
 - Test notification (2026-12-21, G-100): `notify::post`, Settings → Notifications → "Send test".

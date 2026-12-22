@@ -334,8 +334,11 @@ impl GuiConfig {
         if self.groups.iter().any(|g| g.name == name && Some(g.name.as_str()) != old) {
             return Err(Error::Invalid(format!("a group with the name '{name}' exists")));
         }
-        match old.and_then(|old| self.groups.iter_mut().find(|g| g.name == old)) {
-            Some(g) => g.name = name.to_string(),
+        match old {
+            Some(old) => match self.groups.iter_mut().find(|g| g.name == old) {
+                Some(g) => g.name = name.to_string(),
+                None => return Err(Error::Invalid(format!("the group '{old}' does not exist"))),
+            },
             None => self.groups.push(ProjectGroup { name: name.to_string(), projects: Vec::new(), collapsed: false }),
         }
         Ok(())
@@ -1008,6 +1011,7 @@ terminal_app = \"ghostty\"\n[[gui.views]]\nname = \"A\"\nquery = \"is:open\"\n",
         assert_eq!(gui.group_of("api"), Some("Home"));
         assert!(gui.groups[0].projects.is_empty());
         gui.save_group(Some("Home"), "Personal").unwrap();
+        assert!(gui.save_group(Some("Home"), "Other").unwrap_err().to_string().contains("does not exist"));
         assert_eq!(gui.group_of("api"), Some("Personal"));
         gui.move_group("Personal", -1);
         assert_eq!(gui.groups[0].name, "Personal");

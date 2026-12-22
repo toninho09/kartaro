@@ -176,9 +176,14 @@ impl KartaroApp {
         .collect()
     }
 
-    /// Moves the cards of `done_references` to Archived (G-58, G-92).
-    pub(super) fn archive_done(&mut self, cx: &mut Context<Self>) {
-        let references = self.done_references();
+    /// The cards of `references` that still have `status`.
+    fn still_in(&self, references: Vec<String>, status: Status) -> Vec<String> {
+        references.into_iter().filter(|r| self.svc.task(r).is_ok_and(|t| t.status == status)).collect()
+    }
+
+    /// Moves the confirmed cards of Done to Archived (G-58, G-92).
+    pub(super) fn archive_done(&mut self, references: Vec<String>, cx: &mut Context<Self>) {
+        let references = self.still_in(references, Status::Done);
         if references.is_empty() {
             return;
         }
@@ -191,10 +196,9 @@ impl KartaroApp {
         });
     }
 
-    /// Deletes the visible cards of Archived (G-58).
-    pub(super) fn delete_archived_cards(&mut self, cx: &mut Context<Self>) {
-        let references: Vec<String> =
-            self.columns[Status::Archived.index()].iter().map(|t| t.reference.clone()).collect();
+    /// Deletes the confirmed cards of Archived (G-58).
+    pub(super) fn delete_archived_cards(&mut self, references: Vec<String>, cx: &mut Context<Self>) {
+        let references = self.still_in(references, Status::Archived);
         if references.is_empty() {
             return;
         }

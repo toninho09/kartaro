@@ -85,12 +85,21 @@ fn restore_from(db_path: &Path, source: &Path, work: &Path) -> Result<Restored, 
     }
 
     let (y, mo, d, h, mi, s) = civil_time(now());
-    let mut before = dir(db_path).join(format!("before-restore-{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}.db"));
+    let name = format!("before-restore-{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}");
+    let mut before = dir(db_path).join(format!("{name}.db"));
+    // The rename in `copy` replaces a file. Two restores in one second must not lose the first copy.
+    let mut n = 2;
+    while before.exists() || before.with_extension("damaged").exists() {
+        before.set_file_name(format!("{name}-{n}.db"));
+        n += 1;
+    }
     let mut restored = Restored { before: None, damaged: false };
     let mut last_seq = 0;
+    let mut last_ids = Vec::new();
     if db_path.exists() {
-        match copy(db_path, &before).and_then(|()| read_last_seq(db_path)) {
-            Ok(seq) => last_seq = seq,
+        let read = || Ok((read_last_seq(db_path)?, read_last_ids(db_path)?));
+        match copy(db_path, &before).and_then(|()| read()) {
+            Ok((seq, ids)) => (last_seq, last_ids) = (seq, ids),
             Err(e) if is_damaged(&e) => {
                 before.set_extension("damaged");
                 move_database(db_path, &before)?;
@@ -103,6 +112,15 @@ fn restore_from(db_path: &Path, source: &Path, work: &Path) -> Result<Restored, 
 
     // The gap is for the events that agents write between the read of `last_seq` and the restore.
     let seq = last_seq.max(read_last_seq(work)?) + 1_000;
+    // An agent can work during the restore, and the files and the locks of a run have the ID of the run.
+    // Thus each table keeps its last ID: no new row gets the ID of a row that the backup does not know.
+    for (table, id) in last_ids {
+        let changed =
+            copy_conn.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?2) WHERE name = ?1", params![table, id])?;
+        if changed == 0 {
+            copy_conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?1, ?2)", params![table, id])?;
+        }
+    }
     copy_conn.execute("DELETE FROM events", [])?;
     copy_conn.execute(
         "INSERT INTO events (seq, kind, created_at) VALUES (?1, 'database.restored', ?2)",
@@ -158,6 +176,14 @@ fn vacuum_into(db_path: &Path, target: &Path) -> Result<(), Error> {
 
 fn read_last_seq(db_path: &Path) -> Result<i64, Error> {
     Ok(open_existing(db_path)?.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |r| r.get(0))?)
+}
+
+/// The last ID of each table that does not use an ID again.
+fn read_last_ids(db_path: &Path) -> Result<Vec<(String, i64)>, Error> {
+    let conn = open_existing(db_path)?;
+    let mut stmt = conn.prepare("SELECT name, seq FROM sqlite_sequence")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Opens the database without a migration. It does not create a file.

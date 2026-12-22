@@ -7,7 +7,6 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::tab::{Tab, TabBar};
-use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::{Change, can_wait, remove_item, swap_items};
@@ -163,7 +162,7 @@ impl KartaroApp {
         } else {
             div()
                 .text_sm()
-                .child(TextView::markdown(("plan-description", i), item.description.clone()).selectable(true))
+                .child(crate::app::detail::markdown(("plan-description", i), item.description.clone()).selectable(true))
                 .into_any_element()
         };
         let steps = v_flex().gap_1().children(item.steps.iter().map(|step| {

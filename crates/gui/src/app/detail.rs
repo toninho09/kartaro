@@ -1546,6 +1546,22 @@ fn segments(text: &str) -> Vec<Segment> {
     parts
 }
 
+/// Renders `text` with Markdown. Agents write the text, so a click opens only the links of `safe_link`.
+pub(super) fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
+    TextView::markdown(id, text).on_link_click(|url, _, _, cx| {
+        if safe_link(url) {
+            cx.open_url(url);
+        }
+    })
+}
+
+/// `true` for a link to the web or to an email address. Other links can start a local file or an app.
+fn safe_link(url: &str) -> bool {
+    url.split_once(':').is_some_and(|(scheme, _)| {
+        ["http", "https", "mailto"].iter().any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+    })
+}
+
 /// Renders `text` with Markdown, and with task references (`key#number`) as links in the
 /// style of `ref_links`. A click on a reference opens its task dialog. `base` makes the IDs unique.
 pub(super) fn rich_text(
@@ -1557,7 +1573,7 @@ pub(super) fn rich_text(
     let base: SharedString = base.into();
     let parts = segments(text);
     if parts.iter().all(|p| matches!(p, Segment::Text(_))) {
-        return TextView::markdown(base, text.to_string()).w_full().into_any_element();
+        return markdown(base, text.to_string()).w_full().into_any_element();
     }
     let mut row = h_flex().flex_wrap().items_center().gap_1().text_sm();
     for (i, part) in parts.into_iter().enumerate() {
@@ -1565,7 +1581,7 @@ pub(super) fn rich_text(
             Segment::Text(text) => {
                 if !text.is_empty() {
                     let id = SharedString::from(format!("{base}-t{i}"));
-                    row = row.child(TextView::markdown(id, text));
+                    row = row.child(markdown(id, text));
                 }
             }
             Segment::Reference(reference) => {
@@ -1686,7 +1702,17 @@ pub(super) fn fill_task_menu(
 
 #[cfg(test)]
 mod tests {
-    use super::{Segment, segments};
+    use super::{Segment, safe_link, segments};
+
+    #[test]
+    fn only_web_and_email_links_open() {
+        for url in ["https://example.com", "HTTP://example.com", "mailto:a@example.com"] {
+            assert!(safe_link(url), "{url}");
+        }
+        for url in ["file:///tmp/x.command", "ssh://host", "vscode://file/x", "/tmp/x", "docs/a.md", ""] {
+            assert!(!safe_link(url), "{url}");
+        }
+    }
 
     #[test]
     fn splits_task_references() {

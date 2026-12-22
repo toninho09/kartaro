@@ -161,7 +161,11 @@ impl KartaroApp {
             let filtered: usize = if matches!(self.scope, Some(Scope::Inbox)) {
                 self.inbox.len()
             } else {
-                self.columns.iter().map(Vec::len).sum()
+                // The Archived column shows only some of its cards.
+                let archived = Status::Archived.index();
+                let others: usize =
+                    self.columns.iter().enumerate().filter(|(i, _)| *i != archived).map(|(_, c)| c.len()).sum();
+                others + self.archived_total
             };
             let text = format!("{} of {} cards", format_number(filtered), format_number(self.filter_total));
             div().text_xs().text_color(count_color).child(text).into_any_element()
