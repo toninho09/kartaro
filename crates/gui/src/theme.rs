@@ -156,8 +156,12 @@ pub fn hex(color: u32) -> Hsla {
     rgb(color).into()
 }
 
+const NAME_RED: u32 = 0xef4444;
+/// The color of a tag in place of `NAME_RED`.
+const TAG_CYAN: u32 = 0x0891b2;
+
 /// The eight colors of names. They read on the light and the dark theme (G-32).
-const NAME_COLORS: [u32; 8] = [0x3b82f6, 0x8b5cf6, 0xec4899, 0xef4444, 0xf97316, 0xd97706, 0x22c55e, 0x14b8a6];
+const NAME_COLORS: [u32; 8] = [0x3b82f6, 0x8b5cf6, 0xec4899, NAME_RED, 0xf97316, 0xd97706, 0x22c55e, 0x14b8a6];
 
 /// A fixed color for a name. The same name always gives the same color.
 fn name_color(name: &str) -> Hsla {
@@ -173,9 +177,10 @@ pub fn agent_color(name: &str) -> Hsla {
     name_color(name)
 }
 
-/// A fixed color for a tag (G-78).
+/// A fixed color for a tag (G-78). No tag is red, because red is the color of P0 (G-122).
 pub fn tag_color(tag: &str) -> Hsla {
-    name_color(tag)
+    let color = name_color(tag);
+    if color == hex(NAME_RED) { hex(TAG_CYAN) } else { color }
 }
 
 /// The icon of a project from `projects.icon`, or `None` for the first letter (G-59).
@@ -305,6 +310,14 @@ mod tests {
     fn tag_color_is_stable() {
         assert_eq!(tag_color("bug"), tag_color("bug"));
         assert_eq!(tag_color("bug"), agent_color("bug"));
+    }
+
+    #[test]
+    fn no_tag_is_red() {
+        for tag in ["docs", "ux"] {
+            assert_eq!(name_color(tag), hex(NAME_RED));
+            assert_eq!(tag_color(tag), hex(TAG_CYAN));
+        }
     }
 
     #[test]

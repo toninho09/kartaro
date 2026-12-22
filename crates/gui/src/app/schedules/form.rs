@@ -160,7 +160,8 @@ impl KartaroApp {
             title: |app, _, _| {
                 let form = app.schedule_form.as_ref();
                 let verb = if form.is_some_and(|f| f.id.is_some()) { "Schedule" } else { "New schedule" };
-                let project = form.map(|f| f.project.clone()).unwrap_or_default();
+                let key = form.map(|f| f.project.clone()).unwrap_or_default();
+                let project = app.projects.iter().find(|p| p.key == key).map_or(key, |p| p.name.clone());
                 div().child(format!("{verb}: {project}")).into_any_element()
             },
             body: |app, _, cx| app.render_schedule_form(cx),

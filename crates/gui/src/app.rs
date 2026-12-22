@@ -44,8 +44,8 @@ use gpui::FontWeight;
 use gpui::ListState;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyBinding, Pixels, ScrollStrategy,
-    SharedString, Subscription, UniformListScrollHandle, Window, actions, div,
+    AnyElement, AnyView, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyBinding, Pixels, ScrollHandle,
+    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions, div,
 };
 use gpui_component::WindowExt;
 use gpui_component::input::{InputEvent, InputState, TextareaState};
@@ -250,6 +250,8 @@ pub struct KartaroApp {
     activity_seq: Option<i64>,
     board_focus: FocusHandle,
     scrolls: Vec<UniformListScrollHandle>,
+    /// The scroll of the board to the side.
+    board_scroll: ScrollHandle,
     /// The lanes of each column for the grouped board, and the list of each column (G-70).
     lanes: Vec<Vec<(String, Vec<usize>)>>,
     lane_scrolls: Vec<ListState>,
@@ -367,6 +369,8 @@ pub struct KartaroApp {
     detail_tab: terminals::DetailTab,
     /// The files that the human marked as viewed: (round id, path). Session only.
     viewed: HashSet<(i64, String)>,
+    /// The user hid the file list of the code panel. Session only (G-122).
+    code_files_hidden: bool,
     /// The text of a new line note.
     code_note: Entity<TextareaState>,
     /// The pending close or card switch while the "Discard changes?" layer shows.
@@ -642,6 +646,7 @@ impl KartaroApp {
             code_hidden: false,
             detail_tab: terminals::DetailTab::Code,
             viewed: HashSet::new(),
+            code_files_hidden: false,
             code_note,
             discard: None,
             discard_focus: cx.focus_handle(),
@@ -652,6 +657,7 @@ impl KartaroApp {
             board_seq: None,
             activity_seq: None,
             board_focus: cx.focus_handle(),
+            board_scroll: ScrollHandle::new(),
             scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
             lanes: vec![Vec::new(); Status::ALL.len()],
             lane_scrolls: Self::new_lane_scrolls(),
@@ -1112,10 +1118,15 @@ impl KartaroApp {
 
     fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         // A collapsed Done or Archived column opens when the cursor goes into it (G-50).
-        if let Some(status) = Status::ALL.iter().find(|s| s.index() == col) {
-            self.open_collapsed.remove(status);
+        let status = Status::ALL[col];
+        if matches!(status, Status::Done | Status::Archived) {
+            self.open_collapsed.insert(status);
         }
         self.cursor = (col, row);
+        // In a small window, the board scrolls to the column of the card (G-122).
+        if let Some(ix) = self.board_columns().0.iter().position(|s| *s == status) {
+            self.board_scroll.scroll_to_item(ix);
+        }
         if let Some(ix) = self.grouped_row(col, row) {
             self.lane_scrolls[col].scroll_to_reveal_item(ix);
         } else {

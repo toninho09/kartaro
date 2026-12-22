@@ -14,7 +14,7 @@ use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::resizable::{h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
-use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{
     Actor, AgentChoice, Attachment, CommentKind, Error, HUMAN, SessionOwner, Status, Step, Task, TaskDetail,
     TaskUpdate, age, now, size_text,
@@ -81,7 +81,8 @@ impl KartaroApp {
         let Some(t) = self.detail.as_ref().map(|d| &d.task) else { return div().into_any_element() };
         let reference = t.reference.clone();
         let status = t.status;
-        let project = t.project.clone();
+        // The reference has the key, so the name comes after it. An archived project has only the key here.
+        let project = self.projects.iter().find(|p| p.key == t.project).map_or(&t.project, |p| &p.name).clone();
         let weak = cx.entity().downgrade();
         let prompts = self.task_prompts(&reference);
         let menu_reference = reference.clone();
@@ -529,7 +530,7 @@ impl KartaroApp {
                     ),
                 );
             } else if open {
-                body = body.children(self.answer_form.clone().map(IntoElement::into_any_element));
+                body = body.child(muted("Answer it at the top", cx));
             } else if question && !c.questions.is_empty() {
                 let answer = kartaro_core::answer_of(&d.comment_list, c.id);
                 body = body.child(question::render_answered(c, answer, cx));
@@ -585,68 +586,25 @@ impl KartaroApp {
         }
 
         let created = format!("Created by {} · {} ago", t.created_by, age(t.created_at, now));
-        // A delete of a parent also deletes its subtasks (P-30).
-        let delete_label: SharedString = match (self.confirm_delete, t.children.1) {
-            (false, _) => "Delete".into(),
-            (true, 0) => "Click again to delete".into(),
-            (true, 1) => "Click again to delete with 1 subtask".into(),
-            (true, n) => format!("Click again to delete with {n} subtasks").into(),
-        };
-
         let body = v_flex()
             .gap_4()
             .pb_2()
+            // The agent waits for this answer, so it is the first thing in the dialog (G-121).
+            .children(self.answer_form.clone().map(|form| {
+                let color = theme::question_color();
+                div()
+                    .p_3()
+                    .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(color.opacity(0.4))
+                    .bg(color.opacity(0.06))
+                    .child(form)
+            }))
             .child(self.task_text(cx))
             .child(self.attachments_section(&d.attachments, cx))
             .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
             .children(self.runs_section(&d, cx))
             .children(self.conversation_section(&d, cx))
-            .child({
-                let mut actions = h_flex().gap_2().child(
-                    Button::new("save").icon(IconName::Check).label("Save").primary().small().on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.save_detail(cx);
-                        },
-                    )),
-                );
-                if t.status == Status::Review {
-                    let approve_ref = t.reference.clone();
-                    let changes_ref = t.reference.clone();
-                    let branch = self.review_branches.contains_key(&t.id);
-                    actions = actions
-                        .child(
-                            Button::new("approve-task")
-                                .icon(IconName::Check)
-                                .label(if branch { "Approve and merge…" } else { "Approve" })
-                                .primary()
-                                .small()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let reference = approve_ref.clone();
-                                    this.approve(&reference, window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("request-changes-task")
-                                .icon(gpui_kit_assets::IconName::MessageSquare)
-                                .label("Request changes")
-                                .outline()
-                                .small()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let reference = changes_ref.clone();
-                                    this.request_changes(&reference, window, cx);
-                                })),
-                        );
-                }
-                actions.child(
-                    Button::new("delete")
-                        .icon(IconName::Delete)
-                        .label(delete_label)
-                        .danger()
-                        .when(!self.confirm_delete, |b| b.ghost())
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
-                )
-            })
             .child(
                 v_flex()
                     .gap_3()
@@ -691,10 +649,79 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// The reply box under the task dialog body. It adds a comment. Answers use the form in Activity.
+    /// The reply box and the actions of the task, under the dialog body. They do not scroll (G-121).
     pub(super) fn render_detail_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.discard.is_some() {
             return div().into_any_element();
+        }
+        let Some(d) = self.detail.clone() else { return div().into_any_element() };
+        let t = &d.task;
+        let review = t.status == Status::Review;
+        // A delete of a parent also deletes its subtasks (P-30).
+        let delete_label: SharedString = match (self.confirm_delete, t.children.1) {
+            (false, _) => "Delete".into(),
+            (true, 0) => "Click again to delete".into(),
+            (true, 1) => "Click again to delete with 1 subtask".into(),
+            (true, n) => format!("Click again to delete with {n} subtasks").into(),
+        };
+        let edited = self.fields_edited(cx);
+        let mut actions = h_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                Button::new("save")
+                    .icon(IconName::Check)
+                    .label("Save")
+                    .small()
+                    // In review, "Approve" is the one main action (G-121).
+                    .map(|b| if review { b.outline() } else { b.primary() })
+                    .disabled(!edited)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_detail(cx);
+                    })),
+            )
+            .child(
+                Button::new("delete")
+                    .icon(IconName::Delete)
+                    .label(delete_label)
+                    .danger()
+                    .when(!self.confirm_delete, |b| b.ghost())
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("send")
+                    .label("Comment")
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
+            );
+        if review {
+            let approve_ref = t.reference.clone();
+            let changes_ref = t.reference.clone();
+            let branch = self.review_branches.contains_key(&t.id);
+            actions = actions
+                .child(
+                    Button::new("request-changes-task")
+                        .icon(gpui_kit_assets::IconName::MessageSquare)
+                        .label("Request changes")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.request_changes(&changes_ref, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("approve-task")
+                        .icon(IconName::Check)
+                        .label(if branch { "Approve and merge…" } else { "Approve" })
+                        .primary()
+                        .small()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.approve(&approve_ref, window, cx);
+                        })),
+                );
         }
         let weak = cx.weak_entity();
         let on_paste = move |item: &ClipboardItem, window: &mut Window, cx: &mut App| {
@@ -712,15 +739,7 @@ impl KartaroApp {
                 this.drop_attachments(paths, PasteTarget::Reply, window, cx);
             }))
             .child(Textarea::new(&self.reply).on_paste(on_paste))
-            .child(
-                h_flex().justify_end().child(
-                    Button::new("send")
-                        .label("Comment")
-                        .outline()
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
-                ),
-            )
+            .child(actions)
             .into_any_element()
     }
 
@@ -905,6 +924,18 @@ impl KartaroApp {
         }
     }
 
+    /// `true` when a field that "Save" writes differs from the value it was loaded with.
+    fn fields_edited(&self, cx: &Context<Self>) -> bool {
+        self.detail_baseline.as_ref().is_some_and(|base| {
+            base.title.as_str() != &*self.title_input.read(cx).value()
+                || base.parent.as_str() != self.parent_input.read(cx).value().trim()
+                || base.description.as_str() != &*self.description.read(cx).value()
+                || base.tags.as_str() != &*self.tags_input.read(cx).value()
+                || base.waits.as_str() != &*self.waits_input.read(cx).value()
+                || base.steps != self.steps
+        })
+    }
+
     /// `true` when a field of the open dialog differs from the value it was loaded with.
     /// The text of a reply, of a line note, of a comment in edit or of an answer form also counts.
     pub(super) fn has_unsaved_changes(&self, cx: &Context<Self>) -> bool {
@@ -912,22 +943,8 @@ impl KartaroApp {
         // The edit box keeps its text after a cancel, so only a comment in edit counts.
         let comment = self.editing_comment.is_some() && !self.comment_edit.read(cx).value().trim().is_empty();
         let answer = self.answer_form.as_ref().is_some_and(|f| f.read(cx).has_text(cx));
-        if let Some(base) = &self.detail_baseline {
-            let title = self.title_input.read(cx).value();
-            let description = self.description.read(cx).value();
-            let tags = self.tags_input.read(cx).value();
-            let waits = self.waits_input.read(cx).value();
-            let parent = self.parent_input.read(cx).value();
-            return base.title.as_str() != &*title
-                || base.parent.as_str() != parent.trim()
-                || base.description.as_str() != &*description
-                || base.tags.as_str() != &*tags
-                || base.waits.as_str() != &*waits
-                || base.steps != self.steps
-                || reply
-                || comment
-                || answer
-                || self.has_note_text(cx);
+        if self.detail_baseline.is_some() {
+            return self.fields_edited(cx) || reply || comment || answer || self.has_note_text(cx);
         }
         if self.new_card.is_some() {
             return !self.title_input.read(cx).value().trim().is_empty()

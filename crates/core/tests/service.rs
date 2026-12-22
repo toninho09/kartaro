@@ -1367,6 +1367,9 @@ fn activity_lists_agent_changes_and_comments_newest_first() {
     assert_eq!(moved.reference, t.reference);
     assert_eq!(moved.old_value, "todo");
     assert_eq!(moved.new_value, "doing");
+    // The text has the names of the statuses and no age.
+    assert_eq!(moved.text(), format!("claude moved {} Todo→Doing", t.reference));
+    assert_eq!(items[0].text(), format!("pi commented on {}", t.reference));
     assert_eq!(s.activity(1).unwrap().len(), 1);
 }
 

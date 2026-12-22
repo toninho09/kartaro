@@ -52,9 +52,10 @@ impl KartaroApp {
                 None => "Not found on PATH".to_string(),
             };
             let button = if found {
+                let connected = matches!(row.state, ConnectState::Connected);
                 Button::new(("connect-agent", i))
-                    .label("Connect")
-                    .outline()
+                    .label(if connected { "Reconnect" } else { "Connect" })
+                    .map(|b| if connected { b.ghost() } else { b.outline() })
                     .small()
                     .disabled(row.result.as_deref() == Some(RUNNING))
                     .on_click(cx.listener(move |this, _, _, cx| this.connect_agent(i, cx)))

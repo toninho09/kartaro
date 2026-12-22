@@ -156,6 +156,8 @@ No missing items.
 - Plan with an agent (P-35, M-24, G-111): `plan.rs`, table `plans` (migration 27), tool `propose_plan`.
 - Page of a plan (P-36, M-25, G-113): `app/plan/`, stages, comments, migration 28, tool `get_plan`.
 - Tab "Plans" and the progress of a plan (P-38).
+- Small windows and tag colors (2026-12-22, G-122): button for the file list of the code panel, scroll bar of the board, no red tags.
+- Visual review (2026-12-22, G-121): the question and the actions of the task dialog, the age in the Activity panel, "Reconnect", a selected card opens Done and Archived.
 - Schedules of a project (P-47, G-118): `schedule.rs`, `service_schedule.rs`, `schedules/`, migration 37.
 - Start of an interval, calendar in the dialog (P-48): `schedules/form.rs`, migration 38.
 - Calendar of the schedules (G-119): `schedules/calendar.rs`, `Schedule::starts`.

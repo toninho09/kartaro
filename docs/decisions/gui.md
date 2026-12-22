@@ -205,6 +205,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: A task in `review` has "Approve" and "Request changes" next to "Save" in the task dialog and as icon buttons on the card (on hover or when the card is selected). "Approve" moves the task to `done`. From the dialog it closes the dialog; from the card it does not open the dialog. From the card, "Request changes" opens the dialog and puts the focus in the comment box. In the dialog, "Request changes" requires a comment. It saves the comment and moves the task to `todo` in one transaction. The move clears the owner. The agent reads the reason in `get_task`. Both actions use `Service::update_task` with `Actor::Human`, so the rule records `task.moved`. Drag and drop and the keyboard do not change.
 - **Reason**: The review decision is one click. The reason for the change goes in a comment of the task.
+- **Changed by**: G-121 (the actions are at the bottom of the dialog, not next to "Save").
 
 ## G-32 — Agent name chip with a fixed color
 
@@ -751,3 +752,15 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The view "Agents" shows the headless agents of "Run agent" with "Log" and "Stop". `run::start` writes `runs/<name>.agent` with the process ID, the card, the CLI and the time.
 - **Reason**: The human wants one place to see and stop all the headless agents. The runs of the workflow and of the schedules had "Stop" already.
+
+## G-121 — The question at the top and the actions at the bottom of the task dialog
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The form of the open question is above the title field, not in Activity. "Save", "Delete", "Comment", "Request changes" and "Approve" are under the reply box and do not scroll. "Save" is disabled when no field has a change. In review, only "Approve" has the accent color. The title row shows the name of the project, not its key.
+- **Reason**: The question was below all the properties, so the user did not see that an agent waited. The actions went out of view in a long card. Two buttons with the accent color did not show which one is the main action.
+
+## G-122 — Small windows, and no red tags
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A button at the start of the code panel header hides and shows the file list (session only). When the columns do not fit, the board shows a scroll bar at the bottom, and a selection scrolls to its column. The minimum width of a column stays 250 px. A tag whose color was red is now cyan. The other tags and the agents keep their colors.
+- **Reason**: Decision of the human. In a small window the file list used all the code panel, and nothing showed that the board had more columns. A red tag looked like P0.

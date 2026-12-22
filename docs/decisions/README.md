@@ -235,6 +235,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-117 | 2026-12-22 | Accepted | `[gui] celebrations` is off by default. Replaces the default of G-52. |
 | G-118 | 2026-12-22 | Accepted | Tab "Schedules" beside "Board" and "Plans". |
 | G-119 | 2026-12-22 | Accepted | Calendar of the schedules, by month and by week. |
+| G-120 | 2026-12-22 | Accepted | Stop the headless agents of "Run agent" in the view "Agents". |
+| G-121 | 2026-12-22 | Accepted | Task dialog: the open question at the top, the actions at the bottom, one main action. |
+| G-122 | 2026-12-22 | Accepted | Small windows: a button for the file list and a scroll bar for the board. No red tags. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

@@ -185,7 +185,7 @@ impl KartaroApp {
         let commit = code.commit;
         let error = code.error.clone();
         let header = self.code_header(&d.rounds, &round, commit, split, cx);
-        let files = self.file_list(&round, cx);
+        let files = (!self.code_files_hidden).then(|| self.file_list(&round, cx));
         let image = code
             .image
             .and_then(|i| round.files.get(i))
@@ -279,7 +279,7 @@ impl KartaroApp {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(files)
+                    .children(files)
                     .child(div().flex_1().min_w_0().h_full().child(body)),
             )
             .into_any_element()
@@ -428,6 +428,16 @@ impl KartaroApp {
             );
         }
 
+        let hidden = self.code_files_hidden;
+        let files_button = Button::new("code-files")
+            .icon(IconName::PanelLeft)
+            .ghost()
+            .xsmall()
+            .tooltip(if hidden { "Show the files" } else { "Hide the files" })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.code_files_hidden = !this.code_files_hidden;
+                cx.notify();
+            }));
         let mode = h_flex()
             .p_0p5()
             .gap_0p5()
@@ -457,6 +467,8 @@ impl KartaroApp {
             .child(
                 h_flex()
                     .gap_2()
+                    // It is at the start of the row, so a narrow panel does not cut it (G-122).
+                    .child(files_button)
                     .child(round_menu)
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(source))
                     .children(round.check_secs.map(|secs| {

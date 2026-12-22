@@ -771,16 +771,22 @@ pub struct ActivityItem {
 }
 
 impl ActivityItem {
-    /// One line, for example `pi moved api#12 todo→doing · 2h ago` (G-44).
-    pub fn line(&self, now: i64) -> String {
-        let text = match self.kind.as_str() {
-            "moved" => format!("{} moved {} {}→{}", self.author, self.reference, self.old_value, self.new_value),
+    /// One line without the age, for example `pi moved api#12 Todo→Doing` (G-44).
+    pub fn text(&self) -> String {
+        let status = |s: &str| Status::parse(s).map_or_else(|_| s.to_string(), |s| s.label().to_string());
+        match self.kind.as_str() {
+            "moved" => format!(
+                "{} moved {} {}→{}",
+                self.author,
+                self.reference,
+                status(&self.old_value),
+                status(&self.new_value)
+            ),
             "changed" => format!("{} changed {} on {}", self.author, self.field, self.reference),
             "question" => format!("{} asks you on {}", self.author, self.reference),
             "answer" => format!("{} answered on {}", self.author, self.reference),
             _ => format!("{} commented on {}", self.author, self.reference),
-        };
-        format!("{text} · {} ago", age(self.created_at, now))
+        }
     }
 }
 

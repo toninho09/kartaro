@@ -13,6 +13,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};
@@ -116,7 +117,8 @@ impl KartaroApp {
             columns.extend(hidden.into_iter().map(|status| self.render_hidden_column(status, cx).into_any_element()));
             columns
         };
-        h_flex()
+        let has_columns = !columns.is_empty();
+        let board = h_flex()
             .id("board")
             .key_context("Board")
             .track_focus(&self.board_focus)
@@ -127,6 +129,7 @@ impl KartaroApp {
             .gap_3()
             .items_start()
             .overflow_x_scroll()
+            .track_scroll(&self.board_scroll)
             .on_action(cx.listener(|this, _: &Left, w, cx| this.on_side(-1, w, cx)))
             .on_action(cx.listener(|this, _: &Right, w, cx| this.on_side(1, w, cx)))
             .on_action(cx.listener(|this, _: &NewCard, w, cx| this.run_cmd(Cmd::NewCard, w, cx)))
@@ -151,7 +154,17 @@ impl KartaroApp {
             .when(no_matches, |d| d.child(self.render_no_matches(cx)))
             .when(inbox && !no_matches, |d| d.child(self.render_inbox(cx)))
             .when(agents && !empty, |d| d.child(self.render_agents(cx)))
-            .children(columns)
+            .children(columns);
+        // The bar shows only when the columns do not fit. It stays visible, so the user sees that
+        // there are more columns (G-122).
+        h_flex().relative().flex_1().h_full().min_w_0().child(board).when(has_columns, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::horizontal(&self.board_scroll).id("board-scrollbar").mode(ScrollbarMode::Always)),
+            )
+        })
     }
 
     /// The visible and the hidden columns of the current view, in the order of the board (G-30).
@@ -265,7 +278,7 @@ impl KartaroApp {
                                     div()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child("Register the agent CLIs on this Mac."),
+                                        .child("Register the agent CLIs on this computer."),
                                 )
                                 .child(
                                     Button::new("empty-connect-agent")
