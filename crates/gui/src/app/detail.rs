@@ -478,7 +478,8 @@ impl KartaroApp {
                     d.child(div().text_color(cx.theme().muted_foreground).child("(edited)"))
                 })
                 .when_some(c.note.as_ref(), |d, n| {
-                    let place = format!("on {}:{} · round {}", n.path, n.lines(), n.round);
+                    let state = if c.open_note() { "open" } else { "resolved" };
+                    let place = format!("on {}:{} · round {} · {state}", n.path, n.lines(), n.round);
                     d.child(div().text_color(cx.theme().muted_foreground).truncate().child(place))
                 });
             if c.kind == CommentKind::Note && !editing {

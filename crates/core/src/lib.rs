@@ -4,10 +4,12 @@
 pub mod backup;
 pub mod check;
 pub mod config;
+pub mod conflicts;
 pub mod connect;
 pub mod db;
 pub mod diff;
 pub mod dispatch;
+pub mod doctor;
 pub mod filter;
 pub mod merge;
 pub mod merge_check;
@@ -15,6 +17,7 @@ pub mod model;
 pub mod models;
 pub mod plan;
 pub mod prompts;
+mod quota;
 pub mod repo;
 pub mod run;
 pub mod schedule;
@@ -35,8 +38,8 @@ pub use service::{
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};
 pub use workflow::{
-    AgentChoice, Candidate, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, Rule, RuleKind, Run,
-    RunState, Verdict, Workflow,
+    AgentChoice, COST_RANGE, Candidate, Concurrency, MINUTES_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route,
+    Rule, RuleKind, Run, RunState, TOKENS_RANGE, Verdict, Workflow,
 };
 
 #[derive(Debug, thiserror::Error)]

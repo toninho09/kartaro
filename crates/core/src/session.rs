@@ -335,7 +335,7 @@ impl Stores {
         Self::with(|name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from))
     }
 
-    fn with(var: impl Fn(&str) -> Option<PathBuf>) -> Self {
+    pub(crate) fn with(var: impl Fn(&str) -> Option<PathBuf>) -> Self {
         let home = var("HOME").unwrap_or_default();
         let dir = |name: &str, default: &str| var(name).unwrap_or_else(|| home.join(default));
         Self {
@@ -370,6 +370,13 @@ impl Stores {
             let name = f.file_name().unwrap_or_default().to_string_lossy();
             if agent == "claude" { name == end } else { name.ends_with(&end) }
         })
+    }
+
+    /// The last write in a conversation or in its subagents. `None`: not known.
+    pub(crate) fn last_write(&self, agent: &str, id: &str) -> Option<i64> {
+        let file = self.file(agent, id)?;
+        let subagents = entries(&file.with_extension("").join("subagents"));
+        std::iter::once(file).chain(subagents).filter_map(|f| modified(&f)).max()
     }
 
     /// The CLIs whose ID comes from `find` have the conversation already.
@@ -448,6 +455,12 @@ pub(crate) fn open(path: &Path) -> rusqlite::Result<Connection> {
 
 fn entries(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir).map_or(Vec::new(), |list| list.flatten().map(|e| e.path()).collect())
+}
+
+/// The time of the last write in the file.
+pub(crate) fn modified(file: &Path) -> Option<i64> {
+    let time = std::fs::metadata(file).ok()?.modified().ok()?;
+    Some(time.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64)
 }
 
 /// The time when the file was made. Some file systems do not have it.

@@ -29,6 +29,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]` | Print one event per line as the board changes. Stops with Ctrl-C. |
 | `kartaro open <id>` | Open the task dialog in the board GUI. Starts the GUI when it is closed. |
 | `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Pi (G-99), OpenCode (G-89) and Cursor CLI (P-46). For OpenCode, it adds `mcp.kartaro` to `~/.config/opencode/opencode.json`. For Cursor CLI, it adds `mcpServers.kartaro` to `~/.cursor/mcp.json`. |
+| `kartaro doctor` | Check the data folder, git, the agent CLIs and the projects (A-25). It changes nothing. The exit code is 1 when there is an error. |
 | `kartaro export [--json\|--md]` | Print all projects and tasks, including archived projects. JSON is the default. |
 | `kartaro restore [name]` | Without a name, list the backups of the database, oldest first. With a name (`kartaro-2026-12-21`), put that backup in the database (A-22). The current database stays in `backups/before-restore-<time>.db`. The board and the agents can stay open. |
 | `kartaro work [-p <key>]` | Start the headless agents of the workflows and the schedules (P-47) until `Ctrl+C` (P-32). Without `-p`, it looks at all projects. The rules that use a terminal start only in the board. After `Ctrl+C`, the agents that run continue. The board can stay open: a card starts one time. |

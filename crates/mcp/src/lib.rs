@@ -69,7 +69,7 @@ pub struct NextArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ListArgs {
-    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `owner:claude`, free text. Empty = open tasks.
+    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `owner:claude`, `tag:a OR tag:b`, `updated:<7d`, free text. Empty = open tasks.
     pub query: Option<String>,
     /// Project key. Leave empty for the current repo. Use `*` for all projects.
     pub project: Option<String>,
@@ -208,6 +208,8 @@ pub struct UpdateArgs {
     pub attachments: Option<Vec<String>>,
     /// The code of the task for the human review. Send it with or before status review.
     pub code: Option<CodeArg>,
+    /// The comment IDs of the line notes that you solved, for example `[41, 42]`. Only for your own task.
+    pub resolve_notes: Option<Vec<i64>>,
 }
 
 /// The code of a task: give `commits`, or `branch` with `base`, or `none: true`.
@@ -668,6 +670,7 @@ impl KartaroMcp {
             position: None,
             code: None,
             notes: Vec::new(),
+            resolve_notes: args.resolve_notes.unwrap_or_default(),
             parent: args.parent.map(|p| Some(p).filter(|p| !p.trim().is_empty())),
             check: None,
         };
@@ -677,10 +680,13 @@ impl KartaroMcp {
             Some(None) => Some(CodeChange::None),
             Some(Some(spec)) => {
                 let dir = self.cwd.clone();
-                let snap = tokio::task::spawn_blocking(move || repo::snapshot(&dir, &spec))
-                    .await
-                    .map_err(|e| format!("error: {e}"))?
-                    .map_err(err)?;
+                let last = self.with(|svc| svc.last_round_range(&args.id))?;
+                let read = move || {
+                    let mut snap = repo::snapshot(&dir, &spec)?;
+                    snap.since = last.and_then(|last| repo::since(&dir, &last, &snap));
+                    Ok::<_, Error>(snap)
+                };
+                let snap = tokio::task::spawn_blocking(read).await.map_err(|e| format!("error: {e}"))?.map_err(err)?;
                 Some(CodeChange::Round(snap))
             }
         };
@@ -896,5 +902,6 @@ mod tests {
             "owner:\"claude code\" -owner:\"claude code\" tag:x"
         );
         assert_eq!(replace_mine("owner:claude", "claude"), "owner:claude");
+        assert_eq!(replace_mine("is:mine OR no:owner", "claude"), "owner:\"claude\" OR no:owner");
     }
 }

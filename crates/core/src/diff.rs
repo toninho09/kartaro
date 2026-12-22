@@ -124,4 +124,11 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!(chunks.iter().map(|(_, t)| *t).collect::<String>(), PATCH);
         assert_eq!(chunk_paths(chunks[1].1).1.as_deref(), Some("old name.txt"));
     }
+
+    #[test]
+    fn git_quotes_a_path_with_the_escapes_of_c() {
+        assert_eq!(unquote("plain"), "plain");
+        assert_eq!(unquote(r#""a\tb\n\"c\\\303\251""#), "a\tb\n\"c\\é");
+        assert_eq!(unquote(r#""\a\b\v\f\r""#), "\u{7}\u{8}\u{b}\u{c}\r");
+    }
 }

@@ -147,3 +147,10 @@
 - **Decision**: On Linux, each reader sleeps until inotify reports a write in the data folder, then checks `PRAGMA data_version`. macOS keeps a timer of 100 ms, on a thread of its own in the GUI. The dispatcher works at a change, and each 5 s only while there is work.
 - **Reason**: The human wants the lowest use while idle (2026-12-22). With 2,000 cards, the idle GUI (release build) went from 5.9 ms to 0.9 ms of CPU for each second, and from 222 to 111 wakeups. About 100 of the 111 come from a thread of the NVIDIA driver. `kartaro watch` has 0.2 wakeups for each second.
 - **Consequence**: `crates/core` uses `rustix` on Linux; GPUI had it already. FSEvents and kqueue are not in use: their signals for a file that stays open are not verified, and a kqueue watch opens the database file, which can release the locks of SQLite. In the GUI on macOS, a change can show 50 ms later than before.
+
+## A-25 — `kartaro doctor`
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `kartaro doctor` checks the database, `config.toml`, the backups, git, the agent CLIs and the folders of the projects. It opens the database to read only, runs no migration and does not rename a bad `config.toml`.
+- **Reason**: The human approved the plan (2026-12-22). A check that repairs things can hide the problem.
+- **Consequence**: An old database can have tables that the check cannot read. Then it gives a warning.

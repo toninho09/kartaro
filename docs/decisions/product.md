@@ -328,3 +328,45 @@
 - **Decision**: Settings → Storage deletes the cards that are archived for more than 30, 90 or 180 days, the files that no card uses, and the scripts and logs of the agents that ended. The human sees the numbers first and clicks two times. Above a size limit (default 1 GB), Kartaro shows a message and deletes nothing.
 - **Reason**: Decision of the human (2026-12-22). Nothing removed the files in `runs/`, and the archived cards had no end.
 - **Consequence**: The worktrees do not count for the limit, because the cleanup cannot remove them. The files of deleted attachments are in no backup.
+
+## P-54 — Search: `OR`, ages, cost and runs
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `OR` joins the two terms next to it, before AND. There are no parentheses. `created:` and `updated:` accept an age, for example `<7d`. `cost:` compares the dollars of a card, and `run:` the state of its last run.
+- **Reason**: The human approved the plan (2026-12-22). Kartaro puts terms before a query (`status:awaiting_human <query>`), so a weak `OR` would show cards that are not in the view.
+- **Consequence**: The word `OR` in capital letters needs quotes to be text, also in a saved filter.
+
+## P-55 — Budget of a card and of a day
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The workflow of a project has a limit in dollars and in tokens for a card and for a day. At a limit, the agents at work continue and no new run or schedule starts. All the conversations count, but "Run agent" and the plans are not blocked.
+- **Reason**: Decision of the human (2026-12-22). Claude Code gives its cost only at the end, and a stopped process gives none, so a stop in the middle loses work and the cost.
+- **Consequence**: The use can go above the limit. A conversation counts on the day of its start, as in "Costs".
+
+## P-56 — A run waits for the usage limit of its CLI
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A headless Claude Code that ends at its usage limit goes back to the queue and continues its conversation after the reset. The other agents of this CLI wait too. There is no change to a different agent.
+- **Reason**: Decision of the human (2026-12-22). The conversation file has the time of the reset (`quotaLimits.resetsAt`).
+- **Consequence**: The other CLIs fail as before: their format is not known. In a shared folder, the waiting run keeps its slot.
+
+## P-57 — Quiet agents and a time limit
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The board warns about a headless run with no activity for 15 minutes and does not stop it. A time limit for each project, off by default, stops a headless agent.
+- **Reason**: Decision of the human (2026-12-22). A long build looks the same as an agent that hangs.
+- **Consequence**: Gemini CLI and Antigravity CLI give few signs, so they can give a wrong warning.
+
+## P-58 — Changes since the last round and resolved notes
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A code round keeps the changes since the round before it, without the changes that a rebase brings. A line note is open or resolved. The human and the owner agent resolve it; only the human opens it again. An open note does not stop the approval.
+- **Reason**: Decision of the human (2026-12-22). In a second review, the human must read only what changed.
+- **Consequence**: Rounds from before this decision have no such changes. The notes from before are open.
+
+## P-59 — Warning of conflicts between cards
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: With worktrees, a card shows the other cards that have a git conflict with it (strong) or change the same files (weak). Nothing is blocked.
+- **Reason**: Decision of the human (2026-12-22). A conflict that shows only at the merge is late.
+- **Consequence**: The result can be 30 seconds old. A conflict from a rename, with no file in common, does not show.

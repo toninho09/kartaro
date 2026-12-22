@@ -100,6 +100,16 @@ impl Spent {
         self.cost.map(|c| format!("${c:.2}{}", if self.with_cost < self.sessions { "+" } else { "" }))
     }
 
+    /// The part of the budget in use when it is used up (P-55), for example `$5.10/$5.00`. 0 = no limit.
+    pub(crate) fn over(&self, cents: i64, tokens: i64) -> Option<String> {
+        let cost = self.cost.unwrap_or(0.);
+        let used = self.input + self.output;
+        if cents > 0 && (cost * 100.).round() as i64 >= cents {
+            return Some(format!("${cost:.2}/${:.2}", cents as f64 / 100.));
+        }
+        (tokens > 0 && used >= tokens).then(|| format!("{}/{} tokens", count(used), count(tokens)))
+    }
+
     /// All the facts in one line. `None`: there is no conversation.
     pub fn text(&self) -> Option<String> {
         let facts = [self.time_text(), Some(self.tokens_text()), self.cost_text()];
@@ -196,7 +206,7 @@ pub(crate) fn by_cost(a: &Spent, b: &Spent) -> Ordering {
 }
 
 /// A short number: `950`, `3.4k`, `120k`, `1.2M`.
-fn count(n: i64) -> String {
+pub(crate) fn count(n: i64) -> String {
     let short = |v: f64, unit: &str| if v < 10. { format!("{v:.1}{unit}") } else { format!("{v:.0}{unit}") };
     match n {
         ..1_000 => n.to_string(),
@@ -220,7 +230,7 @@ pub(crate) fn read(stores: &Stores, agent: &str, id: &str) -> Option<Usage> {
 }
 
 /// The JSON lines of a file. A line that is not JSON is left out.
-fn lines(file: &Path) -> impl Iterator<Item = Value> + use<> {
+pub(crate) fn lines(file: &Path) -> impl Iterator<Item = Value> + use<> {
     let file = std::fs::File::open(file).ok().map(BufReader::new);
     file.into_iter().flat_map(|f| f.split(b'\n').map_while(Result::ok)).filter_map(|l| serde_json::from_slice(&l).ok())
 }

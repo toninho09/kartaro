@@ -1,6 +1,8 @@
 //! Starts the agents of the workflow (P-32). The board and `kartaro work` call `tick`. The
 //! process of each run is `kartaro run-exec <id>` (`exec`): it holds a lock while the agent runs.
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
@@ -12,10 +14,11 @@ use crate::check::{group_alive, signal_group};
 use crate::config::{self, Config, RunMode};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
+use crate::service::limit_text;
 use crate::session::{self, SessionOwner, Stores};
 use crate::{
     Actor, AgentChoice, Candidate, Concurrency, Error, Run, RunState, ScheduleRun, ScheduleState, Service, merge,
-    merge_check, models, schedule, worktree,
+    merge_check, models, quota, schedule, worktree,
 };
 
 /// The time between two looks at the old entries of `git stash`.
@@ -99,7 +102,7 @@ impl Dispatcher {
                 }
             }
             // Each start changes the slots, so the list is read again after it.
-            while let Some(candidate) = self.next(svc, &project.key)? {
+            while let Some(candidate) = self.next(svc, &project.key, config)? {
                 let Some(run) = svc.claim_run(&candidate, config)? else { break };
                 match self.start(svc, config, &run, &candidate) {
                     Ok(program) => started.push((svc.run(run.id)?, program)),
@@ -145,10 +148,10 @@ impl Dispatcher {
         Ok(())
     }
 
-    fn next(&self, svc: &Service, key: &str) -> Result<Option<Candidate>, Error> {
+    fn next(&self, svc: &Service, key: &str, config: &Config) -> Result<Option<Candidate>, Error> {
         // The check of a merge uses the worktree of the card (P-42).
         let ready = |c: &Candidate| c.blocked.is_none() && (c.headless || self.terminals);
-        Ok(queue(svc, key)?.into_iter().find(|c| ready(c) && !merge_check::working(&self.home, &c.reference)))
+        Ok(queue(svc, key, config)?.into_iter().find(|c| ready(c) && !merge_check::working(&self.home, &c.reference)))
     }
 
     /// Prepares the folder and the script. Starts the process of a headless run.
@@ -292,9 +295,15 @@ impl Dispatcher {
     }
 }
 
-/// The cards that the workflow can start, with the branch check of the worktrees.
-pub fn queue(svc: &Service, key: &str) -> Result<Vec<Candidate>, Error> {
+/// The cards that the workflow can start, with the usage limits of the agents (P-56) and the branch
+/// check of the worktrees.
+pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
     let mut list = svc.run_candidates(key)?;
+    for c in list.iter_mut().filter(|c| c.blocked.is_none()) {
+        let mode = if c.headless { RunMode::Headless } else { RunMode::Kartaro };
+        let agent = config.resolve(c.choice.clone(), mode).agent;
+        c.blocked = svc.agent_limit(&agent)?.map(|until| limit_text(&agent, until));
+    }
     let ready = |c: &Candidate| c.blocked.is_none() && c.concurrency == Concurrency::Worktree;
     if !list.iter().any(ready) {
         return Ok(list);
@@ -442,9 +451,79 @@ fn stop_orphan_of(home: &Path, stem: &str) {
     }
 }
 
+/// The headless runs with no sign of work for `minutes` (P-57): the ID of the run and the time of the
+/// last sign. A sign is a write in the log, in the conversation or on the card. A run whose card
+/// waits for the human is not in the list. 0 minutes gives an empty list.
+pub fn quiet_runs(svc: &Service, home: &Path, minutes: u32) -> Result<HashMap<i64, i64>, Error> {
+    let mut quiet = HashMap::new();
+    if minutes == 0 {
+        return Ok(quiet);
+    }
+    let (stores, limit) = (Stores::from_env(), crate::now() - i64::from(minutes) * 60);
+    for run in svc.active_runs()?.into_iter().filter(|r| r.headless && r.state == RunState::Running) {
+        let Some(card) = svc.card_activity(run.task_id)? else { continue };
+        let mut last = card.max(run.started_at).max(session::modified(&log_path(home, run.id)).unwrap_or(0));
+        // The search of the conversation reads folders, so it is only for a run that looks quiet.
+        if last < limit
+            && let Some(s) = svc.last_session(SessionOwner::Run(run.id))?.filter(|s| !s.session.is_empty())
+        {
+            last = last.max(stores.last_write(&s.agent, &s.session).unwrap_or(0));
+        }
+        if last < limit {
+            quiet.insert(run.id, last);
+        }
+    }
+    Ok(quiet)
+}
+
+/// The work time of an agent (P-57). The time while the card waits for the human does not count.
+struct WorkTimer {
+    limit: Duration,
+    worked: Cell<Duration>,
+    last: Cell<Instant>,
+}
+
+impl WorkTimer {
+    /// A limit of 0 is no limit.
+    fn new(limit: Duration) -> Self {
+        Self { limit, worked: Cell::default(), last: Cell::new(Instant::now()) }
+    }
+
+    /// Adds the time from the last call. `true` when the agent worked for the whole limit.
+    fn tick(&self, waits: impl Fn() -> bool) -> bool {
+        if self.limit.is_zero() {
+            return false;
+        }
+        let now = Instant::now();
+        let step = now - self.last.replace(now);
+        if !waits() {
+            self.worked.set(self.worked.get() + step);
+        }
+        self.over()
+    }
+
+    fn over(&self) -> bool {
+        !self.limit.is_zero() && self.worked.get() >= self.limit
+    }
+
+    fn reason(&self) -> String {
+        format!("stopped after {} min (time limit)", self.limit.as_secs() / 60)
+    }
+}
+
+/// The time limit of the agents of a project.
+fn work_limit(svc: &Service, key: &str) -> Result<Duration, Error> {
+    Ok(Duration::from_secs(svc.workflow(key)?.max_minutes.max(0) as u64 * 60))
+}
+
 /// The process of a run (`kartaro run-exec <id>`): runs the script, waits for its end and saves
-/// the result. A headless agent stops when the run is cancelled.
+/// the result. A headless agent stops when the run is cancelled or at the time limit.
 pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
+    let limit = work_limit(svc, &svc.run(id)?.project)?;
+    exec_run(svc, home, id, limit)
+}
+
+fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<(), Error> {
     let io = |e: std::io::Error| Error::Invalid(format!("cannot run the agent: {e}"));
     let runs = runs_dir(home);
     let lock = lock_file(&runs, &run_stem(id)).map_err(io)?;
@@ -457,8 +536,12 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
     let log = run.headless.then(|| log_path(home, id));
     // A new start of the run can come before this process sees the stop. The run of a headless agent
     // ends before its process only when the human or a move of the card stops it (P-51).
+    let timer = WorkTimer::new(limit);
     let cancelled = || {
-        svc.run(id).is_ok_and(|r| !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at)
+        timer.tick(|| matches!(svc.card_activity(run.task_id), Ok(None)))
+            || svc
+                .run(id)
+                .is_ok_and(|r| !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at)
     };
     let result = run_script(
         &script(&runs, &run_stem(id)),
@@ -469,6 +552,7 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
         || stop_grace(home),
     );
     let reason = match result {
+        Ok(_) if timer.over() => timer.reason(),
         Ok(status) => match status.code() {
             Some(code) => format!("the agent ended (exit {code}) and did not finish the card"),
             None => "the agent was stopped".into(),
@@ -478,7 +562,16 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
     // Before the end of the run, so that "Continue" shows with the failure.
     if let Some(s) = svc.last_session(SessionOwner::Run(id))? {
         let end = svc.run(id)?.ended_at.filter(|end| *end >= s.started_at).unwrap_or_else(crate::now);
-        session::finish(svc, &Stores::from_env(), &s, Some(end))?;
+        let stores = Stores::from_env();
+        session::finish(svc, &stores, &s, Some(end))?;
+        // In a terminal, the CLI stays open and shows the limit to the human.
+        if run.headless
+            && !timer.over()
+            && let Some(until) = quota::limit_until(&stores, &s.agent, &s.session)
+            && svc.wait_for_limit(id, run.started_at, until)?
+        {
+            return Ok(());
+        }
     }
     svc.end_run_from(id, Some(run.started_at), &reason)
 }
@@ -562,11 +655,13 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     }
     let run = svc.schedule_run(id)?;
     let log = schedule_log_path(home, id);
-    let cancelled = || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
+    let timer = WorkTimer::new(work_limit(svc, &run.project)?);
+    let cancelled = || timer.tick(|| false) || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
     let result = run_script(&script(&runs, &stem), Some(&log), &run.choice, run.folder.as_deref(), cancelled, || {
         stop_grace(home)
     });
-    let error = match result {
+    let mut error = match result {
+        Ok(_) if timer.over() => Some(timer.reason()),
         Ok(status) if status.success() => None,
         Ok(status) => Some(match status.code() {
             Some(code) => format!("the agent ended (exit {code})"),
@@ -575,7 +670,16 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
         Err(e) => Some(format!("cannot run the agent: {e}")),
     };
     if let Some(s) = svc.last_session(SessionOwner::Schedule(id))? {
-        session::finish(svc, &Stores::from_env(), &s, Some(crate::now()))?;
+        let stores = Stores::from_env();
+        session::finish(svc, &stores, &s, Some(crate::now()))?;
+        // The run does not start again (rule 23), but the other agents of this CLI wait.
+        if error.is_some()
+            && !timer.over()
+            && let Some(until) = quota::limit_until(&stores, &s.agent, &s.session)
+        {
+            svc.set_agent_limit(&s.agent, until)?;
+            error = Some(limit_text(&s.agent, until));
+        }
     }
     svc.end_schedule_run(id, error.as_deref())
 }
@@ -583,6 +687,141 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_limit_stops_an_agent_and_frees_the_slot() {
+        let dir = std::env::temp_dir().join(format!("kartaro-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(runs_dir(&dir)).unwrap();
+        let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+        svc.create_project("api", "API").unwrap();
+        svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+        let work = crate::Rule { enabled: true, headless: true, ..Default::default() };
+        svc.set_workflow(&Actor::Human, "api", crate::Workflow { work, ..Default::default() }).unwrap();
+        svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() }).unwrap();
+        let config = Config::default();
+        let c = svc.run_candidates("api").unwrap().remove(0);
+        let run = svc.claim_run(&c, &config).unwrap().unwrap();
+        std::fs::write(script(&runs_dir(&dir), &run_stem(run.id)), "sleep 60\n").unwrap();
+        let start = Instant::now();
+        exec_run(&mut svc, &dir, run.id, Duration::from_millis(600)).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(30));
+        let run = svc.run(run.id).unwrap();
+        assert_eq!((run.state, run.reason.as_str()), (RunState::Failed, "stopped after 0 min (time limit)"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_waits_for_the_usage_limit_of_its_agent() {
+        let dir = std::env::temp_dir().join(format!("kartaro-usage-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("kartaro.db");
+        let mut svc = Service::open(&file).unwrap();
+        svc.create_project("api", "API").unwrap();
+        svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+        let work = crate::Rule { enabled: true, headless: true, ..Default::default() };
+        let wf = crate::Workflow { work, ..Default::default() };
+        svc.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+        for title in ["a", "b", "c"] {
+            svc.create_task(&Actor::Human, "api", crate::NewTask { title: title.into(), ..Default::default() })
+                .unwrap();
+        }
+        let other = crate::TaskUpdate { agent: Some(Some(AgentChoice::of("pi"))), ..Default::default() };
+        svc.update_task(&Actor::Human, "api#3", other).unwrap();
+        let config = Config::default();
+        let reasons = |svc: &Service| -> Vec<String> {
+            queue(svc, "api", &config).unwrap().into_iter().map(|c| c.blocked.unwrap_or_default()).collect()
+        };
+        let start = |svc: &mut Service| {
+            let c = queue(svc, "api", &config).unwrap().into_iter().find(|c| c.blocked.is_none()).unwrap();
+            let run = svc.claim_run(&c, &config).unwrap().unwrap();
+            assert!(svc.begin_run(run.id).unwrap());
+            run
+        };
+        let run = start(&mut svc);
+        let until = crate::now() + 3600;
+        assert!(!svc.wait_for_limit(run.id, run.started_at - 1, until).unwrap(), "an old process");
+        assert!(svc.wait_for_limit(run.id, run.started_at, until).unwrap());
+        let waiting = svc.run(run.id).unwrap();
+        assert_eq!((waiting.state, waiting.resume_at), (RunState::Queued, Some(until)));
+        assert!(waiting.reason.starts_with("claude: usage limit until "), "{}", waiting.reason);
+        // The shared folder can have changes, so the slot is not free.
+        assert_eq!(reasons(&svc), [waiting.reason.as_str(), "waits for a free slot", "waits for a free slot"]);
+        // With more slots, the cards of the same agent wait too. The other agent starts.
+        let parallel = crate::Workflow { concurrency: Concurrency::Parallel, ..wf.clone() };
+        svc.set_workflow(&Actor::Human, "api", parallel).unwrap();
+        assert_eq!(reasons(&svc), [waiting.reason.as_str(), waiting.reason.as_str(), ""]);
+
+        // After the reset, the same run starts, also with one slot.
+        svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+        let past = |sql: &str| rusqlite::Connection::open(&file).unwrap().execute(sql, []).unwrap();
+        past("UPDATE runs SET resume_at = 1");
+        past("UPDATE agent_limits SET until = 1");
+        let again = start(&mut svc);
+        assert_eq!((again.id, again.resume_at), (run.id, None));
+
+        // The human starts it now, before the reset. An agent cannot.
+        assert!(svc.wait_for_limit(run.id, again.started_at, until).unwrap());
+        assert!(svc.retry_run(&Actor::Agent("claude".into()), run.id, false).is_err());
+        svc.retry_run(&Actor::Human, run.id, false).unwrap();
+        assert_eq!(start(&mut svc).id, run.id);
+
+        // A run in a worktree has its own folder, so its slot is free.
+        svc.set_run_folder(run.id, &dir, Some("kartaro/api-1")).unwrap();
+        let started = svc.run(run.id).unwrap().started_at;
+        assert!(svc.wait_for_limit(run.id, started, until).unwrap());
+        assert_eq!(reasons(&svc)[2], "");
+        // A card that is done has no run to wait.
+        svc.update_task(
+            &Actor::Human,
+            "api#1",
+            crate::TaskUpdate { status: Some(crate::Status::Done), ..Default::default() },
+        )
+        .unwrap();
+        svc.settle_runs(|_| false).unwrap();
+        assert!(!svc.wait_for_limit(run.id, started, until).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_with_no_sign_of_work_is_quiet() {
+        let dir = std::env::temp_dir().join(format!("kartaro-quiet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(runs_dir(&dir)).unwrap();
+        let file = dir.join("kartaro.db");
+        let mut svc = Service::open(&file).unwrap();
+        svc.create_project("api", "API").unwrap();
+        svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+        let work = crate::Rule { enabled: true, headless: true, ..Default::default() };
+        svc.set_workflow(&Actor::Human, "api", crate::Workflow { work, ..Default::default() }).unwrap();
+        svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() }).unwrap();
+        let c = svc.run_candidates("api").unwrap().remove(0);
+        let run = svc.claim_run(&c, &Config::default()).unwrap().unwrap();
+        svc.begin_run(run.id).unwrap();
+        let quiet = |svc: &Service, minutes| quiet_runs(svc, &dir, minutes).unwrap().contains_key(&run.id);
+        assert!(!quiet(&svc, 15));
+        let sql = |text: &str| rusqlite::Connection::open(&file).unwrap().execute_batch(text).unwrap();
+        sql("UPDATE runs SET started_at = 1; UPDATE tasks SET updated_at = 1; UPDATE events SET created_at = 1;");
+        assert!(quiet(&svc, 15) && !quiet(&svc, 0));
+        std::fs::write(log_path(&dir, run.id), "x").unwrap();
+        assert!(!quiet(&svc, 15));
+        std::fs::remove_file(log_path(&dir, run.id)).unwrap();
+        sql("UPDATE tasks SET status = 'awaiting_human'");
+        assert!(!quiet(&svc, 15));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_timer_does_not_count_the_wait_for_the_human() {
+        let timer = WorkTimer::new(Duration::from_millis(40));
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(!timer.tick(|| true));
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(timer.tick(|| false) && timer.over());
+        let none = WorkTimer::new(Duration::ZERO);
+        assert!(!none.tick(|| false) && !none.over());
+    }
 
     #[test]
     fn last_line_drops_the_terminal_codes() {

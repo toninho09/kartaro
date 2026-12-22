@@ -157,24 +157,10 @@ pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
             }
         }
     }
-    for f in &mut files {
-        if f.added + f.removed > MAX_FILE_LINES || is_lock_file(&f.path) {
-            f.shown = false;
-        }
-    }
-
+    hide_large(&mut files);
     // The patches leave out the files that do not show.
-    let hidden: Vec<String> =
-        files.iter().filter(|f| !f.shown).map(|f| format!(":(top,exclude,literal){}", f.path)).collect();
-    let patch_of = |from: &str, to: &str| -> Result<String, Error> {
-        let mut args: Vec<&str> = DIFF.to_vec();
-        args.extend([from, to]);
-        if !hidden.is_empty() {
-            args.push("--");
-            args.extend(hidden.iter().map(String::as_str));
-        }
-        run(dir, &args)
-    };
+    let hidden = hidden_paths(&files);
+    let patch_of = |from: &str, to: &str| patch(dir, from, to, &hidden);
     let combined = match &range {
         Some((from, to)) => Some(patch_of(from, to)?),
         None => None,
@@ -189,19 +175,7 @@ pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
         Some(p) => vec![p.as_str()],
         None => commit_patches.iter().map(String::as_str).collect(),
     };
-    let mut sizes: HashMap<String, usize> = HashMap::new();
-    for p in &sources {
-        for (path, text) in diff::chunks(p) {
-            *sizes.entry(path).or_default() += text.len();
-        }
-    }
-    let mut total = 0;
-    for f in files.iter_mut().filter(|f| f.shown) {
-        total += sizes.get(&f.path).copied().unwrap_or(0);
-        if total > MAX_PATCH_BYTES {
-            f.shown = false;
-        }
-    }
+    limit_size(&mut files, &sources);
 
     // The images: a copy of the new version of each image file, in the limits (M-22). The first
     // revision that has the file wins: the end of the range or the last commit. A deleted image
@@ -227,16 +201,78 @@ pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
         images.push(CodeImage { path: f.path.clone(), bytes });
     }
 
-    let keep = |patch: &str| -> String {
-        diff::chunks(patch)
-            .into_iter()
-            .filter(|(path, _)| files.iter().any(|f| f.path == *path && f.shown))
-            .map(|(_, text)| text)
-            .collect()
-    };
+    let keep = |patch: &str| shown_only(&files, patch);
     let patch = combined.as_deref().map(keep);
     let commits = commits.into_iter().zip(commit_patches).map(|((c, _), p)| (c, keep(&p))).collect();
-    Ok(CodeSnapshot { branch, base, commits, files, patch, images })
+    Ok(CodeSnapshot { branch, base, commits, files, patch, images, range, since: None })
+}
+
+/// Hides the files with too many changed lines and the lock files.
+fn hide_large(files: &mut [CodeFile]) {
+    for f in files {
+        if f.added + f.removed > MAX_FILE_LINES || is_lock_file(&f.path) {
+            f.shown = false;
+        }
+    }
+}
+
+/// The arguments that leave the hidden files out of a diff.
+fn hidden_paths(files: &[CodeFile]) -> Vec<String> {
+    files.iter().filter(|f| !f.shown).map(|f| format!(":(top,exclude,literal){}", f.path)).collect()
+}
+
+fn patch(dir: &Path, from: &str, to: &str, hidden: &[String]) -> Result<String, Error> {
+    let mut args: Vec<&str> = DIFF.to_vec();
+    args.extend([from, to]);
+    if !hidden.is_empty() {
+        args.push("--");
+        args.extend(hidden.iter().map(String::as_str));
+    }
+    run(dir, &args)
+}
+
+/// Hides the files after `MAX_PATCH_BYTES` of the patches.
+fn limit_size(files: &mut [CodeFile], patches: &[&str]) {
+    let mut sizes: HashMap<String, usize> = HashMap::new();
+    for p in patches {
+        for (path, text) in diff::chunks(p) {
+            *sizes.entry(path).or_default() += text.len();
+        }
+    }
+    let mut total = 0;
+    for f in files.iter_mut().filter(|f| f.shown) {
+        total += sizes.get(&f.path).copied().unwrap_or(0);
+        if total > MAX_PATCH_BYTES {
+            f.shown = false;
+        }
+    }
+}
+
+/// The parts of `patch` of the files that show.
+fn shown_only(files: &[CodeFile], patch: &str) -> String {
+    let shown = |path: &str| files.iter().any(|f| f.path == path && f.shown);
+    diff::chunks(patch).into_iter().filter(|(path, _)| shown(path)).map(|(_, text)| text).collect()
+}
+
+/// The changes of the round `snap` since the round with the range `last` (P-58).
+///
+/// After a rebase, git makes the last round again on the new base, so the changes of other cards
+/// do not show. `None` when this gives a conflict, when a commit is not there anymore, when the
+/// commits are not one chain, or when git is older than 2.40.
+pub fn since(dir: &Path, last: &(String, String), snap: &CodeSnapshot) -> Option<String> {
+    let ((from, to), (new_from, new_to)) = (last, snap.range.as_ref()?);
+    let start = if from == new_from {
+        to.clone()
+    } else {
+        // Exit code 1 is a conflict: then `git` gives `None`.
+        let base = format!("--merge-base={from}");
+        git(dir, &["merge-tree", "--write-tree", &base, new_from, to])?.lines().next()?.to_string()
+    };
+    let mut files = numstat(dir, &start, new_to).ok()?;
+    hide_large(&mut files);
+    let text = patch(dir, &start, new_to, &hidden_paths(&files)).ok()?;
+    limit_size(&mut files, &[&text]);
+    Some(shown_only(&files, &text))
 }
 
 /// The first revision of `revs` that has the file `path`, with the size of the file in bytes.

@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service, Spent, Status, TaskUpdate, backup,
-    civil_time, config, connect, db, dispatch, parse_priority, repo, schedule, usage,
+    civil_time, config, connect, db, dispatch, doctor, parse_priority, repo, schedule, usage,
 };
 
 #[derive(Parser)]
@@ -62,6 +62,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Check the data, git, the agent CLIs and the projects. It changes nothing.
+    Doctor,
     /// Run the MCP server on stdio (agents start this).
     Mcp,
     /// Add a task.
@@ -322,7 +324,27 @@ fn main() -> Result<()> {
         }
         // The restore does not open the database first: the database can be damaged.
         Some(Cmd::Restore { name }) => restore(&path, name.as_deref())?,
+        // The doctor changes nothing. An open of the service can change the schema.
+        Some(Cmd::Doctor) => doctor()?,
         Some(cmd) => run(cmd, &mut Service::open(&path)?)?,
+    }
+    Ok(())
+}
+
+/// Prints what can stop Kartaro from working. The exit code is 1 when there is an error.
+fn doctor() -> Result<()> {
+    let list = doctor::run(&db::home_dir(), connect::login_shell_path());
+    for f in &list {
+        out!("{:<5} {}: {}", f.level.as_str(), f.name, f.detail);
+        if !f.fix.is_empty() {
+            out!("      fix: {}", f.fix);
+        }
+    }
+    let count = |level| list.iter().filter(|f| f.level == level).count();
+    let errors = count(doctor::Level::Error);
+    out!("{errors} errors, {} warnings", count(doctor::Level::Warn));
+    if errors > 0 {
+        std::process::exit(1);
     }
     Ok(())
 }
@@ -416,7 +438,7 @@ fn current_identity() -> Result<String> {
 
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        Cmd::Mcp | Cmd::Restore { .. } => unreachable!(),
+        Cmd::Mcp | Cmd::Doctor | Cmd::Restore { .. } => unreachable!(),
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {
@@ -469,7 +491,9 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 (Some(branch), Some(base)) => CodeSpec::Branch { branch, base },
                 _ => CodeSpec::Commits(commits),
             };
-            let snap = repo::snapshot(&std::env::current_dir()?, &spec)?;
+            let dir = std::env::current_dir()?;
+            let mut snap = repo::snapshot(&dir, &spec)?;
+            snap.since = svc.last_round_range(&id)?.and_then(|last| repo::since(&dir, &last, &snap));
             let up = TaskUpdate { code: Some(CodeChange::Round(snap)), ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
             out!("{}", kartaro_mcp::task_line(&t));

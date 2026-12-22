@@ -499,7 +499,29 @@ CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT
 CREATE INDEX agent_sessions_task ON agent_sessions(task_id) WHERE task_id IS NOT NULL;
 CREATE INDEX agent_sessions_schedule ON agent_sessions(schedule_run_id) WHERE schedule_run_id IS NOT NULL;
 "#,
+    // 40: the wait for the usage limit of an agent CLI (P-56). `resume_at` is on a queued run that
+    // Kartaro starts again by itself.
+    r#"
+ALTER TABLE runs ADD COLUMN resume_at INTEGER;
+CREATE TABLE agent_limits (
+    agent TEXT PRIMARY KEY,
+    until INTEGER NOT NULL
+);
+"#,
+    // 41: the changes of a code round since the round before it, and the state of a line note (P-58).
+    r#"
+ALTER TABLE code_rounds ADD COLUMN from_sha TEXT;
+ALTER TABLE code_rounds ADD COLUMN to_sha TEXT;
+ALTER TABLE code_rounds ADD COLUMN since_patch TEXT;
+ALTER TABLE comments ADD COLUMN resolved_at INTEGER;
+ALTER TABLE comments ADD COLUMN resolved_by TEXT;
+"#,
 ];
+
+/// The version of the schema that this program writes.
+pub(crate) fn schema_version() -> usize {
+    MIGRATIONS.len()
+}
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
 pub fn home_dir() -> PathBuf {

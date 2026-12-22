@@ -145,6 +145,8 @@ An update with attachments commits the task change and attachment rows in one tr
 - A line note is a `note` comment with the round, the file, the line, the side (`old` or `new`) and the quoted line. A note can be on many lines (G-82): it has the first line and its side too, and quotes all the lines, at most 50 (`a line note quotes at most 50 lines`). The notes of one update save in the same transaction, at most 200 (`too many line notes; the limit is 200`). A note body has the comment limit.
 - In the GUI, a line note saves at "Add note" (G-81). "Request changes" needs a comment, or a line note of the human with `created_at >= status_at` of the task (added since the task entered `review`).
 - In a project with a check command, an agent move to `review` also needs a passed check (rule 17).
+- **Changes since the last round** (P-58): Kartaro calculates them when the round comes, because the old commits can go away after a rebase. After a rebase, git makes the last round again on the new base, so the changes of other cards do not show. There are none when this gives a conflict, when the commits are not one chain, when an old commit is not there, with git older than 2.40, or when the last round is from before P-58.
+- **State of a line note** (P-58): open or resolved. The human resolves a note and opens it again. An agent resolves the notes of the card that it owns, also in the call that takes the card. Else the error is `only the owner of <id> can resolve its notes`, or `only the human can open a note again`. An open note does not stop the approval.
 - `code_patches(round_id)` gives the combined patch and the patch of each commit, for the diff view.
 - A round also keeps a copy of each image of the commits (M-22): the new version only (the version in the last commit; a deleted image gives the version before). An image is a file with an `image/*` MIME type from its extension. The copy goes to `files/` with the attachments. Limits: 5 MB for one image, 20 MB for all the images of one round. An image past a limit keeps only its counts ("not shown"). Rounds sent before M-22 have no copy. `delete_task` and `delete_project` also remove these files.
 
@@ -191,6 +193,9 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | The project has no folder | `link the repository folder first` |
 | The card waits on other cards | The list of the cards |
 | The card used all its runs since the last move by a human | `run limit (<n>/<max>); move the card to start again` |
+| The card is at its budget (P-55) | `card budget ($5.10/$5.00); move the card to start again` |
+| The project is at its budget of the day (P-55) | `day budget (2.2M/2.0M tokens)` |
+| The agent is at its usage limit (P-56) | `claude: usage limit until 17:40` |
 | All the slots are in use | `waits for a free slot` |
 | The project is at its WIP limit (`work` and `changes`) | `WIP limit (<doing>/<limit>)` |
 | Worktrees: the code of a dependency is not in the base branch | `merge <branch> first` |
@@ -203,10 +208,33 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | `starting` | The run has a slot. The process has 30 s to start. |
 | `running` | The process runs. A headless agent that continues after the process of its run was killed also counts. |
 | `waiting` | The process ended and the card is in `awaiting_human`. The run keeps its slot, because the folder can have unfinished changes. |
-| `queued` | The human answered, or clicked "Continue", "Start over" or "Try again". The same run starts again when a slot is free. |
+| `queued` | The human answered, or clicked "Continue", "Start over" or "Try again", or the run waits for a usage limit (P-56). The same run starts again when a slot is free. |
 | `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. For a headless run, the process ended too: until then the run stays `running` and keeps its slot (P-51). For a terminal run, the slot is free, also when the CLI stays open. |
 | `failed` | The process ended before that. The run does not start again alone. Only a human starts it again. |
 | `cancelled` | The human stopped the run or moved the card out of its column. A headless process gets `SIGTERM`. When a process of its group still works after `stop_grace_s` (1 to 300 seconds, default 10), Kartaro sends `SIGKILL` (P-50). The slot is free at the cancel. A terminal stays open. |
+
+**Budget** (P-55). `card_cost_cents`, `card_tokens`, `day_cost_cents` and `day_tokens` of the workflow; 0 = no limit. The tokens are the input and the output, without the cache.
+
+- At a limit, the agents at work continue and no new one starts. So the use can go above the limit.
+- The budget of a card counts its runs and "Run agent" after the last move by a human. The budget of a day counts all the conversations of the project that started today, in the local time.
+- Only the workflow and the schedules stop. "Run agent" and the plans continue, because the human starts them. A run that the human started again also continues.
+- The use is known only when the process ends. Codex gives no cost, so it needs the limit in tokens. Antigravity CLI, Gemini CLI, Cursor CLI and a custom agent give nothing: use `max_runs` and the time limit.
+
+**Usage limit of a CLI** (P-56). `crates/core/src/quota.rs`. When a headless Claude Code ends at the usage limit of the account, its conversation has the time of the reset.
+
+- The run goes to `queued` and starts again 1 minute after the reset, in the same conversation. No other agent of this CLI starts before, in all the projects.
+- In a shared folder, the run keeps its slot: the folder can have unfinished changes. In a worktree, the slot is free.
+- "Start now" on the run, or "Continue" on another run of this CLI, removes the limit.
+- An agent of a schedule fails with the same text and does not start again (rule 23).
+- The other CLIs have no known format: their runs fail.
+
+**Quiet agents and the time limit** (P-57).
+
+- A headless run of the workflow is quiet when its log, its conversation and its card have no write for `quiet_minutes` (`config.toml`, default 15, 0 = never). The board shows a mark and sends one notification. The run continues: a long build also looks quiet.
+- `max_minutes` of the workflow (0 = no limit, at most 1440) stops a headless agent of the workflow or of a schedule. The run fails with `stopped after <n> min (time limit)` and its slot is free.
+- The time while the card is in `awaiting_human` does not count.
+
+**Conflicts between cards** (P-59). `crates/core/src/conflicts.rs`. In a project with worktrees, Kartaro compares the branches of the cards in `doing`, `awaiting_human` and `review`, at most each 30 s. A strong warning: git cannot merge the two branches. A weak warning: the cards change the same file, also with no commit. Nothing is blocked.
 
 **Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs, the plans and "Run agent".
 

@@ -262,6 +262,8 @@ fn write_bytes(dir: &Path, file: &str, bytes: &[u8]) {
 /// A snapshot with one image file and no commit, for the tests of the service.
 fn snapshot_with_image(bytes: Vec<u8>) -> CodeSnapshot {
     CodeSnapshot {
+        range: None,
+        since: None,
         branch: None,
         base: None,
         commits: vec![],
@@ -458,4 +460,103 @@ fn repo_path_is_saved_at_link() {
     s.link_repo("api", &id, Some(&dir)).unwrap();
     assert_eq!(s.repo_path("api").unwrap(), Some(dir.clone()));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The changes of the branch `work` since `last`.
+fn since(dir: &Path, last: &CodeSnapshot, base: &str) -> Option<String> {
+    let spec = CodeSpec::Branch { branch: "work".into(), base: base.into() };
+    let snap = repo::snapshot(dir, &spec).unwrap();
+    repo::since(dir, last.range.as_ref().unwrap(), &snap)
+}
+
+#[test]
+fn the_changes_since_the_last_round() {
+    let dir = repo("since");
+    write(&dir, "a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    commit(&dir, "Base");
+    git(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "b.txt", "first\n");
+    commit(&dir, "Round 1");
+    let spec = CodeSpec::Branch { branch: "work".into(), base: "main".into() };
+    let first = repo::snapshot(&dir, &spec).unwrap();
+
+    // The same base: only the new commit.
+    write(&dir, "c.txt", "second\n");
+    commit(&dir, "Fix");
+    let text = since(&dir, &first, "main").unwrap();
+    assert!(text.contains("+second") && !text.contains("first"), "{text}");
+
+    // A rebase brings the change of another card. It does not show.
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "a.txt", "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    commit(&dir, "Other card");
+    git(&dir, &["checkout", "-q", "work"]);
+    git(&dir, &["rebase", "-q", "main"]);
+    let text = since(&dir, &first, "main").unwrap();
+    assert!(text.contains("+second") && !text.contains("ONE") && !text.contains("first"), "{text}");
+    // No change gives an empty patch.
+    let second = repo::snapshot(&dir, &spec).unwrap();
+    assert_eq!(since(&dir, &second, "main").as_deref(), Some(""));
+
+    // The last round has a conflict with the new base.
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "b.txt", "different\n");
+    commit(&dir, "Conflict");
+    git(&dir, &["branch", "-q", "-D", "work"]);
+    git(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "b.txt", "both\n");
+    commit(&dir, "Round 3");
+    assert_eq!(since(&dir, &first, "main"), None);
+    // A commit that is not there.
+    let gone = ("1".repeat(40), "2".repeat(40));
+    assert_eq!(repo::since(&dir, &gone, &repo::snapshot(&dir, &spec).unwrap()), None);
+
+    // The service keeps the range and the patch.
+    let (mut s, t) = setup(true);
+    assert_eq!(s.last_round_range(&t.reference).unwrap(), None);
+    let round = CodeSnapshot { since: Some("diff".into()), ..first.clone() };
+    s.update_task(&agent(), &t.reference, to_review(Some(CodeChange::Round(round)))).unwrap();
+    assert_eq!(s.last_round_range(&t.reference).unwrap(), first.range);
+    let saved = s.task_detail(&t.reference).unwrap().rounds.remove(0);
+    assert!(saved.since);
+    assert_eq!(s.code_patches(saved.id).unwrap().since.as_deref(), Some("diff"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_owner_and_the_human_resolve_a_note() {
+    let (mut s, t) = setup(true);
+    let r = t.reference.as_str();
+    s.update_task(&agent(), r, to_review(Some(CodeChange::Round(snapshot())))).unwrap();
+    let round_id = s.task_detail(r).unwrap().rounds[0].id;
+    let at = LineRef {
+        round_id,
+        round: 0,
+        path: "lib.rs".into(),
+        start: 1,
+        start_side: Side::New,
+        line: 1,
+        side: Side::New,
+        code: "fn a() {}".into(),
+    };
+    let notes = vec![LineNote { at, body: "Rename it".into() }];
+    let up = TaskUpdate { status: Some(Status::Todo), notes, comment: Some("See".into()), ..Default::default() };
+    s.update_task(&Actor::Human, r, up).unwrap();
+    let find = |s: &Service| s.task_detail(r).unwrap().comment_list.into_iter().find(|c| c.note.is_some()).unwrap();
+    let id = find(&s).id;
+    assert!(find(&s).open_note());
+
+    // Without the card, an agent cannot resolve. It can in the call that takes the card.
+    assert!(matches!(s.resolve_note(&agent(), r, id, true), Err(Error::Forbidden(_))));
+    let up = TaskUpdate { status: Some(Status::Doing), resolve_notes: vec![id], ..Default::default() };
+    s.update_task(&agent(), r, up).unwrap();
+    assert_eq!(find(&s).resolved.unwrap().0, "claude");
+    // The second one keeps the first name.
+    s.resolve_note(&Actor::Human, r, id, true).unwrap();
+    assert_eq!(find(&s).resolved.unwrap().0, "claude");
+    assert!(matches!(s.resolve_note(&agent(), r, id, false), Err(Error::Forbidden(_))));
+    s.resolve_note(&Actor::Human, r, id, false).unwrap();
+    assert!(find(&s).open_note());
+    let plain = s.task_detail(r).unwrap().comment_list.into_iter().find(|c| c.note.is_none()).unwrap();
+    assert!(s.resolve_note(&Actor::Human, r, plain.id, true).is_err());
 }

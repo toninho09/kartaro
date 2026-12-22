@@ -46,6 +46,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/schedule.rs`, `service_schedule.rs` | The schedules of a project. |
 | `crates/core/src/service_memory.rs` | The memory of a project. |
 | `crates/core/src/service_storage.rs` | The space of the data folder and the cleanup of old content. |
+| `crates/core/src/quota.rs`, `conflicts.rs` | The usage limit of an agent CLI. The conflicts between the cards. |
+| `crates/core/src/doctor.rs` | The checks of `kartaro doctor`. |
 | `crates/core/src/watch.rs` | The wait for a change of the database. |
 | `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. |
 | `docs/` | Documentation. `docs/pending.md` lists open work. |

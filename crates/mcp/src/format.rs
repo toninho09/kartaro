@@ -200,7 +200,11 @@ pub fn task_detail(d: &TaskDetail) -> String {
             let _ = write!(s, "\n- #{} {} {} ago{edited}{kind}", c.id, c.author, age(c.created_at, now));
             // A line note: the place, then each quoted code line, then the body on its own line.
             if let Some(at) = &c.note {
-                let _ = write!(s, " on {}:{} (round {}):", at.path, at.lines(), at.round);
+                let state = match &c.resolved {
+                    Some((by, _)) => format!("resolved by {by}"),
+                    None => "open".into(),
+                };
+                let _ = write!(s, " on {}:{} (round {}, {state}):", at.path, at.lines(), at.round);
                 for line in at.code.lines() {
                     let _ = write!(s, "\n  > {}", line.trim_end());
                 }

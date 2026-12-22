@@ -192,6 +192,17 @@ impl KartaroApp {
                 }),
             ));
         }
+        let mut quiet = h_flex().gap_1();
+        for (minutes, label) in [(5, "5 min"), (15, "15 min"), (30, "30 min"), (60, "1 hour"), (0, "Never")] {
+            let picked = self.config.quiet_minutes == minutes;
+            quiet = quiet.child(choice(("quiet-minutes", minutes), label, picked).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.config.quiet_minutes = minutes;
+                    this.save_config(cx);
+                    cx.notify();
+                },
+            )));
+        }
         let mut stash = h_flex().gap_1();
         for (days, label) in [(1, "1 day"), (7, "7 days"), (30, "30 days"), (0, "Never")] {
             let picked = self.config.merge_stash_days == days;
@@ -205,6 +216,14 @@ impl KartaroApp {
         }
         let cleanup = rows(
             [
+                setting_row(
+                    "Warn when quiet for",
+                    Some(
+                        "A headless agent of the workflow with no output and no change on its card. It does not stop.",
+                    ),
+                    quiet,
+                    cx,
+                ),
                 setting_row(
                     "Force stop after",
                     Some("A cancelled headless agent has this time to end. Then Kartaro kills it."),

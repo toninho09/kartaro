@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Focusable, Keystroke, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::Status;
+use kartaro_core::{RunState, Status};
 
 use crate::theme;
 use crate::theme::px;
@@ -13,8 +13,8 @@ use crate::theme::px;
 use super::KartaroApp;
 
 /// The prefixes of the filter that have suggestions.
-pub(super) const SUGGESTION_PREFIXES: [&str; 9] =
-    ["tag", "owner", "project", "status", "priority", "is", "has", "no", "sort"];
+pub(super) const SUGGESTION_PREFIXES: [&str; 10] =
+    ["tag", "owner", "project", "status", "priority", "is", "has", "no", "run", "sort"];
 
 /// The autocomplete list under the filter box (G-35).
 #[derive(Clone, PartialEq, Eq)]
@@ -78,6 +78,7 @@ impl KartaroApp {
             "has" | "no" => {
                 Some(vec!["deps".into(), "owner".into(), "priority".into(), "tags".into(), "description".into()])
             }
+            "run" => Some(RunState::ALL.iter().map(|s| s.as_str().to_string()).collect()),
             "sort" if self.project().is_none() => {
                 Some(vec!["updated".into(), "created".into(), "priority".into(), "id".into()])
             }
@@ -200,7 +201,7 @@ impl KartaroApp {
     /// The row of filter terms under the header (G-36). `None` when the filter has no terms.
     pub(super) fn render_filter_chips(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let text = self.search.read(cx).value().to_string();
-        let terms = kartaro_core::filter::terms(&text);
+        let terms = kartaro_core::filter::groups(&text);
         if terms.is_empty() || self.scope == Some(super::Scope::Agents) {
             return None;
         }
@@ -243,7 +244,7 @@ impl KartaroApp {
 
     pub(super) fn remove_filter_term(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.search.read(cx).value().to_string();
-        let mut terms = kartaro_core::filter::terms(&text);
+        let mut terms = kartaro_core::filter::groups(&text);
         if index >= terms.len() {
             return;
         }
@@ -266,7 +267,7 @@ impl KartaroApp {
 
 /// Adds `term` to the filter text, or removes it when it is already a term (G-33).
 pub(super) fn toggle_filter_term(filter: &str, term: &str) -> String {
-    let mut terms = kartaro_core::filter::terms(filter);
+    let mut terms = kartaro_core::filter::groups(filter);
     if terms.iter().any(|t| t == term) {
         terms.retain(|t| t != term);
     } else {
@@ -328,5 +329,8 @@ mod tests {
         assert_eq!(toggle_filter_term("status:todo tag:ui owner:me", "tag:ui"), "status:todo owner:me");
         assert_eq!(toggle_filter_term("  status:todo   priority:P1 ", "priority:P1"), "status:todo");
         assert_eq!(toggle_filter_term("tag:ui-extra", "tag:ui"), "tag:ui-extra tag:ui");
+        // A term in an `OR` group stays, and the new term is a group of its own.
+        assert_eq!(toggle_filter_term("tag:ui OR tag:x", "tag:ui"), "tag:ui OR tag:x tag:ui");
+        assert_eq!(toggle_filter_term("tag:ui OR tag:x tag:ui", "tag:ui"), "tag:ui OR tag:x");
     }
 }

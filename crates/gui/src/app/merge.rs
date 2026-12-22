@@ -29,6 +29,7 @@ const CONFLICTS_SHOWN: usize = 8;
 
 /// The state of the merge dialog.
 pub(super) struct MergeForm {
+    task_id: i64,
     reference: String,
     repo: PathBuf,
     card: CardBranch,
@@ -147,6 +148,7 @@ impl KartaroApp {
         };
         self.open_dialog(spec, window, cx);
         self.merge_form = Some(MergeForm {
+            task_id: task.id,
             reference: reference.to_string(),
             repo,
             card,
@@ -451,6 +453,11 @@ impl KartaroApp {
                 "The check of the project runs on the merged code before the merge."
             };
             summary = summary.child(small(text.into()).pl_6());
+        }
+        // The other card gets the conflict after this merge (P-59).
+        for c in self.conflicts.get(&form.task_id).into_iter().flatten() {
+            let color = if c.real { theme::question_color() } else { muted };
+            summary = summary.child(line(Lucide::GitCompare.into(), color, c.text().into()));
         }
         let other_base = form.base.as_ref().filter(|b| **b != form.target).map(|base| {
             let text = format!("New worktrees start at {base}. The cards that wait for this one do not start yet.");

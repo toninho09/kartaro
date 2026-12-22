@@ -40,6 +40,7 @@ mod service_workflow;
 pub use service_memory::{MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note, answer_note};
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 pub use service_storage::{Cleanup, StorageUse};
+pub(crate) use service_workflow::limit_text;
 
 pub struct Service {
     conn: Connection,
@@ -690,7 +691,7 @@ fn load_attachments(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec
 
 /// The columns and the tables that `comment_row` reads. The task ID is the column 14.
 const COMMENT_COLUMNS: &str = "c.id, c.author, c.author_kind, c.kind, c.body, c.data, c.created_at, c.edited_at, \
-     c.round_id, c.path, c.line, c.side, c.code, r.round, c.task_id, c.start_line, c.start_side \
+     c.round_id, c.path, c.line, c.side, c.code, r.round, c.task_id, c.start_line, c.start_side, c.resolved_by, c.resolved_at \
      FROM comments c LEFT JOIN code_rounds r ON r.id = c.round_id";
 
 fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
@@ -729,7 +730,25 @@ fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
             }
             _ => None,
         },
+        resolved: r.get::<_, Option<String>>(17)?.zip(r.get(18)?),
     })
+}
+
+/// Resolves or opens a line note again (P-58). The caller checks the owner.
+fn set_resolved(tx: &Transaction, actor: &Actor, task: &Task, comment_id: i64, resolved: bool) -> Result<(), Error> {
+    let comment = find_comment(tx, task.id, comment_id)?;
+    if comment.note.is_none() {
+        return Err(Error::Invalid(format!("comment #{comment_id} is not a line note")));
+    }
+    // A second "resolved" keeps the first name and time.
+    if comment.resolved.is_some() != resolved {
+        let (by, at) = if resolved { (Some(actor.name()), Some(now())) } else { (None, None) };
+        tx.execute(
+            "UPDATE comments SET resolved_by = ?1, resolved_at = ?2 WHERE id = ?3",
+            params![by, at, comment.id],
+        )?;
+    }
+    Ok(())
 }
 
 fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
@@ -743,7 +762,7 @@ fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error>
 fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<CodeRound>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at,
-                check_secs
+                check_secs, since_patch IS NOT NULL
          FROM code_rounds WHERE task_id = ?1 ORDER BY round",
     )?;
     let mut rounds = stmt
@@ -766,6 +785,7 @@ fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<Code
                 combined: r.get(9)?,
                 created_at: r.get(10)?,
                 check_secs: r.get(11)?,
+                since: r.get(12)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -791,9 +811,25 @@ fn insert_round(tx: &Transaction, task_id: i64, actor: &Actor, snap: &CodeSnapsh
     let (added, removed) = snap.stat();
     let files = serde_json::to_string(&snap.files).map_err(|e| Error::Invalid(e.to_string()))?;
     tx.execute(
-        "INSERT INTO code_rounds (task_id, round, author_kind, author, branch, base, files, added, removed, patch, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![task_id, round, actor.kind(), actor.name(), snap.branch, snap.base, files, added, removed, snap.patch, ts],
+        "INSERT INTO code_rounds (task_id, round, author_kind, author, branch, base, files, added, removed, patch, created_at,
+             from_sha, to_sha, since_patch)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            task_id,
+            round,
+            actor.kind(),
+            actor.name(),
+            snap.branch,
+            snap.base,
+            files,
+            added,
+            removed,
+            snap.patch,
+            ts,
+            snap.range.as_ref().map(|r| &r.0),
+            snap.range.as_ref().map(|r| &r.1),
+            snap.since
+        ],
     )?;
     let round_id = tx.last_insert_rowid();
     for (ord, (c, patch)) in snap.commits.iter().enumerate() {
@@ -1415,14 +1451,49 @@ impl Service {
 
     /// The patches of the code round `round_id`, for the diff view (M-21).
     pub fn code_patches(&self, round_id: i64) -> Result<CodePatches, Error> {
-        let combined: Option<String> = self
+        let (combined, since) = self
             .conn
-            .query_row("SELECT patch FROM code_rounds WHERE id = ?1", [round_id], |r| r.get(0))
+            .query_row("SELECT patch, since_patch FROM code_rounds WHERE id = ?1", [round_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?
             .ok_or_else(|| Error::NotFound(format!("no code round {round_id}")))?;
         let mut stmt = self.conn.prepare_cached("SELECT patch FROM code_commits WHERE round_id = ?1 ORDER BY ord")?;
         let commits = stmt.query_map([round_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        Ok(CodePatches { combined, commits })
+        Ok(CodePatches { combined, commits, since })
+    }
+
+    /// The commits before and at the end of the last code round of a task, for `repo::since`.
+    pub fn last_round_range(&self, reference: &str) -> Result<Option<(String, String)>, Error> {
+        let sql = "SELECT from_sha, to_sha FROM code_rounds WHERE task_id = ?1 ORDER BY round DESC LIMIT 1";
+        let row = self.conn.query_row(sql, [find_task(&self.conn, reference)?.id], |r| {
+            Ok(r.get::<_, Option<String>>(0)?.zip(r.get(1)?))
+        });
+        Ok(row.optional()?.flatten())
+    }
+
+    /// Marks a line note as resolved, or opens it again (P-58). An agent resolves the notes of the
+    /// card that it owns. Only the human opens a note again.
+    pub fn resolve_note(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        comment_id: i64,
+        resolved: bool,
+    ) -> Result<(), Error> {
+        if resolved {
+            let up = TaskUpdate { resolve_notes: vec![comment_id], ..Default::default() };
+            return self.update_task(actor, reference, up).map(|_| ());
+        }
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("only the human can open a note again".into()));
+        }
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        set_resolved(&tx, actor, &task, comment_id, false)?;
+        record(&tx, "comment.updated", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// The open questions of the agents in all projects, newest question first (G-64).
@@ -2118,6 +2189,17 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     if let Some(body) = &up.comment {
         insert_comment(tx, task.id, actor, CommentKind::Note, body, None, ts)?;
         record(tx, "comment.added", task.project_id, Some(task.id))?;
+    }
+    if !up.resolve_notes.is_empty() {
+        // The owner before the write or after it: an agent can resolve notes in the call that takes the card.
+        if let Actor::Agent(me) = actor
+            && ![&task.owner, &owner].into_iter().any(|o| o.as_ref() == Some(me))
+        {
+            return Err(Error::Forbidden(format!("only the owner of {} can resolve its notes", task.reference)));
+        }
+        for id in &up.resolve_notes {
+            set_resolved(tx, actor, &task, *id, true)?;
+        }
     }
     for note in &up.notes {
         insert_note(tx, task.id, actor, note, ts)?;

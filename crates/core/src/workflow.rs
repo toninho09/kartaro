@@ -161,6 +161,10 @@ pub enum Concurrency {
 pub const PARALLEL_RANGE: RangeInclusive<i64> = 1..=16;
 pub const RUNS_RANGE: RangeInclusive<i64> = 1..=100;
 pub const ROUNDS_RANGE: RangeInclusive<i64> = 0..=20;
+/// The values of the budgets (P-55) and of `Workflow::max_minutes` (P-57). 0 = no limit.
+pub const COST_RANGE: RangeInclusive<i64> = 0..=1_000_000;
+pub const TOKENS_RANGE: RangeInclusive<i64> = 0..=1_000_000_000;
+pub const MINUTES_RANGE: RangeInclusive<i64> = 0..=1440;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -174,6 +178,15 @@ pub struct Workflow {
     pub max_runs: i64,
     /// How many times the reviewer sends a card back by itself. 0 = it only comments.
     pub review_rounds: i64,
+    /// The budget of a card after the last move by the human, in cents and in tokens without the
+    /// cache (P-55). 0 = no limit.
+    pub card_cost_cents: i64,
+    pub card_tokens: i64,
+    /// The budget of the project for one day.
+    pub day_cost_cents: i64,
+    pub day_tokens: i64,
+    /// The time that a headless agent can work (P-57). 0 = no limit.
+    pub max_minutes: i64,
     /// The time the review rule was turned on. Cards that were in review before do not start.
     pub review_since: i64,
     /// The branch that a new worktree starts at. Empty = the current branch of the repository.
@@ -192,6 +205,11 @@ impl Default for Workflow {
             max_parallel: 2,
             max_runs: 5,
             review_rounds: 0,
+            card_cost_cents: 0,
+            card_tokens: 0,
+            day_cost_cents: 0,
+            day_tokens: 0,
+            max_minutes: 0,
             review_since: 0,
             base_branch: String::new(),
             routes: Vec::new(),
@@ -341,11 +359,18 @@ pub struct Run {
     pub created_at: i64,
     pub started_at: i64,
     pub ended_at: Option<i64>,
+    /// When a queued run starts again after the usage limit of its CLI (P-56).
+    pub resume_at: Option<i64>,
     /// The process ended and the agent can continue its conversation (P-39).
     pub can_continue: bool,
 }
 
 impl Run {
+    /// `true` when a waiting run keeps its slot: the shared folder can have unfinished changes.
+    pub(crate) fn holds_folder(&self) -> bool {
+        self.resume_at.is_some() && self.branch.is_none()
+    }
+
     pub fn mode(&self) -> RunMode {
         if self.headless { RunMode::Headless } else { RunMode::Kartaro }
     }
@@ -359,6 +384,8 @@ pub struct Candidate {
     pub project: String,
     pub rule: RuleKind,
     pub entry: i64,
+    /// The agent, without the defaults of `Config` for a new run.
+    pub choice: AgentChoice,
     pub headless: bool,
     pub concurrency: Concurrency,
     /// The run to start again. `None` = a new run.

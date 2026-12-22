@@ -305,6 +305,10 @@ pub struct KartaroApp {
     agents_view: agents::AgentsView,
     /// Why the workflow does not start a card yet, by task ID.
     run_waiting: HashMap<i64, String>,
+    /// The runs with no sign of work, with the time of the last sign (P-57).
+    quiet_runs: HashMap<i64, i64>,
+    /// The cards that change the same files (P-59).
+    conflicts: kartaro_core::conflicts::Conflicts,
     /// The cards in review that have a branch to merge (P-34).
     review_branches: HashMap<i64, CardBranch>,
     merge_form: Option<merge::MergeForm>,
@@ -713,6 +717,8 @@ impl KartaroApp {
             board_runs: HashMap::new(),
             agents_view: Default::default(),
             run_waiting: HashMap::new(),
+            quiet_runs: HashMap::new(),
+            conflicts: HashMap::new(),
             review_branches: HashMap::new(),
             merge_form: None,
             memory_form: memory::MemoryForm::new(window, cx),
@@ -870,10 +876,13 @@ impl KartaroApp {
                     this.settings_page = settings::SettingsPage::Storage;
                     this.open_settings(window, cx);
                 }
-                "workflow" => {
+                "workflow" | "budget" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_project_settings(&key, window, cx);
-                        this.settings_page = settings::SettingsPage::Workflow;
+                        this.settings_page = match target.as_str() {
+                            "budget" => settings::SettingsPage::Budget,
+                            _ => settings::SettingsPage::Workflow,
+                        };
                     }
                 }
                 "plan" => {

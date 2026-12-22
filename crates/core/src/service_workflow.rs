@@ -3,6 +3,7 @@
 use super::*;
 use crate::SessionOwner;
 use crate::config::{Config, RunMode};
+use crate::schedule::{local_date, local_text, local_zone};
 use crate::workflow::*;
 
 /// The time that a new process has to take its lock.
@@ -11,7 +12,7 @@ const START_GRACE_SECS: i64 = 30;
 const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.agent, r.mode, r.prompt, r.state, \
      r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
      EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
-     AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile \
+     AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
@@ -36,6 +37,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         started_at: r.get(15)?,
         ended_at: r.get(16)?,
         can_continue: r.get(17)?,
+        resume_at: r.get(21)?,
     })
 }
 
@@ -74,12 +76,14 @@ fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
     )?)
 }
 
-/// The runs with no end, so their slots are not free. A queued run has no slot. The agents of the
-/// schedules use the same slots (P-47).
+/// The runs with no end, so their slots are not free. A queued run has no slot, unless it waits for
+/// a usage limit in the shared folder (`Run::holds_folder`). The agents of the schedules use the
+/// same slots (P-47).
 pub(super) fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
     Ok(conn.query_row(
         "SELECT (SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
-         WHERE t.project_id = ?1 AND r.state IN ('starting', 'running', 'waiting')) \
+         WHERE t.project_id = ?1 AND (r.state IN ('starting', 'running', 'waiting') \
+         OR (r.state = 'queued' AND r.resume_at IS NOT NULL AND r.branch IS NULL))) \
          + (SELECT count(*) FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
          WHERE s.project_id = ?1 AND r.state IN ('starting', 'running'))",
         [project_id],
@@ -93,6 +97,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
     if project.archived {
         return Ok(Vec::new());
     }
+    let day = service_session::day_budget(conn, project.id, wf)?;
     let full = used_slots(conn, project.id)? >= wf.slots();
     // A run that starts takes its card to `doing` in a moment, so it counts for the WIP limit.
     let doing: i64 = conn.query_row(
@@ -118,8 +123,8 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         let active = runs.iter().find(|r| r.state.active());
         let (entry, from) = last_entry(conn, task.id)?;
         let resume = active.filter(|r| r.state == RunState::Queued);
-        let (kind, entry, headless) = if let Some(run) = resume {
-            (run.rule, run.entry, run.headless)
+        let (kind, entry, headless, choice) = if let Some(run) = resume {
+            (run.rule, run.entry, run.headless, run.choice.clone())
         } else {
             let kind = match (task.status, from.as_deref()) {
                 (Status::Review, _) => RuleKind::Review,
@@ -135,11 +140,18 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             {
                 continue;
             }
-            (kind, entry, rule.headless)
+            (kind, entry, rule.headless, wf.agent_for(&task, kind))
         };
         let human = last_human_entry(conn, task.id)?;
         let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
         let author = kind != RuleKind::Review;
+        // The limits do not stop a run that the human started again.
+        let own_start = resume.is_none_or(|r| r.resume_at.is_some());
+        let budget = if own_start {
+            service_session::card_budget(conn, task.id, human, wf)?.or_else(|| day.clone())
+        } else {
+            None
+        };
         let blocked = if project.paused {
             Some("the project is paused".to_string())
         } else if !has_folder {
@@ -148,7 +160,11 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             Some(waiting_text(&task))
         } else if resume.is_none() && count >= wf.max_runs {
             Some(format!("run limit ({count}/{}); move the card to start again", wf.max_runs))
-        } else if full {
+        } else if budget.is_some() {
+            budget
+        } else if let Some(at) = resume.and_then(|r| r.resume_at).filter(|at| *at > now()) {
+            Some(limit_text(&choice.agent, at))
+        } else if full && !resume.is_some_and(Run::holds_folder) {
             Some("waits for a free slot".into())
         } else if author && task.status == Status::Todo && project.wip_limit > 0 && doing >= project.wip_limit {
             Some(format!("WIP limit ({doing}/{})", project.wip_limit))
@@ -165,6 +181,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
                 project: project.key.clone(),
                 rule: kind,
                 entry,
+                choice,
                 headless,
                 concurrency: wf.concurrency,
                 resume: resume.map(|r| r.id),
@@ -174,6 +191,16 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
     }
     found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     Ok(found.into_iter().map(|(_, _, c)| c).collect())
+}
+
+/// For example `claude: usage limit until 17:40`. Another day also shows its date.
+pub(crate) fn limit_text(agent: &str, until: i64) -> String {
+    let tz = local_zone();
+    let mut at = local_text(until, &tz);
+    if local_date(until, &tz) == local_date(now(), &tz) {
+        at = at.split_off(11);
+    }
+    format!("{agent}: usage limit until {at}")
 }
 
 fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Result<(), Error> {
@@ -236,6 +263,11 @@ impl Service {
             ("parallel runs", wf.max_parallel, PARALLEL_RANGE),
             ("runs per card", wf.max_runs, RUNS_RANGE),
             ("review rounds", wf.review_rounds, ROUNDS_RANGE),
+            ("cents for a card", wf.card_cost_cents, COST_RANGE),
+            ("tokens for a card", wf.card_tokens, TOKENS_RANGE),
+            ("cents for a day", wf.day_cost_cents, COST_RANGE),
+            ("tokens for a day", wf.day_tokens, TOKENS_RANGE),
+            ("minutes of an agent", wf.max_minutes, MINUTES_RANGE),
         ] {
             if !range.contains(&value) {
                 return Err(Error::Invalid(format!("{name} must be {} to {}", range.start(), range.end())));
@@ -372,7 +404,7 @@ impl Service {
         let ts = now();
         let id = match candidate.resume {
             Some(id) => {
-                tx.execute("UPDATE runs SET started_at = ?1 WHERE id = ?2", params![ts, id])?;
+                tx.execute("UPDATE runs SET started_at = ?1, resume_at = NULL WHERE id = ?2", params![ts, id])?;
                 id
             }
             None => {
@@ -455,6 +487,35 @@ impl Service {
         Ok(())
     }
 
+    /// The CLI of the run ended at its usage limit (P-56): the run waits in the queue until `until`,
+    /// and no agent of this CLI starts before. `false` when the run did not fail.
+    pub(crate) fn wait_for_limit(&mut self, id: i64, started_at: i64, until: i64) -> Result<bool, Error> {
+        let tx = self.write()?;
+        let run = find_run(&tx, id)?;
+        let failed = run.state.active()
+            && run.state != RunState::Queued
+            && run.started_at == started_at
+            && matches!(next_state(&tx, &run, false, "")?, Some((RunState::Failed, _)));
+        if failed {
+            tx.execute("UPDATE runs SET resume_at = ?1 WHERE id = ?2", [until, id])?;
+            set_state(&tx, &run, RunState::Queued, &limit_text(&run.choice.agent, until))?;
+        }
+        service_session::save_limit(&tx, &run.choice.agent, until)?;
+        tx.commit()?;
+        Ok(failed)
+    }
+
+    /// The last write on the card of a run (P-57). `None` while the card waits for the human.
+    pub(crate) fn card_activity(&self, task_id: i64) -> Result<Option<i64>, Error> {
+        Ok(self.conn.query_row(
+            "SELECT CASE WHEN t.status <> 'awaiting_human' THEN MAX(t.updated_at, COALESCE( \
+               (SELECT created_at FROM events WHERE task_id = t.id ORDER BY seq DESC LIMIT 1), 0)) END \
+             FROM tasks t WHERE t.id = ?1",
+            [task_id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Updates the active runs from their cards and their processes. `alive` is `true` when the
     /// process of the run holds its lock.
     pub fn settle_runs(&mut self, alive: impl Fn(i64) -> bool) -> Result<(), Error> {
@@ -478,7 +539,8 @@ impl Service {
         Ok(())
     }
 
-    /// Starts a failed run again. The agent continues its conversation when it can (P-39). With
+    /// Starts a failed run again, or a run that waits for a usage limit. The limit of the agent
+    /// goes away: the human wants a start now. The agent continues its conversation when it can (P-39). With
     /// `fresh`, it starts over with a new one.
     pub fn retry_run(&mut self, actor: &Actor, id: i64, fresh: bool) -> Result<(), Error> {
         human_only(actor)?;
@@ -486,7 +548,8 @@ impl Service {
         let run = find_run(&tx, id)?;
         let task = load_task(&tx, run.task_id)?;
         let latest = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC LIMIT 1", run.task_id)?;
-        if !matches!(run.state, RunState::Failed | RunState::Cancelled) || latest[0].id != id {
+        let waits = run.state == RunState::Queued && run.resume_at.is_some();
+        if !(waits || matches!(run.state, RunState::Failed | RunState::Cancelled)) || latest[0].id != id {
             return Err(Error::Invalid("only the latest run can start again, after it failed".into()));
         }
         let fits = match run.rule {
@@ -502,6 +565,8 @@ impl Service {
         if fresh {
             service_session::close_sessions(&tx, SessionOwner::Run(id))?;
         }
+        tx.execute("UPDATE runs SET resume_at = NULL WHERE id = ?1", [id])?;
+        tx.execute("DELETE FROM agent_limits WHERE agent = ?1", [&run.choice.agent])?;
         set_state(&tx, &run, RunState::Queued, "")?;
         tx.commit()?;
         Ok(())

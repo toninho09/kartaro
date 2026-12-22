@@ -11,6 +11,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::Config;
+use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart};
 use kartaro_core::{Actor, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
 
@@ -28,16 +29,31 @@ struct Worker {
     version: i64,
     /// The time of the next step when the database does not change (`Dispatcher::pause`).
     next: Option<Instant>,
+    detector: Detector,
 }
 
-/// The result of a step: the runs that need a terminal, and why the other cards wait.
-type StepResult = (Vec<TerminalStart>, HashMap<i64, String>);
+/// The result of a step.
+struct StepResult {
+    /// The runs that need a terminal.
+    started: Vec<TerminalStart>,
+    /// Why the other cards wait.
+    waiting: HashMap<i64, String>,
+    /// The runs with no sign of work, and the time of the last sign (P-57).
+    quiet: HashMap<i64, i64>,
+    conflicts: Conflicts,
+}
 
 impl Worker {
     fn new() -> Result<Self, Error> {
         let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
         let svc = Service::open(&db::default_db_path())?;
-        Ok(Self { svc, dispatcher: Dispatcher::new(db::home_dir(), exe, true, None), version: -1, next: None })
+        Ok(Self {
+            svc,
+            dispatcher: Dispatcher::new(db::home_dir(), exe, true, None),
+            version: -1,
+            next: None,
+            detector: Detector::default(),
+        })
     }
 
     /// `None` when there is nothing to do.
@@ -51,12 +67,14 @@ impl Worker {
         let started = self.dispatcher.tick(&mut self.svc, config)?;
         let mut waiting = HashMap::new();
         for p in self.svc.list_projects()? {
-            for c in dispatch::queue(&self.svc, &p.key)? {
+            for c in dispatch::queue(&self.svc, &p.key, config)? {
                 waiting.extend(c.blocked.map(|reason| (c.task_id, reason)));
             }
         }
         self.next = Some(Instant::now() + self.dispatcher.pause(&self.svc)?);
-        Ok(Some((started, waiting)))
+        let quiet = dispatch::quiet_runs(&self.svc, &db::home_dir(), config.quiet_minutes)?;
+        let conflicts = self.detector.look(&self.svc)?.clone();
+        Ok(Some(StepResult { started, waiting, quiet, conflicts }))
     }
 }
 
@@ -111,10 +129,16 @@ impl KartaroApp {
                     .await;
                 worker = back;
                 let updated = this.update(cx, |this, cx| match result {
-                    Ok(Some((started, waiting))) => {
+                    Ok(Some(StepResult { started, waiting, quiet, conflicts })) => {
                         last_error.clear();
                         for start in started.into_iter().filter(|(run, _)| !run.headless) {
                             this.open_run_terminal(start, cx);
+                        }
+                        this.warn_quiet(&quiet);
+                        if this.quiet_runs != quiet || this.conflicts != conflicts {
+                            this.quiet_runs = quiet;
+                            this.conflicts = conflicts;
+                            cx.notify();
                         }
                         if this.run_waiting != waiting {
                             this.run_waiting = waiting;
@@ -168,11 +192,45 @@ impl KartaroApp {
         self.board_runs = runs.into_iter().map(|r| (r.task_id, r)).collect();
     }
 
+    /// Sends a notification for each run that is quiet now and was not at the last step (P-57).
+    fn warn_quiet(&self, quiet: &HashMap<i64, i64>) {
+        if !self.config.gui.notifications {
+            return;
+        }
+        for run in self.board_runs.values().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
+            if let Some(since) = quiet.get(&run.id) {
+                let title = format!("{} is quiet on {}", run.choice.agent, run.reference);
+                notify::send(title, format!("No activity for {}", age(*since, now())));
+            }
+        }
+    }
+
+    /// For example `no activity for 20m`, for a run with no sign of work.
+    pub(super) fn quiet_text(&self, run: &Run) -> Option<String> {
+        self.quiet_runs.get(&run.id).map(|since| format!("no activity for {}", age(*since, now())))
+    }
+
+    /// The mark of a card whose branch changes the same files as another card (P-59).
+    pub(super) fn conflict_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
+        let list = self.conflicts.get(&task_id)?;
+        let color = if list.iter().any(|c| c.real) { cx.theme().danger } else { cx.theme().muted_foreground };
+        let text = list.iter().map(|c| c.text()).collect::<Vec<_>>().join("\n");
+        let icon = Icon::new(Lucide::GitCompare).xsmall().text_color(color);
+        let mark = div().id(("card-conflict", task_id as u64)).flex_none().tooltip(tooltip_text(text)).child(icon);
+        Some(mark.into_any_element())
+    }
+
     /// The mark of a card: the run, or why the workflow does not start it yet.
     pub(super) fn run_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
         let waiting = self.run_waiting.get(&task_id);
         let (icon, text) = match (self.board_runs.get(&task_id), waiting) {
-            (Some(run), _) => (run_icon(run.state, cx), format!("Workflow: {}", run_text(run))),
+            (Some(run), _) => match self.quiet_text(run) {
+                Some(quiet) => {
+                    let icon = Icon::new(Lucide::TriangleAlert).xsmall().text_color(theme::question_color());
+                    (icon, format!("Workflow: {}, {quiet}", run_text(run)))
+                }
+                None => (run_icon(run.state, cx), format!("Workflow: {}", run_text(run))),
+            },
             (None, Some(reason)) => (run_icon(RunState::Queued, cx), format!("Workflow: {reason}")),
             _ => return None,
         };
@@ -195,6 +253,14 @@ impl KartaroApp {
         if run.headless && run.state != RunState::Queued && log.exists() {
             let button = Button::new(("run-log", id as u64)).label("Log").ghost().xsmall();
             buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
+        }
+        if run.state == RunState::Queued && run.resume_at.is_some() {
+            let start = cx.listener(move |this, _, _, cx| {
+                this.write(cx, |svc| svc.retry_run(&Actor::Human, id, false));
+            });
+            let button = Button::new(("run-start-now", id as u64)).label("Start now").outline().xsmall();
+            let button = button.tooltip("Do not wait for the usage limit");
+            buttons.push(button.on_click(start).into_any_element());
         }
         if run.state.active() {
             let button = Button::new(("run-stop", id as u64)).label("Stop").outline().xsmall();

@@ -416,6 +416,10 @@ fn default_stop_grace_s() -> u64 {
     10
 }
 
+fn default_quiet_minutes() -> u32 {
+    15
+}
+
 fn default_merge_stash_days() -> u32 {
     7
 }
@@ -439,6 +443,7 @@ impl Default for Config {
             default_agent: String::new(),
             hidden_agents: Vec::new(),
             stop_grace_s: default_stop_grace_s(),
+            quiet_minutes: default_quiet_minutes(),
             merge_stash_days: default_merge_stash_days(),
             storage_limit_mb: default_storage_limit_mb(),
             cleanup_days: default_cleanup_days(),
@@ -466,6 +471,9 @@ pub struct Config {
     /// The seconds that a cancelled agent has to end, before Kartaro kills it (P-50). `stop_grace()` clamps it.
     #[serde(default = "default_stop_grace_s")]
     pub stop_grace_s: u64,
+    /// The board warns when a headless agent does nothing for more minutes (P-57). 0: never.
+    #[serde(default = "default_quiet_minutes")]
+    pub quiet_minutes: u32,
     /// The days that the changes from the check of a merge stay in `git stash` (P-50). 0: always.
     #[serde(default = "default_merge_stash_days")]
     pub merge_stash_days: u32,
@@ -727,18 +735,9 @@ pub fn path(dir: &Path) -> PathBuf {
 /// so that the next save does not replace it. The user can repair that copy.
 pub fn load(dir: &Path) -> Result<Config, Error> {
     let file = path(dir);
-    let error = match std::fs::read_to_string(&file) {
-        Ok(text) => match toml::from_str::<Config>(&text) {
-            Ok(mut config) => {
-                for view in &mut config.gui.views {
-                    view.query = rename_closed(&view.query);
-                }
-                return Ok(config);
-            }
-            Err(e) => e.to_string(),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
-        Err(e) => e.to_string(),
+    let error = match read(dir) {
+        Ok(config) => return Ok(config),
+        Err(e) => e,
     };
     // Do not replace an older bad copy: the user may not have repaired it.
     let mut bad = file.with_extension("toml.bad");
@@ -750,6 +749,20 @@ pub fn load(dir: &Path) -> Result<Config, Error> {
         Err(_) => String::new(),
     };
     Err(Error::Invalid(format!("{}: {error}{note}", file.display())))
+}
+
+/// Reads `config.toml` in `dir` and changes no file. No file gives the defaults.
+pub(crate) fn read(dir: &Path) -> Result<Config, String> {
+    let text = match std::fs::read_to_string(path(dir)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut config: Config = toml::from_str(&text).map_err(|e| e.to_string())?;
+    for view in &mut config.gui.views {
+        view.query = rename_closed(&view.query);
+    }
+    Ok(config)
 }
 
 /// Changes the old status `closed` to `archived` in the `status:` terms of a saved query (P-31).

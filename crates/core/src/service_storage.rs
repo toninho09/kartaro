@@ -26,6 +26,18 @@ pub struct StorageUse {
 }
 
 impl StorageUse {
+    /// The use of the data folder `home`. `files` is the folder of the attachments.
+    pub(crate) fn of(home: &Path, files: &Path, worktrees: bool) -> Self {
+        let database = ["kartaro.db", "kartaro.db-wal", "kartaro.db-shm"];
+        Self {
+            database: database.iter().filter_map(|f| home.join(f).metadata().ok()).map(|m| m.len()).sum(),
+            files: folder_size(files),
+            runs: folder_size(&dispatch::runs_dir(home)),
+            backups: folder_size(&home.join("backups")),
+            worktrees: if worktrees { folder_size(&home.join("worktrees")) } else { 0 },
+        }
+    }
+
     /// The bytes that count for the limit.
     pub fn counted(&self) -> u64 {
         self.database + self.files + self.runs + self.backups
@@ -61,15 +73,7 @@ impl Old {
 impl Service {
     /// The space of the data folder. `worktrees` can have many files, so it is only read when asked.
     pub fn storage_use(&self, worktrees: bool) -> StorageUse {
-        let home = self.home();
-        let database = ["kartaro.db", "kartaro.db-wal", "kartaro.db-shm"];
-        StorageUse {
-            database: database.iter().filter_map(|f| home.join(f).metadata().ok()).map(|m| m.len()).sum(),
-            files: folder_size(&self.files),
-            runs: folder_size(&dispatch::runs_dir(home)),
-            backups: folder_size(&home.join("backups")),
-            worktrees: if worktrees { folder_size(&home.join("worktrees")) } else { 0 },
-        }
+        StorageUse::of(self.home(), &self.files, worktrees)
     }
 
     /// What `clean_up` deletes now.

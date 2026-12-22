@@ -686,6 +686,7 @@ impl KartaroApp {
         let marks = CardMarks {
             unread: self.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
+            conflict: self.conflict_mark(t.id, cx),
             since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
             branch: self.review_branches.contains_key(&t.id),
             cost: self.card_cost(t.id, format!("card-cost-{id}-{}", lane.unwrap_or(usize::MAX)), cx),
@@ -808,6 +809,8 @@ fn hero_icon(icon: Icon) -> impl IntoElement {
 struct CardMarks {
     unread: bool,
     run: Option<gpui::AnyElement>,
+    /// Another card changes the same files (P-59).
+    conflict: Option<gpui::AnyElement>,
     /// The start of the work: the active run, else the time the card came into its column.
     since: i64,
     /// The card has a branch to merge (P-34).
@@ -826,7 +829,7 @@ fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let CardMarks { unread, run: run_mark, since, branch, cost } = marks;
+    let CardMarks { unread, run: run_mark, conflict, since, branch, cost } = marks;
     let muted = cx.theme().muted_foreground;
     let accent_color = cx.theme().accent;
     let theme_radius = cx.theme().radius;
@@ -1112,6 +1115,7 @@ fn card(
                         .children(code)
                         .children(subtasks)
                         .children(steps)
+                        .children(conflict)
                         .children(run_mark)
                         .children(no_signal)
                         .when(!doing, |d| d.child(in_column))

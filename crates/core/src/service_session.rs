@@ -1,9 +1,10 @@
 //! The saved conversations of the agents (P-39).
 
 use super::*;
-use crate::schedule::local_date;
+use crate::schedule::{hour_start, local_date, local_zone};
 use crate::session::{AgentSession, SessionOwner};
 use crate::usage::{AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent, TOP_CARDS, Usage, by_cost};
+use crate::workflow::Workflow;
 use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
 
@@ -72,6 +73,41 @@ pub(super) fn close_sessions(tx: &Transaction, owner: SessionOwner) -> Result<()
     let (column, id) = owner_key(owner);
     tx.execute(&format!("UPDATE agent_sessions SET closed = 1 WHERE {column} = ?1"), [id])?;
     Ok(())
+}
+
+pub(super) fn save_limit(tx: &Transaction, agent: &str, until: i64) -> Result<(), Error> {
+    tx.execute("INSERT OR REPLACE INTO agent_limits (agent, until) VALUES (?1, ?2)", params![agent, until])?;
+    Ok(())
+}
+
+/// Why a card is over its budget (P-55). The count starts again at the last move by the human
+/// (`human` = the ID of this change).
+pub(super) fn card_budget(conn: &Connection, task_id: i64, human: i64, wf: &Workflow) -> Result<Option<String>, Error> {
+    if wf.card_cost_cents == 0 && wf.card_tokens == 0 {
+        return Ok(None);
+    }
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {SPENT_COLUMNS} FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id \
+         WHERE (r.task_id = ?1 AND r.entry >= ?2) OR (s.task_id = ?1 AND s.created_at >= \
+         COALESCE((SELECT created_at FROM task_changes WHERE id = ?2), 0))"
+    ))?;
+    let spent = stmt.query_row([task_id, human], spent_row)?;
+    let over = spent.over(wf.card_cost_cents, wf.card_tokens);
+    Ok(over.map(|over| format!("card budget ({over}); move the card to start again")))
+}
+
+/// Why a project is over its budget of today (P-55). All its conversations count, on the day of their start.
+pub(super) fn day_budget(conn: &Connection, project_id: i64, wf: &Workflow) -> Result<Option<String>, Error> {
+    if wf.day_cost_cents == 0 && wf.day_tokens == 0 {
+        return Ok(None);
+    }
+    let tz = local_zone();
+    let midnight = hour_start(local_date(now(), &tz), 0, &tz);
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.project_id = ?1 AND s.created_at >= ?2"
+    ))?;
+    let spent = stmt.query_row([project_id, midnight], spent_row)?;
+    Ok(spent.over(wf.day_cost_cents, wf.day_tokens).map(|over| format!("day budget ({over})")))
 }
 
 impl Service {
@@ -168,6 +204,20 @@ impl Service {
             )?;
         }
         record_session(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The usage limit of an agent CLI: the time when it can start again (P-56). `None`: no limit now.
+    pub fn agent_limit(&self, agent: &str) -> Result<Option<i64>, Error> {
+        let sql = "SELECT until FROM agent_limits WHERE agent = ?1 AND until > ?2";
+        Ok(self.conn.query_row(sql, params![agent, now()], |r| r.get(0)).optional()?)
+    }
+
+    /// Saves the usage limit of an agent CLI. No agent of this CLI starts before `until`.
+    pub(crate) fn set_agent_limit(&mut self, agent: &str, until: i64) -> Result<(), Error> {
+        let tx = self.write()?;
+        save_limit(&tx, agent, until)?;
         tx.commit()?;
         Ok(())
     }

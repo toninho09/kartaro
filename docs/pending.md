@@ -62,9 +62,12 @@ No missing items.
 | 33 | Settings with pages (G-94) | Pages on the left, notifications/badge/menu bar switches, terminal font and idle time, full Project page, Sidebar page. | Config test of the new settings. `make shot` of each page. | Turn off the Dock badge and the counters; change the terminal font with a terminal open; edit a saved filter from the Sidebar page and see Settings again. |
 | 35 | Tray icon (G-101) | The icon, the dot and the menu on KDE Plasma and on GNOME with the extension. | The D-Bus interface gives the icon, the tooltip and the menu; the menu commands work. No test in a real tray. | Move a card to review, then look at the icon and click the menu. |
 | 34 | Linux (G-95) | GUI on Wayland and X11, `ctrl` shortcuts, notifications, sounds, terminal windows. | Tests and clippy pass on Linux. The board opens on Wayland (GNOME) and X11. | Use the window buttons, the shortcuts, a notification, a sound and "Run agent" in a terminal window on Linux. Run `make check` on macOS. |
+| 36 | Usage limit of Claude Code (P-56) | A headless run waits for the reset and continues. | Unit tests with the fields of real interactive sessions. `claude -p` saves its conversation, but no headless run reached a limit yet. | At the next usage limit, look at a headless run: it must be in the queue with the time of the reset. |
+| 37 | Warnings of a quiet agent and of conflicts (P-57, P-59) | A mark on the card, one notification. | Core tests. | Run two agents in worktrees that change the same file, and one agent with a long command. |
 
 ## Done (for reference)
 
+- Limits and reviews (2026-12-22, P-54 to P-59, A-25): search with `OR`, ages, `cost:` and `run:`; `kartaro doctor`; budgets; usage limits; quiet agents and the time limit; changes since the last round; resolved notes; conflicts between cards.
 - Test notification (2026-12-21, G-100): `notify::post`, Settings → Notifications → "Send test".
 - Daily backup and `kartaro restore` (A-22), tray icon on Linux (G-101), Linux packages (T-15) (2026-12-21).
 - Review follow-up (2026-12-21): one term splitter in the core (`filter::terms`), the floating window keeps its position (`[gui] floating_x/y`), the Linux notification shows `\`, `<` and `&` as text, the confetti covers the window at each zoom. `make coverage` stops with a message when `llvm-tools` is not installed. `run.rs` has tests of the Linux terminals.

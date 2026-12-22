@@ -34,7 +34,7 @@ The handshake sends these instructions to the agent:
 | `remember` | `note`, `project?` | `the note waits for the human in <key>`. Suggests a note for the memory of the project (P-43, M-27). |
 | `get_memory` | `project?` | The accepted notes of the project, or `the memory of <key> is empty`. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `parent?`, `project?` | The new task line. `parent` makes the task a subtask, for example `api#3` (P-30). |
-| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `parent?`, `attachments?`, `code?` | The task line. `parent` sets the parent task; an empty value removes it. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). `code` sends a code round, see [Code](#code). |
+| `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `parent?`, `attachments?`, `code?`, `resolve_notes?` | The task line. `resolve_notes` has the comment IDs of the line notes that the owner solved (P-58). `parent` sets the parent task; an empty value removes it. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). `code` sends a code round, see [Code](#code). |
 | `review_task` | `id`, `verdict` (`approve`/`changes`), `comment` | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `approve` keeps the card in `review` for the human. `changes` moves it to `todo` while the project has review rounds left. |
 | `propose_plan` | `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `was?`) | `plan <id> has <n> tasks and waits for the human`. For the agent that the human started with "Plan with agent…" (M-24). Kartaro does not compare the agent name: the prompt gives the plan number. `waits_on` has positions in the list, from 1. A new call replaces the draft; `was` gives the old position of each task that stays. No card is created before the human approves. |
 | `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. An approved plan shows its final tasks. |
@@ -120,10 +120,10 @@ code:
 - round 2 · branch feat/x (base main) · 3 commits · 5 files +120 −30 · check passed (42 s)
 
 comments:
-- #14 human 2m ago on src/a.rs:42 (round 2):
+- #14 human 2m ago on src/a.rs:42 (round 2, open):
   > let x = parse(input);
   Handle the error here.
-- #15 human 1m ago on src/a.rs:50-52 (round 2):
+- #15 human 1m ago on src/a.rs:50-52 (round 2, resolved by claude-code):
   > for item in items {
   >     total += item.price;
   > }
@@ -176,7 +176,7 @@ The text tells the agent what to do, for example `use status review`.
 3. If a decision is necessary: `ask_human(id, questions)`. It returns the answers.
    If the reply is "no answer", or when your client ends the call, call `wait_for_decision` or work on another task.
 4. `update_task(id, status: "review", comment: "summary", code: {"commits": ["a1b2c3d"]})`.
-5. When the human requests changes, read the line notes in `get_task`, fix the code and send a new round.
+5. When the human requests changes, read the line notes in `get_task`, fix the code and send a new round, with the solved notes in `resolve_notes`.
 
 ## Tests
 

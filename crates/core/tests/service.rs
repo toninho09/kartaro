@@ -1496,6 +1496,7 @@ fn open_question_needs_the_status_a_question_and_no_answer() {
         created_at: 0,
         edited_at: None,
         note: None,
+        resolved: None,
     };
     let q = || vec![question("Q?", &[], false)];
     let comments = vec![comment(1, CommentKind::Note, vec![]), comment(2, CommentKind::Question, q())];

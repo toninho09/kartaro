@@ -70,7 +70,7 @@ impl PromptKind {
                  line notes with get_task, then move it to doing. Handle each point of the review and change \
                  nothing else. If you do not agree with a point or it is not clear, call ask_human. Run the tests \
                  of the project, commit only the files of this task and do not merge. Then move the task to \
-                 review with update_task: send the code and a comment that says, for each point, what you did. If the human decides something that later tasks must also follow and the repository does not say it, suggest a short note with remember."
+                 review with update_task: send the code and a comment that says, for each point, what you did. Give in resolve_notes the comment IDs of the line notes that you solved. If the human decides something that later tasks must also follow and the repository does not say it, suggest a short note with remember."
             }
             Self::Review => {
                 "Review the code of {ref} in Kartaro. Read the task and its comments with get_task, then read \

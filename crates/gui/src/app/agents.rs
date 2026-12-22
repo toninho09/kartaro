@@ -471,7 +471,7 @@ impl KartaroApp {
                 None => run.rule.as_str().to_string(),
             },
             time,
-            detail: if run.reason.is_empty() { output() } else { Some(run.reason.clone()) },
+            detail: if run.reason.is_empty() { self.quiet_text(run).or_else(output) } else { Some(run.reason.clone()) },
             danger: run.state == RunState::Failed,
             actions,
         }

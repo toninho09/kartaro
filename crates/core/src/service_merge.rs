@@ -48,10 +48,26 @@ fn check_merge(conn: &Connection, task: &Task) -> Result<(), Error> {
 impl Service {
     /// The cards in review that have a branch of the workflow.
     pub fn review_branches(&self) -> Result<HashMap<i64, CardBranch>, Error> {
-        let mut stmt = self.conn.prepare_cached(
+        self.card_branches("t.status = 'review'")
+    }
+
+    /// The cards of a project that are not finished and have a branch, for the conflicts between them (P-59).
+    pub(crate) fn open_branches(&self, key: &str) -> Result<Vec<(Task, CardBranch)>, Error> {
+        let project = find_project(&self.conn, key)?.id;
+        let filter = format!("t.status IN ('doing', 'awaiting_human', 'review') AND t.project_id = {project}");
+        let mut list = Vec::new();
+        for (id, branch) in self.card_branches(&filter)? {
+            list.push((load_task(&self.conn, id)?, branch));
+        }
+        list.sort_by_key(|(t, _)| t.number);
+        Ok(list)
+    }
+
+    fn card_branches(&self, filter: &str) -> Result<HashMap<i64, CardBranch>, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT t.id, r.branch, r.folder FROM tasks t JOIN runs r ON r.id = \
-             (SELECT MAX(id) FROM runs WHERE task_id = t.id AND branch IS NOT NULL) WHERE t.status = 'review'",
-        )?;
+             (SELECT MAX(id) FROM runs WHERE task_id = t.id AND branch IS NOT NULL) WHERE {filter}"
+        ))?;
         let rows = stmt.query_map([], |r| {
             let folder: Option<String> = r.get(2)?;
             Ok((r.get(0)?, CardBranch { branch: r.get(1)?, folder: folder.map(PathBuf::from) }))

@@ -62,7 +62,12 @@ fn review(s: &mut Service) {
 }
 
 fn blocked(s: &Service) -> Option<String> {
-    dispatch::queue(s, "api").unwrap().into_iter().find(|c| c.reference == "api#2").unwrap().blocked
+    dispatch::queue(s, "api", &config::Config::default())
+        .unwrap()
+        .into_iter()
+        .find(|c| c.reference == "api#2")
+        .unwrap()
+        .blocked
 }
 
 #[test]
@@ -386,5 +391,54 @@ fn the_old_changes_of_a_check_go_away() {
     assert_eq!(tick(7), 2);
     let list = git(&repo, &["stash", "list", "--format=%gs"]);
     assert!(list.contains("mine") && list.contains(ours), "{list}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cards_that_change_the_same_files_have_a_conflict() {
+    let (dir, repo) = repo("between-cards");
+    commit(&repo, "long", "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    let (mut s, _, first) = project(&dir, &repo, "main");
+    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    let c = s.create_task(&Actor::Human, "api", NewTask { title: "c".into(), ..Default::default() }).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    let config = config::Config::default();
+    let run = d.tick(&mut s, &config).unwrap().into_iter().find(|(r, _)| r.task_id == c.id).unwrap().0;
+    let second = PathBuf::from(run.folder.unwrap());
+    for r in ["api#1", "api#3"] {
+        let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+        s.update_task(&Actor::Human, r, up).unwrap();
+    }
+    let a = s.task("api#1").unwrap().id;
+    // A new detector looks at once.
+    let look = |s: &Service| conflicts::Detector::default().look(s).unwrap().clone();
+    assert!(look(&s).is_empty());
+
+    // The same file with no commit: a weak warning on both cards.
+    std::fs::write(first.join("long"), "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n").unwrap();
+    std::fs::write(second.join("long"), "1\n2\n3\n4\n5\n6\n7\n8\nNINE\n").unwrap();
+    let found = look(&s);
+    assert_eq!(found[&a][0].text(), "Changes the same files as api#3: long");
+    assert_eq!(found[&c.id][0].reference, "api#1");
+    // With commits, git merges the two parts of the file.
+    for folder in [&first, &second] {
+        git(folder, &["commit", "-q", "-a", "-m", "x"]);
+    }
+    assert!(!look(&s)[&a][0].real);
+    commit(&first, "a", "two\n");
+    commit(&second, "a", "three\n");
+    let mut detector = conflicts::Detector::default();
+    assert_eq!(detector.look(&s).unwrap()[&a][0].text(), "Conflicts with api#3: a");
+    // The result stays for some time.
+    let done = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+    s.update_task(&Actor::Human, "api#3", done).unwrap();
+    assert!(!detector.look(&s).unwrap().is_empty());
+    assert!(look(&s).is_empty());
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Parallel, ..wf }).unwrap();
+    assert!(look(&s).is_empty());
+    let many = conflicts::Conflict { reference: "api#9".into(), files: vec!["f".into(); 5], real: true };
+    assert_eq!(many.text(), "Conflicts with api#9: f, f, f and 2 more");
     let _ = std::fs::remove_dir_all(&dir);
 }

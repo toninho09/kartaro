@@ -340,7 +340,10 @@ fn a_card_has_its_own_worktree() {
     std::fs::write(folder.join("left"), "x").unwrap();
     mv(&mut s, &Actor::Human, &a, Status::Done);
     assert!(d.tick(&mut s, &config::Config::default()).unwrap().is_empty());
-    assert_eq!(dispatch::queue(&s, "api").unwrap()[0].blocked.as_deref(), Some("merge kartaro/api-1 first"));
+    assert_eq!(
+        dispatch::queue(&s, "api", &config::Config::default()).unwrap()[0].blocked.as_deref(),
+        Some("merge kartaro/api-1 first")
+    );
     // The folder has a file with no commit, so it stays and the log says so one time.
     assert!(folder.exists());
     d.tick(&mut s, &config::Config::default()).unwrap();
@@ -618,6 +621,10 @@ fn the_time_of_a_run_counts_one_time() {
     let detail = s.task_detail("api#1").unwrap();
     let spent = detail.spent[&run.id];
     assert_eq!((spent.secs, spent.sessions, spent.with_tokens), (Some(90), 1, 0));
+    let found = |q: &str| s.list_tasks(None, q, None).unwrap().len();
+    assert_eq!((found("run:failed"), found("run:done,queued"), found("-run:done")), (1, 0, 1));
+    // The cost is not known, so no compare is true.
+    assert_eq!((found("cost:>=0"), found("cost:<5"), found("-cost:>1")), (0, 0, 1));
 
     // A second conversation of the same run adds to the use of the run. Its end is not known.
     s.retry_run(&Actor::Human, run.id, true).unwrap();
@@ -798,5 +805,59 @@ fn run_agent_keeps_the_conversation_of_the_task() {
     session::end(&mut s, second.id).unwrap();
     session::end(&mut s, second.id).unwrap();
     assert!(s.task_conversation(task).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Saves a conversation of "Run agent" on a card with this cost, and one of `claude` has these tokens.
+fn spend(dir: &Path, task: &Task, started: i64, cost: f64, tokens: i64) {
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    conn.execute(
+        "INSERT INTO agent_sessions (project_id, kind, task_id, agent, session, folder, created_at, started_at, \
+         ended_at, input, output, cost) VALUES (?1, 'task', ?2, 'claude', '', '/', ?3, ?3, ?3, ?4, 0, ?5)",
+        (task.project_id, task.id, started, tokens, cost),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_budget_stops_the_new_runs() {
+    let dir = temp("budget");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let wf = Workflow { card_cost_cents: 500, concurrency: Concurrency::Parallel, ..all_on() };
+    s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    let a = add(&mut s, "a");
+    spend(&dir, &a, now() - 5, 4.99, 100);
+    assert_eq!(first(&s).unwrap().2, None);
+    let run = claim(&mut s);
+    spend(&dir, &a, now() - 5, 0.11, 100);
+    // The run at work continues, and the human can start it again.
+    s.end_run(run.id, "x").unwrap();
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert_eq!(first(&s).unwrap().2, None);
+    s.cancel_run(&Actor::Human, run.id).unwrap();
+    // A move by an agent is a new entry, but it does not start the count again.
+    mv(&mut s, &agent("claude"), "api#1", Status::Doing);
+    mv(&mut s, &agent("claude"), "api#1", Status::Review);
+    let reason = first(&s).unwrap().2.unwrap();
+    assert_eq!(reason, "card budget ($5.10/$5.00); move the card to start again");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    mv(&mut s, &Actor::Human, "api#1", Status::Todo);
+    assert_eq!(first(&s).unwrap().2, None);
+
+    // The budget of the day counts all the cards of the project, and only today.
+    spend(&dir, &a, now() - 3 * 86_400, 100., 9_000_000);
+    s.set_workflow(&Actor::Human, "api", Workflow { card_cost_cents: 0, day_tokens: 201, ..wf.clone() }).unwrap();
+    let today = first(&s).unwrap().2;
+    // Some seconds after midnight, the conversations are from yesterday.
+    if today.is_some() {
+        panic!("200 tokens are under the budget: {today:?}");
+    }
+    spend(&dir, &a, now(), 0., 2_000);
+    assert_eq!(first(&s).unwrap().2.unwrap(), "day budget (2.2k/201 tokens)");
+    assert_eq!(s.schedule_blocked("api").unwrap().unwrap(), "day budget (2.2k/201 tokens)");
+    let bad = Workflow { day_cost_cents: -1, ..wf };
+    assert!(s.set_workflow(&Actor::Human, "api", bad).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }

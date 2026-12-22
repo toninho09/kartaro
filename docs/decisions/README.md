@@ -71,6 +71,12 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-51 | 2026-12-22 | Accepted | A headless run keeps its slot until its process ends. |
 | P-52 | 2026-12-22 | Accepted | The costs of a project, with "Run agent" and the schedules. |
 | P-53 | 2026-12-22 | Accepted | Cleanup of old content by the human, and a warning above a size limit. |
+| P-54 | 2026-12-22 | Accepted | Search: `OR` between two terms, ages, `cost:` and `run:`. |
+| P-55 | 2026-12-22 | Accepted | Budget of a card and of a day; no new agent starts at the limit. |
+| P-56 | 2026-12-22 | Accepted | A run waits for the usage limit of its CLI and continues after the reset. |
+| P-57 | 2026-12-22 | Accepted | Warning for a quiet agent, and a time limit that is off by default. |
+| P-58 | 2026-12-22 | Accepted | Changes since the last code round, and line notes that can be resolved. |
+| P-59 | 2026-12-22 | Accepted | Warning of conflicts between the cards with worktrees. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -122,6 +128,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-22 | 2026-12-21 | Accepted | Daily backup of the database, 7 copies; `kartaro restore`. |
 | A-23 | 2026-12-22 | Accepted | `jiff` for the local time; own parser for cron. |
 | A-24 | 2026-12-22 | Accepted | Wait for a change with inotify, no timer while idle. |
+| A-25 | 2026-12-22 | Accepted | `kartaro doctor` checks the setup and changes nothing. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -243,6 +250,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-121 | 2026-12-22 | Accepted | Task dialog: the open question at the top, the actions at the bottom, one main action. |
 | G-122 | 2026-12-22 | Accepted | Small windows: a button for the file list and a scroll bar for the board. No red tags. |
 | G-123 | 2026-12-22 | Accepted | Tab "Costs", and the cost on the cards. |
+| G-124 | 2026-12-22 | Accepted | Page "Budget" in the project settings, with typed values. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

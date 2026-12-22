@@ -494,3 +494,13 @@ fn work_runs_the_agent_of_a_schedule() {
     // A run starts one time.
     assert!(!home.error(&["schedule-exec", &run.id.to_string()]).is_empty());
 }
+
+#[test]
+fn doctor_changes_no_file_and_fails_on_an_error() {
+    let home = Home::new("doctor");
+    std::fs::write(home.dir.join("config.toml"), "not toml").unwrap();
+    let out = home.run(&["doctor"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stdout).contains("error config.toml:"), "{}", text(&out.stdout));
+    assert_eq!(std::fs::read_dir(&home.dir).unwrap().count(), 1);
+}

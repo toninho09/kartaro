@@ -813,7 +813,12 @@ async fn update_task_sends_code_for_review() {
     svc.update_task(&Actor::Human, "api#1", up).unwrap();
     let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!e, "{out}");
-    assert!(out.contains(" on a.rs:1-2 (round 1):\n  > fn a() {}\n  > fn b() {}\n  Merge them"), "{out}");
+    assert!(out.contains(" on a.rs:1-2 (round 1, open):\n  > fn a() {}\n  > fn b() {}\n  Merge them"), "{out}");
+    let id = svc.task_detail("api#1").unwrap().comment_list.last().unwrap().id;
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "resolve_notes": [id]})).await;
+    assert!(!e, "{out}");
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains("(round 1, resolved by test-agent)"), "{out}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -195,6 +195,7 @@ mod tests {
             created_at,
             edited_at: None,
             note: None,
+            resolved: None,
         }
     }
 

@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Enter, Input, InputState, Textarea, TextareaState};
+use gpui_component::input::{Enter, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
@@ -15,6 +15,7 @@ use kartaro_core::{
     Actor, AgentChoice, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow, merge,
 };
 
+use super::budget::Limit;
 use super::workflow_flow::{stage_icon, stage_name};
 use super::{choice, hint, page, rows, setting_block, settings_group};
 use crate::app::merge::option_menu;
@@ -41,6 +42,8 @@ pub(in crate::app) struct WorkflowForm {
     route_picker: Entity<AgentPicker>,
     /// The cards in Todo that each saved route selects.
     route_cards: Vec<usize>,
+    /// The fields of the budgets and of the time, in the order of `Limit::ALL`.
+    pub(super) limits: [Entity<InputState>; 5],
     /// The rule to turn on and the number of its cards. The user must confirm it.
     confirm: Option<(RuleKind, usize)>,
 }
@@ -65,6 +68,16 @@ impl WorkflowForm {
             route_picker: AgentPicker::new(AgentMenu::Agents, window, cx),
             route_cards: Vec::new(),
             confirm: None,
+            limits: Limit::ALL.map(|limit| {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder("No limit"));
+                cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.save_limit(limit, false, window, cx),
+                    InputEvent::Blur => this.save_limit(limit, true, window, cx),
+                    _ => {}
+                })
+                .detach();
+                input
+            }),
         }
     }
 }
@@ -94,6 +107,9 @@ impl KartaroApp {
         for kind in RuleKind::ALL {
             let value = self.workflow_form.saved.rule(kind).prompt.clone();
             self.set_rule_prompt(kind, value, window, cx);
+        }
+        for limit in Limit::ALL {
+            self.show_limit(limit, window, cx);
         }
         self.clear_route(window, cx);
         self.select_stage(RuleKind::Work, cx);
@@ -127,7 +143,7 @@ impl KartaroApp {
     }
 
     /// Changes the workflow of the edited project and saves it.
-    fn change_workflow(&mut self, change: impl FnOnce(&mut Workflow), cx: &mut Context<Self>) -> bool {
+    pub(super) fn change_workflow(&mut self, change: impl FnOnce(&mut Workflow), cx: &mut Context<Self>) -> bool {
         let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return false };
         let saved = self.write(cx, |svc| {
             let mut wf = svc.workflow(&key)?;
@@ -516,7 +532,7 @@ impl KartaroApp {
         let value = *field(&mut self.workflow_form.saved.clone());
         let step = |name: &'static str, icon: IconName, by: i64, cx: &mut Context<Self>| {
             let range = range.clone();
-            Button::new((id, (by + 1) as usize))
+            Button::new((id, usize::from(by > 0)))
                 .icon(icon)
                 .outline()
                 .xsmall()
@@ -547,7 +563,7 @@ impl KartaroApp {
                     .child(less)
                     .child(
                         div()
-                            .w(px(28.))
+                            .min_w(px(28.))
                             .text_center()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)

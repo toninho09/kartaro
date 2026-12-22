@@ -340,6 +340,16 @@ pub struct Comment {
     /// The code line of a line note (M-21). `None` for a comment on the task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<LineRef>,
+    /// Who marked the line note as resolved, and when (P-58). `None`: the note is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<(String, i64)>,
+}
+
+impl Comment {
+    /// `true` for a line note that nobody resolved (P-58).
+    pub fn open_note(&self) -> bool {
+        self.note.is_some() && self.resolved.is_none()
+    }
 }
 
 /// The answer of the question comment `question_id`: the first `answer` comment after it
@@ -596,6 +606,10 @@ pub struct CodeSnapshot {
     pub patch: Option<String>,
     /// The images of the round, in the order of `files`.
     pub images: Vec<CodeImage>,
+    /// The commits before and at the end of the code. `None` when the commits are not one chain.
+    pub range: Option<(String, String)>,
+    /// The changes since the last round (`repo::since`). `None`: not known.
+    pub since: Option<String>,
 }
 
 impl CodeSnapshot {
@@ -607,6 +621,7 @@ impl CodeSnapshot {
 
 /// The code change of an update.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant, reason = "an update has one value and does not live long")]
 pub enum CodeChange {
     /// Add this snapshot as the next round.
     Round(CodeSnapshot),
@@ -634,6 +649,9 @@ pub struct CodeRound {
     /// `true` when the round has one patch of all the commits together.
     #[serde(skip)]
     pub combined: bool,
+    /// `true` when Kartaro knows the changes since the last round (P-58).
+    #[serde(skip)]
+    pub since: bool,
     pub created_at: i64,
     /// The seconds of the check that passed before the move to review (P-29). `None` = no check.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -647,6 +665,8 @@ pub struct CodePatches {
     pub combined: Option<String>,
     /// The patch of each commit, in the order of `CodeRound::commits`.
     pub commits: Vec<String>,
+    /// The changes since the last round, without the changes that a rebase brought (P-58).
+    pub since: Option<String>,
 }
 
 /// The side of a diff line: the old file or the new file.
@@ -872,6 +892,8 @@ pub struct TaskUpdate {
     pub code: Option<CodeChange>,
     /// The line notes of a review (M-21). Each note becomes one comment.
     pub notes: Vec<LineNote>,
+    /// The comment IDs of the line notes that are resolved now (P-58).
+    pub resolve_notes: Vec<i64>,
     /// The parent task (P-30). `Some(None)` removes the parent.
     pub parent: Option<Option<String>>,
     /// The agent of the card (P-41). Only a human can set it. `Some(None)`: the workflow decides.
@@ -894,6 +916,7 @@ impl TaskUpdate {
             && self.position.is_none()
             && self.code.is_none()
             && self.notes.is_empty()
+            && self.resolve_notes.is_empty()
             && self.parent.is_none()
             && self.agent.is_none()
     }
@@ -1106,6 +1129,7 @@ mod tests {
             created_at: id,
             edited_at: None,
             note: None,
+            resolved: None,
         }
     }
 

@@ -4,7 +4,7 @@
 //! the patch, shows the unified or the split mode and colors the syntax. The patch loads when the
 //! round or the commit changes, never in render (G-67).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -18,7 +18,9 @@ use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{CodePatches, CodeRound, HUMAN, LineNote, LineRef, MAX_NOTE_LINES, Side, TaskUpdate, age, now};
+use kartaro_core::{
+    Actor, CodePatches, CodeRound, HUMAN, LineNote, LineRef, MAX_NOTE_LINES, Side, TaskDetail, TaskUpdate, age, now,
+};
 
 use super::detail::segment;
 use super::{KartaroApp, avatar, tooltip_text};
@@ -32,6 +34,15 @@ pub(super) const DIALOG_MARGIN: f32 = 24.;
 /// The widest task dialog with the code panel.
 const MAX_DIALOG_W: f32 = 1500.;
 
+/// The part of a round that the panel shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    All,
+    /// The changes since the last round (P-58).
+    Since,
+    Commit(usize),
+}
+
 /// The state of the code panel of the open task.
 pub(super) struct CodeView {
     task_id: i64,
@@ -39,8 +50,9 @@ pub(super) struct CodeView {
     newest: i64,
     /// The round that shows.
     round_id: i64,
-    /// The commit that shows. `None` shows all the commits ("All").
-    commit: Option<usize>,
+    part: Part,
+    /// The files of the patch that shows.
+    paths: HashSet<String>,
     patches: CodePatches,
     state: Entity<DiffState>,
     /// The parse error of the patch, if any.
@@ -61,6 +73,8 @@ enum Note {
         body: String,
         created_at: i64,
         lines: Option<String>,
+        /// Who resolved the note.
+        resolved: Option<String>,
     },
     Editor,
 }
@@ -85,7 +99,7 @@ impl KartaroApp {
                 code.newest = newest;
                 // A note in edit belongs to the round that shows. The round stays, so the text stays.
                 if !has_note {
-                    self.show_code(newest, None, cx);
+                    self.show_code(newest, Part::All, cx);
                 }
             }
             return;
@@ -95,18 +109,19 @@ impl KartaroApp {
             task_id: d.task.id,
             newest,
             round_id: 0,
-            commit: None,
+            part: Part::All,
+            paths: HashSet::new(),
             patches: CodePatches::default(),
             state,
             error: None,
             adding: None,
             image: None,
         });
-        self.show_code(newest, None, cx);
+        self.show_code(newest, Part::All, cx);
     }
 
-    /// Shows the round `round_id` and the commit `commit` (`None` = all the commits).
-    fn show_code(&mut self, round_id: i64, commit: Option<usize>, cx: &mut Context<Self>) {
+    /// Shows a part of the round `round_id`.
+    fn show_code(&mut self, round_id: i64, part: Part, cx: &mut Context<Self>) {
         let Some(code) = &self.code else { return };
         if code.round_id != round_id {
             match self.svc.code_patches(round_id) {
@@ -120,18 +135,20 @@ impl KartaroApp {
         }
         let Some(code) = &mut self.code else { return };
         code.round_id = round_id;
-        code.commit = commit;
+        code.part = part;
         code.adding = None;
         code.image = None;
-        let text = match commit {
-            Some(i) => code.patches.commits.get(i).cloned().unwrap_or_default(),
-            None => code.patches.combined.clone().unwrap_or_else(|| code.patches.commits.concat()),
+        let text = match part {
+            Part::Commit(i) => code.patches.commits.get(i).cloned().unwrap_or_default(),
+            Part::Since => code.patches.since.clone().unwrap_or_default(),
+            Part::All => code.patches.combined.clone().unwrap_or_else(|| code.patches.commits.concat()),
         };
         let (files, error) = match DiffFile::parse_with(&text, DiffParseOptions::new().truncated_hunks(true)) {
             Ok(files) => (files, None),
             Err(e) => (Vec::new(), Some(format!("cannot read the patch: {}", e.message()))),
         };
         code.error = error;
+        code.paths = files.iter().map(|f| f.path().to_string()).collect();
         code.state.update(cx, |s, cx| s.set_files(files, cx));
         cx.notify();
     }
@@ -182,9 +199,9 @@ impl KartaroApp {
         };
         let state = code.state.clone();
         let split = state.read(cx).mode() == DiffMode::Split;
-        let commit = code.commit;
+        let part = code.part;
         let error = code.error.clone();
-        let header = self.code_header(&d.rounds, &round, commit, split, cx);
+        let header = self.code_header(&d, &round, part, split, cx);
         let files = (!self.code_files_hidden).then(|| self.file_list(&round, cx));
         let image = code
             .image
@@ -192,7 +209,7 @@ impl KartaroApp {
             .and_then(|f| f.image.as_ref().map(|file| (f.path.clone(), file.clone())));
 
         // The notes: the saved notes of the round and the note in edit.
-        let all = commit.is_none();
+        let all = part == Part::All;
         let mut notes: HashMap<ElementId, Note> = HashMap::new();
         let mut annotations = Vec::new();
         let mut add = |id: ElementId, at: &LineRef, note: Note| {
@@ -210,6 +227,7 @@ impl KartaroApp {
                         body: c.body.clone(),
                         created_at: c.created_at,
                         lines: at.is_range().then(|| at.lines()),
+                        resolved: c.resolved.as_ref().map(|(by, _)| by.clone()),
                     };
                     add(ElementId::NamedInteger("note".into(), c.id as u64), at, note);
                 }
@@ -223,9 +241,7 @@ impl KartaroApp {
         let note_input = self.code_note.clone();
         let render_note = move |a: &DiffAnnotation, _: &mut Window, cx: &mut App| -> AnyElement {
             match notes.get(a.id()) {
-                Some(Note::Saved { author, author_kind, body, created_at, lines }) => {
-                    note_card(author, author_kind, body, *created_at, lines.as_deref(), cx)
-                }
+                Some(note @ Note::Saved { .. }) => note_card(a.id(), note, weak.clone(), cx),
                 Some(Note::Editor) => note_editor(&note_input, weak.clone(), cx),
                 None => div().into_any_element(),
             }
@@ -263,6 +279,10 @@ impl KartaroApp {
         let body = match (error, image) {
             (Some(e), _) => div().p_4().text_sm().text_color(cx.theme().danger).child(e).into_any_element(),
             (None, Some((path, file))) => self.code_image_view(&path, &file, cx),
+            (None, None) if part == Part::Since && code.paths.is_empty() => {
+                let text = "No changes since the last round.";
+                div().p_4().text_sm().text_color(cx.theme().muted_foreground).child(text).into_any_element()
+            }
             (None, None) => diff.into_any_element(),
         };
         let _ = window;
@@ -372,13 +392,13 @@ impl KartaroApp {
     /// The header of the code panel: the round menu, the commit chips, the mode and the counts.
     fn code_header(
         &self,
-        rounds: &[CodeRound],
+        d: &TaskDetail,
         round: &CodeRound,
-        commit: Option<usize>,
+        part: Part,
         split: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let now = now();
+        let (now, rounds) = (now(), &d.rounds);
         let label = |r: &CodeRound| format!("Round {} · {} · {} ago", r.round, r.author, age(r.created_at, now));
         let weak = cx.entity().downgrade();
         let current = round.id;
@@ -398,7 +418,7 @@ impl KartaroApp {
                     let (id, weak) = (*id, weak.clone());
                     menu =
                         menu.item(PopupMenuItem::new(text.clone()).checked(id == current).on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |this, cx| this.show_code(id, None, cx));
+                            let _ = weak.update(cx, |this, cx| this.show_code(id, Part::All, cx));
                         }));
                 }
                 menu
@@ -409,13 +429,19 @@ impl KartaroApp {
         };
 
         let mut chips = h_flex().gap_1().flex_wrap();
+        if round.commits.len() > 1 || round.since {
+            chips = chips.child(part_chip("commit-all".into(), "All".into(), Part::All, part, current, cx));
+        }
+        if round.since {
+            let text = format!("Since round {}", round.round - 1);
+            chips = chips.child(part_chip("commit-since".into(), text.into(), Part::Since, part, current, cx));
+        }
         if round.commits.len() > 1 {
-            chips = chips.child(commit_chip("commit-all".into(), "All".into(), None, commit.is_none(), current, cx));
             for (i, c) in round.commits.iter().enumerate() {
                 let short: String = c.sha.chars().take(7).collect();
                 let text = format!("{short} {}", c.subject);
                 let id = ElementId::NamedInteger("commit".into(), i as u64);
-                chips = chips.child(commit_chip(id, text.into(), Some(i), commit == Some(i), current, cx));
+                chips = chips.child(part_chip(id, text.into(), Part::Commit(i), part, current, cx));
             }
         } else if let Some(c) = round.commits.first() {
             let short: String = c.sha.chars().take(7).collect();
@@ -449,7 +475,7 @@ impl KartaroApp {
             .child(segment("code-split", "Split", split, cx).on_click(cx.listener(|this, _, _, cx| {
                 this.set_code_mode(DiffMode::Split, cx);
             })));
-        let hint = (commit.is_some()).then(|| {
+        let hint = (part != Part::All).then(|| {
             div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
@@ -481,6 +507,7 @@ impl KartaroApp {
                             .child(format!("check passed ({secs} s)"))
                     }))
                     .child(div().flex_1())
+                    .children(self.open_notes(d, cx))
                     .child(stat(round.added, round.removed, cx))
                     .child(mode),
             )
@@ -488,17 +515,62 @@ impl KartaroApp {
             .into_any_element()
     }
 
+    /// The menu of the line notes that nobody resolved, of all the rounds (P-58). A click shows the note.
+    fn open_notes(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let notes: Vec<(i64, String, String)> = d
+            .comment_list
+            .iter()
+            .filter(|c| c.open_note())
+            .filter_map(|c| {
+                let at = c.note.as_ref()?;
+                let text: String = c.body.lines().next().unwrap_or_default().chars().take(60).collect();
+                Some((
+                    at.round_id,
+                    at.path.clone(),
+                    format!("Round {} · {}:{} · {text}", at.round, at.path, at.lines()),
+                ))
+            })
+            .collect();
+        if notes.is_empty() {
+            return None;
+        }
+        let weak = cx.entity().downgrade();
+        let label = format!("{} open note{}", notes.len(), if notes.len() == 1 { "" } else { "s" });
+        let button = Button::new("open-notes").label(label).ghost().xsmall().dropdown_menu(move |menu, _, _| {
+            let mut menu = menu.scrollable(true).max_h(px(320.));
+            for (round_id, path, text) in notes.clone() {
+                let weak = weak.clone();
+                menu = menu.item(PopupMenuItem::new(text).on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.show_code(round_id, Part::All, cx);
+                        if let Some(code) = &this.code {
+                            code.state.update(cx, |s, cx| s.scroll_to_file(&path, cx));
+                        }
+                    });
+                }));
+            }
+            menu
+        });
+        Some(button.into_any_element())
+    }
+
+    /// Resolves a line note, or opens it again.
+    fn resolve_note(&mut self, id: i64, resolved: bool, cx: &mut Context<Self>) {
+        let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
+        self.write(cx, |svc| svc.resolve_note(&Actor::Human, &reference, id, resolved));
+    }
+
     /// The file list: each file with its counts and its "viewed" mark. A click scrolls to it.
     fn file_list(&self, round: &CodeRound, cx: &mut Context<Self>) -> AnyElement {
-        if self.code.is_none() {
-            return div().into_any_element();
-        }
+        let Some(code) = &self.code else { return div().into_any_element() };
+        // The counts are for the whole round.
+        let since = code.part == Part::Since;
         let muted = cx.theme().muted_foreground;
         let hover = cx.theme().list_hover;
         let viewed_count = round.files.iter().filter(|f| self.viewed.contains(&(round.id, f.path.clone()))).count();
         let mut list = v_flex().gap_px().p_1();
         let weak = cx.entity().downgrade();
-        for (i, f) in round.files.iter().enumerate() {
+        for (i, f) in round.files.iter().enumerate().filter(|(_, f)| !since || code.paths.contains(&f.path)) {
             let viewed = self.viewed.contains(&(round.id, f.path.clone()));
             let (dir, name) = match f.path.rsplit_once('/') {
                 Some((d, n)) => (format!("{d}/"), n.to_string()),
@@ -552,7 +624,9 @@ impl KartaroApp {
                         .when(!dir.is_empty(), |d| d.child(div().truncate().text_color(muted).child(dir)))
                         .when_some(image, |d, path| d.child(thumbnail(&path, cx))),
                 )
-                .child(if shown {
+                .child(if since {
+                    div().into_any_element()
+                } else if shown {
                     stat(f.added, f.removed, cx).into_any_element()
                 } else if open {
                     div().text_color(muted).child("image").into_any_element()
@@ -682,15 +756,16 @@ fn thumbnail(path: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A commit chip of the code header. `commit` is `None` for "All".
-fn commit_chip(
+/// A chip of the code header that shows `part` of the round. `current` is the part that shows now.
+fn part_chip(
     id: ElementId,
     text: SharedString,
-    commit: Option<usize>,
-    selected: bool,
+    part: Part,
+    current: Part,
     round_id: i64,
     cx: &mut Context<KartaroApp>,
 ) -> AnyElement {
+    let selected = part == current;
     let theme = cx.theme();
     let accent = theme.primary;
     let hover = theme.list_hover;
@@ -708,7 +783,7 @@ fn commit_chip(
         .when(selected, |d| d.bg(accent.opacity(0.12)).border_color(accent.opacity(0.5)).text_color(accent))
         .when(!selected, |d| d.border_color(theme.border).hover(move |d| d.bg(hover)))
         .child(div().truncate().child(text))
-        .on_click(cx.listener(move |this, _, _, cx| this.show_code(round_id, commit, cx)))
+        .on_click(cx.listener(move |this, _, _, cx| this.show_code(round_id, part, cx)))
         .into_any_element()
 }
 
@@ -725,18 +800,26 @@ pub(super) fn stat(added: u32, removed: u32, cx: &App) -> impl IntoElement + use
 }
 
 /// A line note under its code line: the avatar, the author, the age and the text.
-fn note_card(
-    author: &str,
-    author_kind: &str,
-    body: &str,
-    created_at: i64,
-    lines: Option<&str>,
-    cx: &App,
-) -> AnyElement {
+/// A resolved note is pale. The human resolves it or opens it again (P-58).
+fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx: &App) -> AnyElement {
+    let (Note::Saved { author, author_kind, body, created_at, lines, resolved }, ElementId::NamedInteger(_, comment)) =
+        (note, id)
+    else {
+        return div().into_any_element();
+    };
+    let (comment, open) = (*comment as i64, resolved.is_none());
     let theme = cx.theme();
     let name = if author_kind == HUMAN { HUMAN } else { author };
     let label = if author_kind == HUMAN { "You".to_string() } else { author.to_string() };
+    let button = Button::new(("resolve-note", comment as u64))
+        .label(if open { "Resolve" } else { "Reopen" })
+        .ghost()
+        .xsmall()
+        .on_click(move |_, _, cx| {
+            let _ = app.update(cx, |this, cx| this.resolve_note(comment, open, cx));
+        });
     h_flex()
+        .when(!open, |d| d.opacity(0.65))
         .items_start()
         .gap_2()
         .mx_3()
@@ -759,12 +842,20 @@ fn note_card(
                         .gap_1()
                         .text_xs()
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
-                        .when_some(lines, |d, lines| {
+                        .when_some(lines.as_ref(), |d, lines| {
                             d.child(div().text_color(theme.muted_foreground).child(format!("· lines {lines}")))
                         })
                         .child(
-                            div().text_color(theme.muted_foreground).child(format!("· {} ago", age(created_at, now()))),
-                        ),
+                            div()
+                                .text_color(theme.muted_foreground)
+                                .child(format!("· {} ago", age(*created_at, now()))),
+                        )
+                        .when_some(resolved.as_ref(), |d, by| {
+                            let by = if by == HUMAN { "you" } else { by };
+                            d.child(div().text_color(theme.green).child(format!("· resolved by {by}")))
+                        })
+                        .child(div().flex_1())
+                        .child(button),
                 )
                 .child(div().text_sm().whitespace_normal().child(body.to_string())),
         )

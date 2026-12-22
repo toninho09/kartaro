@@ -770,3 +770,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The tab "Costs" is beside "Schedules". It shows the total, one bar for each day (each month for "All"), and lists by source, agent, plan and card. The range is 30 days at the start. A card shows its cost in line 1 only when a cost is known.
 - **Reason**: The human selected a page of its own (2026-12-22). A card with "not reported" on each line has no use.
+
+## G-124 — Page "Budget" in the project settings
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The budgets (P-55) and the time limit of an agent (P-57) are on their own page, after Workflow. The user types each value, with cents.
+- **Reason**: Decision of the human (2026-12-22). The fields were at the end of the long Workflow page, and buttons with steps of one dollar did not permit cents.

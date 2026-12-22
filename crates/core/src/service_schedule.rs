@@ -2,6 +2,7 @@
 
 use jiff::tz::TimeZone;
 
+use super::service_session::day_budget;
 use super::service_workflow::{load_workflow, used_slots};
 use super::*;
 use crate::config::{Config, RunMode};
@@ -223,13 +224,17 @@ fn blocked(conn: &Connection, project: &Project) -> Result<Option<String>, Error
         [project.id],
         |r| r.get(0),
     )?;
+    let wf = load_workflow(conn, project.id)?;
+    let budget = day_budget(conn, project.id, &wf)?;
     let reason = if project.archived {
         "the project is archived"
     } else if project.paused {
         "the project is paused"
     } else if !has_folder {
         "link the repository folder first"
-    } else if used_slots(conn, project.id)? >= load_workflow(conn, project.id)?.slots() {
+    } else if budget.is_some() {
+        return Ok(budget);
+    } else if used_slots(conn, project.id)? >= wf.slots() {
         "waits for a free slot"
     } else {
         return Ok(None);
@@ -424,18 +429,27 @@ impl Service {
 
     /// Takes the oldest run in the queue of a project. `None`: no run can start.
     pub fn claim_schedule_run(&mut self, key: &str, config: &Config) -> Result<Option<ScheduleRun>, Error> {
-        const NEXT: &str = "WHERE s.project_id = ?1 AND r.state = 'queued' ORDER BY r.id LIMIT 1";
+        const NEXT: &str = "WHERE s.project_id = ?1 AND r.state = 'queued' ORDER BY r.id";
         // The read is cheap. The write lock is only for a start.
         if load_runs(&self.conn, NEXT, find_project(&self.conn, key)?.id)?.is_empty() {
             return Ok(None);
         }
         let tx = self.write()?;
         let project = find_project(&tx, key)?;
-        let Some(run) = load_runs(&tx, NEXT, project.id)?.pop() else { return Ok(None) };
         if blocked(&tx, &project)?.is_some() {
             return Ok(None);
         }
-        let choice = config.resolve(run.choice.clone(), RunMode::Headless);
+        // An agent at its usage limit waits, and another agent can start (P-56).
+        let mut next = None;
+        for run in load_runs(&tx, NEXT, project.id)? {
+            let choice = config.resolve(run.choice.clone(), RunMode::Headless);
+            let sql = "SELECT EXISTS (SELECT 1 FROM agent_limits WHERE agent = ?1 AND until > ?2)";
+            if !tx.query_row(sql, params![choice.agent, now()], |r| r.get::<_, bool>(0))? {
+                next = Some((run, choice));
+                break;
+            }
+        }
+        let Some((run, choice)) = next else { return Ok(None) };
         tx.execute(
             "UPDATE schedule_runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, started_at = ?5 WHERE id = ?6",
             params![choice.agent, choice.model, choice.effort, choice.profile, now(), run.id],
