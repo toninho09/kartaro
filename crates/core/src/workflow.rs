@@ -86,6 +86,15 @@ impl AgentChoice {
         Ok(choice)
     }
 
+    /// The name of the usage limit of this choice (P-60). Claude Code and Codex have one limit for the
+    /// account. The other CLIs can have a limit for each model or provider.
+    pub(crate) fn limit_key(&self) -> String {
+        match self.agent.as_str() {
+            "claude" | "codex" => self.agent.clone(),
+            _ => format!("{} {}", self.agent, self.model).trim_end().into(),
+        }
+    }
+
     /// The profile, the model and the effort, without the empty ones. For example `review, haiku, high`.
     pub fn options(&self) -> String {
         let parts = [&self.profile, &self.model, &self.effort];

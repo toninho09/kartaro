@@ -52,6 +52,7 @@ fn selects_session(agent: &str, words: &[&str]) -> bool {
         "agy" => &["--conversation", "--resume", "-r", "--continue", "-c"],
         "codex" => &["resume", "fork"],
         "cursor-agent" => &["--new-session-id", "--resume", "--continue"],
+        "gemini" => &["--session-id", "--session-file", "--resume", "-r"],
         _ => return true,
     };
     words.iter().any(|w| flags.contains(&w.split('=').next().unwrap_or(w)))
@@ -203,7 +204,8 @@ fn plain_words<'a>(agent: &str, template: &'a str) -> Option<Vec<&'a str>> {
 /// The command that starts a conversation with the ID `id`. `None`: the CLI selects the ID itself.
 fn start_command(agent: &str, template: &str, id: &str) -> Option<String> {
     let argument = match agent {
-        "claude" | "pi" => "--session-id",
+        // Gemini CLI has this argument since April 2026.
+        "claude" | "pi" | "gemini" => "--session-id",
         // The help of Cursor CLI does not show this argument.
         "cursor-agent" => "--new-session-id",
         _ => return None,
@@ -218,7 +220,7 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
     let mut words = plain_words(agent, template)?;
     let prompt = words.iter().position(|w| *w == "{prompt}")?;
     match agent {
-        "claude" | "cursor-agent" => drop(words.splice(1..1, ["--resume", id])),
+        "claude" | "cursor-agent" | "gemini" => drop(words.splice(1..1, ["--resume", id])),
         "pi" => drop(words.splice(1..1, ["--session-id", id])),
         "agy" => drop(words.splice(1..1, ["--conversation", id])),
         // Not tested with a real Codex: `codex resume <id> <prompt>` and `codex exec resume <id> <prompt>`.
@@ -227,7 +229,6 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
             let run = words.iter().position(|w| *w == "run")? + 1;
             words.splice(run..run, ["--session", id]);
         }
-        // Not tested with a conversation: OpenCode 2 keeps them in a place that Kartaro does not read.
         "opencode" if words[1] == "mini" => drop(words.splice(2..2, ["--session", id])),
         // `opencode --session <id> --prompt` opens the conversation and does not send the prompt.
         "opencode" => {
@@ -240,6 +241,12 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
         _ => return None,
     }
     Some(words.join(" "))
+}
+
+/// OpenCode 2 has no `run -i`. Its small terminal continues a conversation and sends the prompt.
+fn opencode_2_resume(command: &str) -> String {
+    let mini = command.replacen(" run -i --session ", " mini --session ", 1);
+    if mini == command { mini } else { mini.replacen("{prompt}", "--prompt {prompt}", 1) }
 }
 
 /// A random UUID (version 4).
@@ -268,9 +275,12 @@ pub fn prepare(
     if resume {
         let old = svc.last_session(owner)?.filter(|s| !s.session.is_empty());
         let command = old.as_ref().and_then(|s| resume_command(agent, template, mode, &s.session));
-        let (Some(old), Some(command)) = (old, command) else {
+        let (Some(old), Some(mut command)) = (old, command) else {
             return Err(Error::Invalid("the agent cannot continue its conversation; start over".into()));
         };
+        if agent == "opencode" && mode != RunMode::Headless && models::opencode_major() >= 2 {
+            command = opencode_2_resume(&command);
+        }
         svc.resume_session(old.id)?;
         return Ok(command);
     }
@@ -308,8 +318,7 @@ pub(crate) fn measure(svc: &mut Service, stores: &Stores, s: &AgentSession, end:
 
 fn save(svc: &mut Service, stores: &Stores, s: &AgentSession, end: Option<i64>, ended: bool) -> Result<(), Error> {
     let id = if s.session.is_empty() {
-        let known = svc.known_sessions(&s.agent)?;
-        stores.find(&s.agent, &s.folder, s.created_at, &known).unwrap_or_default()
+        find_id(svc, stores, s)?
     } else if stores.exists(&s.agent, &s.session) {
         s.session.clone()
     } else {
@@ -317,6 +326,18 @@ fn save(svc: &mut Service, stores: &Stores, s: &AgentSession, end: Option<i64>, 
     };
     let usage = crate::usage::read(stores, &s.agent, &id);
     svc.save_session(s.id, &id, usage, end, ended)
+}
+
+/// The ID of a conversation that the CLI selected itself. Empty: not known.
+fn find_id(svc: &Service, stores: &Stores, s: &AgentSession) -> Result<String, Error> {
+    let known = svc.known_sessions(&s.agent)?;
+    Ok(stores.find(&s.agent, &s.folder, s.created_at, &known).unwrap_or_default())
+}
+
+/// The last write in the conversation `s` or in its subagents. `None`: not known.
+pub(crate) fn last_write(svc: &Service, stores: &Stores, s: &AgentSession) -> Result<Option<i64>, Error> {
+    let id = if s.session.is_empty() { find_id(svc, stores, s)? } else { s.session.clone() };
+    Ok(if id.is_empty() { None } else { stores.last_write(&s.agent, &id) })
 }
 
 /// The folders where the CLIs keep their conversations.
@@ -328,6 +349,7 @@ pub struct Stores {
     pub opencode: PathBuf,
     pub agy: PathBuf,
     pub cursor: PathBuf,
+    pub gemini: PathBuf,
 }
 
 impl Stores {
@@ -348,10 +370,11 @@ impl Stores {
                 .or_else(|| var("XDG_CONFIG_HOME").map(|d| d.join("cursor")))
                 .unwrap_or_else(|| home.join(".cursor"))
                 .join("chats"),
+            gemini: var("GEMINI_CLI_HOME").unwrap_or_else(|| home.clone()).join(".gemini/tmp"),
         }
     }
 
-    /// The file of a conversation of Claude Code, Pi, Codex or Cursor CLI.
+    /// The file of a conversation. OpenCode has one database for all of them.
     pub(crate) fn file(&self, agent: &str, id: &str) -> Option<PathBuf> {
         let (root, end) = match agent {
             "claude" => (&self.claude, format!("{id}.jsonl")),
@@ -363,6 +386,15 @@ impl Stores {
             "cursor-agent" => {
                 return entries(&self.cursor).into_iter().map(|d| d.join(id).join("store.db")).find(|f| f.is_file());
             }
+            "agy" => return Some(self.agy.join("conversations").join(format!("{id}.db"))).filter(|f| f.is_file()),
+            "gemini" => {
+                // The name has only the start of the ID. The first line has all of it.
+                let end = format!("-{}.jsonl", id.get(..8)?);
+                let chats = entries(&self.gemini).into_iter().flat_map(|dir| entries(&dir.join("chats")));
+                return chats
+                    .filter(|f| f.to_string_lossy().ends_with(&end))
+                    .find(|f| first_line(f).is_some_and(|meta| meta["sessionId"] == id));
+            }
             _ => return None,
         };
         // One folder for each project.
@@ -372,16 +404,32 @@ impl Stores {
         })
     }
 
+    /// The file of a conversation and the files of its subagents.
+    pub(crate) fn with_subagents(&self, agent: &str, id: &str) -> Vec<PathBuf> {
+        let Some(file) = self.file(agent, id) else { return Vec::new() };
+        let subagents = match agent {
+            "gemini" => file.with_file_name(id),
+            _ => file.with_extension("").join("subagents"),
+        };
+        std::iter::once(file).chain(entries(&subagents)).collect()
+    }
+
     /// The last write in a conversation or in its subagents. `None`: not known.
     pub(crate) fn last_write(&self, agent: &str, id: &str) -> Option<i64> {
-        let file = self.file(agent, id)?;
-        let subagents = entries(&file.with_extension("").join("subagents"));
-        std::iter::once(file).chain(subagents).filter_map(|f| modified(&f)).max()
+        if agent == "opencode" {
+            let conn = open(&self.opencode).ok()?;
+            let table = if opencode_table(&conn, id) == "session" { "part" } else { "session_message" };
+            let sql = format!("SELECT MAX(time_updated) / 1000 FROM {table} WHERE session_id = ?1");
+            return conn.query_row(&sql, [id], |r| r.get(0)).ok()?;
+        }
+        // A database writes to its `-wal` file first.
+        let wal = |f: &PathBuf| PathBuf::from(format!("{}-wal", f.display()));
+        self.with_subagents(agent, id).iter().flat_map(|f| [modified(f), modified(&wal(f))]).flatten().max()
     }
 
     /// The CLIs whose ID comes from `find` have the conversation already.
     fn exists(&self, agent: &str, id: &str) -> bool {
-        !matches!(agent, "claude" | "pi" | "cursor-agent") || self.file(agent, id).is_some()
+        !matches!(agent, "claude" | "pi" | "cursor-agent" | "gemini") || self.file(agent, id).is_some()
     }
 
     /// The conversation that the CLI started in `folder` at `since` or a short time after it.
@@ -400,10 +448,20 @@ impl Stores {
 
     fn find_opencode(&self, folder: &Path, time: &std::ops::RangeInclusive<i64>) -> rusqlite::Result<Vec<String>> {
         let conn = open(&self.opencode)?;
-        let mut stmt = conn.prepare(
-            "SELECT id FROM session WHERE directory = ?1 AND parent_id IS NULL AND time_created / 1000 BETWEEN ?2 AND ?3",
-        )?;
-        stmt.query_map((folder.to_string_lossy(), time.start(), time.end()), |r| r.get(0))?.collect()
+        let find = |table: &str| -> rusqlite::Result<Vec<String>> {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT id FROM {table} WHERE directory = ?1 AND parent_id IS NULL AND time_created / 1000 BETWEEN ?2 AND ?3",
+            ))?;
+            stmt.query_map((folder.to_string_lossy(), time.start(), time.end()), |r| r.get(0))?.collect()
+        };
+        // A database has one of the tables, or both.
+        let mut ids = match (find("session_v2"), find("session")) {
+            (Ok(new), Ok(old)) => [new, old].concat(),
+            (new, old) => new.or(old)?,
+        };
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
     }
 
     /// The database has no start time, so the time comes from the file of the conversation.
@@ -436,10 +494,7 @@ impl Stores {
     fn find_codex(&self, folder: &Path, time: &std::ops::RangeInclusive<i64>) -> Vec<String> {
         let files = self.codex_files().filter(|f| created(f).is_some_and(|t| time.contains(&t)));
         let id = |file: PathBuf| {
-            let mut line = String::new();
-            BufReader::new(std::fs::File::open(file).ok()?).read_line(&mut line).ok()?;
-            let meta: serde_json::Value = serde_json::from_str(&line).ok()?;
-            let meta = &meta["payload"];
+            let meta = &first_line(&file)?["payload"];
             (meta["cwd"].as_str() == folder.to_str()).then(|| meta["id"].as_str().map(str::to_string))?
         };
         files.filter_map(id).collect()
@@ -451,6 +506,19 @@ pub(crate) fn open(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(std::time::Duration::from_secs(2))?;
     Ok(conn)
+}
+
+/// The table with the conversation `id`. OpenCode 2 has a new one and copied the old conversations to it.
+pub(crate) fn opencode_table(conn: &Connection, id: &str) -> &'static str {
+    let new = conn.query_row("SELECT EXISTS (SELECT 1 FROM session_v2 WHERE id = ?1)", [id], |r| r.get(0));
+    if new.unwrap_or(false) { "session_v2" } else { "session" }
+}
+
+/// The JSON value in the first line of a file.
+fn first_line(file: &Path) -> Option<serde_json::Value> {
+    let mut line = String::new();
+    BufReader::new(std::fs::File::open(file).ok()?).read_line(&mut line).ok()?;
+    serde_json::from_str(&line).ok()
 }
 
 fn entries(dir: &Path) -> Vec<PathBuf> {
@@ -491,7 +559,13 @@ mod tests {
         assert_eq!(resume("codex", Headless).unwrap(), "codex exec resume ID {prompt}");
         assert_eq!(start("cursor-agent", Headless).unwrap(), "cursor-agent --new-session-id ID -p --trust {prompt}");
         assert_eq!(resume("cursor-agent", Kartaro).unwrap(), "cursor-agent --resume ID {prompt}");
-        assert_eq!(resume("gemini", Kartaro), None);
+        assert_eq!(start("gemini", Headless).unwrap(), "gemini --session-id ID -p {prompt}");
+        assert_eq!(resume("gemini", Headless).unwrap(), "gemini --resume ID -p {prompt}");
+        assert_eq!(resume("aider", Kartaro), None);
+        let old = "opencode run -i --session ID --agent r {prompt}";
+        assert_eq!(opencode_2_resume(old), "opencode mini --session ID --agent r --prompt {prompt}");
+        let mini = "opencode mini --session ID --prompt {prompt}";
+        assert_eq!(opencode_2_resume(mini), mini);
     }
 
     #[test]
@@ -634,6 +708,8 @@ mod tests {
         assert_eq!(s.codex, Path::new("/c/sessions"));
         let s = Stores::with(|n| (n == "XDG_CONFIG_HOME").then(|| "/x".into()));
         assert_eq!(s.cursor, Path::new("/x/cursor/chats"));
+        let s = Stores::with(|n| (n == "GEMINI_CLI_HOME").then(|| "/g".into()));
+        assert_eq!(s.gemini, Path::new("/g/.gemini/tmp"));
     }
 
     #[test]
@@ -668,6 +744,18 @@ mod tests {
         add("b", "/repo", None, now + 2);
         assert_eq!(stores.find("opencode", repo, now, &[]), None);
         assert_eq!(stores.find("opencode", repo, now, &["a".into()]).as_deref(), Some("b"));
+        // OpenCode 2 has a new table, with a copy of the old conversations.
+        db.execute_batch(
+            "CREATE TABLE session_v2 AS SELECT * FROM session WHERE id = 'b'; DELETE FROM session WHERE id = 'a';
+             CREATE TABLE session_message (session_id TEXT, time_updated INTEGER);
+             CREATE TABLE part (session_id TEXT, time_updated INTEGER);
+             INSERT INTO session_message VALUES ('b', 5000), ('b', 7000); INSERT INTO part VALUES ('old', 3000);",
+        )
+        .unwrap();
+        assert_eq!(stores.find("opencode", repo, now, &[]).as_deref(), Some("b"));
+        assert_eq!([stores.last_write("opencode", "b"), stores.last_write("opencode", "old")], [Some(7), Some(3)]);
+        db.execute_batch("DROP TABLE session").unwrap();
+        assert_eq!(stores.find("opencode", repo, now, &[]).as_deref(), Some("b"));
 
         write(stores.agy.join("conversations/x.db"), "");
         let db = Connection::open(stores.agy.join("conversation_summaries.db")).unwrap();
@@ -677,6 +765,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stores.find("agy", repo, now, &[]).as_deref(), Some("x"));
+        assert!(stores.last_write("agy", "x").is_some_and(|at| at >= now - 5));
+        assert_eq!(stores.last_write("agy", "y"), None);
         assert_eq!(stores.find("agy", repo, now - FIND_SECS - 60, &[]), None);
 
         write(stores.codex.join("2026/01/02/rollout-1.jsonl"), "{\"payload\":{\"id\":\"c\",\"cwd\":\"/repo\"}}\n{}\n");

@@ -163,7 +163,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         } else if budget.is_some() {
             budget
         } else if let Some(at) = resume.and_then(|r| r.resume_at).filter(|at| *at > now()) {
-            Some(limit_text(&choice.agent, at))
+            Some(limit_text(&choice.limit_key(), at))
         } else if full && !resume.is_some_and(Run::holds_folder) {
             Some("waits for a free slot".into())
         } else if author && task.status == Status::Todo && project.wip_limit > 0 && doing >= project.wip_limit {
@@ -193,7 +193,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
     Ok(found.into_iter().map(|(_, _, c)| c).collect())
 }
 
-/// For example `claude: usage limit until 17:40`. Another day also shows its date.
+/// For example `claude: usage limit until 17:40`. `agent` comes from `AgentChoice::limit_key`. Another day also shows its date.
 pub(crate) fn limit_text(agent: &str, until: i64) -> String {
     let tz = local_zone();
     let mut at = local_text(until, &tz);
@@ -498,9 +498,9 @@ impl Service {
             && matches!(next_state(&tx, &run, false, "")?, Some((RunState::Failed, _)));
         if failed {
             tx.execute("UPDATE runs SET resume_at = ?1 WHERE id = ?2", [until, id])?;
-            set_state(&tx, &run, RunState::Queued, &limit_text(&run.choice.agent, until))?;
+            set_state(&tx, &run, RunState::Queued, &limit_text(&run.choice.limit_key(), until))?;
         }
-        service_session::save_limit(&tx, &run.choice.agent, until)?;
+        service_session::save_limit(&tx, &run.choice.limit_key(), until)?;
         tx.commit()?;
         Ok(failed)
     }
@@ -566,7 +566,7 @@ impl Service {
             service_session::close_sessions(&tx, SessionOwner::Run(id))?;
         }
         tx.execute("UPDATE runs SET resume_at = NULL WHERE id = ?1", [id])?;
-        tx.execute("DELETE FROM agent_limits WHERE agent = ?1", [&run.choice.agent])?;
+        tx.execute("DELETE FROM agent_limits WHERE agent = ?1", [run.choice.limit_key()])?;
         set_state(&tx, &run, RunState::Queued, "")?;
         tx.commit()?;
         Ok(())

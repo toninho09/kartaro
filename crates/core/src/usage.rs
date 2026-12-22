@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::schedule;
-use crate::session::{Stores, open};
+use crate::session::{Stores, open, opencode_table};
 
 /// The use of one conversation, from its start.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -225,6 +225,8 @@ pub(crate) fn read(stores: &Stores, agent: &str, id: &str) -> Option<Usage> {
         "pi" => read_pi(&stores.file(agent, id)?),
         "codex" => read_codex(&stores.file(agent, id)?),
         "opencode" => read_opencode(&stores.opencode, id).ok()?,
+        "gemini" => read_gemini(stores, id),
+        "agy" => read_agy(&stores.agy, id).ok()?,
         _ => None,
     }
 }
@@ -331,23 +333,110 @@ fn read_codex(file: &Path) -> Option<Usage> {
 /// A subagent is a child conversation.
 fn read_opencode(db: &Path, id: &str) -> rusqlite::Result<Option<Usage>> {
     let conn = open(db)?;
-    let usage = conn.query_row(
-        "WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT s.id FROM session s JOIN tree ON s.parent_id = tree.id) \
+    let table = opencode_table(&conn, id);
+    let sql = format!(
+        "WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT s.id FROM {table} s JOIN tree ON s.parent_id = tree.id) \
          SELECT COALESCE(SUM(tokens_input), 0), COALESCE(SUM(tokens_output + tokens_reasoning), 0), \
                 COALESCE(SUM(tokens_cache_read), 0), COALESCE(SUM(tokens_cache_write), 0), SUM(cost) \
-         FROM session WHERE id IN tree",
-        [id],
-        |r| {
-            Ok(Usage {
-                input: r.get(0)?,
-                output: r.get(1)?,
-                cache_read: r.get(2)?,
-                cache_write: r.get(3)?,
-                cost: r.get(4)?,
-            })
-        },
-    )?;
+         FROM {table} WHERE id IN tree"
+    );
+    let usage = conn.query_row(&sql, [id], |r| {
+        Ok(Usage {
+            input: r.get(0)?,
+            output: r.get(1)?,
+            cache_read: r.get(2)?,
+            cache_write: r.get(3)?,
+            cost: r.get(4)?,
+        })
+    })?;
     Ok(usage.known())
+}
+
+/// The input of Gemini CLI includes the cache. A message can have many lines; the last one is final.
+/// The fields come from its source code. Not tested with a real Gemini CLI.
+fn read_gemini(stores: &Stores, id: &str) -> Option<Usage> {
+    let mut messages = HashMap::new();
+    for file in stores.with_subagents("gemini", id) {
+        for line in lines(&file) {
+            let tokens = &line["tokens"];
+            if let (Some(message), true) = (line["id"].as_str(), tokens.is_object()) {
+                let cached = number(tokens, "cached");
+                let usage = Usage {
+                    input: (number(tokens, "input") - cached).max(0) + number(tokens, "tool"),
+                    output: number(tokens, "output") + number(tokens, "thoughts"),
+                    cache_read: cached,
+                    ..Default::default()
+                };
+                messages.insert(message.to_string(), usage);
+            }
+        }
+    }
+    sum(messages.into_values()).known()
+}
+
+/// Antigravity CLI keeps one protobuf message for each answer. Its field 1.4 has the tokens: 2 = new
+/// input, 3 = output with the thoughts, 4 = cache write, 5 = cache read. A subagent has its own conversation.
+fn read_agy(root: &Path, id: &str) -> rusqlite::Result<Option<Usage>> {
+    let tree = "WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT s.conversation_id FROM conversation_summaries s \
+                JOIN tree ON s.parent_conversation_id = tree.id) SELECT id FROM tree";
+    let ids: Vec<String> = open(&root.join("conversation_summaries.db"))?
+        .prepare(tree)?
+        .query_map([id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut total = Usage::default();
+    for id in ids {
+        let Ok(conn) = open(&root.join("conversations").join(format!("{id}.db"))) else { continue };
+        let mut stmt = conn.prepare("SELECT data FROM gen_metadata")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let data: Vec<u8> = row.get(0)?;
+            let tokens = message(&data, 1).and_then(|m| message(m, 4)).unwrap_or_default();
+            let count = |field| proto(tokens).find(|f| f.0 == field).map_or(0, |f| f.1 as i64);
+            total.add(Usage {
+                input: count(2),
+                output: count(3),
+                cache_write: count(4),
+                cache_read: count(5),
+                cost: None,
+            });
+        }
+    }
+    Ok(total.known())
+}
+
+/// The message in the field `number` of a protobuf message.
+fn message(data: &[u8], number: u64) -> Option<&[u8]> {
+    proto(data).find(|f| f.0 == number).map(|f| f.2)
+}
+
+/// The fields of a protobuf message: the number, the value of an integer and the bytes of the other
+/// types. It stops at data that is not correct.
+fn proto(mut data: &[u8]) -> impl Iterator<Item = (u64, u64, &[u8])> {
+    fn varint(data: &mut &[u8]) -> Option<u64> {
+        let mut value = 0;
+        for shift in (0..64).step_by(7) {
+            let (byte, rest) = data.split_first()?;
+            *data = rest;
+            value |= u64::from(byte & 0x7f) << shift;
+            if *byte < 0x80 {
+                return Some(value);
+            }
+        }
+        None
+    }
+    std::iter::from_fn(move || {
+        let key = varint(&mut data)?;
+        let len = match key & 7 {
+            0 => return Some((key >> 3, varint(&mut data)?, &[][..])),
+            1 => 8,
+            2 => usize::try_from(varint(&mut data)?).ok()?,
+            5 => 4,
+            _ => return None,
+        };
+        let (bytes, rest) = data.split_at_checked(len)?;
+        data = rest;
+        Some((key >> 3, 0, bytes))
+    })
 }
 
 #[cfg(test)]
@@ -369,8 +458,9 @@ mod tests {
             opencode: dir.join("opencode.db"),
             agy: dir.join("agy"),
             cursor: dir.join("cursor"),
+            gemini: dir.join("gemini"),
         };
-        for agent in ["claude", "pi", "codex", "opencode", "agy"] {
+        for agent in ["claude", "pi", "codex", "opencode", "agy", "gemini"] {
             assert_eq!(read(&stores, agent, "x"), None);
             assert_eq!(read(&stores, agent, ""), None);
         }
@@ -418,6 +508,50 @@ mod tests {
         assert_eq!(read(&stores, "opencode", "o"), usage(11, 5, 4, 5, None));
         assert_eq!(read(&stores, "opencode", "other"), usage(7, 0, 0, 0, Some(1.5)));
         assert_eq!(read(&stores, "opencode", "none"), None);
+        // OpenCode 2 copies the old conversations to a new table.
+        db.execute_batch(
+            "CREATE TABLE session_v2 AS SELECT * FROM session WHERE id = 'other';
+             UPDATE session_v2 SET tokens_input = 9; INSERT INTO session_v2 VALUES ('kid', 'other', 1, 1, 0, 0, 0, 0);",
+        )
+        .unwrap();
+        assert_eq!(read(&stores, "opencode", "other"), usage(10, 0, 0, 0, Some(2.5)));
+        assert_eq!(read(&stores, "opencode", "o"), usage(11, 5, 4, 5, None));
+
+        let gemini = |id: &str, out: i64| {
+            format!(
+                r#"{{"id":"{id}","type":"gemini","tokens":{{"input":10,"output":{out},"cached":4,"thoughts":3,"tool":1,"total":0}}}}"#
+            )
+        };
+        let id = "12345678-aaaa";
+        let first = format!(r#"{{"sessionId":"{id}","kind":"main"}}"#);
+        write(
+            "gemini/repo/chats/session-2026-12-22T10-00-12345678.jsonl",
+            &[first, gemini("a", 1), gemini("a", 2)].join("\n"),
+        );
+        write(&format!("gemini/repo/chats/{id}/sub.jsonl"), &gemini("b", 5));
+        assert_eq!(read(&stores, "gemini", id), usage(14, 13, 8, 0, None));
+        assert_eq!(read(&stores, "gemini", "12345678-bbbb"), None);
+
+        // The field 1 has the text `x` (3), a number of 8 bytes (9) and the tokens (4): 300 in, 40 out, 7 cache.
+        let tokens = [0x10, 0xac, 0x02, 0x18, 40, 0x28, 7];
+        let mut inner = vec![0x1a, 1, b'x', 0x49, 0, 0, 0, 0, 0, 0, 0, 0, 0x22, tokens.len() as u8];
+        inner.extend(tokens);
+        let data = [vec![0x0a, inner.len() as u8], inner].concat();
+        std::fs::create_dir_all(dir.join("agy/conversations")).unwrap();
+        for id in ["g", "sub"] {
+            let db = rusqlite::Connection::open(dir.join(format!("agy/conversations/{id}.db"))).unwrap();
+            db.execute_batch("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)").unwrap();
+            db.execute("INSERT INTO gen_metadata VALUES (0, ?1), (1, x'0aff'), (2, x'0f')", [&data]).unwrap();
+        }
+        rusqlite::Connection::open(dir.join("agy/conversation_summaries.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE conversation_summaries (conversation_id TEXT, parent_conversation_id TEXT);
+                 INSERT INTO conversation_summaries VALUES ('g', ''), ('sub', 'g'), ('gone', 'g');",
+            )
+            .unwrap();
+        assert_eq!(read(&stores, "agy", "g"), usage(600, 80, 14, 0, None));
+        assert_eq!(read(&stores, "agy", "none"), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

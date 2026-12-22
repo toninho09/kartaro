@@ -370,3 +370,10 @@
 - **Decision**: With worktrees, a card shows the other cards that have a git conflict with it (strong) or change the same files (weak). Nothing is blocked.
 - **Reason**: Decision of the human (2026-12-22). A conflict that shows only at the merge is late.
 - **Consequence**: The result can be 30 seconds old. A conflict from a rename, with no file in common, does not show.
+
+## P-60 — The other CLIs get the limits, the tokens and "Continue"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: P-56 applies to all the CLIs of the list when they give the time of the reset. Claude Code and Codex have one limit for the account; the others have one for each model. Kartaro also reads the tokens of Antigravity CLI and Gemini CLI, and the conversations of OpenCode 2 and Gemini CLI.
+- **Reason**: The human wants the same functions for all the official CLIs, when possible (2026-12-22). OpenCode and Pi use many providers, so a limit of one model must not stop the others.
+- **Consequence**: Antigravity CLI, Gemini CLI and Cursor CLI only print the limit, so a new text of the CLI can hide it: then the run fails as before. Cursor CLI and custom agents still give no tokens.

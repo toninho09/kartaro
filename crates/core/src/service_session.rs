@@ -208,13 +208,14 @@ impl Service {
         Ok(())
     }
 
-    /// The usage limit of an agent CLI: the time when it can start again (P-56). `None`: no limit now.
+    /// The usage limit with this name (`AgentChoice::limit_key`): the time when the agent can start
+    /// again (P-56). `None`: no limit now.
     pub fn agent_limit(&self, agent: &str) -> Result<Option<i64>, Error> {
         let sql = "SELECT until FROM agent_limits WHERE agent = ?1 AND until > ?2";
         Ok(self.conn.query_row(sql, params![agent, now()], |r| r.get(0)).optional()?)
     }
 
-    /// Saves the usage limit of an agent CLI. No agent of this CLI starts before `until`.
+    /// Saves a usage limit. No agent with this name of the limit starts before `until`.
     pub(crate) fn set_agent_limit(&mut self, agent: &str, until: i64) -> Result<(), Error> {
         let tx = self.write()?;
         save_limit(&tx, agent, until)?;

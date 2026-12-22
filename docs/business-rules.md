@@ -218,15 +218,26 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - At a limit, the agents at work continue and no new one starts. So the use can go above the limit.
 - The budget of a card counts its runs and "Run agent" after the last move by a human. The budget of a day counts all the conversations of the project that started today, in the local time.
 - Only the workflow and the schedules stop. "Run agent" and the plans continue, because the human starts them. A run that the human started again also continues.
-- The use is known only when the process ends. Codex gives no cost, so it needs the limit in tokens. Antigravity CLI, Gemini CLI, Cursor CLI and a custom agent give nothing: use `max_runs` and the time limit.
+- The use is known only when the process ends. Codex, Antigravity CLI and Gemini CLI give no cost, so they need the limit in tokens. Cursor CLI and a custom agent give nothing: use `max_runs` and the time limit.
 
-**Usage limit of a CLI** (P-56). `crates/core/src/quota.rs`. When a headless Claude Code ends at the usage limit of the account, its conversation has the time of the reset.
+**Usage limit of a CLI** (P-56, P-60). `crates/core/src/quota.rs`. When a headless agent ends at a usage limit, Kartaro reads the time of the reset:
 
-- The run goes to `queued` and starts again 1 minute after the reset, in the same conversation. No other agent of this CLI starts before, in all the projects.
+| CLI | Source | The limit is for |
+|---|---|---|
+| Claude Code | The last answer of the conversation | The account |
+| Codex | The end of the last turn and the full window (`rate_limits`) in the conversation | The account |
+| Pi | The last answer of the conversation, only with a ChatGPT account | The model |
+| OpenCode 2 | The end of the last turn in its database. OpenCode 1 has no such record | The model |
+| Antigravity CLI, Gemini CLI | The output: `Resets in 3h32m38s`, `quota will reset after 16h03m18s` | The model |
+| Cursor CLI | The output. It has only a date, so the run waits until the next day | The model |
+
+- Kartaro reads the output only when the agent failed, and only the text of the last start.
+- With no known time, the run fails as before. A custom agent always does.
+
+- The run goes to `queued` and starts again 1 minute after the reset, in the same conversation. No other agent with the same limit starts before, in all the projects. A limit for a model stops only the agents of this CLI with the same model.
 - In a shared folder, the run keeps its slot: the folder can have unfinished changes. In a worktree, the slot is free.
-- "Start now" on the run, or "Continue" on another run of this CLI, removes the limit.
+- "Start now" on the run, or "Continue" on another run with the same limit, removes the limit.
 - An agent of a schedule fails with the same text and does not start again (rule 23).
-- The other CLIs have no known format: their runs fail.
 
 **Quiet agents and the time limit** (P-57).
 
@@ -239,8 +250,8 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 **Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs, the plans and "Run agent".
 
 - A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`.
-- Claude Code, Pi and Cursor CLI: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI and Codex: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
-- Gemini CLI, a custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
+- Claude Code, Pi, Gemini CLI and Cursor CLI: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI and Codex: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
+- A custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
 - When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.
 - A failed plan continues in the same way, with the prompt `plan_continue`. "Ask for changes" with a closed terminal also continues the conversation.
 - "Run agent" on a task saves its conversation too (P-45), in all the modes. When the agent ends, the task shows "Continue". It opens the conversation in a terminal in Kartaro with no prompt, in the folder of the first start and with the current defaults of the CLI. A task keeps only its last conversation of "Run agent". The script of the run calls `kartaro session-end <id>` at the end. A closed terminal stops the script and the agent before this call. Then the GUI saves the end, or the dispatcher does it when the process in `runs/session-<id>.pid` does not run. "Run agent" of a project saves nothing.
@@ -289,8 +300,9 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | Claude Code | Yes, with subagents | Yes. A process that was killed gives no cost |
 | Pi | Yes | Yes |
 | OpenCode | Yes, with subagents | When the model has a price |
-| Codex | Yes (not tested) | No |
-| Antigravity CLI, Gemini CLI, Cursor CLI, custom | No | No |
+| Codex, Gemini CLI | Yes (not tested) | No |
+| Antigravity CLI | Yes, with subagents | No |
+| Cursor CLI, custom | No | No |
 
 - The numbers of a continued conversation replace the old ones. "Start over" makes a new conversation, which adds to the run.
 - The work time goes from the start of the process to the end of the run. When the process died and nobody saw it, that part of the time is not known. A plan has no work time of its planner.

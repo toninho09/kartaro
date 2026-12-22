@@ -96,7 +96,7 @@ impl Limit {
 impl KartaroApp {
     pub(super) fn render_budget_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let text = "At a limit, the agents at work continue and no new one starts. The cost is known when an agent \
-                    ends. Codex gives only its tokens. Antigravity CLI, Gemini CLI, Cursor CLI and a custom agent give nothing.";
+                    ends. Codex, Antigravity CLI and Gemini CLI give only their tokens. Cursor CLI and a custom agent give nothing.";
         let fields = |limits: &[Limit], cx: &mut Context<Self>| {
             let fields: Vec<_> = limits.iter().map(|limit| self.limit_field(*limit, cx)).collect();
             h_flex().gap_4().py_3().items_start().children(fields).into_any_element()

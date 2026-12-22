@@ -10,7 +10,8 @@ Items marked **Decision** need an answer from the project owner before work star
 Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 - Codex: test "Continue" and the tokens with a real Codex (P-39, P-40). The arguments and the session files come from its documentation.
-- OpenCode 2 (2.6.6) keeps its conversations in a place that Kartaro does not read: "Continue", the tokens and the cost do not work with it (P-39, P-40). `opencode run -i` is gone too.
+- OpenCode 2: test "Continue" with a real run, headless and in a terminal (P-39, P-60). In a terminal it uses `opencode mini`.
+- Gemini CLI: test a run, "Continue" and the tokens (P-60). The arguments and the files come from its source code. `--session-id` needs a version from April 2026 or later.
 - Test a model and an effort with a real Codex and a real Gemini CLI (P-44). The list of the Codex models and its arguments are verified only without a run.
 - Cursor CLI: test a run, "Continue", a model with an effort and the list of the models with an account (P-46). The arguments are verified with the real CLI (2026.12.15) only up to its login. `--new-session-id` is not in its help, so a new version can remove it. Kartaro does not read its tokens.
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
@@ -62,11 +63,12 @@ No missing items.
 | 33 | Settings with pages (G-94) | Pages on the left, notifications/badge/menu bar switches, terminal font and idle time, full Project page, Sidebar page. | Config test of the new settings. `make shot` of each page. | Turn off the Dock badge and the counters; change the terminal font with a terminal open; edit a saved filter from the Sidebar page and see Settings again. |
 | 35 | Tray icon (G-101) | The icon, the dot and the menu on KDE Plasma and on GNOME with the extension. | The D-Bus interface gives the icon, the tooltip and the menu; the menu commands work. No test in a real tray. | Move a card to review, then look at the icon and click the menu. |
 | 34 | Linux (G-95) | GUI on Wayland and X11, `ctrl` shortcuts, notifications, sounds, terminal windows. | Tests and clippy pass on Linux. The board opens on Wayland (GNOME) and X11. | Use the window buttons, the shortcuts, a notification, a sound and "Run agent" in a terminal window on Linux. Run `make check` on macOS. |
-| 36 | Usage limit of Claude Code (P-56) | A headless run waits for the reset and continues. | Unit tests with the fields of real interactive sessions. `claude -p` saves its conversation, but no headless run reached a limit yet. | At the next usage limit, look at a headless run: it must be in the queue with the time of the reset. |
+| 36 | Usage limits of the CLIs (P-56, P-60) | A headless run waits for the reset and continues. | Unit tests with the fields of real interactive sessions. `claude -p` saves its conversation, but no headless run reached a limit yet. OpenCode 2: the reader agrees with two real records. Codex, Pi and Gemini CLI: from their source code. Antigravity CLI and Cursor CLI: from reports of users. | At the next usage limit, look at a headless run: it must be in the queue with the time of the reset. |
 | 37 | Warnings of a quiet agent and of conflicts (P-57, P-59) | A mark on the card, one notification. | Core tests. | Run two agents in worktrees that change the same file, and one agent with a long command. |
 
 ## Done (for reference)
 
+- The other CLIs (2026-12-22, P-60): usage limits of all the CLIs, tokens of Antigravity CLI and Gemini CLI, conversations of OpenCode 2 and Gemini CLI.
 - Limits and reviews (2026-12-22, P-54 to P-59, A-25): search with `OR`, ages, `cost:` and `run:`; `kartaro doctor`; budgets; usage limits; quiet agents and the time limit; changes since the last round; resolved notes; conflicts between cards.
 - Test notification (2026-12-21, G-100): `notify::post`, Settings → Notifications → "Send test".
 - Daily backup and `kartaro restore` (A-22), tray icon on Linux (G-101), Linux packages (T-15) (2026-12-21).

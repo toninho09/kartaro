@@ -301,7 +301,7 @@ pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>
     let mut list = svc.run_candidates(key)?;
     for c in list.iter_mut().filter(|c| c.blocked.is_none()) {
         let mode = if c.headless { RunMode::Headless } else { RunMode::Kartaro };
-        let agent = config.resolve(c.choice.clone(), mode).agent;
+        let agent = config.resolve(c.choice.clone(), mode).limit_key();
         c.blocked = svc.agent_limit(&agent)?.map(|until| limit_text(&agent, until));
     }
     let ready = |c: &Candidate| c.blocked.is_none() && c.concurrency == Concurrency::Worktree;
@@ -465,9 +465,9 @@ pub fn quiet_runs(svc: &Service, home: &Path, minutes: u32) -> Result<HashMap<i6
         let mut last = card.max(run.started_at).max(session::modified(&log_path(home, run.id)).unwrap_or(0));
         // The search of the conversation reads folders, so it is only for a run that looks quiet.
         if last < limit
-            && let Some(s) = svc.last_session(SessionOwner::Run(run.id))?.filter(|s| !s.session.is_empty())
+            && let Some(s) = svc.last_session(SessionOwner::Run(run.id))?
         {
-            last = last.max(stores.last_write(&s.agent, &s.session).unwrap_or(0));
+            last = last.max(session::last_write(svc, &stores, &s)?.unwrap_or(0));
         }
         if last < limit {
             quiet.insert(run.id, last);
@@ -543,6 +543,7 @@ fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<
                 .run(id)
                 .is_ok_and(|r| !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at)
     };
+    let before = log.as_deref().map_or(0, size);
     let result = run_script(
         &script(&runs, &run_stem(id)),
         log.as_deref(),
@@ -551,6 +552,7 @@ fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<
         cancelled,
         || stop_grace(home),
     );
+    let output = log.as_deref().map(|log| failed_output(log, before, &result)).unwrap_or_default();
     let reason = match result {
         Ok(_) if timer.over() => timer.reason(),
         Ok(status) => match status.code() {
@@ -567,13 +569,40 @@ fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<
         // In a terminal, the CLI stays open and shows the limit to the human.
         if run.headless
             && !timer.over()
-            && let Some(until) = quota::limit_until(&stores, &s.agent, &s.session)
+            && let Some(until) = quota::limit_until(&stores, &s.agent, &session_id(svc, s.owner)?, &output)
             && svc.wait_for_limit(id, run.started_at, until)?
         {
             return Ok(());
         }
     }
     svc.end_run_from(id, Some(run.started_at), &reason)
+}
+
+/// The ID of the last conversation. Some CLIs have it only after `session::finish`.
+fn session_id(svc: &Service, owner: SessionOwner) -> Result<String, Error> {
+    Ok(svc.last_session(owner)?.map(|s| s.session).unwrap_or_default())
+}
+
+fn size(file: &Path) -> u64 {
+    std::fs::metadata(file).map_or(0, |m| m.len())
+}
+
+/// The bytes that `failed_output` reads at the end of a log. An error can have a long stack trace.
+const ERROR_BYTES: u64 = 64 * 1024;
+
+/// The end of the text that a failed agent wrote after the first `before` bytes of its log. An older
+/// start of the run can have an old error. Empty when the agent ended well: its answer can also have such a text.
+fn failed_output(log: &Path, before: u64, result: &std::io::Result<ExitStatus>) -> String {
+    if !matches!(result, Ok(status) if !status.success()) {
+        return String::new();
+    }
+    let from = before.max(size(log).saturating_sub(ERROR_BYTES));
+    let mut bytes = Vec::new();
+    let read = File::open(log).and_then(|mut f| {
+        f.seek(SeekFrom::Start(from))?;
+        f.read_to_end(&mut bytes)
+    });
+    read.map_or(String::new(), |_| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Runs the script of an agent and waits for its end. With a `log`, the agent has no terminal and
@@ -657,9 +686,11 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     let log = schedule_log_path(home, id);
     let timer = WorkTimer::new(work_limit(svc, &run.project)?);
     let cancelled = || timer.tick(|| false) || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
+    let before = size(&log);
     let result = run_script(&script(&runs, &stem), Some(&log), &run.choice, run.folder.as_deref(), cancelled, || {
         stop_grace(home)
     });
+    let output = failed_output(&log, before, &result);
     let mut error = match result {
         Ok(_) if timer.over() => Some(timer.reason()),
         Ok(status) if status.success() => None,
@@ -675,10 +706,11 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
         // The run does not start again (rule 23), but the other agents of this CLI wait.
         if error.is_some()
             && !timer.over()
-            && let Some(until) = quota::limit_until(&stores, &s.agent, &s.session)
+            && let Some(until) = quota::limit_until(&stores, &s.agent, &session_id(svc, s.owner)?, &output)
         {
-            svc.set_agent_limit(&s.agent, until)?;
-            error = Some(limit_text(&s.agent, until));
+            let key = run.choice.limit_key();
+            svc.set_agent_limit(&key, until)?;
+            error = Some(limit_text(&key, until));
         }
     }
     svc.end_schedule_run(id, error.as_deref())
@@ -781,6 +813,44 @@ mod tests {
         .unwrap();
         svc.settle_runs(|_| false).unwrap();
         assert!(!svc.wait_for_limit(run.id, started, until).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_output_of_a_failed_agent_gives_its_limit() {
+        let dir = std::env::temp_dir().join(format!("kartaro-output-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(runs_dir(&dir)).unwrap();
+        let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+        svc.create_project("api", "API").unwrap();
+        svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+        let agent = |model: &str| AgentChoice { model: model.into(), ..AgentChoice::of("agy") };
+        let work = crate::Rule { enabled: true, headless: true, choice: agent("m1"), ..Default::default() };
+        let wf = crate::Workflow { work, concurrency: Concurrency::Parallel, ..Default::default() };
+        svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+        for model in ["m1", "m1", "m2"] {
+            let task =
+                svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() });
+            let other = crate::TaskUpdate { agent: Some(Some(agent(model))), ..Default::default() };
+            svc.update_task(&Actor::Human, &task.unwrap().reference, other).unwrap();
+        }
+        let config = Config::default();
+        let c = queue(&svc, "api", &config).unwrap().remove(0);
+        let run = svc.claim_run(&c, &config).unwrap().unwrap();
+        session::prepare(&mut svc, SessionOwner::Run(run.id), "agy", "agy -p {prompt}", RunMode::Headless, &dir, false)
+            .unwrap();
+        // The text of an older start does not count.
+        std::fs::write(log_path(&dir, run.id), "quota reached. Resets in 90h.\n").unwrap();
+        let text = "echo 'AGY_ERROR: {\"short_error\":\"Individual quota reached. Resets in 1h0m5s.\"}' >&2; exit 3\n";
+        std::fs::write(script(&runs_dir(&dir), &run_stem(run.id)), text).unwrap();
+        exec_run(&mut svc, &dir, run.id, Duration::ZERO).unwrap();
+        let run = svc.run(run.id).unwrap();
+        assert_eq!(run.state, RunState::Queued);
+        assert!(run.reason.starts_with("agy m1: usage limit until "), "{}", run.reason);
+        assert!(run.resume_at.is_some_and(|at| at < crate::now() + 3700));
+        // The other model has its own limit.
+        let blocked: Vec<bool> = queue(&svc, "api", &config).unwrap().iter().map(|c| c.blocked.is_some()).collect();
+        assert_eq!(blocked, [true, true, false]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -444,7 +444,7 @@ impl Service {
         for run in load_runs(&tx, NEXT, project.id)? {
             let choice = config.resolve(run.choice.clone(), RunMode::Headless);
             let sql = "SELECT EXISTS (SELECT 1 FROM agent_limits WHERE agent = ?1 AND until > ?2)";
-            if !tx.query_row(sql, params![choice.agent, now()], |r| r.get::<_, bool>(0))? {
+            if !tx.query_row(sql, params![choice.limit_key(), now()], |r| r.get::<_, bool>(0))? {
                 next = Some((run, choice));
                 break;
             }
