@@ -4,8 +4,9 @@
 //!
 //! - Processes: `spawn_tree`, `ask_tree_to_stop`, `kill_tree`, `tree_alive`, `process_running`,
 //!   `command_of`, `all_commands`. A process tree is an agent or a check with all its children.
-//! - Shell: `shell_command`, `quote`, `script_text`, `script_path`, `script_program`, `login_shell_path`.
-//! - Files: `user_home`, `env_path`, `is_executable`, `make_executable`.
+//! - Shell: `shell_command`, `quote`, `script_text`, `script_path`, `script_program`, `login_shell_path`,
+//!   `shell_ready`, `use_shell`.
+//! - Files: `user_home`, `env_path`, `program_in`, `make_executable`, `real_path`, `root_dir`.
 //! - `ipc`: the connection to the GUI.
 //! - Desktop: `open_terminal`, `TERMINAL_APPS`, `OPTIONAL_PROGRAMS`.
 //! - `ChangeSignal`: the signal of a write in the data folder.
@@ -14,8 +15,11 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod posix_script;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(target_os = "linux")]
 pub use linux::*;
@@ -23,6 +27,8 @@ pub use linux::*;
 pub use macos::*;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use unix::*;
+#[cfg(target_os = "windows")]
+pub use windows::*;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 compile_error!("Kartaro has no `platform` module for this system. See crates/core/src/platform/mod.rs.");

@@ -5,24 +5,17 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use super::super::DEFAULT_SHELL;
+pub(crate) use super::super::posix_script::quote;
+use super::super::{DEFAULT_SHELL, posix_script};
+use crate::config::WindowsShell;
 use crate::connect::output_with_limit;
-use crate::run::{RunRequest, command_line, pid_file};
+use crate::run::RunRequest;
 
 /// The command that runs `text` with the shell.
 pub fn shell_command(text: &str) -> Command {
     let mut command = Command::new("sh");
     command.args(["-c", text]);
     command
-}
-
-/// Quotes a shell word when it has characters that are not plain.
-pub(crate) fn quote(word: &str) -> String {
-    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@+".contains(c)) {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
 }
 
 /// The script with the name `stem` in the folder `runs`.
@@ -37,40 +30,16 @@ pub fn script_program(script: &Path) -> (String, Vec<String>) {
 
 /// The text of the script that runs the agent.
 pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
-    let mut text = String::from("#!/bin/sh\n");
-    text += &format!("export PATH={}\n", quote(login_shell_path()));
-    // The agent and `kartaro log` must open the same board as the GUI.
-    if let Some(home) = std::env::var_os("KARTARO_HOME") {
-        text += &format!("export KARTARO_HOME={}\n", quote(&home.to_string_lossy()));
-    }
-    text += &format!("cd {} || exit 1\n", quote(&req.repo.to_string_lossy()));
-    // Do not trap a signal here: a closed terminal must stop the script and the agent.
-    let pid_file = req.session.map(|id| quote(&pid_file(req.runs, id).to_string_lossy()));
-    if let Some(file) = &pid_file {
-        text += &format!("echo $$ > {file}\n");
-    }
-    let command = command_line(req.template, req.prompt);
-    match log {
-        None => text += &format!("{command}\n"),
-        Some(log) => {
-            let log = log.to_string_lossy();
-            text += &format!("{command} < /dev/null > {} 2>&1\n", quote(&log));
-            text += "code=$?\n";
-            text += &format!(
-                "{} log {} {}\"$code\"{}\n",
-                quote(&req.exe.to_string_lossy()),
-                quote(req.reference),
-                quote(&format!("run of {} ended (exit ", req.bin)),
-                quote(&format!("), log: {log}"))
-            );
-        }
-    }
-    if let (Some(id), Some(file)) = (req.session, pid_file) {
-        text += &format!("rm -f {file}\n");
-        text += &format!("{} session-end {id} > /dev/null 2>&1\n", quote(&req.exe.to_string_lossy()));
-    }
-    text
+    posix_script::text(req, log, Some(login_shell_path()), "$$")
 }
+
+/// `Ok` when the shell of the agents and of the checks exists. A Unix system always has `sh`.
+pub(crate) fn shell_ready() -> Result<(), String> {
+    Ok(())
+}
+
+/// The choice of the shell is only for Windows.
+pub fn use_shell(_: WindowsShell) {}
 
 static LOGIN_PATH: OnceLock<String> = OnceLock::new();
 

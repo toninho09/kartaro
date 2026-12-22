@@ -4,7 +4,7 @@
 //! remote (`github.com/acme/api`) or, without a remote, `path:/abs/dir`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{MAIN_SEPARATOR, Path};
 use std::process::Command;
 
 use crate::Error;
@@ -12,6 +12,7 @@ use crate::diff;
 use crate::model::{
     CodeCommit, CodeFile, CodeImage, CodeSnapshot, CodeSpec, MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES,
 };
+use crate::platform;
 use crate::service::guess_mime;
 
 /// The limit of the patch of one code round: 2 MB (M-21).
@@ -40,7 +41,7 @@ pub fn identities(dir: &Path) -> Vec<String> {
     }
     let root = git(dir, &["rev-parse", "--show-toplevel"])
         .map(|s| s.trim().to_string())
-        .or_else(|| dir.canonicalize().ok().map(|p| p.display().to_string()));
+        .or_else(|| platform::real_path(dir).ok().map(|p| p.display().to_string().replace(MAIN_SEPARATOR, "/")));
     if let Some(root) = root {
         out.push(format!("path:{root}"));
     }
@@ -417,8 +418,8 @@ pub fn normalize_remote(url: &str) -> String {
     if let Some(i) = s.find("://") {
         s = s[i + 3..].to_string();
     } else if let Some((host, path)) = s.split_once(':') {
-        // scp-like syntax: user@host:path
-        if !host.contains('/') {
+        // scp-like syntax: user@host:path. One letter is a drive of Windows, for example `C:/repo`.
+        if !host.contains('/') && host.len() > 1 {
             s = format!("{host}/{path}");
         }
     }

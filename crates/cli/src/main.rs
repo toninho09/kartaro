@@ -288,6 +288,9 @@ fn main() -> Result<()> {
     let started = Instant::now();
     let cli = Cli::parse();
     let path = db::default_db_path();
+    if let Ok(config) = kartaro_core::config::read(&db::home_dir()) {
+        kartaro_core::platform::use_shell(config.windows.shell);
+    }
     match cli.command {
         None => {
             #[allow(unused_mut)]

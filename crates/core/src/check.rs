@@ -101,6 +101,9 @@ pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
 /// The same as `run`, but `stop` ends the command. Then the result is `None`.
 pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool) -> Option<CheckOutcome> {
     let start = Instant::now();
+    if let Err(e) = platform::shell_ready() {
+        return Some(error_outcome(format!("cannot start the check: {e}")));
+    }
     let (reader, writer) = match std::io::pipe() {
         Ok(pipe) => pipe,
         Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),

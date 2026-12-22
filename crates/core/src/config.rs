@@ -7,7 +7,7 @@ use crate::prompts::PromptKind;
 use serde::{Deserialize, Serialize};
 
 use crate::workflow::AgentChoice;
-use crate::{Error, Status, session};
+use crate::{Error, Status, platform, session};
 
 const FILE: &str = "config.toml";
 
@@ -449,6 +449,7 @@ impl Default for Config {
             prompts: BTreeMap::new(),
             agent_commands: HashMap::new(),
             agent_defaults: BTreeMap::new(),
+            windows: WindowsConfig::default(),
         }
     }
 }
@@ -494,6 +495,43 @@ pub struct Config {
     /// The options per CLI, for example `[agent_defaults.claude]` (P-44).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agent_defaults: BTreeMap<String, AgentDefaults>,
+    /// The options that only Windows uses. The other systems keep them.
+    #[serde(default, skip_serializing_if = "WindowsConfig::is_default")]
+    pub windows: WindowsConfig,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowsConfig {
+    /// The shell of the agents and of the checks (A-28).
+    pub shell: WindowsShell,
+}
+
+impl WindowsConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A shell of Windows. `cmd.exe` is not in the list: a prompt with more than one line does not pass.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowsShell {
+    #[default]
+    GitBash,
+    Powershell,
+}
+
+impl WindowsShell {
+    pub const ALL: [WindowsShell; 2] = [WindowsShell::GitBash, WindowsShell::Powershell];
+
+    /// The text of the button in Settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowsShell::GitBash => "Git Bash",
+            WindowsShell::Powershell => "PowerShell 7",
+        }
+    }
 }
 
 /// The options of one agent CLI when the user selects nothing else (P-44). An empty text: the CLI decides.
@@ -749,7 +787,7 @@ pub fn load(dir: &Path) -> Result<Config, Error> {
 }
 
 /// Reads `config.toml` in `dir` and changes no file. No file gives the defaults.
-pub(crate) fn read(dir: &Path) -> Result<Config, String> {
+pub fn read(dir: &Path) -> Result<Config, String> {
     let text = match std::fs::read_to_string(path(dir)) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
@@ -792,12 +830,25 @@ pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
             f.sync_all()
         })
         .and_then(|_| std::fs::rename(&tmp, &file))
-        .map_err(|e| Error::Invalid(format!("{}: {e}", file.display())))
+        .map_err(|e| Error::Invalid(format!("{}: {e}", file.display())))?;
+    platform::use_shell(cfg.windows.shell);
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_windows_shell_is_optional() {
+        let cfg: Config = toml::from_str("").unwrap();
+        assert_eq!(cfg.windows.shell, WindowsShell::GitBash);
+        assert!(!toml::to_string(&cfg).unwrap().contains("windows"));
+        let cfg: Config = toml::from_str("[windows]\nshell = \"powershell\"\n").unwrap();
+        assert_eq!(cfg.windows.shell, WindowsShell::Powershell);
+        assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+        assert_eq!(WindowsShell::ALL.map(WindowsShell::label), ["Git Bash", "PowerShell 7"]);
+    }
 
     #[test]
     fn agent_prompts_with_and_without_section() {

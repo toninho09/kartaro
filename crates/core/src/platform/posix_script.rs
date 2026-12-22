@@ -1,0 +1,54 @@
+//! The script of an agent for a POSIX shell: `sh` on macOS and Linux, Git Bash on Windows.
+
+use std::path::Path;
+
+use crate::run::{RunRequest, command_line, pid_file};
+
+/// Quotes a shell word when it has characters that are not plain.
+pub(crate) fn quote(word: &str) -> String {
+    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@+".contains(c)) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// The text of the script that runs the agent. `path` is the PATH for the agent; `None` keeps the PATH of
+/// the process. `pid` is the shell text that gives the process ID of the script.
+pub(crate) fn text(req: &RunRequest, log: Option<&Path>, path: Option<&str>, pid: &str) -> String {
+    let mut text = String::from("#!/bin/sh\n");
+    if let Some(path) = path {
+        text += &format!("export PATH={}\n", quote(path));
+    }
+    // The agent and `kartaro log` must open the same board as the GUI.
+    if let Some(home) = std::env::var_os("KARTARO_HOME") {
+        text += &format!("export KARTARO_HOME={}\n", quote(&home.to_string_lossy()));
+    }
+    text += &format!("cd {} || exit 1\n", quote(&req.repo.to_string_lossy()));
+    // Do not trap a signal here: a closed terminal must stop the script and the agent.
+    let pid_file = req.session.map(|id| quote(&pid_file(req.runs, id).to_string_lossy()));
+    if let Some(file) = &pid_file {
+        text += &format!("echo {pid} > {file}\n");
+    }
+    let command = command_line(req.template, req.prompt);
+    match log {
+        None => text += &format!("{command}\n"),
+        Some(log) => {
+            let log = log.to_string_lossy();
+            text += &format!("{command} < /dev/null > {} 2>&1\n", quote(&log));
+            text += "code=$?\n";
+            text += &format!(
+                "{} log {} {}\"$code\"{}\n",
+                quote(&req.exe.to_string_lossy()),
+                quote(req.reference),
+                quote(&format!("run of {} ended (exit ", req.bin)),
+                quote(&format!("), log: {log}"))
+            );
+        }
+    }
+    if let (Some(id), Some(file)) = (req.session, pid_file) {
+        text += &format!("rm -f {file}\n");
+        text += &format!("{} session-end {id} > /dev/null 2>&1\n", quote(&req.exe.to_string_lossy()));
+    }
+    text
+}

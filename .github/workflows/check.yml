@@ -88,7 +88,11 @@ jobs:
           awk --version | head -1
           pwsh --version
           where git
+      - name: Tests of core and MCP
+        run: cargo test --no-fail-fast -p kartaro-core -p kartaro-mcp
       - name: GPUI window
+        # The two results are independent.
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/probe/src"
           cp Cargo.lock "$RUNNER_TEMP/probe/"
@@ -116,8 +120,12 @@ jobs:
           fn main() {
               gpui_platform::application().run(|cx: &mut App| {
                   gpui_component::init(cx);
-                  cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Probe)).expect("window");
-                  println!("probe: window open");
+                  let window = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Probe));
+                  cx.spawn(async move |_| {
+                      window.await.expect("window");
+                      println!("probe: window open");
+                  })
+                  .detach();
               });
           }
           RUST

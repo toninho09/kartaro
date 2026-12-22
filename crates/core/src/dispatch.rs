@@ -179,6 +179,7 @@ impl Dispatcher {
         };
         let runs = runs_dir(&self.home);
         let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
+        platform::shell_ready().map_err(|e| io(std::io::Error::other(e)))?;
         std::fs::create_dir_all(&runs).map_err(io)?;
         let owner = SessionOwner::Run(run.id);
         // The answer of the human or "Continue": the agent keeps its conversation when it has one.
@@ -234,6 +235,7 @@ impl Dispatcher {
         svc.set_schedule_run_folder(run.id, &repo)?;
         let runs = runs_dir(&self.home);
         let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
+        platform::shell_ready().map_err(|e| io(std::io::Error::other(e)))?;
         std::fs::create_dir_all(&runs).map_err(io)?;
         let mode = RunMode::Headless;
         let agent = &run.choice.agent;

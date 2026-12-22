@@ -164,6 +164,7 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
         return Err(Error::Invalid("a headless run needs a prompt".into()));
     }
     let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
+    platform::shell_ready().map_err(|e| io(std::io::Error::other(e)))?;
     std::fs::create_dir_all(req.runs).map_err(io)?;
     // Two starts can come in the same second, so the time is not sufficient.
     static STARTS: AtomicU32 = AtomicU32::new(1);

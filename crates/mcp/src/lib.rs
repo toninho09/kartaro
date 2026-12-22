@@ -952,10 +952,8 @@ mod tests {
     #[test]
     fn focus_reads_the_reply_line() {
         use std::io::{BufRead, BufReader, Write};
-        use std::os::unix::net::UnixListener;
         let path = std::env::temp_dir().join(format!("kartaro-test-focus-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).unwrap();
+        let listener = kartaro_core::platform::ipc::bind(&path).unwrap();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut line = String::new();

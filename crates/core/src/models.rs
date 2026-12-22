@@ -43,7 +43,7 @@ pub fn models(config: &Config, bin: &str) -> Result<Vec<String>, Error> {
         return Ok(CLAUDE_MODELS.map(String::from).to_vec());
     }
     match model_command(bin) {
-        Some((args, parse)) => Ok(parse(&ask(bin, args, Path::new("/"))?)),
+        Some((args, parse)) => Ok(parse(&ask(bin, args, &platform::root_dir())?)),
         None => Ok(config.agent_defaults.get(bin).map(|d| d.models.clone()).unwrap_or_default()),
     }
 }
@@ -70,7 +70,7 @@ pub fn profiles(bin: &str, folder: &Path) -> Result<Vec<String>, Error> {
 
 /// The major version of OpenCode. It updates itself, so each call asks (0.05 s). 0 = not known.
 pub(crate) fn opencode_major() -> u32 {
-    ask("opencode", &["--version"], Path::new("/")).map_or(0, |text| major(&text))
+    ask("opencode", &["--version"], &platform::root_dir()).map_or(0, |text| major(&text))
 }
 
 /// The first number of a text such as `opencode v2.6.6` or `1.19.5`.

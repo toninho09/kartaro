@@ -69,6 +69,9 @@ pub fn run(home: &Path, path: &str) -> Vec<Finding> {
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).into())));
+    if let Err(e) = platform::shell_ready() {
+        list.push(found(Level::Error, "shell", e, "the agents and the checks need it"));
+    }
     for (bin, what) in platform::OPTIONAL_PROGRAMS {
         list.push(match connect::find_on_path(bin, path) {
             Some(_) => found(Level::Ok, bin, "installed", ""),
@@ -223,8 +226,11 @@ fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Findi
             let agent = config.resolve(rule.choice.clone(), mode).agent;
             let command = config.command_for(&agent, mode);
             let bin = command.split(' ').next().unwrap_or_default();
-            let exists =
-                if bin.contains('/') { Path::new(bin).is_file() } else { connect::find_on_path(bin, path).is_some() };
+            let exists = if bin.contains(std::path::is_separator) {
+                Path::new(bin).is_file()
+            } else {
+                connect::find_on_path(bin, path).is_some()
+            };
             if !exists {
                 let detail = format!("the rule {} needs {bin}, which is not installed", kind.as_str());
                 list.push(found(Level::Error, &name, detail, "install it, or select a different agent"));
@@ -310,14 +316,14 @@ mod tests {
 
     #[test]
     fn it_looks_at_the_agents_the_backups_and_the_repositories() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = home("setup");
         let (bin, repo) = (dir.join("bin"), dir.join("repo"));
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(&repo).unwrap();
         for name in ["claude", "codex"] {
-            std::fs::write(bin.join(name), "").unwrap();
-            std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+            let program = bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            std::fs::write(&program, "").unwrap();
+            platform::make_executable(&program).unwrap();
         }
         assert!(Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().unwrap().success());
         let file = dir.join("kartaro.db");

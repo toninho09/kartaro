@@ -10,7 +10,7 @@ use crate::platform::{self, quote};
 
 /// The path of this program for a config file or a new process.
 pub fn kartaro_exe() -> std::io::Result<PathBuf> {
-    let exe = std::env::current_exe()?.canonicalize()?;
+    let exe = platform::real_path(&std::env::current_exe()?)?;
     Ok(appimage(&exe, std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")).unwrap_or(exe))
 }
 
@@ -254,8 +254,7 @@ fn status_toml(text: &str) -> ConnectState {
 pub fn find_on_path(bin: &str, path: &str) -> Option<PathBuf> {
     std::env::split_paths(path)
         .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join(bin))
-        .find(|candidate| platform::is_executable(candidate))
+        .find_map(|dir| platform::program_in(&dir, bin))
 }
 
 /// Runs `command` and returns its output. A command that runs longer than `limit` stops,
