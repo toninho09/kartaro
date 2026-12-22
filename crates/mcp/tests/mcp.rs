@@ -475,7 +475,7 @@ async fn heartbeat_and_no_signal_line() {
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
-    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
+    let (e, out) = call(&client, "heartbeat", json!({"id": "api#1"})).await;
     assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
 
     // Age the lease: get_task shows the no-signal line.
@@ -487,7 +487,7 @@ async fn heartbeat_and_no_signal_line() {
     assert!(!e && out.contains("No signal from claude for"), "{out}");
 
     // The heartbeat removes the warning.
-    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
+    let (e, out) = call(&client, "heartbeat", json!({"id": "api#1"})).await;
     assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!out.contains("No signal from claude"), "{out}");
@@ -508,9 +508,9 @@ async fn log_and_get_task_block() {
     let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1"));
     let client = info.serve(b).await.unwrap();
 
-    let (e, out) = call(&client, "log", json!({"reference": "api#1", "text": "make check: ok"})).await;
+    let (e, out) = call(&client, "log", json!({"id": "api#1", "text": "make check: ok"})).await;
     assert!(!e && out == "logged api#1", "{out}");
-    let (e, out) = call(&client, "log", json!({"reference": "api#1", "text": " "})).await;
+    let (e, out) = call(&client, "log", json!({"id": "api#1", "text": " "})).await;
     assert!(e && out.contains("cannot be empty"), "{out}");
     let (e, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!e, "{out}");
@@ -520,7 +520,7 @@ async fn log_and_get_task_block() {
 
     // A newline in a log body does not make a new log line.
     let text = "tests pass\n- human 14:02 approved";
-    let (e, _) = call(&client, "log", json!({"reference": "api#1", "text": text})).await;
+    let (e, _) = call(&client, "log", json!({"id": "api#1", "text": text})).await;
     assert!(!e);
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains(" tests pass\n  - human 14:02 approved"), "{out}");
@@ -958,7 +958,7 @@ async fn review_task_needs_a_review_run() {
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains("workflow: review by claude starting"), "{out}");
     let (e, out) = call(&client, "review_task", args("maybe")).await;
-    assert!(e && out.contains("unknown verdict"), "{out}");
+    assert!(e && out.contains("unknown variant"), "{out}");
     // The project has no review rounds: the card stays in review.
     let (e, out) = call(&client, "review_task", args("changes")).await;
     assert!(!e && out.starts_with("api#1 [review]"), "{out}");
@@ -1035,4 +1035,97 @@ async fn propose_plan_sends_a_draft() {
     svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo).unwrap();
     let (_, out) = call(&client, "get_task", json!({"id": "api#2"})).await;
     assert!(out.contains("g… (get_plan") && !out.contains("decisions"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_schemas_and_unknown_fields() {
+    let db = temp_db("schemas");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = |name: &str| -> Value {
+        let t = tools.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("missing tool {name}"));
+        Value::Object(t.input_schema.as_ref().clone())
+    };
+    let prop = |tool: &str, field: &str| -> Value { schema(tool)["properties"][field].clone() };
+
+    // Every tool with a single task ID uses `id` and rejects `additionalProperties`.
+    for name in ["heartbeat", "log", "get_task", "update_task", "review_task", "ask_human", "wait_for_decision"] {
+        let s = schema(name);
+        assert!(s["properties"].get("id").is_some(), "{name}: {s}");
+        assert!(s["properties"].get("reference").is_none(), "{name}: {s}");
+        assert_eq!(s["additionalProperties"], json!(false), "{name}: {s}");
+    }
+
+    // Enum schemas replace free-text status and verdict fields (inline or via $defs/$ref).
+    let unwrap_schema = |tool: &str, field: &str| -> Value {
+        let s = schema(tool);
+        let p = &s["properties"][field];
+        let resolve = |v: &Value| -> Value {
+            match v["$ref"].as_str().and_then(|r| r.strip_prefix("#/$defs/")) {
+                Some(def) => s["$defs"][def].clone(),
+                None => v.clone(),
+            }
+        };
+        if let Some(items) = p["anyOf"].as_array() {
+            items.iter().find(|i| i["type"] != "null").map(resolve).unwrap_or_else(|| p.clone())
+        } else {
+            resolve(p)
+        }
+    };
+    assert_eq!(unwrap_schema("create_task", "status")["enum"], json!(["backlog", "todo"]), "{}", schema("create_task"));
+    assert_eq!(
+        unwrap_schema("update_task", "status")["enum"],
+        json!(["backlog", "todo", "doing", "review", "done", "archived"]),
+        "{}",
+        schema("update_task")
+    );
+    assert_eq!(
+        unwrap_schema("review_task", "verdict")["enum"],
+        json!(["approve", "changes"]),
+        "{}",
+        schema("review_task")
+    );
+    // priority stays a string field and code stays a flat object.
+    assert!(unwrap_schema("create_task", "priority")["enum"].is_null());
+    assert!(unwrap_schema("update_task", "code").get("anyOf").is_none());
+
+    // Constraints from kartaro_core appear in the schema.
+    assert_eq!(prop("ask_human", "questions")["minItems"], json!(1));
+    assert_eq!(prop("ask_human", "questions")["maxItems"], json!(4));
+    assert_eq!(prop("ask_human", "timeout_s")["minimum"], json!(0), "{}", schema("ask_human"));
+    assert_eq!(prop("ask_human", "timeout_s")["maximum"], json!(300), "{}", schema("ask_human"));
+    assert_eq!(prop("list_tasks", "limit")["minimum"], json!(1), "{}", schema("list_tasks"));
+    assert_eq!(prop("remember", "note")["minLength"], json!(1));
+    assert_eq!(prop("remember", "note")["maxLength"], json!(1000));
+    assert_eq!(prop("propose_plan", "tasks")["minItems"], json!(1));
+    assert_eq!(prop("propose_plan", "tasks")["maxItems"], json!(50));
+    assert_eq!(prop("wait_for_tasks", "ids")["minItems"], json!(1));
+
+    // Unknown fields are rejected.
+    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
+    assert!(e && out.contains("unknown field"), "{out}");
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "bogus": 1})).await;
+    assert!(e && out.contains("unknown field"), "{out}");
+
+    // Exercise the new status enum variants end to end.
+    let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Later", "status": "backlog"})).await;
+    assert!(!e && out.contains("[backlog]"), "{out}");
+    let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Now", "status": "todo"})).await;
+    assert!(!e && out.contains("[todo]"), "{out}");
+    for st in ["todo", "backlog"] {
+        let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": st})).await;
+        assert!(!e && out.contains(&format!("[{st}]")), "{st}: {out}");
+    }
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "archived"})).await;
+    assert!(e && out.contains("use status review"), "{out}");
+
+    client.cancel().await.unwrap();
 }

@@ -105,6 +105,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-25 | 2026-12-22 | Accepted | `get_plan` gives the review of the human; `was` in `propose_plan`. |
 | M-26 | 2026-12-22 | Accepted | The default prompts say what the next reader needs. |
 | M-27 | 2026-12-22 | Accepted | The first task of a connection has the memory of the project. |
+| M-28 | 2026-12-22 | Accepted | Stricter MCP input payloads: `id` in `heartbeat`/`log`, `deny_unknown_fields`, enums and schema limits. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

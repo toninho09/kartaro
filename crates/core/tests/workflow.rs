@@ -427,10 +427,11 @@ fn a_cancel_stops_a_headless_agent_and_its_children() {
     process.join().unwrap();
     assert!(start.elapsed().as_secs() < 30, "the agent did not stop");
     assert_eq!(state(&s, &run), RunState::Cancelled);
-    // `kill -0` fails when the process does not exist. The system can need a moment to collect it.
+    // The system can need a moment to collect it. A zombie is already stopped.
+    let pid: u32 = pid.parse().unwrap();
     let gone = (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        !Command::new("kill").args(["-0", &pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
+        !kartaro_core::check::process_running(pid)
     });
     assert!(gone, "the child of the agent still runs");
     let _ = std::fs::remove_dir_all(&dir);

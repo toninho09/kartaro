@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Error, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step,
-    TaskUpdate, Verdict, WaitEnd, check, parse_priority, repo,
+    Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
+    MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
+    Verdict, WaitEnd, check, parse_priority, plan::MAX_SUMMARY_BYTES, repo,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
@@ -45,21 +46,84 @@ pub struct KartaroMcp {
     remembered: Arc<Mutex<HashSet<i64>>>,
 }
 
+/// Status accepted when creating a task.
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CreateStatusArg {
+    Backlog,
+    Todo,
+}
+
+impl From<CreateStatusArg> for Status {
+    fn from(s: CreateStatusArg) -> Self {
+        match s {
+            CreateStatusArg::Backlog => Status::Backlog,
+            CreateStatusArg::Todo => Status::Todo,
+        }
+    }
+}
+
+/// Status accepted when updating a task (`awaiting_human` requires `ask_human`).
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStatusArg {
+    Backlog,
+    Todo,
+    Doing,
+    Review,
+    Done,
+    Archived,
+}
+
+impl From<UpdateStatusArg> for Status {
+    fn from(s: UpdateStatusArg) -> Self {
+        match s {
+            UpdateStatusArg::Backlog => Status::Backlog,
+            UpdateStatusArg::Todo => Status::Todo,
+            UpdateStatusArg::Doing => Status::Doing,
+            UpdateStatusArg::Review => Status::Review,
+            UpdateStatusArg::Done => Status::Done,
+            UpdateStatusArg::Archived => Status::Archived,
+        }
+    }
+}
+
+/// Verdict accepted by `review_task`.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictArg {
+    Approve,
+    Changes,
+}
+
+impl From<VerdictArg> for Verdict {
+    fn from(v: VerdictArg) -> Self {
+        match v {
+            VerdictArg::Approve => Verdict::Approve,
+            VerdictArg::Changes => Verdict::Changes,
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RememberArgs {
     /// One decision or rule, at most 1000 characters. Say when it applies.
+    #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
     pub note: String,
     /// Project key. Leave empty for the current repo.
     pub project: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MemoryArgs {
     /// Project key. Leave empty for the current repo.
     pub project: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NextArgs {
     /// Search that limits the claim. Examples: `tag:auth`, `priority:<=P1`, `is:mine`. Empty = any ready task.
     pub query: Option<String>,
@@ -68,12 +132,14 @@ pub struct NextArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ListArgs {
     /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `owner:claude`, `tag:a OR tag:b`, `updated:<7d`, free text. Empty = open tasks.
     pub query: Option<String>,
     /// Project key. Leave empty for the current repo. Use `*` for all projects.
     pub project: Option<String>,
     /// Maximum number of tasks in the reply. The default is 200.
+    #[schemars(range(min = 1))]
     pub limit: Option<usize>,
 }
 
@@ -81,38 +147,39 @@ pub struct ListArgs {
 const LIST_LIMIT: usize = 200;
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct IdArg {
     /// Task ID, for example `api#12`.
     pub id: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct HeartbeatArgs {
-    /// Task ID, for example `api#12`.
-    pub reference: String,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LogArgs {
     /// Task ID, for example `api#12`.
-    pub reference: String,
+    pub id: String,
     /// One short line of work, for example `make check: ok`.
+    #[schemars(length(min = 1))]
     pub text: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateArgs {
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub title: String,
     /// Markdown.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub description: Option<String>,
     pub tags: Option<Vec<String>>,
     /// P0 (highest) to P3. Empty counts as P2.
     pub priority: Option<String>,
     /// `todo` (default) or `backlog`.
-    pub status: Option<String>,
+    pub status: Option<CreateStatusArg>,
     /// Task IDs this task waits on, for example `["api#3"]`.
     pub waits_on: Option<Vec<String>>,
     /// The checklist steps.
+    #[schemars(length(max = MAX_STEPS))]
     pub steps: Option<Vec<StepArg>>,
     /// The parent task, for example `api#3`. The new task is a subtask of it.
     pub parent: Option<String>,
@@ -121,25 +188,32 @@ pub struct CreateArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PlanArgs {
     /// The number of the plan from your prompt.
     pub plan: i64,
     /// The decisions and the limits that all the tasks must follow, at most 4 KiB. Each task shows them. Empty keeps the last text.
+    #[schemars(length(max = MAX_SUMMARY_BYTES))]
     pub summary: Option<String>,
     /// The whole plan, in the order of the work: 1 to 50 tasks.
+    #[schemars(length(min = 1, max = MAX_PLAN_ITEMS))]
     pub tasks: Vec<PlanTaskArg>,
 }
 
 /// One task of a plan.
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PlanTaskArg {
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub title: String,
     /// Markdown: what to do and how to check it.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub description: Option<String>,
     pub tags: Option<Vec<String>>,
     /// P0 (highest) to P3. Empty counts as P2.
     pub priority: Option<String>,
     /// The checklist steps.
+    #[schemars(length(max = MAX_STEPS))]
     pub steps: Option<Vec<String>>,
     /// The positions in this list of the tasks that must finish first, for example `[1, 2]`.
     pub waits_on: Option<Vec<usize>>,
@@ -148,6 +222,7 @@ pub struct PlanTaskArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GetPlanArgs {
     /// The number of the plan from your prompt.
     pub plan: i64,
@@ -155,6 +230,7 @@ pub struct GetPlanArgs {
 
 /// One step of the checklist of a task.
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct StepArg {
     pub text: String,
     /// `true` when the step is done.
@@ -185,14 +261,18 @@ impl From<StepArg> for Step {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateArgs {
     /// Task ID, for example `api#12`.
     pub id: String,
     /// backlog, todo, doing, review, done, archived. `todo` gives the task back.
-    pub status: Option<String>,
+    pub status: Option<UpdateStatusArg>,
     /// Comment added in the same change. Max 16 KiB.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub comment: Option<String>,
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub title: Option<String>,
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub description: Option<String>,
     /// Replaces all tags.
     pub tags: Option<Vec<String>>,
@@ -201,6 +281,7 @@ pub struct UpdateArgs {
     /// Replaces all dependencies.
     pub waits_on: Option<Vec<String>>,
     /// Replaces the whole checklist.
+    #[schemars(length(max = MAX_STEPS))]
     pub steps: Option<Vec<StepArg>>,
     /// The parent task, for example `api#3`. An empty text removes the parent.
     pub parent: Option<String>,
@@ -214,13 +295,17 @@ pub struct UpdateArgs {
 
 /// The code of a task: give `commits`, or `branch` with `base`, or `none: true`.
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CodeArg {
     /// Only the commits of this task (SHAs, oldest or newest first). Use it when the branch has
     /// other work.
+    #[schemars(length(min = 1))]
     pub commits: Option<Vec<String>>,
     /// A branch whose commits after `base` are all the work of this task.
+    #[schemars(length(min = 1))]
     pub branch: Option<String>,
     /// The base of `branch`, for example `main`. Needed with `branch`.
+    #[schemars(length(min = 1))]
     pub base: Option<String>,
     /// `true` when the task has no code (docs, research).
     pub none: Option<bool>,
@@ -243,41 +328,52 @@ impl CodeArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewArgs {
     /// Task ID, for example `api#12`.
     pub id: String,
     /// `approve` or `changes`.
-    pub verdict: String,
+    pub verdict: VerdictArg,
     /// The result of the review. For each problem, give the file, the line and what to change.
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub comment: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AskArgs {
     /// Task ID. You must own it (status doing).
     pub id: String,
     /// 1 to 4 questions. The human answers all of them at once.
+    #[schemars(length(min = 1, max = MAX_QUESTIONS))]
     pub questions: Vec<QuestionArg>,
     /// Seconds to wait for the answer, 0 to 300. 0 waits with no limit. Default 120.
+    #[schemars(range(min = 0, max = MAX_WAIT_S))]
     pub timeout_s: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct QuestionArg {
     /// Very short label, max 12 characters, for example "Auth" or "Approach".
+    #[schemars(length(max = MAX_HEADER_CHARS))]
     pub header: Option<String>,
     /// The complete question. Give the context needed to decide. End it with a question mark.
+    #[schemars(length(min = 1))]
     pub question: String,
     /// 2 to 4 choices when there are clear choices; at most 4. Put your recommended choice first.
     /// The human can always type another answer, so do not add an "Other" choice.
+    #[schemars(length(max = MAX_OPTIONS))]
     pub options: Option<Vec<OptionArg>>,
     /// The human can select more than one option. Needs 2 or more options.
     pub multi_select: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OptionArg {
     /// 1 to 5 words.
+    #[schemars(length(min = 1))]
     pub label: String,
     /// What this choice means, or its trade-offs.
     pub description: Option<String>,
@@ -303,32 +399,40 @@ impl From<QuestionArg> for Question {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WaitArgs {
     /// Task ID.
     pub id: String,
     /// Seconds to wait, 0 to 300. 0 waits with no limit. Default 120.
+    #[schemars(range(min = 0, max = MAX_WAIT_S))]
     pub timeout_s: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WaitTasksArgs {
     /// Task IDs to wait on, for example `["api#3", "api#7"]`.
+    #[schemars(length(min = 1))]
     pub ids: Vec<String>,
     /// Seconds to wait, 0 to 300. 0 waits with no limit. Default 120.
+    #[schemars(range(min = 0, max = MAX_WAIT_S))]
     pub timeout_s: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateCommentArgs {
     /// Task ID, for example `api#12`.
     pub id: String,
     /// Comment ID from `get_task`, for example `3`.
     pub comment_id: i64,
     /// New text. Max 16 KiB.
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub body: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CommentIdArgs {
     /// Task ID, for example `api#12`.
     pub id: String,
@@ -337,6 +441,7 @@ pub struct CommentIdArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AttachmentArgs {
     /// Task ID, for example `api#12`.
     pub id: String,
@@ -391,10 +496,6 @@ fn replace_mine(query: &str, agent: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-fn parse_status(s: Option<&str>) -> Result<Option<Status>, String> {
-    s.map(Status::parse).transpose().map_err(err)
 }
 
 impl KartaroMcp {
@@ -623,7 +724,7 @@ impl KartaroMcp {
     #[tool(description = "Create a task in todo or backlog.")]
     async fn create_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<CreateArgs>) -> ToolResult {
         let actor = Actor::Agent(agent_name(&peer)?);
-        let status = parse_status(args.status.as_deref())?;
+        let status = args.status.map(Status::from);
         let priority = match args.priority.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(p) => Some(parse_priority(p).map_err(err)?),
@@ -658,7 +759,7 @@ impl KartaroMcp {
         let up = TaskUpdate {
             // Only a human selects the agent of a card (P-41).
             agent: None,
-            status: parse_status(args.status.as_deref())?,
+            status: args.status.map(Status::from),
             comment: args.comment,
             title: args.title,
             description: args.description,
@@ -723,7 +824,7 @@ impl KartaroMcp {
     )]
     async fn review_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ReviewArgs>) -> ToolResult {
         let actor = Actor::Agent(agent_name(&peer)?);
-        let verdict = Verdict::parse(&args.verdict).map_err(err)?;
+        let verdict = Verdict::from(args.verdict);
         self.with(|svc| Ok(format::task_line(&svc.review_task(&actor, &args.id, verdict, &args.comment)?)))
     }
 
@@ -749,10 +850,10 @@ impl KartaroMcp {
     #[tool(
         description = "Renew the lease of a task you own. Call it while you work on a long task. Without a signal for 2 hours, the task shows a no-signal warning."
     )]
-    async fn heartbeat(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<HeartbeatArgs>) -> ToolResult {
+    async fn heartbeat(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<IdArg>) -> ToolResult {
         let actor = Actor::Agent(agent_name(&peer)?);
         self.with(|svc| {
-            let t = svc.heartbeat(&actor, &args.reference)?;
+            let t = svc.heartbeat(&actor, &args.id)?;
             Ok(format::heartbeat(&t.reference))
         })
     }
@@ -763,8 +864,8 @@ impl KartaroMcp {
     async fn log(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<LogArgs>) -> ToolResult {
         let actor = Actor::Agent(agent_name(&peer)?);
         self.with(|svc| {
-            svc.add_log(&actor, &args.reference, &args.text)?;
-            Ok(format::logged(&args.reference))
+            svc.add_log(&actor, &args.id, &args.text)?;
+            Ok(format::logged(&args.id))
         })
     }
 

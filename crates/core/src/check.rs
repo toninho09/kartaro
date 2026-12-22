@@ -165,10 +165,34 @@ pub(crate) fn signal_group(pgid: u32, signal: &str) {
     let _ = Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status();
 }
 
-/// `true` while the process group `pgid` has a process.
+/// `true` when a process with the state `stat` of `ps` works. A zombie (`Z`) already ended,
+/// but it stays in the process table until its parent collects it, and `kill -0` still succeeds.
+fn working(stat: &str) -> bool {
+    !stat.starts_with('Z')
+}
+
+/// `true` while the process `pid` exists and is not a zombie.
+pub fn process_running(pid: u32) -> bool {
+    let Ok(out) = Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output() else { return true };
+    out.status.success() && String::from_utf8_lossy(&out.stdout).lines().any(|line| working(line.trim()))
+}
+
+/// `true` while the process group `pgid` has a process that is not a zombie.
 pub(crate) fn group_alive(pgid: u32) -> bool {
     let script = format!("kill -0 -- -{pgid}");
-    Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    let exists = Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    if !exists {
+        return false;
+    }
+    let Ok(out) = Command::new("ps").args(["-eo", "pgid=,stat="]).output() else { return true };
+    if !out.status.success() {
+        return true;
+    }
+    String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+        let mut cols = line.split_whitespace();
+        let (Some(g), Some(stat)) = (cols.next(), cols.next()) else { return false };
+        g.parse::<u32>().ok() == Some(pgid) && working(stat)
+    })
 }
 
 fn error_outcome(text: String) -> CheckOutcome {

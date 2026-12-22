@@ -170,3 +170,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The first `get_task` or `next_task` of each project in a connection ends with the memory. The tool `get_memory` reads it again, and `remember` suggests a note.
 - **Reason**: An agent does not always call one more tool. The text in each reply would cost tokens each time. A planner reads no task, so its prompt says to call `get_memory`.
+
+## M-28 — Stricter MCP input payloads
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: All MCP tool argument structs use `#[serde(deny_unknown_fields)]`. `heartbeat` and `log` rename `reference` to `id` (no alias). `create_task.status`, `update_task.status` and `review_task.verdict` use local schema enums (`backlog`/`todo`, the 6 statuses without `awaiting_human`, and `approve`/`changes`). The schema exposes the size and range limits from `kartaro-core` (`minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`). `maxLength` counts characters and the core counts bytes, so the core gives the final error for text that is not ASCII. `priority` stays `Option<String>`, `code` stays a flat object, `timeout_s` above 300 stays clamped to 300 (M-13), and replies stay compact text (M-04).
+- **Reason**: Agents get clear contracts and catch typos early, without breaking clients that reject `anyOf` or changing the reply format.

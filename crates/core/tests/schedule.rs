@@ -418,9 +418,9 @@ fn a_cancel_kills_an_agent_that_does_not_end() {
     thread.join().unwrap();
     assert!(cancel.elapsed() >= Duration::from_secs(1), "the agent has time to end");
     assert!(cancel.elapsed() < Duration::from_secs(20));
-    // The system can collect the process a moment later.
-    let alive = || std::process::Command::new("sh").args(["-c", &format!("kill -0 {pid} 2> /dev/null")]).status();
-    while alive().unwrap().success() {
+    // The system can collect the process a moment later. A zombie is already stopped.
+    let pid: u32 = pid.parse().unwrap();
+    while kartaro_core::check::process_running(pid) {
         assert!(cancel.elapsed() < Duration::from_secs(20), "the agent still works");
         std::thread::sleep(Duration::from_millis(20));
     }

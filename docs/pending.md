@@ -68,6 +68,8 @@ No missing items.
 
 ## Done (for reference)
 
+- Stricter MCP input payloads (2026-12-22, M-28): `deny_unknown_fields` on each tool, `id` in `heartbeat` and `log`, schema enums for `status` and `verdict`, limits of the core in the schema.
+- Zombie processes (2026-12-22): `check::group_alive` and `check::process_running` count a zombie (`Z`) as stopped. Before, a cancelled agent stayed "alive" until the parent collected it, and the tests of a cancel waited for the grace time.
 - Review fixes (2026-12-22, A-26, G-125): restore with the last IDs of the tables, safe write of the agent configs, the last merge decides the branch, cleanup with an open parent, web links only in the Markdown, column confirmations on the confirmed cards, merge dialog with git reads in the background, project move in its section, PTY dropped at the end of a terminal.
 - The other CLIs (2026-12-22, P-60): usage limits of all the CLIs, tokens of Antigravity CLI and Gemini CLI, conversations of OpenCode 2 and Gemini CLI.
 - Limits and reviews (2026-12-22, P-54 to P-59, A-25): search with `OR`, ages, `cost:` and `run:`; `kartaro doctor`; budgets; usage limits; quiet agents and the time limit; changes since the last round; resolved notes; conflicts between cards.

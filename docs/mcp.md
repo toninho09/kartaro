@@ -38,14 +38,16 @@ The handshake sends these instructions to the agent:
 | `review_task` | `id`, `verdict` (`approve`/`changes`), `comment` | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `approve` keeps the card in `review` for the human. `changes` moves it to `todo` while the project has review rounds left. |
 | `propose_plan` | `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `was?`) | `plan <id> has <n> tasks and waits for the human`. For the agent that the human started with "Plan with agent…" (M-24). Kartaro does not compare the agent name: the prompt gives the plan number. `waits_on` has positions in the list, from 1. A new call replaces the draft; `was` gives the old position of each task that stays. No card is created before the human approves. |
 | `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. An approved plan shows its final tasks. |
-| `heartbeat` | `reference` | `lease of <id> renews for 2h`. Only the owner agent. Renews the lease of the claim. |
-| `log` | `reference`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. |
+| `heartbeat` | `id` | `lease of <id> renews for 2h`. Only the owner agent. Renews the lease of the claim. |
+| `log` | `id`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`. See [Questions](#questions). |
 | `wait_for_decision` | `id`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | The answer of your last `ask_human`, at once when the human already answered. Use it also after `ask_human` ended without the answer, for example when your client ended the call. Without an answer: `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. When the human moves the task out of `awaiting_human` without an answer, the wait ends at once: `<id> left awaiting_human without an answer`. When the task has no question comment (also a task that never asked), the wait ends at once: `<id> has no question to answer`. |
 | `wait_for_tasks` | `ids`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks until all the tasks change status, or the timeout. One line per task: `api#7 doing→review` (status at the call → first new status, even if the task moves back) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait. |
 | `update_comment` | `id`, `comment_id`, `body` | Edits one of your `note` comments. Reply: `<id> comment #<n> updated`. |
 | `delete_comment` | `id`, `comment_id` | Deletes one of your `note` comments. Reply: `<id> comment #<n> deleted`. |
 | `delete_attachment` | `id`, `attachment_id` | Deletes an attachment of the task (any agent). Reply: `attachment #<n> deleted from <id>`. |
+
+The tool schemas define enum values for `create_task.status`, `update_task.status` and `review_task.verdict`, and the size and range limits from `kartaro-core`. JSON Schema counts text in characters, and `kartaro-core` counts bytes: for text that is not ASCII, the core can refuse a text that the schema accepts. Unknown fields are rejected (`additionalProperties: false`). `priority` stays a string field and `code` stays a flat object. `timeout_s` above 300 is clamped to 300.
 
 `tags` and `waits_on` replace the full list. `waits_on` takes visible IDs (`api#3`).
 
@@ -215,7 +217,7 @@ next_task { project: "checkout" }
   - Use `api.acme.dev` for the tests. Never run the tests against production.
   - The `payments_v2` flag is in `src/config/flags.rs`. Ask before you change it.
 
-log { reference: "checkout#31", text: "Read the sender. The retry is in src/webhooks/send.rs." }
+log { id: "checkout#31", text: "Read the sender. The retry is in src/webhooks/send.rs." }
 → logged checkout#31
 
 update_task { id: "checkout#31", comment: "Ring 0.17.12 fixes the advisory. I update Cargo.lock." }
