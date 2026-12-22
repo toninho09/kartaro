@@ -134,3 +134,9 @@
 - **Restore**: The backup API of SQLite writes the copy in the live database in one transaction, so the GUI and the MCP servers can stay open. The restored database has one event, `database.restored`, with a `seq` above all old cursors: each reader then reads everything again. The restore first saves the current database in `backups/before-restore-<time>.db`. Kartaro does not delete these files. A damaged database moves to `before-restore-<time>.damaged`; the open processes must then start again.
 - **Reason**: The human asked for it (2026-12-21). All the data is in one file.
 - **Consequence**: The copies do not contain `files/` (attachments and images of the code rounds). A restore brings back a deleted task without its files.
+
+## A-23 — `jiff` for the local time
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `crates/core` uses `jiff` for the time zone of the machine. Kartaro has its own parser for the cron expressions.
+- **Reason**: A schedule at 09:00 must stay at 09:00 when daylight saving time changes. The standard library has no time zones. The parser is short, so a second dependency is not necessary.

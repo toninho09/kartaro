@@ -35,7 +35,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies. |
 | `crates/gui/src/app.rs` | GUI state, start, navigation and the main render. |
 | `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
-| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `answer_window` (small window of the menu bar item). |
+| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `schedules/` (list, dialog, calendar), `answer_window` (small window of the menu bar item). |
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
 | `crates/core/src/config.rs` | `config.toml` (the theme). `prompts.rs` has the default prompts. |
 | `crates/cli/src/main.rs` | CLI commands. |
@@ -43,6 +43,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |
 | `crates/core/src/models.rs` | The models and the profiles that the agent CLIs know. |
 | `crates/core/src/usage.rs` | The time, tokens and cost of the agents. |
+| `crates/core/src/schedule.rs`, `service_schedule.rs` | The schedules of a project. |
 | `crates/core/src/service_memory.rs` | The memory of a project. |
 | `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. |
 | `docs/` | Documentation. `docs/pending.md` lists open work. |

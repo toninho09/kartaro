@@ -287,6 +287,7 @@ Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette cl
 - Move project up / Move project down (the current project).
 - Plan with agent in `<project>` (P-35).
 - Plans of `<project>` (P-38).
+- Schedules of `<project>`, and New schedule in `<project>` (P-47).
 - New card.
 - Undo last change.
 - Toggle `agents_can_finish` of the current project.
@@ -427,7 +428,7 @@ A render runs no SQL (G-67). The reload reads the agent names for the "Copy prom
 Builds with the `screenshot` feature can save a PNG of the window. On macOS, GPUI draws the frame to an image (`Window::render_to_image`), so the screen recording permission is not necessary. On Linux, `crates/gui/src/x11_shot.rs` reads the window from the X server (T-18).
 
 - `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
-- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|plan|new-project|help|quick-add|my-tasks|waiting|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
+- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|plan|schedules|schedules-month|schedules-week|schedule|new-project|help|quick-add|my-tasks|waiting|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
 - `make shot`, `make docs-shots`: see [development.md](development.md#screenshots).
 
 ## Start time
@@ -475,7 +476,7 @@ The page of the plan (`page.rs`) takes the place of the board. It opens when the
 - **Ask for changes**: sends one line to the terminal of the agent (the prompt "Changes to a plan", G-112). The agent reads your changes and comments with `get_plan`. The comment fields become empty, and the panel shows the text below "Sent to the agent" until the new draft. The button is off until you write or change something more. When the agent stopped, the button is "Ask again": Kartaro starts the agent again with the same request.
 - **A new draft**: a note counts the new, changed and removed cards until "Got it". When you changed the draft after the request, your changes stay and "Use the new draft" replaces them.
 - **Create**: "Create in" selects Todo or Backlog. A note shows when the workflow can start agents for the cards of stage 1.
-- **Tab "Plans"** (`list.rs`, P-38): the header of a project has "Board" and "Plans". The list has the drafts, the plans in progress and the finished plans. The count is the number of plans that are not finished. `Esc` goes back one level.
+- **Tab "Plans"** (`list.rs`, P-38): the header of a project has "Board", "Plans" and "Schedules". The list has the drafts, the plans in progress and the finished plans. The count is the number of plans that are not finished. `Esc` goes back one level.
 - **Progress** (`progress.rs`, P-38): a plan with cards shows its progress, its decisions, the cards that need you and the stages with the real cards: status, agent, time in the status and why a card does not move. A click opens the card. The page opens after "Create cards" too.
 - **A plan that failed** shows its reason with "Discard" and "Continue" and "Start over", or "Try again" when the agent cannot continue (P-39).
 
@@ -484,3 +485,20 @@ Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the 
 ## Memory of a project (P-43)
 
 `crates/gui/src/app/memory.rs`. "Waiting for me" shows each suggestion of an agent after the questions, and the counter of the sidebar includes it. "Edit" opens the text in its row, and "Save" accepts it. An answered question in the task dialog has "Save to memory".
+
+## Schedules of a project (P-47, G-118, G-119)
+
+`crates/gui/src/app/schedules/` has the views: `mod.rs` (the tab, the list and the rows of the view "Agents"), `form.rs` (the dialog) and `calendar.rs` (the month and the week).
+
+- **Tab "Schedules"**: beside "Board" and "Plans". The count is the number of schedules that are on. A row has the time, the next start, the action, the last start, "Run now", "Edit" and a switch. "History" shows the last 10 starts, with "Open" for a card and "Log" for an agent. `Esc` goes back to the board.
+- **Dialog**: the name (empty = the title of the card), the action, the time and the two options of rule 23. "One time" and the start of "Interval" have a field that opens a calendar with a time (`date_field.rs`). The `DatePicker` of the library is not used: its calendar has a fixed width, and the days go out of it when the zoom is not 100%. "One time" does not permit the days before today. "Days" has a time field. The next 3 starts show below the time. An error shows above the buttons. "Delete" asks one time more. A dialog with changes asks before it closes.
+- **View "Agents"**: the agents of the schedules are in "Working", "Queue" and "Needs attention", with "Log", "Stop" and "Run again". A failed agent stays in "Needs attention" until the next start of its schedule.
+- **Notification**: an agent of a schedule that fails.
+- **Palette**: "Schedules of `<project>`" and "New schedule in `<project>`".
+- **Calendar (G-119)**: the control "List", "Month", "Week" above the tab. The tab opens with the list, and keeps the selected view until the app closes. The arrows and "Today" change the period. The week starts on Monday.
+  - A start that occurred has a filled background and the icon of its result, at the time when it occurred. A next start has only a border. The color comes from the name of the schedule.
+  - The starts of one schedule in one day (month) or one hour (week) are one entry, for example `288× Logs`. The icon shows the worst result: failed, then skipped. The past shows only the last 50 starts of each schedule, and each start whose card is open. A schedule that is off has no next starts.
+  - A click on an entry opens its schedule. A click on a day opens a new schedule for one time, at 09:00, or at the next hour if 09:00 is in the past. A click on an hour uses that hour. A click on the past does nothing.
+  - `+N` opens the dialog with all the starts of the day, by hour.
+  - The render does not calculate the entries. They change with the data, with the period and each minute.
+- `--open schedules`, `schedules-month`, `schedules-week` and `schedule` show the views and the dialog in a screenshot.

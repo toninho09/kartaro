@@ -5,14 +5,17 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
 
-use crate::config::{self, Config};
+use crate::config::{self, Config, RunMode};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
 use crate::session::{self, SessionOwner, Stores};
-use crate::{Actor, Candidate, Concurrency, Error, Run, RunState, Service, merge, merge_check, models, worktree};
+use crate::{
+    Actor, AgentChoice, Candidate, Concurrency, Error, Run, RunState, ScheduleRun, ScheduleState, Service, merge,
+    merge_check, models, schedule, worktree,
+};
 
 /// The files of the runs: `<home>/runs`.
 pub struct Dispatcher {
@@ -39,7 +42,8 @@ impl Dispatcher {
     /// that is not headless.
     pub fn tick(&mut self, svc: &mut Service, config: &Config) -> Result<Vec<TerminalStart>, Error> {
         let runs = runs_dir(&self.home);
-        svc.settle_runs(|id| alive(&runs, id))?;
+        svc.settle_runs(|id| alive(&runs, &run_stem(id)))?;
+        svc.settle_schedule_runs(|id| alive(&runs, &schedule_stem(id)))?;
         for s in svc.unfinished_sessions()? {
             let id = match s.owner {
                 SessionOwner::Run(id) => id,
@@ -53,7 +57,7 @@ impl Dispatcher {
             };
             let run = svc.run(id)?;
             let end = run.ended_at.filter(|end| *end >= s.started_at);
-            if !alive(&runs, id) {
+            if !alive(&runs, &run_stem(id)) {
                 // The process died and did not save its end. The end of a failed run is the time
                 // when Kartaro saw it, not the end of the work.
                 let end = end.filter(|_| run.state != RunState::Failed);
@@ -65,10 +69,16 @@ impl Dispatcher {
         }
         merge_check::recover(&self.home);
         self.clean_worktrees(svc)?;
+        svc.fire_due(crate::now(), &schedule::local_zone(), self.project.as_deref())?;
         let mut started = Vec::new();
         for project in svc.list_projects()? {
             if self.project.as_ref().is_some_and(|key| *key != project.key) {
                 continue;
+            }
+            while let Some(run) = svc.claim_schedule_run(&project.key, config)? {
+                if let Err(e) = self.start_schedule(svc, config, &run) {
+                    svc.end_schedule_run(run.id, Some(&e.to_string()))?;
+                }
             }
             // Each start changes the slots, so the list is read again after it.
             while let Some(candidate) = self.next(svc, &project.key)? {
@@ -141,22 +151,54 @@ impl Dispatcher {
             terminal: config.gui.terminal_app,
             session: None,
         };
-        std::fs::write(script(&runs, run.id), run::script_text(&request, None)).map_err(io)?;
+        std::fs::write(script(&runs, &run_stem(run.id)), run::script_text(&request, None)).map_err(io)?;
         let program = (self.exe.to_string_lossy().to_string(), vec!["run-exec".to_string(), run.id.to_string()]);
         if run.headless {
-            let mut child = Command::new(&program.0)
-                .args(&program.1)
-                .env("KARTARO_HOME", &self.home)
-                .process_group(0)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(io)?;
-            // Collect the exit status, so the process does not stay as a zombie.
-            std::thread::spawn(move || child.wait());
+            self.spawn(&program.1).map_err(io)?;
         }
         Ok(program)
+    }
+
+    /// Starts `kartaro` with no terminal.
+    fn spawn(&self, args: &[String]) -> std::io::Result<()> {
+        let mut child = Command::new(&self.exe)
+            .args(args)
+            .env("KARTARO_HOME", &self.home)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // Collect the exit status, so the process does not stay as a zombie.
+        std::thread::spawn(move || child.wait());
+        Ok(())
+    }
+
+    /// Writes the script of an agent of a schedule (P-47) and starts its process. The agent works
+    /// in the folder of the repository, also in a project with worktrees.
+    fn start_schedule(&self, svc: &mut Service, config: &Config, run: &ScheduleRun) -> Result<(), Error> {
+        let repo = svc
+            .repo_path(&run.project)?
+            .ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+        svc.set_schedule_run_folder(run.id, &repo)?;
+        let runs = runs_dir(&self.home);
+        let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
+        std::fs::create_dir_all(&runs).map_err(io)?;
+        let mode = RunMode::Headless;
+        let request = RunRequest {
+            reference: &run.project,
+            bin: &run.choice.agent,
+            mode,
+            template: &session::with_choice(&config.command_for(&run.choice.agent, mode), &run.choice)?,
+            prompt: &run.prompt,
+            repo: &repo,
+            runs: &runs,
+            exe: &self.exe,
+            terminal: config.gui.terminal_app,
+            session: None,
+        };
+        std::fs::write(script(&runs, &schedule_stem(run.id)), run::script_text(&request, None)).map_err(io)?;
+        self.spawn(&["schedule-exec".to_string(), run.id.to_string()]).map_err(io)
     }
 
     /// Removes the worktrees and the merged branches of the finished cards. A worktree with changes stays, and the work
@@ -166,7 +208,7 @@ impl Dispatcher {
         let runs = runs_dir(&self.home);
         // The CLI of a finished card can still be open in its terminal.
         let busy: Vec<_> =
-            list.iter().filter(|(id, _, f)| f.is_dir() && alive(&runs, *id)).map(|x| x.2.clone()).collect();
+            list.iter().filter(|(id, _, f)| f.is_dir() && alive(&runs, &run_stem(*id))).map(|x| x.2.clone()).collect();
         for (_, reference, folder) in list {
             let merging = merge_check::working(&self.home, &reference);
             if !folder.is_dir() || merging || busy.contains(&folder) || self.kept.contains(&folder) {
@@ -226,7 +268,21 @@ pub fn runs_dir(home: &Path) -> PathBuf {
 
 /// The output of a headless run.
 pub fn log_path(home: &Path, id: i64) -> PathBuf {
-    runs_dir(home).join(format!("run-{id}.log"))
+    runs_dir(home).join(format!("{}.log", run_stem(id)))
+}
+
+/// The output of an agent of a schedule.
+pub fn schedule_log_path(home: &Path, id: i64) -> PathBuf {
+    runs_dir(home).join(format!("{}.log", schedule_stem(id)))
+}
+
+/// The name of the files of a run, with no extension.
+fn run_stem(id: i64) -> String {
+    format!("run-{id}")
+}
+
+fn schedule_stem(id: i64) -> String {
+    format!("schedule-{id}")
 }
 
 /// The bytes that `last_output` reads at the end of a log.
@@ -273,17 +329,17 @@ fn last_line(text: &str) -> Option<String> {
     Some(line.chars().take(200).collect())
 }
 
-fn script(runs: &Path, id: i64) -> PathBuf {
-    runs.join(format!("run-{id}.sh"))
+fn script(runs: &Path, stem: &str) -> PathBuf {
+    runs.join(format!("{stem}.sh"))
 }
 
-fn lock_file(runs: &Path, id: i64) -> std::io::Result<File> {
-    OpenOptions::new().create(true).truncate(false).write(true).open(runs.join(format!("run-{id}.lock")))
+fn lock_file(runs: &Path, stem: &str) -> std::io::Result<File> {
+    OpenOptions::new().create(true).truncate(false).write(true).open(runs.join(format!("{stem}.lock")))
 }
 
 /// `true` when the process of the run holds its lock.
-fn alive(runs: &Path, id: i64) -> bool {
-    let Ok(file) = File::open(runs.join(format!("run-{id}.lock"))) else { return false };
+fn alive(runs: &Path, stem: &str) -> bool {
+    let Ok(file) = File::open(runs.join(format!("{stem}.lock"))) else { return false };
     matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))
 }
 
@@ -292,39 +348,17 @@ fn alive(runs: &Path, id: i64) -> bool {
 pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
     let io = |e: std::io::Error| Error::Invalid(format!("cannot run the agent: {e}"));
     let runs = runs_dir(home);
-    let lock = lock_file(&runs, id).map_err(io)?;
+    let lock = lock_file(&runs, &run_stem(id)).map_err(io)?;
     // A dispatcher can hold the shared lock for a moment (`alive`), so wait for it.
     lock.lock().map_err(io)?;
     if !svc.begin_run(id)? {
         return Err(Error::Invalid(format!("the run {id} does not wait for a start")));
     }
     let run = svc.run(id)?;
-    let mut command = Command::new("/bin/sh");
-    command.arg(script(&runs, id));
-    if run.headless {
-        let log = OpenOptions::new().create(true).append(true).open(log_path(home, id)).map_err(io)?;
-        let errors = log.try_clone().map_err(io)?;
-        // The agent has its own process group, so a cancel stops its children too.
-        command.stdin(Stdio::null()).stdout(log).stderr(errors).process_group(0);
-    }
-    let folder = run.folder.as_ref().map(PathBuf::from).unwrap_or_default();
-    let known = models::check_profile(&run.choice, &folder).map_err(std::io::Error::other);
-    let result = known.and_then(|_| command.spawn()).and_then(|mut child| {
-        if !run.headless {
-            return child.wait();
-        }
-        let mut stopped = false;
-        loop {
-            if let Some(status) = child.try_wait()? {
-                return Ok(status);
-            }
-            if !stopped && svc.run(id).is_ok_and(|r| r.state == RunState::Cancelled) {
-                let _ = Command::new("kill").args(["-TERM", "--", &format!("-{}", child.id())]).status();
-                stopped = true;
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    });
+    let log = run.headless.then(|| log_path(home, id));
+    let cancelled = || svc.run(id).is_ok_and(|r| r.state == RunState::Cancelled);
+    let result =
+        run_script(&script(&runs, &run_stem(id)), log.as_deref(), &run.choice, run.folder.as_deref(), cancelled);
     let reason = match result {
         Ok(status) => match status.code() {
             Some(code) => format!("the agent ended (exit {code}) and did not finish the card"),
@@ -338,6 +372,68 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
         session::finish(svc, &Stores::from_env(), &s, Some(end))?;
     }
     svc.end_run(id, &reason)
+}
+
+/// Runs the script of an agent and waits for its end. With a `log`, the agent has no terminal and
+/// stops when `cancelled` gives `true`.
+fn run_script(
+    script: &Path,
+    log: Option<&Path>,
+    choice: &AgentChoice,
+    folder: Option<&str>,
+    cancelled: impl Fn() -> bool,
+) -> std::io::Result<ExitStatus> {
+    let mut command = Command::new("/bin/sh");
+    command.arg(script);
+    if let Some(log) = log {
+        let log = OpenOptions::new().create(true).append(true).open(log)?;
+        let errors = log.try_clone()?;
+        // The agent has its own process group, so a cancel stops its children too.
+        command.stdin(Stdio::null()).stdout(log).stderr(errors).process_group(0);
+    }
+    models::check_profile(choice, Path::new(folder.unwrap_or_default())).map_err(std::io::Error::other)?;
+    let mut child = command.spawn()?;
+    if log.is_none() {
+        return child.wait();
+    }
+    let mut stopped = false;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if !stopped && cancelled() {
+            let _ = Command::new("kill").args(["-TERM", "--", &format!("-{}", child.id())]).status();
+            stopped = true;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// The process of an agent of a schedule (`kartaro schedule-exec <id>`): runs the script, waits for
+/// its end and saves the result.
+pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
+    let io = |e: std::io::Error| Error::Invalid(format!("cannot run the agent: {e}"));
+    let runs = runs_dir(home);
+    let stem = schedule_stem(id);
+    let lock = lock_file(&runs, &stem).map_err(io)?;
+    // A dispatcher can hold the shared lock for a moment (`alive`), so wait for it.
+    lock.lock().map_err(io)?;
+    if !svc.begin_schedule_run(id)? {
+        return Err(Error::Invalid(format!("the run {id} of a schedule does not wait for a start")));
+    }
+    let run = svc.schedule_run(id)?;
+    let log = schedule_log_path(home, id);
+    let cancelled = || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
+    let result = run_script(&script(&runs, &stem), Some(&log), &run.choice, run.folder.as_deref(), cancelled);
+    let error = match result {
+        Ok(status) if status.success() => None,
+        Ok(status) => Some(match status.code() {
+            Some(code) => format!("the agent ended (exit {code})"),
+            None => "the agent was stopped".into(),
+        }),
+        Err(e) => Some(format!("cannot run the agent: {e}")),
+    };
+    svc.end_schedule_run(id, error.as_deref())
 }
 
 #[cfg(test)]

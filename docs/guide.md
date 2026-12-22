@@ -163,6 +163,8 @@ A headless agent cannot ask you for permissions. Set a command that permits file
 
 After "Run agent", the task shows "Conversation". "Show terminal" goes to the agent that still runs. After its end, "Continue" opens the same conversation in a terminal in Kartaro. When an agent of the workflow stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Continue": the agent keeps its conversation. "Start over" gives it a new conversation. Some agents have only "Try again". The card and the view "Agents" show the time, the tokens and the cost. Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
 
+To do work at set times, open the tab "Schedules" of a project and click "New schedule". A schedule creates a card or runs an agent. It starts only while the board or `kartaro work` runs. "Month" and "Week" show the starts in a calendar.
+
 ## 8. Keep control
 
 | Action | Where | Effect |

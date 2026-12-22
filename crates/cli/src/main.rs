@@ -185,7 +185,7 @@ enum Cmd {
         /// The name of a backup, for example kartaro-2026-12-21.
         name: Option<String>,
     },
-    /// Start the headless agents of the workflows when cards move. Runs until Ctrl+C.
+    /// Start the headless agents of the workflows and the schedules. Runs until Ctrl+C.
     Work {
         /// Project key. Default: all projects.
         #[arg(short, long)]
@@ -194,6 +194,9 @@ enum Cmd {
     /// The process of one run of the workflow. Kartaro starts it.
     #[command(hide = true)]
     RunExec { id: i64 },
+    /// The process of one agent of a schedule. Kartaro starts it.
+    #[command(hide = true)]
+    ScheduleExec { id: i64 },
     /// Saves the end of a conversation of "Run agent". The script of the run calls it.
     #[command(hide = true)]
     SessionEnd { id: i64 },
@@ -358,10 +361,12 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
     out!("waiting for cards; the rules that use a terminal start only in the board");
     let mut enabled = false;
     for p in svc.list_projects()? {
-        enabled |= project.as_ref().is_none_or(|key| *key == p.key) && svc.workflow(&p.key)?.enabled();
+        if project.as_ref().is_none_or(|key| *key == p.key) {
+            enabled |= svc.workflow(&p.key)?.enabled() || svc.schedules(&p.key)?.iter().any(|s| s.enabled);
+        }
     }
     if !enabled {
-        out!("no workflow is on; turn it on in the settings of the project in the board");
+        out!("no workflow and no schedule is on; turn one on in the board");
     }
     loop {
         // An error of one step (for example a busy database) does not stop the command.
@@ -414,6 +419,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         }
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
+        Cmd::ScheduleExec { id } => dispatch::exec_schedule(svc, &db::home_dir(), id)?,
         Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
         Cmd::Project { command } => project(command, svc)?,
         Cmd::List { query, project, all } => {

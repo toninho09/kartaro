@@ -151,7 +151,7 @@ impl KartaroApp {
             ),
         };
         let tabs = self.project().map(|_| self.render_project_tabs(cx));
-        let plans = self.plans_open();
+        let (plans, schedules) = (self.plans_open(), self.schedules_open());
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
         let query = self.search.read(cx).value().to_string();
@@ -203,7 +203,14 @@ impl KartaroApp {
                     ),
                 )
             })
-            .when(!selecting && !plans && self.scope != Some(Scope::Agents), |d| {
+            .when(schedules, |d| {
+                d.child(
+                    Button::new("schedules-new").icon(IconName::Plus).label("New schedule").primary().small().on_click(
+                        cx.listener(|this, _, window, cx| this.run_cmd(super::palette::Cmd::NewSchedule, window, cx)),
+                    ),
+                )
+            })
+            .when(!selecting && !plans && !schedules && self.scope != Some(Scope::Agents), |d| {
                 d.child(
                     div()
                         .relative()

@@ -9,7 +9,9 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::{AgentUsage, Run, RunState, Task, age, db, dispatch, lease_expired, now};
+use kartaro_core::{
+    AgentUsage, Run, RunState, ScheduleRun, ScheduleState, Task, age, db, dispatch, lease_expired, now,
+};
 
 use super::terminals::TerminalState;
 use super::workflow::{run_icon, run_text};
@@ -158,7 +160,10 @@ impl KartaroApp {
                 None => projects += 1,
             }
         }
-        (cards.len() + projects, self.board_runs.values().any(|r| r.state == RunState::Failed))
+        let runs = &self.schedules.runs;
+        let failed = self.board_runs.values().any(|r| r.state == RunState::Failed)
+            || runs.iter().any(|r| r.state == ScheduleState::Failed);
+        (cards.len() + projects + runs.iter().filter(|r| r.state.active()).count(), failed)
     }
 
     pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -173,6 +178,15 @@ impl KartaroApp {
             let needs_human = matches!(run.state, RunState::Failed | RunState::Waiting);
             let row = self.run_row(run, now, cx);
             if needs_human { attention.push(row) } else { working.push(row) }
+        }
+        let mut scheduled = Vec::new();
+        for run in &self.schedules.runs {
+            let row = self.schedule_row(run, now, cx);
+            match run.state {
+                ScheduleState::Failed => attention.push(row),
+                ScheduleState::Queued => scheduled.push(row),
+                _ => working.push(row),
+            }
         }
         // The terminals of "Run agent" with no run of the workflow.
         for t in &self.terminals {
@@ -221,24 +235,21 @@ impl KartaroApp {
                 actions: Vec::new(),
             });
         }
-        let queue: Vec<Row> = self
-            .agents_view
-            .queue
-            .iter()
-            .map(|(t, reason)| Row {
-                id: format!("agent-queue-{}", t.id).into(),
-                icon: run_icon(RunState::Queued, cx).into_any_element(),
-                agent: String::new(),
-                reference: Some(t.reference.clone()),
-                title: t.title.clone(),
-                project: t.project.clone(),
-                label: String::new(),
-                time: String::new(),
-                detail: Some(reason.clone()),
-                danger: false,
-                actions: Vec::new(),
-            })
-            .collect();
+        let cards = self.agents_view.queue.iter().map(|(t, reason)| Row {
+            id: format!("agent-queue-{}", t.id).into(),
+            icon: run_icon(RunState::Queued, cx).into_any_element(),
+            agent: String::new(),
+            reference: Some(t.reference.clone()),
+            title: t.title.clone(),
+            project: t.project.clone(),
+            label: String::new(),
+            time: String::new(),
+            detail: Some(reason.clone()),
+            danger: false,
+            actions: Vec::new(),
+        });
+        // The agents of the schedules start before the cards.
+        let queue: Vec<Row> = scheduled.into_iter().chain(cards).collect();
         let recent: Vec<Row> = self.agents_view.recent.iter().map(|r| self.run_row(r, now, cx)).collect();
         let muted = cx.theme().muted_foreground;
         let usage = self.render_usage(cx);
@@ -413,6 +424,25 @@ impl KartaroApp {
             detail: if run.reason.is_empty() { output() } else { Some(run.reason.clone()) },
             danger: run.state == RunState::Failed,
             actions,
+        }
+    }
+
+    fn schedule_row(&self, run: &ScheduleRun, now: i64, cx: &mut Context<Self>) -> Row {
+        Row {
+            id: format!("agent-schedule-{}", run.id).into(),
+            icon: super::schedules::state_icon(run.state, cx).into_any_element(),
+            agent: run.choice.agent.clone(),
+            reference: None,
+            title: run.name.clone(),
+            project: run.project.clone(),
+            label: "schedule".into(),
+            time: match run.ended_at {
+                Some(end) => format!("{} ago", age(end, now)),
+                None => age(run.started_at.unwrap_or(run.created_at), now),
+            },
+            detail: self.schedule_run_detail(run),
+            danger: run.state == ScheduleState::Failed,
+            actions: self.schedule_run_buttons(run, true, cx),
         }
     }
 

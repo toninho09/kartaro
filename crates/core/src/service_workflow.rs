@@ -48,7 +48,7 @@ fn find_run(conn: &Connection, id: i64) -> Result<Run, Error> {
     load_runs(conn, "WHERE r.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no run {id}")))
 }
 
-fn load_workflow(conn: &Connection, project_id: i64) -> Result<Workflow, Error> {
+pub(super) fn load_workflow(conn: &Connection, project_id: i64) -> Result<Workflow, Error> {
     let text: String = conn.query_row("SELECT workflow FROM projects WHERE id = ?1", [project_id], |r| r.get(0))?;
     serde_json::from_str(&text).map_err(|e| Error::Invalid(format!("the saved workflow is not valid: {e}")))
 }
@@ -74,11 +74,14 @@ fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
     )?)
 }
 
-/// The project has a run with no end, so its slot is not free. A queued run has no slot.
-fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
+/// The runs with no end, so their slots are not free. A queued run has no slot. The agents of the
+/// schedules use the same slots (P-47).
+pub(super) fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
     Ok(conn.query_row(
-        "SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
-         WHERE t.project_id = ?1 AND r.state IN ('starting', 'running', 'waiting')",
+        "SELECT (SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
+         WHERE t.project_id = ?1 AND r.state IN ('starting', 'running', 'waiting')) \
+         + (SELECT count(*) FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
+         WHERE s.project_id = ?1 AND r.state IN ('starting', 'running'))",
         [project_id],
         |r| r.get(0),
     )?)

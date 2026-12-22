@@ -17,6 +17,7 @@ pub mod plan;
 pub mod prompts;
 pub mod repo;
 pub mod run;
+pub mod schedule;
 mod service;
 pub mod session;
 pub mod usage;
@@ -25,6 +26,7 @@ pub mod worktree;
 
 pub use model::*;
 pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState};
+pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
 pub use service::{
     CardBranch, CardMerge, CheckCommand, LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note,
     OldBranch, Service, answer_note,

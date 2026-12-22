@@ -25,6 +25,7 @@ mod projects;
 pub(crate) mod question;
 pub(crate) mod quick_add;
 mod reload;
+mod schedules;
 mod selection;
 mod settings;
 mod sidebar;
@@ -283,6 +284,9 @@ pub struct KartaroApp {
     project_plans: Vec<kartaro_core::PlanProgress>,
     /// The tab "Plans", when it is open.
     plans_view: Option<plan::PlansView>,
+    /// The schedules (P-47) and their dialog.
+    schedules: schedules::SchedulesView,
+    schedule_form: Option<schedules::ScheduleForm>,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
@@ -670,6 +674,8 @@ impl KartaroApp {
             plan_page: None,
             project_plans: Vec::new(),
             plans_view: None,
+            schedules: Default::default(),
+            schedule_form: None,
             failed_runs: None,
             title_input,
             tags_input,
@@ -820,6 +826,16 @@ impl KartaroApp {
                         this.open_plan_goal(&key, window, cx);
                     }
                 }
+                "schedules" => this.show_schedules(cx),
+                "schedules-month" => {
+                    this.show_schedules(cx);
+                    this.set_schedule_view(schedules::View::Month, cx);
+                }
+                "schedules-week" => {
+                    this.show_schedules(cx);
+                    this.set_schedule_view(schedules::View::Week, cx);
+                }
+                "schedule" => this.open_schedule(None, None, window, cx),
                 "new-project" => this.show_project_form(window, cx),
                 "new-card" => this.open_new_card(Status::Todo, None, window, cx),
                 "help" => this.open_help(window, cx),
@@ -893,12 +909,13 @@ impl KartaroApp {
         })
         .detach();
 
-        // The time of work on the cards in Doing changes with no write (G-109).
+        // The time of work on the cards in Doing changes with no write (G-109). So does the calendar (G-119).
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
                 let tick = this.update(cx, |this, cx| {
-                    if this.columns.iter().flatten().any(|t| t.status == Status::Doing) {
+                    let calendar = this.tick_calendar();
+                    if calendar || this.columns.iter().flatten().any(|t| t.status == Status::Doing) {
                         cx.notify();
                     }
                 });
@@ -1161,6 +1178,8 @@ impl KartaroApp {
             return self.leave_plan_page(window, cx);
         } else if self.terminal_open.is_none() && self.leave_plans(cx) {
             // `leave_plans` closed one level.
+        } else if self.terminal_open.is_none() {
+            self.leave_schedules();
         }
         self.focus_main(window, cx);
         cx.notify();
@@ -1195,7 +1214,7 @@ impl Render for KartaroApp {
         let sidebar = self.render_sidebar(cx);
         // An open terminal or an open plan takes the place of the board (G-87, G-113).
         let main = self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx));
-        let main = match main.or_else(|| self.render_plans(cx)) {
+        let main = match main.or_else(|| self.render_plans(cx)).or_else(|| self.render_schedules(window, cx)) {
             Some(terminal) => terminal,
             None => {
                 let header = self.render_header(cx);

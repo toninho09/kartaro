@@ -277,3 +277,16 @@
 - **Decision**: Cursor CLI is an agent of Kartaro, with the binary `cursor-agent`. Its installer also makes the name `agent`, which is too general. Kartaro selects the ID of a conversation (`--new-session-id`) and continues it with `--resume`. The effort goes into the model: `'<model>[effort=high]'`. "Connect" writes `~/.cursor/mcp.json`, because the CLI has no `mcp add`. The headless command has `--trust`, but not `--force`.
 - **Reason**: Request of the human (2026-12-22). Without `--trust`, a headless run stops in each new folder, for example a worktree. `--force` allows all the commands: only the user can decide that, in Settings → Agents.
 - **Consequence**: In a headless run, Cursor CLI refuses the tools that its permissions do not allow. The guide shows the permission for Kartaro. Kartaro does not show the tokens and the cost of Cursor CLI.
+
+## P-47 — Schedules of a project
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A schedule creates a card or runs a headless agent with no card ([rule 23](../business-rules.md#23-schedules-of-a-project)). The time is one time, days of the week, an interval or a cron expression. A late start and an overlap are options of each schedule. An agent of a schedule uses a slot of the workflow. A paused project gets cards, but no agents. Only humans change the schedules.
+- **Reason**: Request of the human (2026-12-22), who selected these rules. The dispatcher of the workflow already looks at the board at short intervals, so no new process is necessary.
+- **Consequence**: Nothing starts when the board and `kartaro work` are closed. The time and the cost of these agents are not in "Usage".
+
+## P-48 — An interval has a start
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A schedule each N hours counts from a start that the human selects, not from the last start. Migration 38 uses the next start of the old schedules as their start.
+- **Reason**: The human could not select the time when an interval starts. With a fixed start, a late start does not move the next times.

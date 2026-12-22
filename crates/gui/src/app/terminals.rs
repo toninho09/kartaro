@@ -157,10 +157,11 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Shows the board again in the main area, in place of a terminal, a plan or the list of plans.
+    /// Shows the board again in the main area, in place of a terminal, a plan, the plans or the schedules.
     pub(super) fn hide_terminal(&mut self, cx: &mut Context<Self>) {
         self.terminal_open = None;
         self.plans_view = None;
+        self.leave_schedules();
         self.close_plan_page(cx);
         self.sync_terminal_visible(cx);
     }

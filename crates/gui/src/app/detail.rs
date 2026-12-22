@@ -61,7 +61,7 @@ fn attachment_markdown(a: &Attachment) -> String {
 }
 
 /// Runs when the user selects a value in a property menu.
-type OnPick<T> = fn(&mut KartaroApp, T, &mut Context<KartaroApp>);
+pub(super) type OnPick<T> = fn(&mut KartaroApp, T, &mut Context<KartaroApp>);
 
 /// The values loaded into the task dialog fields. The close guard compares the fields with these.
 #[derive(Clone, PartialEq)]
@@ -928,7 +928,7 @@ impl KartaroApp {
             return !self.title_input.read(cx).value().trim().is_empty()
                 || !self.description.read(cx).value().trim().is_empty();
         }
-        self.plan_has_changes(cx)
+        self.plan_has_changes(cx) || self.schedule_has_changes(cx)
     }
 
     /// The baseline of the open task dialog fields.
@@ -1306,7 +1306,11 @@ fn status_menu(current: Status, on_pick: OnPick<Status>, cx: &mut Context<Kartar
 }
 
 /// A menu button for the priority: None or P0–P3. `on_pick` runs with the selected priority.
-fn priority_menu(current: Option<u8>, on_pick: OnPick<Option<u8>>, cx: &mut Context<KartaroApp>) -> AnyElement {
+pub(super) fn priority_menu(
+    current: Option<u8>,
+    on_pick: OnPick<Option<u8>>,
+    cx: &mut Context<KartaroApp>,
+) -> AnyElement {
     let weak = cx.entity().downgrade();
     let label = |p: Option<u8>| p.map_or("None".to_string(), |p| format!("P{p}"));
     Button::new("priority")

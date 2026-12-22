@@ -274,7 +274,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - `changes`: the comment is saved. The card goes to `todo` when the `changes` rule is on and the project has review rounds left. Else it stays in `review`.
 - The rounds count from the last move by a human. The default is 0: the reviewer only comments.
 
-**Concurrency** (one choice for each project): one agent at a time (default), or many agents in the same folder, or one git worktree for each card. `max_parallel` (1 to 16, default 2) is the limit for the last two. `max_runs` is 1 to 100 (default 5). `review_rounds` is 0 to 20.
+**Concurrency** (one choice for each project): one agent at a time (default), or many agents in the same folder, or one git worktree for each card. `max_parallel` (1 to 16, default 2) is the limit for the last two. The agents of the schedules (rule 23) use the same slots. `max_runs` is 1 to 100 (default 5). `review_rounds` is 0 to 20.
 
 **Worktrees** (P-33): the folder is `worktrees/<key>-<number>` in the data folder, and the branch is `kartaro/<key>-<number>`. A new branch starts at the base branch of the workflow (`base_branch`; empty = the `HEAD` of the repository). When the card is in `done` or `archived` and the process ended, Kartaro removes the folder. The branch stays, unless a merge asked for its deletion (rule 20). A folder with changes that have no commit stays, and the work log gets one line.
 
@@ -357,6 +357,34 @@ The memory is a list of short notes that each agent of the project reads (P-43).
 | 20 suggestions wait | `20 notes wait for the human; do not suggest more now` |
 | The accepted notes are larger than 8 KiB | `the memory is full (8 KiB); delete or shorten a note` |
 | An agent changes or deletes a note | `only the human can change the memory; suggest a note` |
+
+## 23. Schedules of a project
+
+A schedule creates a card or runs an agent at set times (P-47). `crates/core/src/schedule.rs` has the types and the times. `crates/core/src/service_schedule.rs` has the rules. Only a human changes, starts or stops a schedule: `agents cannot change the schedules`.
+
+**Action**
+- Card: a title, a description, tags, a priority, an agent, and `todo` or `backlog`. The workflow then handles the card as any other card.
+- Agent: a prompt and an agent (empty = the default agent). The agent is headless, has no card and works in the folder of the project.
+
+**Time**, in the time zone of the machine:
+- One time. The schedule then goes off. A new time turns it on again.
+- Days of the week and a time.
+- Each 1 to 8760 hours, from a start that the human selects (P-48). The times count from this start: a late start, or "Run now", does not move them. The start can be in the past. The hours are real hours: when the clocks change, the time of day moves.
+- A cron expression with 5 fields: minute, hour, day of the month, month, day of the week (0 and 7 = Sunday). A field has `*`, numbers, `1-5`, `*/15` or a list. With a limit in both day fields, one match is sufficient. An expression with no date in the next 5 years is an error.
+
+A local time that does not exist (daylight saving time) moves forward. A local time that occurs two times starts one time.
+
+**Start**
+- The dispatcher of the board and of `kartaro work` starts the schedules. When neither runs, nothing starts.
+- `fire_due` checks the time and saves the next time in one transaction. Two processes cannot start the same time.
+- More than 5 minutes late: with "Start late" (`catch_up`), the schedule starts one time, for all the missed times. Without it, the start is `skipped`.
+- The last card is not in `done` or `archived`, or the last agent still works: the start is `skipped`, unless the schedule permits an overlap (`overlap`). A deleted card counts as finished. A second agent of the same schedule does not go in the queue.
+- "Run now" also works when the schedule is off. It does not change the next time. It gives an error when the last card or agent is not finished and `overlap` is off.
+- A paused project gets cards, but starts no agents. After the pause, the rule for a late start applies. An archived project starts nothing.
+
+**Agents**: an agent of a schedule uses a slot of the workflow (rule 19, "Concurrency"), and starts before the cards. It does not need a rule of the workflow. The exit code 0 is `done`, and another end is `failed`. A failed agent does not start again alone.
+
+**History**: each schedule keeps its last 50 starts, and the starts whose card is open. A deleted schedule loses its history. Its cards stay. A schedule with an agent at work cannot be deleted.
 
 ## Other rules
 

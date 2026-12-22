@@ -28,6 +28,8 @@ mod service_memory;
 mod service_merge;
 #[path = "service_plan.rs"]
 mod service_plan;
+#[path = "service_schedule.rs"]
+mod service_schedule;
 #[path = "service_session.rs"]
 mod service_session;
 #[path = "service_workflow.rs"]
@@ -402,6 +404,16 @@ fn check_new_task(new: &NewTask) -> Result<(), Error> {
     }
     check_priority(new.priority)?;
     check_task_text(new.title.trim(), &new.description, &clean_tags(&new.tags), &new.steps)
+}
+
+/// Saves the agent of a card. `None`: the workflow selects it.
+fn set_task_agent(tx: &Transaction, id: i64, choice: Option<&AgentChoice>) -> Result<(), Error> {
+    let c = choice.cloned().unwrap_or_default();
+    tx.execute(
+        "UPDATE tasks SET agent = ?1, model = ?2, effort = ?3, profile = ?4 WHERE id = ?5",
+        params![choice.map(|c| &c.agent), c.model, c.effort, c.profile, id],
+    )?;
+    Ok(())
 }
 
 /// Creates a task in the transaction of the caller. Call `check_new_task` first.
@@ -2027,11 +2039,7 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         tx.execute("UPDATE tasks SET parent_id = ?1 WHERE id = ?2", params![parent_id, task.id])?;
     }
     if let Some(choice) = &agent {
-        let c = choice.clone().unwrap_or_default();
-        tx.execute(
-            "UPDATE tasks SET agent = ?1, model = ?2, effort = ?3, profile = ?4 WHERE id = ?5",
-            params![choice.as_ref().map(|c| &c.agent), c.model, c.effort, c.profile, task.id],
-        )?;
+        set_task_agent(tx, task.id, choice.as_ref())?;
     }
     if let Some(tags) = &new_tags {
         tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;

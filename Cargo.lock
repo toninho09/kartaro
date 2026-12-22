@@ -3580,6 +3580,7 @@ dependencies = [
 name = "kartaro-core"
 version = "0.3.0"
 dependencies = [
+ "jiff 1.1.1",
  "rusqlite",
  "serde",
  "serde_json",

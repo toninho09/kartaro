@@ -413,6 +413,50 @@ CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NU
 CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
 CREATE INDEX agent_sessions_task ON agent_sessions(task_id) WHERE task_id IS NOT NULL;
 "#,
+    // 37: the schedules of a project and their starts (P-47). `action` and `timing` are JSON.
+    r#"
+CREATE TABLE schedules (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    action     TEXT NOT NULL,
+    timing     TEXT NOT NULL,
+    catch_up   INTEGER NOT NULL,
+    overlap    INTEGER NOT NULL,
+    next_at    INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX schedules_project ON schedules(project_id);
+CREATE INDEX schedules_next ON schedules(next_at) WHERE next_at IS NOT NULL;
+CREATE TABLE schedule_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+    due_at      INTEGER NOT NULL,
+    state       TEXT NOT NULL,
+    reason      TEXT NOT NULL DEFAULT '',
+    task_id     INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    agent       TEXT NOT NULL DEFAULT '',
+    model       TEXT NOT NULL DEFAULT '',
+    effort      TEXT NOT NULL DEFAULT '',
+    profile     TEXT NOT NULL DEFAULT '',
+    prompt      TEXT NOT NULL DEFAULT '',
+    folder      TEXT,
+    created_at  INTEGER NOT NULL,
+    started_at  INTEGER,
+    ended_at    INTEGER
+);
+CREATE INDEX schedule_runs_schedule ON schedule_runs(schedule_id);
+CREATE INDEX schedule_runs_task ON schedule_runs(task_id) WHERE task_id IS NOT NULL;
+"#,
+    // 38: an interval has a start (P-48). The next start does not change.
+    r#"
+UPDATE schedules
+SET timing = json_object('every', json_object('hours', json_extract(timing, '$.every'),
+                                              'start', coalesce(next_at, created_at)))
+WHERE json_type(timing, '$.every') = 'integer';
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -660,5 +704,46 @@ mod tests {
         let edited_at: Option<i64> =
             conn.query_row("SELECT edited_at FROM comments WHERE id = 1", [], |r| r.get(0)).unwrap();
         assert_eq!(edited_at, None);
+    }
+
+    #[test]
+    fn migration_37_adds_schedules_and_keeps_tasks() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..36].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 36).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 1);
+             INSERT INTO tasks (project_id, number, title, status, position, created_by, created_at, updated_at)
+             VALUES (1, 1, 'a', 'todo', 1, 'human', 0, 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let count = |table: &str| -> i64 {
+            conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((count("tasks"), count("schedules"), count("schedule_runs")), (1, 0, 0));
+    }
+
+    #[test]
+    fn migration_38_gives_an_interval_a_start() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..37].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 37).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 1);
+             INSERT INTO schedules (project_id, name, action, timing, next_at, catch_up, overlap, created_at, updated_at)
+             VALUES (1, 'a', '{}', '{"every":24}', 500, 1, 0, 7, 7), (1, 'b', '{}', '{"every":2}', NULL, 1, 0, 7, 7),
+                    (1, 'c', '{}', '{"once":9}', 9, 1, 0, 7, 7);"#,
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let mut rows = conn.prepare("SELECT timing FROM schedules ORDER BY id").unwrap();
+        let timings: Vec<crate::Timing> = rows
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|text| serde_json::from_str(&text.unwrap()).unwrap())
+            .collect();
+        let every = |hours, start| crate::Timing::Every { hours, start };
+        assert_eq!(timings, [every(24, 500), every(2, 7), crate::Timing::Once(9)]);
     }
 }

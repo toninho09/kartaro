@@ -245,6 +245,9 @@ fn an_error_gives_the_message_on_stderr_and_the_exit_code_1() {
     assert!(error(&["move", "api#9", "doing"]).contains("no task api#9"));
     assert!(error(&["move", "api#9", "nope"]).contains("unknown status 'nope'"));
     assert!(error(&["add", "Fix login", "-p", "api", "--priority", "P9"]).contains("P9"));
+    assert!(error(&["watch", "-p", "nope"]).contains("no project 'nope'"));
+    // The script of a run can end after the deletion of its conversation. This is not an error.
+    assert_eq!(home.ok(&["session-end", "99"]), "");
 }
 
 impl Home {
@@ -442,4 +445,47 @@ fn work_runs_the_author_and_the_reviewer() {
     assert_eq!(task.comment_list.len(), 2);
     let error = home.error(&["run-exec", "1"]);
     assert!(error.contains("does not wait for a start"), "{error}");
+}
+
+#[test]
+fn work_runs_the_agent_of_a_schedule() {
+    use kartaro_core::schedule::local_zone;
+    use kartaro_core::{Actor, AgentChoice, ScheduleAction, ScheduleDraft, ScheduleState, Service, Timing};
+    use std::time::{Duration, Instant};
+
+    let home = Home::new("schedule");
+    let config = "[agent_commands.fake]\nheadless = \"echo did {prompt}\"\n";
+    std::fs::write(home.dir.join("config.toml"), config).unwrap();
+    let repo = home.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    home.ok_in(&repo, &["project", "add", "api"]);
+    let mut svc = Service::open(&home.dir.join("kartaro.db")).unwrap();
+    let draft = ScheduleDraft {
+        name: "Logs".into(),
+        action: ScheduleAction::Agent { choice: AgentChoice::of("fake"), prompt: "the logs".into() },
+        timing: Timing::Every { hours: 1, start: 0 },
+        catch_up: true,
+        overlap: false,
+    };
+    let id = svc.save_schedule(&Actor::Human, "api", None, draft, &local_zone()).unwrap().id;
+    svc.run_schedule_now(&Actor::Human, id).unwrap();
+
+    let mut work = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["work", "-p", "api"])
+        .env("KARTARO_HOME", &home.dir)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while svc.schedule_runs(id).unwrap()[0].state.active() && start.elapsed() < Duration::from_secs(40) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    work.kill().unwrap();
+    work.wait().unwrap();
+    let run = svc.schedule_runs(id).unwrap().remove(0);
+    assert_eq!((run.state, run.reason.as_str()), (ScheduleState::Done, ""));
+    let log = std::fs::read_to_string(home.dir.join(format!("runs/schedule-{}.log", run.id))).unwrap();
+    assert_eq!(log, "did the logs\n");
+    // A run starts one time.
+    assert!(!home.error(&["schedule-exec", &run.id.to_string()]).is_empty());
 }

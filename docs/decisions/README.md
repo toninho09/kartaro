@@ -64,6 +64,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-44 | 2026-12-22 | Accepted | Default agent, and a profile, a model and an effort for each CLI. |
 | P-45 | 2026-12-22 | Accepted | Continue the conversation of "Run agent" on a task. |
 | P-46 | 2026-12-22 | Accepted | Cursor CLI (`cursor-agent`) in "Run agent", "Connect", the workflow and the plans. |
+| P-47 | 2026-12-22 | Accepted | Schedules of a project: a card or an agent at set times. |
+| P-48 | 2026-12-22 | Accepted | An interval counts from a start that the human selects. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -113,6 +115,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-20 | 2026-12-20 | Accepted | `kartaro add` prints `task_line`, the same line as `list`, `move`, `comment` and `done`. |
 | A-21 | 2026-12-21 | Accepted | A linked repo keeps its local folder (`project_repos.path`). |
 | A-22 | 2026-12-21 | Accepted | Daily backup of the database, 7 copies; `kartaro restore`. |
+| A-23 | 2026-12-22 | Accepted | `jiff` for the local time; own parser for cron. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -228,6 +231,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-115 | 2026-12-22 | Accepted | Minimize and maximize on Linux, also when the desktop hides them. |
 | G-116 | 2026-12-22 | Accepted | "Send to agent" has the name "Copy prompt for". |
 | G-117 | 2026-12-22 | Accepted | `[gui] celebrations` is off by default. Replaces the default of G-52. |
+| G-118 | 2026-12-22 | Accepted | Tab "Schedules" beside "Board" and "Plans". |
+| G-119 | 2026-12-22 | Accepted | Calendar of the schedules, by month and by week. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

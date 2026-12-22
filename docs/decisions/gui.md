@@ -733,3 +733,15 @@
 - **Decision**: `[gui] celebrations` is `false` by default. The switch in Settings → Appearance stays.
 - **Reason**: The user asked for it. The confetti is for the users who want it.
 - **Consequence**: Kartaro writes all the values of `config.toml`, so a file from an older version keeps `celebrations = true`. The user turns it off with the switch.
+
+## G-118 — Tab "Schedules"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The schedules have a tab beside "Board" and "Plans", and one dialog for a new schedule and for a change. Their agents also show in the view "Agents".
+- **Reason**: The human selected the tab. The settings of a project hide the next start and the history.
+
+## G-119 — Calendar of the schedules
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The tab "Schedules" has the views "List", "Month" and "Week". The calendar shows the next starts and the starts that occurred. The starts of one schedule in one day (month) or one hour (week) are one entry.
+- **Reason**: The human selected the two periods, the history and the clicks. The list does not show how the starts spread over the days. Without the groups, a schedule each 5 minutes fills a day with 288 entries.
