@@ -179,7 +179,8 @@ pub fn process_running(pid: u32) -> bool {
 
 /// `true` while the process group `pgid` has a process that is not a zombie.
 pub(crate) fn group_alive(pgid: u32) -> bool {
-    let script = format!("kill -0 -- -{pgid}");
+    // Not `kill -0 --`: the dash shell (Ubuntu) reads the `--` as a process and fails.
+    let script = format!("kill -s 0 -- -{pgid}");
     let exists = Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     if !exists {
         return false;
