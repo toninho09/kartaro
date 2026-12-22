@@ -51,6 +51,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 ## 5. Create
 
 - Agents create tasks only in `backlog` or `todo`. Other statuses give: `agents create tasks only in backlog or todo`.
+- An agent moves a card from `backlog` to `doing` only when the human asks for it (P-49). Kartaro does not check this: `next_task` takes only cards in `todo`, but `update_task` permits the move.
 - `created_by` keeps the name of the creator (`human` or the agent name).
 
 ## 6. Dependencies (`waits_on`)
@@ -60,7 +61,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 - `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
 - The rule also applies when one `update_task` adds a dependency and moves the task to `doing`. The write fails and nothing changes.
 - The GUI dims waiting cards.
-- A task cannot wait on itself. The dependencies cannot form a cycle. `create_task` cannot make a cycle: a new task has no task that waits on it.
+- A task cannot wait on itself. The dependencies cannot form a cycle. A parent waits on its subtasks, so a subtask cannot wait on its parent, directly or through other tasks. The check runs for a new `waits_on` and for a new `parent`, also in `create_task`.
 
 ## 7. Events
 
@@ -154,7 +155,7 @@ An update with attachments commits the task change and attachment rows in one tr
 - `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`. The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`). The server does not hold the database lock while the check runs.
 - Fail (exit code not 0, or the time limit): the card does not move. The work log gets one line from the agent: `check failed (exit <code>, <n> s)` or `check timed out after <n> s`, and the last 40 lines of the output. The reply to the agent is `error: ` and the same text.
 - Pass: the update continues. The latest code round of the task keeps the run time (`check_secs`). `get_task` shows `check passed (<n> s)` on the round line. The card in Review shows a check mark next to the line counts.
-- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. Only the MCP server runs the check. A human move skips the check.
+- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. Only the MCP server runs the check. The check does not run when the task belongs to a different agent. A human move skips the check.
 
 ## 18. Subtasks
 
@@ -205,7 +206,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | `queued` | The human answered, or clicked "Continue", "Start over" or "Try again". The same run starts again when a slot is free. |
 | `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. The slot is free, also when the CLI stays open. |
 | `failed` | The process ended before that. The run does not start again alone. Only a human starts it again. |
-| `cancelled` | The human stopped the run or moved the card out of its column. A headless process stops. A terminal stays open. |
+| `cancelled` | The human stopped the run or moved the card out of its column. A headless process gets `SIGTERM`. When a process of its group still works after `stop_grace_s` (1 to 300 seconds, default 10), Kartaro sends `SIGKILL` (P-50). The slot is free at the cancel. A terminal stays open. |
 
 **Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs, the plans and "Run agent".
 
@@ -276,7 +277,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Concurrency** (one choice for each project): one agent at a time (default), or many agents in the same folder, or one git worktree for each card. `max_parallel` (1 to 16, default 2) is the limit for the last two. The agents of the schedules (rule 23) use the same slots. `max_runs` is 1 to 100 (default 5). `review_rounds` is 0 to 20.
 
-**Worktrees** (P-33): the folder is `worktrees/<key>-<number>` in the data folder, and the branch is `kartaro/<key>-<number>`. A new branch starts at the base branch of the workflow (`base_branch`; empty = the `HEAD` of the repository). When the card is in `done` or `archived` and the process ended, Kartaro removes the folder. The branch stays, unless a merge asked for its deletion (rule 20). A folder with changes that have no commit stays, and the work log gets one line.
+**Worktrees** (P-33): the folder is `worktrees/<key>-<number>` in the data folder, and the branch is `kartaro/<key>-<number>`. A new branch starts at the base branch of the workflow (`base_branch`; empty = the `HEAD` of the repository). When the card is in `done` or `archived` and the process ended, Kartaro removes the folder. The branch stays, unless a merge asked for its deletion (rule 20). A folder with changes that have no commit stays, and the work log gets one line. The files that git ignores (for example `.env`) go away with the folder.
 
 Only a human changes the workflow, or starts and stops a run: `agents cannot change the workflow`, `agents cannot start or stop a run`.
 
@@ -291,12 +292,13 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - `finish_merge` saves the merge and moves the card to `done` in one transaction. When the code is already in the target, there is no new commit, and the card only goes to `done`. Thus the human can approve again after a crash.
 - **Check** (P-42): when the project has a check command, it runs on the merged code before the target moves. `crates/core/src/merge_check.rs` has the steps:
   1. Git makes the merge commit in no branch.
-  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. The files that the check made and git does not ignore go away. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`.
+  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. Changes in the folder that git does not ignore go to `git stash`: they can be from the check, or from a user or an agent that worked there at the same time. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`.
   3. When the check passes, the target moves. When the target got a new commit during the check, the merge starts again, three times at most.
   4. When the check fails, nothing changes. The human can send the card to `todo` with the output in a comment, or merge anyway. The history of the card shows `check passed` or `check failed`.
   - The check does not run again when the code of the merge is the code that passed on the way to `review`, or when the target already has the code.
   - The human can stop the check. While it works, no agent starts for the card and the worktree stays.
   - `merges/<key>-<number>.lock` has the folder to restore. After a crash, the next step of the dispatcher restores it. Changes in the folder go to `git stash`.
+  - The dispatcher deletes these entries of `git stash` after `merge_stash_days` (default 7; 0 = never), at its start and each hour (P-50). It knows them by their message, `kartaro: changes during the check of a merge`. The other entries stay.
 - After a conflict, the human can send the card to `todo` with a comment that lists the files. The `changes` rule then starts the agent.
 - The deletion of the branch occurs after the worktree goes away, and only when the branch has no newer commit.
 - A dependency is merged when its branch, or its saved merge commit, is in the base branch.

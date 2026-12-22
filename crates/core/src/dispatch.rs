@@ -5,9 +5,10 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
+use crate::check::{group_alive, signal_group};
 use crate::config::{self, Config, RunMode};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
@@ -16,6 +17,9 @@ use crate::{
     Actor, AgentChoice, Candidate, Concurrency, Error, Run, RunState, ScheduleRun, ScheduleState, Service, merge,
     merge_check, models, schedule, worktree,
 };
+
+/// The time between two looks at the old entries of `git stash`.
+const STASH_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// The files of the runs: `<home>/runs`.
 pub struct Dispatcher {
@@ -27,6 +31,8 @@ pub struct Dispatcher {
     project: Option<String>,
     /// The worktrees that git refused to remove. Each one gives one work log line.
     kept: Vec<PathBuf>,
+    /// The time of the last look at the old entries of `git stash`.
+    stashes: Option<Instant>,
 }
 
 /// A run that the caller opens in a terminal: the run and the program with its arguments.
@@ -34,7 +40,7 @@ pub type TerminalStart = (Run, (String, Vec<String>));
 
 impl Dispatcher {
     pub fn new(home: PathBuf, exe: PathBuf, terminals: bool, project: Option<String>) -> Self {
-        Self { home, exe, terminals, project, kept: Vec::new() }
+        Self { home, exe, terminals, project, kept: Vec::new(), stashes: None }
     }
 
     /// One step: updates the runs, removes the worktrees of finished cards and starts the cards
@@ -68,6 +74,7 @@ impl Dispatcher {
             }
         }
         merge_check::recover(&self.home);
+        self.drop_stashes(svc, config)?;
         self.clean_worktrees(svc)?;
         svc.fire_due(crate::now(), &schedule::local_zone(), self.project.as_deref())?;
         let mut started = Vec::new();
@@ -90,6 +97,23 @@ impl Dispatcher {
             }
         }
         Ok(started)
+    }
+
+    /// Deletes the old changes of the merge checks from `git stash`, at the start and each hour (P-50).
+    fn drop_stashes(&mut self, svc: &Service, config: &Config) -> Result<(), Error> {
+        if config.merge_stash_days == 0 || self.stashes.is_some_and(|at| at.elapsed() < STASH_INTERVAL) {
+            return Ok(());
+        }
+        self.stashes = Some(Instant::now());
+        let before = crate::now() - i64::from(config.merge_stash_days) * 86400;
+        for project in svc.list_projects()? {
+            if self.project.as_ref().is_none_or(|key| *key == project.key)
+                && let Some(repo) = svc.repo_path(&project.key)?
+            {
+                merge_check::drop_stashes(&repo, before);
+            }
+        }
+        Ok(())
     }
 
     fn next(&self, svc: &Service, key: &str) -> Result<Option<Candidate>, Error> {
@@ -356,9 +380,19 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
     }
     let run = svc.run(id)?;
     let log = run.headless.then(|| log_path(home, id));
-    let cancelled = || svc.run(id).is_ok_and(|r| r.state == RunState::Cancelled);
-    let result =
-        run_script(&script(&runs, &run_stem(id)), log.as_deref(), &run.choice, run.folder.as_deref(), cancelled);
+    // A new start of the run can come before this process sees the cancel.
+    let cancelled = || {
+        svc.run(id)
+            .is_ok_and(|r| matches!(r.state, RunState::Cancelled | RunState::Queued) || r.started_at != run.started_at)
+    };
+    let result = run_script(
+        &script(&runs, &run_stem(id)),
+        log.as_deref(),
+        &run.choice,
+        run.folder.as_deref(),
+        cancelled,
+        || stop_grace(home),
+    );
     let reason = match result {
         Ok(status) => match status.code() {
             Some(code) => format!("the agent ended (exit {code}) and did not finish the card"),
@@ -371,17 +405,18 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
         let end = svc.run(id)?.ended_at.filter(|end| *end >= s.started_at).unwrap_or_else(crate::now);
         session::finish(svc, &Stores::from_env(), &s, Some(end))?;
     }
-    svc.end_run(id, &reason)
+    svc.end_run_from(id, Some(run.started_at), &reason)
 }
 
 /// Runs the script of an agent and waits for its end. With a `log`, the agent has no terminal and
-/// stops when `cancelled` gives `true`.
+/// stops when `cancelled` gives `true`. `grace` is the time that it then has to end.
 fn run_script(
     script: &Path,
     log: Option<&Path>,
     choice: &AgentChoice,
     folder: Option<&str>,
     cancelled: impl Fn() -> bool,
+    grace: impl Fn() -> Duration,
 ) -> std::io::Result<ExitStatus> {
     let mut command = Command::new("/bin/sh");
     command.arg(script);
@@ -396,17 +431,40 @@ fn run_script(
     if log.is_none() {
         return child.wait();
     }
-    let mut stopped = false;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
-        if !stopped && cancelled() {
-            let _ = Command::new("kill").args(["-TERM", "--", &format!("-{}", child.id())]).status();
-            stopped = true;
+        if cancelled() {
+            return stop(child, grace());
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// The time that a cancelled agent has to end. The read is at the cancel, so a new value works at once.
+fn stop_grace(home: &Path) -> Duration {
+    config::load(home).unwrap_or_default().stop_grace()
+}
+
+/// Asks the process group of an agent to end, and kills it after `grace` (P-50). The shell of the
+/// script can end before the agent, so this waits for the group.
+fn stop(mut child: Child, grace: Duration) -> std::io::Result<ExitStatus> {
+    let (group, end) = (child.id(), Instant::now() + grace);
+    signal_group(group, "TERM");
+    loop {
+        // Collects the exit status. A process that ended stays in the group until then.
+        child.try_wait()?;
+        if !group_alive(group) {
+            break;
+        }
+        if Instant::now() >= end {
+            signal_group(group, "KILL");
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    child.wait()
 }
 
 /// The process of an agent of a schedule (`kartaro schedule-exec <id>`): runs the script, waits for
@@ -424,7 +482,9 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     let run = svc.schedule_run(id)?;
     let log = schedule_log_path(home, id);
     let cancelled = || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
-    let result = run_script(&script(&runs, &stem), Some(&log), &run.choice, run.folder.as_deref(), cancelled);
+    let result = run_script(&script(&runs, &stem), Some(&log), &run.choice, run.folder.as_deref(), cancelled, || {
+        stop_grace(home)
+    });
     let error = match result {
         Ok(status) if status.success() => None,
         Ok(status) => Some(match status.code() {

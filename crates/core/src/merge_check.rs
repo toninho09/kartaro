@@ -18,6 +18,8 @@ use crate::{CardBranch, CheckCommand, Error};
 
 /// How many times a target that moves during the check starts the check again.
 const TRIES: usize = 3;
+/// The message of the changes in `git stash`.
+const STASH: &str = "kartaro: changes during the check of a merge";
 /// The part of the check output that goes in the comment for the agent.
 const COMMENT_CHARS: usize = 6000;
 
@@ -163,8 +165,7 @@ impl Lock {
             git(&dir, &["checkout", "-q", "--detach", commit])
         };
         let outcome = ready.map(|_| check::run_until(&dir, command, limit, stop));
-        // The folder had no changes, so all the changes come from the check.
-        let restored = restore(&r.repo, &dir, branch, false);
+        let restored = restore(&r.repo, &dir, branch);
         if restored.is_ok() {
             self.write("")?;
         }
@@ -180,16 +181,17 @@ impl Lock {
         read.map_err(|e| Error::Invalid(format!("cannot read the state of the merge: {e}")))?;
         let mut lines = text.lines();
         if let (Some(repo), Some(dir)) = (lines.next(), lines.next()) {
-            restore(Path::new(repo), Path::new(dir), lines.next().unwrap_or(""), true)?;
+            restore(Path::new(repo), Path::new(dir), lines.next().unwrap_or(""))?;
             self.write("")?;
         }
         Ok(())
     }
 }
 
-/// Puts `dir` back at `branch`, or removes it when it was only for the check. After a crash
-/// (`keep`), a change can be from the user, so it goes in the stash of git.
-fn restore(repo: &Path, dir: &Path, branch: &str, keep: bool) -> Result<(), Error> {
+/// Puts `dir` back at `branch`, or removes it when it was only for the check. A change can be from the
+/// check, or from a user or an agent that worked in the folder at the same time. It goes in the stash
+/// of git, so no work is lost.
+fn restore(repo: &Path, dir: &Path, branch: &str) -> Result<(), Error> {
     if !dir.is_dir() {
         return Ok(());
     }
@@ -197,12 +199,7 @@ fn restore(repo: &Path, dir: &Path, branch: &str, keep: bool) -> Result<(), Erro
         return git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]).map(|_| ());
     }
     if merge::has_changes(dir) {
-        if keep {
-            git(dir, &["stash", "push", "-q", "-u", "-m", "kartaro: the check of a merge stopped"])?;
-        } else {
-            git(dir, &["reset", "-q", "--hard"])?;
-            git(dir, &["clean", "-fdq"])?;
-        }
+        git(dir, &["stash", "push", "-q", "-u", "-m", STASH])?;
     }
     if merge::current_branch(dir).is_none() {
         git(dir, &["checkout", "-q", branch])?;
@@ -221,6 +218,25 @@ pub(crate) fn recover(home: &Path) {
         let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else { continue };
         if file.try_lock().is_ok() {
             let _ = Lock { file, home: home.into(), name: String::new() }.recover();
+        }
+    }
+}
+
+/// Deletes the entries of `restore` in `git stash` that are older than `before`. The other entries
+/// are from the user and stay.
+pub(crate) fn drop_stashes(repo: &Path, before: i64) {
+    let list = git(repo, &["stash", "list", "--format=%H %ct %gs"]).unwrap_or_default();
+    // The last entry first, so the numbers of the others do not change.
+    for (i, line) in list.lines().enumerate().collect::<Vec<_>>().into_iter().rev() {
+        let mut words = line.splitn(3, ' ');
+        let (Some(sha), Some(time), Some(text)) = (words.next(), words.next(), words.next()) else { continue };
+        if !text.ends_with(&format!(": {STASH}")) || time.parse::<i64>().is_ok_and(|t| t >= before) {
+            continue;
+        }
+        // A new entry of the user moves the numbers.
+        let entry = format!("stash@{{{i}}}");
+        if git(repo, &["rev-parse", &entry]).is_ok_and(|now| now.trim() == sha) {
+            let _ = git(repo, &["stash", "drop", "-q", &entry]);
         }
     }
 }

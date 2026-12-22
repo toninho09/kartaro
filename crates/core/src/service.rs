@@ -464,6 +464,12 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
     for tag in &tags {
         tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![id, tag])?;
     }
+    // Only a new subtask can close a cycle: its parent waits on it. The error drops the transaction.
+    if parent_id.is_some()
+        && let Some(message) = cycle(tx, &format!("{}#{number}", project.key), id, parent_id, &dep_ids)?
+    {
+        return Err(Error::Invalid(message));
+    }
     for dep in dep_ids {
         tx.execute("INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)", params![id, dep])?;
     }
@@ -526,18 +532,37 @@ fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     .ok_or_else(|| Error::NotFound(format!("no task {reference}")))
 }
 
-/// The error of a dependency cycle: the new `waits_on` of the task `reference` reaches a task that
-/// waits on the task again. `None` when there is no cycle.
-fn cycle(conn: &Connection, reference: &str, task_id: i64, waits_on: &[i64]) -> Result<Option<String>, Error> {
+/// The error of a dependency cycle: a task that the task `reference` waits on (`waits_on`) reaches a
+/// task that waits on the task again. A parent waits on its subtasks (P-30), so `parent` waits on
+/// the task. `None` when there is no cycle.
+fn cycle(
+    conn: &Connection,
+    reference: &str,
+    task_id: i64,
+    parent: Option<i64>,
+    waits_on: &[i64],
+) -> Result<Option<String>, Error> {
     let mut stmt = conn.prepare_cached(
-        "SELECT p.key || '#' || t.number, d.waits_on_id FROM task_deps d JOIN tasks t ON t.id = d.task_id \
-         JOIN projects p ON p.id = t.project_id WHERE d.task_id = ?1",
+        "SELECT p.key || '#' || t.number, w.waits_on_id FROM tasks t JOIN projects p ON p.id = t.project_id \
+         JOIN (SELECT task_id, waits_on_id FROM task_deps WHERE task_id = ?1 \
+               UNION SELECT parent_id, id FROM tasks WHERE parent_id = ?1 AND id <> ?2) w ON w.task_id = t.id",
     )?;
+    if let Some(id) = parent
+        && waits_on.contains(&id)
+    {
+        return Ok(Some(format!("{} already waits on {reference}", load_task(conn, id)?.reference)));
+    }
     let mut seen: HashSet<i64> = waits_on.iter().copied().collect();
     let mut queue: VecDeque<i64> = waits_on.iter().copied().collect();
     while let Some(id) = queue.pop_front() {
         let deps: Vec<(String, i64)> =
-            stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            stmt.query_map([id, task_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        // The query skips the parent of the task in the database: a write can change it.
+        if let Some(parent) = parent
+            && deps.iter().any(|(_, waits_on_id)| *waits_on_id == parent)
+        {
+            return Ok(Some(format!("{} already waits on {reference}", load_task(conn, parent)?.reference)));
+        }
         // The task `id` closes the cycle: it waits on the task again.
         if let Some((from, _)) = deps.iter().find(|(_, waits_on_id)| *waits_on_id == task_id) {
             return Ok(Some(format!("{from} already waits on {reference}")));
@@ -1885,7 +1910,6 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
     Ok(())
 }
 
-/// The body of `update_task`, in the transaction `tx`. Does not commit.
 /// The check that an update must pass (P-29). See `Service::check_for`.
 fn needed_check(
     conn: &Connection,
@@ -1893,13 +1917,12 @@ fn needed_check(
     task: &Task,
     up: &TaskUpdate,
 ) -> Result<Option<(String, Duration)>, Error> {
-    if !matches!(actor, Actor::Agent(_))
-        || up.status != Some(Status::Review)
-        || task.status == Status::Review
-        || matches!(up.code, Some(CodeChange::None))
-    {
+    let Actor::Agent(me) = actor else { return Ok(None) };
+    if up.status != Some(Status::Review) || task.status == Status::Review || matches!(up.code, Some(CodeChange::None)) {
         return Ok(None);
     }
+    // A move that the agent cannot make does not run the check or write in the work log.
+    check_agent_move(conn, task, me, Status::Review)?;
     let (command, timeout): (String, i64) =
         conn.query_row("SELECT check_command, check_timeout_s FROM projects WHERE id = ?1", [task.project_id], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -1910,6 +1933,7 @@ fn needed_check(
     Ok(Some((command, Duration::from_secs(timeout.max(1) as u64))))
 }
 
+/// The body of `update_task`, in the transaction `tx`. Does not commit.
 fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
     actor.check()?;
     let task = find_task(tx, reference)?;
@@ -1931,9 +1955,6 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
             if ids.contains(&task.id) {
                 return Err(Error::Invalid("a task cannot wait on itself".into()));
             }
-            if let Some(message) = cycle(tx, &task.reference, task.id, &ids)? {
-                return Err(Error::Invalid(message));
-            }
             Some(ids)
         }
         None => None,
@@ -1944,6 +1965,20 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         Some(None) => Some(None),
         None => None,
     };
+    // A write that only removes dependencies or the parent cannot make a cycle.
+    if dep_ids.as_ref().is_some_and(|ids| !ids.is_empty()) || matches!(parent_id, Some(Some(_))) {
+        let parent = match parent_id {
+            Some(id) => id,
+            None => tx.query_row("SELECT parent_id FROM tasks WHERE id = ?1", [task.id], |r| r.get(0))?,
+        };
+        let ids = match &dep_ids {
+            Some(ids) => ids.clone(),
+            None => column(tx, "SELECT waits_on_id FROM task_deps WHERE task_id = ?1", task.id)?,
+        };
+        if let Some(message) = cycle(tx, &task.reference, task.id, parent, &ids)? {
+            return Err(Error::Invalid(message));
+        }
+    }
 
     // Status rules and the new owner.
     let status = up.status.unwrap_or(task.status);

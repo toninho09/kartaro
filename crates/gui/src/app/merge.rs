@@ -107,6 +107,10 @@ impl KartaroApp {
         // Read the branch again: the board can be older than the database.
         let branch = self.svc.review_branches().ok().and_then(|mut list| list.remove(&task.id));
         if branch.is_none() {
+            // The approval closes the task dialog, so edited fields ask first.
+            if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
+                return self.open_discard(PendingDiscard::Approve(reference.to_string()), window, cx);
+            }
             return self.approve_task(reference, window, cx);
         }
         if self.prepare_dialog(PendingDiscard::Merge(reference.to_string()), window, cx) {

@@ -409,7 +409,35 @@ impl GuiConfig {
     }
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+/// The limits of `stop_grace_s`.
+pub const STOP_GRACE_SECONDS: std::ops::RangeInclusive<u64> = 1..=300;
+
+fn default_stop_grace_s() -> u64 {
+    10
+}
+
+fn default_merge_stash_days() -> u32 {
+    7
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            custom_agent: String::new(),
+            default_agent: String::new(),
+            hidden_agents: Vec::new(),
+            stop_grace_s: default_stop_grace_s(),
+            merge_stash_days: default_merge_stash_days(),
+            gui: GuiConfig::default(),
+            agent_prompts: HashMap::new(),
+            prompts: BTreeMap::new(),
+            agent_commands: HashMap::new(),
+            agent_defaults: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     /// The binary of the custom agent of "Run agent", for example `aider` (G-89). Empty: none.
     /// Its commands are in `agent_commands` under this name.
@@ -421,6 +449,12 @@ pub struct Config {
     /// The binaries of the agents that the lists and the commands of the board do not show (G-104).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_agents: Vec<String>,
+    /// The seconds that a cancelled agent has to end, before Kartaro kills it (P-50). `stop_grace()` clamps it.
+    #[serde(default = "default_stop_grace_s")]
+    pub stop_grace_s: u64,
+    /// The days that the changes from the check of a merge stay in `git stash` (P-50). 0: always.
+    #[serde(default = "default_merge_stash_days")]
+    pub merge_stash_days: u32,
     #[serde(default)]
     pub gui: GuiConfig,
     /// The prompt per agent for "Copy prompt for". `{ref}` becomes the task reference (G-46).
@@ -530,6 +564,12 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
 }
 
 impl Config {
+    /// The time that a cancelled agent has to end, in `STOP_GRACE_SECONDS`.
+    pub fn stop_grace(&self) -> std::time::Duration {
+        let s = self.stop_grace_s.clamp(*STOP_GRACE_SECONDS.start(), *STOP_GRACE_SECONDS.end());
+        std::time::Duration::from_secs(s)
+    }
+
     /// Removes the custom agent and its commands (G-97). The commands of a known agent stay.
     pub fn remove_custom_agent(&mut self) {
         let custom = std::mem::take(&mut self.custom_agent);

@@ -387,3 +387,35 @@ fn a_cancel_stops_the_agent() {
     assert!(start.elapsed() < Duration::from_secs(30));
     assert_eq!(s.schedule_run(run.id).unwrap().state, ScheduleState::Cancelled);
 }
+
+#[test]
+fn a_cancel_kills_an_agent_that_does_not_end() {
+    // The shell of the script ends at SIGTERM, but this agent does not.
+    let agent = "sh -c 'trap \"\" TERM; echo $$ > agent.pid; sleep 60; sleep 60'";
+    let (dir, mut s, mut config, id) = with_agent("kill", agent);
+    config.stop_grace_s = 1;
+    config::save(&dir, &config).unwrap();
+    let run = tick(&dir, "/usr/bin/true", &mut s, &config, id);
+    let (home, start) = (dir.clone(), Instant::now());
+    let thread = std::thread::spawn(move || {
+        dispatch::exec_schedule(&mut Service::open(&home.join("kartaro.db")).unwrap(), &home, run.id).unwrap();
+    });
+    let pid = loop {
+        match std::fs::read_to_string(dir.join("agent.pid")) {
+            Ok(pid) if pid.ends_with('\n') => break pid.trim().to_string(),
+            _ => std::thread::sleep(Duration::from_millis(5)),
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "the agent did not start");
+    };
+    let cancel = Instant::now();
+    s.cancel_schedule_run(&HUMAN, run.id).unwrap();
+    thread.join().unwrap();
+    assert!(cancel.elapsed() >= Duration::from_secs(1), "the agent has time to end");
+    assert!(cancel.elapsed() < Duration::from_secs(20));
+    // The system can collect the process a moment later.
+    let alive = || std::process::Command::new("sh").args(["-c", &format!("kill -0 {pid} 2> /dev/null")]).status();
+    while alive().unwrap().success() {
+        assert!(cancel.elapsed() < Duration::from_secs(20), "the agent still works");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

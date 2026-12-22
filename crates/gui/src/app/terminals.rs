@@ -89,11 +89,13 @@ impl KartaroApp {
             session
         });
         // A change of state updates the sidebar, "Waiting for me" and the Dock badge (G-88).
-        self._subs.push(cx.subscribe(&session, |this, _, _: &TerminalEvent, cx| {
+        // The subscription ends with the session.
+        cx.subscribe(&session, |this, _, _: &TerminalEvent, cx| {
             this.update_menubar(cx);
             this.fail_stopped_plans(cx);
             cx.notify();
-        }));
+        })
+        .detach();
         self.terminals.push(session);
         self.reload_terminal_tasks(cx);
         Some(id)

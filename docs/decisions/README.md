@@ -66,6 +66,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-46 | 2026-12-22 | Accepted | Cursor CLI (`cursor-agent`) in "Run agent", "Connect", the workflow and the plans. |
 | P-47 | 2026-12-22 | Accepted | Schedules of a project: a card or an agent at set times. |
 | P-48 | 2026-12-22 | Accepted | An interval counts from a start that the human selects. |
+| P-49 | 2026-12-22 | Accepted | The human wins an edit conflict; ignored files go with the worktree; backlog to `doing` on request. |
+| P-50 | 2026-12-22 | Accepted | Kill a cancelled agent after 10 s; delete the stash entries of merge checks after 7 days. Both are settings. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

@@ -77,12 +77,16 @@ impl KartaroApp {
             self.code = None;
             return;
         };
+        let has_note = self.has_note_text(cx);
         if let Some(code) = &mut self.code
             && code.task_id == d.task.id
         {
             if code.newest != newest {
                 code.newest = newest;
-                self.show_code(newest, None, cx);
+                // A note in edit belongs to the round that shows. The round stays, so the text stays.
+                if !has_note {
+                    self.show_code(newest, None, cx);
+                }
             }
             return;
         }

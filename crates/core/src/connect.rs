@@ -1,11 +1,12 @@
 //! Agent CLI registration and status, shared by the CLI `connect` and the GUI Settings (A-17).
 
 use std::ffi::OsString;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+use crate::check::{PIPE_GRACE, PipeReader};
 
 /// The path of this program for a config file or a new process.
 pub fn kartaro_exe() -> std::io::Result<PathBuf> {
@@ -290,16 +291,12 @@ pub fn login_shell_path() -> &'static str {
 pub(crate) fn output_with_limit(mut command: Command, limit: Duration) -> Option<Output> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     // A child with much output waits until this side reads it.
-    let mut out = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut stdout = Vec::new();
-        out.read_to_end(&mut stdout).map(|_| stdout)
-    });
+    let reader = PipeReader::new(child.stdout.take()?);
     let end = Instant::now() + limit;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let stdout = reader.join().ok()?.ok()?;
+                let stdout = reader.finish(PIPE_GRACE);
                 return Some(Output { status, stdout, stderr: Vec::new() });
             }
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),

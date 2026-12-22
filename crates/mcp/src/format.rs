@@ -59,6 +59,11 @@ fn hhmm(ts: i64) -> String {
     format!("{:02}:{:02}", secs / 3600, (secs % 3600) / 60)
 }
 
+/// A title can have a line break. A list reply has one line for each task.
+fn one_line(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
+}
+
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
 /// Fields with default values are left out.
 pub fn task_line(t: &Task) -> String {
@@ -66,7 +71,7 @@ pub fn task_line(t: &Task) -> String {
     if let Some(p) = t.priority {
         let _ = write!(s, " P{p}");
     }
-    let _ = write!(s, " {}", t.title);
+    let _ = write!(s, " {}", one_line(&t.title));
     if !t.tags.is_empty() {
         let _ = write!(s, "  tags:{}", t.tags.join(","));
     }
@@ -152,7 +157,7 @@ pub fn task_detail(d: &TaskDetail) -> String {
     if !d.subtasks.is_empty() {
         s.push_str("\nsubtasks:");
         for t in &d.subtasks {
-            let _ = write!(s, "\n- {} [{}] {}", t.reference, t.status, t.title);
+            let _ = write!(s, "\n- {} [{}] {}", t.reference, t.status, one_line(&t.title));
         }
     }
     if !d.changes.is_empty() {
@@ -316,7 +321,7 @@ pub fn plan(p: &Plan) -> String {
     }
     for (i, d) in draft.items.iter().enumerate() {
         let item = &d.item;
-        let _ = write!(s, "\n\n{}. {}", i + 1, item.title);
+        let _ = write!(s, "\n\n{}. {}", i + 1, one_line(&item.title));
         if let Some(p) = item.priority {
             let _ = write!(s, " P{p}");
         }

@@ -160,6 +160,8 @@ pub(super) enum PendingDiscard {
     OpenTask(String),
     /// Open the merge dialog of the reference (P-34).
     Merge(String),
+    /// Move the card of the reference to Done and close the dialog (G-31).
+    Approve(String),
     OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
     /// Open the "New card" dialog: the status and the parent of a subtask (P-30).
     NewCard(Status, Option<String>),
@@ -309,6 +311,8 @@ impl KartaroApp {
             self.task_focus.focus(window, cx);
         } else if self.new_card.is_some() {
             self.title_input.update(cx, |s, cx| s.focus(window, cx));
+        } else if let Some((name, _)) = self.project_form.clone() {
+            name.update(cx, |s, cx| s.focus(window, cx));
         }
         cx.notify();
     }
@@ -331,6 +335,7 @@ impl KartaroApp {
                 self.clear_dialog_state();
                 self.open_merge(&reference, window, cx);
             }
+            PendingDiscard::Approve(reference) => self.approve_task(&reference, window, cx),
             PendingDiscard::OpenDialog(open) => {
                 self.clear_dialog_state();
                 open(self, window, cx);
@@ -790,6 +795,9 @@ impl KartaroApp {
     }
 
     fn render_project_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let Some((name, key)) = &self.project_form else { return div().into_any_element() };
         let theme = cx.theme();
         let field = |label: &'static str, help: &'static str, input: &Entity<InputState>| {

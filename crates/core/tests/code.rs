@@ -381,6 +381,9 @@ fn agent_move_to_review_needs_a_passed_check() {
     );
     // A human move and `none: true` skip the check.
     assert_eq!(s.check_for(&human, &t.reference, &up).unwrap(), None);
+    // The check does not run for an agent that cannot move the task.
+    let other = Actor::Agent("other".into());
+    assert!(matches!(s.check_for(&other, &t.reference, &up), Err(Error::Forbidden(_))));
     assert_eq!(s.check_for(&agent(), &t.reference, &to_review(Some(CodeChange::None))).unwrap(), None);
     // No move to review: no check.
     let comment = TaskUpdate { comment: Some("hi".into()), ..Default::default() };

@@ -107,7 +107,7 @@ impl PromptKind {
                  that works, with its tests.\n- Use waits_on only when a task needs the code of an earlier task \
                  or changes the same files. The other tasks can run at the same time.\n- Do not add work that the \
                  goal does not need.\n\nI review the draft in Kartaro. If I ask for a change here, call \
-                 propose_plan again with the whole list and give in was the old position of each task that you \
+                 propose_plan again with the whole list and give in `was` the old position of each task that you \
                  keep. If I decide something that later plans must also follow and the repository does not say it, suggest a short note with remember."
             }
             Self::PlanContinue => {
@@ -119,7 +119,7 @@ impl PromptKind {
                 "I reviewed the draft of plan {plan} in Kartaro. Call get_plan with plan {plan}: it has my \
                  changes and my comments. Copy each text that I changed exactly as it is. Do what the comments \
                  ask, also in the other tasks that they touch. If a comment is not clear, ask me here. Then call \
-                 propose_plan with the summary and the whole list, also the tasks that I left out, and give in was the position \
+                 propose_plan with the summary and the whole list, also the tasks that I left out, and give in `was` the position \
                  of each task in get_plan. A different agent does each task and sees only that task, the \
                  goal and the summary, so each description must stay complete. Do not change files. At the end, tell me in a few lines what you \
                  changed."

@@ -830,8 +830,9 @@ fn trim_runs(runs: Vec<TextRun>, len: usize) -> Vec<TextRun> {
 /// The bytes of a paste. With bracketed paste mode the program gets the text between markers.
 fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     if bracketed {
-        // The text must not end the paste early.
-        let clean = text.replace("\x1b[201~", "");
+        // The text must not end the paste early. One removal can join the parts of a new marker,
+        // so no ESC stays in the text.
+        let clean = text.replace('\x1b', "");
         format!("\x1b[200~{clean}\x1b[201~").into_bytes()
     } else {
         text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
@@ -1001,7 +1002,8 @@ mod tests {
     #[test]
     fn paste_modes() {
         assert_eq!(paste_bytes("a\nb", false), b"a\rb");
-        assert_eq!(paste_bytes("x\x1b[201~y", true), b"\x1b[200~xy\x1b[201~");
+        assert_eq!(paste_bytes("x\x1b[201~y", true), b"\x1b[200~x[201~y\x1b[201~");
+        assert_eq!(paste_bytes("\x1b[201\x1b[201~~\r", true), b"\x1b[200~[201[201~~\r\x1b[201~");
     }
 
     #[test]

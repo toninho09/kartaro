@@ -349,6 +349,7 @@ impl KartaroApp {
             return muted("This task does not exist anymore.", cx);
         };
         self.sync_answer_form(&d, window, cx);
+        self.sync_detail_fields(&d.task, window, cx);
         let t = &d.task;
         let status = status_menu(
             t.status,
@@ -928,7 +929,37 @@ impl KartaroApp {
             return !self.title_input.read(cx).value().trim().is_empty()
                 || !self.description.read(cx).value().trim().is_empty();
         }
+        if let Some((name, key)) = &self.project_form {
+            return [name, key].iter().any(|s| !s.read(cx).value().trim().is_empty());
+        }
         self.plan_has_changes(cx) || self.schedule_has_changes(cx)
+    }
+
+    /// Puts a change of another writer in the fields that the user did not edit. An edited field
+    /// keeps its text.
+    fn sync_detail_fields(&mut self, t: &Task, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut base) = self.detail_baseline.clone() else { return };
+        let mut fields = [
+            (&self.title_input, &mut base.title, t.title.clone()),
+            (&self.tags_input, &mut base.tags, t.tags.join(", ")),
+            (&self.waits_input, &mut base.waits, t.waits_on.join(", ")),
+            (&self.parent_input, &mut base.parent, t.parent.clone().unwrap_or_default()),
+        ];
+        for (input, base, new) in &mut fields {
+            if **base != *new && input.read(cx).value().as_str() == base.as_str() {
+                input.update(cx, |s, cx| s.set_value(new.clone(), window, cx));
+                **base = new.clone();
+            }
+        }
+        if base.description != t.description && self.description.read(cx).value().as_str() == base.description {
+            self.description.update(cx, |s, cx| s.set_value(t.description.clone(), window, cx));
+            base.description = t.description.clone();
+        }
+        if base.steps != t.steps && self.steps == base.steps {
+            self.steps = t.steps.clone();
+            base.steps = t.steps.clone();
+        }
+        self.detail_baseline = Some(base);
     }
 
     /// The baseline of the open task dialog fields.
@@ -1057,7 +1088,7 @@ impl KartaroApp {
 
     /// The checklist of the open task: a checkbox for each step, a field and "Add", and a remove button.
     fn steps_field(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = v_flex().gap_1();
+        let mut list = v_flex().w_full().gap_1();
         for (i, step) in self.steps.iter().enumerate() {
             list = list.child(
                 h_flex()

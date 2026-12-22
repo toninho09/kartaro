@@ -252,6 +252,7 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Before a merge, the check command of the project runs on the merged code. A failure stops the merge. The human can send the card back to the agent or merge anyway. The check runs in the worktree of the card, not in a new folder.
 - **Reason**: Decision of the human (2026-12-22). Two cards can pass alone and fail together. The target branch must not move before the result is known. A new folder has no build files, so a check there is slow or fails.
+- **Change** (2026-12-22): Changes in the worktree after the check go to `git stash`. Before, `git reset --hard` and `git clean` removed them. A user or an agent CLI that is still open can edit the folder during the check, and that work was lost.
 
 ## P-43 — The memory of a project
 
@@ -290,3 +291,16 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: A schedule each N hours counts from a start that the human selects, not from the last start. Migration 38 uses the next start of the old schedules as their start.
 - **Reason**: The human could not select the time when an interval starts. With a fixed start, a late start does not move the next times.
+
+## P-49 — Rules after the review
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The text of the human replaces the text of an agent when both change the same field of a card. The worktree of a finished card goes away with the files that git ignores. An agent can move a card from `backlog` to `doing` when the human asks for it.
+- **Reason**: Decision of the human (2026-12-22), after a review of the code found these cases. The code did this already.
+
+## P-50 — The end of a cancelled agent and the old stash entries
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro kills a cancelled headless agent that does not end in 10 seconds. Kartaro deletes the changes that the check of a merge put in `git stash` after 7 days. The human can change the two times in Settings → Agents, or in `config.toml` (`stop_grace_s`, `merge_stash_days`).
+- **Reason**: Decision of the human (2026-12-22). An agent that ignores `SIGTERM` worked for ever. The stash entries had no end.
+- **Consequence**: The slot is free at the cancel, so another agent can start before the old process ends. This time is now short.

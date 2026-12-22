@@ -139,6 +139,48 @@ fn waits_on_rejects_a_cycle() {
 }
 
 #[test]
+fn a_subtask_cannot_wait_on_its_parent() {
+    let mut s = setup();
+    let parent = add(&mut s, "Parent", |_| {});
+    let sub = add(&mut s, "Sub", |n| n.parent = Some("api#1".into()));
+    let other = add(&mut s, "Other", |n| n.waits_on = vec!["api#1".into()]);
+    let deps = |r: &str| TaskUpdate { waits_on: Some(vec![r.into()]), ..Default::default() };
+    let parent_is = |r: &str| TaskUpdate { parent: Some(Some(r.into())), ..Default::default() };
+    let refused = |r: Result<Task, Error>, text: &str| {
+        let err = r.unwrap_err();
+        assert!(matches!(err, Error::Invalid(ref m) if m == text), "{err:?}");
+    };
+
+    // Directly, and through a task that waits on the parent.
+    refused(s.update_task(&Actor::Human, &sub.reference, deps("api#1")), "api#1 already waits on api#2");
+    refused(s.update_task(&Actor::Human, &sub.reference, deps("api#3")), "api#1 already waits on api#2");
+    // The parent cannot wait on a task that waits on it.
+    refused(s.update_task(&Actor::Human, &parent.reference, deps("api#3")), "api#3 already waits on api#1");
+    // A new parent for a task that waits on it.
+    refused(s.update_task(&Actor::Human, &other.reference, parent_is("api#1")), "api#1 already waits on api#3");
+    // A new subtask. The number is not used.
+    let new = NewTask {
+        title: "New".into(),
+        parent: Some("api#1".into()),
+        waits_on: vec!["api#3".into()],
+        ..Default::default()
+    };
+    refused(s.create_task(&Actor::Human, "api", new), "api#1 already waits on api#4");
+    assert_eq!(add(&mut s, "Next", |_| {}).reference, "api#4");
+
+    // A subtask that moves to a new parent can wait on its old parent.
+    let up = TaskUpdate { waits_on: Some(vec!["api#1".into()]), ..parent_is("api#4") };
+    s.update_task(&Actor::Human, &sub.reference, up).unwrap();
+    s.update_task(&Actor::Human, &sub.reference, deps("api#4")).unwrap_err();
+    let back = TaskUpdate { waits_on: Some(Vec::new()), ..parent_is("api#1") };
+    s.update_task(&Actor::Human, &sub.reference, back).unwrap();
+
+    // A subtask can wait on its sibling.
+    let sibling = add(&mut s, "Sibling", |n| n.parent = Some("api#1".into()));
+    s.update_task(&Actor::Human, &sub.reference, deps(&sibling.reference)).unwrap();
+}
+
+#[test]
 fn text_limits() {
     let mut s = setup();
     let t = add(&mut s, "Limit", |_| {});
@@ -728,8 +770,9 @@ fn sort_orders_tasks() {
     // The task changed last comes first with sort:updated and last with sort:-updated.
     std::thread::sleep(Duration::from_millis(1100));
     s.update_task(&Actor::Human, &a.reference, TaskUpdate { comment: Some("x".into()), ..Default::default() }).unwrap();
-    assert_eq!(titles(&s, p, "sort:updated", None), ["a", "b", "c"]);
-    assert_eq!(titles(&s, p, "sort:-updated", None), ["b", "c", "a"]);
+    // The clock can change its second between "b" and "c", so their order is not fixed.
+    assert_eq!(titles(&s, p, "sort:updated", None)[0], "a");
+    assert_eq!(titles(&s, p, "sort:-updated", None)[2], "a");
 }
 
 #[test]

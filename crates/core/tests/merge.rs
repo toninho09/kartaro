@@ -329,7 +329,7 @@ fn a_stop_and_a_crash_restore_the_worktree() {
     let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
     d.tick(&mut s, &config::Config::default()).unwrap();
     assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
-    assert!(git(&repo, &["stash", "list"]).contains("the check of a merge stopped"));
+    assert!(git(&repo, &["stash", "list"]).contains("changes during the check of a merge"));
     assert_eq!(std::fs::read_to_string(dir.join("merges/api-1.lock")).unwrap(), "");
     assert_eq!(git(&repo, &["rev-parse", "main"]), before);
     let _ = std::fs::remove_dir_all(&dir);
@@ -356,5 +356,35 @@ fn a_commit_that_passed_on_the_way_to_review_is_not_checked_again() {
     s.finish_merge(&Actor::Human, "api#1", &m, false).unwrap();
     let changes = s.task_detail("api#1").unwrap().changes;
     assert!(changes.iter().any(|c| c.field == "merge" && c.new_value.ends_with(", check passed)")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_old_changes_of_a_check_go_away() {
+    let (dir, repo) = repo("stashes");
+    let stash = |name: &str, message: &str, days: i64| {
+        std::fs::write(repo.join(name), "x").unwrap();
+        let date = format!("{} +0000", kartaro_core::now() - days * 86400);
+        let mut git = Command::new("git");
+        git.arg("-C").arg(&repo).args(["stash", "push", "-q", "-u", "-m", message]);
+        assert!(git.env("GIT_COMMITTER_DATE", date).status().unwrap().success());
+    };
+    let ours = "kartaro: changes during the check of a merge";
+    stash("a1", ours, 9);
+    stash("a2", "mine", 9);
+    stash("a3", ours, 8);
+    stash("a4", ours, 2);
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(&repo)).unwrap();
+    let mut tick = |days| {
+        let config = config::Config { merge_stash_days: days, ..Default::default() };
+        dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None).tick(&mut s, &config).unwrap();
+        git(&repo, &["stash", "list", "--format=%gs"]).lines().count()
+    };
+    assert_eq!(tick(0), 4, "0 keeps all the entries");
+    assert_eq!(tick(7), 2);
+    let list = git(&repo, &["stash", "list", "--format=%gs"]);
+    assert!(list.contains("mine") && list.contains(ours), "{list}");
     let _ = std::fs::remove_dir_all(&dir);
 }

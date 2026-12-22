@@ -184,7 +184,7 @@ async fn next_task_with_query() {
     svc.create_task(
         &Actor::Human,
         "api",
-        NewTask { title: "auth fix".into(), tags: vec!["auth".into()], ..Default::default() },
+        NewTask { title: "auth\nfix".into(), tags: vec!["auth".into()], ..Default::default() },
     )
     .unwrap();
 
@@ -194,7 +194,7 @@ async fn next_task_with_query() {
     let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
     let client = info.serve(b).await.unwrap();
 
-    // The query skips the first task by position.
+    // The query skips the first task by position. A line break in a title shows as a space.
     let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "tag:auth"})).await;
     assert!(!e, "{out}");
     assert!(out.starts_with("api#2 [doing] auth fix  tags:auth  owner:claude"), "{out}");

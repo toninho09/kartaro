@@ -143,8 +143,10 @@ impl KartaroApp {
         let title = format!("{} {}", run.choice.agent, run.reference);
         let folder = run.folder.clone().unwrap_or_else(|| "/".into());
         let agent = (run.project.clone(), Some(run.reference.clone()));
-        if self.start_terminal(title, Path::new(&folder), Some(program), Some(agent), cx).is_none() {
-            let _ = self.svc.end_run(run.id, "cannot start the terminal");
+        if self.start_terminal(title, Path::new(&folder), Some(program), Some(agent), cx).is_none()
+            && let Err(e) = self.svc.end_run(run.id, "cannot start the terminal")
+        {
+            self.error(e.to_string(), cx);
         }
         cx.notify();
     }

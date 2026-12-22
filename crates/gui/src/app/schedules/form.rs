@@ -8,7 +8,7 @@ use gpui_component::switch::Switch;
 use gpui_component::time_field::{TimeField, TimeFieldState};
 use gpui_component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
 use kartaro_core::config::RunMode;
-use kartaro_core::schedule::{Time, civil, local_zone};
+use kartaro_core::schedule::{Time, civil, hour_start, local_date, local_hour, local_zone};
 use kartaro_core::{Actor, AgentChoice, CardTemplate, Error, ScheduleAction, ScheduleDraft, Timing, now};
 
 use super::date_field::{DateField, time_field};
@@ -181,7 +181,9 @@ impl KartaroApp {
             ScheduleAction::Agent { choice, prompt } => (CardTemplate::default(), choice, prompt),
         };
         // The other kinds of time start with useful values.
-        let hour = (now() / 3600 + 1) * 3600;
+        let (now, tz) = (now(), local_zone());
+        // The next full hour of the local time. Some zones are not at a full hour from UTC.
+        let hour = hour_start(local_date(now, &tz), local_hour(now, &tz), &tz) + 3600;
         let (mut date, mut start) = (hour, hour);
         let (mut days, mut time) = (vec![1, 2, 3, 4, 5], (9, 0));
         let (mut hours, mut cron) = ("24".to_string(), "0 9 1 * *".to_string());

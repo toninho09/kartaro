@@ -461,6 +461,17 @@ fn a_worktree_uses_the_branch_that_exists() {
 }
 
 #[test]
+fn the_end_of_an_old_process_does_not_change_a_new_start() {
+    let mut s = setup(all_on());
+    add(&mut s, "a");
+    let run = claim(&mut s);
+    s.end_run_from(run.id, Some(run.started_at - 60), "exit 143").unwrap();
+    assert_eq!(state(&s, &run), RunState::Running);
+    s.end_run_from(run.id, Some(run.started_at), "exit 1").unwrap();
+    assert_eq!(state(&s, &run), RunState::Failed);
+}
+
+#[test]
 fn recent_runs_and_agents_at_work() {
     let mut s = setup(all_on());
     let claude = Actor::agent("claude").unwrap();

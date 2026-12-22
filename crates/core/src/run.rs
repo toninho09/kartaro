@@ -106,12 +106,12 @@ pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
             let log = log.to_string_lossy();
             text += &format!("{command} < /dev/null > {} 2>&1\n", quote(&log));
             text += "code=$?\n";
-            let end = format!("run of {} ended (exit $code), log: {log}", req.bin);
             text += &format!(
-                "{} log {} \"{}\"\n",
+                "{} log {} {}\"$code\"{}\n",
                 quote(&req.exe.to_string_lossy()),
                 quote(req.reference),
-                end.replace('"', "\\\"")
+                quote(&format!("run of {} ended (exit ", req.bin)),
+                quote(&format!("), log: {log}"))
             );
         }
     }
@@ -343,7 +343,7 @@ mod tests {
         assert!(text.contains("< /dev/null > /tmp/runs/api-3-1.log 2>&1\ncode=$?\n"), "{text}");
         assert!(
             text.ends_with(
-                "/Applications/Kartaro.app/Contents/MacOS/kartaro log 'api#3' \"run of claude ended (exit $code), log: /tmp/runs/api-3-1.log\"\n"
+                "/Applications/Kartaro.app/Contents/MacOS/kartaro log 'api#3' 'run of claude ended (exit '\"$code\"'), log: /tmp/runs/api-3-1.log'\n"
             ),
             "{text}"
         );

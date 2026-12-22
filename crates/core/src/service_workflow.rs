@@ -430,8 +430,17 @@ impl Service {
 
     /// The process of the run ended, or did not start. `reason` is for a run that did not finish.
     pub fn end_run(&mut self, id: i64, reason: &str) -> Result<(), Error> {
+        self.end_run_from(id, None, reason)
+    }
+
+    /// `end_run` for the process that started at `started_at`. A run that started again since then
+    /// has a new process, so the end of the old process does not change it.
+    pub fn end_run_from(&mut self, id: i64, started_at: Option<i64>, reason: &str) -> Result<(), Error> {
         let tx = self.write()?;
         let run = find_run(&tx, id)?;
+        if started_at.is_some_and(|at| at != run.started_at) {
+            return Ok(());
+        }
         // A queued run has no process: a new start waits already.
         if run.state.active()
             && run.state != RunState::Queued

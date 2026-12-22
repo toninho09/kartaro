@@ -5,10 +5,55 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 /// The number of output lines that a failure keeps.
 pub const TAIL_LINES: usize = 40;
+
+/// How long the output can stay open after the end of the command.
+pub(crate) const PIPE_GRACE: Duration = Duration::from_secs(1);
+
+/// Reads a pipe in a thread. A process in another session (a daemon) can keep the pipe open with
+/// no end, so the result does not wait for the end of the pipe without a limit.
+pub(crate) struct PipeReader {
+    /// `None` after `finish`: the thread then drops what it reads. It does not close the pipe, because
+    /// that can stop the daemon.
+    bytes: Arc<Mutex<Option<Vec<u8>>>>,
+    end: mpsc::Receiver<()>,
+}
+
+impl PipeReader {
+    pub(crate) fn new(mut pipe: impl Read + Send + 'static) -> Self {
+        let bytes = Arc::new(Mutex::new(Some(Vec::new())));
+        let (done, end) = mpsc::channel::<()>();
+        let out = bytes.clone();
+        std::thread::spawn(move || {
+            // The drop of `done` tells the end of the pipe.
+            let _done = done;
+            let mut buffer = [0; 8192];
+            loop {
+                match pipe.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if let Some(out) = out.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+                            out.extend_from_slice(&buffer[..n]);
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        });
+        Self { bytes, end }
+    }
+
+    /// The output up to the end of the pipe, or the output after `grace` when the pipe stays open.
+    pub(crate) fn finish(self, grace: Duration) -> Vec<u8> {
+        let _ = self.end.recv_timeout(grace);
+        self.bytes.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or_default()
+    }
+}
 
 /// The result of one run of the check command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +100,7 @@ pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
 /// The same as `run`, but `stop` ends the command. Then the result is `None`.
 pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool) -> Option<CheckOutcome> {
     let start = Instant::now();
-    let (mut reader, writer) = match std::io::pipe() {
+    let (reader, writer) = match std::io::pipe() {
         Ok(pipe) => pipe,
         Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
     };
@@ -75,11 +120,7 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
         Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
     };
     // The `Command` holds the write ends until it drops. The read ends when all the writers close.
-    let output = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = reader.read_to_end(&mut bytes);
-        bytes
-    });
+    let output = PipeReader::new(reader);
     let mut timed_out = false;
     let mut stopped = false;
     let status = loop {
@@ -87,12 +128,12 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
             Ok(Some(status)) => break Some(status),
             Ok(None) if stop.load(Ordering::Relaxed) => {
                 stopped = true;
-                kill_group(child.id());
+                signal_group(child.id(), "KILL");
                 break child.wait().ok();
             }
             Ok(None) if start.elapsed() >= timeout => {
                 timed_out = true;
-                kill_group(child.id());
+                signal_group(child.id(), "KILL");
                 break child.wait().ok();
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
@@ -100,8 +141,8 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
         }
     };
     // A process of the group can keep the pipe open after the shell ends. Kill the group so the read ends.
-    kill_group(child.id());
-    let bytes = output.join().unwrap_or_default();
+    signal_group(child.id(), "KILL");
+    let bytes = output.finish(PIPE_GRACE);
     if stopped {
         return None;
     }
@@ -115,13 +156,19 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
     })
 }
 
-/// Sends `SIGKILL` to the process group `pgid`. An empty group gives an error that the function ignores.
+/// Sends `signal` to the process group `pgid`. An empty group gives an error that the function ignores.
 ///
 /// It uses the `kill` of the shell with `--`. `/bin/kill -KILL -<pgid>` of procps 4.0.4 (Ubuntu 24.04)
 /// reads the group incorrectly and can send the signal to all the processes of the user.
-fn kill_group(pgid: u32) {
-    let script = format!("kill -s KILL -- -{pgid}");
+pub(crate) fn signal_group(pgid: u32, signal: &str) {
+    let script = format!("kill -s {signal} -- -{pgid}");
     let _ = Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status();
+}
+
+/// `true` while the process group `pgid` has a process.
+pub(crate) fn group_alive(pgid: u32) -> bool {
+    let script = format!("kill -0 -- -{pgid}");
+    Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
 fn error_outcome(text: String) -> CheckOutcome {
@@ -174,6 +221,16 @@ mod tests {
             });
             assert_eq!(run_until(&dir(), "sleep 30 & sleep 30", Duration::from_secs(20), &stop), None);
         });
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_daemon_does_not_block_the_end() {
+        // `set -m` puts the child in its own process group, so the kill does not reach it.
+        let start = Instant::now();
+        let out = run(&dir(), "set -m; sleep 8 & echo done", Duration::from_secs(20));
+        assert!(out.passed, "{out:?}");
+        assert!(out.tail.contains("done"), "{out:?}");
         assert!(start.elapsed() < Duration::from_secs(5));
     }
 

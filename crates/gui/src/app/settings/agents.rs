@@ -181,10 +181,50 @@ impl KartaroApp {
             cx,
         );
 
+        let mut grace = h_flex().gap_1();
+        for s in [5, 10, 30, 60] {
+            grace = grace.child(choice(("stop-grace", s), format!("{s} s"), self.config.stop_grace_s == s).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.config.stop_grace_s = s;
+                    this.save_config(cx);
+                    cx.notify();
+                }),
+            ));
+        }
+        let mut stash = h_flex().gap_1();
+        for (days, label) in [(1, "1 day"), (7, "7 days"), (30, "30 days"), (0, "Never")] {
+            let picked = self.config.merge_stash_days == days;
+            stash = stash.child(choice(("stash-days", days), label, picked).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.config.merge_stash_days = days;
+                    this.save_config(cx);
+                    cx.notify();
+                },
+            )));
+        }
+        let cleanup = rows(
+            [
+                setting_row(
+                    "Force stop after",
+                    Some("A cancelled headless agent has this time to end. Then Kartaro kills it."),
+                    grace,
+                    cx,
+                ),
+                setting_row(
+                    "Delete stashed changes after",
+                    Some("Changes in a worktree during the check of a merge go to git stash. Your own entries stay."),
+                    stash,
+                    cx,
+                ),
+            ],
+            cx,
+        );
+
         page([
             settings_group(IconName::Bot.into(), "Connect", connect, cx),
             settings_group(IconName::Settings2.into(), "Defaults", self.defaults_group(cx), cx),
             settings_group(gpui_kit_assets::IconName::Rocket.into(), "Run agent", run, cx),
+            settings_group(gpui_kit_assets::IconName::Clock.into(), "Stop and clean up", cleanup, cx),
         ])
     }
 
