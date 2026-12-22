@@ -25,6 +25,8 @@ pub const LEASE_SECS: i64 = 7_200;
 mod service_merge;
 #[path = "service_plan.rs"]
 mod service_plan;
+#[path = "service_session.rs"]
+mod service_session;
 #[path = "service_workflow.rs"]
 mod service_workflow;
 pub use service_merge::{CardBranch, CardMerge, OldBranch};

@@ -202,10 +202,18 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | `starting` | The run has a slot. The process has 30 s to start. |
 | `running` | The process runs. |
 | `waiting` | The process ended and the card is in `awaiting_human`. The run keeps its slot, because the folder can have unfinished changes. |
-| `queued` | The human answered, or clicked "Try again". The same run starts again when a slot is free. |
+| `queued` | The human answered, or clicked "Continue", "Start over" or "Try again". The same run starts again when a slot is free. |
 | `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. The slot is free, also when the CLI stays open. |
-| `failed` | The process ended before that. The run does not start again alone. "Try again" is for humans only. |
+| `failed` | The process ended before that. The run does not start again alone. Only a human starts it again. |
 | `cancelled` | The human stopped the run or moved the card out of its column. A headless process stops. A terminal stays open. |
+
+**Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs and the plans.
+
+- A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`.
+- Claude Code and Pi: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI and Codex: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
+- Gemini CLI, a custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
+- When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.
+- A failed plan continues in the same way, with the prompt `plan_continue`. "Ask for changes" with a closed terminal also continues the conversation.
 
 **Review.** `review_task(actor, reference, verdict, comment)` needs an active `review` run on the card: `<id> has no active review run`. The reviewer does not own the card.
 

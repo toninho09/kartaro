@@ -11,6 +11,7 @@ use std::time::Duration;
 use crate::config::{self, Config};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
+use crate::session::{self, SessionOwner, Stores};
 use crate::{Actor, Candidate, Concurrency, Error, Run, RunState, Service, merge, worktree};
 
 /// The files of the runs: `<home>/runs`.
@@ -39,6 +40,12 @@ impl Dispatcher {
     pub fn tick(&mut self, svc: &mut Service, config: &Config) -> Result<Vec<TerminalStart>, Error> {
         let runs = runs_dir(&self.home);
         svc.settle_runs(|id| alive(&runs, id))?;
+        // A process that died did not save the end of its conversation.
+        for s in svc.unfinished_sessions()? {
+            if matches!(s.owner, SessionOwner::Run(id) if !alive(&runs, id)) {
+                session::finish(svc, &Stores::from_env(), &s)?;
+            }
+        }
         self.clean_worktrees(svc)?;
         let mut started = Vec::new();
         for project in svc.list_projects()? {
@@ -89,11 +96,15 @@ impl Dispatcher {
         let runs = runs_dir(&self.home);
         let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
         std::fs::create_dir_all(&runs).map_err(io)?;
-        let mut prompt = config::fill_prompt(
-            if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt },
-            &run.reference,
-        );
-        if candidate.resume.is_some() {
+        let owner = SessionOwner::Run(run.id);
+        // The answer of the human or "Continue": the agent keeps its conversation when it has one.
+        let resume = candidate.resume.is_some() && run.can_continue;
+        let template = config.command_for(&run.agent, run.mode());
+        let template = session::prepare(svc, owner, &run.agent, &template, run.mode(), &folder, resume)?;
+        let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
+        let text = if resume { config.prompt(PromptKind::Continue) } else { own };
+        let mut prompt = config::fill_prompt(text, &run.reference);
+        if candidate.resume.is_some() && !resume {
             prompt += " ";
             prompt += &config::fill_prompt(config.prompt(PromptKind::Resume), &run.reference);
         }
@@ -101,7 +112,7 @@ impl Dispatcher {
             reference: &run.reference,
             bin: &run.agent,
             mode: run.mode(),
-            template: &config.command_for(&run.agent, run.mode()),
+            template: &template,
             prompt: &prompt,
             repo: &folder,
             runs: &runs,
@@ -296,6 +307,10 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
         },
         Err(e) => format!("cannot run the agent: {e}"),
     };
+    // Before the end of the run, so that "Continue" shows with the failure.
+    if let Some(s) = svc.last_session(SessionOwner::Run(id))? {
+        session::finish(svc, &Stores::from_env(), &s)?;
+    }
     svc.end_run(id, &reason)
 }
 

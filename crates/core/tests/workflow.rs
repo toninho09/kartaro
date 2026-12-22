@@ -80,9 +80,9 @@ fn a_card_in_todo_starts_one_time() {
     assert!(first(&s).is_none());
     assert_eq!(s.board_runs().unwrap().len(), 1);
 
-    assert!(s.retry_run(&agent("claude"), run.id).is_err());
-    s.retry_run(&Actor::Human, run.id).unwrap();
-    assert!(s.retry_run(&Actor::Human, run.id).is_err());
+    assert!(s.retry_run(&agent("claude"), run.id, false).is_err());
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert!(s.retry_run(&Actor::Human, run.id, false).is_err());
     let c = s.run_candidates("api").unwrap().remove(0);
     assert_eq!(c.resume, Some(run.id));
     assert_eq!(s.claim_run(&c).unwrap().unwrap().id, run.id);
@@ -259,7 +259,7 @@ fn a_human_move_or_stop_cancels_the_run() {
     mv(&mut s, &Actor::Human, &r, Status::Done);
     s.settle_runs(|_| true).unwrap();
     assert_eq!(state(&s, &run), RunState::Cancelled);
-    assert!(s.retry_run(&Actor::Human, run.id).is_err());
+    assert!(s.retry_run(&Actor::Human, run.id, false).is_err());
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     assert_eq!(ended.state, RunState::Failed);
     assert!(ended.reason.contains("exit 3"), "{}", ended.reason);
 
-    s.retry_run(&Actor::Human, run.id).unwrap();
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
     let (again, _) = d.tick(&mut s, &config).unwrap().remove(0);
     assert_eq!((again.id, again.folder), (run.id, ended.folder));
     let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
@@ -474,4 +474,70 @@ fn recent_runs_and_agents_at_work() {
     mv(&mut s, &Actor::Human, "api#1", Status::Doing);
     let work: Vec<String> = s.agents_at_work().unwrap().into_iter().map(|(_, r)| r).collect();
     assert_eq!(work, ["api#2"]);
+}
+
+#[test]
+fn an_agent_continues_its_conversation() {
+    let (dir, mut s, mut config) = with_agent("session", "exit 3\n", false);
+    let work = Rule { enabled: true, agent: "claude".into(), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    let command = config::AgentCommands { terminal: "/no/claude {prompt}".into(), ..Default::default() };
+    config.agent_commands.insert("claude".into(), command);
+    let mut stores = session::Stores::from_env();
+    stores.claude = dir.join("projects");
+    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let owner = SessionOwner::Run(run.id);
+    let script = || std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    let first = s.last_session(owner).unwrap().unwrap();
+    assert!(script().contains(&format!("/no/claude --session-id {} ", first.session)), "{}", script());
+    // The process can still work, so the conversation is not in the list of the ended ones.
+    assert!(s.unfinished_sessions().unwrap().is_empty());
+    assert!(!s.run(run.id).unwrap().can_continue);
+
+    std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
+    std::fs::write(dir.join(format!("projects/-api/{}.jsonl", first.session)), "").unwrap();
+    session::finish(&mut s, &stores, &first).unwrap();
+    s.end_run(run.id, "stopped").unwrap();
+    assert!(s.run(run.id).unwrap().can_continue);
+
+    // "Continue" keeps the conversation and sends the short prompt.
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    d.tick(&mut s, &config).unwrap();
+    assert!(script().contains(&format!("/no/claude --resume {} 'Continue your work on api#1", first.session)));
+    assert!(!script().contains("do not have that conversation"));
+    session::finish(&mut s, &stores, &first).unwrap();
+    s.end_run(run.id, "stopped").unwrap();
+
+    // The command of the user selects a conversation now, so Kartaro cannot continue this one.
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    let old = config.clone();
+    config.agent_commands.get_mut("claude").unwrap().terminal = "/no/claude -c {prompt}".into();
+    assert!(d.tick(&mut s, &config).unwrap().is_empty());
+    let failed = s.run(run.id).unwrap();
+    assert!(failed.state == RunState::Failed && failed.reason.contains("start over"), "{}", failed.reason);
+
+    // "Start over" makes a new conversation. One without a file cannot continue.
+    s.retry_run(&Actor::Human, run.id, true).unwrap();
+    d.tick(&mut s, &old).unwrap();
+    let second = s.last_session(owner).unwrap().unwrap();
+    assert_ne!(second.session, first.session);
+    assert!(script().contains(&format!("--session-id {}", second.session)));
+    assert!(script().contains("do not have that conversation"));
+    session::finish(&mut s, &stores, &second).unwrap();
+    s.end_run(run.id, "stopped").unwrap();
+    assert!(!s.run(run.id).unwrap().can_continue);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_dead_process_does_not_lose_its_conversation() {
+    let (dir, mut s, config) = with_agent("dead", "", false);
+    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    s.cancel_run(&Actor::Human, run.id).unwrap();
+    assert_eq!(s.unfinished_sessions().unwrap().len(), 1);
+    d.tick(&mut s, &config).unwrap();
+    assert!(s.unfinished_sessions().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }

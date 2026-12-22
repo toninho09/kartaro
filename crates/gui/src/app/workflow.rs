@@ -181,7 +181,7 @@ impl KartaroApp {
         )
     }
 
-    /// The "Log", "Stop" and "Try again" buttons of a run. Only the `latest` run of a card can start again.
+    /// The "Log", "Stop", "Continue" and "Start over" buttons of a run ("Try again" when the agent cannot continue). Only the `latest` run of a card can start again.
     pub(super) fn run_buttons(&self, run: &Run, latest: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let id = run.id;
         let mut buttons = Vec::new();
@@ -197,16 +197,24 @@ impl KartaroApp {
             });
             buttons.push(button.on_click(stop).into_any_element());
         } else if latest && matches!(run.state, RunState::Failed | RunState::Cancelled) {
-            let button = Button::new(("run-retry", id as u64)).label("Try again").outline().xsmall();
-            let retry = cx.listener(move |this, _, _, cx| {
-                this.write(cx, |svc| svc.retry_run(&Actor::Human, id));
-            });
-            buttons.push(button.on_click(retry).into_any_element());
+            let mut add = |key: &'static str, label: &'static str, tip: &'static str, fresh: bool| {
+                let retry = cx.listener(move |this, _, _, cx| {
+                    this.write(cx, |svc| svc.retry_run(&Actor::Human, id, fresh));
+                });
+                let button = Button::new((key, id as u64)).label(label).tooltip(tip).outline().xsmall();
+                buttons.push(button.on_click(retry).into_any_element());
+            };
+            if run.can_continue {
+                add("run-continue", "Continue", "The agent keeps its conversation", false);
+                add("run-retry", "Start over", "The agent starts with a new conversation", true);
+            } else {
+                add("run-retry", "Try again", "The agent starts with a new conversation", true);
+            }
         }
         buttons
     }
 
-    /// The runs of the open task, newest first, with "Stop", "Try again" and "Log".
+    /// The runs of the open task, newest first, with their buttons.
     pub(super) fn runs_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let waiting = self.run_waiting.get(&d.task.id);
         if d.runs.is_empty() && waiting.is_none() {

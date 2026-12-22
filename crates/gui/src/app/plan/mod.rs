@@ -18,7 +18,8 @@ use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
 use kartaro_core::prompts::PromptKind;
-use kartaro_core::{Actor, Plan, PlanState, connect, db, plan, run};
+use kartaro_core::session::{self, Stores};
+use kartaro_core::{Actor, Plan, PlanState, SessionOwner, connect, db, plan, run};
 
 use super::KartaroApp;
 use crate::notify;
@@ -37,15 +38,16 @@ impl KartaroApp {
             Ok(plan) => {
                 self.goal_form = None;
                 window.close_dialog(cx);
-                self.run_plan(&plan, PromptKind::Plan, window, cx);
+                self.run_plan(&plan, PromptKind::Plan, false, window, cx);
             }
             Err(e) => self.error(e.to_string(), cx),
         }
     }
 
-    /// Opens the agent of the plan in a terminal, on the page of the plan. `prompt` is `Plan` or `PlanChanges`.
-    fn run_plan(&mut self, plan: &Plan, prompt: PromptKind, window: &mut Window, cx: &mut Context<Self>) {
-        let started = self.start_plan_agent(plan, prompt, cx);
+    /// Opens the agent of the plan in a terminal, on the page of the plan. With `resume`, the agent
+    /// continues its conversation.
+    fn run_plan(&mut self, plan: &Plan, prompt: PromptKind, resume: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let started = self.start_plan_agent(plan, prompt, resume, cx);
         match started {
             Ok(Some(id)) => self.show_terminal(id, window, cx),
             // `start_terminal` shows its error.
@@ -61,15 +63,21 @@ impl KartaroApp {
         &mut self,
         plan: &Plan,
         prompt: PromptKind,
+        resume: bool,
         cx: &mut Context<Self>,
     ) -> Result<Option<u64>, String> {
         let repo = self.svc.repo_path(&plan.project).map_err(|e| e.to_string())?;
         let repo = repo.ok_or("The repository folder does not exist.")?;
+        let mode = RunMode::Kartaro;
+        let template = self.config.command_for(&plan.agent, mode);
+        let owner = SessionOwner::Plan(plan.id);
+        let template = session::prepare(&mut self.svc, owner, &plan.agent, &template, mode, &repo, resume)
+            .map_err(|e| e.to_string())?;
         let request = run::RunRequest {
             reference: &format!("{}-plan-{}", plan.project, plan.id),
             bin: &plan.agent,
-            mode: RunMode::Kartaro,
-            template: &self.config.command_for(&plan.agent, RunMode::Kartaro),
+            mode,
+            template: &template,
             prompt: &plan::prompt(self.config.prompt(prompt), plan),
             repo: &repo,
             runs: &db::home_dir().join("runs"),
@@ -86,12 +94,31 @@ impl KartaroApp {
         Ok(id)
     }
 
-    /// Starts the agent of a plan that failed again.
-    pub(super) fn retry_plan(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    /// Starts the agent of a plan that failed again. With `resume`, it continues its conversation.
+    pub(super) fn retry_plan(&mut self, id: i64, resume: bool, window: &mut Window, cx: &mut Context<Self>) {
         match self.try_write(cx, |svc| svc.retry_plan(&Actor::Human, id)) {
-            Ok(plan) => self.run_plan(&plan, PromptKind::Plan, window, cx),
+            Ok(plan) => {
+                let prompt = if resume { PromptKind::PlanContinue } else { PromptKind::Plan };
+                self.run_plan(&plan, prompt, resume, window, cx)
+            }
             Err(e) => self.error(e.to_string(), cx),
         }
+    }
+
+    /// "Continue", or "Try again" when the agent cannot continue its conversation.
+    fn plan_retry_button(&self, plan: &Plan, cx: &mut Context<Self>) -> Button {
+        let (id, resume) = (plan.id, plan.can_continue);
+        Button::new(("plan-retry", id as u64))
+            .label(if resume { "Continue" } else { "Try again" })
+            .on_click(cx.listener(move |this, _, window, cx| this.retry_plan(id, resume, window, cx)))
+    }
+
+    /// Starts the agent of a failed plan with a new conversation.
+    fn plan_start_over_button(&self, id: i64, cx: &mut Context<Self>) -> Button {
+        Button::new(("plan-start-over", id as u64))
+            .label("Start over")
+            .outline()
+            .on_click(cx.listener(move |this, _, window, cx| this.retry_plan(id, false, window, cx)))
     }
 
     fn end_plan(&mut self, id: i64, reason: &str, cx: &mut Context<Self>) {
@@ -103,6 +130,12 @@ impl KartaroApp {
     pub(in crate::app) fn fail_stopped_plans(&mut self, cx: &mut Context<Self>) {
         let running: Vec<i64> =
             self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()).filter_map(|t| t.plan).collect();
+        // Before the plans fail, so that "Continue" shows with the failure.
+        for s in self.svc.unfinished_sessions().unwrap_or_default() {
+            if matches!(s.owner, SessionOwner::Plan(id) if !running.contains(&id)) {
+                self.write(cx, |svc| session::finish(svc, &Stores::from_env(), &s));
+            }
+        }
         let stopped: Vec<i64> = self
             .plans
             .iter()
@@ -169,10 +202,9 @@ impl KartaroApp {
                         .primary()
                         .on_click(cx.listener(move |this, _, window, cx| this.open_plan(id, PlanTab::Card, window, cx)))
                 } else {
-                    Button::new(("plan-retry", id as u64))
-                        .label("Try again")
-                        .on_click(cx.listener(move |this, _, window, cx| this.retry_plan(id, window, cx)))
+                    self.plan_retry_button(p, cx)
                 };
+                let over = (!ready && p.can_continue).then(|| self.plan_start_over_button(id, cx).small());
                 h_flex()
                     .id(("plan", id as u64))
                     .flex_none()
@@ -205,6 +237,7 @@ impl KartaroApp {
                             }),
                         ))
                     })
+                    .children(over)
                     .child(main.small())
                     .into_any_element()
             })

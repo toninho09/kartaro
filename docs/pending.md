@@ -9,6 +9,7 @@ Items marked **Decision** need an answer from the project owner before work star
 
 Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
+- Codex: test "Continue" with a real Codex (P-39). The arguments and the session files come from its documentation.
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
@@ -152,6 +153,7 @@ No missing items.
 - Plan with an agent (P-35, M-24, G-111): `plan.rs`, table `plans` (migration 27), tool `propose_plan`.
 - Page of a plan (P-36, M-25, G-113): `app/plan/`, stages, comments, migration 28, tool `get_plan`.
 - Tab "Plans" and the progress of a plan (P-38).
+- Continue an agent in its conversation (P-39): `session.rs`, `agent_sessions`, migration 30.
 - Context of the plan in the cards (P-37): `plans.summary`, `tasks.plan_id`, migration 29.
 - Default prompts (G-112): `prompts.rs`, `[prompts]` in `config.toml`, page "Prompts" of Settings.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).

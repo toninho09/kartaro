@@ -16,12 +16,14 @@ pub mod prompts;
 pub mod repo;
 pub mod run;
 mod service;
+pub mod session;
 pub mod workflow;
 pub mod worktree;
 
 pub use model::*;
 pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState};
 pub use service::{CardBranch, CardMerge, LEASE_SECS, OldBranch, Service};
+pub use session::{AgentSession, SessionOwner};
 pub use workflow::{
     Candidate, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Rule, RuleKind, Run, RunState, Verdict, Workflow,
 };

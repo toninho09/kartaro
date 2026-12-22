@@ -1,13 +1,16 @@
 //! The business rules of the workflow (P-32): which cards start an agent, and when a run ends.
 
 use super::*;
+use crate::SessionOwner;
 use crate::workflow::*;
 
 /// The time that a new process has to take its lock.
 const START_GRACE_SECS: i64 = 30;
 
 const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.agent, r.mode, r.prompt, r.state, \
-     r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at \
+     r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
+     EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
+     AND s.ended_at IS NOT NULL) \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
@@ -31,6 +34,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         created_at: r.get(14)?,
         started_at: r.get(15)?,
         ended_at: r.get(16)?,
+        can_continue: r.get(17)?,
     })
 }
 
@@ -426,8 +430,9 @@ impl Service {
         Ok(())
     }
 
-    /// Starts a failed run again ("Try again").
-    pub fn retry_run(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
+    /// Starts a failed run again. The agent continues its conversation when it can (P-39). With
+    /// `fresh`, it starts over with a new one.
+    pub fn retry_run(&mut self, actor: &Actor, id: i64, fresh: bool) -> Result<(), Error> {
         human_only(actor)?;
         let tx = self.write()?;
         let run = find_run(&tx, id)?;
@@ -445,6 +450,9 @@ impl Service {
                 "{} moved after the run; move the card to start again",
                 task.reference
             )));
+        }
+        if fresh {
+            service_session::close_sessions(&tx, SessionOwner::Run(id))?;
         }
         set_state(&tx, &run, RunState::Queued, "")?;
         tx.commit()?;

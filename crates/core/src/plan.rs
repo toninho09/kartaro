@@ -153,6 +153,8 @@ pub struct Plan {
     /// Why the plan failed.
     pub reason: String,
     pub created_at: i64,
+    /// The process ended and the agent can continue its conversation (P-39).
+    pub can_continue: bool,
     /// The changes of the human, when there are some.
     pub edits: Option<Draft>,
     /// The draft that the human sent to the agent with a request for changes. The agent did not answer yet.

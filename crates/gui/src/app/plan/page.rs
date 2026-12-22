@@ -411,7 +411,7 @@ impl KartaroApp {
                 session.update(cx, |s, cx| s.send_line(&text, cx));
             }
         } else {
-            self.run_plan(&plan, PromptKind::PlanChanges, window, cx);
+            self.run_plan(&plan, PromptKind::PlanChanges, plan.can_continue, window, cx);
         }
         self.select_plan_tab(PlanTab::Agent, window, cx);
     }
@@ -788,11 +788,10 @@ impl KartaroApp {
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("The agent did not send a plan"))
             .child(div().text_sm().text_color(theme.muted_foreground).child(plan.reason.clone()))
             .child(
-                Button::new("plan-page-retry")
-                    .label("Try again")
-                    .primary()
-                    .small()
-                    .on_click(cx.listener(move |this, _, window, cx| this.retry_plan(id, window, cx))),
+                h_flex()
+                    .gap_2()
+                    .when(plan.can_continue, |d| d.child(self.plan_start_over_button(id, cx).small()))
+                    .child(self.plan_retry_button(plan, cx).primary().small()),
             )
             .into_any_element()
     }

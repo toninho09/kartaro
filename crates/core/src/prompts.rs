@@ -12,15 +12,28 @@ pub enum PromptKind {
     Review,
     /// The text after the prompt of a workflow run that starts again.
     Resume,
+    /// The prompt of a workflow run that continues its conversation.
+    Continue,
     /// "Plan with agent".
     Plan,
     /// "Ask for changes" of a plan.
     PlanChanges,
+    /// "Continue" for a plan that has no draft.
+    PlanContinue,
 }
 
 impl PromptKind {
-    pub const ALL: [PromptKind; 7] =
-        [Self::Task, Self::Work, Self::Changes, Self::Review, Self::Resume, Self::Plan, Self::PlanChanges];
+    pub const ALL: [PromptKind; 9] = [
+        Self::Task,
+        Self::Work,
+        Self::Changes,
+        Self::Review,
+        Self::Resume,
+        Self::Continue,
+        Self::Plan,
+        Self::PlanChanges,
+        Self::PlanContinue,
+    ];
 
     /// The key in `[prompts]`.
     pub fn as_str(self) -> &'static str {
@@ -30,8 +43,10 @@ impl PromptKind {
             Self::Changes => "changes",
             Self::Review => "review",
             Self::Resume => "resume",
+            Self::Continue => "continue",
             Self::Plan => "plan",
             Self::PlanChanges => "plan_changes",
+            Self::PlanContinue => "plan_continue",
         }
     }
 
@@ -73,6 +88,11 @@ impl PromptKind {
                  comments, the answers of the human and the steps. Then look at git status and the last commits \
                  to see what is done, and continue from there."
             }
+            Self::Continue => {
+                "Continue your work on {ref} in Kartaro. You stopped before the end. Read the task again with \
+                 get_task: there can be new comments and answers of the human. Look at git status to see what is \
+                 done. Then finish the work as the first message of this conversation says."
+            }
             Self::Plan => {
                 "Make a plan for the project {project} in Kartaro. The goal:\n\n{goal}\n\nRead the repository \
                  first: its rules, the code that the goal touches and the tests. If something important is not \
@@ -89,6 +109,11 @@ impl PromptKind {
                  goal does not need.\n\nI review the draft in Kartaro. If I ask for a change here, call \
                  propose_plan again with the whole list and give in was the old position of each task that you \
                  keep."
+            }
+            Self::PlanContinue => {
+                "Continue the plan {plan} in Kartaro. You stopped before you sent it. If a question to me is \
+                 still open, ask it again. Else finish the plan and call propose_plan with plan {plan}, as the \
+                 first message of this conversation says."
             }
             Self::PlanChanges => {
                 "I reviewed the draft of plan {plan} in Kartaro. Call get_plan with plan {plan}: it has my \
@@ -107,7 +132,7 @@ impl PromptKind {
         match self {
             Self::Resume => &[],
             Self::Plan => &["{goal}", "{plan}"],
-            Self::PlanChanges => &["{plan}"],
+            Self::PlanChanges | Self::PlanContinue => &["{plan}"],
             _ => &["{ref}"],
         }
     }

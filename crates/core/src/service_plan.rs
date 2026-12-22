@@ -8,7 +8,9 @@ use crate::plan::{
 fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
-                l.edits, l.asked, l.previous, l.summary \
+                l.edits, l.asked, l.previous, l.summary, \
+                EXISTS (SELECT 1 FROM agent_sessions s WHERE s.plan_id = l.id AND s.closed = 0 AND s.session <> '' \
+                AND s.ended_at IS NOT NULL) \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -27,6 +29,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
             asked: serde_json::from_str(&r.get::<_, String>(10)?).ok(),
             previous: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
             summary: r.get(12)?,
+            can_continue: r.get(13)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

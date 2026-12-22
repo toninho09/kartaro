@@ -228,3 +228,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Each project has the tab "Plans" next to the board. An approved plan stays there and shows its real cards in stages. The progress comes from the cards; no state of the progress is in the database.
 - **Reason**: Decision of the human (2026-12-22). A plan disappeared after the approval, so nobody could see how far the goal was. A saved state can differ from the cards.
+
+## P-39 — An agent continues its conversation
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro saves the conversation ID of each agent that the workflow or a plan starts. After a stop, "Continue" starts the CLI in the same conversation and "Start over" makes a new one. An answer of the human also continues the conversation. Claude Code and Pi get an ID from Kartaro. For OpenCode, Antigravity CLI and Codex, Kartaro finds the ID in the files of the CLI. It saves an ID only when exactly one conversation fits. A failed continue does not start a new conversation by itself.
+- **Reason**: Decision of the human (2026-12-22). An agent that stopped lost all that it knew. A real test (2026-12-22) continued Claude Code, Pi, OpenCode and Antigravity CLI. A wrong conversation is worse than a new one. The files of the CLIs are internal, so Kartaro only reads them and works without them.

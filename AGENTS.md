@@ -40,6 +40,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/config.rs` | `config.toml` (the theme). `prompts.rs` has the default prompts. |
 | `crates/cli/src/main.rs` | CLI commands. |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Plan with an agent: the draft of the cards. |
+| `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |
 | `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. |
 | `docs/` | Documentation. `docs/pending.md` lists open work. |
 | `docs/decisions/` | Decisions with dates, by group. |

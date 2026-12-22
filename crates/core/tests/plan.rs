@@ -287,3 +287,32 @@ fn the_progress_comes_from_the_cards() {
     }
     assert!(s.project_plans(project).unwrap().is_empty());
 }
+
+#[test]
+fn a_plan_continues_its_conversation() {
+    use kartaro_core::config::RunMode;
+    use kartaro_core::session::{self, Stores};
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = s.start_plan(&Actor::Human, "api", "Goal", "pi").unwrap().id;
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-session-{}", std::process::id()));
+    let mut stores = Stores::from_env();
+    stores.pi = dir.clone();
+    let owner = SessionOwner::Plan(id);
+    let prepare = |s: &mut Service, resume| {
+        session::prepare(s, owner, "pi", "pi {prompt}", RunMode::Kartaro, std::path::Path::new("/"), resume)
+    };
+    assert!(prepare(&mut s, true).is_err());
+    let command = prepare(&mut s, false).unwrap();
+    let open = s.unfinished_sessions().unwrap().remove(0);
+    assert_eq!(open.owner, owner);
+    std::fs::create_dir_all(dir.join("--api--")).unwrap();
+    std::fs::write(dir.join(format!("--api--/1_{}.jsonl", open.session)), "").unwrap();
+    session::finish(&mut s, &stores, &open).unwrap();
+    s.fail_plan(id, "stopped").unwrap();
+    assert!(s.plan(id).unwrap().can_continue);
+    assert_eq!(prepare(&mut s, true).unwrap(), command);
+    // The process runs again.
+    assert!(!s.plan(id).unwrap().can_continue);
+    let _ = std::fs::remove_dir_all(&dir);
+}

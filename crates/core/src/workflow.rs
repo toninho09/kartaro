@@ -246,6 +246,8 @@ pub struct Run {
     pub created_at: i64,
     pub started_at: i64,
     pub ended_at: Option<i64>,
+    /// The process ended and the agent can continue its conversation (P-39).
+    pub can_continue: bool,
 }
 
 impl Run {

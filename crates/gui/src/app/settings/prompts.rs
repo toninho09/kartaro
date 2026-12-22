@@ -22,9 +22,17 @@ fn describe(kind: PromptKind) -> (&'static str, &'static str) {
             "Reviewer",
             "For a card in Review. {ref} is the card. The agent must call review_task to give its verdict.",
         ),
-        PromptKind::Resume => {
-            ("Continue", "Goes after the prompt when an agent starts again on the same card. {ref} is the card.")
+        PromptKind::Resume => (
+            "Start over",
+            "Goes after the prompt when an agent starts again on a card with a new conversation. {ref} is the card.",
+        ),
+        PromptKind::Continue => {
+            ("Continue", "For an agent that continues its conversation after a stop or an answer. {ref} is the card.")
         }
+        PromptKind::PlanContinue => (
+            "Continue a plan",
+            "For an agent that continues its conversation before it sent a plan. {plan} is the number of the plan.",
+        ),
         PromptKind::PlanChanges => (
             "Changes to a plan",
             "For \"Ask for changes\" on the page of a plan. {plan} is the number of the plan. The agent must call get_plan and propose_plan.",
@@ -40,8 +48,8 @@ impl KartaroApp {
     pub(super) fn render_prompts_page(&self, cx: &mut Context<Self>) -> AnyElement {
         use PromptKind::*;
         let general = self.prompt_rows(&[Task], cx);
-        let workflow = self.prompt_rows(&[Work, Changes, Review, Resume], cx);
-        let plan = self.prompt_rows(&[Plan, PlanChanges], cx);
+        let workflow = self.prompt_rows(&[Work, Changes, Review, Resume, Continue], cx);
+        let plan = self.prompt_rows(&[Plan, PlanChanges, PlanContinue], cx);
         let mut groups = vec![
             self.render_restore_prompts(cx),
             settings_group(IconName::Bot.into(), "Cards", general, cx),

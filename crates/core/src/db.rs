@@ -322,6 +322,24 @@ ALTER TABLE tasks ADD COLUMN plan_id INTEGER REFERENCES plans(id) ON DELETE SET 
 ALTER TABLE tasks ADD COLUMN plan_item INTEGER;
 CREATE INDEX idx_tasks_plan ON tasks(plan_id) WHERE plan_id IS NOT NULL;
 "#,
+    // 30: the conversations of the agents (P-39). `session` is empty when Kartaro does not know the ID.
+    r#"
+CREATE TABLE agent_sessions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id     INTEGER REFERENCES runs(id) ON DELETE CASCADE,
+    plan_id    INTEGER REFERENCES plans(id) ON DELETE CASCADE,
+    agent      TEXT NOT NULL,
+    session    TEXT NOT NULL,
+    folder     TEXT NOT NULL,
+    closed     INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER,
+    CHECK ((run_id IS NULL) <> (plan_id IS NULL))
+);
+CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
