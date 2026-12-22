@@ -87,7 +87,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-07 | 2026-12-19 | Accepted | Structured questions (1–4, options, multi-select, other); `ask_human` blocks with a timeout. |
 | M-08 | 2026-12-19 | Accepted | `is:mine` and `owner:me` in MCP `list_tasks`. |
 | M-09 | 2026-12-19 | Accepted | `next_task` takes an optional query; a bad query is an error. |
-| M-10 | 2026-12-19 | Accepted | MCP `update_comment` and `delete_comment`; comment IDs and `(edited)` in `get_task`. |
+| M-10 | 2026-12-19 | Accepted | MCP `update_comment` and `delete_comment`; comment IDs and `(edited)` in `get_task`. Changed by M-30. |
 | M-11 | 2026-12-19 | Accepted | MCP `wait_for_tasks`: waits for status changes of other tasks; no owner rule; `doing→review` or `timeout`. |
 | M-12 | 2026-12-19 | Accepted | MCP `focus`: socket request and reply; returns the open task dialog reference or `no card open`. |
 | M-13 | 2026-12-20 | Accepted | MCP: `timeout_s` 0 waits with no limit in `ask_human`, `wait_for_decision` and `wait_for_tasks`. |
@@ -107,6 +107,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-27 | 2026-12-22 | Accepted | The first task of a connection has the memory of the project. |
 | M-28 | 2026-12-22 | Accepted | Stricter MCP input payloads: `id` in `heartbeat`/`log`, `deny_unknown_fields`, enums and schema limits. |
 | M-29 | 2026-12-22 | Accepted | Structured content with an output schema, together with the compact text. |
+| M-30 | 2026-12-22 | Accepted | 16 tools (no `heartbeat`, comment or attachment edits) and small tool schemas. |
+| M-31 | 2026-12-22 | Accepted | Shorter default prompts with the same rules. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

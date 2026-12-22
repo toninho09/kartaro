@@ -9,6 +9,7 @@ Items marked **Decision** need an answer from the project owner before work star
 
 Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
+- Show `propose_plan` and `review_task` only to the agents that Kartaro starts for them (about 500 tokens). First test if each agent CLI gives its environment to the MCP server. **Decision**.
 - Structured content (M-29): test it with Gemini CLI, OpenCode, Pi and Cursor CLI. `get_task` is verified with Claude Code and Codex 0.179.0, and `list_tasks` with the code mode of Codex. `ask_human` and the memory are verified only with the `rmcp` client.
 - Codex: test "Continue" and the tokens with a real Codex (P-39, P-40). The arguments and the session files come from its documentation.
 - OpenCode 2: test "Continue" with a real run, headless and in a terminal (P-39, P-60). In a terminal it uses `opencode mini`.
@@ -69,6 +70,8 @@ No missing items.
 
 ## Done (for reference)
 
+- Shorter default prompts (2026-12-22, M-31).
+- Fewer MCP tools and small schemas (2026-12-22, M-30): 16 tools, `schema.rs`, a test of the size.
 - Structured content in the MCP replies (2026-12-22, M-29): `output.rs`, an output schema for each tool, a test that compares each reply with its schema.
 - Stricter MCP input payloads (2026-12-22, M-28): `deny_unknown_fields` on each tool, `id` in `heartbeat` and `log`, schema enums for `status` and `verdict`, limits of the core in the schema.
 - Zombie processes (2026-12-22): `check::group_alive` and `check::process_running` count a zombie (`Z`) as stopped. Before, a cancelled agent stayed "alive" until the parent collected it, and the tests of a cancel waited for the grace time.

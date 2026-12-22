@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    CodeRound, Comment, CommentKind, Draft, LEASE_SECS, Note, Plan, Run, RunState, Status, Task, TaskDetail, age,
-    lease_expired, now, size_text,
+    CodeRound, Comment, CommentKind, Draft, Note, Plan, Run, RunState, Status, Task, TaskDetail, age, lease_expired,
+    now, size_text,
 };
 use std::fmt::Write;
 
@@ -18,11 +18,6 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
         .join("\n")
 }
 
-/// The reply of `heartbeat`: `lease of api#12 renews for 2h` (P-15).
-pub fn heartbeat(reference: &str) -> String {
-    format!("lease of {reference} renews for {}h", LEASE_SECS / 3600)
-}
-
 /// The reply of `focus` (G-47).
 pub fn focus(reference: Option<&str>) -> String {
     match reference {
@@ -34,11 +29,6 @@ pub fn focus(reference: Option<&str>) -> String {
 /// The reply of `log`: `logged api#12` (P-16).
 pub fn logged(reference: &str) -> String {
     format!("logged {reference}")
-}
-
-/// The reply of `delete_attachment`: `attachment #3 deleted from api#12` (P-19).
-pub fn attachment_deleted(reference: &str, attachment_id: i64) -> String {
-    format!("attachment #{attachment_id} deleted from {reference}")
 }
 
 /// What an agent does with the memory.
@@ -272,11 +262,6 @@ pub fn task_detail(d: &TaskDetail) -> String {
         }
     }
     s
-}
-
-/// `api#3 comment #12 updated` (or another verb).
-pub fn comment_changed(reference: &str, comment_id: i64, verb: &str) -> String {
-    format!("{reference} comment #{comment_id} {verb}")
 }
 
 /// `[Header] question`, or only the question when it has no header.

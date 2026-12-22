@@ -131,7 +131,7 @@ The agent does this:
 
 1. `next_task` claims a task in `Todo`: no owner, not human-only, not waiting. The card goes to `Doing` with its owner. The claim is atomic.
 2. `update_task` with a comment reports the progress. `log` adds a line to the work log. The human sees the comment, the log line and each change in one timeline in the task dialog, oldest first.
-3. Each write of the owner renews the lease of the claim. `heartbeat` renews it without a change.
+3. Each write of the owner renews the lease of the claim. A line with `log` also renews it.
 
 You see this on the board:
 

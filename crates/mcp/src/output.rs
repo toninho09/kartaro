@@ -758,18 +758,12 @@ impl WaitedOut {
 #[derive(Serialize, JsonSchema)]
 pub struct TaskDone {
     pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "i64")]
-    pub comment_id: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "i64")]
-    pub attachment_id: Option<i64>,
     pub message: String,
 }
 
 impl TaskDone {
-    pub fn reply(id: String, comment_id: Option<i64>, attachment_id: Option<i64>, text: String) -> Reply<Self> {
-        Reply::new(text.clone(), TaskDone { id, comment_id, attachment_id, message: text })
+    pub fn reply(id: String, text: String) -> Reply<Self> {
+        Reply::new(text.clone(), TaskDone { id, message: text })
     }
 }
 

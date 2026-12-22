@@ -1,6 +1,6 @@
 # MCP server
 
-Code: `crates/mcp/src/lib.rs` (tools), `crates/mcp/src/format.rs` (text replies), `crates/mcp/src/output.rs` (structured content).
+Code: `crates/mcp/src/lib.rs` (tools), `crates/mcp/src/format.rs` (text replies), `crates/mcp/src/output.rs` (structured content), `crates/mcp/src/schema.rs` (small schemas).
 
 ## Start
 
@@ -38,20 +38,14 @@ The handshake sends these instructions to the agent:
 | `review_task` | `id`, `verdict` (`approve`/`changes`), `comment` | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `approve` keeps the card in `review` for the human. `changes` moves it to `todo` while the project has review rounds left. |
 | `propose_plan` | `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `was?`) | `plan <id> has <n> tasks and waits for the human`. For the agent that the human started with "Plan with agent…" (M-24). Kartaro does not compare the agent name: the prompt gives the plan number. `waits_on` has positions in the list, from 1. A new call replaces the draft; `was` gives the old position of each task that stays. No card is created before the human approves. |
 | `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. An approved plan shows its final tasks. |
-| `heartbeat` | `id` | `lease of <id> renews for 2h`. Only the owner agent. Renews the lease of the claim. |
-| `log` | `id`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. |
+| `log` | `id`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. A line of the owner renews the lease. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`. See [Questions](#questions). |
 | `wait_for_decision` | `id`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | The answer of your last `ask_human`, at once when the human already answered. Use it also after `ask_human` ended without the answer, for example when your client ended the call. Without an answer: `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. When the human moves the task out of `awaiting_human` without an answer, the wait ends at once: `<id> left awaiting_human without an answer`. When the task has no question comment (also a task that never asked), the wait ends at once: `<id> has no question to answer`. |
 | `wait_for_tasks` | `ids`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks until all the tasks change status, or the timeout. One line per task: `api#7 doing→review` (status at the call → first new status, even if the task moves back) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait. |
-| `update_comment` | `id`, `comment_id`, `body` | Edits one of your `note` comments. Reply: `<id> comment #<n> updated`. |
-| `delete_comment` | `id`, `comment_id` | Deletes one of your `note` comments. Reply: `<id> comment #<n> deleted`. |
-| `delete_attachment` | `id`, `attachment_id` | Deletes an attachment of the task (any agent). Reply: `attachment #<n> deleted from <id>`. |
 
-The tool schemas define enum values for `create_task.status`, `update_task.status` and `review_task.verdict`, and the size and range limits from `kartaro-core`. JSON Schema counts text in characters, and `kartaro-core` counts bytes: for text that is not ASCII, the core can refuse a text that the schema accepts. Unknown fields are rejected (`additionalProperties: false`). `priority` stays a string field and `code` stays a flat object. `timeout_s` above 300 is clamped to 300.
+The tool schemas define enum values for `create_task.status`, `update_task.status` and `review_task.verdict`, and the size and range limits from `kartaro-core`. A text limit above 1000 characters is not in the schema, but the core checks it. An optional field has no `null` in the schema, but the server accepts it. The schemas are small because a client can send them to the model in each session (M-30). JSON Schema counts text in characters, and `kartaro-core` counts bytes: for text that is not ASCII, the core can refuse a text that the schema accepts. Unknown fields are rejected (`additionalProperties: false`). `priority` stays a string field and `code` stays a flat object. `timeout_s` above 300 is clamped to 300.
 
 `tags` and `waits_on` replace the full list. `waits_on` takes visible IDs (`api#3`).
-
-`update_comment` and `delete_comment` change only `note` comments. Question and answer comments do not change. An agent changes only its own comments. The comment ID comes from `get_task`.
 
 In `list_tasks` and `next_task`, the MCP server replaces the token `is:mine` (and `owner:me`) with `owner:<agent name>`, the `clientInfo.name` of the handshake. It replaces the token only, not a substring. `-is:mine` negates the owner. `get_task` and `update_task` do not use these terms.
 
@@ -154,7 +148,7 @@ Each tool declares an `outputSchema`. Each reply has two forms of the same data 
 | `ask_human`, `wait_for_decision` | `id`, `outcome` (`answered`, `timeout`, `left`, `no_question`), `answered_by?`, `answers?` (`header?`, `question`, `selected`, `other?`), `message?` |
 | `wait_for_tasks` | `tasks`: `id`, `from`, `to?`, `timeout?` |
 | `remember` | `project`, `message` |
-| `heartbeat`, `log`, `update_comment`, `delete_comment`, `delete_attachment` | `id`, `comment_id?`, `attachment_id?`, `message` |
+| `log` | `id`, `message` |
 
 A task line has `id`, `status`, `title`, `priority?`, `tags?`, `owner?`, `human_only?`, `waits_on?`, `waiting?`, `parent?`, `subtask_count?` and `comment_count?`. A full task adds the parts of the full text: `created_by`, `created_at`, `status_at`, `no_signal_since?`, `workflow?`, `plan?`, `blocks?`, `subtasks?`, `changes?`, `description?`, `files?`, `code?`, `steps?`, `comments?` and `log?`.
 
@@ -325,4 +319,4 @@ The text tells the agent what to do, for example `use status review`.
 ## Tests
 
 `crates/mcp/tests/mcp.rs` runs a real `rmcp` client against the server in the same process (duplex stream).
-Each successful reply is compared with the output schema of its tool. It covers: `next_task` → `done` refused → `ask_human` with 2 questions (blocks, human answers) → bad questions refused → `ask_human` timeout → `wait_for_decision` → `review` → `create_task` → `list_tasks`, then `next_task` with a query, `wait_for_tasks`, and the comment tools `update_comment` and `delete_comment`.
+Each successful reply is compared with the output schema of its tool. It covers: `next_task` → `done` refused → `ask_human` with 2 questions (blocks, human answers) → bad questions refused → `ask_human` timeout → `wait_for_decision` → `review` → `create_task` → `list_tasks`, then `next_task` with a query, `wait_for_tasks`, the comments, the size of the tools and the schemas.

@@ -32,7 +32,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/backup.rs` | Daily copies of the database, restore. |
 | `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents, `worktree.rs` makes the worktrees. |
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
-| `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies, `output.rs` the structured content. |
+| `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
 | `crates/gui/src/app.rs` | GUI state, start, navigation and the main render. |
 | `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
 | `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `answer_window` (small window of the menu bar item). |

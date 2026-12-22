@@ -105,8 +105,8 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 ## 12. Lease (signal of the agent)
 
 - A task has `lease_at`: the time of the last signal from the owner agent. `next_task` sets it at the claim.
-- The lease renews on each write of the owner agent on the task: `update_task` (also with a comment), `ask_human` and `heartbeat`. A write of another agent or of the human does not renew it.
-- `heartbeat(actor, reference)` renews `lease_at` and records the event `task.heartbeat`. Only the owner agent sends it; another actor gives `only the owner can send a heartbeat for <id>`.
+- The lease renews on each write of the owner agent on the task: `update_task` (also with a comment), `ask_human` and `log`. A write of another agent or of the human does not renew it.
+- `heartbeat(actor, reference)` renews `lease_at` and records the event `task.heartbeat`. No MCP tool calls it (M-30). Only the owner agent sends it; another actor gives `only the owner can send a heartbeat for <id>`.
 - The lease expires after `LEASE_SECS` = 7200 s (2 h) without a signal: `lease_expired(lease_at, now)` is `now - lease_at > LEASE_SECS`. The GUI, the sounds and `get_task` use this one function. An expired lease is only a warning, and only for a task in `doing`: the card shows a clock icon and `get_task` shows the line `No signal from <owner> for <age>`. Nothing moves by itself. The human uses Release (move to `todo`) to take the task.
 
 ## 13. Work log
@@ -133,7 +133,7 @@ Every write adds an event in the same transaction (see [architecture.md](archite
 - `add_attachment_bytes(actor, reference, name, mime, bytes)` stores clipboard data with the same rules.
 - `delete_attachment(reference, attachment_id)` removes the row and the file. Any human or agent can delete. An attachment of another task or a missing ID gives `no attachment <id> in <reference>`. The write is one `IMMEDIATE` transaction with the event `attachment.deleted`.
 - `task_detail` returns the attachments, oldest first. `file` is the path of the file in `files/` next to the database. `get_task` shows a `files:` block with one line per attachment: `- #<id> <path> (<name>, <size>)`.
-- In the MCP server, `update_task` with `attachments` adds the files to the existing attachments. `delete_attachment(id, attachment_id)` deletes one.
+- In the MCP server, `update_task` with `attachments` adds the files to the existing attachments. No MCP tool deletes an attachment (M-30).
 - In the task dialog, a pasted or dropped file is attached and its Markdown reference goes into the description or the comment box: `![name](path)` for an image and `[name](path)` for another file.
 
 An update with attachments commits the task change and attachment rows in one transaction. If an attachment fails, the task change does not commit.

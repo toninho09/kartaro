@@ -94,7 +94,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 16);
 
     // The memory (P-43): a suggestion is not in it. The first task shows it, the second does not.
     let (e, out) = call(&client, "get_memory", json!({"project": "api"})).await;
@@ -286,14 +286,13 @@ async fn next_task_with_query() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn comment_edit_and_delete_tools() {
+async fn get_task_shows_an_edited_comment() {
     let db = temp_db("comments");
     let mut svc = Service::open(&db).unwrap();
     svc.create_project("api", "API").unwrap();
     svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
     let up = TaskUpdate { comment: Some("from human".into()), ..Default::default() };
     svc.update_task(&Actor::Human, "api#1", up).unwrap();
-    let human_id = svc.task_detail("api#1").unwrap().comment_list[0].id;
 
     let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);
@@ -307,21 +306,12 @@ async fn comment_edit_and_delete_tools() {
     assert!(!e, "{out}");
     let draft_id = svc.task_detail("api#1").unwrap().comment_list.last().unwrap().id;
 
-    // An agent cannot change a note comment of a human.
-    let args = json!({"id": "api#1", "comment_id": human_id, "body": "no"});
-    let (e, out) = call(&client, "update_comment", args).await;
-    assert!(e && out.contains("belongs to human"), "{out}");
-
-    let args = json!({"id": "api#1", "comment_id": draft_id, "body": "final"});
-    let (e, out) = call(&client, "update_comment", args).await;
-    assert!(!e && out == format!("api#1 comment #{draft_id} updated"), "{out}");
-    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    svc.update_comment(&Actor::Agent("claude".into()), "api#1", draft_id, "final").unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains(&format!("#{draft_id} claude")) && out.contains("(edited): final"), "{out}");
-
-    let (e, out) = call(&client, "delete_comment", json!({"id": "api#1", "comment_id": draft_id})).await;
-    assert!(!e && out == format!("api#1 comment #{draft_id} deleted"), "{out}");
-    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
-    assert!(!out.contains("draft") && !out.contains("final"), "{out}");
+    let comments = &data["task"]["comments"];
+    assert_eq!((&comments[1]["id"], &comments[1]["edited"]), (&json!(draft_id), &json!(true)));
+    assert_eq!((&comments[0]["body"], comments[0].get("edited")), (&json!("from human"), None));
 
     client.cancel().await.unwrap();
 }
@@ -535,7 +525,7 @@ async fn next_task_on_a_paused_project() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn heartbeat_and_no_signal_line() {
+async fn no_signal_line_and_log() {
     let db = temp_db("lease");
     let mut svc = Service::open(&db).unwrap();
     svc.create_project("api", "API").unwrap();
@@ -549,8 +539,6 @@ async fn heartbeat_and_no_signal_line() {
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e && out.starts_with("api#1 [doing] Work"), "{out}");
-    let (e, out) = call(&client, "heartbeat", json!({"id": "api#1"})).await;
-    assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
 
     // Age the lease: get_task shows the no-signal line.
     let old = kartaro_core::now() - 9_000;
@@ -561,9 +549,9 @@ async fn heartbeat_and_no_signal_line() {
     assert!(!e && out.contains("No signal from claude for"), "{out}");
     assert!(data["task"]["no_signal_since"].is_string(), "{data}");
 
-    // The heartbeat removes the warning.
-    let (e, out) = call(&client, "heartbeat", json!({"id": "api#1"})).await;
-    assert!(!e && out == "lease of api#1 renews for 2h", "{out}");
+    // A line in the work log renews the lease and removes the warning.
+    let (e, out) = call(&client, "log", json!({"id": "api#1", "text": "Still at work"})).await;
+    assert!(!e && out == "logged api#1", "{out}");
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(!out.contains("No signal from claude"), "{out}");
 
@@ -635,22 +623,6 @@ async fn attachments_via_mcp() {
     assert!(files.contains("shot.png"), "{files}");
     assert!(files.contains("8 B"), "{files}");
     assert!(!files.contains("image/png"), "{files}");
-
-    // Any agent deletes an attachment by id.
-    let id: i64 = files
-        .lines()
-        .next()
-        .and_then(|l| l.strip_prefix("- #"))
-        .and_then(|l| l.split_whitespace().next())
-        .and_then(|n| n.parse().ok())
-        .unwrap();
-    let (e, out) = call(&client, "delete_attachment", json!({"id": "api#1", "attachment_id": id})).await;
-    assert!(!e && out == format!("attachment #{id} deleted from api#1"), "{out}");
-    let (e, out) = call(&client, "delete_attachment", json!({"id": "api#1", "attachment_id": id})).await;
-    assert!(e && out.contains("no attachment"), "{out}");
-    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
-    let files = out.split("\n\nfiles:\n").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or("");
-    assert_eq!(files.lines().count(), 1, "{out}");
 
     // A file larger than 10 MB gives an error.
     let big = db.parent().unwrap().join("big.bin");
@@ -1148,6 +1120,22 @@ async fn tool_schemas_and_unknown_fields() {
     };
     let prop = |tool: &str, field: &str| -> Value { schema(tool)["properties"][field].clone() };
 
+    // The model gets the descriptions and the input schemas in each session: keep them small (M-30).
+    let size: usize = tools
+        .iter()
+        .map(|t| t.description.as_deref().unwrap_or_default().len() + json!(t.input_schema).to_string().len())
+        .sum();
+    assert!(size < 11_000, "the tools have {size} bytes");
+    for t in &tools {
+        let text = json!(t.input_schema).to_string();
+        for word in ["$schema", "anyOf", "null", "\"format\"", "\"default\"", "16384"] {
+            assert!(!text.contains(word), "{}: {word} in {text}", t.name);
+        }
+    }
+    // A client can still send null for an optional field.
+    let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": null, "limit": null})).await;
+    assert!(!e && out == "no tasks", "{out}");
+
     // Each tool has an output schema: an object, with one type for each field (M-29).
     for t in &tools {
         let schema = Value::Object(t.output_schema.as_deref().unwrap_or_else(|| panic!("{}", t.name)).clone());
@@ -1159,7 +1147,7 @@ async fn tool_schemas_and_unknown_fields() {
     }
 
     // Every tool with a single task ID uses `id` and rejects `additionalProperties`.
-    for name in ["heartbeat", "log", "get_task", "update_task", "review_task", "ask_human", "wait_for_decision"] {
+    for name in ["log", "get_task", "update_task", "review_task", "ask_human", "wait_for_decision"] {
         let s = schema(name);
         assert!(s["properties"].get("id").is_some(), "{name}: {s}");
         assert!(s["properties"].get("reference").is_none(), "{name}: {s}");
@@ -1212,7 +1200,7 @@ async fn tool_schemas_and_unknown_fields() {
     assert_eq!(prop("wait_for_tasks", "ids")["minItems"], json!(1));
 
     // Unknown fields are rejected.
-    let (e, out) = call(&client, "heartbeat", json!({"reference": "api#1"})).await;
+    let (e, out) = call(&client, "get_task", json!({"reference": "api#1"})).await;
     assert!(e && out.contains("unknown field"), "{out}");
     let (e, out) = call(&client, "list_tasks", json!({"project": "api", "bogus": 1})).await;
     assert!(e && out.contains("unknown field"), "{out}");
