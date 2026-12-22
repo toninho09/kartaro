@@ -274,6 +274,10 @@ pub struct KartaroApp {
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
     tags_input: Entity<InputState>,
+    /// The model of the agent of the open card (P-41).
+    model_input: Entity<InputState>,
+    /// The open card shows its agent.
+    detail_agent: bool,
     waits_input: Entity<InputState>,
     /// The "Parent" field of the task dialog (P-30).
     parent_input: Entity<InputState>,
@@ -468,6 +472,7 @@ impl KartaroApp {
         let workflow_form = settings::WorkflowForm::new(window, cx);
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
+        let model_input = cx.new(|cx| InputState::new(window, cx).placeholder("Default model"));
         let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
         let parent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3"));
         let description =
@@ -544,7 +549,7 @@ impl KartaroApp {
                 }
             }),
         ];
-        for input in [&title_input, &tags_input, &waits_input, &parent_input] {
+        for input in [&title_input, &tags_input, &waits_input, &parent_input, &model_input] {
             subs.push(cx.subscribe_in(input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     if this.new_card.is_some() {
@@ -642,6 +647,8 @@ impl KartaroApp {
             failed_runs: None,
             title_input,
             tags_input,
+            model_input,
+            detail_agent: false,
             waits_input,
             parent_input,
             description,

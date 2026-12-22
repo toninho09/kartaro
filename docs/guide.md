@@ -148,7 +148,8 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 3. Turn on "Changes" to start the author again after "Request changes".
 4. Turn on "Reviewer" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Review rounds" to 1 or more.
 5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. "Base branch" is where new worktrees start.
-6. When you approve a card with a branch, select the target and the type of merge. With a conflict, nothing changes, and you can send the card back to the agent.
+6. To use another agent or a cheaper model for some cards, add a row in "Agents by card", for example the tag `docs`. For one card, use "Agent" in the card.
+7. When you approve a card with a branch, select the target and the type of merge. With a conflict, nothing changes, and you can send the card back to the agent.
 
 To change the text that the agents get, for all the projects, open Settings → Prompts.
 

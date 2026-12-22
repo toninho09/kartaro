@@ -12,7 +12,7 @@ use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::Config;
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart};
-use kartaro_core::{Actor, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
+use kartaro_core::{Actor, AgentChoice, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
 
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::{notify, theme};
@@ -61,7 +61,8 @@ impl Worker {
 
 /// The label of a run, for example `review by claude: running`.
 pub(super) fn run_text(run: &Run) -> String {
-    let mut text = format!("{} by {}: {}", run.rule.as_str(), run.agent, run.state.as_str());
+    let agent = AgentChoice { agent: run.agent.clone(), model: run.model.clone() }.text();
+    let mut text = format!("{} by {}: {}", run.rule.as_str(), agent, run.state.as_str());
     if let Some(verdict) = run.verdict {
         text += &format!(" ({})", verdict.as_str());
     }

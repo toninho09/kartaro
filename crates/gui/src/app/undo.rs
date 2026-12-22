@@ -121,6 +121,7 @@ pub(super) fn matches_update(task: &Task, up: &TaskUpdate) -> bool {
         && up.priority.is_none_or(|v| task.priority == v)
         && up.waits_on.as_ref().is_none_or(|v| &task.waits_on == v)
         && up.human.is_none_or(|v| task.human == v)
+        && up.agent.as_ref().is_none_or(|v| &task.agent == v)
 }
 
 /// The Undo entry for a field change from `before` to `after`. `None` when no field changes.
@@ -150,6 +151,10 @@ pub(super) fn edit_undo(before: &Task, after: &Task, up: &TaskUpdate) -> Option<
     if up.human.is_some() && after.human != before.human {
         revert.human = Some(before.human);
         after_update.human = Some(after.human);
+    }
+    if up.agent.is_some() && after.agent != before.agent {
+        revert.agent = Some(before.agent.clone());
+        after_update.agent = Some(after.agent.clone());
     }
     if after_update.is_empty() {
         return None;
@@ -199,6 +204,7 @@ pub(super) mod tests {
             lease_at: None,
             code_stat: None,
             checked: false,
+            agent: None,
         }
     }
 

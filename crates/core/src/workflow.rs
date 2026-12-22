@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
+use crate::Task;
 use crate::config::RunMode;
 use crate::prompts::PromptKind;
 
@@ -46,6 +47,63 @@ impl RuleKind {
     }
 }
 
+/// An agent CLI and its model (P-41).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentChoice {
+    /// The CLI, for example `claude`.
+    pub agent: String,
+    /// The value for `--model`. Empty = the CLI decides.
+    pub model: String,
+}
+
+impl AgentChoice {
+    /// The choice with clean texts, or an error.
+    pub fn checked(self) -> Result<Self, Error> {
+        let choice = Self { agent: self.agent.trim().into(), model: check_model(&self.model)? };
+        if choice.agent.is_empty() {
+            return Err(Error::Invalid("select an agent".into()));
+        }
+        Ok(choice)
+    }
+
+    /// For example `claude (haiku)`.
+    pub fn text(&self) -> String {
+        if self.model.is_empty() { self.agent.clone() } else { format!("{} ({})", self.agent, self.model) }
+    }
+}
+
+/// The model goes into a shell command, so it is one plain word.
+pub(crate) fn check_model(model: &str) -> Result<String, Error> {
+    let model = model.trim();
+    let plain = model.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@+[]".contains(c));
+    if !plain || model.starts_with('-') || model.len() > 100 {
+        return Err(Error::Invalid(format!("'{model}' is not a model name")));
+    }
+    Ok(model.to_string())
+}
+
+/// Selects the agent of the cards with a tag, a priority, or both (P-41).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Route {
+    /// Empty = all the tags.
+    pub tag: String,
+    /// `None` = all the priorities.
+    pub priority: Option<u8>,
+    pub choice: AgentChoice,
+}
+
+impl Route {
+    pub fn matches(&self, task: &Task) -> bool {
+        (self.tag.is_empty() || task.tags.contains(&self.tag))
+            && self.priority.is_none_or(|p| p == task.effective_priority())
+    }
+}
+
+/// The limit of `Workflow::routes`.
+pub const MAX_ROUTES: usize = 20;
+
 /// One rule. A missing field of the saved text has its default.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,6 +111,8 @@ pub struct Rule {
     pub enabled: bool,
     /// The CLI, for example `claude`.
     pub agent: String,
+    /// The value for `--model`. Empty = the CLI decides.
+    pub model: String,
     /// `true`: no window, with a log file. `false`: a terminal in Kartaro.
     pub headless: bool,
     /// Empty = the default prompt of `Config::prompt`.
@@ -61,7 +121,7 @@ pub struct Rule {
 
 impl Default for Rule {
     fn default() -> Self {
-        Self { enabled: false, agent: "claude".into(), headless: false, prompt: String::new() }
+        Self { enabled: false, agent: "claude".into(), model: String::new(), headless: false, prompt: String::new() }
     }
 }
 
@@ -99,6 +159,8 @@ pub struct Workflow {
     pub review_since: i64,
     /// The branch that a new worktree starts at. Empty = the current branch of the repository.
     pub base_branch: String,
+    /// The agents for some cards. The first one that matches wins (P-41).
+    pub routes: Vec<Route>,
 }
 
 impl Default for Workflow {
@@ -113,6 +175,7 @@ impl Default for Workflow {
             review_rounds: 0,
             review_since: 0,
             base_branch: String::new(),
+            routes: Vec::new(),
         }
     }
 }
@@ -132,6 +195,18 @@ impl Workflow {
             RuleKind::Changes => &mut self.changes,
             RuleKind::Review => &mut self.review,
         }
+    }
+
+    /// The agent for a card: its own agent, then the first route, then the agent of the rule. The
+    /// reviewer is always the agent of the rule (P-41).
+    pub fn agent_for(&self, task: &Task, kind: RuleKind) -> AgentChoice {
+        let rule = self.rule(kind);
+        let own = AgentChoice { agent: rule.agent.clone(), model: rule.model.clone() };
+        if kind == RuleKind::Review {
+            return own;
+        }
+        let route = || self.routes.iter().find(|r| r.matches(task)).map(|r| r.choice.clone());
+        task.agent.clone().or_else(route).unwrap_or(own)
     }
 
     /// `true` when a rule is on.
@@ -232,6 +307,8 @@ pub struct Run {
     /// The ID of the status change that started the run. 0 = the card is new.
     pub entry: i64,
     pub agent: String,
+    /// The value for `--model`. Empty = the CLI decides.
+    pub model: String,
     pub headless: bool,
     /// Empty = the default prompt when the agent starts.
     pub prompt: String,

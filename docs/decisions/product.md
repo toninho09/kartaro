@@ -240,3 +240,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Kartaro reads the use of each conversation of the workflow and the plans from the files of the CLI. The card, the plan and the view "Agents" show it. Input, output and cache are separate. The cost is only what the CLI reports. Missing numbers show as "not reported" or with a `+`.
 - **Reason**: Decision of the human (2026-12-22). Nobody could see what a card or an agent costs. The cache is most of the tokens, so one sum would be misleading. An own price table gets old. A continued conversation has cumulative numbers, so the new numbers replace the old ones.
+
+## P-41 — The agent for each card
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The list "Agents by card" of a project selects an agent and a model by tag, by priority, or by both. The first row that matches wins. The human can also select the agent and the model of one card, and this choice wins. The choices are for the author (`work` and `changes`), not for the reviewer. Each stage also has a model. Only a human changes these values.
+- **Reason**: Decision of the human (2026-12-22). A small card does not need the most expensive model. The value decides which command runs on the computer of the human, so an agent must not change it. A model that the command cannot take stops the run, because a run with a different model would be a surprise.

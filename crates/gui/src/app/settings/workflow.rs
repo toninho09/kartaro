@@ -6,16 +6,19 @@ use std::ops::RangeInclusive;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::input::{Enter, Input, InputState, Textarea, TextareaState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::{Actor, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, RuleKind, Workflow, merge};
+use kartaro_core::{
+    Actor, AgentChoice, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow, merge,
+    session,
+};
 
 use super::workflow_flow::{stage_icon, stage_name};
-use super::{choice, page, rows, setting_block, settings_group};
+use super::{choice, hint, page, rows, setting_block, settings_group};
 use crate::app::KartaroApp;
-use crate::app::merge::branch_menu;
+use crate::app::merge::option_menu;
 use crate::theme;
 use crate::theme::px;
 
@@ -30,6 +33,14 @@ pub(in crate::app) struct WorkflowForm {
     prompt_open: bool,
     /// The branches of the repository, for the base of the worktrees.
     branches: Vec<String>,
+    /// The model of each rule, in the order of `RuleKind::ALL`.
+    models: [Entity<InputState>; 3],
+    /// The fields of a new row in "Agents by card" (P-41).
+    route: Route,
+    route_tag: Entity<InputState>,
+    route_model: Entity<InputState>,
+    /// The cards in Todo that each saved route selects.
+    route_cards: Vec<usize>,
     /// The rule to turn on and the number of its cards. The user must confirm it.
     confirm: Option<(RuleKind, usize)>,
 }
@@ -42,6 +53,11 @@ impl WorkflowForm {
             selected: RuleKind::Work,
             prompt_open: false,
             branches: Vec::new(),
+            models: RuleKind::ALL.map(|_| cx.new(|cx| InputState::new(window, cx).placeholder("Default model"))),
+            route: Route::default(),
+            route_tag: cx.new(|cx| InputState::new(window, cx).placeholder("Any tag")),
+            route_model: cx.new(|cx| InputState::new(window, cx).placeholder("Default model")),
+            route_cards: Vec::new(),
             confirm: None,
         }
     }
@@ -55,7 +71,10 @@ impl KartaroApp {
     /// Reads the workflow of the edited project.
     pub(in crate::app) fn reload_workflow(&mut self) {
         let key = self.edited_project().map(|p| p.key.clone());
-        self.workflow_form.saved = key.and_then(|key| self.svc.workflow(&key).ok()).unwrap_or_default();
+        let saved = key.as_ref().and_then(|key| self.svc.workflow(key).ok()).unwrap_or_default();
+        self.workflow_form.saved = saved;
+        let cards = key.and_then(|key| self.svc.count_route_cards(&key).ok());
+        self.workflow_form.route_cards = cards.unwrap_or_default();
     }
 
     /// Puts the saved values in the fields, when Settings opens.
@@ -69,7 +88,10 @@ impl KartaroApp {
         for kind in RuleKind::ALL {
             let value = self.workflow_form.saved.rule(kind).prompt.clone();
             self.set_rule_prompt(kind, value, window, cx);
+            let model = self.workflow_form.saved.rule(kind).model.clone();
+            self.workflow_form.models[index(kind)].update(cx, |s, cx| s.set_value(model, window, cx));
         }
+        self.clear_route(window, cx);
         self.select_stage(RuleKind::Work, cx);
     }
 
@@ -128,8 +150,160 @@ impl KartaroApp {
         self.change_workflow(|wf| wf.rule_mut(kind).enabled = on, cx);
     }
 
+    /// Empties the fields of a new route.
+    fn clear_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let agent = self.workflow_form.saved.work.agent.clone();
+        let form = &mut self.workflow_form;
+        form.route = Route { choice: AgentChoice { agent, ..Default::default() }, ..Default::default() };
+        for input in [&form.route_tag, &form.route_model] {
+            input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+    }
+
+    fn save_model(&mut self, kind: RuleKind, cx: &mut Context<Self>) {
+        let text = self.workflow_form.models[index(kind)].read(cx).value().to_string();
+        if self.change_workflow(|wf| wf.rule_mut(kind).model = text, cx) {
+            self.notice("Saved the model", cx);
+        }
+    }
+
+    fn add_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut route = self.workflow_form.route.clone();
+        route.tag = self.workflow_form.route_tag.read(cx).value().to_string();
+        if session::takes_model(&route.choice.agent) {
+            route.choice.model = self.workflow_form.route_model.read(cx).value().to_string();
+        }
+        if self.change_workflow(|wf| wf.routes.push(route), cx) {
+            self.clear_route(window, cx);
+        }
+    }
+
+    /// The labels and the values of a menu of agents. `current` stays in the list when it is hidden.
+    pub(in crate::app) fn agent_options(&self, current: &str) -> Vec<(String, String)> {
+        let mut agents = self.config.all_agents();
+        agents.retain(|(bin, _)| bin == current || !self.config.hidden_agents.contains(bin));
+        if !current.is_empty() && !agents.iter().any(|(bin, _)| bin == current) {
+            agents.push((current.to_string(), current.to_string()));
+        }
+        agents.into_iter().map(|(bin, name)| (name, bin)).collect()
+    }
+
+    /// "Agents by card" (P-41): the saved routes in their order, then the fields of a new one.
+    fn routes_group(&self, cx: &mut Context<Self>) -> AnyElement {
+        let form = &self.workflow_form;
+        let muted = cx.theme().muted_foreground;
+        let count = form.saved.routes.len();
+        let mut items = vec![hint(
+            "The first row that matches a card selects the author. Without a match, the agent of the stage works. \
+             An agent selected on the card always wins. The reviewer does not change.",
+            cx,
+        )];
+        for (i, route) in form.saved.routes.iter().enumerate() {
+            let mut when = Vec::new();
+            if !route.tag.is_empty() {
+                when.push(format!("#{}", route.tag));
+            }
+            when.extend(route.priority.map(|p| format!("P{p}")));
+            let cards = form.route_cards.get(i).copied().unwrap_or(0);
+            let mut agent = self.agent_label(&route.choice.agent);
+            if !route.choice.model.is_empty() {
+                agent += &format!(" · {}", route.choice.model);
+            }
+            let up = Button::new(("route-up", i)).icon(IconName::ArrowUp).ghost().xsmall().tooltip("Move up");
+            let up = up.disabled(i == 0).on_click(cx.listener(move |this, _, _, cx| {
+                this.change_workflow(
+                    |wf| {
+                        if i < wf.routes.len() {
+                            wf.routes.swap(i - 1, i)
+                        }
+                    },
+                    cx,
+                );
+            }));
+            let down = Button::new(("route-down", i)).icon(IconName::ArrowDown).ghost().xsmall().tooltip("Move down");
+            let down = down.disabled(i + 1 == count).on_click(cx.listener(move |this, _, _, cx| {
+                this.change_workflow(
+                    |wf| {
+                        if i + 1 < wf.routes.len() {
+                            wf.routes.swap(i, i + 1)
+                        }
+                    },
+                    cx,
+                );
+            }));
+            let remove = Button::new(("route-remove", i)).icon(IconName::Close).ghost().xsmall().tooltip("Remove");
+            let remove = remove.on_click(cx.listener(move |this, _, _, cx| {
+                this.change_workflow(
+                    |wf| {
+                        if i < wf.routes.len() {
+                            drop(wf.routes.remove(i))
+                        }
+                    },
+                    cx,
+                );
+            }));
+            items.push(
+                h_flex()
+                    .gap_2()
+                    .py_1p5()
+                    .text_sm()
+                    .child(div().w(px(150.)).flex_none().truncate().child(when.join(" and ")))
+                    .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
+                    .child(div().flex_1().min_w_0().truncate().child(agent))
+                    .child(div().flex_none().text_xs().text_color(muted).child(format!("{cards} in Todo")))
+                    .child(h_flex().flex_none().child(up).child(down).child(remove))
+                    .into_any_element(),
+            );
+        }
+        let route = &form.route;
+        let priority = route.priority.map_or("Any priority".to_string(), |p| format!("P{p}"));
+        let mut priorities = vec![("Any priority".to_string(), String::new())];
+        priorities.extend((0..=3).map(|p| (format!("P{p}"), p.to_string())));
+        let priority = option_menu(
+            "route-priority",
+            Lucide::Flag,
+            priority,
+            priorities,
+            route.priority.map(|p| p.to_string()).unwrap_or_default(),
+            |this, value, _, cx| {
+                this.workflow_form.route.priority = value.parse().ok();
+                cx.notify();
+            },
+            cx,
+        );
+        let agent = option_menu(
+            "route-agent",
+            Lucide::Bot,
+            self.agent_label(&route.choice.agent),
+            self.agent_options(&route.choice.agent),
+            route.choice.agent.clone(),
+            |this, value, _, cx| {
+                this.workflow_form.route.choice.agent = value;
+                cx.notify();
+            },
+            cx,
+        );
+        let model = session::takes_model(&route.choice.agent)
+            .then(|| div().flex_1().min_w_0().child(Input::new(&form.route_model).small()));
+        let add = Button::new("route-add").label("Add").outline().small();
+        items.push(
+            h_flex()
+                .gap_2()
+                .py_2()
+                // Without this, Enter closes the dialog and the text is lost.
+                .on_action(cx.listener(|this, _: &Enter, window, cx| this.add_route(window, cx)))
+                .child(div().w(px(110.)).flex_none().child(Input::new(&form.route_tag).small()))
+                .child(priority)
+                .child(agent)
+                .children(model)
+                .child(add.on_click(cx.listener(|this, _, window, cx| this.add_route(window, cx))))
+                .into_any_element(),
+        );
+        settings_group(Icon::new(Lucide::Tag), "Agents by card", rows(items, cx), cx)
+    }
+
     /// The name of an agent in the UI.
-    pub(super) fn agent_label(&self, bin: &str) -> String {
+    pub(in crate::app) fn agent_label(&self, bin: &str) -> String {
         self.config.all_agents().into_iter().find(|(b, _)| b == bin).map_or(bin.to_string(), |(_, name)| name)
     }
 
@@ -152,17 +326,34 @@ impl KartaroApp {
         let mut items = Vec::new();
 
         // The agent of the rule stays in the list when it is hidden (G-104).
-        let mut agents = self.config.all_agents();
-        agents.retain(|(bin, _)| *bin == rule.agent || !self.config.hidden_agents.contains(bin));
-        if !agents.iter().any(|(bin, _)| *bin == rule.agent) {
-            agents.push((rule.agent.clone(), rule.agent.clone()));
-        }
-        let agent = h_flex().gap_1p5().flex_wrap().children(agents.into_iter().enumerate().map(|(n, (bin, name))| {
-            choice(("rule-agent", n), name, bin == rule.agent).on_click(cx.listener(move |this, _, _, cx| {
-                this.change_workflow(|wf| wf.rule_mut(kind).agent = bin.clone(), cx);
+        let agents = self.agent_options(&rule.agent);
+        let agent = h_flex().gap_1p5().flex_wrap().children(agents.into_iter().enumerate().map(|(n, (name, bin))| {
+            choice(("rule-agent", n), name, bin == rule.agent).on_click(cx.listener(move |this, _, window, cx| {
+                // A model is for one CLI only.
+                let change = |wf: &mut Workflow| {
+                    let rule = wf.rule_mut(kind);
+                    if rule.agent != bin {
+                        rule.agent = bin.clone();
+                        rule.model.clear();
+                    }
+                };
+                this.change_workflow(change, cx);
+                let model = this.workflow_form.saved.rule(kind).model.clone();
+                this.workflow_form.models[i].update(cx, |s, cx| s.set_value(model, window, cx));
             }))
         }));
         items.push(setting_block("Agent", None, agent, cx));
+        if session::takes_model(&rule.agent) {
+            let save = Button::new("rule-model").label("Save").outline().small();
+            let save = save.on_click(cx.listener(move |this, _, _, cx| this.save_model(kind, cx)));
+            let field = h_flex()
+                .gap_2()
+                .on_action(cx.listener(move |this, _: &Enter, _, cx| this.save_model(kind, cx)))
+                .child(div().w(px(260.)).child(Input::new(&self.workflow_form.models[i]).small()))
+                .child(save);
+            let text = "The name that the CLI knows, for its --model option. Empty = the default of the CLI.";
+            items.push(setting_block("Model", Some(text), field, cx));
+        }
 
         let modes = [("Terminal", Lucide::SquareTerminal, false), ("Headless", Lucide::FileText, true)];
         let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (label, icon, headless))| {
@@ -413,6 +604,7 @@ impl KartaroApp {
         }
         groups.push(self.flow_diagram(&p.key, cx));
         groups.push(self.stage_panel(cx));
+        groups.push(self.routes_group(cx));
 
         let rounds = if wf.review_rounds == 0 {
             "The reviewer only comments."
@@ -452,12 +644,13 @@ impl KartaroApp {
             options.extend(self.workflow_form.branches.iter().map(|b| (b.clone(), b.clone())));
             let value = wf.base_branch.clone();
             let label = if value.is_empty() { current.to_string() } else { value.clone() };
-            let menu = branch_menu(
+            let menu = option_menu(
                 "base-branch",
+                Lucide::GitBranch,
                 label,
                 options,
                 value,
-                |this, branch, cx| {
+                |this, branch, _, cx| {
                     this.change_workflow(|wf| wf.base_branch = branch, cx);
                 },
                 cx,

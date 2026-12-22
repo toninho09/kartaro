@@ -27,7 +27,8 @@ pub use service::{CardBranch, CardMerge, LEASE_SECS, OldBranch, Service};
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentUsage, Spent};
 pub use workflow::{
-    Candidate, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Rule, RuleKind, Run, RunState, Verdict, Workflow,
+    AgentChoice, Candidate, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, Rule, RuleKind, Run,
+    RunState, Verdict, Workflow,
 };
 
 #[derive(Debug, thiserror::Error)]

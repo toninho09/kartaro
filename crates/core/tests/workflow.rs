@@ -577,3 +577,77 @@ fn the_time_of_a_run_counts_one_time() {
     assert!(s.agent_usage(now() + 60).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_card_and_the_routes_select_the_agent() {
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/x", Some(std::path::Path::new("/"))).unwrap();
+    let choice = |agent: &str, model: &str| AgentChoice { agent: agent.into(), model: model.into() };
+    let route = |tag: &str, priority, agent: &str| Route { tag: tag.into(), priority, choice: choice(agent, "m") };
+    let work = Rule { enabled: true, model: " base ".into(), ..Default::default() };
+    let wf = Workflow {
+        work: work.clone(),
+        review: work,
+        concurrency: Concurrency::Parallel,
+        max_parallel: 16,
+        max_runs: 9,
+        routes: vec![route("Docs", Some(1), "pi"), route("docs", None, "codex"), route("", Some(0), "agy")],
+        ..Default::default()
+    };
+    s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    assert_eq!(s.workflow("api").unwrap().routes[0].tag, "docs");
+    let mut card = |tags: &[&str], priority, agent: Option<AgentChoice>| {
+        let new = NewTask {
+            title: "x".into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            priority,
+            ..Default::default()
+        };
+        let t = s.create_task(&Actor::Human, "api", new).unwrap();
+        let up = TaskUpdate { agent: Some(agent), ..Default::default() };
+        s.update_task(&Actor::Human, &t.reference, up).unwrap()
+    };
+    let cards = [
+        card(&["docs"], Some(1), None),
+        card(&["docs"], None, None),
+        card(&[], Some(0), None),
+        card(&["docs"], None, Some(choice(" gemini ", ""))),
+        card(&["other"], None, None),
+    ];
+    assert_eq!(s.count_route_cards("api").unwrap(), [1, 1, 1]);
+    for c in s.run_candidates("api").unwrap() {
+        s.claim_run(&c).unwrap().unwrap();
+    }
+    let used = |s: &Service, t: &Task| {
+        let run = s.runs(t.id).unwrap().remove(0);
+        format!("{} {}", run.agent, run.model)
+    };
+    let all: Vec<String> = cards.iter().map(|t| used(&s, t)).collect();
+    assert_eq!(all, ["pi m", "codex m", "agy m", "gemini ", "claude base"]);
+
+    // The reviewer is the agent of the rule, also for a card with its own agent.
+    let t = &cards[3];
+    s.end_run(s.runs(t.id).unwrap()[0].id, "x").unwrap();
+    let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    s.update_task(&Actor::Human, &t.reference, up).unwrap();
+    let review = s.run_candidates("api").unwrap().into_iter().find(|c| c.task_id == t.id).unwrap();
+    s.claim_run(&review).unwrap().unwrap();
+    assert_eq!(used(&s, t), "claude base");
+    assert!(s.task_detail(&t.reference).unwrap().changes.iter().any(|c| c.field == "agent" && c.new_value == "gemini"));
+
+    // Only a human selects the agent. The texts are safe for a shell.
+    let set = |s: &mut Service, actor: &Actor, agent| {
+        s.update_task(actor, "api#1", TaskUpdate { agent: Some(agent), ..Default::default() })
+    };
+    let error = set(&mut s, &Actor::Agent("claude".into()), None).unwrap_err();
+    assert!(matches!(error, Error::Forbidden(_)));
+    for bad in [choice("", "x"), choice("pi", "a b"), choice("pi", "-x"), choice("pi", "a;b")] {
+        assert!(set(&mut s, &Actor::Human, Some(bad)).is_err());
+    }
+    for bad in [route("", None, "pi"), route("a", None, " "), route("a", Some(9), "pi")] {
+        assert!(s.set_workflow(&Actor::Human, "api", Workflow { routes: vec![bad], ..wf.clone() }).is_err());
+    }
+    let many = vec![route("a", None, "pi"); 21];
+    assert!(s.set_workflow(&Actor::Human, "api", Workflow { routes: many, ..wf }).is_err());
+}

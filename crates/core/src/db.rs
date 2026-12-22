@@ -349,6 +349,12 @@ ALTER TABLE agent_sessions ADD COLUMN cache_read INTEGER;
 ALTER TABLE agent_sessions ADD COLUMN cache_write INTEGER;
 ALTER TABLE agent_sessions ADD COLUMN cost REAL;
 "#,
+    // 32: the agent of one card and the model of a run (P-41). NULL and '': the workflow or the CLI decides.
+    r#"
+ALTER TABLE tasks ADD COLUMN agent TEXT;
+ALTER TABLE tasks ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN model TEXT NOT NULL DEFAULT '';
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

@@ -58,6 +58,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-38 | 2026-12-22 | Accepted | Each project has a tab "Plans" with the progress of each plan. |
 | P-39 | 2026-12-22 | Accepted | An agent that stopped can continue its conversation. |
 | P-40 | 2026-12-22 | Accepted | The card, the plan and "Agents" show the time, the tokens and the cost of the agents. |
+| P-41 | 2026-12-22 | Accepted | The tag, the priority or the card itself selects the agent and the model. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

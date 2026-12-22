@@ -10,7 +10,7 @@ const START_GRACE_SECS: i64 = 30;
 const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.agent, r.mode, r.prompt, r.state, \
      r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
      EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
-     AND s.ended_at IS NOT NULL) \
+     AND s.ended_at IS NOT NULL), r.model \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
@@ -35,6 +35,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         started_at: r.get(15)?,
         ended_at: r.get(16)?,
         can_continue: r.get(17)?,
+        model: r.get(18)?,
     })
 }
 
@@ -238,8 +239,22 @@ impl Service {
             let rule = wf.rule_mut(kind);
             rule.agent = rule.agent.trim().into();
             rule.prompt = rule.prompt.trim().into();
+            rule.model = check_model(&rule.model)?;
             if rule.enabled && rule.agent.is_empty() {
                 return Err(Error::Invalid(format!("the {} rule needs an agent", kind.as_str())));
+            }
+        }
+        if wf.routes.len() > MAX_ROUTES {
+            return Err(Error::Invalid(format!("a project has at most {MAX_ROUTES} rules for the agents")));
+        }
+        for route in &mut wf.routes {
+            route.choice = std::mem::take(&mut route.choice).checked()?;
+            route.tag = clean_tags(&[std::mem::take(&mut route.tag)]).pop().unwrap_or_default();
+            if let Some(p) = route.priority {
+                check_priority(Some(p))?;
+            }
+            if route.tag.is_empty() && route.priority.is_none() {
+                return Err(Error::Invalid("give a tag or a priority".into()));
             }
         }
         wf.base_branch = wf.base_branch.trim().into();
@@ -328,6 +343,20 @@ impl Service {
         Ok(found.iter().filter(|c| c.rule == kind && c.resume.is_none()).count())
     }
 
+    /// How many cards in `todo` each route selects, in the order of `Workflow::routes`.
+    pub fn count_route_cards(&self, key: &str) -> Result<Vec<usize>, Error> {
+        let project = find_project(&self.conn, key)?;
+        let routes = load_workflow(&self.conn, project.id)?.routes;
+        let mut counts = vec![0; routes.len()];
+        for task in self.list_tasks(Some(project.id), "status:todo", None)? {
+            let found = routes.iter().position(|r| r.matches(&task));
+            if let Some(i) = found.filter(|_| task.agent.is_none() && !task.human) {
+                counts[i] += 1;
+            }
+        }
+        Ok(counts)
+    }
+
     /// Takes the run of a candidate. The check and the write are in one transaction, so two
     /// dispatchers cannot start the same card. `None` when the card cannot start anymore.
     pub fn claim_run(&mut self, candidate: &Candidate) -> Result<Option<Run>, Error> {
@@ -345,14 +374,16 @@ impl Service {
             }
             None => {
                 let rule = wf.rule(candidate.rule);
+                let choice = wf.agent_for(&load_task(&tx, candidate.task_id)?, candidate.rule);
                 tx.execute(
-                    "INSERT INTO runs (task_id, rule, entry, agent, mode, prompt, state, created_at, started_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'starting', ?7, ?7)",
+                    "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8)",
                     params![
                         candidate.task_id,
                         candidate.rule.as_str(),
                         candidate.entry,
-                        rule.agent,
+                        choice.agent,
+                        choice.model,
                         if rule.headless { "headless" } else { "kartaro" },
                         rule.prompt,
                         ts

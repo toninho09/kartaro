@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::config::RunMode;
-use crate::{Error, Service};
+use crate::{Error, Service, connect};
 
 /// What an agent works on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +47,36 @@ fn selects_session(agent: &str, words: &[&str]) -> bool {
         _ => return true,
     };
     words.iter().any(|w| flags.contains(&w.split('=').next().unwrap_or(w)))
+}
+
+/// `true` when Kartaro can give a model to the CLI.
+pub fn takes_model(agent: &str) -> bool {
+    matches!(agent, "claude" | "codex" | "agy" | "gemini" | "opencode" | "pi")
+}
+
+/// The command with `--model`. It replaces the model of a command that has one. An empty model
+/// changes nothing. An error is better than a run with a different model.
+pub(crate) fn with_model(agent: &str, template: &str, model: &str) -> Result<String, Error> {
+    if model.is_empty() {
+        return Ok(template.to_string());
+    }
+    let mut words: Vec<&str> = template.trim().split(' ').collect();
+    let bin = Path::new(words[0]).file_name().unwrap_or_default();
+    if bin != agent || !takes_model(agent) {
+        return Err(Error::Invalid(format!("the command of {agent} cannot take the model {model}")));
+    }
+    let model = connect::quote(model);
+    let joined = format!("--model={model}");
+    if let Some(i) = words.iter().position(|w| matches!(*w, "--model" | "-m")) {
+        words.splice(i + 1..words.len().min(i + 2), [model.as_str()]);
+    } else if let Some(i) = words.iter().position(|w| w.starts_with("--model=")) {
+        words[i] = &joined;
+    } else {
+        // The subcommand has its own options.
+        let at = if words.get(1).is_some_and(|w| matches!(*w, "run" | "exec")) { 2 } else { 1 };
+        words.splice(at..at, ["--model", &model]);
+    }
+    Ok(words.join(" "))
 }
 
 /// The words of a command that Kartaro can change: it starts with the CLI and has a prompt.
@@ -320,6 +350,29 @@ mod tests {
             assert_eq!(start(text), None, "{text}");
         }
         assert_eq!(resume_command("opencode", "opencode {prompt}", RunMode::Kartaro, "ID"), None);
+    }
+
+    #[test]
+    fn a_model_goes_into_the_command() {
+        use RunMode::{Headless, Kartaro};
+        let with = |agent, mode| with_model(agent, &default_command(agent, mode), "a/b").unwrap();
+        assert_eq!(with("claude", Kartaro), "claude --model a/b {prompt}");
+        assert_eq!(with("codex", Headless), "codex exec --model a/b {prompt}");
+        assert_eq!(with("opencode", Kartaro), "opencode --model a/b --prompt {prompt}");
+        assert_eq!(with("opencode", Headless), "opencode run --model a/b {prompt}");
+        let resume = |agent, mode| resume_command(agent, &with(agent, mode), mode, "ID").unwrap();
+        assert_eq!(resume("opencode", Kartaro), "opencode run -i --session ID --model a/b {prompt}");
+        assert_eq!(resume("codex", Headless), "codex exec --model a/b resume ID {prompt}");
+        // The model of the user's command goes away.
+        for (text, new) in [
+            ("claude --model old -p {prompt}", "claude --model x[1m] -p {prompt}".replace("x[1m]", "'x[1m]'")),
+            ("claude --model=old {prompt}", "claude --model='x[1m]' {prompt}".into()),
+        ] {
+            assert_eq!(with_model("claude", text, "x[1m]").unwrap(), new);
+        }
+        assert_eq!(with_model("fake", "sh fake {prompt}", "").unwrap(), "sh fake {prompt}");
+        assert!(with_model("fake", "fake {prompt}", "x").is_err());
+        assert!(with_model("claude", "env A=1 claude {prompt}", "x").is_err());
     }
 
     #[test]

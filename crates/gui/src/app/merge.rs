@@ -45,13 +45,14 @@ pub(super) struct MergeForm {
     seq: u64,
 }
 
-/// A button with a menu of branches. Each option has a label and a value.
-pub(super) fn branch_menu(
+/// A button with a menu. Each option has a label and a value.
+pub(super) fn option_menu(
     id: &'static str,
+    icon: Lucide,
     label: String,
     options: Vec<(String, String)>,
     current: String,
-    on_pick: fn(&mut KartaroApp, String, &mut Context<KartaroApp>),
+    on_pick: fn(&mut KartaroApp, String, &mut Window, &mut Context<KartaroApp>),
     cx: &mut Context<KartaroApp>,
 ) -> AnyElement {
     let weak = cx.entity().downgrade();
@@ -59,7 +60,7 @@ pub(super) fn branch_menu(
         .child(
             h_flex()
                 .gap_2()
-                .child(Icon::new(Lucide::GitBranch).xsmall())
+                .child(Icon::new(icon).xsmall())
                 .child(label)
                 .child(Icon::new(IconName::ChevronDown).xsmall()),
         )
@@ -70,8 +71,8 @@ pub(super) fn branch_menu(
             for (label, value) in options.clone() {
                 let weak = weak.clone();
                 let item = PopupMenuItem::new(label).checked(value == current);
-                menu = menu.item(item.on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| on_pick(this, value.clone(), cx));
+                menu = menu.item(item.on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |this, cx| on_pick(this, value.clone(), window, cx));
                 }));
             }
             menu
@@ -246,12 +247,13 @@ impl KartaroApp {
         let small = |text: String| div().text_xs().text_color(muted).child(text);
 
         let options = form.targets.iter().map(|b| (b.clone(), b.clone())).collect();
-        let target = branch_menu(
+        let target = option_menu(
             "merge-target",
+            Lucide::GitBranch,
             form.target.clone(),
             options,
             form.target.clone(),
-            |this, target, cx| {
+            |this, target, _, cx| {
                 if let Some(form) = this.merge_form.as_mut().filter(|f| !f.busy) {
                     form.target = target;
                     this.preview_merge(cx);

@@ -215,6 +215,17 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.
 - A failed plan continues in the same way, with the prompt `plan_continue`. "Ask for changes" with a closed terminal also continues the conversation.
 
+**Agent of a card** (P-41). `Workflow::agent_for` selects the agent and the model of a new run:
+
+1. The agent that the human selected on the card.
+2. The first row of "Agents by card" whose tag and priority match. A card with no priority is P2.
+3. The agent and the model of the rule.
+
+- The rule `review` always uses its own agent and model.
+- Only a human changes these values. An existing run keeps its agent, also after "Start over".
+- A project has at most 20 rows. A row needs a tag or a priority. A model is one word.
+- Kartaro gives the model with `--model`. It replaces a model in the command. When the command does not start with the CLI, or the agent is a custom one, a run with a model fails with the reason.
+
 **Use** (P-40). `crates/core/src/usage.rs` reads the tokens and the cost of a conversation when its process ends, or when the card is done and the CLI stays open.
 
 | CLI | Tokens | Cost |

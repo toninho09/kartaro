@@ -16,9 +16,9 @@ use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{
-    Actor, Attachment, CommentKind, HUMAN, Status, Step, Task, TaskDetail, TaskUpdate, age, now, size_text,
+    Actor, AgentChoice, Attachment, CommentKind, HUMAN, Status, Step, Task, TaskDetail, TaskUpdate, age, now, size_text,
 };
-use kartaro_core::{config, connect, run};
+use kartaro_core::{config, connect, run, session};
 
 use super::dialogs::{PendingDiscard, TASK_W};
 use crate::theme::px;
@@ -28,6 +28,7 @@ const TASK_MIN_W: f32 = 420.;
 const TASK_MAX_W: f32 = 900.;
 /// The smallest width of the code and terminal side of the split task dialog.
 const PANEL_MIN_W: f32 = 360.;
+use super::merge::option_menu;
 use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
 use crate::theme;
 use gpui_kit_assets::IconName as Lucide;
@@ -70,6 +71,7 @@ pub(super) struct DetailBaseline {
     pub(super) tags: String,
     pub(super) waits: String,
     pub(super) parent: String,
+    pub(super) model: String,
     pub(super) steps: Vec<Step>,
 }
 
@@ -276,6 +278,7 @@ impl KartaroApp {
             .child(property(Lucide::Flag, "Priority", priority, cx))
             .child(property(Lucide::CircleUser, "Owner", owner, cx))
             .child(property(Lucide::User, "Human only", human.into_any_element(), cx))
+            .when(self.detail_agent, |d| d.child(property(Lucide::Bot, "Agent", self.agent_field(t, cx), cx)))
             .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
             .child(property(Lucide::Link, "Waits on", self.waits_field(&t.waits_on, t.waiting, cx), cx))
             .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
@@ -791,8 +794,10 @@ impl KartaroApp {
             let tags = self.tags_input.read(cx).value();
             let waits = self.waits_input.read(cx).value();
             let parent = self.parent_input.read(cx).value();
+            let model = self.model_input.read(cx).value();
             return base.title.as_str() != &*title
                 || base.parent.as_str() != parent.trim()
+                || base.model.as_str() != model.trim()
                 || base.description.as_str() != &*description
                 || base.tags.as_str() != &*tags
                 || base.waits.as_str() != &*waits
@@ -817,8 +822,43 @@ impl KartaroApp {
             tags: self.tags_input.read(cx).value().to_string(),
             waits: self.waits_input.read(cx).value().to_string(),
             parent: self.parent_input.read(cx).value().trim().to_string(),
+            model: self.model_input.read(cx).value().trim().to_string(),
             steps: self.steps.clone(),
         }
+    }
+
+    /// The agent of the workflow for this card, and its model (P-41).
+    fn agent_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let current = t.agent.as_ref().map(|a| a.agent.clone()).unwrap_or_default();
+        let by_workflow = "By the workflow".to_string();
+        let label = if current.is_empty() { by_workflow.clone() } else { self.agent_label(&current) };
+        let mut options = vec![(by_workflow, String::new())];
+        options.extend(self.agent_options(&current));
+        let model = session::takes_model(&current);
+        let menu = option_menu(
+            "card-agent",
+            Lucide::Bot,
+            label,
+            options,
+            current,
+            |this, agent, window, cx| {
+                // A model is for one CLI only.
+                let choice = (!agent.is_empty()).then(|| AgentChoice { agent, model: String::new() });
+                if this.update_selected(TaskUpdate { agent: Some(choice), ..Default::default() }, cx) {
+                    this.model_input.update(cx, |s, cx| s.set_value("", window, cx));
+                    if let Some(base) = &mut this.detail_baseline {
+                        base.model.clear();
+                    }
+                }
+            },
+            cx,
+        );
+        h_flex()
+            .w_full()
+            .gap_2()
+            .child(menu)
+            .when(model, |d| d.child(div().flex_1().min_w_0().child(Input::new(&self.model_input).small())))
+            .into_any_element()
     }
 
     // --------------------------------------------------------- new card dialog

@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::filter::{Filter, Order, SortKey, WAITING_SQL};
 use crate::model::*;
+use crate::workflow::AgentChoice;
 use crate::{Error, db, repo};
 
 /// Number of events to keep.
@@ -62,7 +63,8 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
      (SELECT pp.key || '#' || pt.number FROM tasks pt JOIN projects pp ON pp.id = pt.project_id WHERE pt.id = t.parent_id), \
      (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id), \
      (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'archived')), \
-     CASE WHEN t.status = 'doing' THEN (SELECT substr(l.body, 1, 200) FROM work_log l WHERE l.task_id = t.id ORDER BY l.id DESC LIMIT 1) END";
+     CASE WHEN t.status = 'doing' THEN (SELECT substr(l.body, 1, 200) FROM work_log l WHERE l.task_id = t.id ORDER BY l.id DESC LIMIT 1) END, \
+     t.agent, t.model";
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -135,6 +137,10 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         parent: r.get(21)?,
         children: (r.get(23)?, r.get(22)?),
         last_log: r.get(24)?,
+        agent: match r.get(25)? {
+            Some(agent) => Some(AgentChoice { agent, model: r.get(26)? }),
+            None => None,
+        },
     })
 }
 
@@ -159,7 +165,7 @@ fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(25)?;
+    t.waiting = r.get(27)?;
     Ok(t)
 }
 
@@ -1885,6 +1891,11 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     {
         return Err(Error::Forbidden(format!("{} is for humans only", task.reference)));
     }
+    // The agent selects the command that runs on the computer of the human.
+    if matches!(actor, Actor::Agent(_)) && up.agent.is_some() {
+        return Err(Error::Forbidden("agents cannot change the agent of a card".into()));
+    }
+    let agent = up.agent.clone().map(|a| a.map(AgentChoice::checked).transpose()).transpose()?;
     let dep_ids = match &up.waits_on {
         Some(refs) => {
             let ids = refs.iter().map(|r| find_task_id(tx, r)).collect::<Result<Vec<_>, _>>()?;
@@ -1998,6 +2009,10 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     if let Some(parent_id) = parent_id {
         tx.execute("UPDATE tasks SET parent_id = ?1 WHERE id = ?2", params![parent_id, task.id])?;
     }
+    if let Some(choice) = &agent {
+        let (name, model) = choice.as_ref().map_or((None, ""), |c| (Some(&c.agent), &c.model));
+        tx.execute("UPDATE tasks SET agent = ?1, model = ?2 WHERE id = ?3", params![name, model, task.id])?;
+    }
     if let Some(tags) = &new_tags {
         tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;
         for tag in tags {
@@ -2051,6 +2066,12 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
     }
     if owner != task.owner {
         changes.push(("owner", owner_text(task.owner.as_deref()), owner_text(owner.as_deref())));
+    }
+    if let Some(choice) = agent
+        && choice != task.agent
+    {
+        let text = |c: &Option<AgentChoice>| c.as_ref().map_or("by the workflow".into(), AgentChoice::text);
+        changes.push(("agent", text(&task.agent), text(&choice)));
     }
     if new_title != task.title {
         changes.push(("title", task.title.clone(), new_title));

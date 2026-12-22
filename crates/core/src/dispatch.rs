@@ -108,6 +108,7 @@ impl Dispatcher {
         // The answer of the human or "Continue": the agent keeps its conversation when it has one.
         let resume = candidate.resume.is_some() && run.can_continue;
         let template = config.command_for(&run.agent, run.mode());
+        let template = session::with_model(&run.agent, &template, &run.model)?;
         let template = session::prepare(svc, owner, &run.agent, &template, run.mode(), &folder, resume)?;
         let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
         let text = if resume { config.prompt(PromptKind::Continue) } else { own };

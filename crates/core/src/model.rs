@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::Error;
+use crate::workflow::AgentChoice;
 
 /// The fixed columns of a board, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -256,6 +257,9 @@ pub struct Task {
     /// The start of the last work log line. Only for a task in `doing` (G-109).
     #[serde(skip)]
     pub last_log: Option<String>,
+    /// The agent that the human selected for the card (P-41). `None`: the workflow decides.
+    #[serde(skip)]
+    pub agent: Option<AgentChoice>,
 }
 
 /// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).
@@ -859,6 +863,8 @@ pub struct TaskUpdate {
     pub notes: Vec<LineNote>,
     /// The parent task (P-30). `Some(None)` removes the parent.
     pub parent: Option<Option<String>>,
+    /// The agent of the card (P-41). Only a human can set it. `Some(None)`: the workflow decides.
+    pub agent: Option<Option<AgentChoice>>,
     /// The seconds of a passed check (P-29). Only the MCP server sets this, after it runs the check.
     pub check: Option<u32>,
 }
@@ -878,6 +884,7 @@ impl TaskUpdate {
             && self.code.is_none()
             && self.notes.is_empty()
             && self.parent.is_none()
+            && self.agent.is_none()
     }
 
     /// `true` when the update has a comment and no other change.

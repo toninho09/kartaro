@@ -598,6 +598,8 @@ impl KartaroMcp {
             Some(p) => Some(Some(parse_priority(p).map_err(err)?)),
         };
         let up = TaskUpdate {
+            // Only a human selects the agent of a card (P-41).
+            agent: None,
             status: parse_status(args.status.as_deref())?,
             comment: args.comment,
             title: args.title,

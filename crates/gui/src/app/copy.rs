@@ -179,6 +179,7 @@ mod tests {
             lease_at: None,
             code_stat: None,
             checked: false,
+            agent: None,
         }
     }
 
