@@ -670,7 +670,7 @@
 
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: `crates/gui/src/app.rs` keeps the state, the start, the navigation and the main render. The writes, the reads, Undo, the changes of `config.toml`, the filter box, the header and the bench are in their own files in `crates/gui/src/app/`. This continues G-06.
-- **Reason**: The file had 3,316 lines. The work of 0.4.0 adds more code to the same areas.
+- **Reason**: The file had 3,316 lines. The work of 0.3.0 adds more code to the same areas.
 
 ## G-108 — Merge dialog
 
