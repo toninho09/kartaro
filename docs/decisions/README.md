@@ -208,6 +208,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-109 | 2026-12-22 | Accepted | Progress on the card in Doing. |
 | G-110 | 2026-12-22 | Accepted | Agents view. |
 | G-111 | 2026-12-22 | Accepted | Draft of a plan. |
+| G-112 | 2026-12-22 | Accepted | The user can change the default prompts. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

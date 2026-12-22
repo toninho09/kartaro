@@ -147,6 +147,8 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. "Base branch" is where new worktrees start.
 6. When you approve a card with a branch, select the target and the type of merge. With a conflict, nothing changes, and you can send the card back to the agent.
 
+To change the text that the agents get, for all the projects, open Settings → Prompts.
+
 A headless agent cannot ask you for permissions. Set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". For example: `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
 
 When an agent stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Try again". Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.

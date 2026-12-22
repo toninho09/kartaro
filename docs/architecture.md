@@ -125,6 +125,9 @@ activity_seen_at = 1766000000                   # time the user last opened the 
 [gui.columns]
 api = ["backlog", "todo", "doing"]              # visible columns of project `api`, in order
 
+[prompts]                                       # default prompts that the user changed (G-112)
+task = "Work on {ref} in Kartaro. Answer in Portuguese."
+
 [agent_prompts]                                 # prompt per agent for "Send to agent" (G-46)
 pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 ```
@@ -138,7 +141,8 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 - `floating_x` and `floating_y` keep the position of the floating card window (G-48). The GUI writes them at quit and uses them only when the window crosses a display.
 - `sounds` turns the system sounds on or off (G-42). The default is `false`. The Settings window changes it.
 - `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread.
-- `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses `Work on {ref} in Kartaro. Read the task with get_task first.`. The Settings window changes the prompts.
+- `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume` and `plan`. A missing or empty value uses the text of Kartaro. `{ref}` is the card. `plan` has `{goal}`, `{plan}` and `{project}`.
+- `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses the prompt `task`. The Settings window changes the prompts.
 
 - No file: the default values.
 - A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back.

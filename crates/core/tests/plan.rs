@@ -1,6 +1,7 @@
 //! The plans of the agents (P-35).
 
 use kartaro_core::plan::{prompt, remove_item, swap_items};
+use kartaro_core::prompts::PromptKind;
 use kartaro_core::*;
 
 fn setup() -> Service {
@@ -22,7 +23,7 @@ fn a_draft_becomes_cards_only_after_the_approval() {
     let mut s = setup();
     let plan = s.start_plan(&Actor::Human, "api", " Add a login ", "claude").unwrap();
     assert_eq!((plan.state, plan.goal.as_str(), plan.revision), (PlanState::Planning, "Add a login", 0));
-    let text = prompt(&plan);
+    let text = prompt(PromptKind::Plan.builtin(), &plan);
     assert!(text.contains("Add a login") && text.contains(&format!("plan {}", plan.id)));
 
     // The first card waits for a later card.

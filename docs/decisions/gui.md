@@ -695,3 +695,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The draft is a dialog with one row for each card; a click opens the fields. A new draft of the agent does not replace the changes of the human without a click. The plans wait in "Waiting for me".
 - **Reason**: The human reads the plan as a list and changes only some cards. "Waiting for me" is the place for all that needs the human.
+
+## G-112 — The user can change the default prompts
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Settings has the page "Prompts" with all the default prompts. The changes are in `[prompts]` in `config.toml`. The order is: the text of the project (workflow) or of the agent, then the text of `[prompts]`, then the text of Kartaro. A text must keep its necessary fields: `{ref}`, or `{goal}` and `{plan}`. The prompts for one agent (G-46) move from the page "Agents" to this page.
+- **Reason**: Request of the human (2026-12-22). The same change in each project is slow. Without `{ref}` or `{plan}`, the agent does not know its card or its plan.

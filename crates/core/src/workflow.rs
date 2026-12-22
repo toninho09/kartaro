@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::config::RunMode;
+use crate::prompts::PromptKind;
 
 /// The event that starts an agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -35,22 +36,12 @@ impl RuleKind {
         Self::ALL.into_iter().find(|k| k.as_str() == s).ok_or_else(|| Error::Invalid(format!("unknown rule '{s}'")))
     }
 
-    /// The prompt of a rule with no text.
-    pub fn default_prompt(self) -> &'static str {
+    /// The default prompt of the rule.
+    pub fn prompt_kind(self) -> PromptKind {
         match self {
-            RuleKind::Work => {
-                "Work on {ref} in Kartaro. Read the task with get_task, then move it to doing. When the work is done, \
-                 commit it and move the task to review with update_task and the code."
-            }
-            RuleKind::Changes => {
-                "The review of {ref} in Kartaro asks for changes. Read the task and its latest comments with get_task, \
-                 move it to doing and make the changes. Then commit and move the task to review with the code."
-            }
-            RuleKind::Review => {
-                "Review the code of {ref} in Kartaro. Read the task with get_task and look at the commits of its latest \
-                 code round. Do not change files. Then call review_task with the verdict approve or changes, and a \
-                 comment that gives the file and the line of each problem."
-            }
+            RuleKind::Work => PromptKind::Work,
+            RuleKind::Changes => PromptKind::Changes,
+            RuleKind::Review => PromptKind::Review,
         }
     }
 }
@@ -64,7 +55,7 @@ pub struct Rule {
     pub agent: String,
     /// `true`: no window, with a log file. `false`: a terminal in Kartaro.
     pub headless: bool,
-    /// Empty = `RuleKind::default_prompt`.
+    /// Empty = the default prompt of `Config::prompt`.
     pub prompt: String,
 }
 
@@ -242,6 +233,7 @@ pub struct Run {
     pub entry: i64,
     pub agent: String,
     pub headless: bool,
+    /// Empty = the default prompt when the agent starts.
     pub prompt: String,
     pub state: RunState,
     /// Why the run failed or was cancelled.

@@ -10,6 +10,7 @@ use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowEx
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
 use kartaro_core::plan::{self, remove_item, swap_items};
+use kartaro_core::prompts::PromptKind;
 use kartaro_core::{Actor, Plan, PlanItem, PlanState, RuleKind, Status, connect, db, run};
 
 use super::dialogs::{DialogSpec, PendingDiscard};
@@ -235,7 +236,7 @@ impl KartaroApp {
             bin: &plan.agent,
             mode: RunMode::Kartaro,
             template: &self.config.command_for(&plan.agent, RunMode::Kartaro),
-            prompt: &plan::prompt(plan),
+            prompt: &plan::prompt(self.config.prompt(PromptKind::Plan), plan),
             repo: &repo,
             runs: &db::home_dir().join("runs"),
             exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),

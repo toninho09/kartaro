@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::config::{self, Config};
+use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
 use crate::{Actor, Candidate, Concurrency, Error, Run, RunState, Service, merge, worktree};
 
@@ -88,9 +89,13 @@ impl Dispatcher {
         let runs = runs_dir(&self.home);
         let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
         std::fs::create_dir_all(&runs).map_err(io)?;
-        let mut prompt = config::fill_prompt(&run.prompt, &run.reference);
+        let mut prompt = config::fill_prompt(
+            if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt },
+            &run.reference,
+        );
         if candidate.resume.is_some() {
-            prompt += " You worked on this task before: continue from its current state and read the latest comments.";
+            prompt += " ";
+            prompt += &config::fill_prompt(config.prompt(PromptKind::Resume), &run.reference);
         }
         let request = RunRequest {
             reference: &run.reference,

@@ -68,19 +68,10 @@ pub struct Plan {
     pub created_at: i64,
 }
 
-/// The prompt of the agent that makes the plan.
-pub fn prompt(plan: &Plan) -> String {
-    format!(
-        "Make a plan for the project {} in Kartaro. The goal:\n\n{}\n\n\
-         Read the repository first. If something important is not clear, ask me here. \
-         Do not change files and do not create tasks. \
-         Then call the Kartaro tool propose_plan with plan {} and the list of tasks. \
-         Make each task small: one agent can finish it and one person can review it. \
-         In the description, write what to do and how to check it. \
-         Use waits_on for a task that needs the code of an earlier task. \
-         I review the draft in Kartaro. If I ask for a change here, call propose_plan again with the whole list.",
-        plan.project, plan.goal, plan.id
-    )
+/// The prompt of the agent that makes the plan, from the text of `PromptKind::Plan`.
+pub fn prompt(template: &str, plan: &Plan) -> String {
+    // The goal is the last one: its text can have the other fields.
+    template.replace("{project}", &plan.project).replace("{plan}", &plan.id.to_string()).replace("{goal}", &plan.goal)
 }
 
 /// Removes the card at `index`. The other cards keep their dependencies with the new positions.

@@ -1,11 +1,12 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `project` (Project, Columns, Archived projects), `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
+//! `agents`, `prompts`, `project` (Project, Columns, Archived projects), `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
 mod general;
 mod lists;
 mod project;
+mod prompts;
 mod workflow;
 mod workflow_flow;
 
@@ -33,6 +34,7 @@ pub(in crate::app) enum SettingsPage {
     Appearance,
     Notifications,
     Agents,
+    Prompts,
     Terminals,
     Sidebar,
     Project,
@@ -48,6 +50,7 @@ impl SettingsPage {
             Self::Appearance => "Appearance",
             Self::Notifications => "Notifications",
             Self::Agents => "Agents",
+            Self::Prompts => "Prompts",
             Self::Terminals => "Terminals",
             Self::Sidebar => "Sidebar",
             Self::Project => "Project",
@@ -63,6 +66,7 @@ impl SettingsPage {
             Self::Appearance => IconName::Palette.into(),
             Self::Notifications => IconName::Bell.into(),
             Self::Agents => IconName::Bot.into(),
+            Self::Prompts => gpui_kit_assets::IconName::MessageSquare.into(),
             Self::Terminals => Icon::new(gpui_kit_assets::IconName::SquareTerminal),
             Self::Sidebar => IconName::PanelLeft.into(),
             Self::Project => IconName::Folder.into(),
@@ -81,7 +85,7 @@ impl KartaroApp {
         if self.project_edit_key.is_some() {
             return vec![Project, Workflow, Columns];
         }
-        let mut pages = vec![General, Appearance, Notifications, Agents, Terminals, Sidebar];
+        let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Sidebar];
         if self.project().is_some() {
             pages.extend([Project, Workflow, Columns]);
         }
@@ -99,6 +103,7 @@ impl KartaroApp {
             SettingsPage::Appearance => self.render_appearance_page(cx),
             SettingsPage::Notifications => self.render_notifications_page(cx),
             SettingsPage::Agents => self.render_agents_page(cx),
+            SettingsPage::Prompts => self.render_prompts_page(cx),
             SettingsPage::Terminals => self.render_terminals_page(cx),
             SettingsPage::Sidebar => self.render_sidebar_page(cx),
             SettingsPage::Project => self.render_project_page(cx),

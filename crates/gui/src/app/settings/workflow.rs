@@ -36,11 +36,9 @@ pub(in crate::app) struct WorkflowForm {
 
 impl WorkflowForm {
     pub fn new(window: &mut Window, cx: &mut Context<KartaroApp>) -> Self {
-        let mut input =
-            |text: &'static str| cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12).placeholder(text));
         Self {
             saved: Workflow::default(),
-            prompts: RuleKind::ALL.map(|kind| input(kind.default_prompt())),
+            prompts: RuleKind::ALL.map(|_| cx.new(|cx| TextareaState::new(window, cx))),
             selected: RuleKind::Work,
             prompt_open: false,
             branches: Vec::new(),
@@ -68,12 +66,27 @@ impl KartaroApp {
         let form = &mut self.workflow_form;
         form.branches = repo.map(|repo| merge::targets(&repo)).unwrap_or_default();
         form.confirm = None;
-        let wf = &form.saved;
         for kind in RuleKind::ALL {
-            let value = wf.rule(kind).prompt.clone();
-            form.prompts[index(kind)].update(cx, |s, cx| s.set_value(value, window, cx));
+            let value = self.workflow_form.saved.rule(kind).prompt.clone();
+            self.set_rule_prompt(kind, value, window, cx);
         }
         self.select_stage(RuleKind::Work, cx);
+    }
+
+    /// Makes the prompt field of a rule. An empty field shows the default prompt.
+    fn set_rule_prompt(&mut self, kind: RuleKind, value: String, window: &mut Window, cx: &mut Context<Self>) {
+        let default = self.config.prompt(kind.prompt_kind()).to_string();
+        self.workflow_form.prompts[index(kind)] =
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12).placeholder(default).default_value(value));
+    }
+
+    /// Shows a changed default prompt in the empty prompt fields of the rules.
+    pub(super) fn refresh_rule_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for kind in RuleKind::ALL {
+            if self.workflow_form.prompts[index(kind)].read(cx).value().is_empty() {
+                self.set_rule_prompt(kind, String::new(), window, cx);
+            }
+        }
     }
 
     /// Shows the options of a stage. The prompt is open when the user wrote one.
@@ -205,7 +218,7 @@ impl KartaroApp {
                             .min_w_0()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("{ref} is the card. Empty = the default text."),
+                            .child("{ref} is the card. Empty = the text of Settings → Prompts."),
                     )
                     .child(save),
             );

@@ -1,8 +1,9 @@
 //! User settings in `config.toml`, in the data directory (`db::home_dir()`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use crate::prompts::PromptKind;
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Status};
@@ -421,6 +422,9 @@ pub struct Config {
     /// The prompt per agent for "Send to agent". `{ref}` becomes the task reference (G-46).
     #[serde(default)]
     pub agent_prompts: HashMap<String, String>,
+    /// The default prompts that the user changed, by `PromptKind::as_str` (G-112).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prompts: BTreeMap<String, String>,
     /// The commands of "Run agent" per CLI, for example `[agent_commands.claude]` (G-86).
     #[serde(default)]
     pub agent_commands: HashMap<String, AgentCommands>,
@@ -456,9 +460,6 @@ impl RunMode {
         }
     }
 }
-
-/// The prompt of "Send to agent" and "Run agent" when the agent has no text (G-46, G-86).
-pub const DEFAULT_AGENT_PROMPT: &str = "Work on {ref} in Kartaro. Read the task with get_task, then move it to doing.";
 
 /// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
 pub const RUN_AGENTS: [(&str, &str); 5] =
@@ -515,13 +516,32 @@ impl Config {
         agents
     }
 
+    /// The default prompt `kind`: the text of the user, or the text of Kartaro (G-112).
+    pub fn prompt(&self, kind: PromptKind) -> &str {
+        self.prompts.get(kind.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or(kind.builtin())
+    }
+
+    /// Changes the default prompt `kind`. An empty text, or the text of Kartaro, removes the change.
+    pub fn set_prompt(&mut self, kind: PromptKind, text: &str) -> Result<(), Error> {
+        let text = text.trim();
+        if text.is_empty() || text == kind.builtin() {
+            self.prompts.remove(kind.as_str());
+            return Ok(());
+        }
+        if let Some(field) = kind.required().iter().find(|f| !text.contains(**f)) {
+            return Err(Error::Invalid(format!("the prompt needs {field}")));
+        }
+        self.prompts.insert(kind.as_str().into(), text.into());
+        Ok(())
+    }
+
     /// The prompt template for `agent`: the saved text, or the default when it is missing or empty.
     pub fn prompt_for(&self, agent: &str) -> String {
         self.agent_prompts
             .get(agent)
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
-            .unwrap_or(DEFAULT_AGENT_PROMPT)
+            .unwrap_or(self.prompt(PromptKind::Task))
             .to_string()
     }
 
@@ -626,11 +646,30 @@ mod tests {
     }
 
     #[test]
+    fn the_user_changes_a_default_prompt() {
+        let mut cfg = Config::default();
+        for kind in PromptKind::ALL {
+            assert_eq!(cfg.prompt(kind), kind.builtin());
+            assert!(kind.required().iter().all(|f| kind.builtin().contains(f)));
+        }
+        cfg.set_prompt(PromptKind::Task, " Do {ref} ").unwrap();
+        assert_eq!(cfg.prompt_for("pi"), "Do {ref}");
+        cfg.agent_prompts.insert("pi".into(), "Pi {ref}".into());
+        assert_eq!(cfg.prompt_for("pi"), "Pi {ref}");
+        let e = cfg.set_prompt(PromptKind::Plan, "Plan {goal}").unwrap_err();
+        assert_eq!(e.to_string(), "the prompt needs {plan}");
+        let saved: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(saved, cfg);
+        cfg.set_prompt(PromptKind::Task, PromptKind::Task.builtin()).unwrap();
+        assert!(cfg.prompts.is_empty());
+    }
+
+    #[test]
     fn prompt_uses_the_default_when_empty() {
         let mut cfg = Config::default();
-        assert_eq!(cfg.prompt_for("pi"), DEFAULT_AGENT_PROMPT);
+        assert_eq!(cfg.prompt_for("pi"), PromptKind::Task.builtin());
         cfg.agent_prompts.insert("pi".into(), "  ".into());
-        assert_eq!(cfg.prompt_for("pi"), DEFAULT_AGENT_PROMPT);
+        assert_eq!(cfg.prompt_for("pi"), PromptKind::Task.builtin());
         cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
         assert_eq!(cfg.prompt_for("pi"), "Do {ref}");
         assert_eq!(fill_prompt("Do {ref} now", "api#1"), "Do api#1 now");

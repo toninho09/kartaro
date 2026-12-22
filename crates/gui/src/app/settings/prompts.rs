@@ -1,0 +1,165 @@
+//! The Prompts page of Settings: the default prompts (G-112) and the prompt of each agent (G-46).
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Window, div};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::prompts::PromptKind;
+
+use super::agents::name_cell;
+use super::{hint, page, rows, settings_group};
+use crate::app::KartaroApp;
+
+/// The name of a prompt and the text that tells when Kartaro uses it.
+fn describe(kind: PromptKind) -> (&'static str, &'static str) {
+    match kind {
+        PromptKind::Task => ("Work on a card", "For \"Run agent\" and \"Send to agent\". {ref} is the card."),
+        PromptKind::Work => ("Author", "For a new card in Todo. {ref} is the card."),
+        PromptKind::Changes => ("Changes", "For a card that comes back from Review. {ref} is the card."),
+        PromptKind::Review => (
+            "Reviewer",
+            "For a card in Review. {ref} is the card. The agent must call review_task to give its verdict.",
+        ),
+        PromptKind::Resume => {
+            ("Continue", "Goes after the prompt when an agent starts again on the same card. {ref} is the card.")
+        }
+        PromptKind::Plan => (
+            "Plan with agent",
+            "{goal} is your goal, {plan} is the number of the plan, {project} is the project. The agent must call propose_plan.",
+        ),
+    }
+}
+
+impl KartaroApp {
+    pub(super) fn render_prompts_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        use PromptKind::*;
+        let general = self.prompt_rows(&[Task], cx);
+        let workflow = self.prompt_rows(&[Work, Changes, Review, Resume], cx);
+        let plan = self.prompt_rows(&[Plan], cx);
+        let mut groups = vec![
+            settings_group(IconName::Bot.into(), "Cards", general, cx),
+            settings_group(
+                Icon::new(Lucide::Workflow),
+                "Workflow",
+                v_flex()
+                    .child(hint("A project can have its own text in its Workflow page. That text wins.", cx))
+                    .child(workflow),
+                cx,
+            ),
+            settings_group(Icon::new(Lucide::ListOrdered), "Plans", plan, cx),
+        ];
+        if !self.prompt_inputs.is_empty() {
+            let mut agents = vec![hint("A text for one agent, in place of \"Work on a card\". {ref} is the card.", cx)];
+            for (i, (agent, input)) in self.prompt_inputs.iter().enumerate() {
+                let name = agent.clone();
+                agents.push(
+                    h_flex()
+                        .gap_2()
+                        .py_1p5()
+                        .items_center()
+                        .child(name_cell(agent.clone()))
+                        .child(div().flex_1().min_w_0().child(Input::new(input)))
+                        .child(
+                            Button::new(("save-agent-prompt", i))
+                                .label("Save")
+                                .outline()
+                                .small()
+                                .on_click(cx.listener(move |this, _, _, cx| this.save_agent_prompt(i, &name, cx))),
+                        )
+                        .into_any_element(),
+                );
+            }
+            groups.push(settings_group(Icon::new(Lucide::MessageSquare), "For one agent", rows(agents, cx), cx));
+        }
+        page(groups)
+    }
+
+    fn prompt_rows(&self, kinds: &[PromptKind], cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let mut items = Vec::new();
+        for &kind in kinds {
+            let i = kind as usize;
+            let Some(input) = self.default_prompt_inputs.get(i) else { continue };
+            let (label, note) = describe(kind);
+            let custom = self.config.prompts.contains_key(kind.as_str());
+            let row = v_flex()
+                .gap_1p5()
+                .py_2()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().text_sm().child(label))
+                        .when(custom, |d| d.child(div().text_xs().text_color(muted).child("Your text"))),
+                )
+                .child(Textarea::new(input))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(note))
+                        .when(custom, |d| {
+                            d.child(Button::new(("reset-prompt", i)).label("Use default").ghost().small().on_click(
+                                cx.listener(move |this, _, window, cx| this.save_default_prompt(kind, "", window, cx)),
+                            ))
+                        })
+                        .child(Button::new(("save-prompt", i)).label("Save").outline().small().on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                let text = this.default_prompt_inputs[i].read(cx).value().to_string();
+                                this.save_default_prompt(kind, &text, window, cx);
+                            },
+                        ))),
+                );
+            items.push(row.into_any_element());
+        }
+        rows(items, cx)
+    }
+
+    /// Saves a default prompt in `config.toml`. An empty text gives the text of Kartaro again.
+    fn save_default_prompt(&mut self, kind: PromptKind, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(e) = self.config.set_prompt(kind, text) {
+            return self.error(e.to_string(), cx);
+        }
+        self.save_config(cx);
+        let text = self.config.prompt(kind).to_string();
+        self.default_prompt_inputs[kind as usize].update(cx, |s, cx| s.set_value(text, window, cx));
+        self.refresh_rule_defaults(window, cx);
+        self.notice("Saved the prompt", cx);
+        cx.notify();
+    }
+
+    /// Loads the fields: the default prompts, and one prompt for each agent of the board (G-46).
+    pub(in crate::app) fn refresh_prompt_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.default_prompt_inputs = PromptKind::ALL
+            .map(|kind| {
+                let text = self.config.prompt(kind).to_string();
+                cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12).default_value(text))
+            })
+            .into();
+        self.prompt_inputs = self
+            .agent_names
+            .iter()
+            .map(|agent| {
+                let text = self.config.agent_prompts.get(agent).cloned().unwrap_or_default();
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx).placeholder("The text of \"Work on a card\"").default_value(text)
+                });
+                (agent.clone(), input)
+            })
+            .collect();
+    }
+
+    /// Saves the prompt of the agent at `index` in `config.toml` (G-46).
+    fn save_agent_prompt(&mut self, index: usize, agent: &str, cx: &mut Context<Self>) {
+        let Some((_, input)) = self.prompt_inputs.get(index) else { return };
+        let text = input.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            self.config.agent_prompts.remove(agent);
+        } else {
+            self.config.agent_prompts.insert(agent.to_string(), text);
+        }
+        self.save_config(cx);
+        self.notice("Saved the prompt", cx);
+        cx.notify();
+    }
+}

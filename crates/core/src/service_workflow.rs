@@ -350,7 +350,7 @@ impl Service {
                         candidate.entry,
                         rule.agent,
                         if rule.headless { "headless" } else { "kartaro" },
-                        if rule.prompt.is_empty() { candidate.rule.default_prompt() } else { &rule.prompt },
+                        rule.prompt,
                         ts
                     ],
                 )?;

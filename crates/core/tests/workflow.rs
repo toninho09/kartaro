@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use kartaro_core::prompts::PromptKind;
 use kartaro_core::*;
 
 fn agent(name: &str) -> Actor {
@@ -372,7 +373,8 @@ fn dispatcher(dir: &Path, exe: &str, terminals: bool) -> dispatch::Dispatcher {
 
 #[test]
 fn a_terminal_run_ends_and_starts_again_in_its_folder() {
-    let (dir, mut s, config) = with_agent("terminal", "exit 3\n", false);
+    let (dir, mut s, mut config) = with_agent("terminal", "exit 3\n", false);
+    config.set_prompt(PromptKind::Work, "Do {ref} my way").unwrap();
     // Another project, or a caller with no terminals, starts nothing.
     s.create_project("web", "Web").unwrap();
     let mut other = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, Some("web".into()));
@@ -391,7 +393,7 @@ fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     let (again, _) = d.tick(&mut s, &config).unwrap().remove(0);
     assert_eq!((again.id, again.folder), (run.id, ended.folder));
     let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
-    assert!(script.contains("continue from its current state"), "{script}");
+    assert!(script.contains("Do api#1 my way You worked on this task before"), "{script}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

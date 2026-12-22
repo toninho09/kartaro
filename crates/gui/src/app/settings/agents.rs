@@ -1,5 +1,4 @@
-//! The Agents page of Settings: Connect (G-40), the prompts of "Send to agent" (G-46) and the
-//! commands of "Run agent" (G-86, G-89).
+//! The Agents page of Settings: Connect (G-40) and the commands of "Run agent" (G-86, G-89).
 
 use std::path::PathBuf;
 
@@ -34,7 +33,7 @@ pub(in crate::app) struct AgentRow {
 }
 
 /// The agent name at the start of a row.
-fn name_cell(name: impl Into<gpui::SharedString>) -> impl IntoElement {
+pub(super) fn name_cell(name: impl Into<gpui::SharedString>) -> impl IntoElement {
     div().w(px(NAME_W)).flex_none().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(name.into())
 }
 
@@ -94,29 +93,6 @@ impl KartaroApp {
                 cx,
             ))
             .child(rows(connect_rows, cx));
-
-        let mut prompts = vec![hint(
-            "The prompt of \"Send to agent\" in the task dialog. {ref} becomes the task reference. An empty field uses the default.",
-            cx,
-        )];
-        for (i, (agent, input)) in self.prompt_inputs.iter().enumerate() {
-            let name = agent.clone();
-            prompts.push(
-                h_flex()
-                    .gap_2()
-                    .py_1p5()
-                    .items_center()
-                    .child(name_cell(agent.clone()))
-                    .child(div().flex_1().min_w_0().child(Input::new(input)))
-                    .child(Button::new(("save-agent-prompt", i)).label("Save").outline().small().on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            let name = name.clone();
-                            this.save_agent_prompt(i, &name, cx);
-                        },
-                    )))
-                    .into_any_element(),
-            );
-        }
 
         let mut terminals = h_flex().gap_1();
         for (i, app) in TerminalApp::ALL.iter().copied().enumerate() {
@@ -205,44 +181,10 @@ impl KartaroApp {
             cx,
         );
 
-        let mut groups = vec![settings_group(IconName::Bot.into(), "Connect", connect, cx)];
-        if !self.prompt_inputs.is_empty() {
-            groups.push(settings_group(
-                gpui_kit_assets::IconName::MessageSquare.into(),
-                "Send to agent",
-                rows(prompts, cx),
-                cx,
-            ));
-        }
-        groups.push(settings_group(gpui_kit_assets::IconName::Rocket.into(), "Run agent", run, cx));
-        page(groups)
-    }
-
-    /// Loads one prompt field per agent of the board (G-46).
-    pub(in crate::app) fn refresh_prompt_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let agents = self.agent_names.clone();
-        self.prompt_inputs = agents
-            .into_iter()
-            .map(|agent| {
-                let text = self.config.prompt_for(&agent);
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Prompt for {ref}"));
-                input.update(cx, |s, cx| s.set_value(text, window, cx));
-                (agent, input)
-            })
-            .collect();
-    }
-
-    /// Saves the prompt of the agent at `index` in `config.toml` (G-46).
-    fn save_agent_prompt(&mut self, index: usize, agent: &str, cx: &mut Context<Self>) {
-        let Some((_, input)) = self.prompt_inputs.get(index) else { return };
-        let text = input.read(cx).value().trim().to_string();
-        if text.is_empty() {
-            self.config.agent_prompts.remove(agent);
-        } else {
-            self.config.agent_prompts.insert(agent.to_string(), text);
-        }
-        self.save_config(cx);
-        cx.notify();
+        page([
+            settings_group(IconName::Bot.into(), "Connect", connect, cx),
+            settings_group(gpui_kit_assets::IconName::Rocket.into(), "Run agent", run, cx),
+        ])
     }
 
     /// Loads the "Run agent" command fields: one pair for each agent CLI (G-86).
