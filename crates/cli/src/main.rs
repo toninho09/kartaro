@@ -997,6 +997,11 @@ mod tests {
                 .contains("no agent CLI found")
         );
         for (bin, body) in [("claude", "exit 0"), ("codex", "echo 'already there' >&2; exit 1")] {
+            if cfg!(windows) {
+                let body = body.replace("echo 'already there' >&2; exit", "echo already there>&2\r\n@exit /b");
+                std::fs::write(dir.join(format!("{bin}.cmd")), format!("@{body}\r\n")).unwrap();
+                continue;
+            }
             let file = dir.join(bin);
             // A shell writes the script, so no process of another test keeps it open (`Text file busy`).
             let write = "printf '#!/bin/sh\\n%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"";

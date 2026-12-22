@@ -441,15 +441,12 @@ mod tests {
     #[test]
     fn finds_a_binary_on_a_path() {
         let home = dir("path");
-        let bin = home.join("tool");
+        let bin = home.join(format!("tool{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&bin, "").unwrap();
-        assert_eq!(find_on_path("tool", &home.display().to_string()), None, "a file without the run bit");
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let path = format!("{}:/nonexistent", home.display());
+        assert_eq!(find_on_path("tool", &home.display().to_string()), None, "a file without the run bit");
+        platform::make_executable(&bin).unwrap();
+        let path = std::env::join_paths([home.as_path(), Path::new("/nonexistent")]).unwrap().into_string().unwrap();
         assert_eq!(find_on_path("tool", &path), Some(bin));
         assert_eq!(find_on_path("other", &path), None);
         std::fs::remove_dir_all(&home).unwrap();
@@ -581,16 +578,16 @@ mod tests {
 
     #[test]
     fn output_with_limit_stops_a_slow_command() {
-        let mut slow = Command::new("/bin/sleep");
+        let mut slow = Command::new(platform::posix_program("sleep"));
         slow.arg("5");
         let started = Instant::now();
         assert!(output_with_limit(slow, Duration::from_millis(50)).is_none());
         assert!(started.elapsed() < Duration::from_secs(2));
-        let mut fast = Command::new("/bin/echo");
+        let mut fast = Command::new(platform::posix_program("echo"));
         fast.arg("hi");
         assert_eq!(output_with_limit(fast, Duration::from_secs(5)).unwrap().stdout, b"hi\n");
         // More than the buffer of a pipe.
-        let mut large = Command::new("/bin/sh");
+        let mut large = Command::new(platform::posix_program("sh"));
         large.args(["-c", "head -c 300000 /dev/zero"]);
         assert_eq!(output_with_limit(large, Duration::from_secs(5)).unwrap().stdout.len(), 300_000);
     }

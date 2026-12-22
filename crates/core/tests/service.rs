@@ -260,7 +260,9 @@ fn attachments_follow_the_data_directory() {
     // The row holds only the file name.
     let conn = rusqlite::Connection::open(&path).unwrap();
     let file: String = conn.query_row("SELECT file FROM attachments", [], |r| r.get(0)).unwrap();
-    assert!(!file.contains('/'), "{file}");
+    assert!(!file.contains(std::path::is_separator), "{file}");
+    // Windows does not rename the folder of an open file.
+    drop(conn);
 
     // The human moves the data directory. The attachment follows.
     let moved = root.join("moved");
@@ -690,7 +692,7 @@ fn filters_and_events() {
 #[test]
 fn resolves_project_by_path() {
     let mut s = setup();
-    let dir = std::env::temp_dir().canonicalize().unwrap();
+    let dir = platform::real_path(&std::env::temp_dir()).unwrap();
     s.link_repo("api", &format!("path:{}", dir.display()), None).unwrap();
     // temp_dir is not a git repo, so the identity is the path.
     let p = s.resolve_project(&dir).unwrap();
@@ -1269,7 +1271,7 @@ fn attachments_add_list_delete_and_limit() {
     assert_eq!(a.name, "pic.png");
     assert_eq!(a.mime, "image/png");
     assert_eq!(a.size, 8);
-    assert!(a.file.contains("/files/"));
+    assert!(std::path::Path::new(&a.file).parent().unwrap().ends_with("files"));
     assert_eq!(std::fs::read(&a.file).unwrap(), b"pngbytes");
     let events = s.events_since(before).unwrap().unwrap();
     assert_eq!(events.last().unwrap().kind, "attachment.added");

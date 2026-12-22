@@ -17,7 +17,7 @@ fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("kartaro-workflow-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    platform::real_path(&dir).unwrap()
 }
 
 fn all_on() -> Workflow {
@@ -325,13 +325,18 @@ fn a_card_has_its_own_worktree() {
     s.create_task(&Actor::Human, "api", b).unwrap();
 
     // `true` is the process: this test starts no agent.
-    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, Some("api".into()));
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, Some("api".into()));
     let started = d.tick(&mut s, &config::Config::default()).unwrap();
     assert_eq!(started.len(), 1);
     let run = s.run(started[0].0.id).unwrap();
     assert_eq!(run.branch.as_deref(), Some("kartaro/api-1"));
     let folder = PathBuf::from(run.folder.unwrap());
-    assert!(std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap().contains("worktrees/api-1"));
+    assert!(
+        std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id)))
+            .unwrap()
+            .replace('\\', "/")
+            .contains("worktrees/api-1")
+    );
     // The worktree has no remote, and it is still the folder of the project.
     assert_eq!(s.resolve_project(&folder).unwrap().unwrap().key, "api");
 
@@ -351,7 +356,7 @@ fn a_card_has_its_own_worktree() {
 
     std::fs::remove_file(folder.join("left")).unwrap();
     git(&repo, &["merge", "-q", "kartaro/api-1"]);
-    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
     assert_eq!(d.tick(&mut s, &config::Config::default()).unwrap().len(), 1);
     assert!(!folder.exists(), "the folder goes, the branch stays");
     git(&repo, &["rev-parse", "--verify", "kartaro/api-1"]);
@@ -363,7 +368,7 @@ fn with_agent(name: &str, body: &str, headless: bool) -> (PathBuf, Service, conf
     let dir = temp(name);
     let fake = dir.join("fake.sh");
     std::fs::write(&fake, body).unwrap();
-    let command = format!("/bin/sh {} {{prompt}}", fake.display());
+    let command = format!("/bin/sh {} {{prompt}}", fake.display()).replace('\\', "/");
     let toml = format!("[agent_commands.fake]\nheadless = \"{command}\"\nterminal = \"{command}\"\n");
     std::fs::write(dir.join("config.toml"), toml).unwrap();
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
@@ -386,13 +391,13 @@ fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     config.set_prompt(PromptKind::Work, "Do {ref} my way").unwrap();
     // Another project, or a caller with no terminals, starts nothing.
     s.create_project("web", "Web").unwrap();
-    let mut other = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, Some("web".into()));
+    let mut other = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, Some("web".into()));
     assert!(other.tick(&mut s, &config).unwrap().is_empty());
-    assert!(dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().is_empty());
+    assert!(dispatcher(&dir, &nothing(), false).tick(&mut s, &config).unwrap().is_empty());
 
-    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let mut d = dispatcher(&dir, &nothing(), true);
     let (run, program) = d.tick(&mut s, &config).unwrap().remove(0);
-    assert_eq!(program, ("/usr/bin/true".to_string(), vec!["run-exec".to_string(), run.id.to_string()]));
+    assert_eq!(program, (nothing(), vec!["run-exec".to_string(), run.id.to_string()]));
     dispatch::exec(&mut s, &dir, run.id).unwrap();
     let ended = s.run(run.id).unwrap();
     assert_eq!(ended.state, RunState::Failed);
@@ -406,10 +411,14 @@ fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An agent with a child. Git Bash has its own process IDs, and `winpid` has the ID of Windows.
+const CHILD: &str =
+    "sleep 60 &\nid=$(cat /proc/$!/winpid 2> /dev/null || echo $!)\necho $id > \"$(dirname \"$0\")/pid\"\nwait\n";
+
 #[test]
 fn a_cancel_stops_a_headless_agent_and_its_children() {
-    let (dir, mut s, config) = with_agent("cancel", "sleep 60 &\necho $! > \"$(dirname \"$0\")/pid\"\nwait\n", true);
-    let (run, _) = dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().remove(0);
+    let (dir, mut s, config) = with_agent("cancel", CHILD, true);
+    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).unwrap().remove(0);
     let home = dir.clone();
     let id = run.id;
     let process = std::thread::spawn(move || {
@@ -475,7 +484,7 @@ fn a_headless_run_keeps_its_slot_until_the_process_ends() {
 #[test]
 fn a_card_that_moves_before_the_start_does_not_start_the_agent() {
     let (dir, mut s, config) = with_agent("moved", "touch \"$(dirname \"$0\")/started\"\n", true);
-    let (run, _) = dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().remove(0);
+    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).unwrap().remove(0);
     mv(&mut s, &Actor::Human, "api#1", Status::Done);
     s.settle_runs(|_| true).unwrap();
     assert_eq!(state(&s, &run), RunState::Done);
@@ -550,7 +559,7 @@ fn an_agent_continues_its_conversation() {
     config.agent_commands.insert("claude".into(), command);
     let mut stores = session::Stores::from_env();
     stores.claude = dir.join("projects");
-    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let mut d = dispatcher(&dir, &nothing(), true);
     let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
     let owner = SessionOwner::Run(run.id);
     let script = || std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
@@ -598,7 +607,7 @@ fn an_agent_continues_its_conversation() {
 #[test]
 fn a_dead_process_does_not_lose_its_conversation() {
     let (dir, mut s, config) = with_agent("dead", "", false);
-    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let mut d = dispatcher(&dir, &nothing(), true);
     let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
     s.cancel_run(&Actor::Human, run.id).unwrap();
     assert_eq!(s.unfinished_sessions().unwrap().len(), 1);
@@ -610,7 +619,7 @@ fn a_dead_process_does_not_lose_its_conversation() {
 #[test]
 fn the_time_of_a_run_counts_one_time() {
     let (dir, mut s, config) = with_agent("spent", "exit 0\n", false);
-    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let mut d = dispatcher(&dir, &nothing(), true);
     let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
     let owner = SessionOwner::Run(run.id);
     let stores = session::Stores::from_env();
@@ -861,4 +870,9 @@ fn a_budget_stops_the_new_runs() {
     let bad = Workflow { day_cost_cents: -1, ..wf };
     assert!(s.set_workflow(&Actor::Human, "api", bad).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A program that does nothing.
+fn nothing() -> String {
+    platform::posix_program("true").display().to_string()
 }

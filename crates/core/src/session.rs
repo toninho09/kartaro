@@ -2,7 +2,7 @@
 //! search for its ID in the files of the CLI. Kartaro only reads these files. They can change with
 //! a new version of the CLI: then the search finds nothing and "Continue" is not available.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -258,9 +258,7 @@ fn opencode_2_resume(command: &str) -> String {
 /// A random UUID (version 4).
 fn new_id() -> Result<String, Error> {
     let mut b = [0u8; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .map_err(|e| Error::Invalid(format!("cannot make a session ID: {e}")))?;
+    crate::platform::random_bytes(&mut b).map_err(|e| Error::Invalid(format!("cannot make a session ID: {e}")))?;
     b[6] = b[6] & 0x0f | 0x40;
     b[8] = b[8] & 0x3f | 0x80;
     let hex: String = b.iter().map(|b| format!("{b:02x}")).collect();
@@ -765,8 +763,8 @@ mod tests {
         assert_eq!(stores.find("opencode", repo, now, &[]).as_deref(), Some("b"));
 
         write(stores.agy.join("conversations/x.db"), "");
-        let db = Connection::open(stores.agy.join("conversation_summaries.db")).unwrap();
-        db.execute_batch(
+        let summaries = Connection::open(stores.agy.join("conversation_summaries.db")).unwrap();
+        summaries.execute_batch(
             r#"CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT, parent_conversation_id TEXT);
                INSERT INTO conversation_summaries VALUES ('x', '["file:///repo"]', ''), ('y', '["file:///repo2"]', '');"#,
         )
@@ -786,6 +784,7 @@ mod tests {
         assert!(stores.exists("cursor-agent", "c") && !stores.exists("cursor-agent", "k"));
         assert!(stores.exists("claude", "k") && !stores.exists("claude", "p"));
         assert!(stores.exists("pi", "p") && !stores.exists("pi", "k"));
+        drop((db, summaries));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

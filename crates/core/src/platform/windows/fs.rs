@@ -3,6 +3,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use windows_sys::Win32::Security::Cryptography::ProcessPrng;
+
 /// The home folder of the user.
 pub fn user_home() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()).map(PathBuf::from)
@@ -44,4 +46,19 @@ pub fn root_dir() -> PathBuf {
     let mut root = std::env::var_os("SystemDrive").unwrap_or_else(|| "C:".into());
     root.push("\\");
     root.into()
+}
+
+/// Opens the log of an agent, to write after its end. Git Bash cannot write to a file that is open only to
+/// append ("Bad file descriptor").
+pub fn open_log(path: &Path) -> io::Result<std::fs::File> {
+    let mut file = std::fs::File::options().create(true).truncate(false).write(true).open(path)?;
+    io::Seek::seek(&mut file, io::SeekFrom::End(0))?;
+    Ok(file)
+}
+
+/// Fills `bytes` with random values.
+pub fn random_bytes(bytes: &mut [u8]) -> io::Result<()> {
+    // SAFETY: the pointer and the length are from the same slice.
+    let ok = unsafe { ProcessPrng(bytes.as_mut_ptr(), bytes.len()) };
+    if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }

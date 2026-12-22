@@ -60,7 +60,7 @@ jobs:
           shared-key: check
       - run: make check
 
-  # Windows is experimental. This job proves that GPUI builds, links and opens a window there.
+  # Windows is experimental (A-28). The artifact is a debug binary for manual tests.
   windows:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-2025
@@ -82,55 +82,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: check-windows
-      - name: Tools of the runner
-        run: |
-          make --version | head -1
-          awk --version | head -1
-          pwsh --version
-          where git
-      - name: Tests of core and MCP
-        run: cargo test --no-fail-fast -p kartaro-core -p kartaro-mcp
-      - name: GPUI window
-        # The two results are independent.
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/probe/src"
-          cp Cargo.lock "$RUNNER_TEMP/probe/"
-          cd "$RUNNER_TEMP/probe"
-          cat > Cargo.toml <<'TOML'
-          [package]
-          name = "probe"
-          version = "0.0.0"
-          edition = "2024"
-          [dependencies]
-          gpui = "=0.3.0"
-          gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
-          gpui-component = "=1.0.0"
-          TOML
-          cat > src/main.rs <<'RUST'
-          use gpui::{App, AppContext, Context, IntoElement, ParentElement, Render, Window, WindowOptions, div};
-          struct Probe;
-          impl Render for Probe {
-              fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                  println!("probe: first render");
-                  cx.defer(|cx| cx.quit());
-                  div().child("probe")
-              }
-          }
-          fn main() {
-              gpui_platform::application().run(|cx: &mut App| {
-                  gpui_component::init(cx);
-                  let window = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Probe));
-                  cx.spawn(async move |_| {
-                      window.await.expect("window");
-                      println!("probe: window open");
-                  })
-                  .detach();
-              });
-          }
-          RUST
-          cargo build
-          timeout 60 target/debug/probe.exe
+      - run: make check
+      - name: Binary
+        run: cargo build -p kartaro
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kartaro-windows
+          path: target/debug/kartaro.exe
+          retention-days: 7
 
   # The dependencies (T-17). `deny.toml` has the two systems, so one job is sufficient.
   deny:

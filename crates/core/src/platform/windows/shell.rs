@@ -13,15 +13,26 @@ use crate::connect::{find_on_path, output_with_limit};
 use crate::run::{RunRequest, command_line, pid_file};
 
 /// `true` when the user selected PowerShell.
+#[cfg(not(test))]
 static POWERSHELL: AtomicBool = AtomicBool::new(false);
+// The tests run at the same time, so each thread has its own value.
+#[cfg(test)]
+thread_local!(static POWERSHELL: AtomicBool = const { AtomicBool::new(false) });
 
 /// Selects the shell of the agents and of the checks for this process.
 pub fn use_shell(shell: WindowsShell) {
-    POWERSHELL.store(shell == WindowsShell::Powershell, Ordering::Relaxed);
+    let value = shell == WindowsShell::Powershell;
+    #[cfg(not(test))]
+    POWERSHELL.store(value, Ordering::Relaxed);
+    #[cfg(test)]
+    POWERSHELL.with(|p| p.store(value, Ordering::Relaxed));
 }
 
 fn powershell() -> bool {
-    POWERSHELL.load(Ordering::Relaxed)
+    #[cfg(not(test))]
+    return POWERSHELL.load(Ordering::Relaxed);
+    #[cfg(test)]
+    POWERSHELL.with(|p| p.load(Ordering::Relaxed))
 }
 
 /// `sh.exe` of Git for Windows. It is not `bash.exe` of `System32`, which starts WSL.
@@ -36,6 +47,14 @@ fn git_bash() -> Option<&'static Path> {
         near.chain(usual).find_map(|dir| program_in(&dir.join("bin"), "sh"))
     })
     .as_deref()
+}
+
+/// The path of a small POSIX program of Git for the tests, for example `true`. `sh` is Git Bash, which has
+/// the other programs on its PATH.
+#[doc(hidden)]
+pub fn posix_program(name: &str) -> PathBuf {
+    let sh = git_bash().map(Path::to_path_buf).unwrap_or_default();
+    if name == "sh" { sh } else { sh.with_file_name(format!("..\\usr\\bin\\{name}.exe")) }
 }
 
 /// PowerShell 7.3 or later. The older versions change the quotes in the arguments of a program.
@@ -193,13 +212,8 @@ pub fn login_shell_path() -> &'static str {
 mod tests {
     use super::*;
     use crate::config::{RunMode, TerminalApp};
-    use std::sync::Mutex;
-
-    /// The selected shell is a value of the process, so these tests run one at a time.
-    static ONE: Mutex<()> = Mutex::new(());
 
     fn with_each_shell(test: impl Fn(&str)) {
-        let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (shell, name) in [(WindowsShell::Powershell, "powershell"), (WindowsShell::GitBash, "git-bash")] {
             use_shell(shell);
             shell_ready().unwrap();

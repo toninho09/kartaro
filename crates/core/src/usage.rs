@@ -552,6 +552,7 @@ mod tests {
             .unwrap();
         assert_eq!(read(&stores, "agy", "g"), usage(600, 80, 14, 0, None));
         assert_eq!(read(&stores, "agy", "none"), None);
+        drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

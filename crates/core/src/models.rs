@@ -196,8 +196,9 @@ mod tests {
         assert_eq!(model_command("pi").unwrap().0, ["--list-models"]);
         assert!(model_command("agy").is_some() && model_command("gemini").is_none());
         assert_eq!((opencode_agents(1).0, opencode_agents(2).0), (&["agent", "list"][..], &["debug", "agents"][..]));
-        assert_eq!(ask("echo", &["a", "b"], Path::new("/")).unwrap(), "a b\n");
-        assert_eq!(ask("false", &["x"], Path::new("/")).unwrap_err().to_string(), "false x gave no list");
+        let [echo, no] = ["echo", "false"].map(|n| platform::posix_program(n).display().to_string());
+        assert_eq!(ask(&echo, &["a", "b"], Path::new("/")).unwrap(), "a b\n");
+        assert_eq!(ask(&no, &["x"], Path::new("/")).unwrap_err().to_string(), format!("{no} x gave no list"));
     }
 
     #[test]

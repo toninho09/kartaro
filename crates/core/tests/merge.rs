@@ -29,11 +29,12 @@ fn repo(name: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("kartaro-merge-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("repo")).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = platform::real_path(&dir).unwrap();
     let repo = dir.join("repo");
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["config", "user.email", "a@b.c"]);
     git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["config", "core.autocrlf", "false"]);
     commit(&repo, "a", "one\n");
     (dir, repo)
 }
@@ -47,7 +48,7 @@ fn project(dir: &Path, repo: &Path, base: &str) -> (Service, dispatch::Dispatche
     let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: base.into(), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
     s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
-    let mut d = dispatch::Dispatcher::new(dir.to_path_buf(), "/usr/bin/true".into(), true, None);
+    let mut d = dispatch::Dispatcher::new(dir.to_path_buf(), platform::posix_program("true"), true, None);
     let (run, _) = d.tick(&mut s, &config::Config::default()).unwrap().remove(0);
     let folder = PathBuf::from(run.folder.unwrap());
     let b = NewTask { title: "b".into(), waits_on: vec!["api#1".into()], ..Default::default() };
@@ -296,7 +297,8 @@ fn a_target_that_moves_during_the_check_is_checked_again() {
         "echo x >> {0}/count; [ -f {0}/moved ] || {{ touch {0}/moved; cd {1} && git commit -q --allow-empty -m new; }}",
         dir.display(),
         repo.display()
-    );
+    )
+    .replace('\\', "/");
     let r = request(&dir, &repo, Some(tree.clone()), &command);
     let Outcome::Merged(m) = run_merge(&r).unwrap() else { panic!("the second check passes") };
     assert_eq!(m.check, MergeCheck::Passed);
@@ -307,7 +309,7 @@ fn a_target_that_moves_during_the_check_is_checked_again() {
     assert_eq!(std::fs::read_to_string(dir.join("count")).unwrap(), "x\nx\n");
     // A target that always moves gives an error.
     commit(&tree, "more", "1");
-    let command = format!("cd {} && git commit -q --allow-empty -m new", repo.display());
+    let command = format!("cd {} && git commit -q --allow-empty -m new", repo.display()).replace('\\', "/");
     let e = run_merge(&request(&dir, &repo, Some(tree), &command)).unwrap_err().to_string();
     assert!(e.contains("changed during the check"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -339,7 +341,7 @@ fn a_stop_and_a_crash_restore_the_worktree() {
     let state = format!("{}\n{}\nwork", repo.display(), tree.display());
     std::fs::write(dir.join("merges/api-1.lock"), state).unwrap();
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
-    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
     d.tick(&mut s, &config::Config::default()).unwrap();
     assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
     assert!(git(&repo, &["stash", "list"]).contains("changes during the check of a merge"));
@@ -392,7 +394,9 @@ fn the_old_changes_of_a_check_go_away() {
     s.link_repo("api", "path:/nowhere", Some(&repo)).unwrap();
     let mut tick = |days| {
         let config = config::Config { merge_stash_days: days, ..Default::default() };
-        dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None).tick(&mut s, &config).unwrap();
+        dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None)
+            .tick(&mut s, &config)
+            .unwrap();
         git(&repo, &["stash", "list", "--format=%gs"]).lines().count()
     };
     assert_eq!(tick(0), 4, "0 keeps all the entries");
@@ -411,7 +415,7 @@ fn cards_that_change_the_same_files_have_a_conflict() {
     let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
     let c = s.create_task(&Actor::Human, "api", NewTask { title: "c".into(), ..Default::default() }).unwrap();
-    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
     let config = config::Config::default();
     let run = d.tick(&mut s, &config).unwrap().into_iter().find(|(r, _)| r.task_id == c.id).unwrap().0;
     let second = PathBuf::from(run.folder.unwrap());

@@ -232,6 +232,8 @@ mod tests {
         }
     }
 
+    // `platform/windows/shell.rs` has the tests of the scripts of Windows.
+    #[cfg(unix)]
     #[test]
     fn the_script_saves_the_end_of_a_conversation() {
         let dir = Path::new("/r");
@@ -254,15 +256,24 @@ mod tests {
         assert!(session_alive(&dir, 7, crate::now()), "the terminal opens");
         assert!(!session_alive(&dir, 7, crate::now() - START_SECS));
         let started = start(&req).unwrap();
-        let mut child = platform::spawn_tree(Command::new("/bin/sh").arg(&started.script)).unwrap();
+        let mut child = platform::spawn_tree(Command::new(platform::posix_program("sh")).arg(&started.script)).unwrap();
         let file = pid_file(&dir, 7);
         while std::fs::read_to_string(&file).map_or(true, |t| t.is_empty()) {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(session_alive(&dir, 7, 0));
         // The same signal as a closed terminal.
-        Command::new("kill").args(["-HUP", "--", &format!("-{}", child.id())]).status().unwrap();
+        if cfg!(windows) {
+            platform::kill_tree(child.id());
+        } else {
+            Command::new("kill").args(["-HUP", "--", &format!("-{}", child.id())]).status().unwrap();
+        }
         child.wait().unwrap();
+        // Windows can show a process for a moment after its end.
+        let end = Instant::now() + Duration::from_secs(5);
+        while session_alive(&dir, 7, 0) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(!session_alive(&dir, 7, 0) && !file.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -273,6 +284,8 @@ mod tests {
         assert_eq!(command_line("x {prompt}", "it's"), "x 'it'\\''s'");
     }
 
+    // `platform/windows/shell.rs` has the tests of the scripts of Windows.
+    #[cfg(unix)]
     #[test]
     fn script_of_both_modes() {
         let repo = Path::new("/Users/me/My Project");
@@ -293,13 +306,14 @@ mod tests {
 
     #[test]
     fn headless_run_writes_the_log() {
+        let exe = platform::posix_program("true");
         let dir = std::env::temp_dir().join(format!("kartaro-run-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let runs = dir.join("runs");
         let mut req = request(RunMode::Headless, &dir, &runs);
         std::fs::create_dir_all(&dir).unwrap();
         req.template = "echo {prompt}";
-        req.exe = Path::new("/usr/bin/true");
+        req.exe = &exe;
         let started = start(&req).unwrap();
         let log = started.log.unwrap();
         let mut text = String::new();
@@ -316,12 +330,13 @@ mod tests {
 
     #[test]
     fn a_headless_agent_is_in_the_list_until_it_stops() {
+        let exe = platform::posix_program("true");
         let dir = std::env::temp_dir().join(format!("kartaro-run-list-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut req = request(RunMode::Headless, &dir, &dir);
         req.template = "sleep 30";
-        req.exe = Path::new("/usr/bin/true");
+        req.exe = &exe;
         start(&req).unwrap();
         // `ps` shows the command of the parent until the shell starts.
         let end = Instant::now() + Duration::from_secs(5);

@@ -157,7 +157,10 @@ fn copy(db_path: &Path, target: &Path) -> Result<(), Error> {
     let tmp = target.with_extension(format!("{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     let result = vacuum_into(db_path, &tmp).and_then(|()| {
-        std::fs::File::open(&tmp)
+        // Windows writes a file to the disk only with the permission to change it.
+        std::fs::File::options()
+            .write(true)
+            .open(&tmp)
             .and_then(|file| file.sync_all())
             .and_then(|()| std::fs::rename(&tmp, target))
             .map_err(|e| io_error("write", target, e))

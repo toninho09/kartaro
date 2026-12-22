@@ -816,7 +816,7 @@ async fn update_task_sends_code_for_review() {
     let db = temp_db("code");
     let repo = db.parent().unwrap().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
-    let repo = repo.canonicalize().unwrap();
+    let repo = kartaro_core::platform::real_path(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["config", "user.email", "t@example.com"]);
     git(&repo, &["config", "user.name", "Tester"]);
@@ -882,7 +882,7 @@ async fn update_task_sends_code_for_review() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subtasks_and_the_check() {
     let db = temp_db("subtasks");
-    let dir = db.parent().unwrap().canonicalize().unwrap();
+    let dir = kartaro_core::platform::real_path(db.parent().unwrap()).unwrap();
     let mut svc = Service::open(&db).unwrap();
     svc.create_project("api", "API").unwrap();
     svc.create_task(&Actor::Human, "api", NewTask { title: "Big".into(), ..Default::default() }).unwrap();

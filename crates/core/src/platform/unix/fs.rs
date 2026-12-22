@@ -35,3 +35,20 @@ pub fn root_dir() -> PathBuf {
 pub fn make_executable(path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
+
+/// Opens the log of an agent, to write after its end.
+pub fn open_log(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::File::options().create(true).append(true).open(path)
+}
+
+/// Fills `bytes` with random values.
+pub fn random_bytes(bytes: &mut [u8]) -> io::Result<()> {
+    io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, bytes)
+}
+
+/// The path of a small POSIX program for the tests, for example `true` or `sh`.
+#[doc(hidden)]
+pub fn posix_program(name: &str) -> PathBuf {
+    let usr = Path::new("/usr/bin").join(name);
+    if usr.exists() { usr } else { Path::new("/bin").join(name) }
+}

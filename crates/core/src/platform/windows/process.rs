@@ -2,7 +2,7 @@
 //! is the ID of the first process. A different Kartaro process has no handle of the job, so it follows the
 //! parents of the processes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
@@ -89,11 +89,26 @@ pub fn kill_tree(id: u32) {
         }
         return;
     }
-    let Ok(system) = processes(ProcessesToUpdate::All) else { return };
-    for pid in tree(&system, id) {
-        if let Some(process) = system.process(pid) {
-            process.kill();
+    // A process can start a child after the list is made, so look again until no process is left.
+    let mut found = Tree::new();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while let Ok(system) = processes(ProcessesToUpdate::All) {
+        if found.is_empty() {
+            found = tree(&system, id);
+        } else {
+            add_children(&mut found, &system);
         }
+        let mut left = false;
+        for (pid, start) in &found {
+            if let Some(process) = system.process(*pid).filter(|p| p.start_time() == *start) {
+                process.kill();
+                left = true;
+            }
+        }
+        if !left || std::time::Instant::now() > end {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -105,25 +120,31 @@ pub fn tree_alive(id: u32) -> bool {
     processes(ProcessesToUpdate::All).map_or(true, |system| !tree(&system, id).is_empty())
 }
 
-/// The process `id` and its children. The system can give the ID of an old parent to a new process, so a
-/// child must be as old as its parent or newer.
-fn tree(system: &System, id: u32) -> HashSet<Pid> {
-    let mut found: HashSet<Pid> = HashSet::new();
+/// The processes of a tree and their start times. A process stays here after its end, so its children stay
+/// in the tree.
+type Tree = HashMap<Pid, u64>;
+
+/// The process `id` and its children.
+fn tree(system: &System, id: u32) -> Tree {
     let root = Pid::from_u32(id);
-    if system.process(root).is_none() {
-        return found;
-    }
-    found.insert(root);
+    let mut found: Tree = system.process(root).map(|p| (root, p.start_time())).into_iter().collect();
+    add_children(&mut found, system);
+    found
+}
+
+/// Adds the children of the processes in `found`. The system can give the ID of an old parent to a new
+/// process, so a child must be as old as its parent or newer.
+fn add_children(found: &mut Tree, system: &System) {
     loop {
         let before = found.len();
         for (pid, process) in system.processes() {
-            let parent = process.parent().filter(|p| found.contains(p)).and_then(|p| system.process(p));
-            if parent.is_some_and(|p| p.start_time() <= process.start_time()) {
-                found.insert(*pid);
+            let parent = process.parent().and_then(|p| found.get(&p));
+            if parent.is_some_and(|start| *start <= process.start_time()) {
+                found.entry(*pid).or_insert(process.start_time());
             }
         }
         if found.len() == before {
-            return found;
+            return;
         }
     }
 }

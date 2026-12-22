@@ -613,7 +613,7 @@ fn run_script(
     let mut command = Command::new(program);
     command.args(args);
     if let Some(log) = log {
-        let log = OpenOptions::new().create(true).append(true).open(log)?;
+        let log = platform::open_log(log)?;
         let errors = log.try_clone()?;
         command.stdin(Stdio::null()).stdout(log).stderr(errors);
     }
@@ -909,7 +909,7 @@ mod tests {
         let file = platform::script_path(&dir, "run-1");
         std::fs::write(&file, "sleep 30\ntrue\n").unwrap();
         assert!(!alive(&dir, "run-1"));
-        let mut child = platform::spawn_tree(Command::new("/bin/sh").arg(&file)).unwrap();
+        let mut child = platform::spawn_tree(Command::new(platform::posix_program("sh")).arg(&file)).unwrap();
         std::fs::write(pid_file(&file), child.id().to_string()).unwrap();
         // `ps` shows the command of the parent until the shell starts.
         let end = Instant::now() + Duration::from_secs(5);
