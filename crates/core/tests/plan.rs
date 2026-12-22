@@ -34,15 +34,15 @@ fn a_draft_becomes_cards_only_after_the_approval() {
     items[1].steps = vec!["Write it".into(), "  ".into()];
     items[1].tags = vec!["DB".into()];
     items[1].priority = Some(1);
-    let ready = s.propose_plan(&agent(), plan.id, &items).unwrap();
+    let ready = s.propose_plan(&agent(), plan.id, None, &items).unwrap();
     assert_eq!((ready.state, ready.revision, ready.items.len()), (PlanState::Ready, 1, 3));
     assert_eq!(s.project("api").unwrap().open_tasks, 0);
     // A new draft replaces the draft.
-    assert_eq!(s.propose_plan(&agent(), plan.id, &items).unwrap().revision, 2);
+    assert_eq!(s.propose_plan(&agent(), plan.id, None, &items).unwrap().revision, 2);
 
-    assert!(s.approve_plan(&agent(), plan.id, &items, Status::Todo).is_err());
-    assert!(s.approve_plan(&Actor::Human, plan.id, &items, Status::Doing).is_err());
-    let tasks = s.approve_plan(&Actor::Human, plan.id, &items, Status::Todo).unwrap();
+    assert!(s.approve_plan(&agent(), plan.id, "", &items, Status::Todo).is_err());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Doing).is_err());
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).unwrap();
     assert_eq!(tasks.iter().map(|t| t.reference.as_str()).collect::<Vec<_>>(), ["api#1", "api#2", "api#3"]);
     assert_eq!(tasks[1].steps.len(), 1);
     assert_eq!(s.next_task("claude", tasks[0].project_id, "").unwrap().unwrap().reference, "api#2");
@@ -50,8 +50,8 @@ fn a_draft_becomes_cards_only_after_the_approval() {
 
     // The plan is closed.
     assert!(s.open_plans().unwrap().is_empty());
-    assert!(s.approve_plan(&Actor::Human, plan.id, &items, Status::Todo).is_err());
-    assert!(s.propose_plan(&agent(), plan.id, &items).is_err());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).is_err());
+    assert!(s.propose_plan(&agent(), plan.id, None, &items).is_err());
 }
 
 #[test]
@@ -68,13 +68,13 @@ fn a_bad_draft_changes_nothing() {
         (vec![item("a", &[]), item("b", &[3]), item("c", &[2])], "cycle: 2, 3"),
     ];
     for (items, text) in bad {
-        let e = s.propose_plan(&agent(), plan.id, &items).unwrap_err().to_string();
+        let e = s.propose_plan(&agent(), plan.id, None, &items).unwrap_err().to_string();
         assert!(e.contains(text), "{e}");
     }
     assert_eq!(s.plan(plan.id).unwrap().state, PlanState::Planning);
     // A bad change of the human creates no card.
-    s.propose_plan(&agent(), plan.id, &[item("a", &[])]).unwrap();
-    assert!(s.approve_plan(&Actor::Human, plan.id, &[item("a", &[]), item("", &[])], Status::Todo).is_err());
+    s.propose_plan(&agent(), plan.id, None, &[item("a", &[])]).unwrap();
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &[item("a", &[]), item("", &[])], Status::Todo).is_err());
     assert_eq!(s.project("api").unwrap().open_tasks, 0);
 }
 
@@ -89,9 +89,9 @@ fn a_plan_can_fail_restart_and_end() {
     s.fail_plan(id, "the terminal closed").unwrap();
     let plan = s.plan(id).unwrap();
     assert_eq!((plan.state, plan.reason.as_str()), (PlanState::Failed, "the terminal closed"));
-    assert!(s.propose_plan(&agent(), id, &[item("a", &[])]).is_err());
+    assert!(s.propose_plan(&agent(), id, None, &[item("a", &[])]).is_err());
     assert_eq!(s.retry_plan(&Actor::Human, id).unwrap().state, PlanState::Planning);
-    s.propose_plan(&agent(), id, &[item("a", &[])]).unwrap();
+    s.propose_plan(&agent(), id, None, &[item("a", &[])]).unwrap();
     // The end of the terminal does not remove a draft.
     s.fail_plan(id, "the terminal closed").unwrap();
     assert_eq!(s.open_plans().unwrap()[0].state, PlanState::Ready);
@@ -153,9 +153,9 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
     let first = [item("a", &[]), item("b", &[1]), item("c", &[])];
     let mut wrong = first.to_vec();
     wrong[0].was = Some(1);
-    let e = s.propose_plan(&agent(), id, &wrong).unwrap_err().to_string();
+    let e = s.propose_plan(&agent(), id, None, &wrong).unwrap_err().to_string();
     assert!(e.contains("task 1: was 1 is not a position"), "{e}");
-    let plan = s.propose_plan(&agent(), id, &first).unwrap();
+    let plan = s.propose_plan(&agent(), id, None, &first).unwrap();
     assert_eq!(plan.changes(), (vec![Change::Same; 3], vec![]));
 
     // The human adds a card with no title yet, leaves one out and writes a comment.
@@ -198,7 +198,7 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
     // The new draft replaces the changes. The card that is out stays out.
     let mut second = vec![item("new", &[]), item("a", &[]), item("b2", &[2]), item("c", &[]), item("Mine", &[1])];
     second[2].was = Some(2);
-    let plan = s.propose_plan(&agent(), id, &second).unwrap();
+    let plan = s.propose_plan(&agent(), id, None, &second).unwrap();
     use Change::*;
     assert_eq!(plan.changes(), (vec![New, Same, Changed(1), Same, Changed(3)], vec![]));
     assert!(plan.asked.is_none());
@@ -211,10 +211,42 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
     let mut later = plan.draft();
     later.items[0].item.title = "Later".into();
     s.save_draft(&Actor::Human, id, Some(&later)).unwrap();
-    let plan = s.propose_plan(&agent(), id, &[item("a", &[])]).unwrap();
+    let plan = s.propose_plan(&agent(), id, None, &[item("a", &[])]).unwrap();
     assert_eq!((plan.draft(), plan.revision), (later, 3));
     assert_eq!(plan.changes().1, [0, 2, 3, 4]);
     let plan = s.save_draft(&Actor::Human, id, None).unwrap();
     assert_eq!(plan.draft(), plan.agent_draft());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_card_knows_its_plan() {
+    let mut s = setup();
+    let id = s.start_plan(&Actor::Human, "api", "Add a login", "claude").unwrap().id;
+    let e = s.propose_plan(&agent(), id, Some(&"x".repeat(5000)), &[item("a", &[])]).unwrap_err().to_string();
+    assert!(e.contains("summary is larger"), "{e}");
+    let items = [item("a", &[]), item("b", &[1])];
+    assert_eq!(s.propose_plan(&agent(), id, Some(" Use JWT "), &items).unwrap().draft().summary, "Use JWT");
+    // The agent gets the text of the human. A draft with no summary keeps it.
+    let mut mine = s.plan(id).unwrap().draft();
+    mine.summary = "x".repeat(5000);
+    assert!(s.save_draft(&Actor::Human, id, Some(&mine)).is_err());
+    mine.summary = "Use cookies".into();
+    assert!(s.plan(id).unwrap().has_news(&mine));
+    s.ask_plan_changes(&Actor::Human, id, &mine).unwrap();
+    let plan = s.propose_plan(&agent(), id, None, &items).unwrap();
+    assert_eq!((plan.summary.as_str(), plan.edits), ("Use cookies", None));
+
+    // The human leaves the first card out. The plan keeps what the human approved.
+    let mut mine = s.plan(id).unwrap().draft();
+    mine.items[0].skip = true;
+    s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
+    s.approve_plan(&Actor::Human, id, "Use tokens", &mine.selected(), Status::Todo).unwrap();
+    let plan = s.plan(id).unwrap();
+    assert_eq!((plan.items, plan.edits, plan.summary.as_str()), (vec![item("b", &[])], None, "Use tokens"));
+    let context = s.task_detail("api#1").unwrap().plan.unwrap();
+    let expected = PlanContext { id, goal: "Add a login".into(), summary: "Use tokens".into(), position: 1, total: 1 };
+    assert_eq!(context, expected);
+    s.create_task(&Actor::Human, "api", NewTask { title: "alone".into(), ..Default::default() }).unwrap();
+    assert_eq!(s.task_detail("api#2").unwrap().plan, None);
 }

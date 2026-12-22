@@ -279,7 +279,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// The goal, the comment on the whole plan and the cards that the last draft does not have.
+    /// The goal, the decisions, the comment on the whole plan and the cards that the last draft does not have.
     fn render_plan_whole_tab(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
         let Some(page) = &self.plan_page else { return div().into_any_element() };
         let removed = plan.changes().1;
@@ -296,6 +296,7 @@ impl KartaroApp {
         v_flex()
             .gap_4()
             .child(section("Goal", div().text_sm().child(plan.goal.clone()).into_any_element(), cx))
+            .child(section("Decisions for all the cards", Textarea::new(&page.summary).into_any_element(), cx))
             .children(sent_comment(plan.asked.as_ref().map_or("", |asked| asked.notes.trim()), cx))
             .child(section("Comment on the whole plan", Textarea::new(&page.notes).into_any_element(), cx))
             .when(!removed.is_empty(), |d| d.child(section("Removed in the last draft", gone.into_any_element(), cx)))

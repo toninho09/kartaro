@@ -252,6 +252,9 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - The database keeps the changes of the human apart from the draft of the agent (P-36). A card can have no title while the human writes. The approval checks all the rules.
 - The human asks for changes: the draft with the changes and the comments goes to the agent, which reads it with `get_plan`. The comments then leave the draft of the human. A second request before the answer also has the comments of the first one. The next draft of the agent replaces the changes of the human. The cards that the human left out stay out. When the human changed something after the request, those changes stay until the human takes the new draft.
 - `was` gives the old position of a card in the draft that the agent got. A card without `was` is the old card with the same title, or a new card.
+- A plan has a summary: the decisions for all the cards, at most 4 KiB (P-37). The agent writes it and the human can change it. A new draft without a summary keeps the last text.
+- The approval keeps the final cards and the summary in the plan, and each card keeps its plan and its position. `get_task` shows the goal (1000 characters), the summary and the position. Cards of plans from before 0.5.0 have no plan.
+- A card with no description gives a warning on the page. The human can still create it.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 
 | Cause | Error text |
@@ -260,6 +263,7 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 | The draft has no card or too many | `a plan has 1 to 50 tasks` |
 | A position does not exist | `task <n>: waits_on <x> is not a position in the plan` |
 | The cards wait for each other | `these tasks wait in a cycle: <positions>` |
+| The decisions are too long | `summary is larger than 4 KiB` |
 | `was` does not exist in the last draft | `task <n>: was <x> is not a position in the last draft` |
 | An agent starts, changes, approves or discards a plan | `only the human can start, change, approve or discard a plan` |
 

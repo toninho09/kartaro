@@ -216,3 +216,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Kartaro saves the changes and the comments of the human in a draft, apart from the draft of the agent. A request for changes sends that draft to the agent. The next draft replaces the changes only when the agent got all of them. The human can leave out cards.
 - **Reason**: Request of the human (2026-12-22). The changes were lost when the dialog closed, and the agent did not know them.
+
+## P-37 — The cards of a plan know the plan
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A plan has a summary with the decisions for all the cards. The approval keeps the final draft in the plan and the position of each card. `get_task` shows the goal, the summary and the position. A card with no description gives a warning, not an error.
+- **Reason**: Request of the human (2026-12-22). A different agent does each card, and it did not know the goal or the decisions of the conversation.

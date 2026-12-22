@@ -1317,7 +1317,8 @@ impl Service {
             Vec::new()
         };
         let runs = self.runs(task.id)?;
-        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds, subtasks, runs })
+        let plan = service_plan::load_plan_context(&self.conn, task.id)?;
+        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds, subtasks, runs, plan })
     }
 
     /// The patches of the code round `round_id`, for the diff view (M-21).

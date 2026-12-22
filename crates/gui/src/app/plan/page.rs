@@ -56,8 +56,10 @@ pub(in crate::app) struct PlanPage {
     pub(super) edit: Option<ItemInputs>,
     pub(super) comment: Entity<TextareaState>,
     pub(super) notes: Entity<TextareaState>,
+    /// The decisions for all the cards.
+    pub(super) summary: Entity<TextareaState>,
     card_subs: Vec<Subscription>,
-    _notes_sub: Subscription,
+    _plan_subs: [Subscription; 2],
     status: Status,
     /// `true` when the workflow starts an agent for a card in Todo.
     starts_agents: bool,
@@ -114,6 +116,13 @@ impl KartaroApp {
                 this.change_plan(cx, |page| page.draft.notes = text);
             }
         });
+        let summary = text_area("What must all the agents know?", &draft.summary, window, cx);
+        let summary_sub = cx.subscribe(&summary, |this, input, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                let text = input.read(cx).value().to_string();
+                this.change_plan(cx, |page| page.draft.summary = text);
+            }
+        });
         self.plan_page = Some(PlanPage {
             id,
             draft,
@@ -124,8 +133,9 @@ impl KartaroApp {
             edit: None,
             comment: notes.clone(),
             notes,
+            summary,
             card_subs: Vec::new(),
-            _notes_sub: notes_sub,
+            _plan_subs: [notes_sub, summary_sub],
             status: Status::Todo,
             starts_agents: self.svc.workflow(&plan.project).is_ok_and(|wf| wf.rule(RuleKind::Work).enabled),
             seen: 0,
@@ -369,10 +379,12 @@ impl KartaroApp {
         if leave_terminal {
             page.tab = PlanTab::Card;
         }
-        let notes = (page.notes.clone(), draft.notes.clone());
+        let fields = [(page.notes.clone(), draft.notes.clone()), (page.summary.clone(), draft.summary.clone())];
         page.draft = draft;
-        if notes.0.read(cx).value() != notes.1.as_str() {
-            notes.0.update(cx, |s, cx| s.set_value(notes.1, window, cx));
+        for (field, text) in fields {
+            if field.read(cx).value() != text.as_str() {
+                field.update(cx, |s, cx| s.set_value(text, window, cx));
+            }
         }
         self.select_plan_card(selected, window, cx);
         self.sync_terminal_visible(cx);
@@ -413,7 +425,8 @@ impl KartaroApp {
             return self.error(format!("Card {} has no title", i + 1), cx);
         }
         let (id, items, status) = (page.id, page.draft.selected(), page.status);
-        match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &items, status)) {
+        let summary = page.draft.summary.clone();
+        match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &summary, &items, status)) {
             Ok(tasks) => {
                 self.close_plan_page(cx);
                 if let Some(task) = tasks.first() {
@@ -684,7 +697,18 @@ impl KartaroApp {
         let stopped = plan.asked.is_some() && !self.plan_agent_runs(plan.id, cx);
         let news = plan.has_news(&page.draft);
         let can_ask = news || stopped;
+        let empty = page.draft.items.iter().filter(|d| !d.skip && d.item.description.trim().is_empty()).count();
+        let mut hints = Vec::new();
+        if empty > 0 {
+            hints.push(format!(
+                "{} no description.",
+                if empty == 1 { "1 card has".into() } else { format!("{empty} cards have") }
+            ));
+        }
         let starts = page.starts_agents && page.status == Status::Todo && first > 0;
+        if starts {
+            hints.push(format!("The workflow can start agents for the {} of stage 1.", cards(first)));
+        }
         let targets =
             h_flex().gap_1p5().children([Status::Todo, Status::Backlog].into_iter().enumerate().map(|(i, status)| {
                 let picked = page.status == status;
@@ -716,9 +740,13 @@ impl KartaroApp {
             .child(div().flex_none().child(section_label("Create in", cx)))
             .child(targets.flex_none())
             .child(
-                div().flex_1().min_w_0().truncate().text_xs().text_color(theme::question_color()).when(starts, |d| {
-                    d.child(format!("The workflow can start agents for the {} of stage 1.", cards(first)))
-                }),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .line_clamp(2)
+                    .text_xs()
+                    .text_color(theme::question_color())
+                    .child(hints.join(" ")),
             )
             .child(
                 Button::new("plan-ask")

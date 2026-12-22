@@ -996,9 +996,24 @@ async fn propose_plan_sends_a_draft() {
     let bad = json!({"plan": plan.id, "tasks": [{"title": "A", "was": 4}]});
     let (e, out) = call(&client, "propose_plan", bad).await;
     assert!(e && out.contains("task 1: was 4"), "{out}");
-    let next = json!({"plan": plan.id, "tasks": [{"title": "Page and test", "was": 2}]});
+    let next = json!({"plan": plan.id, "summary": "Use JWT", "tasks": [{"title": "Page and test", "was": 2}]});
     assert!(!call(&client, "propose_plan", next).await.0);
     assert_eq!(svc.plan(plan.id).unwrap().changes().1, [0, 2]);
     // The board has no card before the approval.
     assert_eq!(svc.project("api").unwrap().open_tasks, 0);
+
+    // Each card shows the goal and the decisions. A long goal is cut.
+    let mut items = svc.plan(plan.id).unwrap().items;
+    items[0].was = None;
+    svc.approve_plan(&Actor::Human, plan.id, "Use JWT", &items, Status::Todo).unwrap();
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    let context = "task 1 of 1. This is context: do only this task.\nplan goal: Add a login\nplan decisions: Use JWT";
+    assert!(out.contains(context), "{out}");
+    let (_, out) = call(&client, "get_plan", json!({"plan": plan.id})).await;
+    assert!(out.contains("[approved]") && out.contains("\ndecisions: Use JWT\n\n1. Page and test"), "{out}");
+    let long = svc.start_plan(&Actor::Human, "api", &"g".repeat(1001), "claude").unwrap();
+    svc.propose_plan(&Actor::Agent("claude".into()), long.id, None, &items).unwrap();
+    svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo).unwrap();
+    let (_, out) = call(&client, "get_task", json!({"id": "api#2"})).await;
+    assert!(out.contains("g… (get_plan") && !out.contains("decisions"), "{out}");
 }

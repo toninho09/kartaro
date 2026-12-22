@@ -6,6 +6,8 @@ use crate::Error;
 
 /// The maximum number of cards in a plan.
 pub const MAX_PLAN_ITEMS: usize = 50;
+/// The maximum size of the decisions of a plan. Each card shows them.
+pub const MAX_SUMMARY_BYTES: usize = 4 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanState {
@@ -77,6 +79,8 @@ pub struct Draft {
     pub items: Vec<DraftItem>,
     /// The text of the human for the agent, about the whole plan.
     pub notes: String,
+    /// The decisions that apply to all the cards (P-37).
+    pub summary: String,
 }
 
 impl Draft {
@@ -155,6 +159,19 @@ pub struct Plan {
     pub asked: Option<Draft>,
     /// The cards before the last draft of the agent. Empty for the first draft.
     pub previous: Vec<PlanItem>,
+    /// The decisions that apply to all the cards (P-37).
+    pub summary: String,
+}
+
+/// What a card shows of its plan (P-37).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PlanContext {
+    pub id: i64,
+    pub goal: String,
+    pub summary: String,
+    /// The position of the card, from 1.
+    pub position: usize,
+    pub total: usize,
 }
 
 /// How a card compares with the draft before.
@@ -171,7 +188,7 @@ impl Plan {
     pub fn agent_draft(&self) -> Draft {
         let items = self.items.iter().enumerate();
         let items = items.map(|(i, item)| DraftItem { item: item.clone(), origin: Some(i + 1), ..Default::default() });
-        Draft { revision: self.revision, items: items.collect(), notes: String::new() }
+        Draft { revision: self.revision, items: items.collect(), notes: String::new(), summary: self.summary.clone() }
     }
 
     /// The draft that the human sees.
@@ -321,11 +338,19 @@ fn check_positions(items: &[PlanItem]) -> Result<(), Error> {
     Ok(())
 }
 
+pub(crate) fn check_summary(summary: &str) -> Result<(), Error> {
+    if summary.len() > MAX_SUMMARY_BYTES {
+        return Err(Error::Invalid("summary is larger than 4 KiB".into()));
+    }
+    Ok(())
+}
+
 /// Checks a draft that the human still writes: a card can have no title.
 pub(crate) fn check_draft(draft: &Draft) -> Result<(), Error> {
     if draft.items.len() > MAX_PLAN_ITEMS {
         return Err(Error::Invalid(format!("a plan has 1 to {MAX_PLAN_ITEMS} tasks")));
     }
+    check_summary(&draft.summary)?;
     let items: Vec<PlanItem> = draft.items.iter().map(|d| d.item.clone()).collect();
     check_positions(&items)
 }

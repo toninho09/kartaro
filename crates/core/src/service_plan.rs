@@ -1,12 +1,14 @@
 //! The business rules of the plans (P-35).
 
 use super::*;
-use crate::plan::{Draft, Plan, PlanItem, PlanState, check_draft, check_items, match_items};
+use crate::plan::{
+    Draft, Plan, PlanContext, PlanItem, PlanState, check_draft, check_items, check_summary, match_items,
+};
 
 fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
-                l.edits, l.asked, l.previous \
+                l.edits, l.asked, l.previous, l.summary \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -24,6 +26,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
             edits: serde_json::from_str(&r.get::<_, String>(9)?).ok(),
             asked: serde_json::from_str(&r.get::<_, String>(10)?).ok(),
             previous: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
+            summary: r.get(12)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -31,6 +34,18 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
 
 fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
     load_plans(conn, "l.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no plan {id}")))
+}
+
+/// What the card `task_id` shows of its plan. `None`: no plan made the card.
+pub(super) fn load_plan_context(conn: &Connection, task_id: i64) -> Result<Option<PlanContext>, Error> {
+    let link: Option<(i64, u32)> = conn
+        .query_row("SELECT plan_id, plan_item FROM tasks WHERE id = ?1 AND plan_id IS NOT NULL", [task_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let Some((id, position)) = link else { return Ok(None) };
+    let Plan { goal, summary, items, .. } = load_plan(conn, id)?;
+    Ok(Some(PlanContext { id, goal, summary, position: position as usize, total: items.len() }))
 }
 
 fn need_human(actor: &Actor) -> Result<(), Error> {
@@ -105,8 +120,16 @@ impl Service {
 
     /// Saves the draft of the agent. A new draft replaces the draft before it. It also replaces the
     /// changes of the human, when the agent got all of them with the request (P-36).
-    pub fn propose_plan(&mut self, actor: &Actor, id: i64, items: &[PlanItem]) -> Result<Plan, Error> {
+    /// `summary` has the decisions for all the cards. `None` keeps the last text (P-37).
+    pub fn propose_plan(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        summary: Option<&str>,
+        items: &[PlanItem],
+    ) -> Result<Plan, Error> {
         actor.check()?;
+        check_summary(summary.unwrap_or_default())?;
         new_tasks(items, Status::Todo)?;
         let text = json(&items)?;
         let tx = self.write()?;
@@ -120,10 +143,13 @@ impl Service {
                 return Err(Error::Invalid(format!("task {}: was {n} is not a position in the last draft", i + 1)));
             }
         }
+        let last = plan.asked.as_ref().map_or(&plan.summary, |asked| &asked.summary);
+        let summary = summary.map_or(last.as_str(), str::trim).to_string();
         let mut edits = plan.edits.clone();
         if let Some(asked) = plan.asked.as_ref().filter(|_| !plan.has_news(&plan.draft())) {
             // The cards that the human left out stay out.
-            let next = Plan { items: items.to_vec(), revision: plan.revision + 1, ..plan.clone() };
+            let next =
+                Plan { items: items.to_vec(), revision: plan.revision + 1, summary: summary.clone(), ..plan.clone() };
             let mut draft = next.agent_draft();
             for (item, was) in draft.items.iter_mut().zip(match_items(&base, items)) {
                 item.skip = was.is_some_and(|n| asked.items[n].skip);
@@ -132,8 +158,9 @@ impl Service {
         }
         let edits = edits.map(|d| json(&d)).transpose()?.unwrap_or_default();
         tx.execute(
-            "UPDATE plans SET items = ?1, revision = revision + 1, previous = ?2, edits = ?3, asked = '' WHERE id = ?4",
-            params![text, json(&base)?, edits, id],
+            "UPDATE plans SET items = ?1, revision = revision + 1, previous = ?2, edits = ?3, asked = '', \
+                              summary = ?4 WHERE id = ?5",
+            params![text, json(&base)?, edits, summary, id],
         )?;
         set_state(&tx, &plan, PlanState::Ready, "")?;
         let plan = load_plan(&tx, id)?;
@@ -198,11 +225,13 @@ impl Service {
     }
 
     /// Creates the cards of the draft in one transaction: no agent sees a card before its
-    /// dependencies exist. `items` is the draft with the changes of the human.
+    /// dependencies exist. `summary` and `items` are the draft with the changes of the human. The plan
+    /// keeps them, and each card keeps its position in the plan (P-37).
     pub fn approve_plan(
         &mut self,
         actor: &Actor,
         id: i64,
+        summary: &str,
         items: &[PlanItem],
         status: Status,
     ) -> Result<Vec<Task>, Error> {
@@ -210,6 +239,7 @@ impl Service {
         if !matches!(status, Status::Backlog | Status::Todo) {
             return Err(Error::Invalid("a plan creates cards in backlog or todo".into()));
         }
+        check_summary(summary)?;
         let new = new_tasks(items, status)?;
         let tx = self.write()?;
         let plan = load_plan(&tx, id)?;
@@ -219,7 +249,11 @@ impl Service {
         let tasks =
             new.into_iter().map(|new| create_task_tx(&tx, actor, &plan.project, new)).collect::<Result<Vec<_>, _>>()?;
         // A card can wait for a later card, so the dependencies come after all the cards.
-        for (task, item) in tasks.iter().zip(items) {
+        for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
+            tx.execute(
+                "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
+                params![id, i as i64 + 1, task.id],
+            )?;
             for n in &item.waits_on {
                 tx.execute(
                     "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
@@ -228,6 +262,10 @@ impl Service {
             }
         }
         let tasks = tasks.iter().map(|t| load_task(&tx, t.id)).collect::<Result<Vec<_>, _>>()?;
+        tx.execute(
+            "UPDATE plans SET items = ?1, summary = ?2, edits = '', asked = '', previous = '[]' WHERE id = ?3",
+            params![json(&items)?, summary.trim(), id],
+        )?;
         set_state(&tx, &plan, PlanState::Approved, "")?;
         tx.commit()?;
         Ok(tasks)

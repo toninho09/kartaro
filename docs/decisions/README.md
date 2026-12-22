@@ -54,6 +54,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-34 | 2026-12-22 | Accepted | Merge of the branch of a card when the human approves it. |
 | P-35 | 2026-12-22 | Accepted | Plan with an agent, with a draft that the human approves. |
 | P-36 | 2026-12-22 | Accepted | The changes of the human in the draft of a plan stay and go to the agent. |
+| P-37 | 2026-12-22 | Accepted | Each card of a plan shows the goal and the decisions of the plan. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

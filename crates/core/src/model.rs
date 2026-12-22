@@ -499,6 +499,8 @@ pub struct TaskDetail {
     pub subtasks: Vec<Task>,
     /// The runs of the workflow, newest first (P-32).
     pub runs: Vec<crate::Run>,
+    /// The plan that made the task (P-37).
+    pub plan: Option<crate::plan::PlanContext>,
 }
 
 /// One item of the inbox (the "Waiting for me" feed, G-64): a task that waits for a human

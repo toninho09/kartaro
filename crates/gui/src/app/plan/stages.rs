@@ -133,6 +133,9 @@ impl KartaroApp {
         } else if page.draft.edited(plan, i) {
             badges.push(badge("Edited", muted));
         }
+        if d.item.description.trim().is_empty() {
+            badges.push(badge("No description", muted));
+        }
         let title = if d.item.title.trim().is_empty() { "No title".to_string() } else { d.item.title.clone() };
         let steps = d.item.steps.len();
         let tags = d.item.tags.iter().take(TAGS).map(|t| pill(t.clone().into(), theme::tag_color(t)));

@@ -101,6 +101,9 @@ pub fn round_line(r: &CodeRound) -> String {
 }
 
 /// The task line, the description and the comments.
+/// The part of the goal of a plan that each task shows.
+const GOAL_CHARS: usize = 1000;
+
 pub fn task_detail(d: &TaskDetail) -> String {
     let now = now();
     let mut s = task_line(&d.task);
@@ -118,6 +121,16 @@ pub fn task_detail(d: &TaskDetail) -> String {
         let _ = write!(s, "\nworkflow: {} by {} {}", run.rule.as_str(), run.agent, run.state.as_str());
         if !run.reason.is_empty() {
             let _ = write!(s, " ({})", run.reason);
+        }
+    }
+    if let Some(p) = &d.plan {
+        let _ = write!(s, "\nplan {} · task {} of {}. This is context: do only this task.", p.id, p.position, p.total);
+        let _ = write!(s, "\nplan goal: {}", p.goal.chars().take(GOAL_CHARS).collect::<String>());
+        if p.goal.chars().count() > GOAL_CHARS {
+            let _ = write!(s, "… (get_plan {} has the full text)", p.id);
+        }
+        if !p.summary.is_empty() {
+            let _ = write!(s, "\nplan decisions: {}", p.summary);
         }
     }
     if !d.blocks.is_empty() {
@@ -280,6 +293,12 @@ pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String
 pub fn plan(p: &Plan) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
     let draft = p.asked.clone().unwrap_or_else(|| p.agent_draft());
+    if !draft.summary.trim().is_empty() {
+        let _ = write!(s, "\ndecisions: {}", draft.summary.trim());
+        if draft.summary != p.summary {
+            s.push_str(" (changed by the human)");
+        }
+    }
     if !draft.notes.trim().is_empty() {
         let _ = write!(s, "\nHUMAN COMMENT on the plan: {}", draft.notes.trim());
     }

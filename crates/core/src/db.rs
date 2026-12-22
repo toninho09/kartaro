@@ -315,6 +315,13 @@ ALTER TABLE plans ADD COLUMN edits TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN asked TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN previous TEXT NOT NULL DEFAULT '[]';
 "#,
+    // 29: the decisions of a plan, and the plan of each card (P-37). `plan_item` is the position from 1.
+    r#"
+ALTER TABLE plans ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL;
+ALTER TABLE tasks ADD COLUMN plan_item INTEGER;
+CREATE INDEX idx_tasks_plan ON tasks(plan_id) WHERE plan_id IS NOT NULL;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

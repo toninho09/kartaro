@@ -107,6 +107,8 @@ pub struct CreateArgs {
 pub struct PlanArgs {
     /// The number of the plan from your prompt.
     pub plan: i64,
+    /// The decisions and the limits that all the tasks must follow, at most 4 KiB. Each task shows them. Empty keeps the last text.
+    pub summary: Option<String>,
     /// The whole plan, in the order of the work: 1 to 50 tasks.
     pub tasks: Vec<PlanTaskArg>,
 }
@@ -668,13 +670,13 @@ impl KartaroMcp {
         let actor = Actor::Agent(agent_name(&peer)?);
         let items = args.tasks.into_iter().map(plan_item).collect::<Result<Vec<_>, _>>()?;
         self.with(|svc| {
-            let plan = svc.propose_plan(&actor, args.plan, &items)?;
+            let plan = svc.propose_plan(&actor, args.plan, args.summary.as_deref(), &items)?;
             Ok(format!("plan {} has {} tasks and waits for the human", plan.id, plan.items.len()))
         })
     }
 
     #[tool(
-        description = "Read a plan: the goal, the draft with the changes of the human, and the comments of the human. Call it when the human asks for changes to your plan."
+        description = "Read a plan: the goal, the decisions, the draft with the changes of the human, and the comments of the human. Call it when the human asks for changes to your plan, or to see the whole plan of your task."
     )]
     async fn get_plan(&self, Parameters(args): Parameters<GetPlanArgs>) -> ToolResult {
         self.with(|svc| Ok(format::plan(&svc.plan(args.plan)?)))

@@ -77,11 +77,12 @@ impl PromptKind {
                 "Make a plan for the project {project} in Kartaro. The goal:\n\n{goal}\n\nRead the repository \
                  first: its rules, the code that the goal touches and the tests. If something important is not \
                  clear, ask me here before you send the plan. Do not change files and do not create \
-                 tasks.\n\nThen call the Kartaro tool propose_plan with plan {plan} and the list of tasks:\n- A \
-                 different agent does each task. It sees only that task, not this conversation, the goal or the \
-                 other tasks. Thus each description must be complete.\n- In each description, write: why the task \
-                 exists, what to do, the files or the parts of the code to change, the decisions that we made \
-                 here, what is not a part of the task, and how to check the result.\n- Make each task small: one \
+                 tasks.\n\nThen call the Kartaro tool propose_plan with plan {plan} a summary and the list of \
+                 tasks:\n- In the summary, write the decisions that we made here and the limits that all the tasks \
+                 must follow, in a few lines. Each agent sees it.\n- A different agent does each task. It sees that \
+                 task, the goal and the summary, not this conversation or the other tasks. Thus each description must be complete.\n- In each description, write: why the task \
+                 exists, what to do, the files or the parts of the code to change, the decisions for \
+                 this task, what is not a part of the task, and how to check the result.\n- Make each task small: one \
                  agent can finish it and one person can review it. Each task must leave the project in a state \
                  that works, with its tests.\n- Use waits_on only when a task needs the code of an earlier task \
                  or changes the same files. The other tasks can run at the same time.\n- Do not add work that the \
@@ -93,9 +94,9 @@ impl PromptKind {
                 "I reviewed the draft of plan {plan} in Kartaro. Call get_plan with plan {plan}: it has my \
                  changes and my comments. Copy each text that I changed exactly as it is. Do what the comments \
                  ask, also in the other tasks that they touch. If a comment is not clear, ask me here. Then call \
-                 propose_plan with the whole list, also the tasks that I left out, and give in was the position \
-                 of each task in get_plan. A different agent does each task and sees only that task, so each \
-                 description must stay complete. Do not change files. At the end, tell me in a few lines what you \
+                 propose_plan with the summary and the whole list, also the tasks that I left out, and give in was the position \
+                 of each task in get_plan. A different agent does each task and sees only that task, the \
+                 goal and the summary, so each description must stay complete. Do not change files. At the end, tell me in a few lines what you \
                  changed."
             }
         }
