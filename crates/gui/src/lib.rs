@@ -95,8 +95,10 @@ pub fn run(svc: Service, opts: RunOptions) {
             ..TitleBar::window_options()
         };
         let screenshot = opts.screenshot.is_some();
-        cx.open_window(options, move |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
             let view = cx.new(|cx| app::KartaroApp::new(svc, loaded.map_err(|e| e.to_string()), opts, window, cx));
+            // The task bar and the window switcher show the title.
+            window.set_window_title("Kartaro");
             // Save the window bounds and the last view at quit (G-39).
             let handle = window.window_handle();
             let weak = view.downgrade();
@@ -118,6 +120,13 @@ pub fn run(svc: Service, opts: RunOptions) {
                 false
             });
             cx.new(|cx| Root::new(view, window, cx))
+        });
+        // Without the board window there is nothing to show, and the process must not stay.
+        cx.spawn(async move |_| {
+            if let Err(e) = opened.await {
+                eprintln!("kartaro: cannot open the window: {e:#}");
+                std::process::exit(1);
+            }
         })
         .detach();
         mark("open_window");

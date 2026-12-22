@@ -198,7 +198,13 @@ impl KartaroApp {
                     .tooltip(tooltip_text("Open cards"))
                     .child(count_pill(n.max(0) as usize, theme.muted_foreground))
             }))
-            .children(tabs)
+            .children(tabs.map(|tabs| {
+                // A press on a tab is not a press on the title bar (see `title_bar`).
+                div()
+                    .flex_none()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
+                    .child(tabs)
+            }))
             .child(div().flex_1())
             .when(plans, |d| {
                 d.child(

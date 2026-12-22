@@ -115,11 +115,17 @@ pub(crate) fn quote(word: &str) -> String {
     if powershell() { quote_powershell(word) } else { posix_script::quote(word) }
 }
 
-/// PowerShell reads the typographic quotes as `'` too.
+/// Quotes a word of a command when it has characters that are not plain.
 fn quote_powershell(word: &str) -> String {
     if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./\\=:+".contains(c)) {
         return word.to_string();
     }
+    powershell_string(word)
+}
+
+/// A string for an expression, for example the right side of `=`, where a word without quotes is a command.
+/// PowerShell reads the typographic quotes as `'` too.
+fn powershell_string(word: &str) -> String {
     let mut text = String::from("'");
     for c in word.chars() {
         if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
@@ -175,7 +181,7 @@ fn powershell_text(req: &RunRequest, log: Option<&Path>) -> String {
     let mut text = String::from("$ErrorActionPreference = 'Stop'\n");
     text += "[Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)\n";
     if let Some(home) = std::env::var_os("KARTARO_HOME") {
-        text += &format!("$env:KARTARO_HOME = {}\n", path(Path::new(&home)));
+        text += &format!("$env:KARTARO_HOME = {}\n", powershell_string(&home.to_string_lossy()));
     }
     text += &format!("Set-Location -LiteralPath {}\n", path(req.repo));
     let pid_file = req.session.map(|id| path(&pid_file(req.runs, id)));
@@ -190,9 +196,8 @@ fn powershell_text(req: &RunRequest, log: Option<&Path>) -> String {
             text += &format!(
                 "& {exe} log {} ({} + $code + {})\n",
                 quote_powershell(req.reference),
-                // The two parts are always strings, also when their characters are plain.
-                quote_powershell(&format!("run of {} ended (exit ", req.bin)),
-                quote_powershell(&format!("), log: {}", log.to_string_lossy()))
+                powershell_string(&format!("run of {} ended (exit ", req.bin)),
+                powershell_string(&format!("), log: {}", log.to_string_lossy()))
             );
         }
     }
@@ -225,6 +230,13 @@ mod tests {
     fn versions_of_powershell() {
         assert!(new_enough("PowerShell 7.4.6\r\n") && new_enough("PowerShell 7.3.0") && new_enough("PowerShell 8.0.0"));
         assert!(!new_enough("PowerShell 7.2.24") && !new_enough("PowerShell 5.1") && !new_enough(""));
+    }
+
+    #[test]
+    fn a_string_of_an_expression_always_has_quotes() {
+        assert_eq!(quote_powershell(r"C:\kt"), r"C:\kt");
+        assert_eq!(powershell_string(r"C:\kt"), r"'C:\kt'");
+        assert_eq!(powershell_string("it's \u{2019}"), "'it''s \u{2019}\u{2019}'");
     }
 
     #[test]

@@ -194,7 +194,16 @@ fn title_bar(content: impl IntoElement) -> TitleBar {
     TitleBar::new()
         .h(title_bar_height())
         .on_close_window(|_, _, cx| cx.defer(crate::menubar::close_main))
-        .child(content)
+        // On Windows the bar is a caption: the system moves the window on a press and takes the release.
+        // A control prevents the default on its press, so the press stops here and the click completes.
+        .child(div().flex().flex_1().h_full().min_w_0().items_center().child(content).on_mouse_down(
+            gpui::MouseButton::Left,
+            |_, window, cx| {
+                if window.default_prevented() {
+                    cx.stop_propagation();
+                }
+            },
+        ))
         .child(window_buttons::MissingButtons)
 }
 
