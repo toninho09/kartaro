@@ -27,6 +27,8 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/workflow.rs`, `service_workflow.rs` | Types and rules of the workflow (P-32). |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Types and rules of the plans of agents (P-35). |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs: start, continue, find the ID (P-39). |
+| `crates/core/src/watch.rs` | The wait for a change of the database (A-24). |
+| `crates/core/src/service_storage.rs` | The space of the data folder and the cleanup (P-53). |
 | `crates/core/src/service_memory.rs` | Rules of the memory of a project (P-43). |
 | `crates/core/src/merge_check.rs` | The check of the merged code before a merge (P-42). |
 | `crates/core/src/usage.rs` | The tokens and the cost from the files of the CLIs (P-40). |
@@ -89,13 +91,17 @@ The GUI and `kartaro mcp` make one copy of the database each day in `backups/` a
 
 SQLite changes `PRAGMA data_version` when another connection commits. The check costs microseconds.
 
-- **GUI**: a timer on the GPUI foreground executor checks `data_version` every 50 ms.
+`Service::wait_change` sleeps until `data_version` changes (`crates/core/src/watch.rs`, A-24). On Linux, inotify on the data folder wakes the process at a write; a check each 5 s finds a lost signal. SQLite writes the file a moment before the other connections see the commit, so the checks after a signal are 10 ms apart for 50 ms. On macOS, and without inotify, the check is every 100 ms. The GUI, `kartaro mcp`, `kartaro watch` and `kartaro work` use it.
+
+- **GUI**: a thread of its own waits for the change and sends a message to the main thread. Two reads are 50 ms apart or more. Without a change, a message comes each 5 s for the sound of an expired lease (G-42).
   When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.
   After a write (its own, or of another process), the GUI reads the new events again for the board (G-66).
   When the view is one project with no filter and each event is of one task, the GUI loads only the tasks of
   the events (`task_by_id`) and puts their cards in the columns. Each other change reads the full board.
   After its own writes, the GUI moves its cursor to `last_seq()`. So it does not notify the user about the user's own actions.
-- **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and check `data_version` every 100 ms until the answer comes or the timeout ends. Other tools of the same server keep working.
+- **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and wait for a change until the answer comes or the timeout ends. Other tools of the same server keep working.
+
+- **Dispatcher** (the GUI and `kartaro work`): one step after a change, at most one each second. Without a change, `Dispatcher::pause` gives the time to the next step: 5 s while an agent works or a card waits for one, else the time of the next schedule, 60 s at most. The GUI looks at this time each 5 s.
 
 ## Concurrency
 

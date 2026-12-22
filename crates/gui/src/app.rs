@@ -74,10 +74,44 @@ actions!(
     ]
 );
 
+/// The shortest time between two reads of the changes of other processes.
 const POLL: Duration = Duration::from_millis(50);
+/// The longest time between two reads: a lease that expires does not change the database.
+const HEARTBEAT: Duration = Duration::from_secs(5);
 const SIDEBAR_W: f32 = 220.;
 /// The Archived column shows this many cards when its search is empty (G-92).
 pub(super) const ARCHIVED_SHOWN: usize = 10;
+
+/// Waits for the changes of the database on its own thread (A-24), so an idle board does not wake the
+/// main thread. Each receiver gets one message for a change and for each `HEARTBEAT`.
+fn watch_database() -> (async_channel::Receiver<()>, async_channel::Receiver<()>) {
+    let ((board, board_rx), (runs, runs_rx)) = (async_channel::bounded(1), async_channel::bounded(1));
+    std::thread::spawn(move || {
+        let mut open: Option<(Service, kartaro_core::watch::Watch)> = None;
+        let mut version = -1;
+        while !board.is_closed() {
+            if open.is_none() {
+                open = Service::open(&db::default_db_path()).ok().map(|svc| {
+                    let watch = svc.watch();
+                    (svc, watch)
+                });
+            }
+            let seen = open.as_mut().and_then(|(svc, watch)| svc.wait_change(watch, version, Some(HEARTBEAT)).ok());
+            match seen {
+                Some(seen) => version = seen,
+                // The next turn opens the database again.
+                None => {
+                    open = None;
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+            // A full channel has a message that the receiver did not read yet.
+            let _ = board.try_send(());
+            let _ = runs.try_send(());
+        }
+    });
+    (board_rx, runs_rx)
+}
 
 /// Sets the terminal settings of `config.toml` for all terminals (G-94).
 pub fn set_terminal_prefs(gui: &config::GuiConfig, cx: &mut gpui::App) {
@@ -414,6 +448,7 @@ pub struct KartaroApp {
     project_edit_key: Option<String>,
     /// The page that Settings shows (G-94).
     settings_page: settings::SettingsPage,
+    storage: settings::StorageView,
     /// Open Settings again after the save of a dialog that the Sidebar page opened (G-94).
     settings_return: bool,
     terminal_font_input: Entity<InputState>,
@@ -479,6 +514,8 @@ impl KartaroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // The time before this mark is the window and the GPU of GPUI.
+        crate::mark("window and GPU");
         // A GUI app opened from the Dock does not get the PATH of the shell (A-17).
         // The read takes about one second, so it runs in the background.
         cx.background_executor().spawn(async { kartaro_core::connect::login_shell_path() }).detach();
@@ -745,6 +782,7 @@ impl KartaroApp {
             column_action: None,
             project_edit_key: None,
             settings_page: settings::SettingsPage::General,
+            storage: settings::StorageView::default(),
             settings_return: false,
             terminal_font_input,
             terminal_idle_input,
@@ -828,6 +866,10 @@ impl KartaroApp {
             cx.defer_in(window, move |this, window, cx| match target.as_str() {
                 "settings" => this.open_settings(window, cx),
                 "settings-agents" => this.open_settings_agents(window, cx),
+                "settings-storage" => {
+                    this.settings_page = settings::SettingsPage::Storage;
+                    this.open_settings(window, cx);
+                }
                 "workflow" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_project_settings(&key, window, cx);
@@ -884,11 +926,13 @@ impl KartaroApp {
         if let Some(view) = restore {
             cx.defer_in(window, move |this, _, cx| this.restore_view(&view, cx));
         }
+        let (changes, run_changes) = watch_database();
         // A screenshot or a benchmark starts no agent.
         if opts.screenshot.is_none() && !bench_scroll && !bench_poll {
-            app.start_dispatcher(cx);
+            app.start_dispatcher(run_changes, cx);
             app.fail_stopped_plans(cx);
             app.start_agent_output(cx);
+            app.start_storage_check(cx);
         }
         if let Some(path) = opts.screenshot {
             // Wait for a few frames, so the window shows the final layout.
@@ -912,14 +956,13 @@ impl KartaroApp {
             .detach();
         }
 
-        // Watch the database. `data_version` changes only when another connection
-        // (an agent, the CLI) commits, so the check costs almost nothing.
+        // `data_version` changes only when another connection (an agent, the CLI) commits.
         cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(POLL).await;
+            while changes.recv().await.is_ok() {
                 if this.update(cx, |this, cx| this.poll(cx)).is_err() {
                     break;
                 }
+                cx.background_executor().timer(POLL).await;
             }
         })
         .detach();

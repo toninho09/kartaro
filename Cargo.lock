@@ -3582,6 +3582,7 @@ version = "0.3.0"
 dependencies = [
  "jiff 1.1.1",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

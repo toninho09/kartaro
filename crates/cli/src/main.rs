@@ -377,7 +377,9 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
     if !enabled {
         out!("no workflow and no schedule is on; turn one on in the board");
     }
+    let mut watch = svc.watch();
     loop {
+        let version = svc.data_version()?;
         // An error of one step (for example a busy database) does not stop the command.
         match config::load(&home).and_then(|config| dispatcher.tick(svc, &config)) {
             Ok(started) => {
@@ -387,7 +389,12 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
             }
             Err(e) => eprintln!("kartaro: {e}"),
         }
+        // One second collects the writes that come together.
         std::thread::sleep(Duration::from_secs(1));
+        let pause = dispatcher.pause(svc).unwrap_or(Duration::from_secs(5));
+        if let Err(e) = svc.wait_change(&mut watch, version, Some(pause)) {
+            eprintln!("kartaro: {e}");
+        }
     }
 }
 
@@ -738,17 +745,14 @@ struct WatchSpec<'a> {
 fn watch(svc: &mut Service, project: Option<&str>, json: bool, with_task: bool, kind: Option<&str>) -> Result<()> {
     let project_id = project.map(|key| svc.project(key).map(|p| p.id)).transpose()?;
     let spec = WatchSpec { project_id, kind, json, with_task };
+    let mut watch = svc.watch();
     let mut version = svc.data_version()?;
     let mut cursor = svc.last_seq()?;
     loop {
-        let v = svc.data_version()?;
-        if v != version {
-            version = v;
-            for line in event_lines(svc, &mut cursor, &spec)? {
-                out!("{line}");
-            }
+        version = svc.wait_change(&mut watch, version, None)?;
+        for line in event_lines(svc, &mut cursor, &spec)? {
+            out!("{line}");
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

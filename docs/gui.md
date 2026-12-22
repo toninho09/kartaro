@@ -106,6 +106,7 @@ Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog
   - **Plans**: "Plan with agent", "Changes to a plan" and "Continue a plan".
   - **For one agent** (G-46): one field for each agent of the board (`Service::agents()`), in place of "Work on a card". "Save" writes `[agent_prompts]`.
 - **Terminals**: "Font size" (10 to 20 points, default 13, `[gui] terminal_font_size`) and "Idle after" (2 to 60 seconds, default 5, `[gui] terminal_idle_s`): after this time with no output, a terminal shows as idle, not as working (G-88). "Save" applies the value to the open terminals at once. A value out of the range gives an error and does not save.
+- **Storage** (P-53): "Clean up" has the age of the archived cards (30, 90 or 180 days, default 90, `cleanup_days`), the number of cards and files that go away, and the button "Clean up old content", which needs two clicks. "Space in use" shows the size of the database, the attachments, the scripts and logs of the agents, the backups and the worktrees. "Warn above" has the limit: 500 MB, 1 GB (default), 5 GB or "No limit" (`storage_limit_mb`, 0 = no limit).
 - **Sidebar**: the saved filters (G-85) and the project groups (G-93). Each line has "Move up", "Move down", "Change…" or "Rename…" and "Delete". A deleted group does not delete its projects. "New group…" adds a group. A dialog that this page opens goes back to Settings when you save.
 - **Project** (when a project board shows):
   - **Look**: the Name field with "Save" (changes the name only; the key does not change), the Icon picker ("Letter" plus 12 icons; a click saves the icon in `projects.icon`, G-59) and the color swatches ("From key" plus 8 colors, G-62).
@@ -369,7 +370,7 @@ The sidebar section TERMINALS has one item for each open terminal and "New termi
 - When the process ends, the item shows `exited` and the terminal stays open with its text. "Close" removes it.
 - Each item shows the state of its terminal (G-88). The first state that applies is used:
   1. **Exited**: a muted terminal icon and `exited`.
-  2. **Waits for your answer**: the task of a "Run agent" in Kartaro is in `awaiting_human`. A bell icon in the question color that pulses.
+  2. **Waits for your answer**: the task of a "Run agent" in Kartaro is in `awaiting_human`. A bell icon in the question color that pulses. The moving icons have 8 steps, because each step draws the window again.
   3. **Needs you**: the program rang the bell (`BEL`). A bell icon in the question color. The bell pulses. Input in the terminal or a click on the item clears it.
   4. **Working**: output in the last 5 s. A green loader icon that turns.
   5. **Idle**: no output for 5 s. A muted terminal icon that does not move.
@@ -422,7 +423,7 @@ For `open <reference>`, the GUI shows the board window when it is hidden (G-15),
 
 ## Sync with agents
 
-See [architecture.md](architecture.md#change-detection). The GUI checks every 50 ms and reloads the projects, the menu bar item, the counts, the activity, and the open task. After a write, the GUI changes only the cards of the tasks in the events of the write when the view is one project with no filter (G-66). A filter, the views "My tasks" and "Waiting for me", an event of a project, and a cursor that is too old read the full board. The result is the same. The full read costs more time.
+See [architecture.md](architecture.md#change-detection). The GUI waits for a change of the database (A-24) and reloads the projects, the menu bar item, the counts, the activity, and the open task. After a write, the GUI changes only the cards of the tasks in the events of the write when the view is one project with no filter (G-66). A filter, the views "My tasks" and "Waiting for me", an event of a project, and a cursor that is too old read the full board. The result is the same. The full read costs more time.
 
 A render runs no SQL (G-67). The reload reads the agent names for the "Copy prompt for" prompts. Settings reads its lists of projects when it opens and at each reload while it is open. The menu bar item changes only when its cards, its counters or its format change.
 

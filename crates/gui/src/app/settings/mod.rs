@@ -1,6 +1,6 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `prompts`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
+//! `agents`, `prompts`, `storage`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
 mod general;
@@ -8,6 +8,7 @@ mod lists;
 mod memory;
 mod project;
 mod prompts;
+mod storage;
 mod workflow;
 mod workflow_flow;
 
@@ -17,6 +18,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 
 pub(in crate::app) use agents::AgentRow;
+pub(in crate::app) use storage::StorageView;
 pub(in crate::app) use workflow::WorkflowForm;
 
 use super::KartaroApp;
@@ -37,6 +39,7 @@ pub(in crate::app) enum SettingsPage {
     Agents,
     Prompts,
     Terminals,
+    Storage,
     Sidebar,
     Project,
     Workflow,
@@ -54,6 +57,7 @@ impl SettingsPage {
             Self::Agents => "Agents",
             Self::Prompts => "Prompts",
             Self::Terminals => "Terminals",
+            Self::Storage => "Storage",
             Self::Sidebar => "Sidebar",
             Self::Project => "Project",
             Self::Workflow => "Workflow",
@@ -71,6 +75,7 @@ impl SettingsPage {
             Self::Agents => IconName::Bot.into(),
             Self::Prompts => gpui_kit_assets::IconName::MessageSquare.into(),
             Self::Terminals => Icon::new(gpui_kit_assets::IconName::SquareTerminal),
+            Self::Storage => Icon::new(gpui_kit_assets::IconName::Database),
             Self::Sidebar => IconName::PanelLeft.into(),
             Self::Project => IconName::Folder.into(),
             Self::Workflow => Icon::new(gpui_kit_assets::IconName::Workflow),
@@ -89,7 +94,7 @@ impl KartaroApp {
         if self.project_edit_key.is_some() {
             return vec![Project, Workflow, Memory, Columns];
         }
-        let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Sidebar];
+        let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Sidebar];
         if self.project().is_some() {
             pages.extend([Project, Workflow, Memory, Columns]);
         }
@@ -109,6 +114,7 @@ impl KartaroApp {
             SettingsPage::Agents => self.render_agents_page(cx),
             SettingsPage::Prompts => self.render_prompts_page(cx),
             SettingsPage::Terminals => self.render_terminals_page(cx),
+            SettingsPage::Storage => self.render_storage_page(cx),
             SettingsPage::Sidebar => self.render_sidebar_page(cx),
             SettingsPage::Project => self.render_project_page(cx),
             SettingsPage::Workflow => self.render_workflow_page(cx),
@@ -139,6 +145,9 @@ impl KartaroApp {
                     .child(p.label())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings_page = p;
+                        if p == SettingsPage::Storage {
+                            this.refresh_storage(cx);
+                        }
                         cx.notify();
                     })),
             );

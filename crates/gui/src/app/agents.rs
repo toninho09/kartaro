@@ -43,6 +43,8 @@ pub(super) struct AgentsView {
     queue: Vec<(Task, String)>,
     titles: HashMap<String, String>,
     output: HashMap<Source, String>,
+    /// Wakes the loop of the output when the view opens.
+    wake: Option<async_channel::Sender<()>>,
     /// The headless agents of "Run agent" (G-120). The loop of the output reads them.
     headless: Vec<HeadlessAgent>,
     /// The runs whose card is complete while the process still works (P-51).
@@ -101,12 +103,21 @@ pub(super) fn usage_rows(usage: &[AgentUsage], cx: &gpui::App) -> Vec<AnyElement
 
 impl KartaroApp {
     /// Starts the loop that reads the last output lines while the view is open.
-    pub(super) fn start_agent_output(&self, cx: &mut Context<Self>) {
+    pub(super) fn start_agent_output(&mut self, cx: &mut Context<Self>) {
+        let (wake, opened) = async_channel::bounded(1);
+        self.agents_view.wake = Some(wake);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(OUTPUT).await;
-                let Ok(sources) = this.update(cx, |this, cx| this.output_sources(cx)) else { break };
-                let Some((runs, mut output)) = sources else { continue };
+                let sources = this.update(cx, |this, cx| (this.output_sources(cx), this.scope == Some(Scope::Agents)));
+                let Ok((sources, open)) = sources else { break };
+                let Some((runs, mut output)) = sources else {
+                    // Without the view, the loop has no timer.
+                    if !open && opened.recv().await.is_err() {
+                        break;
+                    }
+                    continue;
+                };
                 let home = db::home_dir();
                 let read = cx
                     .background_executor()
@@ -159,6 +170,9 @@ impl KartaroApp {
         self.agents_view.at_work = self.svc.agents_at_work().unwrap_or_default();
         if self.scope != Some(Scope::Agents) {
             return;
+        }
+        if let Some(wake) = &self.agents_view.wake {
+            let _ = wake.try_send(());
         }
         let own: HashSet<i64> = self.board_runs.keys().copied().collect();
         self.agents_view.recent = self.svc.recent_runs(RECENT + own.len()).unwrap_or_default();

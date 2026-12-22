@@ -552,7 +552,8 @@ fn configure(conn: &Connection) -> Result<(), Error> {
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
-         PRAGMA temp_store = MEMORY;",
+         PRAGMA temp_store = MEMORY;
+         PRAGMA journal_size_limit = 4194304;",
     )?;
     Ok(())
 }

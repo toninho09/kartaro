@@ -64,7 +64,7 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ## `watch`
 
-`kartaro watch` prints one event per line. It checks `PRAGMA data_version` every 100 ms and reads `events_since`. It has no daemon (A-01). Ctrl-C stops it.
+`kartaro watch` prints one event per line. It waits for a change of the database (A-24) and reads `events_since`. It has no daemon (A-01). Ctrl-C stops it.
 
 - Text line: `<iso time> <kind> <task id>`. A `task.deleted` event prints the row ID of the task. A project event prints the project key, also for `project.deleted`.
 - `-p <key>`: only events of this project. Default: all projects.

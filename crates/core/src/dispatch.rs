@@ -21,6 +21,11 @@ use crate::{
 /// The time between two looks at the old entries of `git stash`.
 const STASH_INTERVAL: Duration = Duration::from_secs(3600);
 
+/// The longest time between two steps while an agent works or a card waits for one.
+const BUSY_PAUSE: Duration = Duration::from_secs(5);
+/// The longest time between two steps while there is no work.
+const IDLE_PAUSE: Duration = Duration::from_secs(60);
+
 /// The files of the runs: `<home>/runs`.
 pub struct Dispatcher {
     home: PathBuf,
@@ -103,6 +108,24 @@ impl Dispatcher {
             }
         }
         Ok(started)
+    }
+
+    /// The time until the next `tick`, when the database does not change before. The end of a process
+    /// and a change in git do not change the database, so work in progress needs more steps.
+    pub fn pause(&self, svc: &Service) -> Result<Duration, Error> {
+        let (working, next_at) = svc.schedule_work()?;
+        let mut busy = working
+            || !svc.active_runs()?.is_empty()
+            || svc.unfinished_sessions()?.iter().any(|s| !matches!(s.owner, SessionOwner::Plan(_)))
+            || svc.finished_worktrees()?.iter().any(|(_, _, f)| f.is_dir() && !self.kept.contains(f));
+        for project in svc.list_projects()? {
+            busy = busy || !svc.run_candidates(&project.key)?.is_empty();
+        }
+        if busy {
+            return Ok(BUSY_PAUSE);
+        }
+        let next = next_at.map_or(IDLE_PAUSE, |at| Duration::from_secs((at - crate::now()).max(1) as u64));
+        Ok(next.min(IDLE_PAUSE))
     }
 
     /// Deletes the old changes of the merge checks from `git stash`, at the start and each hour (P-50).
@@ -377,7 +400,7 @@ fn lock_file(runs: &Path, stem: &str) -> std::io::Result<File> {
 
 /// `true` when the process of the run holds its lock, or when its headless agent still works. The
 /// agent has its own process group, so it can continue when the process of the run is killed.
-fn alive(runs: &Path, stem: &str) -> bool {
+pub(crate) fn alive(runs: &Path, stem: &str) -> bool {
     let locked = File::open(runs.join(format!("{stem}.lock")))
         .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)));
     locked || agent_pid(&script(runs, stem)).is_some()

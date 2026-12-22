@@ -321,3 +321,10 @@
 - **Decision**: Each project has the total time, tokens and cost of all the agents that Kartaro started: the workflow, the plans, "Run agent" and the schedules. The tab "Costs" and `kartaro costs` show it. The cards on the board, the cards of a plan and the list of the plans show their cost. The use stays in the total when the card, the plan or the schedule is deleted. There is no limit and no warning.
 - **Reason**: Decision of the human (2026-12-22). A total without "Run agent" and the schedules is less than the real cost. Kartaro deletes the old starts of a schedule, so their use must not go with them. Some CLIs do not report a cost, so a limit is not reliable.
 - **Consequence**: The CLI gives only the total of a conversation, so all its use counts on the day of its start. There is no list by model: a conversation does not save its model.
+
+## P-53 — Cleanup of old content and a size limit
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Settings → Storage deletes the cards that are archived for more than 30, 90 or 180 days, the files that no card uses, and the scripts and logs of the agents that ended. The human sees the numbers first and clicks two times. Above a size limit (default 1 GB), Kartaro shows a message and deletes nothing.
+- **Reason**: Decision of the human (2026-12-22). Nothing removed the files in `runs/`, and the archived cards had no end.
+- **Consequence**: The worktrees do not count for the limit, because the cleanup cannot remove them. The files of deleted attachments are in no backup.

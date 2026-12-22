@@ -420,6 +420,18 @@ fn default_merge_stash_days() -> u32 {
     7
 }
 
+/// The limits of the data folder and the ages of the archived cards that Settings shows (P-53).
+pub const STORAGE_LIMITS_MB: [u64; 4] = [500, 1024, 5120, 0];
+pub const CLEANUP_DAYS: [u32; 3] = [30, 90, 180];
+
+fn default_storage_limit_mb() -> u64 {
+    1024
+}
+
+fn default_cleanup_days() -> u32 {
+    90
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -428,6 +440,8 @@ impl Default for Config {
             hidden_agents: Vec::new(),
             stop_grace_s: default_stop_grace_s(),
             merge_stash_days: default_merge_stash_days(),
+            storage_limit_mb: default_storage_limit_mb(),
+            cleanup_days: default_cleanup_days(),
             gui: GuiConfig::default(),
             agent_prompts: HashMap::new(),
             prompts: BTreeMap::new(),
@@ -455,6 +469,12 @@ pub struct Config {
     /// The days that the changes from the check of a merge stay in `git stash` (P-50). 0: always.
     #[serde(default = "default_merge_stash_days")]
     pub merge_stash_days: u32,
+    /// The board warns when the data folder is larger (P-53). 0: no limit.
+    #[serde(default = "default_storage_limit_mb")]
+    pub storage_limit_mb: u64,
+    /// The cleanup deletes the cards that are archived for more days (P-53).
+    #[serde(default = "default_cleanup_days")]
+    pub cleanup_days: u32,
     #[serde(default)]
     pub gui: GuiConfig,
     /// The prompt per agent for "Copy prompt for". `{ref}` becomes the task reference (G-46).

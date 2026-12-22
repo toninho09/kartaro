@@ -617,6 +617,9 @@ impl KartaroApp {
         if !self.settings_pages().contains(&self.settings_page) {
             self.settings_page = super::settings::SettingsPage::General;
         }
+        if self.settings_page == super::settings::SettingsPage::Storage {
+            self.refresh_storage(cx);
+        }
         self.shortcut_recording = false;
         let spec = DialogSpec {
             width: SETTINGS_W,

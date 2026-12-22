@@ -676,6 +676,10 @@ pub(super) enum TerminalState {
     Idle,
 }
 
+/// The steps of an animated icon. Each step draws the window again, so an animation at the full frame
+/// rate costs much more. The loader has 8 lines.
+const STEPS: usize = 8;
+
 /// The animated icon of a state (G-88): a green loader that turns while the terminal works, a
 /// bell in the question color that pulses when the terminal needs the human, and a still
 /// terminal icon when it is idle or ended. `id` must be unique in the window.
@@ -687,16 +691,21 @@ pub(super) fn state_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gp
         TerminalState::Working => Icon::new(gpui_kit_assets::IconName::LoaderCircle)
             .small()
             .text_color(theme::hex(theme::GREEN))
-            .with_animation(id, Animation::new(Duration::from_secs(1)).repeat(), |icon, delta| {
-                icon.transform(Transformation::rotate(percentage(delta)))
-            })
+            .with_animation(
+                id,
+                Animation::new(Duration::from_secs(1)).repeat_synced().with_steps(STEPS),
+                |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
+            )
             .into_any_element(),
         TerminalState::Asks | TerminalState::Bell => Icon::new(IconName::Bell)
             .small()
             .text_color(theme::question_color())
             .with_animation(
                 id,
-                Animation::new(Duration::from_millis(1400)).repeat().with_easing(bounce(ease_in_out)),
+                Animation::new(Duration::from_millis(1400))
+                    .repeat_synced()
+                    .with_steps(STEPS)
+                    .with_easing(bounce(ease_in_out)),
                 |icon, delta| icon.opacity(1. - delta * 0.6),
             )
             .into_any_element(),

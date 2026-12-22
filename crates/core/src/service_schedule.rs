@@ -491,6 +491,18 @@ impl Service {
         Ok(())
     }
 
+    /// `true` when a schedule has an agent at work or in the queue, and the time of the next start.
+    pub fn schedule_work(&self) -> Result<(bool, Option<i64>), Error> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM schedule_runs WHERE state IN ('queued', 'starting', 'running')), \
+             (SELECT MIN(s.next_at) FROM schedules s JOIN projects p ON p.id = s.project_id \
+              WHERE s.enabled = 1 AND p.archived = 0 \
+              AND (p.paused = 0 OR json_extract(s.action, '$.card') IS NOT NULL))",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
     /// Stops a run. The process of the agent ends itself when it sees the state.
     pub fn cancel_schedule_run(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         human_only(actor)?;

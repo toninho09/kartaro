@@ -425,3 +425,32 @@ fn a_cancel_kills_an_agent_that_does_not_end() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[test]
+fn the_dispatcher_sleeps_until_there_is_work() {
+    let dir = std::env::temp_dir().join(format!("kartaro-pause-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    let d = kartaro_core::dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    let pause = |s: &Service| d.pause(s).unwrap().as_secs();
+    assert_eq!(pause(&s), 60);
+
+    // The next start of a schedule is sooner. A start that is late comes at once.
+    let id = save(&mut s, hourly(prompt())).id;
+    let sql = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    let next = |secs: i64| sql.execute("UPDATE schedules SET next_at = ?1", [kartaro_core::now() + secs]).unwrap();
+    next(20);
+    assert!((15..=20).contains(&pause(&s)));
+    next(-20);
+    assert_eq!(pause(&s), 1);
+    // The agents of a paused project do not start, so their time does not count.
+    s.set_paused(&HUMAN, "api", true).unwrap();
+    assert_eq!(pause(&s), 60);
+    s.set_paused(&HUMAN, "api", false).unwrap();
+
+    // An agent in the queue needs more steps.
+    fire(&mut s, id, 0);
+    assert_eq!(pause(&s), 5);
+    let _ = std::fs::remove_dir_all(&dir);
+}

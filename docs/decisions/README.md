@@ -70,6 +70,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-50 | 2026-12-22 | Accepted | Kill a cancelled agent after 10 s; delete the stash entries of merge checks after 7 days. Both are settings. |
 | P-51 | 2026-12-22 | Accepted | A headless run keeps its slot until its process ends. |
 | P-52 | 2026-12-22 | Accepted | The costs of a project, with "Run agent" and the schedules. |
+| P-53 | 2026-12-22 | Accepted | Cleanup of old content by the human, and a warning above a size limit. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -100,7 +101,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
-| A-04 | 2026-12-19 | Accepted | Change detection with `PRAGMA data_version`. |
+| A-04 | 2026-12-19 | Changed (A-24) | Change detection with `PRAGMA data_version`. |
 | A-05 | 2026-12-19 | Changed | Migrations with `user_version`, not `rusqlite_migration`. |
 | A-06 | 2026-12-19 | Accepted | `config.toml` holds the GUI theme. |
 | A-07 | 2026-12-19 | Accepted | `list_tasks` sorts in Rust, not in SQLite. |
@@ -120,6 +121,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-21 | 2026-12-21 | Accepted | A linked repo keeps its local folder (`project_repos.path`). |
 | A-22 | 2026-12-21 | Accepted | Daily backup of the database, 7 copies; `kartaro restore`. |
 | A-23 | 2026-12-22 | Accepted | `jiff` for the local time; own parser for cron. |
+| A-24 | 2026-12-22 | Accepted | Wait for a change with inotify, no timer while idle. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

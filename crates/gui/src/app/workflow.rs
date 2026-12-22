@@ -17,10 +17,8 @@ use kartaro_core::{Actor, Error, Run, RunState, Service, Spent, TaskDetail, age,
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::{notify, theme};
 
-/// The time between two looks at the database.
+/// The shortest time between two steps. It collects the writes that come together.
 const LOOK: Duration = Duration::from_secs(1);
-/// The longest time between two steps: a process that stops does not change the database.
-const STEP: Duration = Duration::from_secs(5);
 
 /// The dispatcher and its own database connection. It works on a background thread, because it
 /// runs git and waits for the write lock.
@@ -28,7 +26,8 @@ struct Worker {
     svc: Service,
     dispatcher: Dispatcher,
     version: i64,
-    last: Option<Instant>,
+    /// The time of the next step when the database does not change (`Dispatcher::pause`).
+    next: Option<Instant>,
 }
 
 /// The result of a step: the runs that need a terminal, and why the other cards wait.
@@ -38,16 +37,17 @@ impl Worker {
     fn new() -> Result<Self, Error> {
         let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
         let svc = Service::open(&db::default_db_path())?;
-        Ok(Self { svc, dispatcher: Dispatcher::new(db::home_dir(), exe, true, None), version: -1, last: None })
+        Ok(Self { svc, dispatcher: Dispatcher::new(db::home_dir(), exe, true, None), version: -1, next: None })
     }
 
     /// `None` when there is nothing to do.
     fn step(&mut self, config: &Config) -> Result<Option<StepResult>, Error> {
         let version = self.svc.data_version()?;
-        if version == self.version && self.last.is_some_and(|t| t.elapsed() < STEP) {
+        if version == self.version && self.next.is_some_and(|at| Instant::now() < at) {
             return Ok(None);
         }
-        (self.version, self.last) = (version, Some(Instant::now()));
+        // After an error, the next call tries again.
+        (self.version, self.next) = (version, None);
         let started = self.dispatcher.tick(&mut self.svc, config)?;
         let mut waiting = HashMap::new();
         for p in self.svc.list_projects()? {
@@ -55,6 +55,7 @@ impl Worker {
                 waiting.extend(c.blocked.map(|reason| (c.task_id, reason)));
             }
         }
+        self.next = Some(Instant::now() + self.dispatcher.pause(&self.svc)?);
         Ok(Some((started, waiting)))
     }
 }
@@ -85,8 +86,9 @@ pub(super) fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
 }
 
 impl KartaroApp {
-    /// Starts the loop of the dispatcher.
-    pub(super) fn start_dispatcher(&self, cx: &mut Context<Self>) {
+    /// Starts the loop of the dispatcher. `changes` has a message for each change of the database and
+    /// each few seconds (`watch_database`).
+    pub(super) fn start_dispatcher(&self, changes: async_channel::Receiver<()>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut worker: Option<Worker> = None;
             let mut last_error = String::new();
@@ -130,7 +132,7 @@ impl KartaroApp {
                         }
                     }
                 });
-                if updated.is_err() {
+                if updated.is_err() || changes.recv().await.is_err() {
                     break;
                 }
             }
@@ -188,8 +190,9 @@ impl KartaroApp {
     pub(super) fn run_buttons(&self, run: &Run, latest: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let id = run.id;
         let mut buttons = Vec::new();
-        if run.headless && run.state != RunState::Queued {
-            let log = dispatch::log_path(&db::home_dir(), id);
+        let log = dispatch::log_path(&db::home_dir(), id);
+        // The cleanup deletes old logs (P-53).
+        if run.headless && run.state != RunState::Queued && log.exists() {
             let button = Button::new(("run-log", id as u64)).label("Log").ghost().xsmall();
             buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
         }

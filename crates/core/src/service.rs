@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::filter::{Filter, Order, SortKey, WAITING_SQL};
 use crate::model::*;
+use crate::watch::Watch;
 use crate::workflow::AgentChoice;
 use crate::{Error, db, repo};
 
@@ -32,10 +33,13 @@ mod service_plan;
 mod service_schedule;
 #[path = "service_session.rs"]
 mod service_session;
+#[path = "service_storage.rs"]
+mod service_storage;
 #[path = "service_workflow.rs"]
 mod service_workflow;
 pub use service_memory::{MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note, answer_note};
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
+pub use service_storage::{Cleanup, StorageUse};
 
 pub struct Service {
     conn: Connection,
@@ -239,6 +243,23 @@ fn task_files(conn: &Connection, tasks: &str, id: i64) -> Result<Vec<String>, Er
         for file in serde_json::from_str::<Vec<CodeFile>>(&json).unwrap_or_default() {
             names.extend(file.image);
         }
+    }
+    Ok(names)
+}
+
+/// The file names of `files/` that all the tasks point to, with the task.
+fn all_task_files(conn: &Connection) -> Result<Vec<(i64, String)>, Error> {
+    let pairs = |sql: &str| -> Result<Vec<(i64, String)>, Error> {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    };
+    let mut names = pairs("SELECT task_id, file FROM attachments")?;
+    for (task, json) in pairs("SELECT task_id, files FROM code_rounds")? {
+        // A name that Kartaro cannot read must not look like a free file.
+        let files: Vec<CodeFile> = serde_json::from_str(&json)
+            .map_err(|e| Error::Invalid(format!("a code round of the task {task} is damaged: {e}")))?;
+        names.extend(files.into_iter().filter_map(|f| f.image).map(|name| (task, name)));
     }
     Ok(names)
 }
@@ -2460,12 +2481,14 @@ impl Service {
     /// The wait also ends when the task is no longer in `awaiting_human`: the human moved the
     /// card without an answer (`WaitEnd::Left`).
     /// A task with no question comment gives `WaitEnd::NoQuestion` at once (M-19).
-    /// It checks `PRAGMA data_version` every 100 ms, so it costs almost nothing.
+    /// It sleeps until the database changes (A-24), so it costs almost nothing.
     pub fn wait_for_decision(&self, reference: &str, timeout: Option<std::time::Duration>) -> Result<WaitEnd, Error> {
         let end = timeout.map(|timeout| std::time::Instant::now() + timeout);
+        let mut watch = self.watch();
         let mut version = -1;
         loop {
-            let v = self.data_version()?;
+            let left = end.map(|end| end.saturating_duration_since(std::time::Instant::now()));
+            let v = self.wait_change(&mut watch, version, left)?;
             if v != version {
                 version = v;
                 // Read the status before the answer. An answer that comes between the two reads
@@ -2485,7 +2508,6 @@ impl Service {
             if end.is_some_and(|end| std::time::Instant::now() >= end) {
                 return Ok(WaitEnd::Timeout);
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
 
@@ -2494,6 +2516,25 @@ impl Service {
     /// SQLite changes this value when another connection commits.
     pub fn data_version(&self) -> Result<i64, Error> {
         Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
+
+    /// The signal for `wait_change`. Make it before the first read of the data.
+    pub fn watch(&self) -> Watch {
+        Watch::new(self.conn.path().filter(|p| !p.is_empty()).map(Path::new))
+    }
+
+    /// Sleeps until `data_version` is not `seen`, or until the end of `limit`. Returns `data_version`.
+    /// `None` has no limit. A process that waits here does almost no work (A-24).
+    pub fn wait_change(&self, watch: &mut Watch, seen: i64, limit: Option<Duration>) -> Result<i64, Error> {
+        let end = limit.map(|limit| std::time::Instant::now() + limit);
+        loop {
+            let version = self.data_version()?;
+            let left = end.map_or(Duration::MAX, |end| end.saturating_duration_since(std::time::Instant::now()));
+            if version != seen || left.is_zero() {
+                return Ok(version);
+            }
+            watch.sleep(left);
+        }
     }
 
     pub fn last_seq(&self) -> Result<i64, Error> {

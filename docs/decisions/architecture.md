@@ -20,7 +20,7 @@
 
 ## A-04 — Change detection with `PRAGMA data_version`
 
-- **Date**: 2026-12-19 · **Status**: Accepted
+- **Date**: 2026-12-19 · **Status**: Changed (A-24: no timer on Linux)
 - **Decision**: Readers check `PRAGMA data_version` every 100 ms. When it changes, they read `events` after their cursor.
 - **Reason**: The check costs microseconds. No file watcher and no IPC.
 
@@ -140,3 +140,10 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: `crates/core` uses `jiff` for the time zone of the machine. Kartaro has its own parser for the cron expressions.
 - **Reason**: A schedule at 09:00 must stay at 09:00 when daylight saving time changes. The standard library has no time zones. The parser is short, so a second dependency is not necessary.
+
+## A-24 — Wait for a change with inotify
+
+- **Date**: 2026-12-22 · **Status**: Accepted (changes A-04 and the interval of the GUI)
+- **Decision**: On Linux, each reader sleeps until inotify reports a write in the data folder, then checks `PRAGMA data_version`. macOS keeps a timer of 100 ms, on a thread of its own in the GUI. The dispatcher works at a change, and each 5 s only while there is work.
+- **Reason**: The human wants the lowest use while idle (2026-12-22). With 2,000 cards, the idle GUI (release build) went from 5.9 ms to 0.9 ms of CPU for each second, and from 222 to 111 wakeups. About 100 of the 111 come from a thread of the NVIDIA driver. `kartaro watch` has 0.2 wakeups for each second.
+- **Consequence**: `crates/core` uses `rustix` on Linux; GPUI had it already. FSEvents and kqueue are not in use: their signals for a file that stays open are not verified, and a kqueue watch opens the database file, which can release the locks of SQLite. In the GUI on macOS, a change can show 50 ms later than before.

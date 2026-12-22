@@ -45,6 +45,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/usage.rs` | The time, tokens and cost of the agents. |
 | `crates/core/src/schedule.rs`, `service_schedule.rs` | The schedules of a project. |
 | `crates/core/src/service_memory.rs` | The memory of a project. |
+| `crates/core/src/service_storage.rs` | The space of the data folder and the cleanup of old content. |
+| `crates/core/src/watch.rs` | The wait for a change of the database. |
 | `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. |
 | `docs/` | Documentation. `docs/pending.md` lists open work. |
 | `docs/decisions/` | Decisions with dates, by group. |

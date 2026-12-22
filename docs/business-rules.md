@@ -391,6 +391,17 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 **History**: each schedule keeps its last 50 starts, and the starts whose card is open. A deleted schedule loses its history. Its cards stay. A schedule with an agent at work cannot be deleted.
 
+## 24. Storage
+
+`clean_up(actor, days)` deletes old content (P-53). Only the human can do it: `agents cannot clean up`. `cleanup_preview(days)` gives the same numbers and deletes nothing.
+
+- **Cards**: the cards in `archived` for more than `days` days, in all the projects, with their subtasks, comments, code rounds and files. A card stays when a subtask is not old or not archived, when a run is active, when its worktree exists, or when its merged branch waits for the delete.
+- **Files**: the files in `files/` that no card uses, and the scripts, logs and locks in `runs/` of the agents that ended. A file that changed in the last hour stays.
+- **Events**: the last 5,000 stay. Then `VACUUM` gives the space of the database back.
+- The costs of a project stay (P-52). The deleted cards stay in the daily backups for up to 7 days. The files of the attachments are in no backup.
+
+**Limit**: `storage_limit_mb` in `config.toml`. When the data folder is larger, the board shows a message at its start and each day. It deletes nothing. The worktrees do not count: the cleanup cannot remove them.
+
 ## Other rules
 
 - An agent can edit a task with no owner, subject to the human-only rule.

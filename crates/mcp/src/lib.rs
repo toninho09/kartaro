@@ -469,12 +469,14 @@ impl KartaroMcp {
                 }
             }
             let end = limit.map(|limit| std::time::Instant::now() + limit);
+            let mut watch = svc.watch();
             let mut version = -1;
             loop {
                 if waiting.iter().all(|(_, _, new)| new.is_some()) {
                     break;
                 }
-                let v = svc.data_version().map_err(err)?;
+                let left = end.map(|end| end.saturating_duration_since(std::time::Instant::now()));
+                let v = svc.wait_change(&mut watch, version, left).map_err(err)?;
                 if v != version {
                     version = v;
                     for ((_, _, new), &(id, cursor)) in waiting.iter_mut().zip(&checkpoints) {
@@ -486,7 +488,6 @@ impl KartaroMcp {
                 if end.is_some_and(|end| std::time::Instant::now() >= end) {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(100));
             }
             Ok(waiting)
         })
