@@ -366,7 +366,7 @@ The sidebar section TERMINALS has one item for each open terminal and "New termi
 - Claude Code rings the bell when it waits for you only with the setting `preferredNotifChannel` set to `terminal_bell` (`claude config set --global preferredNotifChannel terminal_bell`).
 - A right click on an item has "Rename…" and "Close". "Close" on a running terminal asks first, then sends SIGHUP to the process.
 - The terminal has the keyboard: the shortcuts of the board do not work in it. `cmd-c` copies the selection, `cmd-v` pastes (bracketed paste when the program asks for it). The other `cmd` shortcuts (`cmd-k`, `cmd-q`) stay with the app. Option is Meta (`option-b` sends `ESC b`).
-- Mouse: drag selects, a double click selects a word, a triple click selects a line. The wheel scrolls the history (10,000 lines). In a full screen program (`less`, `vim`), the wheel sends arrow keys.
+- Mouse: drag selects, a double click selects a word, a triple click selects a line. The wheel scrolls the history (10,000 lines). A program that asks for the mouse (Claude Code in full screen, `tmux`, `htop`) gets the wheel events. Another full screen program (`less`, `vim`) gets arrow keys.
 - Colors: the 16 ANSI colors come from the theme; 256 colors and true color work. The font is the mono font of the theme, 13 px.
 - `cmd-q` or "Quit Kartaro" with running terminals shows "Quit Kartaro?" with the count. "Quit" stops the processes (SIGHUP) and waits for at most 1 s. The terminals do not open again after a restart.
 - `--screenshot --open terminal` opens a new terminal before the capture (`make shot OPEN=terminal`).

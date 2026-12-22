@@ -455,18 +455,14 @@ impl TerminalSession {
             return;
         }
         self.scroll_rest -= lines as f32;
-        let mode = *self.term.lock().mode();
-        if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
-            // A full screen program (less, vim) gets arrow keys.
-            let key: &[u8] = match (lines > 0, mode.contains(TermMode::APP_CURSOR)) {
-                (true, true) => b"\x1bOA",
-                (true, false) => b"\x1b[A",
-                (false, true) => b"\x1bOB",
-                (false, false) => b"\x1b[B",
-            };
-            self.write(key.repeat(lines.unsigned_abs() as usize));
-        } else {
-            self.term.lock().scroll_display(Scroll::Delta(lines));
+        let (mode, offset) = {
+            let term = self.term.lock();
+            (*term.mode(), term.grid().display_offset() as i32)
+        };
+        let (point, _) = self.grid_point(event.position);
+        match wheel_bytes(mode, lines, point.column.0, (point.line.0 + offset).max(0) as usize) {
+            Some(bytes) => self.write(bytes),
+            None => self.term.lock().scroll_display(Scroll::Delta(lines)),
         }
         cx.notify();
     }
@@ -826,6 +822,30 @@ fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     }
 }
 
+/// The bytes that a wheel move sends to the program, or `None` when the view scrolls its history.
+/// `lines` is positive for a move up. `col` and `row` are the cell under the mouse, from 0.
+fn wheel_bytes(mode: TermMode, lines: i32, col: usize, row: usize) -> Option<Vec<u8>> {
+    let up = lines > 0;
+    let one = if mode.intersects(TermMode::MOUSE_MODE) {
+        // The program asks for the mouse (Claude Code in full screen, tmux, htop): button 64 or 65.
+        let button = if up { 64 } else { 65 };
+        if mode.contains(TermMode::SGR_MOUSE) {
+            format!("\x1b[<{button};{};{}M", col + 1, row + 1).into_bytes()
+        } else {
+            // The old format has one byte for each value, thus at most 223.
+            let byte = |n: usize| (n.min(222) + 33) as u8;
+            vec![0x1b, b'[', b'M', button + 32, byte(col), byte(row)]
+        }
+    } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+        // A full screen program with no mouse (less, vim) gets arrow keys.
+        let start = if mode.contains(TermMode::APP_CURSOR) { b'O' } else { b'[' };
+        vec![0x1b, start, if up { b'A' } else { b'B' }]
+    } else {
+        return None;
+    };
+    Some(one.repeat(lines.unsigned_abs() as usize))
+}
+
 /// The bytes that a key sends, or `None` for plain text (the input handler sends it) and for
 /// keys that the terminal does not use.
 pub(crate) fn key_bytes(ks: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
@@ -948,6 +968,18 @@ mod tests {
         assert_eq!(bytes("a", false), None);
         assert_eq!(bytes("shift-a", false), None);
         assert_eq!(bytes("cmd-v", false), None);
+    }
+
+    #[test]
+    fn the_wheel_goes_to_the_program_that_asks_for_it() {
+        let alt = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL;
+        let mouse = alt | TermMode::MOUSE_REPORT_CLICK;
+        assert_eq!(wheel_bytes(TermMode::ALTERNATE_SCROLL, 2, 0, 0), None);
+        assert_eq!(wheel_bytes(alt, 2, 0, 0).unwrap(), b"\x1b[A\x1b[A");
+        assert_eq!(wheel_bytes(alt | TermMode::APP_CURSOR, -1, 0, 0).unwrap(), b"\x1bOB");
+        assert_eq!(wheel_bytes(mouse | TermMode::SGR_MOUSE, 1, 4, 9).unwrap(), b"\x1b[<64;5;10M");
+        assert_eq!(wheel_bytes(mouse | TermMode::SGR_MOUSE, -2, 0, 0).unwrap(), b"\x1b[<65;1;1M\x1b[<65;1;1M");
+        assert_eq!(wheel_bytes(mouse, 1, 0, 500).unwrap(), [0x1b, b'[', b'M', 96, 33, 255]);
     }
 
     #[test]
