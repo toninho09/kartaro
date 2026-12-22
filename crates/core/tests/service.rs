@@ -1600,3 +1600,16 @@ fn delete_archived_removes_only_the_archived_tasks_of_the_project() {
     let events = s.events_since(seq).unwrap().unwrap();
     assert_eq!(events.iter().filter(|e| e.kind == "task.deleted").count(), 3);
 }
+
+#[test]
+fn last_log_only_for_a_task_in_doing() {
+    let mut s = setup();
+    add(&mut s, "a", |_| {});
+    s.add_log(&Actor::Human, "api#1", "first").unwrap();
+    s.add_log(&Actor::Human, "api#1", &"é".repeat(300)).unwrap();
+    let last = |s: &Service| s.list_tasks(None, "", None).unwrap()[0].last_log.clone();
+    assert_eq!(last(&s), None);
+    let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", up).unwrap();
+    assert_eq!(last(&s), Some("é".repeat(200)));
+}

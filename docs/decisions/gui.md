@@ -677,3 +677,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: "Approve and merge…" opens a dialog for a card with a branch. "Approve without merge" is in the dialog. Cards with no branch keep "Approve".
 - **Reason**: The target and the type are a choice for each merge (P-34).
+
+## G-109 — Progress on the card in Doing
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A card in Doing shows its current step (or its last work log line), a bar of the steps and the time of work. Only the rows of the Doing column are higher.
+- **Reason**: The human sees what each agent does with no click. One height for each column keeps the virtual list fast.

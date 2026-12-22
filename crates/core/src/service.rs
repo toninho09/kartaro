@@ -57,7 +57,8 @@ const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.desc
      (SELECT added || ' ' || removed || ' ' || (check_secs IS NOT NULL) FROM code_rounds WHERE task_id = t.id ORDER BY round DESC LIMIT 1), \
      (SELECT pp.key || '#' || pt.number FROM tasks pt JOIN projects pp ON pp.id = pt.project_id WHERE pt.id = t.parent_id), \
      (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id), \
-     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'archived'))";
+     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'archived')), \
+     CASE WHEN t.status = 'doing' THEN (SELECT substr(l.body, 1, 200) FROM work_log l WHERE l.task_id = t.id ORDER BY l.id DESC LIMIT 1) END";
 
 /// The SQL that gives the board order: status, then position.
 const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -129,6 +130,7 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         checked: code.as_deref().is_some_and(|s| s.ends_with(" 1")),
         parent: r.get(21)?,
         children: (r.get(23)?, r.get(22)?),
+        last_log: r.get(24)?,
     })
 }
 
@@ -153,7 +155,7 @@ fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(24)?;
+    t.waiting = r.get(25)?;
     Ok(t)
 }
 

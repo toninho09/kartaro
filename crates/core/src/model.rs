@@ -248,6 +248,9 @@ pub struct Task {
     /// `true` when the latest code round has a passed check (P-29).
     #[serde(skip)]
     pub checked: bool,
+    /// The start of the last work log line. Only for a task in `doing` (G-109).
+    #[serde(skip)]
+    pub last_log: Option<String>,
 }
 
 /// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).

@@ -189,6 +189,7 @@ pub(super) mod tests {
             waits_on: Vec::new(),
             parent: None,
             children: (0, 0),
+            last_log: None,
             waiting: false,
             comments: 0,
             created_at: 0,

@@ -804,6 +804,22 @@ impl KartaroApp {
         })
         .detach();
 
+        // The time of work on the cards in Doing changes with no write (G-109).
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(60)).await;
+                let tick = this.update(cx, |this, cx| {
+                    if this.columns.iter().flatten().any(|t| t.status == Status::Doing) {
+                        cx.notify();
+                    }
+                });
+                if tick.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         // Receive requests from the Unix socket, for example `open api#12` or `focus` (G-47).
         let (order_tx, order_rx) = async_channel::unbounded::<crate::socket::Request>();
         crate::socket::listen(order_tx);
