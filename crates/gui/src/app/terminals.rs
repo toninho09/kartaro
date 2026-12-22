@@ -260,7 +260,18 @@ impl KartaroApp {
     fn remove_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };
         let session = self.terminals.remove(pos);
-        session.update(cx, |s, _| s.shutdown());
+        let (ended, conversation) = session.update(cx, |s, _| (s.shutdown(), s.conversation));
+        if let (Some(ended), Some(id)) = (ended, conversation) {
+            // The closed script cannot save the end. The dispatcher tries again after an error.
+            std::thread::spawn(move || {
+                let _ = ended.join();
+                let saved = kartaro_core::Service::open(&kartaro_core::db::default_db_path())
+                    .and_then(|mut svc| kartaro_core::session::end(&mut svc, id));
+                if let Err(e) = saved {
+                    eprintln!("kartaro: cannot save the end of the conversation: {e}");
+                }
+            });
+        }
         self.fail_stopped_plans(cx);
         if self.terminal_open == Some(id) {
             self.hide_terminal(cx);
@@ -508,7 +519,7 @@ impl KartaroApp {
     pub(super) fn render_terminal_main(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.terminal_open?;
         let session = self.terminal(id, cx)?;
-        let header = super::title_bar().pl(px(14.)).pr(px(10.)).child(self.terminal_header(&session, "main", cx));
+        let header = super::title_bar(self.terminal_header(&session, "main", cx)).pl(px(14.)).pr(px(10.));
         // The task dialog draws this terminal now: a view draws in one place only (G-90).
         let body = if self.dialog_terminal(cx) == Some(id) {
             div()

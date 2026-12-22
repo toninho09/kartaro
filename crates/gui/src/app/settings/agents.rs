@@ -8,12 +8,12 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::Status;
-use kartaro_core::config::{self, AgentCommands, RunMode, TerminalApp};
+use kartaro_core::config::{self, AgentCommands, AgentDefaults, AgentOption, RunMode, TerminalApp};
 use kartaro_core::connect::{self, ConnectState, ConnectTarget};
+use kartaro_core::{AgentChoice, Status};
 
 use super::{choice, hint, page, rows, setting_row, settings_group};
-use crate::app::KartaroApp;
+use crate::app::{AgentMenu, AgentPicked, AgentPicker, KartaroApp, list_value};
 use crate::theme;
 use crate::theme::px;
 
@@ -166,7 +166,7 @@ impl KartaroApp {
                 setting_row("Terminal app", Some("The app of \"In terminal\"."), terminals, cx),
                 v_flex()
                     .child(hint(
-                        "The commands of \"Run agent\". {prompt} becomes the prompt of the agent. An empty field uses the default. Clear a checkbox to hide the agent in the menus and the commands.",
+                        "The commands of \"Run agent\". {prompt} becomes the prompt of the agent. {agent}, {model} and {effort} become the selected options. An empty field uses the default. Clear a checkbox to hide the agent in the menus and the commands.",
                         cx,
                     ))
                     .child(commands)
@@ -183,8 +183,92 @@ impl KartaroApp {
 
         page([
             settings_group(IconName::Bot.into(), "Connect", connect, cx),
+            settings_group(IconName::Settings2.into(), "Defaults", self.defaults_group(cx), cx),
             settings_group(gpui_kit_assets::IconName::Rocket.into(), "Run agent", run, cx),
         ])
+    }
+
+    /// The agent, and the options of each CLI, when the user selects nothing else (P-44).
+    fn defaults_group(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.config.default_agent();
+        let agents = h_flex().gap_1().flex_wrap().children(self.config.run_agents().into_iter().enumerate().map(
+            |(i, (bin, name))| {
+                choice(("default-agent", i), name, bin == current).on_click(cx.listener(move |this, _, _, cx| {
+                    this.config.default_agent = bin.clone();
+                    this.save_config(cx);
+                    cx.notify();
+                }))
+            },
+        ));
+        let mut items = vec![
+            super::setting_block(
+                "Default agent",
+                Some("The plan starts with it. The stages of a workflow with \"Default agent\" use it."),
+                agents,
+                cx,
+            ),
+            hint(
+                "The options of each CLI. The plans, the workflows and \"Run agent\" use them. A profile is an agent \
+                 that you made in the CLI, for example with \"opencode agent create\".",
+                cx,
+            ),
+        ];
+        for (bin, picker) in &self.default_pickers {
+            if self.config.hidden_agents.contains(bin) {
+                continue;
+            }
+            let d = self.config.agent_defaults.get(bin).cloned().unwrap_or_default();
+            let saved = AgentChoice { agent: bin.clone(), model: d.model, effort: d.effort, profile: d.profile };
+            picker.update(cx, |p, cx| p.sync(&saved, None, None, cx));
+            let takes = [AgentOption::Profile, AgentOption::Model, AgentOption::Effort]
+                .into_iter()
+                .any(|o| self.config.takes(bin, o, None));
+            items.push(
+                h_flex()
+                    .gap_2()
+                    .py_1p5()
+                    .child(name_cell(self.agent_label(bin)))
+                    .child(div().flex_1().min_w_0().when(takes, |d| d.child(picker.clone())).when(!takes, |d| {
+                        d.child(hint("Write {agent}, {model} or {effort} in its command to select them.", cx))
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if !self.config.custom_agent.is_empty() {
+            let save = Button::new("save-custom-models").label("Save").outline().small();
+            let save = save.on_click(cx.listener(|this, _, _, cx| this.save_custom_models(cx)));
+            let field =
+                h_flex().gap_2().child(div().w(px(260.)).child(Input::new(&self.custom_models_input))).child(save);
+            let text = "Optional. The names for the list, with commas. Kartaro cannot ask this CLI.";
+            items.push(setting_row(format!("Models of {}", self.config.custom_agent), Some(text), field, cx));
+        }
+        rows(items, cx)
+    }
+
+    fn save_defaults(&mut self, choice: &AgentChoice, cx: &mut Context<Self>) {
+        let d = self.config.agent_defaults.entry(choice.agent.clone()).or_default();
+        (d.profile, d.model, d.effort) = (choice.profile.clone(), choice.model.clone(), choice.effort.clone());
+        self.clean_defaults(&choice.agent);
+        self.save_config(cx);
+        cx.notify();
+    }
+
+    fn save_custom_models(&mut self, cx: &mut Context<Self>) {
+        let bin = self.config.custom_agent.clone();
+        let models = list_value(&self.custom_models_input, cx);
+        self.config.agent_defaults.entry(bin.clone()).or_default().models = models;
+        self.clean_defaults(&bin);
+        // The next list shows the new names.
+        self.agent_lists.retain(|(_, agent, _), _| *agent != bin);
+        self.save_config(cx);
+        self.notice("Saved the models", cx);
+    }
+
+    /// `config.toml` keeps no empty section.
+    fn clean_defaults(&mut self, bin: &str) {
+        if self.config.agent_defaults.get(bin) == Some(&AgentDefaults::default()) {
+            self.config.agent_defaults.remove(bin);
+        }
     }
 
     /// Loads the "Run agent" command fields: one pair for each agent CLI (G-86).
@@ -209,7 +293,16 @@ impl KartaroApp {
                 (bin, terminal, headless)
             })
             .collect();
+        self.default_pickers.clear();
+        for (bin, _) in self.config.all_agents() {
+            let picker = AgentPicker::new(AgentMenu::Fixed, window, cx);
+            cx.subscribe_in(&picker, window, |this, _, AgentPicked(choice), _, cx| this.save_defaults(choice, cx))
+                .detach();
+            self.default_pickers.push((bin, picker));
+        }
         let custom = self.config.custom_agent.clone();
+        let models = self.config.agent_defaults.get(&custom).map(|d| d.models.join(", ")).unwrap_or_default();
+        self.custom_models_input.update(cx, |s, cx| s.set_value(models, window, cx));
         self.custom_agent_input.update(cx, |s, cx| s.set_value(custom, window, cx));
     }
 

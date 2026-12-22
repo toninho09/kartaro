@@ -713,3 +713,23 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: "Run agent" and "Connect" have Antigravity CLI (`agy`). Gemini CLI stays in the lists. A user can hide it (G-104). An empty config file of a CLI means "Not connected".
 - **Reason**: Request of the human (2026-12-22). Antigravity CLI replaced Gemini CLI for personal accounts in June 2026. Company licenses and paid API keys still use Gemini CLI.
+
+## G-115 — Minimize and maximize on GNOME
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: On Linux, the header adds "Minimize" and "Maximize" when the `button-layout` of the desktop does not have them. The other buttons keep the place of the setting.
+- **Reason**: Request of the human (2026-12-22). GNOME shows only "Close" by default, and `TitleBar` obeys this setting, so the board had no visible button for these actions.
+
+## G-116 — "Copy prompt for" in place of "Send to agent"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The submenu "Send to agent" (G-46) has the name "Copy prompt for". Its action does not change.
+- **Reason**: Request of the human (2026-12-22). The item only copies text. The old name looked like "Run agent".
+
+## G-117 — The celebration is off by default
+
+- **Date**: 2026-12-22
+- **Status**: Accepted. Replaces the default value of G-52.
+- **Decision**: `[gui] celebrations` is `false` by default. The switch in Settings → Appearance stays.
+- **Reason**: The user asked for it. The confetti is for the users who want it.
+- **Consequence**: Kartaro writes all the values of `config.toml`, so a file from an older version keeps `celebrations = true`. The user turns it off with the switch.

@@ -559,6 +559,9 @@ impl Render for ProjectDragPreview {
             .border_1()
             .border_color(cx.theme().drag_border)
             .bg(cx.theme().popover)
+            // GPUI draws the preview outside the root view, so it does not get the text style.
+            .font_family(cx.theme().font_family.clone())
+            .text_color(cx.theme().popover_foreground)
             .shadow(theme::lifted_shadow(cx))
             .text_sm()
             .opacity(0.95)

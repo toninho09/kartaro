@@ -370,7 +370,7 @@ esac
 
 #[test]
 fn work_runs_the_author_and_the_reviewer() {
-    use kartaro_core::{Actor, Rule, RunState, Service, Status, Workflow};
+    use kartaro_core::{Actor, AgentChoice, Rule, RunState, Service, Status, Workflow};
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
@@ -388,8 +388,7 @@ fn work_runs_the_author_and_the_reviewer() {
     home.ok_in(&repo, &["project", "add", "api"]);
 
     let mut svc = Service::open(&home.dir.join("kartaro.db")).unwrap();
-    let rule =
-        Rule { enabled: true, headless: true, agent: "fake".into(), model: String::new(), prompt: String::new() };
+    let rule = Rule { enabled: true, headless: true, choice: AgentChoice::of("fake"), ..Default::default() };
     let mut wf = Workflow { work: rule.clone(), changes: rule.clone(), review: rule, ..Default::default() };
     wf.review_rounds = 1;
     svc.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();

@@ -423,7 +423,6 @@ impl KartaroApp {
         let tags = d.task.tags.join(", ");
         let waits = d.task.waits_on.join(", ");
         let parent = d.task.parent.clone().unwrap_or_default();
-        let model = d.task.agent.as_ref().map(|a| a.model.clone()).unwrap_or_default();
         // The agent of a card has no use without a workflow.
         self.detail_agent = d.task.agent.is_some() || self.svc.workflow(&d.task.project).is_ok_and(|wf| wf.enabled());
         let baseline = super::detail::DetailBaseline {
@@ -432,7 +431,6 @@ impl KartaroApp {
             description: d.task.description.clone(),
             tags: tags.clone(),
             waits: waits.clone(),
-            model: model.clone(),
             steps: d.task.steps.clone(),
         };
         let desc_preview = !d.task.description.trim().is_empty();
@@ -440,7 +438,6 @@ impl KartaroApp {
         self.tags_input.update(cx, |s, cx| s.set_value(tags, window, cx));
         self.waits_input.update(cx, |s, cx| s.set_value(waits, window, cx));
         self.parent_input.update(cx, |s, cx| s.set_value(parent, window, cx));
-        self.model_input.update(cx, |s, cx| s.set_value(model, window, cx));
         self.description.update(cx, |s, cx| s.set_value(d.task.description.clone(), window, cx));
         self.reply.update(cx, |s, cx| s.set_value("", window, cx));
         self.step_input.update(cx, |s, cx| s.set_value("", window, cx));

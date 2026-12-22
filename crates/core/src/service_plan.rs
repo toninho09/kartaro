@@ -8,7 +8,7 @@ use crate::plan::{
 fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
-                l.edits, l.asked, l.previous, l.summary, \
+                l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE s.plan_id = l.id AND s.closed = 0 AND s.session <> '' \
                 AND s.ended_at IS NOT NULL) \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
@@ -18,7 +18,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
             id: r.get(0)?,
             project: r.get(1)?,
             goal: r.get(2)?,
-            agent: r.get(3)?,
+            choice: AgentChoice { agent: r.get(3)?, model: r.get(13)?, effort: r.get(14)?, profile: r.get(15)? },
             state: PlanState::parse(&r.get::<_, String>(4)?),
             items: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
             revision: r.get(6)?,
@@ -29,7 +29,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
             asked: serde_json::from_str(&r.get::<_, String>(10)?).ok(),
             previous: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
             summary: r.get(12)?,
-            can_continue: r.get(13)?,
+            can_continue: r.get(16)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -95,9 +95,16 @@ fn new_tasks(items: &[PlanItem], status: Status) -> Result<Vec<NewTask>, Error> 
 }
 
 impl Service {
-    /// Starts a plan. The caller starts the agent.
-    pub fn start_plan(&mut self, actor: &Actor, project_key: &str, goal: &str, agent: &str) -> Result<Plan, Error> {
+    /// Starts a plan. The caller starts the agent. `choice` has the defaults already (`Config::resolve`).
+    pub fn start_plan(
+        &mut self,
+        actor: &Actor,
+        project_key: &str,
+        goal: &str,
+        choice: AgentChoice,
+    ) -> Result<Plan, Error> {
         need_human(actor)?;
+        let choice = choice.checked()?;
         let goal = goal.trim();
         if goal.is_empty() {
             return Err(Error::Invalid("the goal cannot be empty".into()));
@@ -111,9 +118,9 @@ impl Service {
             return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
         }
         tx.execute(
-            "INSERT INTO plans (project_id, goal, agent, state, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, 'planning', ?4, ?4)",
-            params![project.id, goal, agent, now()],
+            "INSERT INTO plans (project_id, goal, agent, state, created_at, updated_at, model, effort, profile) \
+             VALUES (?1, ?2, ?3, 'planning', ?4, ?4, ?5, ?6, ?7)",
+            params![project.id, goal, choice.agent, now(), choice.model, choice.effort, choice.profile],
         )?;
         let plan = load_plan(&tx, tx.last_insert_rowid())?;
         record(&tx, "plan.changed", project.id, None)?;

@@ -130,7 +130,7 @@ pub fn task_detail(d: &TaskDetail) -> String {
         let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
     }
     if let Some(run) = d.runs.first().filter(|r| r.state.active() || r.state == RunState::Failed) {
-        let _ = write!(s, "\nworkflow: {} by {} {}", run.rule.as_str(), run.agent, run.state.as_str());
+        let _ = write!(s, "\nworkflow: {} by {} {}", run.rule.as_str(), run.choice.agent, run.state.as_str());
         if !run.reason.is_empty() {
             let _ = write!(s, " ({})", run.reason);
         }

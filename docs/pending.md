@@ -10,6 +10,9 @@ Items marked **Decision** need an answer from the project owner before work star
 Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 - Codex: test "Continue" and the tokens with a real Codex (P-39, P-40). The arguments and the session files come from its documentation.
+- OpenCode 2 (2.6.6) keeps its conversations in a place that Kartaro does not read: "Continue", the tokens and the cost do not work with it (P-39, P-40). `opencode run -i` is gone too.
+- Test a model and an effort with a real Codex and a real Gemini CLI (P-44). The list of the Codex models and its arguments are verified only without a run.
+- Cursor CLI: test a run, "Continue", a model with an effort and the list of the models with an account (P-46). The arguments are verified with the real CLI (2026.12.15) only up to its login. `--new-session-id` is not in its help, so a new version can remove it. Kartaro does not read its tokens.
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
@@ -142,7 +145,7 @@ No missing items.
 - Unread dot on cards (G-43): `tasks.seen_at` (migration 12), `Service::unread`/`mark_seen` + event `seen`, accent dot on the card, cleared when the task dialog opens.
 - Activity center (G-44): `Service::activity(limit)`, bell right of `⌘K` with unread count, panel with All/Needs action filter and last 100 items, `[gui] activity_seen_at`, `--activity` screenshot flag.
 - Empty state steps (G-45): three numbered steps on "No projects yet": Create a project, Link a repository (text path), Connect an agent (Settings opens with Agents first).
-- Send to agent (G-46): `Service::agents()`, `[agent_prompts]` in `config.toml` with default prompt, Settings → Agents prompt fields, task dialog "…" → "Send to agent" copies with `{ref}` replaced.
+- Copy prompt for (G-46, before "Send to agent"): `Service::agents()`, `[agent_prompts]` in `config.toml` with default prompt, Settings → Agents prompt fields, task dialog "…" → "Copy prompt for" copies with `{ref}` replaced.
 - Focus (M-12): MCP `focus` sends `focus` on `gui.sock`; the GUI replies the open task dialog reference or an empty line; reply `the human is looking at <id>` or `no card open`.
 - Floating window (G-48): `crates/gui/src/app/floating.rs`; 320×400 `PopUp` over other apps; title, status, owner, age, last 20 comments and log lines; menu "…" and palette command; click title opens board dialog; `×` or Escape closes; one window.
 - Collapsed Done and Closed (G-50): 48 px strips in all projects and views; click opens, header click closes; session only; drag over expands and receives the drop.
@@ -156,6 +159,8 @@ No missing items.
 - Memory of a project (P-43, M-27): `service_memory.rs`, migration 34, tools `remember` and `get_memory`.
 - Check of the merged code before a merge (P-42): `merge_check.rs`, migration 33.
 - Agent and model for each card (P-41): `Workflow.routes`, `tasks.agent`, migration 32.
+- Continue the conversation of "Run agent" (P-45): `continue_task`, `kartaro session-end`, migration 36.
+- Defaults, profile and effort of the agents (P-44): `Config::resolve`, `with_choice`, `agent_picker.rs`, migration 35.
 - Time, tokens and cost of the agents (P-40): `usage.rs`, migration 31.
 - Continue an agent in its conversation (P-39): `session.rs`, `agent_sessions`, migration 30.
 - Context of the plan in the cards (P-37): `plans.summary`, `tasks.plan_id`, migration 29.

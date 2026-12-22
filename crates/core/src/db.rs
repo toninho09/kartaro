@@ -371,6 +371,48 @@ CREATE TABLE project_notes (
 );
 CREATE INDEX project_notes_project ON project_notes(project_id);
 "#,
+    // 35: the effort and the agent profile of a card, a run and a plan (P-44). '': the default.
+    r#"
+ALTER TABLE tasks ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN profile TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN profile TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN profile TEXT NOT NULL DEFAULT '';
+"#,
+    // 36: a conversation of "Run agent" belongs to a task (P-45). SQLite cannot change a CHECK, so the table is new.
+    r#"
+CREATE TABLE agent_sessions_new (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id      INTEGER REFERENCES runs(id) ON DELETE CASCADE,
+    plan_id     INTEGER REFERENCES plans(id) ON DELETE CASCADE,
+    task_id     INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    agent       TEXT NOT NULL,
+    session     TEXT NOT NULL,
+    folder      TEXT NOT NULL,
+    closed      INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER,
+    work_secs   INTEGER,
+    input       INTEGER,
+    output      INTEGER,
+    cache_read  INTEGER,
+    cache_write INTEGER,
+    cost        REAL,
+    CHECK ((run_id IS NOT NULL) + (plan_id IS NOT NULL) + (task_id IS NOT NULL) = 1)
+);
+INSERT INTO agent_sessions_new (id, run_id, plan_id, agent, session, folder, closed, created_at, started_at, ended_at,
+    work_secs, input, output, cache_read, cache_write, cost)
+SELECT id, run_id, plan_id, agent, session, folder, closed, created_at, started_at, ended_at,
+    work_secs, input, output, cache_read, cache_write, cost FROM agent_sessions;
+DROP TABLE agent_sessions;
+ALTER TABLE agent_sessions_new RENAME TO agent_sessions;
+CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
+CREATE INDEX agent_sessions_task ON agent_sessions(task_id) WHERE task_id IS NOT NULL;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

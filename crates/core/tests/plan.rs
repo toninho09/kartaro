@@ -24,7 +24,7 @@ fn agent() -> Actor {
 #[test]
 fn a_draft_becomes_cards_only_after_the_approval() {
     let mut s = setup();
-    let plan = s.start_plan(&Actor::Human, "api", " Add a login ", "claude").unwrap();
+    let plan = s.start_plan(&Actor::Human, "api", " Add a login ", AgentChoice::of("claude")).unwrap();
     assert_eq!((plan.state, plan.goal.as_str(), plan.revision), (PlanState::Planning, "Add a login", 0));
     let text = prompt(PromptKind::Plan.builtin(), &plan);
     assert!(text.contains("Add a login") && text.contains(&format!("plan {}", plan.id)));
@@ -57,7 +57,7 @@ fn a_draft_becomes_cards_only_after_the_approval() {
 #[test]
 fn a_bad_draft_changes_nothing() {
     let mut s = setup();
-    let plan = s.start_plan(&Actor::Human, "api", "x", "claude").unwrap();
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
     let bad = [
         (vec![], "1 to 50"),
         (vec![item("a", &[]); 51], "1 to 50"),
@@ -81,10 +81,10 @@ fn a_bad_draft_changes_nothing() {
 #[test]
 fn a_plan_can_fail_restart_and_end() {
     let mut s = setup();
-    assert!(s.start_plan(&agent(), "api", "x", "claude").is_err());
-    assert!(s.start_plan(&Actor::Human, "api", " ", "claude").is_err());
-    assert!(s.start_plan(&Actor::Human, "api", &"x".repeat(17 * 1024), "claude").is_err());
-    let id = s.start_plan(&Actor::Human, "api", "x", "claude").unwrap().id;
+    assert!(s.start_plan(&agent(), "api", "x", AgentChoice::of("claude")).is_err());
+    assert!(s.start_plan(&Actor::Human, "api", " ", AgentChoice::of("claude")).is_err());
+    assert!(s.start_plan(&Actor::Human, "api", &"x".repeat(17 * 1024), AgentChoice::of("claude")).is_err());
+    let id = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;
     assert!(s.retry_plan(&Actor::Human, id).is_err());
     s.fail_plan(id, "the terminal closed").unwrap();
     let plan = s.plan(id).unwrap();
@@ -101,7 +101,7 @@ fn a_plan_can_fail_restart_and_end() {
     assert!(s.plan(99).is_err());
 
     s.archive_project("api", true).unwrap();
-    assert!(s.start_plan(&Actor::Human, "api", "x", "claude").is_err());
+    assert!(s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).is_err());
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
     let db = dir.join("kartaro.db");
     let mut s = Service::open(&db).unwrap();
     s.create_project("api", "API").unwrap();
-    let id = s.start_plan(&Actor::Human, "api", "x", "claude").unwrap().id;
+    let id = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;
     let empty = Draft::default();
     assert!(s.save_draft(&Actor::Human, id, Some(&empty)).is_err(), "no draft yet");
     let first = [item("a", &[]), item("b", &[1]), item("c", &[])];
@@ -222,7 +222,7 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
 #[test]
 fn a_card_knows_its_plan() {
     let mut s = setup();
-    let id = s.start_plan(&Actor::Human, "api", "Add a login", "claude").unwrap().id;
+    let id = s.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of("claude")).unwrap().id;
     let e = s.propose_plan(&agent(), id, Some(&"x".repeat(5000)), &[item("a", &[])]).unwrap_err().to_string();
     assert!(e.contains("summary is larger"), "{e}");
     let items = [item("a", &[]), item("b", &[1])];
@@ -256,10 +256,10 @@ fn the_progress_comes_from_the_cards() {
     let mut s = setup();
     s.create_project("web", "Web").unwrap();
     let project = s.project("api").unwrap().id;
-    let gone = s.start_plan(&Actor::Human, "api", "gone", "claude").unwrap();
+    let gone = s.start_plan(&Actor::Human, "api", "gone", AgentChoice::of("claude")).unwrap();
     s.discard_plan(&Actor::Human, gone.id).unwrap();
-    s.start_plan(&Actor::Human, "web", "other", "claude").unwrap();
-    let plan = s.start_plan(&Actor::Human, "api", "x", "claude").unwrap();
+    s.start_plan(&Actor::Human, "web", "other", AgentChoice::of("claude")).unwrap();
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
     let list = s.project_plans(project).unwrap();
     assert_eq!((list.len(), list[0].plan.id, list[0].cards.len(), list[0].finished()), (1, plan.id, 0, false));
 
@@ -294,7 +294,7 @@ fn a_plan_continues_its_conversation() {
     use kartaro_core::session::{self, Stores};
     let mut s = Service::open_in_memory().unwrap();
     s.create_project("api", "API").unwrap();
-    let id = s.start_plan(&Actor::Human, "api", "Goal", "pi").unwrap().id;
+    let id = s.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("pi")).unwrap().id;
     let dir = std::env::temp_dir().join(format!("kartaro-plan-session-{}", std::process::id()));
     let mut stores = Stores::from_env();
     stores.pi = dir.clone();

@@ -277,6 +277,7 @@ mod tests {
             pi: dir.join("pi"),
             opencode: dir.join("opencode.db"),
             agy: dir.join("agy"),
+            cursor: dir.join("cursor"),
         };
         for agent in ["claude", "pi", "codex", "opencode", "agy"] {
             assert_eq!(read(&stores, agent, "x"), None);

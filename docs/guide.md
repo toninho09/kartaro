@@ -29,7 +29,7 @@ Later, `kartaro project rename <key> <name>` changes the name (the key does not 
 
 ## 3. Connect an agent
 
-1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Pi and OpenCode, when they are on the `PATH`.
+1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi and OpenCode, when they are on the `PATH`.
 2. When a command fails, `connect` prints the command. Run it by hand:
 
    ```sh
@@ -38,6 +38,8 @@ Later, `kartaro project rename <key> <name>` changes the name (the key does not 
    agy mcp add kartaro -- "$(command -v kartaro)" mcp
    gemini mcp add --scope user kartaro "$(command -v kartaro)" mcp
    ```
+
+   Cursor CLI asks before it uses a tool. A headless run cannot ask, so add `"Mcp(kartaro:*)"` to `permissions.allow` in `~/.cursor/cli-config.json`, and the shell commands and folders that the agent needs.
 
 3. Or use the GUI: Settings → Agents shows each CLI, its path and its state (`Connected`, `Not connected` or `Unknown`). "Connect" runs the same command. When the CLI is not on the `PATH`, "Copy command" copies the command.
 4. Start the agent in the folder of the repository. The agent starts `kartaro mcp` on stdio.
@@ -63,7 +65,7 @@ From a terminal:
 kartaro add "Add rate limit" --tags auth,infra --priority P1 --waits-on api#3 --human -d "Files: server.rs. Limit: 100 requests per minute."
 ```
 
-"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex, Antigravity CLI, Gemini CLI, OpenCode, Pi or your custom agent (Settings → Agents) for the task: in a terminal window, in a terminal inside Kartaro (a tab of the task dialog, next to the code), or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. The right click on a project in the sidebar has "Run agent" too: the agent starts in the repo folder with no prompt, in a terminal window or in a terminal inside Kartaro. "Send to agent" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
+"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Pi or your custom agent (Settings → Agents) for the task: in a terminal window, in a terminal inside Kartaro (a tab of the task dialog, next to the code), or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. The right click on a project in the sidebar has "Run agent" too: the agent starts in the repo folder with no prompt, in a terminal window or in a terminal inside Kartaro. "Copy prompt for" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
 
 "New terminal" in the sidebar opens a shell inside Kartaro, in the repo folder of the current project. Click a terminal in the sidebar to show it; click a project to go back to the board. The shell continues to run. When terminals run, Kartaro asks before it quits.
 
@@ -151,13 +153,15 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 4. Turn on "Reviewer" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Review rounds" to 1 or more.
 5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. "Base branch" is where new worktrees start.
 6. To use another agent or a cheaper model for some cards, add a row in "Agents by card", for example the tag `docs`. For one card, use "Agent" in the card.
+   To send the reviews to an agent that you made in the CLI, for example the agent `review` of OpenCode: click "Reviewer", select "OpenCode", then select `review` in "Profile". This agent needs permission for the tools of Kartaro. In OpenCode, give it the mode `primary` or `all`.
+   Settings → Agents → "Defaults" has the agent, the model and the effort for the plans, the workflows and "Run agent" when you select nothing else.
 7. When you approve a card with a branch, select the target and the type of merge. With a conflict, nothing changes, and you can send the card back to the agent.
 
 To change the text that the agents get, for all the projects, open Settings → Prompts.
 
 A headless agent cannot ask you for permissions. Set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". For example: `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
 
-When an agent stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Continue": the agent keeps its conversation. "Start over" gives it a new conversation. Some agents have only "Try again". The card and the view "Agents" show the time, the tokens and the cost. Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
+After "Run agent", the task shows "Conversation". "Show terminal" goes to the agent that still runs. After its end, "Continue" opens the same conversation in a terminal in Kartaro. When an agent of the workflow stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Continue": the agent keeps its conversation. "Start over" gives it a new conversation. Some agents have only "Try again". The card and the view "Agents" show the time, the tokens and the cost. Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
 
 ## 8. Keep control
 

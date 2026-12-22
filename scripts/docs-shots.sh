@@ -130,6 +130,11 @@ done
 # The docs show the images at 1400 px. A capture of 2800 px is too heavy for a page of GitHub.
 # A small window (the quick add) stays at its size: an enlarged capture is not sharp.
 for image in "$out"/*-light.png "$out"/*-dark.png; do
-    width=$(sips -g pixelWidth "$image" | awk '/pixelWidth/{print $2}')
-    [ "$width" -gt 1400 ] && sips --resampleWidth 1400 "$image" >/dev/null
+    if command -v sips >/dev/null; then
+        width=$(sips -g pixelWidth "$image" | awk '/pixelWidth/{print $2}')
+        if [ "$width" -gt 1400 ]; then sips --resampleWidth 1400 "$image" >/dev/null; fi
+    else
+        # ImageMagick, on Linux. `>` changes only a larger image.
+        magick "$image" -resize '1400x>' "$image"
+    fi
 done

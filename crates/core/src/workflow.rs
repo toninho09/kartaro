@@ -47,40 +47,66 @@ impl RuleKind {
     }
 }
 
-/// An agent CLI and its model (P-41).
+/// An agent CLI, and how it works (P-41, P-44).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentChoice {
     /// The CLI, for example `claude`.
     pub agent: String,
-    /// The value for `--model`. Empty = the CLI decides.
+    /// The value for `--model`. Empty = the default of `Config`, then the CLI decides.
     pub model: String,
+    /// The reasoning effort, for example `high`. Empty = the same as for the model.
+    pub effort: String,
+    /// An agent that the user made in the CLI, for example the agent `review` of OpenCode.
+    pub profile: String,
 }
 
 impl AgentChoice {
+    /// The CLI `agent` with no other choice.
+    pub fn of(agent: impl Into<String>) -> Self {
+        Self { agent: agent.into(), ..Default::default() }
+    }
+
+    /// The choice with clean texts. The agent can be empty.
+    pub(crate) fn cleaned(self) -> Result<Self, Error> {
+        Ok(Self {
+            agent: self.agent.trim().into(),
+            model: check_word(&self.model, "a model name")?,
+            effort: check_word(&self.effort, "an effort")?,
+            profile: check_word(&self.profile, "an agent profile")?,
+        })
+    }
+
     /// The choice with clean texts, or an error.
     pub fn checked(self) -> Result<Self, Error> {
-        let choice = Self { agent: self.agent.trim().into(), model: check_model(&self.model)? };
+        let choice = self.cleaned()?;
         if choice.agent.is_empty() {
             return Err(Error::Invalid("select an agent".into()));
         }
         Ok(choice)
     }
 
-    /// For example `claude (haiku)`.
+    /// The profile, the model and the effort, without the empty ones. For example `review, haiku, high`.
+    pub fn options(&self) -> String {
+        let parts = [&self.profile, &self.model, &self.effort];
+        parts.into_iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join(", ")
+    }
+
+    /// For example `claude (haiku, high)`.
     pub fn text(&self) -> String {
-        if self.model.is_empty() { self.agent.clone() } else { format!("{} ({})", self.agent, self.model) }
+        let options = self.options();
+        if options.is_empty() { self.agent.clone() } else { format!("{} ({options})", self.agent) }
     }
 }
 
-/// The model goes into a shell command, so it is one plain word.
-pub(crate) fn check_model(model: &str) -> Result<String, Error> {
-    let model = model.trim();
-    let plain = model.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@+[]".contains(c));
-    if !plain || model.starts_with('-') || model.len() > 100 {
-        return Err(Error::Invalid(format!("'{model}' is not a model name")));
+/// The value goes into a shell command, so it is one plain word.
+fn check_word(value: &str, what: &str) -> Result<String, Error> {
+    let value = value.trim();
+    let plain = value.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@+[]".contains(c));
+    if !plain || value.starts_with('-') || value.len() > 100 {
+        return Err(Error::Invalid(format!("'{value}' is not {what}")));
     }
-    Ok(model.to_string())
+    Ok(value.to_string())
 }
 
 /// Selects the agent of the cards with a tag, a priority, or both (P-41).
@@ -105,24 +131,17 @@ impl Route {
 pub const MAX_ROUTES: usize = 20;
 
 /// One rule. A missing field of the saved text has its default.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rule {
     pub enabled: bool,
-    /// The CLI, for example `claude`.
-    pub agent: String,
-    /// The value for `--model`. Empty = the CLI decides.
-    pub model: String,
+    /// An empty agent is the default agent of `Config` (P-44).
+    #[serde(flatten)]
+    pub choice: AgentChoice,
     /// `true`: no window, with a log file. `false`: a terminal in Kartaro.
     pub headless: bool,
     /// Empty = the default prompt of `Config::prompt`.
     pub prompt: String,
-}
-
-impl Default for Rule {
-    fn default() -> Self {
-        Self { enabled: false, agent: "claude".into(), model: String::new(), headless: false, prompt: String::new() }
-    }
 }
 
 /// How many runs a project has at the same time, and in which folder.
@@ -200,8 +219,7 @@ impl Workflow {
     /// The agent for a card: its own agent, then the first route, then the agent of the rule. The
     /// reviewer is always the agent of the rule (P-41).
     pub fn agent_for(&self, task: &Task, kind: RuleKind) -> AgentChoice {
-        let rule = self.rule(kind);
-        let own = AgentChoice { agent: rule.agent.clone(), model: rule.model.clone() };
+        let own = self.rule(kind).choice.clone();
         if kind == RuleKind::Review {
             return own;
         }
@@ -306,9 +324,9 @@ pub struct Run {
     pub rule: RuleKind,
     /// The ID of the status change that started the run. 0 = the card is new.
     pub entry: i64,
-    pub agent: String,
-    /// The value for `--model`. Empty = the CLI decides.
-    pub model: String,
+    /// The agent with the defaults of the start. A later change of the defaults does not change it.
+    #[serde(flatten)]
+    pub choice: AgentChoice,
     pub headless: bool,
     /// Empty = the default prompt when the agent starts.
     pub prompt: String,

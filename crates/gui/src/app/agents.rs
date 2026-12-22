@@ -401,7 +401,7 @@ impl KartaroApp {
                 .tooltip(tooltip_text(run_text(run)))
                 .child(run_icon(run.state, cx))
                 .into_any_element(),
-            agent: run.agent.clone(),
+            agent: run.choice.agent.clone(),
             reference: Some(run.reference.clone()),
             title: self.agents_view.titles.get(&run.reference).cloned().unwrap_or_default(),
             project: run.project.clone(),

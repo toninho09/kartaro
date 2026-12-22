@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kartaro_core::{Actor, Answer, LineNote, LineRef, NewTask, Service, Side, Status, Step, TaskUpdate};
+use kartaro_core::{Actor, AgentChoice, Answer, LineNote, LineRef, NewTask, Service, Side, Status, Step, TaskUpdate};
 use kartaro_mcp::KartaroMcp;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -949,7 +949,7 @@ async fn review_task_needs_a_review_run() {
     let (e, out) = call(&client, "review_task", args("approve")).await;
     assert!(e && out.contains("no active review run"), "{out}");
     let candidate = svc.run_candidates("api").unwrap().remove(0);
-    svc.claim_run(&candidate).unwrap().unwrap();
+    svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains("workflow: review by claude starting"), "{out}");
     let (e, out) = call(&client, "review_task", args("maybe")).await;
@@ -964,7 +964,7 @@ async fn propose_plan_sends_a_draft() {
     let db = temp_db("propose-plan");
     let mut svc = Service::open(&db).unwrap();
     svc.create_project("api", "API").unwrap();
-    let plan = svc.start_plan(&Actor::Human, "api", "Add a login", "claude").unwrap();
+    let plan = svc.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of("claude")).unwrap();
     let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
@@ -1025,7 +1025,7 @@ async fn propose_plan_sends_a_draft() {
     assert!(out.contains(context), "{out}");
     let (_, out) = call(&client, "get_plan", json!({"plan": plan.id})).await;
     assert!(out.contains("[approved]") && out.contains("\ndecisions: Use JWT\n\n1. Page and test"), "{out}");
-    let long = svc.start_plan(&Actor::Human, "api", &"g".repeat(1001), "claude").unwrap();
+    let long = svc.start_plan(&Actor::Human, "api", &"g".repeat(1001), AgentChoice::of("claude")).unwrap();
     svc.propose_plan(&Actor::Agent("claude".into()), long.id, None, &items).unwrap();
     svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo).unwrap();
     let (_, out) = call(&client, "get_task", json!({"id": "api#2"})).await;

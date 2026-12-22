@@ -50,7 +50,7 @@ fn first(s: &Service) -> Option<(String, RuleKind, Option<String>)> {
 
 fn claim(s: &mut Service) -> Run {
     let c = s.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()).expect("a card is ready");
-    let run = s.claim_run(&c).unwrap().unwrap();
+    let run = s.claim_run(&c, &config::Config::default()).unwrap().unwrap();
     assert!(s.begin_run(run.id).unwrap());
     run
 }
@@ -64,10 +64,10 @@ fn a_card_in_todo_starts_one_time() {
     let mut s = setup(all_on());
     add(&mut s, "a");
     let c = s.run_candidates("api").unwrap().remove(0);
-    let run = s.claim_run(&c).unwrap().unwrap();
+    let run = s.claim_run(&c, &config::Config::default()).unwrap().unwrap();
     assert_eq!((run.rule, run.state, run.headless), (RuleKind::Work, RunState::Starting, true));
     // A second dispatcher with the same candidate gets nothing. `next_task` skips the card.
-    assert!(s.claim_run(&c).unwrap().is_none());
+    assert!(s.claim_run(&c, &config::Config::default()).unwrap().is_none());
     let pid = s.project("api").unwrap().id;
     assert!(s.next_task("codex", pid, "").unwrap().is_none());
 
@@ -85,7 +85,7 @@ fn a_card_in_todo_starts_one_time() {
     assert!(s.retry_run(&Actor::Human, run.id, false).is_err());
     let c = s.run_candidates("api").unwrap().remove(0);
     assert_eq!(c.resume, Some(run.id));
-    assert_eq!(s.claim_run(&c).unwrap().unwrap().id, run.id);
+    assert_eq!(s.claim_run(&c, &config::Config::default()).unwrap().unwrap().id, run.id);
 }
 
 #[test]
@@ -100,7 +100,9 @@ fn two_connections_start_a_card_one_time() {
     let threads: Vec<_> = (0..4)
         .map(|_| {
             let (db, c) = (db.clone(), candidate.clone());
-            std::thread::spawn(move || Service::open(&db).unwrap().claim_run(&c).unwrap().is_some())
+            std::thread::spawn(move || {
+                Service::open(&db).unwrap().claim_run(&c, &config::Config::default()).unwrap().is_some()
+            })
         })
         .collect();
     assert_eq!(threads.into_iter().filter_map(|t| t.join().unwrap().then_some(())).count(), 1);
@@ -286,7 +288,7 @@ fn the_settings_are_checked() {
     }
     s.set_workflow(&Actor::Human, "api", Workflow::default()).unwrap();
     let mut wf = all_on();
-    wf.work.agent = " ".into();
+    wf.work.choice.effort = "very high".into();
     assert!(s.set_workflow(&Actor::Human, "api", wf).is_err());
     // A card that was in review before the rule does not start.
     mv(&mut s, &Actor::Human, &r, Status::Review);
@@ -363,7 +365,7 @@ fn with_agent(name: &str, body: &str, headless: bool) -> (PathBuf, Service, conf
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
     s.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
-    let work = Rule { enabled: true, headless, agent: "fake".into(), ..Default::default() };
+    let work = Rule { enabled: true, headless, choice: AgentChoice::of("fake"), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
     add(&mut s, "a");
     let config = config::load(&dir).unwrap();
@@ -479,7 +481,7 @@ fn recent_runs_and_agents_at_work() {
 #[test]
 fn an_agent_continues_its_conversation() {
     let (dir, mut s, mut config) = with_agent("session", "exit 3\n", false);
-    let work = Rule { enabled: true, agent: "claude".into(), ..Default::default() };
+    let work = Rule { enabled: true, choice: AgentChoice::of("claude"), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
     let command = config::AgentCommands { terminal: "/no/claude {prompt}".into(), ..Default::default() };
     config.agent_commands.insert("claude".into(), command);
@@ -583,9 +585,9 @@ fn the_card_and_the_routes_select_the_agent() {
     let mut s = Service::open_in_memory().unwrap();
     s.create_project("api", "API").unwrap();
     s.link_repo("api", "path:/x", Some(std::path::Path::new("/"))).unwrap();
-    let choice = |agent: &str, model: &str| AgentChoice { agent: agent.into(), model: model.into() };
+    let choice = |agent: &str, model: &str| AgentChoice { model: model.into(), ..AgentChoice::of(agent) };
     let route = |tag: &str, priority, agent: &str| Route { tag: tag.into(), priority, choice: choice(agent, "m") };
-    let work = Rule { enabled: true, model: " base ".into(), ..Default::default() };
+    let work = Rule { enabled: true, choice: choice("", " base "), ..Default::default() };
     let wf = Workflow {
         work: work.clone(),
         review: work,
@@ -617,11 +619,11 @@ fn the_card_and_the_routes_select_the_agent() {
     ];
     assert_eq!(s.count_route_cards("api").unwrap(), [1, 1, 1]);
     for c in s.run_candidates("api").unwrap() {
-        s.claim_run(&c).unwrap().unwrap();
+        s.claim_run(&c, &config::Config::default()).unwrap().unwrap();
     }
     let used = |s: &Service, t: &Task| {
         let run = s.runs(t.id).unwrap().remove(0);
-        format!("{} {}", run.agent, run.model)
+        format!("{} {}", run.choice.agent, run.choice.model)
     };
     let all: Vec<String> = cards.iter().map(|t| used(&s, t)).collect();
     assert_eq!(all, ["pi m", "codex m", "agy m", "gemini ", "claude base"]);
@@ -632,7 +634,7 @@ fn the_card_and_the_routes_select_the_agent() {
     let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
     s.update_task(&Actor::Human, &t.reference, up).unwrap();
     let review = s.run_candidates("api").unwrap().into_iter().find(|c| c.task_id == t.id).unwrap();
-    s.claim_run(&review).unwrap().unwrap();
+    s.claim_run(&review, &config::Config::default()).unwrap().unwrap();
     assert_eq!(used(&s, t), "claude base");
     assert!(s.task_detail(&t.reference).unwrap().changes.iter().any(|c| c.field == "agent" && c.new_value == "gemini"));
 
@@ -650,4 +652,91 @@ fn the_card_and_the_routes_select_the_agent() {
     }
     let many = vec![route("a", None, "pi"); 21];
     assert!(s.set_workflow(&Actor::Human, "api", Workflow { routes: many, ..wf }).is_err());
+}
+
+#[test]
+fn a_run_keeps_the_defaults_of_its_start() {
+    let mut s = setup(all_on());
+    let task = add(&mut s, "a");
+    let mut config = config::Config { default_agent: "opencode".into(), ..Default::default() };
+    let defaults = |profile: &str, model: &str, effort: &str| config::AgentDefaults {
+        profile: profile.into(),
+        model: model.into(),
+        effort: effort.into(),
+        ..Default::default()
+    };
+    config.agent_defaults.insert("opencode".into(), defaults("", "a/b", "high"));
+    let c = s.run_candidates("api").unwrap().remove(0);
+    let run = s.claim_run(&c, &config).unwrap().unwrap();
+    assert_eq!(run.choice.text(), "opencode (a/b, high)");
+    config.agent_defaults.insert("opencode".into(), defaults("", "c", ""));
+    s.end_run(run.id, "x").unwrap();
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    let c = s.run_candidates("api").unwrap().remove(0);
+    assert_eq!(s.claim_run(&c, &config).unwrap().unwrap().choice, run.choice);
+
+    // The review has its own profile. The card keeps all the options too.
+    s.end_run(run.id, "x").unwrap();
+    let review = AgentChoice { profile: " review ".into(), ..AgentChoice::of("opencode") };
+    let up = TaskUpdate { agent: Some(Some(review.clone())), ..Default::default() };
+    s.update_task(&Actor::Human, &task.reference, up).unwrap();
+    assert_eq!(s.task(&task.reference).unwrap().agent.unwrap().text(), "opencode (review)");
+    let mut wf = all_on();
+    wf.review.choice = review;
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    mv(&mut s, &Actor::Human, &task.reference, Status::Review);
+    let c = s.run_candidates("api").unwrap().remove(0);
+    assert_eq!(s.claim_run(&c, &config).unwrap().unwrap().choice.text(), "opencode (review)");
+}
+
+#[test]
+fn an_old_workflow_keeps_its_agent() {
+    let old = r#"{"work": {"enabled": true, "agent": "claude", "model": "opus", "headless": true, "prompt": ""},
+        "routes": [{"tag": "docs", "priority": null, "choice": {"agent": "pi", "model": ""}}]}"#;
+    let wf: Workflow = serde_json::from_str(old).unwrap();
+    assert_eq!((wf.work.choice.text().as_str(), wf.work.headless), ("claude (opus)", true));
+    assert_eq!(wf.routes[0].choice, AgentChoice::of("pi"));
+    assert_eq!(wf.review.choice, AgentChoice::default());
+    assert_eq!(serde_json::from_str::<Workflow>(&serde_json::to_string(&wf).unwrap()).unwrap(), wf);
+}
+
+#[test]
+fn run_agent_keeps_the_conversation_of_the_task() {
+    let mut s = setup(Workflow::default());
+    let task = add(&mut s, "a").id;
+    let dir = temp("task-session");
+    let mut stores = session::Stores::from_env();
+    stores.claude = dir.join("projects");
+    let owner = SessionOwner::Task(task);
+    let template = "claude --model opus {prompt}";
+    let start = |s: &mut Service| {
+        let mode = config::RunMode::Headless;
+        session::prepare(s, owner, "claude", template, mode, &dir, false).unwrap();
+        s.last_session(owner).unwrap().unwrap()
+    };
+    let first = start(&mut s);
+    std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
+    std::fs::write(dir.join(format!("projects/-api/{}.jsonl", first.session)), "").unwrap();
+    // The agent still works.
+    assert!(s.task_detail("api#1").unwrap().conversation.unwrap().running);
+    assert!(s.task_conversation(task).unwrap().is_none());
+    session::finish(&mut s, &stores, &first, None).unwrap();
+    let open = s.task_detail("api#1").unwrap().conversation.unwrap();
+    assert_eq!((open.id, open.owner, open.running), (first.id, owner, false));
+    // "Run agent" is not a part of the use of the agents.
+    assert!(s.agent_usage(0).unwrap().is_empty());
+
+    let command = session::continue_task(&mut s, &open, template).unwrap();
+    assert_eq!(command, format!("claude --resume {} --model opus {{prompt}}", first.session));
+    assert!(s.task_conversation(task).unwrap().is_none(), "it runs again");
+    session::finish(&mut s, &stores, &first, None).unwrap();
+    assert!(s.task_conversation(task).unwrap().is_some());
+
+    // A new start replaces the old conversation. Without a file it cannot continue.
+    let second = start(&mut s);
+    session::end(&mut s, second.id).unwrap();
+    session::end(&mut s, second.id).unwrap();
+    assert!(s.task_conversation(task).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

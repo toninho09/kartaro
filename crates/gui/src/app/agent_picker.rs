@@ -1,0 +1,417 @@
+//! The fields that select an agent CLI and its profile, model and effort (P-44). Settings, the
+//! workflow, the card and the plan use the same fields. Each change sends `AgentPicked`.
+
+use std::path::PathBuf;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Entity, EventEmitter, WeakEntity, Window, div};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::popover::Popover;
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::config::{AgentOption, RunMode};
+use kartaro_core::{AgentChoice, models, session};
+
+use super::KartaroApp;
+use crate::theme::px;
+
+/// The list shows this many names. The user types a part of the name to see the other ones.
+const SHOWN: usize = 60;
+
+/// The user selected something else.
+pub(super) struct AgentPicked(pub AgentChoice);
+
+/// A list of names from an agent CLI. Kartaro asks the CLI one time, and again after "Read again".
+pub(super) enum AgentList {
+    Loading,
+    Ready(Vec<String>),
+    Failed(String),
+}
+
+/// What a list has: the option, the CLI, and the folder of the profiles.
+pub(super) type AgentListKey = (&'static str, String, PathBuf);
+
+/// The agents that the menu shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AgentMenu {
+    /// No menu: the CLI is fixed. An empty option is the choice of the CLI.
+    Fixed,
+    /// Only the CLIs.
+    Agents,
+    /// Also an empty agent with this name.
+    OrEmpty(&'static str),
+}
+
+pub(super) struct AgentPicker {
+    app: WeakEntity<KartaroApp>,
+    menu: AgentMenu,
+    pub(super) choice: AgentChoice,
+    /// The mode of the run, when it is known. Some CLIs take an effort in one mode only.
+    mode: Option<RunMode>,
+    /// The project of the profiles. `None` = the home folder.
+    project: Option<String>,
+    open: Option<AgentOption>,
+    search: Entity<InputState>,
+}
+
+impl EventEmitter<AgentPicked> for AgentPicker {}
+
+fn value(choice: &AgentChoice, option: AgentOption) -> &String {
+    match option {
+        AgentOption::Profile => &choice.profile,
+        AgentOption::Model => &choice.model,
+        AgentOption::Effort => &choice.effort,
+    }
+}
+
+fn name(option: AgentOption) -> &'static str {
+    match option {
+        AgentOption::Profile => "profile",
+        AgentOption::Model => "model",
+        AgentOption::Effort => "effort",
+    }
+}
+
+/// The names that have all the words of `text`, in their order.
+fn matches(names: &[String], text: &str) -> Vec<String> {
+    let text = text.to_lowercase();
+    let found = |n: &&String| text.split_whitespace().all(|w| n.to_lowercase().contains(w));
+    names.iter().filter(found).cloned().collect()
+}
+
+impl AgentPicker {
+    pub(super) fn new(menu: AgentMenu, window: &mut Window, cx: &mut Context<KartaroApp>) -> Entity<Self> {
+        let app = cx.weak_entity();
+        cx.new(|cx| {
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search or write a name"));
+            cx.subscribe_in(&search, window, |this: &mut Self, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => this.pick_text(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            })
+            .detach();
+            Self { app, menu, choice: AgentChoice::default(), mode: None, project: None, open: None, search }
+        })
+    }
+
+    /// Shows the saved values. The caller can call it at each render.
+    pub(super) fn sync(
+        &mut self,
+        choice: &AgentChoice,
+        mode: Option<RunMode>,
+        project: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.choice == *choice && self.mode == mode && self.project.as_deref() == project {
+            return;
+        }
+        self.choice = choice.clone();
+        self.mode = mode;
+        self.project = project.map(String::from);
+        self.open = None;
+        cx.notify();
+    }
+
+    fn pick_agent(&mut self, agent: String, cx: &mut Context<Self>) {
+        if self.choice.agent != agent {
+            // The options are for one CLI only.
+            self.choice = AgentChoice::of(agent);
+            cx.emit(AgentPicked(self.choice.clone()));
+            cx.notify();
+        }
+    }
+
+    fn pick(&mut self, option: AgentOption, text: String, cx: &mut Context<Self>) {
+        match option {
+            AgentOption::Profile => self.choice.profile = text,
+            AgentOption::Model => self.choice.model = text,
+            AgentOption::Effort => self.choice.effort = text,
+        }
+        self.open = None;
+        cx.emit(AgentPicked(self.choice.clone()));
+        cx.notify();
+    }
+
+    /// `Enter` in the search: the name with the same text, else the first match, else the text.
+    fn pick_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(option) = self.open else { return };
+        let text = self.search.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let names = self.names(option, cx).unwrap_or_default();
+        let found = if names.contains(&text) { None } else { matches(&names, &text).into_iter().next() };
+        self.pick(option, found.unwrap_or(text), cx);
+    }
+
+    fn list_key(&self, option: AgentOption, cx: &gpui::App) -> AgentListKey {
+        let folder = (option == AgentOption::Profile)
+            .then(|| self.app.upgrade()?.read(cx).profile_folder(self.project.as_deref()))
+            .flatten();
+        (name(option), self.choice.agent.clone(), folder.unwrap_or_default())
+    }
+
+    /// The names of the list. `Err` has the text for a list that is not ready.
+    fn names(&self, option: AgentOption, cx: &gpui::App) -> Result<Vec<String>, String> {
+        if option == AgentOption::Effort {
+            return Ok(session::efforts(&self.choice.agent).iter().map(|e| e.to_string()).collect());
+        }
+        let Some(app) = self.app.upgrade() else { return Ok(Vec::new()) };
+        match app.read(cx).agent_lists.get(&self.list_key(option, cx)) {
+            Some(AgentList::Ready(names)) => Ok(names.clone()),
+            Some(AgentList::Failed(e)) => Err(e.clone()),
+            Some(AgentList::Loading) | None => Err("Reading the list…".into()),
+        }
+    }
+
+    fn set_open(&mut self, option: AgentOption, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !open {
+            if self.open == Some(option) {
+                self.open = None;
+            }
+            return cx.notify();
+        }
+        self.open = Some(option);
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.load(option, false, cx);
+        // The popover takes the focus when it opens.
+        cx.defer_in(window, |this, window, cx| this.search.update(cx, |s, cx| s.focus(window, cx)));
+        cx.notify();
+    }
+
+    fn load(&mut self, option: AgentOption, again: bool, cx: &mut Context<Self>) {
+        if option != AgentOption::Effort {
+            let key = self.list_key(option, cx);
+            let _ = self.app.update(cx, |app, cx| app.load_agent_list(key, again, cx));
+        }
+    }
+
+    /// The button of one option, with its list.
+    fn option_button(&self, option: AgentOption, default: &str, cx: &mut Context<Self>) -> AnyElement {
+        let current = value(&self.choice, option);
+        let what = name(option);
+        let label = match (current.is_empty(), default.is_empty()) {
+            (false, _) => format!("{}{}: {current}", what[..1].to_uppercase(), &what[1..]),
+            (true, false) => format!("Default {what}: {default}"),
+            (true, true) if option == AgentOption::Profile => "No profile".into(),
+            (true, true) => format!("Default {what}"),
+        };
+        let icon = match option {
+            AgentOption::Profile => Lucide::CircleUser,
+            AgentOption::Model => Lucide::Bot,
+            AgentOption::Effort => Lucide::Gauge,
+        };
+        let muted = cx.theme().muted_foreground;
+        let trigger = Button::new(what).outline().small().child(
+            h_flex()
+                .gap_1p5()
+                .min_w_0()
+                .when(current.is_empty(), |d| d.text_color(muted))
+                .child(Icon::new(icon).xsmall())
+                .child(div().max_w(px(230.)).truncate().child(label))
+                .child(Icon::new(IconName::ChevronDown).xsmall()),
+        );
+        let (weak, list) = (cx.weak_entity(), cx.weak_entity());
+        Popover::new(("agent-option", option as usize))
+            .p_1()
+            .open(self.open == Some(option))
+            .on_open_change(move |open, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.set_open(option, *open, window, cx));
+            })
+            .trigger(trigger)
+            .content(move |_, _, cx| {
+                list.update(cx, |this, cx| this.render_list(option, cx)).unwrap_or_else(|_| div().into_any_element())
+            })
+            .into_any_element()
+    }
+
+    fn render_list(&self, option: AgentOption, cx: &mut Context<Self>) -> AnyElement {
+        let text = self.search.read(cx).value().trim().to_string();
+        let current = value(&self.choice, option).clone();
+        let muted = cx.theme().muted_foreground;
+        let note = |text: String| div().px_2().py_1().text_xs().text_color(muted).child(text).into_any_element();
+        let row = |i: usize, label: String, picked: String, on: bool, cx: &mut Context<Self>| {
+            Button::new(("agent-value", i))
+                .ghost()
+                .small()
+                .w_full()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .when(on, |d| d.child(Icon::new(IconName::Check).xsmall())),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.pick(option, picked.clone(), cx)))
+                .into_any_element()
+        };
+        let mut items = Vec::new();
+        if text.is_empty() {
+            let label = if option == AgentOption::Profile { "No profile" } else { "Default" };
+            items.push(row(0, label.into(), String::new(), current.is_empty(), cx));
+        }
+        let names = self.names(option, cx);
+        let known = names.as_ref().is_ok_and(|n| n.contains(&text));
+        if !text.is_empty() && !known {
+            items.push(row(1, format!("Use “{text}”"), text.clone(), false, cx));
+        }
+        match names {
+            Ok(names) => {
+                let found = matches(&names, &text);
+                for (i, n) in found.iter().take(SHOWN).enumerate() {
+                    items.push(row(i + 2, n.clone(), n.clone(), *n == current, cx));
+                }
+                if found.len() > SHOWN {
+                    items.push(note(format!("{} more. Write a part of the name.", found.len() - SHOWN)));
+                }
+                if names.is_empty() {
+                    items.push(note("No list. Write the name that the CLI knows.".into()));
+                }
+            }
+            Err(e) => items.push(note(e)),
+        }
+        let again = (option != AgentOption::Effort).then(|| {
+            Button::new("agent-list-again")
+                .icon(Icon::new(Lucide::RefreshCw))
+                .ghost()
+                .small()
+                .tooltip("Read the list again")
+                .on_click(cx.listener(move |this, _, _, cx| this.load(option, true, cx)))
+        });
+        v_flex()
+            .w(px(320.))
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.search).small()))
+                    .children(again),
+            )
+            .child(v_flex().id("agent-values").max_h(px(280.)).overflow_y_scroll().children(items))
+            .into_any_element()
+    }
+
+    fn agent_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let app = self.app.upgrade()?;
+        let app = app.read(cx);
+        let current = self.choice.agent.clone();
+        let mut options = app.agent_options(&current);
+        let empty = match self.menu {
+            AgentMenu::Fixed => return None,
+            AgentMenu::Agents => None,
+            AgentMenu::OrEmpty(name) => Some(name.to_string()),
+        };
+        let label = match &empty {
+            Some(name) if current.is_empty() => name.clone(),
+            _ => app.agent_label(&current),
+        };
+        if let Some(name) = empty {
+            options.insert(0, (name, String::new()));
+        }
+        let weak = cx.weak_entity();
+        let button = Button::new("agent")
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .child(Icon::new(Lucide::SquareTerminal).xsmall())
+                    .child(label)
+                    .child(Icon::new(IconName::ChevronDown).xsmall()),
+            )
+            .outline()
+            .small()
+            .dropdown_menu(move |mut menu, _, _| {
+                for (label, value) in options.clone() {
+                    let weak = weak.clone();
+                    let item = PopupMenuItem::new(label).checked(value == current);
+                    menu = menu.item(item.on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| this.pick_agent(value.clone(), cx));
+                    }));
+                }
+                menu
+            });
+        Some(button.into_any_element())
+    }
+}
+
+impl Render for AgentPicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let row = h_flex().w_full().gap_1p5().flex_wrap();
+        let Some(app) = self.app.upgrade() else { return row };
+        let app = app.read(cx);
+        let agent = self.choice.agent.clone();
+        let config = &app.config;
+        let default = match self.menu {
+            AgentMenu::Fixed => self.choice.clone(),
+            _ => config.resolve(self.choice.clone(), self.mode.unwrap_or(RunMode::Headless)),
+        };
+        // An empty agent has no options: its defaults are in Settings.
+        let shown: Vec<AgentOption> = [AgentOption::Profile, AgentOption::Model, AgentOption::Effort]
+            .into_iter()
+            .filter(|o| !agent.is_empty() && config.takes(&agent, *o, self.mode))
+            .collect();
+        let only_headless = !agent.is_empty()
+            && !shown.contains(&AgentOption::Effort)
+            && config.takes(&agent, AgentOption::Effort, None);
+        row.children(self.agent_button(cx))
+            .children(shown.into_iter().map(|o| self.option_button(o, value(&default, o), cx)).collect::<Vec<_>>())
+            .when(only_headless, |d| {
+                let muted = cx.theme().muted_foreground;
+                d.child(div().text_xs().text_color(muted).child("The effort works only headless."))
+            })
+    }
+}
+
+impl KartaroApp {
+    /// The folder where a CLI looks for the profiles of a project.
+    fn profile_folder(&self, project: Option<&str>) -> Option<PathBuf> {
+        let repo = project.and_then(|key| self.svc.repo_path(key).ok().flatten());
+        repo.or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+    }
+
+    /// Asks the CLI for its names in the background. A list that is known stays, unless `again`.
+    pub(super) fn load_agent_list(&mut self, key: AgentListKey, again: bool, cx: &mut Context<Self>) {
+        match self.agent_lists.get(&key) {
+            Some(AgentList::Loading) => return,
+            Some(AgentList::Ready(_)) if !again => return,
+            _ => {}
+        }
+        self.agent_lists.insert(key.clone(), AgentList::Loading);
+        let config = self.config.clone();
+        cx.spawn(async move |this, cx| {
+            let (what, bin, folder) = key.clone();
+            let job = async move {
+                if what == name(AgentOption::Profile) {
+                    models::profiles(&bin, &folder)
+                } else {
+                    models::models(&config, &bin)
+                }
+            };
+            let result = cx.background_spawn(job).await;
+            let _ = this.update(cx, |this, cx| {
+                let list = match result {
+                    Ok(names) => AgentList::Ready(names),
+                    Err(e) => AgentList::Failed(e.to_string()),
+                };
+                this.agent_lists.insert(key, list);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_search_needs_all_the_words() {
+        let names = ["openai/gpt-6", "anthropic/claude-opus", "opencode/opus-free"].map(String::from);
+        assert_eq!(matches(&names, "OPUS claude"), ["anthropic/claude-opus"]);
+        assert_eq!(matches(&names, "").len(), 3);
+        assert!(matches(&names, "x").is_empty());
+    }
+}

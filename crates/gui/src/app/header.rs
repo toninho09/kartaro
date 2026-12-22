@@ -299,7 +299,7 @@ impl KartaroApp {
                         )
                     })
             });
-        title_bar().pl(px(14.)).pr(px(10.)).child(div().relative().flex_1().h_full().child(row))
+        title_bar(div().relative().flex_1().h_full().child(row)).pl(px(14.)).pr(px(10.))
     }
 
     pub(super) fn render_toast(

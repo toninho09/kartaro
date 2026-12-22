@@ -112,6 +112,8 @@ pub struct TerminalSession {
     pub project: Option<String>,
     /// The plan that the agent makes in this terminal (P-35).
     pub plan: Option<i64>,
+    /// The saved conversation of "Run agent" that runs here (P-45).
+    pub conversation: Option<i64>,
     /// The title that the program sets (OSC 0 or 2).
     pub program_title: Option<String>,
     /// The program rang the bell. Input of the user or a click on the item clears it (G-88).
@@ -190,6 +192,7 @@ impl TerminalSession {
             reference: None,
             project: None,
             plan: None,
+            conversation: None,
             program_title: None,
             bell: false,
             visible: false,

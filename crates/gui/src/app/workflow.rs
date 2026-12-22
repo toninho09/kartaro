@@ -12,7 +12,7 @@ use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::Config;
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart};
-use kartaro_core::{Actor, AgentChoice, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
+use kartaro_core::{Actor, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
 
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::{notify, theme};
@@ -61,7 +61,7 @@ impl Worker {
 
 /// The label of a run, for example `review by claude: running`.
 pub(super) fn run_text(run: &Run) -> String {
-    let agent = AgentChoice { agent: run.agent.clone(), model: run.model.clone() }.text();
+    let agent = run.choice.text();
     let mut text = format!("{} by {}: {}", run.rule.as_str(), agent, run.state.as_str());
     if let Some(verdict) = run.verdict {
         text += &format!(" ({})", verdict.as_str());
@@ -140,7 +140,7 @@ impl KartaroApp {
 
     /// Opens the terminal of a run. It does not open a dialog and does not take the focus.
     fn open_run_terminal(&mut self, (run, program): TerminalStart, cx: &mut Context<Self>) {
-        let title = format!("{} {}", run.agent, run.reference);
+        let title = format!("{} {}", run.choice.agent, run.reference);
         let folder = run.folder.clone().unwrap_or_else(|| "/".into());
         let agent = (run.project.clone(), Some(run.reference.clone()));
         if self.start_terminal(title, Path::new(&folder), Some(program), Some(agent), cx).is_none() {
@@ -158,7 +158,7 @@ impl KartaroApp {
             && self.config.gui.notifications
         {
             for run in runs.iter().filter(|r| r.state == RunState::Failed && !old.contains(&r.id)) {
-                notify::send(format!("{} failed on {}", run.agent, run.reference), run.reason.clone());
+                notify::send(format!("{} failed on {}", run.choice.agent, run.reference), run.reason.clone());
             }
         }
         self.board_runs = runs.into_iter().map(|r| (r.task_id, r)).collect();

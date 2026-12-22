@@ -15,7 +15,7 @@ use crate::app::KartaroApp;
 /// The name of a prompt and the text that tells when Kartaro uses it.
 fn describe(kind: PromptKind) -> (&'static str, &'static str) {
     match kind {
-        PromptKind::Task => ("Work on a card", "For \"Run agent\" and \"Send to agent\". {ref} is the card."),
+        PromptKind::Task => ("Work on a card", "For \"Run agent\" and \"Copy prompt for\". {ref} is the card."),
         PromptKind::Work => ("Author", "For a new card in Todo. {ref} is the card."),
         PromptKind::Changes => ("Changes", "For a card that comes back from Review. {ref} is the card."),
         PromptKind::Review => (

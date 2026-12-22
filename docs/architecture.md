@@ -123,7 +123,7 @@ floating_x = 200.0                              # position of the floating card 
 floating_y = 120.0
 last_view = "project:api"                       # project:<key>, waiting or my-tasks
 sounds = false                                  # system sounds for agent events (G-42)
-celebrations = true                             # confetti when a move empties the review column (G-52)
+celebrations = false                            # confetti when a move empties the review column (G-52, G-117)
 activity_seen_at = 1766000000                   # time the user last opened the activity bell (G-44)
 
 [gui.columns]
@@ -132,7 +132,7 @@ api = ["backlog", "todo", "doing"]              # visible columns of project `ap
 [prompts]                                       # default prompts that the user changed (G-112)
 task = "Work on {ref} in Kartaro. Answer in Portuguese."
 
-[agent_prompts]                                 # prompt per agent for "Send to agent" (G-46)
+[agent_prompts]                                 # prompt per agent for "Copy prompt for" (G-46)
 pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 ```
 

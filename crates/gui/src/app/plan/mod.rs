@@ -33,8 +33,9 @@ pub(super) use page::{PlanPage, PlanTab};
 impl KartaroApp {
     fn start_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.goal_form else { return };
-        let (project, agent, goal) = (form.project.clone(), form.agent.clone(), form.goal.read(cx).value().to_string());
-        match self.try_write(cx, |svc| svc.start_plan(&Actor::Human, &project, &goal, &agent)) {
+        let (project, goal) = (form.project.clone(), form.goal.read(cx).value().to_string());
+        let choice = self.config.resolve(form.picker.read(cx).choice.clone(), RunMode::Kartaro);
+        match self.try_write(cx, |svc| svc.start_plan(&Actor::Human, &project, &goal, choice)) {
             Ok(plan) => {
                 self.goal_form = None;
                 window.close_dialog(cx);
@@ -69,13 +70,15 @@ impl KartaroApp {
         let repo = self.svc.repo_path(&plan.project).map_err(|e| e.to_string())?;
         let repo = repo.ok_or("The repository folder does not exist.")?;
         let mode = RunMode::Kartaro;
-        let template = self.config.command_for(&plan.agent, mode);
+        let agent = &plan.choice.agent;
+        let template =
+            session::with_choice(&self.config.command_for(agent, mode), &plan.choice).map_err(|e| e.to_string())?;
         let owner = SessionOwner::Plan(plan.id);
-        let template = session::prepare(&mut self.svc, owner, &plan.agent, &template, mode, &repo, resume)
-            .map_err(|e| e.to_string())?;
+        let template =
+            session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume).map_err(|e| e.to_string())?;
         let request = run::RunRequest {
             reference: &format!("{}-plan-{}", plan.project, plan.id),
-            bin: &plan.agent,
+            bin: agent,
             mode,
             template: &template,
             prompt: &plan::prompt(self.config.prompt(prompt), plan),
@@ -83,10 +86,11 @@ impl KartaroApp {
             runs: &db::home_dir().join("runs"),
             exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
             terminal: self.config.gui.terminal_app,
+            session: None,
         };
         let started = run::start(&request).map_err(|e| e.to_string())?;
         let program = ("/bin/sh".to_string(), vec![started.script.to_string_lossy().to_string()]);
-        let title = format!("{} plan {}", plan.agent, plan.project);
+        let title = format!("{agent} plan {}", plan.project);
         let id = self.start_terminal(title, &repo, Some(program), Some((plan.project.clone(), None)), cx);
         if let Some(session) = self.terminals.iter().find(|t| Some(t.read(cx).id) == id) {
             session.update(cx, |s, _| s.plan = Some(plan.id));

@@ -210,6 +210,7 @@ mod tests {
             runs: Vec::new(),
             plan: None,
             spent: Default::default(),
+            conversation: None,
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -237,6 +238,7 @@ mod tests {
             runs: Vec::new(),
             plan: None,
             spent: Default::default(),
+            conversation: None,
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -255,6 +257,7 @@ mod tests {
             runs: Vec::new(),
             plan: None,
             spent: Default::default(),
+            conversation: None,
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -299,6 +302,7 @@ mod tests {
             runs: Vec::new(),
             plan: None,
             spent: Default::default(),
+            conversation: None,
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -343,6 +347,7 @@ mod tests {
             runs: Vec::new(),
             plan: None,
             spent: Default::default(),
+            conversation: None,
             logs: vec![kartaro_core::WorkLogEntry {
                 id: 1,
                 author_kind: "agent".into(),

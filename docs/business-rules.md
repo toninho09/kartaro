@@ -207,24 +207,51 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | `failed` | The process ended before that. The run does not start again alone. Only a human starts it again. |
 | `cancelled` | The human stopped the run or moved the card out of its column. A headless process stops. A terminal stays open. |
 
-**Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs and the plans.
+**Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs, the plans and "Run agent".
 
 - A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`.
-- Claude Code and Pi: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI and Codex: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
+- Claude Code, Pi and Cursor CLI: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI and Codex: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
 - Gemini CLI, a custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
 - When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.
 - A failed plan continues in the same way, with the prompt `plan_continue`. "Ask for changes" with a closed terminal also continues the conversation.
+- "Run agent" on a task saves its conversation too (P-45), in all the modes. When the agent ends, the task shows "Continue". It opens the conversation in a terminal in Kartaro with no prompt, in the folder of the first start and with the current defaults of the CLI. A task keeps only its last conversation of "Run agent". The script of the run calls `kartaro session-end <id>` at the end. A closed terminal stops the script and the agent before this call. Then the GUI saves the end, or the dispatcher does it when the process in `runs/session-<id>.pid` does not run. "Run agent" of a project saves nothing.
 
-**Agent of a card** (P-41). `Workflow::agent_for` selects the agent and the model of a new run:
+**Agent of a card** (P-41). `Workflow::agent_for` selects the agent and its options (profile, model, effort) of a new run:
 
 1. The agent that the human selected on the card.
 2. The first row of "Agents by card" whose tag and priority match. A card with no priority is P2.
-3. The agent and the model of the rule.
+3. The agent of the rule.
 
-- The rule `review` always uses its own agent and model.
+- The rule `review` always uses its own agent and options.
 - Only a human changes these values. An existing run keeps its agent, also after "Start over".
-- A project has at most 20 rows. A row needs a tag or a priority. A model is one word.
-- Kartaro gives the model with `--model`. It replaces a model in the command. When the command does not start with the CLI, or the agent is a custom one, a run with a model fails with the reason.
+- A project has at most 20 rows. A row needs a tag or a priority. A model, an effort and a profile are one word each.
+
+**Defaults of the agents** (P-44). `config.toml` has the default agent and, for each CLI, a profile, a model and an effort. `Config::resolve` fills the empty parts at the start of a run, a plan or "Run agent":
+
+1. An empty agent becomes the default agent. A hidden or missing default agent becomes the first visible agent.
+2. A choice with a profile gets no default, because the profile can have its own model.
+3. In a choice without a profile, an empty model and an empty effort get the defaults of the CLI. The default profile applies only when the profile, the model and the effort are all empty.
+4. A value that stays empty gives no argument: the CLI decides.
+
+- A run and a plan save the result. A later change of the defaults does not change them, also after "Continue" and "Start over".
+- A **profile** is an agent that the user made in the CLI, for example the agent `review` of OpenCode. Claude Code, Antigravity CLI and OpenCode have profiles. The profile needs permission for the tools of Kartaro, else a reviewer cannot send its verdict.
+- OpenCode 1 starts a different agent when it does not know the profile or when it is a subagent. A workflow run then fails with the reason. OpenCode 2 gives its own error.
+
+`with_choice` in `crates/core/src/session.rs` puts the options in the command. An option replaces the same option of the command.
+
+| CLI | Profile | Model | Effort |
+|---|---|---|---|
+| Claude Code, Antigravity CLI | `--agent` | `--model` | `--effort` |
+| Codex | No | `--model` | `-c model_reasoning_effort=` |
+| Gemini CLI | No | `--model` | No |
+| Pi | No | `--model` | `--thinking` |
+| Cursor CLI | No | `--model` | `--model '<model>[effort=<effort>]'`; it needs a model |
+| OpenCode 1 | `--agent` | `--model` | `--variant`, only headless |
+| OpenCode 2 | `--agent` | `--model` | `--model <model>#<effort>`, only headless; it needs a model |
+
+- OpenCode updates itself, so Kartaro asks its version at each start. In a terminal, OpenCode 2 takes a profile or a model only with `opencode mini`, so Kartaro uses it then.
+- When the CLI cannot take an effort in the mode of the run, the run starts without it.
+- A command can have the fields `{agent}`, `{model}` and `{effort}`. A custom agent needs them. A field without a value, or a value that the command cannot take, stops the run with the reason.
 
 **Use** (P-40). `crates/core/src/usage.rs` reads the tokens and the cost of a conversation when its process ends, or when the card is done and the CLI stays open.
 
@@ -234,7 +261,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | Pi | Yes | Yes |
 | OpenCode | Yes, with subagents | When the model has a price |
 | Codex | Yes (not tested) | No |
-| Antigravity CLI, Gemini CLI, custom | No | No |
+| Antigravity CLI, Gemini CLI, Cursor CLI, custom | No | No |
 
 - The numbers of a continued conversation replace the old ones. "Start over" makes a new conversation, which adds to the run.
 - The work time goes from the start of the process to the end of the run. When the process died and nobody saw it, that part of the time is not known. A plan has no work time of its planner.

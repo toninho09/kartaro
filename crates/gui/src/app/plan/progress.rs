@@ -170,7 +170,7 @@ impl KartaroApp {
         let blocked = self.run_waiting.get(&t.id).cloned().or_else(|| {
             (!finished && t.waiting && !t.waits_on.is_empty()).then(|| format!("Waits for {}", t.waits_on.join(", ")))
         });
-        let agent = self.board_runs.get(&t.id).map(|r| r.agent.clone()).or_else(|| t.owner.clone());
+        let agent = self.board_runs.get(&t.id).map(|r| r.choice.agent.clone()).or_else(|| t.owner.clone());
         let reference = t.reference.clone();
         v_flex()
             .id(("plan-progress-card", t.id as u64))

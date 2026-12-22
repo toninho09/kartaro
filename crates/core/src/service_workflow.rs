@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::SessionOwner;
+use crate::config::{Config, RunMode};
 use crate::workflow::*;
 
 /// The time that a new process has to take its lock.
@@ -10,7 +11,7 @@ const START_GRACE_SECS: i64 = 30;
 const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.agent, r.mode, r.prompt, r.state, \
      r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
      EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
-     AND s.ended_at IS NOT NULL), r.model \
+     AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
@@ -23,7 +24,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         project,
         rule: RuleKind::parse(&r.get::<_, String>(4)?).map_err(bad)?,
         entry: r.get(5)?,
-        agent: r.get(6)?,
+        choice: AgentChoice { agent: r.get(6)?, model: r.get(18)?, effort: r.get(19)?, profile: r.get(20)? },
         headless: r.get::<_, String>(7)? == "headless",
         prompt: r.get(8)?,
         state: RunState::parse(&r.get::<_, String>(9)?).map_err(bad)?,
@@ -35,7 +36,6 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         started_at: r.get(15)?,
         ended_at: r.get(16)?,
         can_continue: r.get(17)?,
-        model: r.get(18)?,
     })
 }
 
@@ -237,12 +237,8 @@ impl Service {
         }
         for kind in RuleKind::ALL {
             let rule = wf.rule_mut(kind);
-            rule.agent = rule.agent.trim().into();
             rule.prompt = rule.prompt.trim().into();
-            rule.model = check_model(&rule.model)?;
-            if rule.enabled && rule.agent.is_empty() {
-                return Err(Error::Invalid(format!("the {} rule needs an agent", kind.as_str())));
-            }
+            rule.choice = std::mem::take(&mut rule.choice).cleaned()?;
         }
         if wf.routes.len() > MAX_ROUTES {
             return Err(Error::Invalid(format!("a project has at most {MAX_ROUTES} rules for the agents")));
@@ -358,8 +354,9 @@ impl Service {
     }
 
     /// Takes the run of a candidate. The check and the write are in one transaction, so two
-    /// dispatchers cannot start the same card. `None` when the card cannot start anymore.
-    pub fn claim_run(&mut self, candidate: &Candidate) -> Result<Option<Run>, Error> {
+    /// dispatchers cannot start the same card. `None` when the card cannot start anymore. A new run
+    /// keeps the agent with the defaults of `config` (P-44).
+    pub fn claim_run(&mut self, candidate: &Candidate, config: &Config) -> Result<Option<Run>, Error> {
         let tx = self.write()?;
         let project = find_project(&tx, &candidate.project)?;
         let wf = load_workflow(&tx, project.id)?;
@@ -375,18 +372,23 @@ impl Service {
             None => {
                 let rule = wf.rule(candidate.rule);
                 let choice = wf.agent_for(&load_task(&tx, candidate.task_id)?, candidate.rule);
+                let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
+                let choice = config.resolve(choice, mode);
                 tx.execute(
-                    "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8)",
+                    "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at,
+                       effort, profile)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10)",
                     params![
                         candidate.task_id,
                         candidate.rule.as_str(),
                         candidate.entry,
                         choice.agent,
                         choice.model,
-                        if rule.headless { "headless" } else { "kartaro" },
+                        mode.as_str(),
                         rule.prompt,
-                        ts
+                        ts,
+                        choice.effort,
+                        choice.profile
                     ],
                 )?;
                 tx.last_insert_rowid()

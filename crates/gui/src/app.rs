@@ -2,6 +2,7 @@
 
 mod actions;
 mod activity;
+mod agent_picker;
 mod agents;
 #[cfg(target_os = "macos")]
 pub(crate) mod answer_window;
@@ -30,6 +31,7 @@ mod sidebar;
 mod terminals;
 mod undo;
 mod views;
+mod window_buttons;
 mod workflow;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -49,11 +51,13 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::{
-    ActivityItem, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState, db, now,
+    ActivityItem, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState,
+    TaskUpdate, db, now,
 };
 
 use crate::theme::px;
 use crate::{RunOptions, notify, theme};
+use agent_picker::{AgentList, AgentListKey, AgentMenu, AgentPicked, AgentPicker};
 use bench::{Bench, ms};
 use filter_box::{Suggestions, autocomplete_key};
 use palette::PaletteState;
@@ -137,6 +141,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         // the shell, for completion.
         KeyBinding::new("tab", gpui::NoAction, Some("Terminal")),
         KeyBinding::new("shift-tab", gpui::NoAction, Some("Terminal")),
+        // A dialog binds enter to its confirm action. The terminal of a task is in a dialog (G-90).
+        KeyBinding::new("enter", gpui::NoAction, Some("Terminal")),
         // gpui-component also binds cmd-c. The terminal copies its own selection.
         KeyBinding::new("cmd-c", gpui::NoAction, Some("Terminal")),
         KeyBinding::new(secondary!("shift-s"), Screenshot, None),
@@ -155,10 +161,14 @@ fn title_bar_height() -> gpui::Pixels {
     px(34.).max(gpui::px(34.))
 }
 
-/// The title bar of the main area. On Linux it draws the window buttons, and its close button
+/// The title bar of the main area with `content`. On Linux it draws the window buttons, and its close button
 /// does the same as the close request of the system (G-95).
-fn title_bar() -> TitleBar {
-    TitleBar::new().h(title_bar_height()).on_close_window(|_, _, cx| cx.defer(crate::menubar::close_main))
+fn title_bar(content: impl IntoElement) -> TitleBar {
+    TitleBar::new()
+        .h(title_bar_height())
+        .on_close_window(|_, _, cx| cx.defer(crate::menubar::close_main))
+        .child(content)
+        .child(window_buttons::MissingButtons)
 }
 
 /// The state of the "New card" dialog. The text fields are the task fields of `KartaroApp`.
@@ -277,8 +287,14 @@ pub struct KartaroApp {
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
     tags_input: Entity<InputState>,
-    /// The model of the agent of the open card (P-41).
-    model_input: Entity<InputState>,
+    /// The agent of the open card (P-41).
+    card_picker: Entity<AgentPicker>,
+    /// The models and the profiles that the agent CLIs gave (P-44).
+    agent_lists: HashMap<AgentListKey, AgentList>,
+    /// The defaults of each CLI in Settings → Agents (P-44).
+    default_pickers: Vec<(String, Entity<AgentPicker>)>,
+    /// The models of the custom agent, separated by commas.
+    custom_models_input: Entity<InputState>,
     /// The open card shows its agent.
     detail_agent: bool,
     waits_input: Entity<InputState>,
@@ -389,7 +405,7 @@ pub struct KartaroApp {
     settings_return: bool,
     terminal_font_input: Entity<InputState>,
     terminal_idle_input: Entity<InputState>,
-    /// One prompt field per agent of the board for "Send to agent" (G-46).
+    /// One prompt field per agent of the board for "Copy prompt for" (G-46).
     prompt_inputs: Vec<(String, Entity<InputState>)>,
     /// The fields of the default prompts, in the order of `PromptKind::ALL` (G-112).
     default_prompt_inputs: Vec<Entity<TextareaState>>,
@@ -475,7 +491,13 @@ impl KartaroApp {
         let workflow_form = settings::WorkflowForm::new(window, cx);
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
-        let model_input = cx.new(|cx| InputState::new(window, cx).placeholder("Default model"));
+        let card_picker = AgentPicker::new(AgentMenu::OrEmpty("By the workflow"), window, cx);
+        cx.subscribe_in(&card_picker, window, |this, _, AgentPicked(choice), _, cx| {
+            let choice = (!choice.agent.is_empty()).then(|| choice.clone());
+            this.update_selected(TaskUpdate { agent: Some(choice), ..Default::default() }, cx);
+        })
+        .detach();
+        let custom_models_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example gpt-6, opus"));
         let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
         let parent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3"));
         let description =
@@ -552,7 +574,7 @@ impl KartaroApp {
                 }
             }),
         ];
-        for input in [&title_input, &tags_input, &waits_input, &parent_input, &model_input] {
+        for input in [&title_input, &tags_input, &waits_input, &parent_input] {
             subs.push(cx.subscribe_in(input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     if this.new_card.is_some() {
@@ -651,7 +673,10 @@ impl KartaroApp {
             failed_runs: None,
             title_input,
             tags_input,
-            model_input,
+            card_picker,
+            agent_lists: HashMap::new(),
+            default_pickers: Vec::new(),
+            custom_models_input,
             detail_agent: false,
             waits_input,
             parent_input,
@@ -783,6 +808,18 @@ impl KartaroApp {
             // The dialogs need the window root, so open them after the first frame.
             cx.defer_in(window, move |this, window, cx| match target.as_str() {
                 "settings" => this.open_settings(window, cx),
+                "settings-agents" => this.open_settings_agents(window, cx),
+                "workflow" => {
+                    if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
+                        this.open_project_settings(&key, window, cx);
+                        this.settings_page = settings::SettingsPage::Workflow;
+                    }
+                }
+                "plan" => {
+                    if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
+                        this.open_plan_goal(&key, window, cx);
+                    }
+                }
                 "new-project" => this.show_project_form(window, cx),
                 "new-card" => this.open_new_card(Status::Todo, None, window, cx),
                 "help" => this.open_help(window, cx),
@@ -1221,7 +1258,10 @@ fn save_screenshot(window: &Window, path: &Path) -> anyhow::Result<()> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
+        #[cfg(not(target_os = "linux"))]
         window.render_to_image()?.save(path)?;
+        #[cfg(target_os = "linux")]
+        crate::x11_shot::save(window, path)?;
         Ok(())
     }
     #[cfg(not(feature = "screenshot"))]
@@ -1362,5 +1402,23 @@ mod binding_tests {
     #[test]
     fn all_bindings_parse() {
         assert!(!super::bindings().is_empty());
+    }
+
+    /// The keys that a dialog or the window binds must go to the program of the terminal.
+    #[test]
+    fn a_terminal_in_a_dialog_gets_its_keys() {
+        use gpui::{KeyBinding, KeyContext, Keymap, Keystroke};
+        let mut keymap = Keymap::default();
+        // The bindings of gpui-component come first.
+        keymap.add_bindings(["enter", "escape"].map(|k| KeyBinding::new(k, super::Close, Some("Dialog"))));
+        keymap.add_bindings(super::bindings());
+        let context = |names: &[&str]| names.iter().map(|n| KeyContext::parse(n).unwrap()).collect::<Vec<_>>();
+        for key in ["enter", "escape", "tab", "shift-tab"] {
+            let key = [Keystroke::parse(key).unwrap()];
+            let found = |names: &[&str]| keymap.bindings_for_input(&key, &context(names)).0.len();
+            assert_eq!(found(&["Dialog", "TaskDialog", "Terminal"]), 0, "{key:?}");
+        }
+        let enter = [Keystroke::parse("enter").unwrap()];
+        assert_eq!(keymap.bindings_for_input(&enter, &context(&["Dialog", "TaskDialog"])).0.len(), 1);
     }
 }

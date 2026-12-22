@@ -512,6 +512,9 @@ pub struct TaskDetail {
     pub plan: Option<crate::plan::PlanContext>,
     /// The time and the tokens of each run, by the ID of the run (P-40).
     pub spent: std::collections::HashMap<i64, crate::Spent>,
+    /// The last conversation of "Run agent" (P-45).
+    #[serde(skip)]
+    pub conversation: Option<crate::AgentSession>,
 }
 
 /// One item of the inbox (the "Waiting for me" feed, G-64): a task that waits for a human

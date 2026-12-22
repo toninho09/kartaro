@@ -12,7 +12,7 @@ use crate::config::{self, Config};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
 use crate::session::{self, SessionOwner, Stores};
-use crate::{Actor, Candidate, Concurrency, Error, Run, RunState, Service, merge, merge_check, worktree};
+use crate::{Actor, Candidate, Concurrency, Error, Run, RunState, Service, merge, merge_check, models, worktree};
 
 /// The files of the runs: `<home>/runs`.
 pub struct Dispatcher {
@@ -41,7 +41,16 @@ impl Dispatcher {
         let runs = runs_dir(&self.home);
         svc.settle_runs(|id| alive(&runs, id))?;
         for s in svc.unfinished_sessions()? {
-            let SessionOwner::Run(id) = s.owner else { continue };
+            let id = match s.owner {
+                SessionOwner::Run(id) => id,
+                SessionOwner::Task(_) => {
+                    if !run::session_alive(&runs, s.id, s.started_at) {
+                        session::finish(svc, &Stores::from_env(), &s, None)?;
+                    }
+                    continue;
+                }
+                SessionOwner::Plan(_) => continue,
+            };
             let run = svc.run(id)?;
             let end = run.ended_at.filter(|end| *end >= s.started_at);
             if !alive(&runs, id) {
@@ -63,7 +72,7 @@ impl Dispatcher {
             }
             // Each start changes the slots, so the list is read again after it.
             while let Some(candidate) = self.next(svc, &project.key)? {
-                let Some(run) = svc.claim_run(&candidate)? else { break };
+                let Some(run) = svc.claim_run(&candidate, config)? else { break };
                 match self.start(svc, config, &run, &candidate) {
                     Ok(program) => started.push((svc.run(run.id)?, program)),
                     Err(e) => svc.end_run(run.id, &e.to_string())?,
@@ -110,9 +119,9 @@ impl Dispatcher {
         let owner = SessionOwner::Run(run.id);
         // The answer of the human or "Continue": the agent keeps its conversation when it has one.
         let resume = candidate.resume.is_some() && run.can_continue;
-        let template = config.command_for(&run.agent, run.mode());
-        let template = session::with_model(&run.agent, &template, &run.model)?;
-        let template = session::prepare(svc, owner, &run.agent, &template, run.mode(), &folder, resume)?;
+        let agent = &run.choice.agent;
+        let template = session::with_choice(&config.command_for(agent, run.mode()), &run.choice)?;
+        let template = session::prepare(svc, owner, agent, &template, run.mode(), &folder, resume)?;
         let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
         let text = if resume { config.prompt(PromptKind::Continue) } else { own };
         let mut prompt = config::fill_prompt(text, &run.reference);
@@ -122,7 +131,7 @@ impl Dispatcher {
         }
         let request = RunRequest {
             reference: &run.reference,
-            bin: &run.agent,
+            bin: agent,
             mode: run.mode(),
             template: &template,
             prompt: &prompt,
@@ -130,6 +139,7 @@ impl Dispatcher {
             runs: &runs,
             exe: &self.exe,
             terminal: config.gui.terminal_app,
+            session: None,
         };
         std::fs::write(script(&runs, run.id), run::script_text(&request, None)).map_err(io)?;
         let program = (self.exe.to_string_lossy().to_string(), vec!["run-exec".to_string(), run.id.to_string()]);
@@ -297,7 +307,9 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
         // The agent has its own process group, so a cancel stops its children too.
         command.stdin(Stdio::null()).stdout(log).stderr(errors).process_group(0);
     }
-    let result = command.spawn().and_then(|mut child| {
+    let folder = run.folder.as_ref().map(PathBuf::from).unwrap_or_default();
+    let known = models::check_profile(&run.choice, &folder).map_err(std::io::Error::other);
+    let result = known.and_then(|_| command.spawn()).and_then(|mut child| {
         if !run.headless {
             return child.wait();
         }

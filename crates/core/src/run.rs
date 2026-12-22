@@ -29,6 +29,8 @@ pub struct RunRequest<'a> {
     /// The `kartaro` binary. A headless run calls `kartaro log` at the end.
     pub exe: &'a Path,
     pub terminal: TerminalApp,
+    /// The conversation of "Run agent" (P-45). The script saves its end.
+    pub session: Option<i64>,
 }
 
 /// The files of a start.
@@ -59,6 +61,30 @@ pub fn command_line(template: &str, prompt: &str) -> String {
     words.join(" ")
 }
 
+/// The process ID of the script of a conversation of "Run agent" (P-45).
+fn pid_file(runs: &Path, session: i64) -> PathBuf {
+    runs.join(format!("session-{session}.pid"))
+}
+
+/// The time that a terminal app has to start the script.
+const START_SECS: i64 = 60;
+
+/// `true` while the script of the conversation `session` runs. A closed terminal stops the script
+/// before it can save the end, so the dispatcher asks here.
+pub(crate) fn session_alive(runs: &Path, session: i64, started_at: i64) -> bool {
+    let file = pid_file(runs, session);
+    let Ok(pid) = std::fs::read_to_string(&file) else { return crate::now() - started_at < START_SECS };
+    // The system can give the ID to another process, so look at the command too.
+    let alive = Command::new("ps")
+        .args(["-o", "args=", "-p", pid.trim()])
+        .output()
+        .map_or(true, |out| String::from_utf8_lossy(&out.stdout).contains(&*runs.to_string_lossy()));
+    if !alive {
+        let _ = std::fs::remove_file(&file);
+    }
+    alive
+}
+
 /// The text of the script that runs the agent.
 pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
     let mut text = String::from("#!/bin/sh\n");
@@ -68,6 +94,11 @@ pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
         text += &format!("export KARTARO_HOME={}\n", quote(&home.to_string_lossy()));
     }
     text += &format!("cd {} || exit 1\n", quote(&req.repo.to_string_lossy()));
+    // Do not trap a signal here: a closed terminal must stop the script and the agent.
+    let pid_file = req.session.map(|id| quote(&pid_file(req.runs, id).to_string_lossy()));
+    if let Some(file) = &pid_file {
+        text += &format!("echo $$ > {file}\n");
+    }
     let command = command_line(req.template, req.prompt);
     match log {
         None => text += &format!("{command}\n"),
@@ -83,6 +114,10 @@ pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
                 end.replace('"', "\\\"")
             );
         }
+    }
+    if let (Some(id), Some(file)) = (req.session, pid_file) {
+        text += &format!("rm -f {file}\n");
+        text += &format!("{} session-end {id} > /dev/null 2>&1\n", quote(&req.exe.to_string_lossy()));
     }
     text
 }
@@ -252,7 +287,42 @@ mod tests {
             runs,
             exe: Path::new("/Applications/Kartaro.app/Contents/MacOS/kartaro"),
             terminal: TerminalApp::Terminal,
+            session: None,
         }
+    }
+
+    #[test]
+    fn the_script_saves_the_end_of_a_conversation() {
+        let dir = Path::new("/r");
+        let mut req = request(RunMode::Kartaro, dir, dir);
+        assert!(!script_text(&req, None).contains(".pid"));
+        req.session = Some(7);
+        let text = script_text(&req, None);
+        assert!(text.contains("echo $$ > /r/session-7.pid\nclaude -p "), "{text}");
+        assert!(text.ends_with("/kartaro session-end 7 > /dev/null 2>&1\n"), "{text}");
+        assert!(!text.contains("trap"), "{text}");
+    }
+
+    #[test]
+    fn a_stopped_script_is_not_alive() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-alive-{}", std::process::id()));
+        let mut req = request(RunMode::Kartaro, &dir, &dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        (req.template, req.session) = ("sleep 30", Some(7));
+        assert!(session_alive(&dir, 7, crate::now()), "the terminal opens");
+        assert!(!session_alive(&dir, 7, crate::now() - START_SECS));
+        let started = start(&req).unwrap();
+        let mut child = Command::new("/bin/sh").arg(&started.script).process_group(0).spawn().unwrap();
+        let file = pid_file(&dir, 7);
+        while std::fs::read_to_string(&file).map_or(true, |t| t.is_empty()) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(session_alive(&dir, 7, 0));
+        // The same signal as a closed terminal.
+        Command::new("kill").args(["-HUP", "--", &format!("-{}", child.id())]).status().unwrap();
+        child.wait().unwrap();
+        assert!(!session_alive(&dir, 7, 0) && !file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

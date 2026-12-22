@@ -8,14 +8,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags};
 
-use crate::config::RunMode;
-use crate::{Error, Service, connect};
+use crate::config::{AgentOption, RunMode};
+use crate::workflow::AgentChoice;
+use crate::{Error, Service, connect, models};
 
 /// What an agent works on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionOwner {
     Run(i64),
     Plan(i64),
+    /// "Run agent" of a task (P-45).
+    Task(i64),
 }
 
 /// One conversation of an agent CLI.
@@ -31,6 +34,8 @@ pub struct AgentSession {
     pub created_at: i64,
     /// The last start of the process.
     pub started_at: i64,
+    /// Kartaro does not know the end of the process.
+    pub running: bool,
 }
 
 /// A CLI creates its conversation at the first prompt. The user can need some time to trust the folder.
@@ -44,39 +49,144 @@ fn selects_session(agent: &str, words: &[&str]) -> bool {
         "opencode" => &["--session", "-s", "--continue", "-c"],
         "agy" => &["--conversation", "--resume", "-r", "--continue", "-c"],
         "codex" => &["resume", "fork"],
+        "cursor-agent" => &["--new-session-id", "--resume", "--continue"],
         _ => return true,
     };
     words.iter().any(|w| flags.contains(&w.split('=').next().unwrap_or(w)))
 }
 
-/// `true` when Kartaro can give a model to the CLI.
-pub fn takes_model(agent: &str) -> bool {
-    matches!(agent, "claude" | "codex" | "agy" | "gemini" | "opencode" | "pi")
+/// The argument of `option` for the CLI in this command. The value comes after it. `None`: the CLI has none.
+pub(crate) fn argument(agent: &str, command: &str, option: AgentOption) -> Option<&'static str> {
+    let runs = command.split(' ').any(|w| w == "run");
+    match (option, agent) {
+        (AgentOption::Model, "claude" | "codex" | "agy" | "gemini" | "opencode" | "pi" | "cursor-agent") => {
+            Some("--model")
+        }
+        // Cursor CLI has no such argument: `cursor_effort` moves the value into the model.
+        (AgentOption::Effort, "claude" | "agy" | "cursor-agent") => Some("--effort"),
+        (AgentOption::Effort, "pi") => Some("--thinking"),
+        // The terminal of OpenCode has no option for the effort.
+        (AgentOption::Effort, "opencode") if runs => Some("--variant"),
+        (AgentOption::Effort, "codex") => Some(CODEX_EFFORT),
+        (AgentOption::Profile, "claude" | "agy" | "opencode") => Some("--agent"),
+        _ => None,
+    }
 }
 
-/// The command with `--model`. It replaces the model of a command that has one. An empty model
-/// changes nothing. An error is better than a run with a different model.
-pub(crate) fn with_model(agent: &str, template: &str, model: &str) -> Result<String, Error> {
-    if model.is_empty() {
-        return Ok(template.to_string());
+/// Codex has a key of its config file for the effort: `-c model_reasoning_effort=high`.
+const CODEX_EFFORT: &str = "model_reasoning_effort";
+
+/// The efforts that the lists show for the CLI. OpenCode accepts the ones of the model.
+pub fn efforts(agent: &str) -> &'static [&'static str] {
+    match agent {
+        // Cursor CLI accepts the ones of the model.
+        "claude" | "cursor-agent" => &["low", "medium", "high", "xhigh", "max"],
+        "agy" => &["none", "low", "medium", "high", "xhigh", "max"],
+        "pi" => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "codex" => &["low", "medium", "high", "xhigh", "max"],
+        "opencode" => &["minimal", "low", "medium", "high", "xhigh", "max"],
+        "gemini" => &[],
+        _ => &["low", "medium", "high"],
     }
-    let mut words: Vec<&str> = template.trim().split(' ').collect();
-    let bin = Path::new(words[0]).file_name().unwrap_or_default();
-    if bin != agent || !takes_model(agent) {
-        return Err(Error::Invalid(format!("the command of {agent} cannot take the model {model}")));
+}
+
+/// The command with the options of `choice` (P-41, P-44). An option replaces the same option of the
+/// command, or its field, for example `{model}`. An empty option changes nothing. An error is better
+/// than a run with different options.
+pub fn with_choice(template: &str, choice: &AgentChoice) -> Result<String, Error> {
+    let command = with_options(template, choice)?;
+    if choice.agent == "opencode" && !choice.options().is_empty() && models::opencode_major() >= 2 {
+        return opencode_2(&command);
     }
-    let model = connect::quote(model);
-    let joined = format!("--model={model}");
-    if let Some(i) = words.iter().position(|w| matches!(*w, "--model" | "-m")) {
-        words.splice(i + 1..words.len().min(i + 2), [model.as_str()]);
-    } else if let Some(i) = words.iter().position(|w| w.starts_with("--model=")) {
+    if choice.agent == "cursor-agent" && !choice.effort.is_empty() {
+        return cursor_effort(&command);
+    }
+    Ok(command)
+}
+
+fn with_options(template: &str, choice: &AgentChoice) -> Result<String, Error> {
+    let mut command = template.trim().to_string();
+    // Each option goes to the same place, so the last one comes first in the command.
+    for (option, name, value) in [
+        (AgentOption::Effort, "effort", &choice.effort),
+        (AgentOption::Model, "model", &choice.model),
+        (AgentOption::Profile, "agent profile", &choice.profile),
+    ] {
+        let agent = &choice.agent;
+        if command.contains(option.field()) {
+            if value.is_empty() {
+                return Err(Error::Invalid(format!("the command of {agent} needs a value for {}", option.field())));
+            }
+            command = command.replace(option.field(), &connect::quote(value));
+        } else if !value.is_empty() {
+            let bin = Path::new(command.split(' ').next().unwrap_or_default()).file_name().unwrap_or_default();
+            let argument = argument(agent, &command, option).filter(|_| bin == agent.as_str());
+            let Some(argument) = argument else {
+                return Err(Error::Invalid(format!("the command of {agent} cannot take the {name} {value}")));
+            };
+            command = with_argument(&command, argument, &connect::quote(value));
+        }
+    }
+    Ok(command)
+}
+
+/// The command for OpenCode 2 from the command for OpenCode 1. In the version 2, the full terminal
+/// takes no profile and no model, but `opencode mini` does. The effort is a part of the model.
+pub(crate) fn opencode_2(command: &str) -> Result<String, Error> {
+    let mut words: Vec<String> = command.split(' ').map(String::from).collect();
+    if let Some(i) = words.iter().position(|w| w == "--variant") {
+        let effort = words.drain(i..words.len().min(i + 2)).next_back().unwrap_or_default();
+        let model = words.iter().position(|w| w == "--model" || w == "-m").and_then(|i| words.get_mut(i + 1));
+        let Some(model) = model else {
+            return Err(Error::Invalid(format!("OpenCode 2 needs a model for the effort {effort}")));
+        };
+        *model = connect::quote(&format!("{}#{effort}", model.trim_matches('\'')));
+    }
+    let subcommand = words.get(1).is_some_and(|w| matches!(w.as_str(), "run" | "mini"));
+    if !subcommand && words.iter().any(|w| matches!(w.as_str(), "--agent" | "--model" | "-m")) {
+        words.insert(1, "mini".into());
+    }
+    Ok(words.join(" "))
+}
+
+/// The command for Cursor CLI: the effort is a parameter of the model, for example `'gpt-5[effort=high]'`.
+fn cursor_effort(command: &str) -> Result<String, Error> {
+    let mut words: Vec<String> = command.split(' ').map(String::from).collect();
+    // The command has a field for the effort.
+    let Some(i) = words.iter().position(|w| w == "--effort") else { return Ok(command.to_string()) };
+    let effort = words.drain(i..words.len().min(i + 2)).next_back().unwrap_or_default();
+    let (at, start) = match words.iter().position(|w| w == "--model") {
+        Some(i) => (i + 1, ""),
+        None => (words.iter().position(|w| w.starts_with("--model=")).unwrap_or(words.len()), "--model="),
+    };
+    let Some(word) = words.get_mut(at) else {
+        return Err(Error::Invalid(format!("Cursor CLI needs a model for the effort {effort}")));
+    };
+    let model = word[start.len()..].trim_matches('\'');
+    let (name, old) = model.trim_end_matches(']').split_once('[').unwrap_or((model, ""));
+    let mut options: Vec<&str> = old.split(',').filter(|o| !o.is_empty() && !o.starts_with("effort=")).collect();
+    let new = format!("effort={effort}");
+    options.push(&new);
+    *word = format!("{start}{}", connect::quote(&format!("{name}[{}]", options.join(","))));
+    Ok(words.join(" "))
+}
+
+/// The command with `argument` and its quoted value.
+fn with_argument(command: &str, argument: &str, value: &str) -> String {
+    let mut words: Vec<&str> = command.split(' ').collect();
+    let joined = format!("{argument}={value}");
+    let prefix = format!("{argument}=");
+    if let Some(i) = words.iter().position(|w| w.starts_with(&prefix)) {
         words[i] = &joined;
+    } else if let Some(i) = words.iter().position(|w| *w == argument || argument == "--model" && *w == "-m") {
+        words.splice(i + 1..words.len().min(i + 2), [value]);
     } else {
         // The subcommand has its own options.
         let at = if words.get(1).is_some_and(|w| matches!(*w, "run" | "exec")) { 2 } else { 1 };
-        words.splice(at..at, ["--model", &model]);
+        let new = if argument == CODEX_EFFORT { ["-c", &joined] } else { [argument, value] };
+        words.splice(at..at, new);
     }
-    Ok(words.join(" "))
+    words.join(" ")
 }
 
 /// The words of a command that Kartaro can change: it starts with the CLI and has a prompt.
@@ -90,11 +200,14 @@ fn plain_words<'a>(agent: &str, template: &'a str) -> Option<Vec<&'a str>> {
 
 /// The command that starts a conversation with the ID `id`. `None`: the CLI selects the ID itself.
 fn start_command(agent: &str, template: &str, id: &str) -> Option<String> {
-    if !matches!(agent, "claude" | "pi") {
-        return None;
-    }
+    let argument = match agent {
+        "claude" | "pi" => "--session-id",
+        // The help of Cursor CLI does not show this argument.
+        "cursor-agent" => "--new-session-id",
+        _ => return None,
+    };
     let mut words = plain_words(agent, template)?;
-    words.splice(1..1, ["--session-id", id]);
+    words.splice(1..1, [argument, id]);
     Some(words.join(" "))
 }
 
@@ -103,7 +216,7 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
     let mut words = plain_words(agent, template)?;
     let prompt = words.iter().position(|w| *w == "{prompt}")?;
     match agent {
-        "claude" => drop(words.splice(1..1, ["--resume", id])),
+        "claude" | "cursor-agent" => drop(words.splice(1..1, ["--resume", id])),
         "pi" => drop(words.splice(1..1, ["--session-id", id])),
         "agy" => drop(words.splice(1..1, ["--conversation", id])),
         // Not tested with a real Codex: `codex resume <id> <prompt>` and `codex exec resume <id> <prompt>`.
@@ -112,6 +225,8 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
             let run = words.iter().position(|w| *w == "run")? + 1;
             words.splice(run..run, ["--session", id]);
         }
+        // Not tested with a conversation: OpenCode 2 keeps them in a place that Kartaro does not read.
+        "opencode" if words[1] == "mini" => drop(words.splice(2..2, ["--session", id])),
         // `opencode --session <id> --prompt` opens the conversation and does not send the prompt.
         "opencode" => {
             if words[prompt - 1] != "--prompt" {
@@ -163,6 +278,21 @@ pub fn prepare(
     Ok(command.unwrap_or_else(|| template.to_string()))
 }
 
+/// The command that opens the conversation `s` of a task again, with no prompt: the human writes the next message.
+pub fn continue_task(svc: &mut Service, s: &AgentSession, template: &str) -> Result<String, Error> {
+    let command = prepare(svc, s.owner, &s.agent, template, RunMode::Kartaro, &s.folder, true)?;
+    // Without a prompt, the full terminal of OpenCode can open the conversation.
+    Ok(command.replacen(" run -i --session ", " --session ", 1))
+}
+
+/// The process of the conversation `id` ended (`kartaro session-end`). The script of "Run agent" calls it.
+pub fn end(svc: &mut Service, id: i64) -> Result<(), Error> {
+    match svc.unfinished_sessions()?.into_iter().find(|s| s.id == id) {
+        Some(s) => finish(svc, &Stores::from_env(), &s, None),
+        None => Ok(()),
+    }
+}
+
 /// The agent process ended: finds the ID of its conversation, and saves its use and the end.
 /// `end` is the end of the work. `None`: not known.
 pub fn finish(svc: &mut Service, stores: &Stores, s: &AgentSession, end: Option<i64>) -> Result<(), Error> {
@@ -195,6 +325,7 @@ pub struct Stores {
     pub pi: PathBuf,
     pub opencode: PathBuf,
     pub agy: PathBuf,
+    pub cursor: PathBuf,
 }
 
 impl Stores {
@@ -211,10 +342,14 @@ impl Stores {
             pi: dir("PI_CODING_AGENT_DIR", ".pi/agent").join("sessions"),
             opencode: dir("XDG_DATA_HOME", ".local/share").join("opencode/opencode.db"),
             agy: home.join(".gemini/antigravity-cli"),
+            cursor: var("CURSOR_CONFIG_DIR")
+                .or_else(|| var("XDG_CONFIG_HOME").map(|d| d.join("cursor")))
+                .unwrap_or_else(|| home.join(".cursor"))
+                .join("chats"),
         }
     }
 
-    /// The file of a conversation of Claude Code, Pi or Codex.
+    /// The file of a conversation of Claude Code, Pi, Codex or Cursor CLI.
     pub(crate) fn file(&self, agent: &str, id: &str) -> Option<PathBuf> {
         let (root, end) = match agent {
             "claude" => (&self.claude, format!("{id}.jsonl")),
@@ -222,6 +357,9 @@ impl Stores {
             "codex" => {
                 let end = format!("-{id}.jsonl");
                 return self.codex_files().find(|f| f.to_string_lossy().ends_with(&end));
+            }
+            "cursor-agent" => {
+                return entries(&self.cursor).into_iter().map(|d| d.join(id).join("store.db")).find(|f| f.is_file());
             }
             _ => return None,
         };
@@ -234,7 +372,7 @@ impl Stores {
 
     /// The CLIs whose ID comes from `find` have the conversation already.
     fn exists(&self, agent: &str, id: &str) -> bool {
-        !matches!(agent, "claude" | "pi") || self.file(agent, id).is_some()
+        !matches!(agent, "claude" | "pi" | "cursor-agent") || self.file(agent, id).is_some()
     }
 
     /// The conversation that the CLI started in `folder` at `since` or a short time after it.
@@ -336,6 +474,8 @@ mod tests {
         assert_eq!(resume("opencode", Kartaro).unwrap(), "opencode run -i --session ID {prompt}");
         assert_eq!(resume("codex", Kartaro).unwrap(), "codex resume ID {prompt}");
         assert_eq!(resume("codex", Headless).unwrap(), "codex exec resume ID {prompt}");
+        assert_eq!(start("cursor-agent", Headless).unwrap(), "cursor-agent --new-session-id ID -p --trust {prompt}");
+        assert_eq!(resume("cursor-agent", Kartaro).unwrap(), "cursor-agent --resume ID {prompt}");
         assert_eq!(resume("gemini", Kartaro), None);
     }
 
@@ -355,6 +495,9 @@ mod tests {
     #[test]
     fn a_model_goes_into_the_command() {
         use RunMode::{Headless, Kartaro};
+        let with_model = |agent: &str, text: &str, model: &str| {
+            with_options(text, &AgentChoice { model: model.into(), ..AgentChoice::of(agent) })
+        };
         let with = |agent, mode| with_model(agent, &default_command(agent, mode), "a/b").unwrap();
         assert_eq!(with("claude", Kartaro), "claude --model a/b {prompt}");
         assert_eq!(with("codex", Headless), "codex exec --model a/b {prompt}");
@@ -376,6 +519,91 @@ mod tests {
     }
 
     #[test]
+    fn the_effort_and_the_profile_go_into_the_command() {
+        use RunMode::{Headless, Kartaro};
+        let choice = |agent: &str, profile: &str, model: &str, effort: &str| AgentChoice {
+            agent: agent.into(),
+            model: model.into(),
+            effort: effort.into(),
+            profile: profile.into(),
+        };
+        let with = |c: AgentChoice, mode| with_options(&default_command(&c.agent, mode), &c);
+        for (c, mode, text) in [
+            (
+                choice("claude", "rev", "opus", "high"),
+                Headless,
+                "claude --agent rev --model opus --effort high -p {prompt}",
+            ),
+            (choice("agy", "", "", "none"), Kartaro, "agy --effort none -i {prompt}"),
+            (choice("pi", "", "", "off"), Kartaro, "pi --thinking off {prompt}"),
+            (choice("codex", "", "", "high"), Headless, "codex exec -c model_reasoning_effort=high {prompt}"),
+            (choice("opencode", "review", "", ""), Kartaro, "opencode --agent review --prompt {prompt}"),
+            (choice("opencode", "review", "", "max"), Headless, "opencode run --agent review --variant max {prompt}"),
+        ] {
+            assert_eq!(with(c, mode).unwrap(), text);
+        }
+        let open = with(choice("opencode", "review", "", ""), Kartaro).unwrap();
+        assert_eq!(
+            resume_command("opencode", &open, Kartaro, "ID").unwrap(),
+            "opencode run -i --session ID --agent review {prompt}"
+        );
+        for c in [choice("opencode", "", "", "max"), choice("gemini", "", "", "low"), choice("pi", "x", "", "")] {
+            assert!(with(c.clone(), Kartaro).is_err(), "{c:?}");
+        }
+        // The old value goes away.
+        let old = "codex -c model_reasoning_effort=low {prompt}";
+        assert_eq!(with_options(old, &choice("codex", "", "", "high")).unwrap(), old.replace("low", "high"));
+
+        // The command of a custom agent has fields for the options.
+        let text = "aider --model {model} --think={effort} {prompt}";
+        assert_eq!(
+            with_options(text, &choice("aider", "", "a/b", "high")).unwrap(),
+            "aider --model a/b --think=high {prompt}"
+        );
+        for (old, new) in [
+            (
+                "opencode run --agent r --model a/b --variant high {prompt}",
+                "opencode run --agent r --model 'a/b#high' {prompt}",
+            ),
+            ("opencode --agent r --prompt {prompt}", "opencode mini --agent r --prompt {prompt}"),
+            ("opencode run --agent r {prompt}", "opencode run --agent r {prompt}"),
+            ("opencode --prompt {prompt}", "opencode --prompt {prompt}"),
+        ] {
+            assert_eq!(opencode_2(old).unwrap(), new);
+        }
+        assert!(opencode_2("opencode run --variant high {prompt}").is_err());
+        let mini = "opencode mini --agent r --prompt {prompt}";
+        assert_eq!(
+            resume_command("opencode", mini, Kartaro, "ID").unwrap(),
+            "opencode mini --session ID --agent r --prompt {prompt}"
+        );
+        let e = with_options(text, &choice("aider", "", "a/b", "")).unwrap_err();
+        assert_eq!(e.to_string(), "the command of aider needs a value for {effort}");
+    }
+
+    #[test]
+    fn cursor_has_the_effort_in_the_model() {
+        let with = |text: &str, model: &str| {
+            let choice = AgentChoice { model: model.into(), effort: "high".into(), ..AgentChoice::of("cursor-agent") };
+            with_choice(text, &choice)
+        };
+        for (text, model, new) in [
+            ("cursor-agent {prompt}", "gpt-5", "cursor-agent --model 'gpt-5[effort=high]' {prompt}"),
+            (
+                "cursor-agent -p {prompt}",
+                "m[fast=false,effort=low]",
+                "cursor-agent --model 'm[fast=false,effort=high]' -p {prompt}",
+            ),
+            ("cursor-agent --model=old {prompt}", "", "cursor-agent --model='old[effort=high]' {prompt}"),
+            ("cursor-agent --model m[effort={effort}] {prompt}", "", "cursor-agent --model m[effort=high] {prompt}"),
+        ] {
+            assert_eq!(with(text, model).unwrap(), new);
+        }
+        let e = with("cursor-agent {prompt}", "").unwrap_err();
+        assert_eq!(e.to_string(), "Cursor CLI needs a model for the effort high");
+    }
+
+    #[test]
     fn new_ids_are_uuids() {
         let (a, b) = (new_id().unwrap(), new_id().unwrap());
         assert_ne!(a, b);
@@ -389,6 +617,8 @@ mod tests {
         assert_eq!(s.opencode, Path::new("/h/.local/share/opencode/opencode.db"));
         let s = Stores::with(|n| (n == "CODEX_HOME").then(|| "/c".into()));
         assert_eq!(s.codex, Path::new("/c/sessions"));
+        let s = Stores::with(|n| (n == "XDG_CONFIG_HOME").then(|| "/x".into()));
+        assert_eq!(s.cursor, Path::new("/x/cursor/chats"));
     }
 
     #[test]
@@ -440,6 +670,8 @@ mod tests {
 
         write(stores.claude.join("-repo/k.jsonl"), "");
         write(stores.pi.join("--repo--/2026_p.jsonl"), "");
+        write(stores.cursor.join("hash/c/store.db"), "");
+        assert!(stores.exists("cursor-agent", "c") && !stores.exists("cursor-agent", "k"));
         assert!(stores.exists("claude", "k") && !stores.exists("claude", "p"));
         assert!(stores.exists("pi", "p") && !stores.exists("pi", "k"));
         std::fs::remove_dir_all(&dir).unwrap();

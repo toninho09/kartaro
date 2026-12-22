@@ -171,7 +171,9 @@ impl KartaroApp {
         let approved = state == PlanState::Approved;
         let need = p.cards.iter().flatten().filter(|t| self.needs_user(t).is_some()).count();
         let (mark, text): (Option<(String, Hsla)>, String) = match state {
-            PlanState::Planning => (Some(("Planning".into(), accent)), format!("{} makes the plan", p.plan.agent)),
+            PlanState::Planning => {
+                (Some(("Planning".into(), accent)), format!("{} makes the plan", p.plan.choice.text()))
+            }
             PlanState::Failed => (Some(("Failed".into(), danger)), p.plan.reason.clone()),
             PlanState::Approved => (
                 (need > 0)

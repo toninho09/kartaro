@@ -61,6 +61,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-41 | 2026-12-22 | Accepted | The tag, the priority or the card itself selects the agent and the model. |
 | P-42 | 2026-12-22 | Accepted | The check command runs on the merged code before a merge. |
 | P-43 | 2026-12-22 | Accepted | Each project has a memory. Agents suggest notes and the human accepts them. |
+| P-44 | 2026-12-22 | Accepted | Default agent, and a profile, a model and an effort for each CLI. |
+| P-45 | 2026-12-22 | Accepted | Continue the conversation of "Run agent" on a task. |
+| P-46 | 2026-12-22 | Accepted | Cursor CLI (`cursor-agent`) in "Run agent", "Connect", the workflow and the plans. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -222,6 +225,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-112 | 2026-12-22 | Accepted | The user can change the default prompts. |
 | G-113 | 2026-12-22 | Accepted | Page of a plan with stages, in place of the dialog of G-111. |
 | G-114 | 2026-12-22 | Accepted | Antigravity CLI (`agy`) in "Run agent" and "Connect". |
+| G-115 | 2026-12-22 | Accepted | Minimize and maximize on Linux, also when the desktop hides them. |
+| G-116 | 2026-12-22 | Accepted | "Send to agent" has the name "Copy prompt for". |
+| G-117 | 2026-12-22 | Accepted | `[gui] celebrations` is off by default. Replaces the default of G-52. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -239,3 +245,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-15 | 2026-12-21 | Accepted | Linux packages: desktop file, AppImage and `PKGBUILD` for the AUR. |
 | T-16 | 2026-12-21 | Accepted | Homebrew formula in `toninho09/homebrew-tap`. |
 | T-17 | 2026-12-22 | Accepted | More Clippy rules and `cargo-deny`. |
+| T-18 | 2026-12-22 | Accepted | Screenshots on Linux with the pixels of the X server. |

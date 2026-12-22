@@ -4,7 +4,7 @@ use super::*;
 use crate::session::{AgentSession, SessionOwner};
 use crate::usage::{AgentUsage, Spent, Usage};
 
-const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at \
+const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL \
      FROM agent_sessions s";
 
 const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
@@ -26,9 +26,10 @@ fn spent_row(r: &Row) -> rusqlite::Result<Spent> {
 }
 
 fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
-    let owner = match r.get(1)? {
-        Some(run) => SessionOwner::Run(run),
-        None => SessionOwner::Plan(r.get(2)?),
+    let owner = match (r.get(1)?, r.get(2)?) {
+        (Some(run), _) => SessionOwner::Run(run),
+        (_, Some(plan)) => SessionOwner::Plan(plan),
+        _ => SessionOwner::Task(r.get(8)?),
     };
     Ok(AgentSession {
         id: r.get(0)?,
@@ -38,6 +39,7 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
         folder: PathBuf::from(r.get::<_, String>(5)?),
         created_at: r.get(6)?,
         started_at: r.get(7)?,
+        running: r.get(9)?,
     })
 }
 
@@ -46,13 +48,14 @@ fn owner_key(owner: SessionOwner) -> (&'static str, i64) {
     match owner {
         SessionOwner::Run(id) => ("run_id", id),
         SessionOwner::Plan(id) => ("plan_id", id),
+        SessionOwner::Task(id) => ("task_id", id),
     }
 }
 
 fn record_session(tx: &Transaction, id: i64) -> Result<(), Error> {
     let (project, task): (i64, Option<i64>) = tx.query_row(
         "SELECT COALESCE(t.project_id, l.project_id), t.id FROM agent_sessions s \
-         LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN tasks t ON t.id = r.task_id \
+         LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN tasks t ON t.id = COALESCE(r.task_id, s.task_id) \
          LEFT JOIN plans l ON l.id = s.plan_id WHERE s.id = ?1",
         [id],
         |r| Ok((r.get(0)?, r.get(1)?)),
@@ -73,6 +76,15 @@ impl Service {
         let (column, id) = owner_key(owner);
         let sql = format!("SELECT {SESSION_COLUMNS} WHERE s.{column} = ?1 AND s.closed = 0 ORDER BY s.id DESC LIMIT 1");
         Ok(self.conn.query_row(&sql, [id], session_row).optional()?)
+    }
+
+    /// The ended conversation of "Run agent" that the human can continue on the task (P-45).
+    pub fn task_conversation(&self, task_id: i64) -> Result<Option<AgentSession>, Error> {
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} WHERE s.task_id = ?1 AND s.closed = 0 AND s.session <> '' \
+             AND s.ended_at IS NOT NULL ORDER BY s.id DESC LIMIT 1"
+        );
+        Ok(self.conn.query_row(&sql, [task_id], session_row).optional()?)
     }
 
     /// Saves a new conversation. The older ones of `owner` do not continue anymore.
@@ -164,6 +176,7 @@ impl Service {
     }
 
     /// The use of each agent CLI in the conversations that started at `since` or later (P-40).
+    /// "Run agent" does not count.
     pub fn agent_usage(&self, since: i64) -> Result<Vec<AgentUsage>, Error> {
         // A card that comes back belongs to the agent of its last run that is not a review.
         let mut stmt = self.conn.prepare_cached(&format!(
@@ -172,7 +185,7 @@ impl Service {
                 AND c.new_value = 'todo' AND c.created_at >= ?1 AND s.agent = \
                   (SELECT w.agent FROM runs w WHERE w.task_id = c.task_id AND w.rule <> 'review' \
                    AND w.created_at <= c.created_at ORDER BY w.id DESC LIMIT 1)) \
-             FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id WHERE s.created_at >= ?1 \
+             FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id WHERE s.created_at >= ?1 AND s.task_id IS NULL \
              GROUP BY s.agent ORDER BY COUNT(*) DESC, s.agent"
         ))?;
         let rows = stmt.query_map([since], |r| {

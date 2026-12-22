@@ -12,6 +12,7 @@ pub mod filter;
 pub mod merge;
 pub mod merge_check;
 pub mod model;
+pub mod models;
 pub mod plan;
 pub mod prompts;
 pub mod repo;

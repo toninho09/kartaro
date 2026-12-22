@@ -258,3 +258,22 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Each project has short notes that all its agents read. An agent suggests a note, and the human accepts, changes or discards it. The human can also write a note. A note has at most 1000 characters and the memory at most 8 KiB.
 - **Reason**: Decision of the human (2026-12-22). Agents asked the same questions again. A wrong note goes to all the agents, so the human accepts each one. The limits keep the token cost low.
+
+## P-44 — The defaults, the profile and the effort of the agents
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Settings has a default agent, and a profile, a model and an effort for each CLI. The plan, the stages of the workflow, "Agents by card" and the card can select other values. "Run agent" uses only the defaults. A run saves its values at the start. The lists of the models come from the CLI, and the custom agent has an optional list of the user.
+- **Reason**: Decision of the human (2026-12-22). A model name is for one CLI only, so one default for all the CLIs has no use. The human wants to send the reviews to an agent that they made in OpenCode. Such a profile can have its own model, so the default model must not replace it.
+
+## P-45 — Continue the conversation of "Run agent"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Kartaro saves the conversation of "Run agent" on a task. After the agent ends, the task shows "Continue", which opens the conversation in a terminal in Kartaro and sends no prompt. The task keeps only the last conversation. Its use does not count in the usage of the agents.
+- **Reason**: Request of the human (2026-12-22). A closed terminal lost the conversation. The human started this agent, so the human writes the next message. The script of the run saves the end, because Kartaro does not see the process in an external terminal. The script does not trap signals: a trap kept the agent alive after its terminal closed. The dispatcher finds a script that stopped with its process ID.
+
+## P-46 — Cursor CLI
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Cursor CLI is an agent of Kartaro, with the binary `cursor-agent`. Its installer also makes the name `agent`, which is too general. Kartaro selects the ID of a conversation (`--new-session-id`) and continues it with `--resume`. The effort goes into the model: `'<model>[effort=high]'`. "Connect" writes `~/.cursor/mcp.json`, because the CLI has no `mcp add`. The headless command has `--trust`, but not `--force`.
+- **Reason**: Request of the human (2026-12-22). Without `--trust`, a headless run stops in each new folder, for example a worktree. `--force` allows all the commands: only the user can decide that, in Settings → Agents.
+- **Consequence**: In a headless run, Cursor CLI refuses the tools that its permissions do not allow. The guide shows the permission for Kartaro. Kartaro does not show the tokens and the cost of Cursor CLI.

@@ -79,12 +79,14 @@ OUT ?= screenshots/kartaro.png
 OPEN ?=
 ACTIVITY ?=
 SHOT := cargo build $(CARGO_SHORT) -p kartaro --features screenshot
+# On Linux, only an X11 window gives its pixels (T-18). macOS does not have this variable.
+X11 := env -u WAYLAND_DISPLAY
 
 shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a task dialog, FILTER=tag:api sets the filter, ACTIVITY=1 opens the activity panel)
-	@$(SHOT) && KARTARO_HOME=$(KHOME) target/debug/kartaro --screenshot $(OUT) $(if $(OPEN),--open $(OPEN)) $(if $(FILTER),--filter "$(FILTER)") $(if $(ACTIVITY),--activity)
+	@$(SHOT) && KARTARO_HOME=$(KHOME) $(X11) target/debug/kartaro --screenshot $(OUT) $(if $(OPEN),--open $(OPEN)) $(if $(FILTER),--filter "$(FILTER)") $(if $(ACTIVITY),--activity)
 
 docs-shots: ## Make the screenshots in docs/images from sample data
-	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) scripts/docs-shots.sh target/debug/kartaro docs/images
+	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) $(X11) scripts/docs-shots.sh target/debug/kartaro docs/images
 
 clean: ## Remove the build folder
 	@cargo clean --quiet && echo "clean: ok"

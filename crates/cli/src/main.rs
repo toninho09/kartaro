@@ -194,6 +194,9 @@ enum Cmd {
     /// The process of one run of the workflow. Kartaro starts it.
     #[command(hide = true)]
     RunExec { id: i64 },
+    /// Saves the end of a conversation of "Run agent". The script of the run calls it.
+    #[command(hide = true)]
+    SessionEnd { id: i64 },
     /// Developer tools.
     #[command(hide = true)]
     Dev {
@@ -365,7 +368,7 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
         match config::load(&home).and_then(|config| dispatcher.tick(svc, &config)) {
             Ok(started) => {
                 for (run, _) in started {
-                    out!("{} {} started ({})", run.reference, run.agent, run.rule.as_str());
+                    out!("{} {} started ({})", run.reference, run.choice.agent, run.rule.as_str());
                 }
             }
             Err(e) => eprintln!("kartaro: {e}"),
@@ -411,6 +414,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         }
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
+        Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
         Cmd::Project { command } => project(command, svc)?,
         Cmd::List { query, project, all } => {
             let pid = match project.as_deref() {
@@ -649,7 +653,7 @@ fn connect_on(exe: &str, path: &str) -> Result<(Vec<String>, usize)> {
     }
     if lines.is_empty() {
         bail!(
-            "no agent CLI found (claude, codex, agy, gemini, pi, opencode). Register `{exe} mcp` as a stdio MCP server by hand"
+            "no agent CLI found (claude, codex, agy, gemini, pi, opencode, cursor-agent). Register `{exe} mcp` as a stdio MCP server by hand"
         );
     }
     Ok((lines, failed))

@@ -585,7 +585,7 @@ impl KartaroApp {
                     .map(|b| if confirm { b.danger() } else { b.ghost() })
                     .on_click(cx.listener(|this, _, window, cx| this.discard_plan(window, cx))),
             );
-        super::super::title_bar().pl(px(8.)).pr(px(10.)).child(row).into_any_element()
+        super::super::title_bar(row).pl(px(8.)).pr(px(10.)).into_any_element()
     }
 
     /// The goal and the numbers of the plan.

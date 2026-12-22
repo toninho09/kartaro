@@ -16,7 +16,8 @@ use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{
-    Actor, AgentChoice, Attachment, CommentKind, HUMAN, Status, Step, Task, TaskDetail, TaskUpdate, age, now, size_text,
+    Actor, AgentChoice, Attachment, CommentKind, Error, HUMAN, SessionOwner, Status, Step, Task, TaskDetail,
+    TaskUpdate, age, now, size_text,
 };
 use kartaro_core::{config, connect, run, session};
 
@@ -28,7 +29,6 @@ const TASK_MIN_W: f32 = 420.;
 const TASK_MAX_W: f32 = 900.;
 /// The smallest width of the code and terminal side of the split task dialog.
 const PANEL_MIN_W: f32 = 360.;
-use super::merge::option_menu;
 use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
 use crate::theme;
 use gpui_kit_assets::IconName as Lucide;
@@ -71,7 +71,6 @@ pub(super) struct DetailBaseline {
     pub(super) tags: String,
     pub(super) waits: String,
     pub(super) parent: String,
-    pub(super) model: String,
     pub(super) steps: Vec<Step>,
 }
 
@@ -127,7 +126,7 @@ impl KartaroApp {
         }
     }
 
-    /// The "Send to agent" prompts of the task `reference`, one per agent (G-46). It reads the
+    /// The "Copy prompt for" prompts of the task `reference`, one per agent (G-46). It reads the
     /// agent names of the last reload: a card calls it at each render.
     pub(super) fn task_prompts(&self, reference: &str) -> Vec<(String, String)> {
         self.agent_names
@@ -152,12 +151,12 @@ impl KartaroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (project, reference) = match target {
+        let (project, reference, task) = match target {
             RunTarget::Task(reference) => match self.svc.task(reference) {
-                Ok(t) => (t.project, Some(reference)),
+                Ok(t) => (t.project, Some(reference), Some(t.id)),
                 Err(e) => return self.error(e.to_string(), cx),
             },
-            RunTarget::Project(key) => (key.to_string(), None),
+            RunTarget::Project(key) => (key.to_string(), None, None),
         };
         let repo = match self.svc.repo_path(&project) {
             Ok(Some(repo)) => repo,
@@ -167,9 +166,26 @@ impl KartaroApp {
         // The name of the run: the task reference, else the project key.
         let name = reference.unwrap_or(&project);
         let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+        // The defaults of the CLI (P-44).
+        let choice = self.config.resolve(AgentChoice::of(bin), mode);
         let template = self.config.command_for(bin, mode);
+        let template = match session::with_choice(&template, &choice) {
+            Ok(template) => template,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         let prompt = reference.map(|r| config::fill_prompt(&self.config.prompt_for(bin), r)).unwrap_or_default();
         let runs = kartaro_core::db::home_dir().join("runs");
+        // The task can continue this conversation later (P-45).
+        let (template, saved) = match task.map(SessionOwner::Task) {
+            None => (template, None),
+            Some(owner) => {
+                let command = session::prepare(&mut self.svc, owner, bin, &template, mode, &repo, false);
+                match command.and_then(|c| Ok((c, self.svc.last_session(owner)?.map(|s| s.id)))) {
+                    Ok(prepared) => prepared,
+                    Err(e) => return self.error(e.to_string(), cx),
+                }
+            }
+        };
         let request = run::RunRequest {
             reference: name,
             bin,
@@ -180,6 +196,7 @@ impl KartaroApp {
             runs: &runs,
             exe: &exe,
             terminal: self.config.gui.terminal_app,
+            session: saved,
         };
         match run::start(&request) {
             Ok(started) if mode == config::RunMode::Kartaro => {
@@ -189,19 +206,10 @@ impl KartaroApp {
                 let Some(id) = self.start_terminal(title, &repo, Some(program), Some(agent), cx) else {
                     return;
                 };
-                let Some(reference) = reference else {
-                    return self.show_terminal(id, window, cx);
-                };
-                // The terminal shows in a tab of the task dialog (G-90). Open the dialog first
-                // when it does not show this task.
-                self.detail_tab = super::terminals::DetailTab::Terminal(id);
-                let open =
-                    window.has_active_dialog(cx) && self.detail.as_ref().is_some_and(|d| d.task.reference == reference);
-                if !open && self.open_reference(reference, window, cx).is_err() {
-                    return;
-                }
-                if self.detail.as_ref().is_some_and(|d| d.task.reference == reference) {
-                    self.show_detail_terminal(id, window, cx);
+                self.set_terminal_conversation(id, saved, cx);
+                match reference {
+                    Some(reference) => self.show_task_terminal(reference, id, window, cx),
+                    None => self.show_terminal(id, window, cx),
                 }
             }
             Ok(started) => match (started.log, reference) {
@@ -213,8 +221,118 @@ impl KartaroApp {
                 }
                 _ => self.notice(format!("Started {bin} for {name} in {}", self.config.gui.terminal_app.label()), cx),
             },
+            Err(e) => {
+                if let Some(Err(e)) = saved.map(|id| session::end(&mut self.svc, id)) {
+                    eprintln!("kartaro: cannot save the end of the conversation: {e}");
+                }
+                self.error(e.to_string(), cx)
+            }
+        }
+    }
+
+    /// Shows the terminal `id` in a tab of the task dialog (G-90). Opens the dialog first when it
+    /// does not show this task.
+    fn show_task_terminal(&mut self, reference: &str, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        // The conversation runs now, so "Continue" must go (P-45).
+        self.reload(cx);
+        self.detail_tab = super::terminals::DetailTab::Terminal(id);
+        let shows = |this: &Self| this.detail.as_ref().is_some_and(|d| d.task.reference == reference);
+        let open = window.has_active_dialog(cx) && shows(self);
+        if !open && self.open_reference(reference, window, cx).is_err() {
+            return;
+        }
+        if shows(self) {
+            self.show_detail_terminal(id, window, cx);
+        }
+    }
+
+    /// Opens the last conversation of "Run agent" again, in a terminal of the task dialog (P-45).
+    fn continue_agent(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.start_conversation(reference, cx) {
+            Ok(Some(id)) => self.show_task_terminal(reference, id, window, cx),
+            // `start_terminal` shows its error.
+            Ok(None) => {}
             Err(e) => self.error(e.to_string(), cx),
         }
+    }
+
+    fn start_conversation(&mut self, reference: &str, cx: &mut Context<Self>) -> Result<Option<u64>, Error> {
+        let mode = config::RunMode::Kartaro;
+        let task = self.svc.task(reference)?;
+        // Read it again: a second click must not open the same conversation two times.
+        let Some(s) = self.svc.task_conversation(task.id)? else { return Ok(None) };
+        let choice = self.config.resolve(AgentChoice::of(&s.agent), mode);
+        let template = session::with_choice(&self.config.command_for(&s.agent, mode), &choice)?;
+        let template = session::continue_task(&mut self.svc, &s, &template)?;
+        let request = run::RunRequest {
+            reference,
+            bin: &s.agent,
+            mode,
+            template: &template,
+            prompt: "",
+            repo: &s.folder,
+            runs: &kartaro_core::db::home_dir().join("runs"),
+            exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
+            terminal: self.config.gui.terminal_app,
+            session: Some(s.id),
+        };
+        let started = run::start(&request).inspect_err(|_| {
+            let _ = session::end(&mut self.svc, s.id);
+        })?;
+        let program = ("/bin/sh".to_string(), vec![started.script.to_string_lossy().to_string()]);
+        let agent = (task.project, Some(reference.to_string()));
+        let id = self.start_terminal(format!("{} {reference}", s.agent), &s.folder, Some(program), Some(agent), cx);
+        match id {
+            Some(id) => self.set_terminal_conversation(id, Some(s.id), cx),
+            None => session::end(&mut self.svc, s.id)?,
+        }
+        Ok(id)
+    }
+
+    fn set_terminal_conversation(&self, id: u64, conversation: Option<i64>, cx: &mut Context<Self>) {
+        if let Some(t) = self.terminal(id, cx) {
+            t.update(cx, |t, _| t.conversation = conversation);
+        }
+    }
+
+    /// The running terminal of the saved conversation `id`.
+    fn conversation_terminal(&self, id: i64, cx: &gpui::App) -> Option<u64> {
+        let runs = |t: &&gpui::Entity<crate::terminal::TerminalSession>| {
+            t.read(cx).conversation == Some(id) && t.read(cx).running()
+        };
+        self.terminals.iter().find(runs).map(|t| t.read(cx).id)
+    }
+
+    /// The last conversation of "Run agent" (P-45): "Show terminal" while it runs in Kartaro, and
+    /// "Continue" after its end.
+    fn conversation_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = d.conversation.as_ref()?;
+        let reference = d.task.reference.clone();
+        let terminal = self.conversation_terminal(s.id, cx);
+        let (state, button) = if let Some(id) = terminal {
+            let show = cx.listener(move |this, _, window, cx| this.show_task_terminal(&reference, id, window, cx));
+            let button =
+                Button::new("agent-show").label("Show terminal").tooltip("The agent still runs").on_click(show);
+            ("running", Some(button))
+        } else if s.running {
+            ("open outside Kartaro", None)
+        } else if s.session.is_empty() {
+            ("cannot continue: conversation not found", None)
+        } else {
+            let go = cx.listener(move |this, _, window, cx| this.continue_agent(&reference, window, cx));
+            let tip = "Open the conversation with the agent again, in Kartaro";
+            ("ended", Some(Button::new("agent-continue").label("Continue").tooltip(tip).on_click(go)))
+        };
+        let text = format!("{state} · started {} ago", age(s.created_at, now()));
+        let row = h_flex()
+            .gap_2()
+            .text_sm()
+            .child(Icon::new(Lucide::Bot).small().text_color(cx.theme().muted_foreground))
+            .child(self.agent_label(&s.agent))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(text))
+            .child(div().flex_1())
+            .children(button.map(|b| b.outline().xsmall()));
+        Some(v_flex().gap_2().child(section_label("Conversation", cx)).child(row).into_any_element())
     }
 
     /// Copies the ready prompt of `agent` for the open task (G-46).
@@ -478,6 +596,7 @@ impl KartaroApp {
             .child(self.attachments_section(&d.attachments, cx))
             .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
             .children(self.runs_section(&d, cx))
+            .children(self.conversation_section(&d, cx))
             .child({
                 let mut actions = h_flex().gap_2().child(
                     Button::new("save").icon(IconName::Check).label("Save").primary().small().on_click(cx.listener(
@@ -794,10 +913,8 @@ impl KartaroApp {
             let tags = self.tags_input.read(cx).value();
             let waits = self.waits_input.read(cx).value();
             let parent = self.parent_input.read(cx).value();
-            let model = self.model_input.read(cx).value();
             return base.title.as_str() != &*title
                 || base.parent.as_str() != parent.trim()
-                || base.model.as_str() != model.trim()
                 || base.description.as_str() != &*description
                 || base.tags.as_str() != &*tags
                 || base.waits.as_str() != &*waits
@@ -822,43 +939,15 @@ impl KartaroApp {
             tags: self.tags_input.read(cx).value().to_string(),
             waits: self.waits_input.read(cx).value().to_string(),
             parent: self.parent_input.read(cx).value().trim().to_string(),
-            model: self.model_input.read(cx).value().trim().to_string(),
             steps: self.steps.clone(),
         }
     }
 
-    /// The agent of the workflow for this card, and its model (P-41).
+    /// The agent of the workflow for this card, and its options (P-41, P-44).
     fn agent_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
-        let current = t.agent.as_ref().map(|a| a.agent.clone()).unwrap_or_default();
-        let by_workflow = "By the workflow".to_string();
-        let label = if current.is_empty() { by_workflow.clone() } else { self.agent_label(&current) };
-        let mut options = vec![(by_workflow, String::new())];
-        options.extend(self.agent_options(&current));
-        let model = session::takes_model(&current);
-        let menu = option_menu(
-            "card-agent",
-            Lucide::Bot,
-            label,
-            options,
-            current,
-            |this, agent, window, cx| {
-                // A model is for one CLI only.
-                let choice = (!agent.is_empty()).then(|| AgentChoice { agent, model: String::new() });
-                if this.update_selected(TaskUpdate { agent: Some(choice), ..Default::default() }, cx) {
-                    this.model_input.update(cx, |s, cx| s.set_value("", window, cx));
-                    if let Some(base) = &mut this.detail_baseline {
-                        base.model.clear();
-                    }
-                }
-            },
-            cx,
-        );
-        h_flex()
-            .w_full()
-            .gap_2()
-            .child(menu)
-            .when(model, |d| d.child(div().flex_1().min_w_0().child(Input::new(&self.model_input).small())))
-            .into_any_element()
+        let choice = t.agent.clone().unwrap_or_default();
+        self.card_picker.update(cx, |p, cx| p.sync(&choice, None, Some(&t.project), cx));
+        self.card_picker.clone().into_any_element()
     }
 
     // --------------------------------------------------------- new card dialog
@@ -1465,7 +1554,7 @@ pub(super) fn mode_label(mode: config::RunMode) -> &'static str {
 }
 
 /// The items of a card menu: "Copy reference", "Copy as Markdown", "Open in floating window"
-/// and "Send to agent" (G-38, G-46). The task dialog and the card context menu share it (G-63).
+/// and "Copy prompt for" (G-38, G-46). The task dialog and the card context menu share it (G-63).
 pub(super) fn fill_task_menu(
     mut menu: PopupMenu,
     reference: String,
@@ -1519,7 +1608,7 @@ pub(super) fn fill_task_menu(
         });
     }
     if !prompts.is_empty() {
-        menu = menu.submenu("Send to agent", window, cx, move |mut menu, _, _| {
+        menu = menu.submenu("Copy prompt for", window, cx, move |mut menu, _, _| {
             for (agent, text) in prompts.clone() {
                 let send_app = app.clone();
                 let click_agent = agent.clone();

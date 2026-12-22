@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
+use crate::workflow::AgentChoice;
 
 /// The maximum number of cards in a plan.
 pub const MAX_PLAN_ITEMS: usize = 50;
@@ -144,8 +145,8 @@ pub struct Plan {
     /// The project key.
     pub project: String,
     pub goal: String,
-    /// The CLI, for example `claude`.
-    pub agent: String,
+    /// The agent with the defaults of the start (P-44).
+    pub choice: AgentChoice,
     pub state: PlanState,
     pub items: Vec<PlanItem>,
     /// The number of drafts that the agent sent.

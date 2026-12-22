@@ -8,6 +8,8 @@ mod socket;
 mod sound;
 mod terminal;
 mod theme;
+#[cfg(all(feature = "screenshot", target_os = "linux"))]
+mod x11_shot;
 
 use std::path::PathBuf;
 use std::sync::OnceLock;

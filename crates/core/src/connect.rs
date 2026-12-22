@@ -1,6 +1,7 @@
 //! Agent CLI registration and status, shared by the CLI `connect` and the GUI Settings (A-17).
 
 use std::ffi::OsString;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
@@ -48,10 +49,11 @@ pub struct ConnectTarget {
     pub bin: &'static str,
     /// The name in the UI, for example `Claude Code`.
     pub name: &'static str,
-    /// The arguments after the binary that register the server. Empty for OpenCode: Kartaro
-    /// writes its config file (G-89).
+    /// The arguments after the binary that register the server. Empty for OpenCode and
+    /// Cursor CLI: Kartaro writes their config files (G-89, P-46).
     pub args: Vec<String>,
-    /// The command to copy and run in a terminal. For OpenCode, the JSON entry to paste.
+    /// The command to copy and run in a terminal. For OpenCode and Cursor CLI, the
+    /// JSON entry to paste.
     pub command: String,
     /// The config file of the CLI, relative to the home folder.
     pub config: &'static str,
@@ -74,28 +76,34 @@ pub fn targets(exe: &str) -> Vec<ConnectTarget> {
             let command = format!("{bin} {}", args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" "));
             ConnectTarget { bin, name, args, command, config }
         })
-        .chain(std::iter::once(ConnectTarget {
-            bin: "opencode",
-            name: "OpenCode",
-            args: Vec::new(),
-            command: format!("\"kartaro\": {}", opencode_entry(exe)),
-            config: ".config/opencode/opencode.json",
-        }))
+        .chain(
+            [
+                ("opencode", "OpenCode", ".config/opencode/opencode.json"),
+                ("cursor-agent", "Cursor CLI", ".cursor/mcp.json"),
+            ]
+            .map(|(bin, name, config)| {
+                let command = format!("\"kartaro\": {}", server_entry(bin, exe).1);
+                ConnectTarget { bin, name, args: Vec::new(), command, config }
+            }),
+        )
         .collect()
 }
 
-/// The entry of the Kartaro server in the `mcp` object of the OpenCode config.
-fn opencode_entry(exe: &str) -> serde_json::Value {
-    serde_json::json!({ "type": "local", "command": [exe, "mcp"], "enabled": true })
+/// For a CLI whose config file Kartaro writes: the object of the servers and the entry of Kartaro.
+fn server_entry(bin: &str, exe: &str) -> (&'static str, serde_json::Value) {
+    match bin {
+        "opencode" => ("mcp", serde_json::json!({ "type": "local", "command": [exe, "mcp"], "enabled": true })),
+        _ => ("mcpServers", serde_json::json!({ "command": exe, "args": ["mcp"] })),
+    }
 }
 
 /// Registers the Kartaro server in `target`. `bin` is the path of the CLI and `path` the PATH
-/// for it. A CLI with arguments runs them. For OpenCode, Kartaro adds the server to the config
-/// file and keeps the other keys (G-89). The error is one short line.
+/// for it. A CLI with arguments runs them. For OpenCode and Cursor CLI, Kartaro adds the
+/// server to the config file and keeps the other keys (G-89, P-46). The error is one short line.
 pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Result<(), String> {
     if target.args.is_empty() {
         let file = config_file(target).ok_or("the config file is not known (no HOME)")?;
-        return add_opencode_server(&file, exe);
+        return add_server(target.bin, &file, exe);
     }
     let out = Command::new(bin).args(&target.args).env("PATH", path).output().map_err(|e| e.to_string())?;
     if out.status.success() {
@@ -108,20 +116,24 @@ pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Re
     }
 }
 
-/// Adds the Kartaro server to the OpenCode config `file`. A missing file is created. A file
+/// Adds the Kartaro server to the config `file` of `bin`. A missing or empty file is created. A file
 /// that is not plain JSON (for example with comments) does not change.
-fn add_opencode_server(file: &Path, exe: &str) -> Result<(), String> {
+fn add_server(bin: &str, file: &Path, exe: &str) -> Result<(), String> {
+    let new = || match bin {
+        "opencode" => serde_json::json!({ "$schema": "https://opencode.ai/config.json" }),
+        _ => serde_json::json!({}),
+    };
     let mut root = match std::fs::read_to_string(file) {
+        Ok(text) if text.trim().is_empty() => new(),
         Ok(text) => serde_json::from_str::<serde_json::Value>(&text)
             .map_err(|_| format!("{} is not plain JSON; add the server by hand", file.display()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            serde_json::json!({ "$schema": "https://opencode.ai/config.json" })
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => new(),
         Err(e) => return Err(e.to_string()),
     };
     let not_object = || format!("{} has an unexpected format", file.display());
-    let mcp = root.as_object_mut().ok_or_else(not_object)?.entry("mcp").or_insert_with(|| serde_json::json!({}));
-    mcp.as_object_mut().ok_or_else(not_object)?.insert("kartaro".into(), opencode_entry(exe));
+    let (key, entry) = server_entry(bin, exe);
+    let servers = root.as_object_mut().ok_or_else(not_object)?.entry(key).or_insert_with(|| serde_json::json!({}));
+    servers.as_object_mut().ok_or_else(not_object)?.insert("kartaro".into(), entry);
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -275,12 +287,21 @@ pub fn login_shell_path() -> &'static str {
 
 /// Runs `command` and returns its output. A command that runs longer than `limit` stops,
 /// for example a shell startup file that waits for the network. Then the result is `None`.
-fn output_with_limit(mut command: Command, limit: Duration) -> Option<Output> {
+pub(crate) fn output_with_limit(mut command: Command, limit: Duration) -> Option<Output> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    // A child with much output waits until this side reads it.
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut stdout = Vec::new();
+        out.read_to_end(&mut stdout).map(|_| stdout)
+    });
     let end = Instant::now() + limit;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(Some(status)) => {
+                let stdout = reader.join().ok()?.ok()?;
+                return Some(Output { status, stdout, stderr: Vec::new() });
+            }
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();
@@ -329,7 +350,9 @@ mod tests {
     #[test]
     fn commands_for_the_clis() {
         let all = targets("/Applications/Kartaro App/kartaro");
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 7);
+        assert!(all[6].args.is_empty());
+        assert_eq!(all[6].command, r#""kartaro": {"command":"/Applications/Kartaro App/kartaro","args":["mcp"]}"#);
         assert!(all[5].args.is_empty());
         assert_eq!(
             all[5].command,
@@ -411,20 +434,39 @@ mod tests {
         let file = home.join(opencode.config);
         assert_eq!(status(&opencode, &home), ConnectState::NotConnected);
         // A missing file is created.
-        add_opencode_server(&file, "/bin/kartaro").unwrap();
+        add_server("opencode", &file, "/bin/kartaro").unwrap();
         assert_eq!(status(&opencode, &home), ConnectState::Connected);
         // The other keys and servers stay, in their order.
         std::fs::write(&file, r#"{"theme": "dark", "mcp": {"other": {"type": "remote"}}}"#).unwrap();
         assert_eq!(status(&opencode, &home), ConnectState::NotConnected);
-        add_opencode_server(&file, "/bin/kartaro").unwrap();
+        add_server("opencode", &file, "/bin/kartaro").unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.find("theme").unwrap() < text.find("other").unwrap());
         assert!(text.contains("\"command\": [\n        \"/bin/kartaro\""));
         assert_eq!(status(&opencode, &home), ConnectState::Connected);
         // A file with comments does not change.
         std::fs::write(&file, "{ // comment\n}").unwrap();
-        assert!(add_opencode_server(&file, "/bin/kartaro").is_err());
+        assert!(add_server("opencode", &file, "/bin/kartaro").is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ // comment\n}");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn cursor_registration_keeps_the_other_servers() {
+        let home = dir("cursor");
+        let cursor = target(".cursor/mcp.json");
+        let file = home.join(cursor.config);
+        add_server(cursor.bin, &file, "/bin/kartaro").unwrap();
+        assert_eq!(status(&cursor, &home), ConnectState::Connected);
+        std::fs::write(&file, r#"{"mcpServers": {"other": {"url": "http://x"}}}"#).unwrap();
+        assert_eq!(status(&cursor, &home), ConnectState::NotConnected);
+        add_server(cursor.bin, &file, "/bin/kartaro").unwrap();
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(json["mcpServers"]["other"]["url"], "http://x");
+        assert_eq!(json["mcpServers"]["kartaro"], serde_json::json!({ "command": "/bin/kartaro", "args": ["mcp"] }));
+        std::fs::write(&file, "").unwrap();
+        add_server(cursor.bin, &file, "/bin/kartaro").unwrap();
+        assert_eq!(status(&cursor, &home), ConnectState::Connected);
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -494,13 +536,13 @@ mod tests {
         let home = dir("opencode-format");
         let file = home.join("opencode.json");
         std::fs::write(&file, "[]").unwrap();
-        assert!(add_opencode_server(&file, "/bin/kartaro").unwrap_err().contains("unexpected format"));
+        assert!(add_server("opencode", &file, "/bin/kartaro").unwrap_err().contains("unexpected format"));
         std::fs::write(&file, r#"{"mcp": []}"#).unwrap();
-        assert!(add_opencode_server(&file, "/bin/kartaro").unwrap_err().contains("unexpected format"));
+        assert!(add_server("opencode", &file, "/bin/kartaro").unwrap_err().contains("unexpected format"));
         // A folder in the place of the file cannot be read.
         let folder = home.join("folder.json");
         std::fs::create_dir_all(&folder).unwrap();
-        assert!(add_opencode_server(&folder, "/bin/kartaro").is_err());
+        assert!(add_server("opencode", &folder, "/bin/kartaro").is_err());
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -539,6 +581,10 @@ mod tests {
         let mut fast = Command::new("/bin/echo");
         fast.arg("hi");
         assert_eq!(output_with_limit(fast, Duration::from_secs(5)).unwrap().stdout, b"hi\n");
+        // More than the buffer of a pipe.
+        let mut large = Command::new("/bin/sh");
+        large.args(["-c", "head -c 300000 /dev/zero"]);
+        assert_eq!(output_with_limit(large, Duration::from_secs(5)).unwrap().stdout.len(), 300_000);
     }
 
     #[test]

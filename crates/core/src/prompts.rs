@@ -4,7 +4,7 @@
 /// A default prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptKind {
-    /// "Run agent" and "Send to agent" for a card.
+    /// "Run agent" and "Copy prompt for" for a card.
     Task,
     /// The workflow rules.
     Work,

@@ -21,7 +21,7 @@ One binary. One SQLite file. No server. The GUI and the agents read and write th
 - **The agents work when the GUI is closed.** Open the board when you want. The agents continue.
 - **The human keeps the control.** Agents stop at `Review` until you approve. They ask with `ask_human`. You pause them, set limits and keep the tasks that are "Human only".
 - **A native app.** Rust and [GPUI](https://gpui.rs). A fast window, notifications, a light and a dark theme, and a menu bar item on macOS.
-- **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Antigravity CLI, Gemini CLI, Pi and OpenCode connect with one command. No plugin.
+- **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi and OpenCode connect with one command. No plugin.
 - **Made for code review.** The agent sends its commits. You read the diff in the task, write line notes, approve or ask for changes.
 
 Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS and Linux (Wayland and X11). On Linux a tray icon replaces the menu bar item, and there is no Dock badge and no global shortcut.
@@ -119,10 +119,10 @@ In a project with a linked repository, an agent can move a card to `Review` only
 - Attachments: paste or drop a file on the description or the comment box (10 MB each).
 - Comments with edit, and one timeline of the changes, the comments and the work log of the agents, oldest first.
 - "Copy as Markdown" gives the task with its comments, for a prompt or a document.
-- "Run agent" starts Claude Code, Codex, Antigravity CLI, Gemini CLI, OpenCode, Pi or a custom CLI for the task in your repo: in a terminal window, in a terminal inside Kartaro, or headless with a log file.
+- "Run agent" starts Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Pi or a custom CLI for the task in your repo: in a terminal window, in a terminal inside Kartaro, or headless with a log file.
 - Terminals inside the window: open a shell from the sidebar, next to your board. The sidebar shows when a terminal works, is idle or needs you.
 - Subtasks: split a task into children. The parent waits until they are finished.
-- "Send to agent" copies the prompt of an agent for the task.
+- "Copy prompt for" copies the prompt of an agent for the task.
 - "Open in floating window": a small window that stays above the other apps.
 - `kartaro open <id>` opens the dialog from a terminal or from an agent.
 
@@ -249,7 +249,7 @@ git clone https://github.com/toninho09/kartaro
 cd kartaro
 cargo install --path crates/cli
 
-kartaro connect                 # registers the MCP server in Claude Code, Codex, Antigravity CLI, Gemini CLI, Pi and OpenCode, when found
+kartaro connect                 # registers the MCP server in Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi and OpenCode, when found
 
 cd ~/code/my-repo
 kartaro project add api         # creates the project `api` and links this repository (by its git remote)

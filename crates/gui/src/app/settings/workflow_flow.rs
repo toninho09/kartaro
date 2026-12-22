@@ -146,7 +146,7 @@ impl KartaroApp {
                     .min_w_0()
                     .text_xs()
                     .when(!on, |d| d.text_color(muted_fg))
-                    .child(div().min_w_0().truncate().child(self.agent_label(&rule.agent)))
+                    .child(div().min_w_0().truncate().child(self.choice_label(&rule.choice)))
                     .child(state.flex_none()),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select_stage(kind, cx)))

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, PathPromptOptions, Window};
 use gpui_component::WindowExt;
-use kartaro_core::{Actor, AgentChoice, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
+use kartaro_core::{Actor, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
 
 use super::undo::UndoEntry;
 use super::{KartaroApp, Scope, list_value, split_list};
@@ -133,10 +133,7 @@ impl KartaroApp {
         let waits = list_value(&self.waits_input, cx);
         let parent = self.parent_input.read(cx).value().trim().to_string();
         let description = self.description.read(cx).value().to_string();
-        let model = self.model_input.read(cx).value().trim().to_string();
-        let agent = self.detail.as_ref().and_then(|d| d.task.agent.clone());
         let up = TaskUpdate {
-            agent: agent.filter(|_| base.model != model).map(|a| Some(AgentChoice { model, ..a })),
             parent: (base.parent != parent).then(|| Some(parent).filter(|p| !p.is_empty())),
             title: (base.title != title).then_some(title),
             description: (base.description != description).then_some(description),

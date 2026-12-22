@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::prompts::PromptKind;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Status};
+use crate::workflow::AgentChoice;
+use crate::{Error, Status, session};
 
 const FILE: &str = "config.toml";
 
@@ -172,8 +173,8 @@ pub struct GuiConfig {
     /// Play a system sound when an agent asks a question, sends a card to review or a lease expires (G-42).
     #[serde(default)]
     pub sounds: bool,
-    /// Show the confetti when a move of the user empties the review column (G-42).
-    #[serde(default = "default_true")]
+    /// Show the confetti when a move of the user empties the review column (G-42, G-117).
+    #[serde(default)]
     pub celebrations: bool,
     /// The time the user last opened the activity bell. `None` = never opened (G-44).
     #[serde(default)]
@@ -247,7 +248,7 @@ impl Default for GuiConfig {
             floating_y: None,
             last_view: None,
             sounds: false,
-            celebrations: true,
+            celebrations: false,
             activity_seen_at: None,
             terminal_app: TerminalApp::default(),
             views: Vec::new(),
@@ -414,12 +415,15 @@ pub struct Config {
     /// Its commands are in `agent_commands` under this name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub custom_agent: String,
+    /// The CLI that works when the user selects no other one (P-44). Empty: the first visible one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_agent: String,
     /// The binaries of the agents that the lists and the commands of the board do not show (G-104).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_agents: Vec<String>,
     #[serde(default)]
     pub gui: GuiConfig,
-    /// The prompt per agent for "Send to agent". `{ref}` becomes the task reference (G-46).
+    /// The prompt per agent for "Copy prompt for". `{ref}` becomes the task reference (G-46).
     #[serde(default)]
     pub agent_prompts: HashMap<String, String>,
     /// The default prompts that the user changed, by `PromptKind::as_str` (G-112).
@@ -428,6 +432,40 @@ pub struct Config {
     /// The commands of "Run agent" per CLI, for example `[agent_commands.claude]` (G-86).
     #[serde(default)]
     pub agent_commands: HashMap<String, AgentCommands>,
+    /// The options per CLI, for example `[agent_defaults.claude]` (P-44).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent_defaults: BTreeMap<String, AgentDefaults>,
+}
+
+/// The options of one agent CLI when the user selects nothing else (P-44). An empty text: the CLI decides.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentDefaults {
+    pub profile: String,
+    pub model: String,
+    pub effort: String,
+    /// The models that the lists show for the custom agent. Kartaro cannot ask its CLI.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+}
+
+/// An option of an agent CLI (P-44).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentOption {
+    Profile,
+    Model,
+    Effort,
+}
+
+impl AgentOption {
+    /// The field of a command template. Kartaro puts the value there.
+    pub fn field(self) -> &'static str {
+        match self {
+            AgentOption::Profile => "{agent}",
+            AgentOption::Model => "{model}",
+            AgentOption::Effort => "{effort}",
+        }
+    }
 }
 
 /// The command templates of one agent CLI (G-86). `{prompt}` becomes the quoted prompt.
@@ -462,13 +500,14 @@ impl RunMode {
 }
 
 /// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
-pub const RUN_AGENTS: [(&str, &str); 6] = [
+pub const RUN_AGENTS: [(&str, &str); 7] = [
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("agy", "Antigravity CLI"),
     ("gemini", "Gemini CLI"),
     ("opencode", "OpenCode"),
     ("pi", "Pi"),
+    ("cursor-agent", "Cursor CLI"),
 ];
 
 /// The default command of `bin` in `mode` (G-86). An unknown CLI gets `<bin> {prompt}`.
@@ -483,6 +522,8 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
         ("opencode", RunMode::Terminal | RunMode::Kartaro) => "opencode --prompt {prompt}",
         ("opencode", RunMode::Headless) => "opencode run {prompt}",
         ("pi", RunMode::Headless) => "pi -p {prompt}",
+        // Without `--trust`, a headless run stops in each new folder, for example a worktree (P-46).
+        ("cursor-agent", RunMode::Headless) => "cursor-agent -p --trust {prompt}",
         _ => return format!("{bin} {{prompt}}"),
     };
     text.to_string()
@@ -495,6 +536,10 @@ impl Config {
         let custom = custom.trim();
         if !RUN_AGENTS.iter().any(|(bin, _)| *bin == custom) {
             self.agent_commands.remove(custom);
+            self.agent_defaults.remove(custom);
+            if self.default_agent == custom {
+                self.default_agent.clear();
+            }
             self.show_agent(custom, true);
         }
     }
@@ -551,6 +596,47 @@ impl Config {
             .filter(|s| !s.is_empty())
             .unwrap_or(self.prompt(PromptKind::Task))
             .to_string()
+    }
+
+    /// The CLI that works when the user selects no other one (P-44). A hidden agent does not count.
+    pub fn default_agent(&self) -> String {
+        let agents = self.run_agents();
+        let saved = agents.iter().find(|(bin, _)| *bin == self.default_agent);
+        saved.or(agents.first()).map_or_else(|| RUN_AGENTS[0].0.to_string(), |(bin, _)| bin.clone())
+    }
+
+    /// Fills the empty parts of `choice` with the defaults (P-44). An agent profile can have its own
+    /// model, so a selected profile gets no default. The default profile is only for a choice with no
+    /// options. An effort that the CLI cannot take in `mode` goes away.
+    pub fn resolve(&self, mut choice: AgentChoice, mode: RunMode) -> AgentChoice {
+        if choice.agent.is_empty() {
+            choice.agent = self.default_agent();
+        }
+        if let Some(d) = self.agent_defaults.get(&choice.agent).filter(|_| choice.profile.is_empty()) {
+            if choice.model.is_empty() && choice.effort.is_empty() {
+                choice.profile = d.profile.clone();
+            }
+            for (value, default) in [(&mut choice.model, &d.model), (&mut choice.effort, &d.effort)] {
+                if value.is_empty() {
+                    *value = default.clone();
+                }
+            }
+        }
+        let known = RUN_AGENTS.iter().any(|(bin, _)| *bin == choice.agent);
+        if known && !self.takes(&choice.agent, AgentOption::Effort, Some(mode)) {
+            choice.effort.clear();
+        }
+        choice
+    }
+
+    /// `true` when `bin` can take the option: Kartaro knows its argument, or the command of the user
+    /// has the field of the option. `None` = in one of the modes.
+    pub fn takes(&self, bin: &str, option: AgentOption, mode: Option<RunMode>) -> bool {
+        let modes = mode.map_or(vec![RunMode::Kartaro, RunMode::Headless], |m| vec![m]);
+        modes.into_iter().any(|mode| {
+            let command = self.command_for(bin, mode);
+            command.contains(option.field()) || session::argument(bin, &command, option).is_some()
+        })
     }
 
     /// The command template of `bin` in `mode`: the saved text, or the default (G-86).
@@ -710,6 +796,52 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_choice_gets_the_defaults() {
+        use RunMode::{Headless, Kartaro};
+        let choice = |agent: &str, profile: &str, model: &str, effort: &str| AgentChoice {
+            agent: agent.into(),
+            model: model.into(),
+            effort: effort.into(),
+            profile: profile.into(),
+        };
+        let mut cfg = Config::default();
+        assert_eq!(cfg.resolve(AgentChoice::default(), Headless), AgentChoice::of("claude"));
+        cfg.default_agent = "opencode".into();
+        let text = "[agent_defaults.opencode]\nprofile = \"build\"\nmodel = \"m\"\neffort = \"high\"\n";
+        cfg.agent_defaults = toml::from_str::<Config>(text).unwrap().agent_defaults;
+        for (given, mode, result) in [
+            (choice("", "", "", ""), Headless, choice("opencode", "build", "m", "high")),
+            // The terminal of OpenCode takes no effort.
+            (choice("", "", "", ""), Kartaro, choice("opencode", "build", "m", "")),
+            (choice("", "", "x", ""), Headless, choice("opencode", "", "x", "high")),
+            (choice("", "review", "", ""), Headless, choice("opencode", "review", "", "")),
+            (choice("claude", "", "", "max"), Kartaro, choice("claude", "", "", "max")),
+            (choice("aider", "", "", "max"), Kartaro, choice("aider", "", "", "max")),
+        ] {
+            assert_eq!(cfg.resolve(given, mode), result);
+        }
+        assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+        cfg.show_agent("opencode", false);
+        assert_eq!(cfg.default_agent(), "claude");
+        for (bin, _) in RUN_AGENTS {
+            cfg.show_agent(bin, false);
+        }
+        assert_eq!(cfg.default_agent(), "claude");
+
+        cfg.custom_agent = "aider".into();
+        assert_eq!(cfg.default_agent(), "aider");
+        assert!(!cfg.takes("aider", AgentOption::Model, None));
+        let commands = AgentCommands { headless: "aider -m {model} {prompt}".into(), ..Default::default() };
+        cfg.agent_commands.insert("aider".into(), commands);
+        assert!(cfg.takes("aider", AgentOption::Model, None));
+        assert!(!cfg.takes("aider", AgentOption::Model, Some(Kartaro)));
+        cfg.default_agent = "aider".into();
+        cfg.agent_defaults.insert("aider".into(), AgentDefaults::default());
+        cfg.remove_custom_agent();
+        assert!(cfg.default_agent.is_empty() && !cfg.agent_defaults.contains_key("aider"));
+    }
+
+    #[test]
     fn remove_custom_agent_removes_its_commands() {
         let commands = AgentCommands { terminal: "x {prompt}".into(), headless: String::new() };
         let mut cfg = Config::default();
@@ -773,13 +905,13 @@ terminal_app = \"ghostty\"\n[[gui.views]]\nname = \"A\"\nquery = \"is:open\"\n",
     }
 
     #[test]
-    fn celebration_is_on_by_default() {
+    fn celebration_is_off_by_default() {
         let cfg: Config = toml::from_str("").unwrap();
-        assert!(cfg.gui.celebrations);
-        let cfg: Config = toml::from_str("[gui]\nsounds = true\n").unwrap();
-        assert!(cfg.gui.celebrations);
-        let cfg: Config = toml::from_str("[gui]\ncelebrations = false\n").unwrap();
         assert!(!cfg.gui.celebrations);
+        let cfg: Config = toml::from_str("[gui]\nsounds = true\n").unwrap();
+        assert!(!cfg.gui.celebrations);
+        let cfg: Config = toml::from_str("[gui]\ncelebrations = true\n").unwrap();
+        assert!(cfg.gui.celebrations);
     }
 
     #[test]
