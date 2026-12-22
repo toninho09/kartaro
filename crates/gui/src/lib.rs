@@ -1,13 +1,13 @@
 //! kartaro-gui: the native board window (GPUI).
 
 mod app;
-#[cfg_attr(not(target_os = "macos"), path = "menubar_linux.rs")]
-mod menubar;
 mod notify;
+mod platform;
 mod socket;
 mod sound;
 mod terminal;
 mod theme;
+// platform-check: allow. Screenshots are for development only.
 #[cfg(all(feature = "screenshot", target_os = "linux"))]
 mod x11_shot;
 
@@ -20,6 +20,8 @@ use gpui_component::{Root, TitleBar};
 use kartaro_core::Service;
 use kartaro_core::config::{self, Config, GuiConfig, ThemeChoice};
 use kartaro_core::db;
+
+use platform::menubar;
 
 /// Options for `run`.
 #[derive(Default)]

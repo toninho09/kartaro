@@ -420,7 +420,7 @@ fn a_cancel_kills_an_agent_that_does_not_end() {
     assert!(cancel.elapsed() < Duration::from_secs(20));
     // The system can collect the process a moment later. A zombie is already stopped.
     let pid: u32 = pid.parse().unwrap();
-    while kartaro_core::check::process_running(pid) {
+    while kartaro_core::platform::process_running(pid) {
         assert!(cancel.elapsed() < Duration::from_secs(20), "the agent still works");
         std::thread::sleep(Duration::from_millis(20));
     }

@@ -3,10 +3,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::check::{PIPE_GRACE, PipeReader};
+use crate::platform::{self, quote};
 
 /// The path of this program for a config file or a new process.
 pub fn kartaro_exe() -> std::io::Result<PathBuf> {
@@ -168,19 +168,10 @@ fn replace_file(file: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
-/// Quotes a shell word when it has characters that are not plain.
-pub(crate) fn quote(word: &str) -> String {
-    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@+".contains(c)) {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
-}
-
 /// The config file of `target`. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` change the folder,
 /// as in the CLIs. Without `HOME` and without these variables, the file is not known.
 pub fn config_file(target: &ConnectTarget) -> Option<PathBuf> {
-    config_file_with(target, |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from))
+    config_file_with(target, platform::env_path)
 }
 
 /// `config_file` with `var` to read the environment variables.
@@ -261,55 +252,10 @@ fn status_toml(text: &str) -> ConnectState {
 
 /// Finds the file `bin` in the folders of `path`. Returns its path when it exists.
 pub fn find_on_path(bin: &str, path: &str) -> Option<PathBuf> {
-    path.split(':')
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| Path::new(dir).join(bin))
-        .find(|candidate| is_executable(candidate))
-}
-
-/// `true` when `path` is a file that the user can run.
-fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-static LOGIN_PATH: OnceLock<String> = OnceLock::new();
-
-/// The PATH of the login shell, merged with the PATH of the process.
-/// A GUI app opened from the Dock does not get the PATH of the shell (A-17).
-/// The value is read one time and kept.
-pub fn login_shell_path() -> &'static str {
-    LOGIN_PATH.get_or_init(|| {
-        let current = std::env::var("PATH").unwrap_or_default();
-        let shell = std::env::var("SHELL")
-            .unwrap_or_else(|_| if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" }.to_string());
-        // fish separates `$PATH` with a space. The join makes the PATH.
-        let is_fish = Path::new(&shell).file_name().is_some_and(|s| s == "fish");
-        let print_path = if is_fish { "(string join : $PATH)" } else { "\"$PATH\"" };
-        let mut command = Command::new(&shell);
-        command.args(["-lc", &format!("printf '__KARTARO_PATH__%s' {print_path}")]);
-        let shell_path = match output_with_limit(command, Duration::from_secs(5)) {
-            Some(out) if out.status.success() => {
-                let text = String::from_utf8_lossy(&out.stdout);
-                text.rsplit_once("__KARTARO_PATH__").map(|(_, path)| path.trim().to_string()).unwrap_or_default()
-            }
-            _ => String::new(),
-        };
-        let mut parts: Vec<&str> = Vec::new();
-        for part in shell_path.split(':').chain(current.split(':')) {
-            if !part.is_empty() && !parts.contains(&part) {
-                parts.push(part);
-            }
-        }
-        parts.join(":")
-    })
+    std::env::split_paths(path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(bin))
+        .find(|candidate| platform::is_executable(candidate))
 }
 
 /// Runs `command` and returns its output. A command that runs longer than `limit` stops,
@@ -648,14 +594,5 @@ mod tests {
         let mut large = Command::new("/bin/sh");
         large.args(["-c", "head -c 300000 /dev/zero"]);
         assert_eq!(output_with_limit(large, Duration::from_secs(5)).unwrap().stdout.len(), 300_000);
-    }
-
-    #[test]
-    fn login_shell_path_keeps_the_process_path() {
-        let path = login_shell_path();
-        for part in std::env::var("PATH").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
-            assert!(path.split(':').any(|p| p == part), "{part} is not in {path}");
-        }
-        assert_eq!(path.split(':').count(), path.split(':').collect::<std::collections::HashSet<_>>().len());
     }
 }

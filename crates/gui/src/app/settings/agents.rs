@@ -96,7 +96,7 @@ impl KartaroApp {
             .child(rows(connect_rows, cx));
 
         let mut terminals = h_flex().gap_1();
-        for (i, app) in TerminalApp::ALL.iter().copied().enumerate() {
+        for (i, app) in kartaro_core::platform::TERMINAL_APPS.iter().copied().enumerate() {
             terminals = terminals.child(
                 choice(("terminal-app", i), app.label(), self.config.gui.terminal_app == app)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_terminal_app(app, cx))),
@@ -413,7 +413,7 @@ impl KartaroApp {
         cx.spawn(async move |this, cx| {
             let rows = cx
                 .background_spawn(async move {
-                    let path = connect::login_shell_path();
+                    let path = kartaro_core::platform::login_shell_path();
                     connect::targets(&exe)
                         .into_iter()
                         .map(|target| {
@@ -456,7 +456,7 @@ impl KartaroApp {
             row.result = Some(RUNNING.into());
         }
         cx.notify();
-        let path = connect::login_shell_path().to_string();
+        let path = kartaro_core::platform::login_shell_path().to_string();
         cx.spawn(async move |this, cx| {
             let exe = connect::kartaro_exe().ok();
             let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro").to_string();

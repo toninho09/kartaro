@@ -4,6 +4,7 @@ mod actions;
 mod activity;
 mod agent_picker;
 mod agents;
+// platform-check: allow. Only the menu of the macOS item opens this window.
 #[cfg(target_os = "macos")]
 pub(crate) mod answer_window;
 mod bench;
@@ -57,6 +58,7 @@ use kartaro_core::{
     TaskUpdate, db, now,
 };
 
+use crate::platform::primary_key;
 use crate::theme::px;
 use crate::{RunOptions, notify, theme};
 use agent_picker::{AgentList, AgentListKey, AgentMenu, AgentPicked, AgentPicker};
@@ -121,18 +123,10 @@ pub fn set_terminal_prefs(gui: &config::GuiConfig, cx: &mut gpui::App) {
     });
 }
 
-/// A shortcut of the app: cmd on macOS, ctrl on Linux (G-95). `KeyBinding::new` does not read `secondary-`.
-macro_rules! secondary {
-    ($key:literal) => {
-        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
-    };
-}
-
 pub fn bindings() -> Vec<KeyBinding> {
     // A text field in the board (the search of Archived, G-92) gets its keys, not the shortcuts.
     let board = Some("Board && !Input");
     let plan = Some("Plan && !Input && !Terminal");
-    #[allow(unused_mut)]
     let mut bindings = vec![
         KeyBinding::new("k", Up, board),
         KeyBinding::new("j", Down, board),
@@ -149,10 +143,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("i", Inbox, board),
         KeyBinding::new("u", MyTasks, board),
         KeyBinding::new("a", Agents, board),
-        KeyBinding::new(secondary!("z"), Undo, board),
+        KeyBinding::new(primary_key!("z"), Undo, board),
         KeyBinding::new("x", SelectCard, board),
         KeyBinding::new("?", Help, board),
-        KeyBinding::new(secondary!("/"), Help, None),
+        KeyBinding::new(primary_key!("/"), Help, None),
         KeyBinding::new("up", Up, plan),
         KeyBinding::new("down", Down, plan),
         KeyBinding::new("left", Left, plan),
@@ -163,14 +157,14 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("up", Up, Some("Palette")),
         KeyBinding::new("down", Down, Some("Palette")),
         KeyBinding::new("escape", Close, None),
-        KeyBinding::new(secondary!("k"), Palette, None),
-        KeyBinding::new(secondary!("q"), Quit, None),
+        KeyBinding::new(primary_key!("k"), Palette, None),
+        KeyBinding::new(primary_key!("q"), Quit, None),
         // `+` is shift-= on many keyboards, and its own key on others.
-        KeyBinding::new(secondary!("="), ZoomIn, None),
-        KeyBinding::new(secondary!("+"), ZoomIn, None),
-        KeyBinding::new(secondary!("shift-="), ZoomIn, None),
-        KeyBinding::new(secondary!("-"), ZoomOut, None),
-        KeyBinding::new(secondary!("0"), ZoomReset, None),
+        KeyBinding::new(primary_key!("="), ZoomIn, None),
+        KeyBinding::new(primary_key!("+"), ZoomIn, None),
+        KeyBinding::new(primary_key!("shift-="), ZoomIn, None),
+        KeyBinding::new(primary_key!("-"), ZoomOut, None),
+        KeyBinding::new(primary_key!("0"), ZoomReset, None),
         // A terminal gets escape, tab and shift-tab: vim and the shells need them (G-87).
         KeyBinding::new("escape", gpui::NoAction, Some("Terminal")),
         // gpui-component binds tab and shift-tab to move the focus. A terminal sends them to
@@ -181,14 +175,11 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", gpui::NoAction, Some("Terminal")),
         // gpui-component also binds cmd-c. The terminal copies its own selection.
         KeyBinding::new("cmd-c", gpui::NoAction, Some("Terminal")),
-        KeyBinding::new(secondary!("shift-s"), Screenshot, None),
+        KeyBinding::new(primary_key!("shift-s"), Screenshot, None),
     ];
     // On Linux the shortcuts of the app use ctrl. In a terminal, these keys go to the shell (G-95).
-    #[cfg(not(target_os = "macos"))]
-    bindings.extend(
-        ["ctrl-c", "ctrl-k", "ctrl-q", "ctrl-z", "ctrl-/"]
-            .map(|key| KeyBinding::new(key, gpui::NoAction, Some("Terminal"))),
-    );
+    bindings
+        .extend(crate::platform::SHELL_KEYS.iter().map(|key| KeyBinding::new(key, gpui::NoAction, Some("Terminal"))));
     bindings
 }
 
@@ -522,7 +513,7 @@ impl KartaroApp {
         crate::mark("window and GPU");
         // A GUI app opened from the Dock does not get the PATH of the shell (A-17).
         // The read takes about one second, so it runs in the background.
-        cx.background_executor().spawn(async { kartaro_core::connect::login_shell_path() }).detach();
+        cx.background_executor().spawn(async { kartaro_core::platform::login_shell_path() }).detach();
         let started = opts.started;
         let bench_scroll = opts.bench_scroll;
         let bench_poll = opts.bench_poll;
@@ -1086,6 +1077,7 @@ impl KartaroApp {
     }
 
     /// The detail of the task. The windows that are not the board use it.
+    // platform-check: allow. Only `answer_window` uses it.
     #[cfg(target_os = "macos")]
     pub(super) fn detail_of(&self, reference: &str) -> Option<TaskDetail> {
         self.svc.task_detail(reference).ok()
@@ -1379,8 +1371,10 @@ fn save_screenshot(window: &Window, path: &Path) -> anyhow::Result<()> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
+        // platform-check: allow. Screenshots are for development only.
         #[cfg(not(target_os = "linux"))]
         window.render_to_image()?.save(path)?;
+        // platform-check: allow. Screenshots are for development only.
         #[cfg(target_os = "linux")]
         crate::x11_shot::save(window, path)?;
         Ok(())

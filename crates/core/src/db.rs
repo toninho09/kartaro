@@ -529,7 +529,7 @@ pub fn home_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("KARTARO_HOME").filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let home = crate::platform::user_home().unwrap_or_else(|| PathBuf::from("."));
     home.join(".kartaro")
 }
 

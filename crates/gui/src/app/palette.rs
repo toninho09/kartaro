@@ -96,7 +96,7 @@ impl Cmd {
             Cmd::MyTasks => Some("U"),
             Cmd::Agents => Some("A"),
             Cmd::Help => Some("?"),
-            Cmd::Undo => Some(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }),
+            Cmd::Undo => Some(crate::platform::UNDO_KEY),
             _ => None,
         }
     }

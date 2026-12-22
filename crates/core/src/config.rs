@@ -88,12 +88,6 @@ pub enum TerminalApp {
 }
 
 impl TerminalApp {
-    /// The apps that Settings shows. On Linux, `Terminal` is the default terminal of the desktop (G-95).
-    #[cfg(target_os = "macos")]
-    pub const ALL: &[TerminalApp] = &[TerminalApp::Terminal, TerminalApp::Iterm2, TerminalApp::Ghostty];
-    #[cfg(not(target_os = "macos"))]
-    pub const ALL: &[TerminalApp] = &[TerminalApp::Terminal, TerminalApp::Ghostty];
-
     /// The text of the button in Settings.
     pub fn label(self) -> &'static str {
         match self {

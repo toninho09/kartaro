@@ -431,7 +431,7 @@ fn a_cancel_stops_a_headless_agent_and_its_children() {
     let pid: u32 = pid.parse().unwrap();
     let gone = (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        !kartaro_core::check::process_running(pid)
+        !kartaro_core::platform::process_running(pid)
     });
     assert!(gone, "the child of the agent still runs");
     let _ = std::fs::remove_dir_all(&dir);

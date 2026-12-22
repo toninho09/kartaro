@@ -49,6 +49,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/quota.rs`, `conflicts.rs` | The usage limit of an agent CLI. The conflicts between the cards. |
 | `crates/core/src/doctor.rs` | The checks of `kartaro doctor`. |
 | `crates/core/src/watch.rs` | The wait for a change of the database. |
+| `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
+| `crates/core/src/gui_client.rs` | One request to the GUI socket. |
 | `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. |
 | `docs/` | Documentation. `docs/pending.md` lists open work. |
 | `docs/decisions/` | Decisions with dates, by group. |
@@ -68,6 +70,7 @@ Read the doc for the area before you change it: `docs/business-rules.md`, `docs/
 9. When you change behaviour, update the doc for that area in `docs/` in the same change.
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.
+12. Put code for one operating system only in a `platform` folder (A-27). `make platform-check` finds the errors.
 
 ## Traps
 

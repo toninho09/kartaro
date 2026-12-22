@@ -201,7 +201,7 @@ impl KartaroApp {
         };
         match run::start(&request) {
             Ok(started) if mode == config::RunMode::Kartaro => {
-                let program = ("/bin/sh".to_string(), vec![started.script.to_string_lossy().to_string()]);
+                let program = kartaro_core::platform::script_program(&started.script);
                 let title = format!("{bin} {name}");
                 let agent = (project.clone(), reference.map(str::to_string));
                 let Some(id) = self.start_terminal(title, &repo, Some(program), Some(agent), cx) else {
@@ -283,7 +283,7 @@ impl KartaroApp {
         let started = run::start(&request).inspect_err(|_| {
             let _ = session::end(&mut self.svc, s.id);
         })?;
-        let program = ("/bin/sh".to_string(), vec![started.script.to_string_lossy().to_string()]);
+        let program = kartaro_core::platform::script_program(&started.script);
         let agent = (task.project, Some(reference.to_string()));
         let id = self.start_terminal(format!("{} {reference}", s.agent), &s.folder, Some(program), Some(agent), cx);
         match id {

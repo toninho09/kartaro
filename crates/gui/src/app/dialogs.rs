@@ -1,10 +1,7 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
 
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, OperatingSystem, SharedString, Subscription,
-    Window, div,
-};
+use gpui::{AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -109,7 +106,7 @@ fn kbd(key: &'static str) -> Kbd {
         Kbd::label(key)
     } else {
         // `secondary` is cmd on macOS and ctrl on Linux.
-        let os = if cfg!(target_os = "macos") { OperatingSystem::Mac } else { OperatingSystem::Linux };
+        let os = crate::platform::OS;
         match Keystroke::parse_with_os(key, os) {
             Ok(stroke) => Kbd::new(stroke),
             Err(_) => Kbd::label(key),

@@ -2,14 +2,13 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use rusqlite::Connection;
 
 use super::{ACTIVE_RUNS, Service, all_task_files, record};
 use crate::model::*;
-use crate::{Error, dispatch, now, run};
+use crate::{Error, dispatch, now, platform, run};
 
 /// A file that changed less than one hour ago stays: its writer can still need it.
 const FRESH: Duration = Duration::from_secs(3600);
@@ -172,11 +171,7 @@ fn old_run_files(conn: &Connection, runs: &Path) -> Result<Vec<PathBuf>, Error> 
         return Ok(Vec::new());
     }
     // The commands of all the processes. Without them, nothing tells which agent still works.
-    let Ok(out) = Command::new("ps").args(["-ww", "-A", "-o", "args="]).output() else { return Ok(Vec::new()) };
-    if !out.status.success() {
-        return Ok(Vec::new());
-    }
-    let commands = String::from_utf8_lossy(&out.stdout);
+    let Some(commands) = platform::all_commands() else { return Ok(Vec::new()) };
     let mut stmt = conn.prepare(&format!("SELECT id FROM runs WHERE state IN {ACTIVE_RUNS}"))?;
     let active = stmt.query_map([], |r| Ok(format!("run-{}", r.get::<_, i64>(0)?)))?;
     let mut busy: HashSet<String> = active.collect::<Result<_, _>>()?;
@@ -184,7 +179,7 @@ fn old_run_files(conn: &Connection, runs: &Path) -> Result<Vec<PathBuf>, Error> 
         let stem = stem(path);
         let session = stem.strip_prefix("session-").and_then(|id| id.parse().ok());
         let works = fresh(path)
-            || commands.contains(&*path.with_extension("sh").to_string_lossy())
+            || commands.contains(&*platform::script_path(runs, &stem).to_string_lossy())
             || session.is_some_and(|id| run::session_alive(runs, id, 0))
             || dispatch::alive(runs, &stem);
         if works {

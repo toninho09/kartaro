@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::Error;
 use crate::config::Config;
 use crate::connect;
+use crate::platform;
 use crate::workflow::AgentChoice;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -56,8 +57,8 @@ pub fn profiles(bin: &str, folder: &Path) -> Result<Vec<String>, Error> {
         }
         "agy" => Ok(first_words(&ask(bin, &["agents"], folder)?)),
         "claude" => {
-            let home = std::env::var_os("HOME").unwrap_or_default();
-            let mut names = claude_profiles(&Path::new(&home).join(".claude/agents"));
+            let home = platform::user_home().unwrap_or_default();
+            let mut names = claude_profiles(&home.join(".claude/agents"));
             names.extend(claude_profiles(&folder.join(".claude/agents")));
             names.sort();
             names.dedup();
@@ -97,7 +98,7 @@ fn known_profile(profile: &str, names: &[String]) -> Result<(), String> {
 }
 
 fn ask(bin: &str, args: &[&str], folder: &Path) -> Result<String, Error> {
-    let path = connect::login_shell_path();
+    let path = platform::login_shell_path();
     let program =
         connect::find_on_path(bin, path).ok_or_else(|| Error::Invalid(format!("{bin} is not on the PATH")))?;
     let mut command = Command::new(program);

@@ -8,8 +8,8 @@ Code:
 - `crates/gui/src/app/actions.rs` (writes), `reload.rs` (watcher and reads), `undo.rs`, `prefs.rs` (changes of `config.toml`), `filter_box.rs`, `header.rs` (header, toast, celebration), `bench.rs` (G-107).
 - `crates/gui/src/app/`: views. `sidebar.rs`, `projects.rs` (pins, groups, project search and delete, G-93), `board.rs` (columns and cards), `inbox.rs` (the "Waiting for me" feed), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`, `answer_window.rs` (the small answer window of the menu bar item), `quick_add.rs` (the small Quick add window).
 - `crates/gui/src/theme.rs`: themes, status and priority colors, extra icons. Colors: `crates/gui/themes/kartaro.json`.
-- `crates/gui/src/menubar.rs`: the menu bar item and the Dock badge. `menubar_linux.rs`: the tray icon on Linux (G-101).
-- `crates/gui/src/notify.rs`: notifications.
+- `crates/gui/src/platform/`: the code and the constants for one system (A-27). `macos/menubar.rs`: the menu bar item and the Dock badge. `linux/menubar.rs`: the tray icon (G-101). `notify.rs` and `sound.rs` of each system post a notification and play a sound.
+- `crates/gui/src/notify.rs`, `sound.rs`: when to send a notification or play a sound, the same on all systems.
 - `crates/gui/src/terminal.rs`: the terminal view (PTY, grid drawing, keys, paste, selection, scroll). `crates/gui/src/app/terminals.rs`: the terminals in the sidebar, the main area and the dialogs (G-87).
 
 Libraries: `gpui` 0.3.0, `gpui_platform` 0.3.0 (features `font-kit` and `runtime_shaders`), `gpui-component` 1.0.0 (inputs, buttons, menus, theme), `gpui-kit-assets` 1.0.0 (Lucide icons), `objc2-app-kit` 0.3.2 (menu bar item, Dock badge), `ksni` 0.3.9 (tray icon on Linux).

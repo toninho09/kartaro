@@ -1,15 +1,15 @@
-//! The Unix socket that receives requests from the CLI, the MCP server and a second GUI, for
+//! The socket that receives requests from the CLI, the MCP server and a second GUI, for
 //! example `open api#12`, `focus` or `show`.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender as ReplySender};
 use std::time::Duration;
 
 use async_channel::Sender;
+use kartaro_core::gui_client::{self, Reply};
+use kartaro_core::platform::ipc::{self, Stream};
 
 /// The maximum length of a request line in bytes.
 const MAX_REQUEST: u64 = 1024;
@@ -53,34 +53,24 @@ pub fn show_first() -> bool {
 }
 
 fn show_first_on(path: &std::path::Path) -> bool {
-    let Ok(mut stream) = UnixStream::connect(path) else {
-        return false;
-    };
     // A socket file without a GUI gives no reply. The GUI replies in a moment.
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    if stream.write_all(b"show\n").is_err() {
-        return false;
-    }
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).is_ok_and(|n| n > 0)
+    matches!(gui_client::request(path, "show"), Reply::Line(_))
 }
 
-/// Binds `$KARTARO_HOME/gui.sock` with mode 0600 and reads one request per connection.
+/// Listens on `$KARTARO_HOME/gui.sock` and reads one request per connection.
 /// The GUI replies on the request channel. An active GUI keeps its socket.
 pub fn listen(tx: Sender<Request>) {
     let path = kartaro_core::db::gui_socket_path();
-    if UnixStream::connect(&path).is_ok() {
+    if Stream::connect(&path).is_ok() {
         // Another GUI is active.
         return;
     }
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::remove_file(&path);
-    let Ok(listener) = UnixListener::bind(&path) else {
+    let Ok(listener) = ipc::bind(&path) else {
         return;
     };
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
@@ -92,7 +82,7 @@ pub fn listen(tx: Sender<Request>) {
 
 /// Reads one request line from `stream`, sends it to the GUI, waits for the reply line and
 /// writes it back.
-fn serve(mut stream: UnixStream, tx: Sender<Request>) {
+fn serve(mut stream: Stream, tx: Sender<Request>) {
     // A client that sends no line closes the connection after 2 s. The thread then ends. When the
     // GUI sends no reply in 2 s, the client gets an empty line.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -125,7 +115,7 @@ mod tests {
     use super::*;
 
     fn run(request: &str, reply: Option<&str>) -> String {
-        let (mut client, server) = UnixStream::pair().unwrap();
+        let (mut client, server) = Stream::pair().unwrap();
         let (tx, rx) = async_channel::unbounded();
         let thread = std::thread::spawn(move || serve(server, tx));
         client.write_all(request.as_bytes()).unwrap();

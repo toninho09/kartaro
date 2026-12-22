@@ -5,12 +5,10 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::check::{group_alive, signal_group};
 use crate::config::{self, Config, RunMode};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
@@ -18,7 +16,7 @@ use crate::service::limit_text;
 use crate::session::{self, SessionOwner, Stores};
 use crate::{
     Actor, AgentChoice, Candidate, Concurrency, Error, Run, RunState, ScheduleRun, ScheduleState, Service, merge,
-    merge_check, models, quota, schedule, worktree,
+    merge_check, models, platform, quota, schedule, worktree,
 };
 
 /// The time between two looks at the old entries of `git stash`.
@@ -207,7 +205,8 @@ impl Dispatcher {
             terminal: config.gui.terminal_app,
             session: None,
         };
-        std::fs::write(script(&runs, &run_stem(run.id)), run::script_text(&request, None)).map_err(io)?;
+        std::fs::write(platform::script_path(&runs, &run_stem(run.id)), platform::script_text(&request, None))
+            .map_err(io)?;
         let program = (self.exe.to_string_lossy().to_string(), vec!["run-exec".to_string(), run.id.to_string()]);
         if run.headless {
             self.spawn(&program.1).map_err(io)?;
@@ -217,14 +216,10 @@ impl Dispatcher {
 
     /// Starts `kartaro` with no terminal.
     fn spawn(&self, args: &[String]) -> std::io::Result<()> {
-        let mut child = Command::new(&self.exe)
-            .args(args)
-            .env("KARTARO_HOME", &self.home)
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+        let mut command = Command::new(&self.exe);
+        command.args(args).env("KARTARO_HOME", &self.home);
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = platform::spawn_tree(&mut command)?;
         // Collect the exit status, so the process does not stay as a zombie.
         std::thread::spawn(move || child.wait());
         Ok(())
@@ -256,7 +251,8 @@ impl Dispatcher {
             terminal: config.gui.terminal_app,
             session: None,
         };
-        std::fs::write(script(&runs, &schedule_stem(run.id)), run::script_text(&request, None)).map_err(io)?;
+        std::fs::write(platform::script_path(&runs, &schedule_stem(run.id)), platform::script_text(&request, None))
+            .map_err(io)?;
         self.spawn(&["schedule-exec".to_string(), run.id.to_string()]).map_err(io)
     }
 
@@ -399,10 +395,6 @@ fn last_line(text: &str) -> Option<String> {
     Some(line.chars().take(200).collect())
 }
 
-fn script(runs: &Path, stem: &str) -> PathBuf {
-    runs.join(format!("{stem}.sh"))
-}
-
 fn lock_file(runs: &Path, stem: &str) -> std::io::Result<File> {
     OpenOptions::new().create(true).truncate(false).write(true).open(runs.join(format!("{stem}.lock")))
 }
@@ -412,7 +404,7 @@ fn lock_file(runs: &Path, stem: &str) -> std::io::Result<File> {
 pub(crate) fn alive(runs: &Path, stem: &str) -> bool {
     let locked = File::open(runs.join(format!("{stem}.lock")))
         .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)));
-    locked || agent_pid(&script(runs, stem)).is_some()
+    locked || agent_pid(&platform::script_path(runs, stem)).is_some()
 }
 
 /// The file with the process ID of a headless agent, while it works.
@@ -444,7 +436,7 @@ fn stop_orphan_of(home: &Path, stem: &str) {
     if lock.try_lock_shared().is_err() {
         return;
     }
-    let file = script(&runs, stem);
+    let file = platform::script_path(&runs, stem);
     if let Some(pid) = agent_pid(&file) {
         run::stop_group(pid, stop_grace(home));
         let _ = std::fs::remove_file(pid_file(&file));
@@ -545,7 +537,7 @@ fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<
     };
     let before = log.as_deref().map_or(0, size);
     let result = run_script(
-        &script(&runs, &run_stem(id)),
+        &platform::script_path(&runs, &run_stem(id)),
         log.as_deref(),
         &run.choice,
         run.folder.as_deref(),
@@ -615,19 +607,20 @@ fn run_script(
     cancelled: impl Fn() -> bool,
     grace: impl Fn() -> Duration,
 ) -> std::io::Result<ExitStatus> {
-    let mut command = Command::new("/bin/sh");
-    command.arg(script);
+    let (program, args) = platform::script_program(script);
+    let mut command = Command::new(program);
+    command.args(args);
     if let Some(log) = log {
         let log = OpenOptions::new().create(true).append(true).open(log)?;
         let errors = log.try_clone()?;
-        // The agent has its own process group, so a cancel stops its children too.
-        command.stdin(Stdio::null()).stdout(log).stderr(errors).process_group(0);
+        command.stdin(Stdio::null()).stdout(log).stderr(errors);
     }
     models::check_profile(choice, Path::new(folder.unwrap_or_default())).map_err(std::io::Error::other)?;
-    let mut child = command.spawn()?;
     if log.is_none() {
-        return child.wait();
+        return command.spawn()?.wait();
     }
+    // The agent has its own process tree, so a cancel stops its children too.
+    let mut child = platform::spawn_tree(&mut command)?;
     // Without the file, only the lock tells that the agent works.
     let _ = std::fs::write(pid_file(script), child.id().to_string());
     let result = loop {
@@ -654,15 +647,15 @@ pub fn stop_grace(home: &Path) -> Duration {
 /// script can end before the agent, so this waits for the group.
 fn stop(mut child: Child, grace: Duration) -> std::io::Result<ExitStatus> {
     let (group, end) = (child.id(), Instant::now() + grace);
-    signal_group(group, "TERM");
+    platform::ask_tree_to_stop(group);
     loop {
         // Collects the exit status. A process that ended stays in the group until then.
         child.try_wait()?;
-        if !group_alive(group) {
+        if !platform::tree_alive(group) {
             break;
         }
         if Instant::now() >= end {
-            signal_group(group, "KILL");
+            platform::kill_tree(group);
             break;
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -687,9 +680,14 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     let timer = WorkTimer::new(work_limit(svc, &run.project)?);
     let cancelled = || timer.tick(|| false) || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
     let before = size(&log);
-    let result = run_script(&script(&runs, &stem), Some(&log), &run.choice, run.folder.as_deref(), cancelled, || {
-        stop_grace(home)
-    });
+    let result = run_script(
+        &platform::script_path(&runs, &stem),
+        Some(&log),
+        &run.choice,
+        run.folder.as_deref(),
+        cancelled,
+        || stop_grace(home),
+    );
     let output = failed_output(&log, before, &result);
     let mut error = match result {
         Ok(_) if timer.over() => Some(timer.reason()),
@@ -734,7 +732,7 @@ mod tests {
         let config = Config::default();
         let c = svc.run_candidates("api").unwrap().remove(0);
         let run = svc.claim_run(&c, &config).unwrap().unwrap();
-        std::fs::write(script(&runs_dir(&dir), &run_stem(run.id)), "sleep 60\n").unwrap();
+        std::fs::write(platform::script_path(&runs_dir(&dir), &run_stem(run.id)), "sleep 60\n").unwrap();
         let start = Instant::now();
         exec_run(&mut svc, &dir, run.id, Duration::from_millis(600)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(30));
@@ -842,7 +840,7 @@ mod tests {
         // The text of an older start does not count.
         std::fs::write(log_path(&dir, run.id), "quota reached. Resets in 90h.\n").unwrap();
         let text = "echo 'AGY_ERROR: {\"short_error\":\"Individual quota reached. Resets in 1h0m5s.\"}' >&2; exit 3\n";
-        std::fs::write(script(&runs_dir(&dir), &run_stem(run.id)), text).unwrap();
+        std::fs::write(platform::script_path(&runs_dir(&dir), &run_stem(run.id)), text).unwrap();
         exec_run(&mut svc, &dir, run.id, Duration::ZERO).unwrap();
         let run = svc.run(run.id).unwrap();
         assert_eq!(run.state, RunState::Queued);
@@ -906,10 +904,10 @@ mod tests {
     fn an_agent_without_its_run_process_is_alive() {
         let dir = std::env::temp_dir().join(format!("kartaro-orphan-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = script(&dir, "run-1");
+        let file = platform::script_path(&dir, "run-1");
         std::fs::write(&file, "sleep 30\ntrue\n").unwrap();
         assert!(!alive(&dir, "run-1"));
-        let mut child = Command::new("/bin/sh").arg(&file).process_group(0).spawn().unwrap();
+        let mut child = platform::spawn_tree(Command::new("/bin/sh").arg(&file)).unwrap();
         std::fs::write(pid_file(&file), child.id().to_string()).unwrap();
         // `ps` shows the command of the parent until the shell starts.
         let end = Instant::now() + Duration::from_secs(5);
@@ -918,9 +916,9 @@ mod tests {
         }
         assert!(alive(&dir, "run-1"));
         // The same ID with a different command is not the agent.
-        std::fs::write(pid_file(&script(&dir, "run-2")), child.id().to_string()).unwrap();
+        std::fs::write(pid_file(&platform::script_path(&dir, "run-2")), child.id().to_string()).unwrap();
         assert!(!alive(&dir, "run-2"));
-        signal_group(child.id(), "KILL");
+        platform::kill_tree(child.id());
         child.wait().unwrap();
         assert!(!alive(&dir, "run-1"));
         std::fs::remove_dir_all(&dir).unwrap();

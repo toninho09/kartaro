@@ -135,6 +135,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-24 | 2026-12-22 | Accepted | Wait for a change with inotify, no timer while idle. |
 | A-25 | 2026-12-22 | Accepted | `kartaro doctor` checks the setup and changes nothing. |
 | A-26 | 2026-12-22 | Accepted | Review fixes in core: restore with the last IDs, safe write of the agent configs, the last merge decides the branch, cleanup with an open parent. |
+| A-27 | 2026-12-22 | Accepted | The code for one operating system is only in the `platform` modules of core and GUI; `make platform-check` checks it. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

@@ -1,12 +1,13 @@
 //! The check of a project (P-29): a shell command that an agent move to review must pass.
 
 use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
+
+use crate::platform;
 
 /// The number of output lines that a failure keeps.
 pub const TAIL_LINES: usize = 40;
@@ -91,8 +92,8 @@ impl CheckOutcome {
     }
 }
 
-/// Runs `sh -c <command>` in `dir`. The command runs in its own process group. At the time limit,
-/// the function kills the whole group. Stdout and stderr go to one pipe.
+/// Runs `command` with the shell in `dir`. The command has its own process tree. At the time limit,
+/// the function kills the whole tree. Stdout and stderr go to one pipe.
 pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
     run_until(dir, command, timeout, &AtomicBool::new(false)).unwrap_or_else(|| error_outcome("stopped".into()))
 }
@@ -105,15 +106,8 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
         Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
     };
     let spawned = writer.try_clone().and_then(|stderr| {
-        Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(dir)
-            .stdin(Stdio::null())
-            .stdout(writer)
-            .stderr(stderr)
-            .process_group(0)
-            .spawn()
+        let mut shell = platform::shell_command(command);
+        platform::spawn_tree(shell.current_dir(dir).stdin(Stdio::null()).stdout(writer).stderr(stderr))
     });
     let mut child = match spawned {
         Ok(child) => child,
@@ -128,20 +122,20 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
             Ok(Some(status)) => break Some(status),
             Ok(None) if stop.load(Ordering::Relaxed) => {
                 stopped = true;
-                signal_group(child.id(), "KILL");
+                platform::kill_tree(child.id());
                 break child.wait().ok();
             }
             Ok(None) if start.elapsed() >= timeout => {
                 timed_out = true;
-                signal_group(child.id(), "KILL");
+                platform::kill_tree(child.id());
                 break child.wait().ok();
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(_) => break None,
         }
     };
-    // A process of the group can keep the pipe open after the shell ends. Kill the group so the read ends.
-    signal_group(child.id(), "KILL");
+    // A process of the tree can keep the pipe open after the shell ends. Kill the tree so the read ends.
+    platform::kill_tree(child.id());
     let bytes = output.finish(PIPE_GRACE);
     if stopped {
         return None;
@@ -153,46 +147,6 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
         timed_out,
         secs: start.elapsed().as_secs() as u32,
         tail: tail(&String::from_utf8_lossy(&bytes), TAIL_LINES),
-    })
-}
-
-/// Sends `signal` to the process group `pgid`. An empty group gives an error that the function ignores.
-///
-/// It uses the `kill` of the shell with `--`. `/bin/kill -KILL -<pgid>` of procps 4.0.4 (Ubuntu 24.04)
-/// reads the group incorrectly and can send the signal to all the processes of the user.
-pub(crate) fn signal_group(pgid: u32, signal: &str) {
-    let script = format!("kill -s {signal} -- -{pgid}");
-    let _ = Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status();
-}
-
-/// `true` when a process with the state `stat` of `ps` works. A zombie (`Z`) already ended,
-/// but it stays in the process table until its parent collects it, and `kill -0` still succeeds.
-fn working(stat: &str) -> bool {
-    !stat.starts_with('Z')
-}
-
-/// `true` while the process `pid` exists and is not a zombie.
-pub fn process_running(pid: u32) -> bool {
-    let Ok(out) = Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output() else { return true };
-    out.status.success() && String::from_utf8_lossy(&out.stdout).lines().any(|line| working(line.trim()))
-}
-
-/// `true` while the process group `pgid` has a process that is not a zombie.
-pub(crate) fn group_alive(pgid: u32) -> bool {
-    // Not `kill -0 --`: the dash shell (Ubuntu) reads the `--` as a process and fails.
-    let script = format!("kill -s 0 -- -{pgid}");
-    let exists = Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-    if !exists {
-        return false;
-    }
-    let Ok(out) = Command::new("ps").args(["-eo", "pgid=,stat="]).output() else { return true };
-    if !out.status.success() {
-        return true;
-    }
-    String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-        let mut cols = line.split_whitespace();
-        let (Some(g), Some(stat)) = (cols.next(), cols.next()) else { return false };
-        g.parse::<u32>().ok() == Some(pgid) && working(stat)
     })
 }
 

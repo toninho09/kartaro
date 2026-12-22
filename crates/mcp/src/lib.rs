@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use kartaro_core::gui_client;
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
     MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
@@ -908,15 +909,10 @@ impl KartaroMcp {
 /// Sends `focus` on the GUI socket `path` and reads the reply line (G-47).
 /// `None` when the GUI is closed, the socket is absent or no card dialog is open.
 fn gui_focus_at(path: &std::path::Path) -> Option<String> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
-    let mut stream = UnixStream::connect(path).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-    stream.write_all(b"focus\n").ok()?;
-    let mut line = String::new();
-    BufReader::new(&stream).read_line(&mut line).ok()?;
-    let reference = line.trim();
-    (!reference.is_empty()).then(|| reference.to_string())
+    match gui_client::request(path, "focus") {
+        gui_client::Reply::Line(reference) if !reference.is_empty() => Some(reference),
+        _ => None,
+    }
 }
 
 #[tool_handler(

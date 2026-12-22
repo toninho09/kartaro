@@ -1,6 +1,6 @@
-//! The Linux side of `menubar.rs` (G-95): the tray icon (G-101). It uses StatusNotifierItem over
+//! The Linux side of `platform/macos/menubar.rs` (G-95): the tray icon (G-101). It uses StatusNotifierItem over
 //! D-Bus. Linux has no Dock badge and no global shortcut. This module also keeps the board window
-//! and the small window, and gives the same functions as `menubar.rs`.
+//! and the small window, and gives the same functions.
 
 use std::sync::mpsc;
 
@@ -144,7 +144,7 @@ impl ksni::Tray for Tray {
 
 /// The icon without and with the dot, from the PNG in the binary.
 fn icons() -> [Vec<ksni::Icon>; 2] {
-    let Ok(image) = image::load_from_memory(include_bytes!("../assets/tray.png")) else {
+    let Ok(image) = image::load_from_memory(include_bytes!("../../../assets/tray.png")) else {
         return Default::default();
     };
     let image = image.to_rgba8();

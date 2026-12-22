@@ -10,7 +10,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::config::{AgentOption, RunMode};
 use crate::workflow::AgentChoice;
-use crate::{Error, Service, connect, models};
+use crate::{Error, Service, models, platform};
 
 /// What an agent works on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,14 +120,14 @@ fn with_options(template: &str, choice: &AgentChoice) -> Result<String, Error> {
             if value.is_empty() {
                 return Err(Error::Invalid(format!("the command of {agent} needs a value for {}", option.field())));
             }
-            command = command.replace(option.field(), &connect::quote(value));
+            command = command.replace(option.field(), &platform::quote(value));
         } else if !value.is_empty() {
             let bin = Path::new(command.split(' ').next().unwrap_or_default()).file_name().unwrap_or_default();
             let argument = argument(agent, &command, option).filter(|_| bin == agent.as_str());
             let Some(argument) = argument else {
                 return Err(Error::Invalid(format!("the command of {agent} cannot take the {name} {value}")));
             };
-            command = with_argument(&command, argument, &connect::quote(value));
+            command = with_argument(&command, argument, &platform::quote(value));
         }
     }
     Ok(command)
@@ -147,7 +147,7 @@ pub(crate) fn opencode_2(command: &str) -> Result<String, Error> {
             return Err(Error::Invalid(format!("OpenCode 2 needs a model for the effort {effort}")));
         };
         let model = word[start.len()..].trim_matches('\'');
-        *word = format!("{start}{}", connect::quote(&format!("{model}#{effort}")));
+        *word = format!("{start}{}", platform::quote(&format!("{model}#{effort}")));
     }
     let subcommand = words.get(1).is_some_and(|w| matches!(w.as_str(), "run" | "mini"));
     if !subcommand
@@ -176,7 +176,7 @@ fn cursor_effort(command: &str) -> Result<String, Error> {
     let mut options: Vec<&str> = old.split(',').filter(|o| !o.is_empty() && !o.starts_with("effort=")).collect();
     let new = format!("effort={effort}");
     options.push(&new);
-    *word = format!("{start}{}", connect::quote(&format!("{name}[{}]", options.join(","))));
+    *word = format!("{start}{}", platform::quote(&format!("{name}[{}]", options.join(","))));
     Ok(words.join(" "))
 }
 
@@ -360,7 +360,7 @@ pub struct Stores {
 
 impl Stores {
     pub fn from_env() -> Self {
-        Self::with(|name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from))
+        Self::with(platform::env_path)
     }
 
     pub(crate) fn with(var: impl Fn(&str) -> Option<PathBuf>) -> Self {

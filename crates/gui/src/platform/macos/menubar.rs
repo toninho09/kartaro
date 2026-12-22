@@ -144,7 +144,7 @@ pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
     menu.setAutoenablesItems(false);
     item.setMenu(Some(&menu));
 
-    if let Some(image) = image_from_png(include_bytes!("../assets/menubar.png")) {
+    if let Some(image) = image_from_png(include_bytes!("../../../assets/menubar.png")) {
         // A template image follows the light and dark menu bar (G-61).
         image.setTemplate(true);
         image.setSize(NSSize::new(18., 18.));
@@ -167,7 +167,7 @@ fn image_from_png(bytes: &'static [u8]) -> Option<Retained<NSImage>> {
 
 /// Sets the Dock icon of the app from the PNG in `assets/icon.png` (G-60).
 fn set_app_icon(mtm: MainThreadMarker) {
-    let Some(image) = image_from_png(include_bytes!("../assets/icon.png")) else {
+    let Some(image) = image_from_png(include_bytes!("../../../assets/icon.png")) else {
         return;
     };
     // SAFETY: the caller is on the main thread, and the image lives until the call returns.

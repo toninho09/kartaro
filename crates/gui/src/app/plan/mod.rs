@@ -89,7 +89,7 @@ impl KartaroApp {
             session: None,
         };
         let started = run::start(&request).map_err(|e| e.to_string())?;
-        let program = ("/bin/sh".to_string(), vec![started.script.to_string_lossy().to_string()]);
+        let program = kartaro_core::platform::script_program(&started.script);
         let title = format!("{agent} plan {}", plan.project);
         let id = self.start_terminal(title, &repo, Some(program), Some((plan.project.clone(), None)), cx);
         if let Some(session) = self.terminals.iter().find(|t| Some(t.read(cx).id) == id) {

@@ -142,7 +142,7 @@ impl KartaroApp {
                     home.clone(),
                     Button::new("open-data-folder")
                         .icon(IconName::FolderOpen)
-                        .label(if cfg!(target_os = "macos") { "Open in Finder" } else { "Open folder" })
+                        .label(crate::platform::OPEN_FOLDER)
                         .outline()
                         .small()
                         .on_click(cx.listener(|_, _, _, cx| cx.reveal_path(&db::home_dir())))
@@ -189,7 +189,7 @@ impl KartaroApp {
         );
 
         // The global shortcut is only on macOS (G-95).
-        let quick_add = cfg!(target_os = "macos")
+        let quick_add = crate::platform::HAS_QUICK_ADD_SHORTCUT
             .then(|| settings_group(Icon::new(gpui_kit_assets::IconName::Keyboard), "Quick add", quick_add, cx));
         page(
             [
@@ -269,21 +269,10 @@ impl KartaroApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_menubar_format(format, cx))),
             );
         }
-        let waiting = rows(
-            [setting_block(
-                "Statuses that wait for you",
-                Some(if cfg!(target_os = "macos") {
-                    "The notifications, the Dock badge and the menu bar counters use this list. The sidebar count and the feed count the open questions."
-                } else {
-                    "The notifications use this list. The sidebar count and the feed count the open questions."
-                }),
-                waiting,
-                cx,
-            )],
-            cx,
-        );
+        let waiting =
+            rows([setting_block("Statuses that wait for you", Some(crate::platform::WAITING_HELP), waiting, cx)], cx);
         // The Dock badge and the menu bar item are only on macOS (G-95).
-        let dock_badge = cfg!(target_os = "macos").then(|| {
+        let dock_badge = crate::platform::HAS_DOCK_BADGE.then(|| {
             self.switch_row(
                 "dock-badge",
                 "Dock badge",
@@ -338,7 +327,8 @@ impl KartaroApp {
             ],
             cx,
         );
-        let menubar = cfg!(target_os = "macos").then(|| settings_group(IconName::Menu.into(), "Menu bar", menubar, cx));
+        let menubar =
+            crate::platform::HAS_MENU_BAR.then(|| settings_group(IconName::Menu.into(), "Menu bar", menubar, cx));
         page(
             [
                 Some(settings_group(IconName::Inbox.into(), "Waiting for me", waiting, cx)),

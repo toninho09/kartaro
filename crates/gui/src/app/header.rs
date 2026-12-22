@@ -268,7 +268,7 @@ impl KartaroApp {
                 Button::new("commands")
                     .ghost()
                     .small()
-                    .child(Kbd::label(if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl+K" }))
+                    .child(Kbd::label(crate::platform::PALETTE_KEY))
                     .tooltip("Command palette")
                     .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
             )

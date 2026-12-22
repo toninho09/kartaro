@@ -1,7 +1,6 @@
 //! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
 
 use std::io::Read;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -9,6 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
+use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service, Spent, Status, TaskUpdate, backup,
     civil_time, config, connect, db, dispatch, doctor, parse_priority, repo, schedule, usage,
@@ -333,7 +333,7 @@ fn main() -> Result<()> {
 
 /// Prints what can stop Kartaro from working. The exit code is 1 when there is an error.
 fn doctor() -> Result<()> {
-    let list = doctor::run(&db::home_dir(), connect::login_shell_path());
+    let list = doctor::run(&db::home_dir(), kartaro_core::platform::login_shell_path());
     for f in &list {
         out!("{:<5} {}: {}", f.level.as_str(), f.name, f.detail);
         if !f.fix.is_empty() {
@@ -534,55 +534,23 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
 /// Sends `open <id>` to the GUI socket. Starts the GUI and waits up to 5 s when it is closed.
 fn open_task(id: &str) -> Result<()> {
     let path = db::gui_socket_path();
-    let line = format!("open {id}\n");
-    let mut reply = send_open(&path, &line);
-    if reply == Sent::NoGui {
+    let line = format!("open {id}");
+    let mut reply = request(&path, &line);
+    if reply == Reply::NoGui {
         Command::new(kartaro_core::connect::kartaro_exe()?).spawn().context("cannot start the kartaro gui")?;
         let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(5) && reply == Sent::NoGui {
-            reply = send_open(&path, &line);
+        while started.elapsed() < Duration::from_secs(5) && reply == Reply::NoGui {
+            reply = request(&path, &line);
             std::thread::sleep(Duration::from_millis(100));
         }
     }
     match reply {
         // The reply of the GUI is `ok` or an error text.
-        Sent::Reply(reply) if reply == "ok" => Ok(()),
-        Sent::Reply(reply) if reply.is_empty() => bail!("the gui did not reply"),
-        Sent::Reply(error) => bail!("{error}"),
-        Sent::NoGui => bail!("cannot reach the kartaro gui"),
-        Sent::NoReply => bail!("the gui did not reply"),
-    }
-}
-
-/// The result of one request to the GUI socket.
-#[derive(PartialEq)]
-enum Sent {
-    /// The reply line of the GUI.
-    Reply(String),
-    /// No GUI listens on the socket.
-    NoGui,
-    /// A GUI listens on the socket, but it sends no line in 2 s.
-    NoReply,
-}
-
-/// Sends the request `line` to the GUI socket and reads the reply line.
-fn send_open(path: &Path, line: &str) -> Sent {
-    use std::io::{BufRead, BufReader, Write};
-    let mut stream = match UnixStream::connect(path) {
-        Ok(stream) => stream,
-        Err(_) => return Sent::NoGui,
-    };
-    if stream.set_read_timeout(Some(Duration::from_secs(2))).is_err() {
-        return Sent::NoGui;
-    }
-    if stream.write_all(line.as_bytes()).is_err() {
-        return Sent::NoReply;
-    }
-    let mut reply = String::new();
-    // A timeout is an error. The end of the stream (0 bytes) is also no reply.
-    match BufReader::new(stream).read_line(&mut reply) {
-        Ok(n) if n > 0 => Sent::Reply(reply.trim().to_string()),
-        _ => Sent::NoReply,
+        Reply::Line(reply) if reply == "ok" => Ok(()),
+        Reply::Line(reply) if reply.is_empty() => bail!("the gui did not reply"),
+        Reply::Line(error) => bail!("{error}"),
+        Reply::NoGui => bail!("cannot reach the kartaro gui"),
+        Reply::NoReply => bail!("the gui did not reply"),
     }
 }
 
@@ -678,7 +646,7 @@ fn connect() -> Result<()> {
     let exe = kartaro_core::connect::kartaro_exe()?;
     let exe = exe.to_str().context("the binary path is not UTF-8")?;
     // A CLI that a GUI started does not have the PATH of the login shell.
-    let (lines, failed) = connect_on(exe, kartaro_core::connect::login_shell_path())?;
+    let (lines, failed) = connect_on(exe, kartaro_core::platform::login_shell_path())?;
     for line in lines {
         out!("{line}");
     }

@@ -34,8 +34,18 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/usage.rs` | The tokens and the cost from the files of the CLIs (P-40). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
 | `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow, git worktrees (P-33). |
+| `crates/core/src/platform/` | All the code that depends on the operating system: processes, shell, scripts, socket, terminal apps, inotify (A-27). |
+| `crates/core/src/gui_client.rs` | One request to the GUI that runs. The CLI, the MCP server and a second GUI use it. |
 | `crates/core/src/filter.rs` | Search parser to SQL `WHERE` with parameters. |
 | `crates/core/src/repo.rs` | Directory → repository identities. |
+
+## Code for one operating system
+
+`crates/core/src/platform/` and `crates/gui/src/platform/` have all the code for one system (A-27). `mod.rs` selects the system with `cfg`. Each system gives the same functions and constants. In the core, `unix/` has the code that macOS and Linux share. A system without a module gives a `compile_error!`.
+
+- The other modules call `platform` and do not name a system. `make platform-check` finds code that breaks this rule. The comment `platform-check: allow` permits the next line.
+- The names tell what the caller wants, for example `kill_tree`, not how the system does it.
+- `platform` has no business rules.
 
 ## Processes
 
@@ -91,7 +101,7 @@ The GUI and `kartaro mcp` make one copy of the database each day in `backups/` a
 
 SQLite changes `PRAGMA data_version` when another connection commits. The check costs microseconds.
 
-`Service::wait_change` sleeps until `data_version` changes (`crates/core/src/watch.rs`, A-24). On Linux, inotify on the data folder wakes the process at a write; a check each 5 s finds a lost signal. SQLite writes the file a moment before the other connections see the commit, so the checks after a signal are 10 ms apart for 50 ms. On macOS, and without inotify, the check is every 100 ms. The GUI, `kartaro mcp`, `kartaro watch` and `kartaro work` use it.
+`Service::wait_change` sleeps until `data_version` changes (`crates/core/src/watch.rs` and `platform::ChangeSignal`, A-24). On Linux, inotify on the data folder wakes the process at a write; a check each 5 s finds a lost signal. SQLite writes the file a moment before the other connections see the commit, so the checks after a signal are 10 ms apart for 50 ms. On macOS, and without inotify, the check is every 100 ms. The GUI, `kartaro mcp`, `kartaro watch` and `kartaro work` use it.
 
 - **GUI**: a thread of its own waits for the change and sends a message to the main thread. Two reads are 50 ms apart or more. Without a change, a message comes each 5 s for the sound of an expired lease (G-42).
   When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.

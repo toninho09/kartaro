@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::config::{self, Config, RUN_AGENTS, RunMode};
 use crate::connect::{self, ConnectState};
-use crate::{RuleKind, StorageUse, Workflow, backup, db, session, worktree};
+use crate::{RuleKind, StorageUse, Workflow, backup, db, platform, session, worktree};
 
 /// The oldest git that can merge a card, and the oldest one for the changes since the last round
 /// after a rebase.
@@ -69,15 +69,11 @@ pub fn run(home: &Path, path: &str) -> Vec<Finding> {
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).into())));
-    if cfg!(target_os = "linux") {
-        for (bin, what) in [("notify-send", "notifications"), ("canberra-gtk-play", "sounds")] {
-            list.push(match connect::find_on_path(bin, path) {
-                Some(_) => found(Level::Ok, bin, "installed", ""),
-                None => {
-                    found(Level::Warn, bin, format!("not installed; there are no {what}"), &format!("install {bin}"))
-                }
-            });
-        }
+    for (bin, what) in platform::OPTIONAL_PROGRAMS {
+        list.push(match connect::find_on_path(bin, path) {
+            Some(_) => found(Level::Ok, bin, "installed", ""),
+            None => found(Level::Warn, bin, format!("not installed; there are no {what}"), &format!("install {bin}")),
+        });
     }
     agents(path, &mut list);
     if let Some(conn) = conn

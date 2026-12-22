@@ -167,3 +167,10 @@
   - OpenCode 2 accepts `--model=a/b` with `--variant`.
   - `save_group` gives an error when the old group does not exist.
 - **Reason**: Review of the code before the commit of 0.3.0 (2026-12-22).
+
+## A-27 — The code for one operating system is in `platform`
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `crates/core/src/platform/` and `crates/gui/src/platform/` have all the code that depends on the system. They are modules with free functions and constants that `cfg` selects, not traits: one binary has only one system. macOS and Linux share `unix/` in the core. The names tell the purpose (`spawn_tree`, `kill_tree`), so a system without process groups or signals can have them too. `make platform-check` is part of `make check`.
+- **Reason**: The human approved the plan (2026-12-22). A later Windows version must be a new module, not a search in the full project.
+- **Consequence**: There is no Windows code yet. The scripts of the agents stay `sh` scripts. The CLI, the MCP server and a second GUI use one client of the GUI socket (`gui_client.rs`). The screenshots and the answer window of macOS keep a `cfg` outside `platform`, with the comment `platform-check: allow`.
