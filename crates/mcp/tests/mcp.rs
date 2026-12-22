@@ -44,7 +44,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 18);
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
@@ -971,6 +971,34 @@ async fn propose_plan_sends_a_draft() {
     let items = svc.plan(plan.id).unwrap().items;
     assert_eq!((items[0].priority, items[1].priority), (Some(1), None));
     assert_eq!(items[1].waits_on, [1]);
+    // The human changes the draft and asks for a new one.
+    let mut draft = svc.plan(plan.id).unwrap().draft();
+    draft.items[0].skip = true;
+    draft.items[1].item.title = "Page".into();
+    draft.items[1].comment = "Add a test".into();
+    draft.items.push(kartaro_core::DraftItem::default());
+    draft.items[2].item.title = "Mine".into();
+    draft.notes = "Good".into();
+    svc.save_draft(&Actor::Human, plan.id, Some(&draft)).unwrap();
+    let (_, out) = call(&client, "get_plan", json!({"plan": plan.id})).await;
+    assert!(out.contains("2. Form") && out.contains("did not send yet"), "{out}");
+    svc.ask_plan_changes(&Actor::Human, plan.id, &draft).unwrap();
+    let (e, out) = call(&client, "get_plan", json!({"plan": plan.id})).await;
+    for text in [
+        "goal: Add a login\nHUMAN COMMENT on the plan: Good",
+        "1. Schema P1 #db (the human left this task out",
+        "- Write it",
+        "2. Page waits_on:1 (changed by the human)\nThe page\nHUMAN COMMENT: Add a test",
+        "3. Mine (added by the human)",
+    ] {
+        assert!(!e && out.contains(text), "{text}: {out}");
+    }
+    let bad = json!({"plan": plan.id, "tasks": [{"title": "A", "was": 4}]});
+    let (e, out) = call(&client, "propose_plan", bad).await;
+    assert!(e && out.contains("task 1: was 4"), "{out}");
+    let next = json!({"plan": plan.id, "tasks": [{"title": "Page and test", "was": 2}]});
+    assert!(!call(&client, "propose_plan", next).await.0);
+    assert_eq!(svc.plan(plan.id).unwrap().changes().1, [0, 2]);
     // The board has no card before the approval.
     assert_eq!(svc.project("api").unwrap().open_tasks, 0);
 }

@@ -124,6 +124,14 @@ pub struct PlanTaskArg {
     pub steps: Option<Vec<String>>,
     /// The positions in this list of the tasks that must finish first, for example `[1, 2]`.
     pub waits_on: Option<Vec<usize>>,
+    /// In a new draft: the position of this task in the last draft or in `get_plan`. Empty for a new task.
+    pub was: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct GetPlanArgs {
+    /// The number of the plan from your prompt.
+    pub plan: i64,
 }
 
 /// One step of the checklist of a task.
@@ -147,6 +155,7 @@ fn plan_item(arg: PlanTaskArg) -> Result<PlanItem, String> {
         priority,
         steps: arg.steps.unwrap_or_default(),
         waits_on: arg.waits_on.unwrap_or_default(),
+        was: arg.was,
     })
 }
 
@@ -662,6 +671,13 @@ impl KartaroMcp {
             let plan = svc.propose_plan(&actor, args.plan, &items)?;
             Ok(format!("plan {} has {} tasks and waits for the human", plan.id, plan.items.len()))
         })
+    }
+
+    #[tool(
+        description = "Read a plan: the goal, the draft with the changes of the human, and the comments of the human. Call it when the human asks for changes to your plan."
+    )]
+    async fn get_plan(&self, Parameters(args): Parameters<GetPlanArgs>) -> ToolResult {
+        self.with(|svc| Ok(format::plan(&svc.plan(args.plan)?)))
     }
 
     #[tool(

@@ -14,10 +14,13 @@ pub enum PromptKind {
     Resume,
     /// "Plan with agent".
     Plan,
+    /// "Ask for changes" of a plan.
+    PlanChanges,
 }
 
 impl PromptKind {
-    pub const ALL: [PromptKind; 6] = [Self::Task, Self::Work, Self::Changes, Self::Review, Self::Resume, Self::Plan];
+    pub const ALL: [PromptKind; 7] =
+        [Self::Task, Self::Work, Self::Changes, Self::Review, Self::Resume, Self::Plan, Self::PlanChanges];
 
     /// The key in `[prompts]`.
     pub fn as_str(self) -> &'static str {
@@ -28,6 +31,7 @@ impl PromptKind {
             Self::Review => "review",
             Self::Resume => "resume",
             Self::Plan => "plan",
+            Self::PlanChanges => "plan_changes",
         }
     }
 
@@ -59,7 +63,13 @@ impl PromptKind {
                  Make each task small: one agent can finish it and one person can review it. \
                  In the description, write what to do and how to check it. \
                  Use waits_on for a task that needs the code of an earlier task. \
-                 I review the draft in Kartaro. If I ask for a change here, call propose_plan again with the whole list."
+                 I review the draft in Kartaro. If I ask for a change here, call propose_plan again with the whole list \
+                 and give in was the old position of each task that you keep."
+            }
+            Self::PlanChanges => {
+                "I reviewed the draft of plan {plan} in Kartaro. Call get_plan with plan {plan}: it has my changes and \
+                 my comments. Keep my changes, do what the comments ask, then call propose_plan with the whole list \
+                 and give in was the old position of each task that you keep. Do not change files."
             }
         }
     }
@@ -69,6 +79,7 @@ impl PromptKind {
         match self {
             Self::Resume => &[],
             Self::Plan => &["{goal}", "{plan}"],
+            Self::PlanChanges => &["{plan}"],
             _ => &["{ref}"],
         }
     }

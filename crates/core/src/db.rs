@@ -309,6 +309,12 @@ CREATE TABLE plans (
     updated_at INTEGER NOT NULL
 );
 "#,
+    // 28: the draft with the changes of the human, and the request to the agent (P-36).
+    r#"
+ALTER TABLE plans ADD COLUMN edits TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN asked TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN previous TEXT NOT NULL DEFAULT '[]';
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

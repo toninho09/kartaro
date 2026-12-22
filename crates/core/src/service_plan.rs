@@ -1,11 +1,12 @@
 //! The business rules of the plans (P-35).
 
 use super::*;
-use crate::plan::{Plan, PlanItem, PlanState, check_items};
+use crate::plan::{Draft, Plan, PlanItem, PlanState, check_draft, check_items, match_items};
 
 fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at \
+        "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
+                l.edits, l.asked, l.previous \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -19,6 +20,10 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
             revision: r.get(6)?,
             reason: r.get(7)?,
             created_at: r.get(8)?,
+            // An empty text is no draft.
+            edits: serde_json::from_str(&r.get::<_, String>(9)?).ok(),
+            asked: serde_json::from_str(&r.get::<_, String>(10)?).ok(),
+            previous: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -31,7 +36,7 @@ fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
 fn need_human(actor: &Actor) -> Result<(), Error> {
     match actor {
         Actor::Human => Ok(()),
-        Actor::Agent(_) => Err(Error::Forbidden("only the human can start, approve or discard a plan".into())),
+        Actor::Agent(_) => Err(Error::Forbidden("only the human can start, change, approve or discard a plan".into())),
     }
 }
 
@@ -42,6 +47,10 @@ fn set_state(tx: &Transaction, plan: &Plan, state: PlanState, reason: &str) -> R
         params![state.as_str(), reason, now(), plan.id],
     )?;
     record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)
+}
+
+fn json(value: &impl serde::Serialize) -> Result<String, Error> {
+    serde_json::to_string(value).map_err(|e| Error::Invalid(e.to_string()))
 }
 
 /// The new cards of a draft, without their dependencies.
@@ -94,17 +103,76 @@ impl Service {
         Ok(plan)
     }
 
-    /// Saves the draft of the agent. A new draft replaces the draft before it.
+    /// Saves the draft of the agent. A new draft replaces the draft before it. It also replaces the
+    /// changes of the human, when the agent got all of them with the request (P-36).
     pub fn propose_plan(&mut self, actor: &Actor, id: i64, items: &[PlanItem]) -> Result<Plan, Error> {
         actor.check()?;
         new_tasks(items, Status::Todo)?;
-        let json = serde_json::to_string(items).map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = json(&items)?;
         let tx = self.write()?;
         let plan = load_plan(&tx, id)?;
         if !matches!(plan.state, PlanState::Planning | PlanState::Ready) {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
-        tx.execute("UPDATE plans SET items = ?1, revision = revision + 1 WHERE id = ?2", params![json, id])?;
+        let base = plan.base();
+        for (i, item) in items.iter().enumerate() {
+            if let Some(n) = item.was.filter(|n| *n == 0 || *n > base.len()) {
+                return Err(Error::Invalid(format!("task {}: was {n} is not a position in the last draft", i + 1)));
+            }
+        }
+        let mut edits = plan.edits.clone();
+        if let Some(asked) = plan.asked.as_ref().filter(|asked| plan.edits.as_ref() == Some(*asked)) {
+            // The cards that the human left out stay out.
+            let next = Plan { items: items.to_vec(), revision: plan.revision + 1, ..plan.clone() };
+            let mut draft = next.agent_draft();
+            for (item, was) in draft.items.iter_mut().zip(match_items(&base, items)) {
+                item.skip = was.is_some_and(|n| asked.items[n].skip);
+            }
+            edits = draft.items.iter().any(|d| d.skip).then_some(draft);
+        }
+        let edits = edits.map(|d| json(&d)).transpose()?.unwrap_or_default();
+        tx.execute(
+            "UPDATE plans SET items = ?1, revision = revision + 1, previous = ?2, edits = ?3, asked = '' WHERE id = ?4",
+            params![text, json(&base)?, edits, id],
+        )?;
+        set_state(&tx, &plan, PlanState::Ready, "")?;
+        let plan = load_plan(&tx, id)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// Saves the changes of the human. `None` goes back to the draft of the agent (P-36).
+    pub fn save_draft(&mut self, actor: &Actor, id: i64, draft: Option<&Draft>) -> Result<Plan, Error> {
+        self.write_draft(actor, id, draft, false)
+    }
+
+    /// Saves the draft and marks it as sent to the agent. The caller tells the agent (P-36).
+    pub fn ask_plan_changes(&mut self, actor: &Actor, id: i64, draft: &Draft) -> Result<Plan, Error> {
+        self.write_draft(actor, id, Some(draft), true)
+    }
+
+    fn write_draft(&mut self, actor: &Actor, id: i64, draft: Option<&Draft>, ask: bool) -> Result<Plan, Error> {
+        need_human(actor)?;
+        if let Some(draft) = draft {
+            check_draft(draft)?;
+            for (i, d) in draft.items.iter().enumerate() {
+                check_task_text(&d.item.title, &d.item.description, &d.item.tags, &[])
+                    .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+            }
+            if draft.items.iter().map(|d| &d.comment).chain([&draft.notes]).any(|t| t.len() > MAX_TEXT_BYTES) {
+                return Err(Error::Invalid("comment is larger than 16 KiB".into()));
+            }
+        }
+        let text = draft.map(json).transpose()?.unwrap_or_default();
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if plan.state != PlanState::Ready {
+            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        tx.execute(
+            "UPDATE plans SET edits = ?1, asked = CASE WHEN ?2 THEN ?1 ELSE asked END WHERE id = ?3",
+            params![text, ask, id],
+        )?;
         set_state(&tx, &plan, PlanState::Ready, "")?;
         let plan = load_plan(&tx, id)?;
         tx.commit()?;

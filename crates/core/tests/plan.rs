@@ -3,7 +3,7 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
-use kartaro_core::plan::{prompt, remove_item, swap_items};
+use kartaro_core::plan::{Change, can_wait, prompt, remove_item, stages, swap_items};
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::*;
 
@@ -106,13 +106,103 @@ fn a_plan_can_fail_restart_and_end() {
 
 #[test]
 fn dependencies_follow_the_cards() {
-    let mut items = vec![item("a", &[]), item("b", &[1]), item("c", &[1, 2])];
+    let mut items = draft(vec![item("a", &[]), item("b", &[1]), item("c", &[1, 2])]).items;
     swap_items(&mut items, 0, 1);
-    assert_eq!((items[0].title.as_str(), &items[0].waits_on[..]), ("b", &[2][..]));
-    assert_eq!(items[2].waits_on, [2, 1]);
+    assert_eq!((items[0].item.title.as_str(), &items[0].item.waits_on[..]), ("b", &[2][..]));
+    assert_eq!(items[2].item.waits_on, [2, 1]);
     remove_item(&mut items, 0);
-    assert_eq!(items, [item("a", &[]), item("c", &[1])]);
+    assert_eq!(items, draft(vec![item("a", &[]), item("c", &[1])]).items);
     remove_item(&mut items, 9);
     swap_items(&mut items, 0, 9);
     assert_eq!(items.len(), 2);
+}
+
+/// A draft with no origins.
+fn draft(items: Vec<PlanItem>) -> Draft {
+    let items = items.into_iter().map(|item| DraftItem { item, ..Default::default() }).collect();
+    Draft { items, ..Default::default() }
+}
+
+#[test]
+fn stages_follow_the_dependencies() {
+    // 1 → 2 and 3 → 4. Card 5 is alone.
+    let mut d = draft(vec![item("a", &[]), item("b", &[1]), item("c", &[1]), item("d", &[2, 3]), item("e", &[])]);
+    assert_eq!(stages(&d.items), [1, 2, 2, 3, 1]);
+    assert!(!can_wait(&d.items, 0, 3) && !can_wait(&d.items, 0, 0) && can_wait(&d.items, 4, 3));
+    // A card that is left out holds no card.
+    d.items[0].skip = true;
+    assert_eq!(stages(&d.items), [1, 1, 1, 2, 1]);
+    d.items[1].skip = true;
+    assert_eq!(d.selected(), [item("c", &[]), item("d", &[1]), item("e", &[])]);
+    // Later cards first, and a cycle.
+    let chain: Vec<_> = (1..=50).map(|n| item("x", if n < 50 { vec![n + 1] } else { vec![] }.as_slice())).collect();
+    assert_eq!(stages(&draft(chain).items)[0], 50);
+    assert_eq!(stages(&draft(vec![item("a", &[2]), item("b", &[1]), item("c", &[])]).items), [0, 0, 1]);
+}
+
+#[test]
+fn the_changes_of_the_human_stay_and_go_to_the_agent() {
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("kartaro.db");
+    let mut s = Service::open(&db).unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = s.start_plan(&Actor::Human, "api", "x", "claude").unwrap().id;
+    let empty = Draft::default();
+    assert!(s.save_draft(&Actor::Human, id, Some(&empty)).is_err(), "no draft yet");
+    let first = [item("a", &[]), item("b", &[1]), item("c", &[])];
+    let mut wrong = first.to_vec();
+    wrong[0].was = Some(1);
+    let e = s.propose_plan(&agent(), id, &wrong).unwrap_err().to_string();
+    assert!(e.contains("task 1: was 1 is not a position"), "{e}");
+    let plan = s.propose_plan(&agent(), id, &first).unwrap();
+    assert_eq!(plan.changes(), (vec![Change::Same; 3], vec![]));
+
+    // The human adds a card with no title yet, leaves one out and writes a comment.
+    let mut mine = plan.draft();
+    mine.items.push(DraftItem::default());
+    mine.items[2].skip = true;
+    mine.items[1].comment = "Split it".into();
+    mine.notes = "Small cards".into();
+    assert_eq!(mine.comments(), 2);
+    assert!(s.save_draft(&agent(), id, Some(&mine)).is_err());
+    s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
+    drop(s);
+    let mut s = Service::open(&db).unwrap();
+    assert_eq!(s.plan(id).unwrap().draft(), mine);
+    let mut bad = mine.clone();
+    bad.items[0].item.waits_on = vec![9];
+    assert!(s.save_draft(&Actor::Human, id, Some(&bad)).is_err());
+    bad = mine.clone();
+    bad.notes = "x".repeat(17 * 1024);
+    assert!(s.save_draft(&Actor::Human, id, Some(&bad)).is_err());
+    bad = draft(vec![item("a", &[]); 51]);
+    assert!(s.save_draft(&Actor::Human, id, Some(&bad)).is_err());
+
+    mine.items[3].item.title = "Mine".into();
+    let plan = s.ask_plan_changes(&Actor::Human, id, &mine).unwrap();
+    assert_eq!(plan.base()[3].title, "Mine");
+
+    // The new draft replaces the changes. The card that is out stays out.
+    let mut second = vec![item("new", &[]), item("a", &[]), item("b2", &[2]), item("c", &[]), item("Mine", &[1])];
+    second[2].was = Some(2);
+    let plan = s.propose_plan(&agent(), id, &second).unwrap();
+    use Change::*;
+    assert_eq!(plan.changes(), (vec![New, Same, Changed(1), Same, Changed(3)], vec![]));
+    assert!(plan.asked.is_none());
+    let now = plan.draft();
+    assert_eq!((now.revision, now.comments()), (2, 0));
+    assert_eq!(now.items.iter().map(|d| d.skip).collect::<Vec<_>>(), [false, false, false, true, false]);
+
+    // A change after the request stays when the agent sends the next draft.
+    let plan = s.ask_plan_changes(&Actor::Human, id, &now).unwrap();
+    let mut later = plan.draft();
+    later.items[0].item.title = "Later".into();
+    s.save_draft(&Actor::Human, id, Some(&later)).unwrap();
+    let plan = s.propose_plan(&agent(), id, &[item("a", &[])]).unwrap();
+    assert_eq!((plan.draft(), plan.revision), (later, 3));
+    assert_eq!(plan.changes().1, [0, 2, 3, 4]);
+    let plan = s.save_draft(&Actor::Human, id, None).unwrap();
+    assert_eq!(plan.draft(), plan.agent_draft());
+    let _ = std::fs::remove_dir_all(&dir);
 }

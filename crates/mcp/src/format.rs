@@ -1,7 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    CodeRound, Comment, CommentKind, LEASE_SECS, RunState, Status, Task, TaskDetail, age, lease_expired, now, size_text,
+    CodeRound, Comment, CommentKind, LEASE_SECS, Plan, RunState, Status, Task, TaskDetail, age, lease_expired, now,
+    size_text,
 };
 use std::fmt::Write;
 
@@ -271,6 +272,54 @@ pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String
     }
     for line in answer_lines(&question.questions, answer) {
         let _ = write!(s, "\n{line}");
+    }
+    s
+}
+
+/// The draft of a plan for its agent. The numbers are the positions for `was`.
+pub fn plan(p: &Plan) -> String {
+    let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
+    let draft = p.asked.clone().unwrap_or_else(|| p.agent_draft());
+    if !draft.notes.trim().is_empty() {
+        let _ = write!(s, "\nHUMAN COMMENT on the plan: {}", draft.notes.trim());
+    }
+    for (i, d) in draft.items.iter().enumerate() {
+        let item = &d.item;
+        let _ = write!(s, "\n\n{}. {}", i + 1, item.title);
+        if let Some(p) = item.priority {
+            let _ = write!(s, " P{p}");
+        }
+        for tag in &item.tags {
+            let _ = write!(s, " #{tag}");
+        }
+        if !item.waits_on.is_empty() {
+            let list: Vec<_> = item.waits_on.iter().map(usize::to_string).collect();
+            let _ = write!(s, " waits_on:{}", list.join(","));
+        }
+        if d.skip {
+            s.push_str(" (the human left this task out: it will not be created)");
+        }
+        match d.origin.and_then(|n| p.items.get(n - 1)) {
+            None => s.push_str(" (added by the human)"),
+            Some(old)
+                if (&old.title, &old.description, &old.steps) != (&item.title, &item.description, &item.steps) =>
+            {
+                s.push_str(" (changed by the human)");
+            }
+            Some(_) => {}
+        }
+        if !item.description.trim().is_empty() {
+            let _ = write!(s, "\n{}", item.description.trim());
+        }
+        for step in &item.steps {
+            let _ = write!(s, "\n- {step}");
+        }
+        if !d.comment.trim().is_empty() {
+            let _ = write!(s, "\nHUMAN COMMENT: {}", d.comment.trim());
+        }
+    }
+    if p.asked.is_none() && p.edits.is_some() {
+        s.push_str("\n\nThe human has changes that they did not send yet.");
     }
     s
 }
