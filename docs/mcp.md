@@ -1,6 +1,6 @@
 # MCP server
 
-Code: `crates/mcp/src/lib.rs` (tools), `crates/mcp/src/format.rs` (text replies).
+Code: `crates/mcp/src/lib.rs` (tools), `crates/mcp/src/format.rs` (text replies), `crates/mcp/src/output.rs` (structured content).
 
 ## Start
 
@@ -134,7 +134,39 @@ comments:
 
 A note on many lines (`50-52`) quotes all its code lines, at most 50.
 
+## Structured output
+
+Each tool declares an `outputSchema`. Each reply has two forms of the same data (M-29):
+
+- `content`: the compact text. The table of the tools and the section [Reply format](#reply-format) describe it.
+- `structuredContent`: a JSON object, for clients and scripts (code mode).
+
+| Tool | Fields |
+|---|---|
+| `list_projects` | `projects`: `key`, `name`, `open`, `repos`, `current?` |
+| `focus` | `id?` |
+| `list_tasks` | `tasks` (task lines), `more?` |
+| `get_task`, `next_task` | `task?` (full task), `memory?`, `message?` (why there is no task) |
+| `create_task`, `update_task`, `review_task` | `task` (task line) |
+| `get_memory` | `project`, `notes`, `message?` |
+| `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `tasks`, `unsent_changes?` |
+| `propose_plan` | `plan`, `task_count`, `message` |
+| `ask_human`, `wait_for_decision` | `id`, `outcome` (`answered`, `timeout`, `left`, `no_question`), `answered_by?`, `answers?` (`header?`, `question`, `selected`, `other?`), `message?` |
+| `wait_for_tasks` | `tasks`: `id`, `from`, `to?`, `timeout?` |
+| `remember` | `project`, `message` |
+| `heartbeat`, `log`, `update_comment`, `delete_comment`, `delete_attachment` | `id`, `comment_id?`, `attachment_id?`, `message` |
+
+A task line has `id`, `status`, `title`, `priority?`, `tags?`, `owner?`, `human_only?`, `waits_on?`, `waiting?`, `parent?`, `subtask_count?` and `comment_count?`. A full task adds the parts of the full text: `created_by`, `created_at`, `status_at`, `no_signal_since?`, `workflow?`, `plan?`, `blocks?`, `subtasks?`, `changes?`, `description?`, `files?`, `code?`, `steps?`, `comments?` and `log?`.
+
+An absent field is empty, `false` or 0. The times are ISO 8601 in UTC. An error has no `structuredContent`.
+
+```json
+{"tasks": [{"id": "api#12", "status": "doing", "title": "Fix login", "priority": "P1", "tags": ["auth"], "owner": "claude-code"}], "more": 3}
+```
+
 ## Reply format
+
+This section describes the text.
 
 Task line:
 
@@ -278,7 +310,7 @@ remember { note: "Stripe webhooks need the raw body for the signature check." }
 
 ## Errors
 
-A rule error returns a tool result with `isError: true` and the text of the error (see [business-rules.md](business-rules.md)).
+A rule error returns a tool result with `isError: true` and only the text of the error (see [business-rules.md](business-rules.md)).
 The text tells the agent what to do, for example `use status review`.
 
 ## Typical agent loop
@@ -293,4 +325,4 @@ The text tells the agent what to do, for example `use status review`.
 ## Tests
 
 `crates/mcp/tests/mcp.rs` runs a real `rmcp` client against the server in the same process (duplex stream).
-It covers: `next_task` → `done` refused → `ask_human` with 2 questions (blocks, human answers) → bad questions refused → `ask_human` timeout → `wait_for_decision` → `review` → `create_task` → `list_tasks`, then `next_task` with a query, `wait_for_tasks`, and the comment tools `update_comment` and `delete_comment`.
+Each successful reply is compared with the output schema of its tool. It covers: `next_task` → `done` refused → `ask_human` with 2 questions (blocks, human answers) → bad questions refused → `ask_human` timeout → `wait_for_decision` → `review` → `create_task` → `list_tasks`, then `next_task` with a query, `wait_for_tasks`, and the comment tools `update_comment` and `delete_comment`.

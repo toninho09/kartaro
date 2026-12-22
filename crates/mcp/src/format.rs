@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    CodeRound, Comment, CommentKind, LEASE_SECS, Note, Plan, RunState, Status, Task, TaskDetail, age, lease_expired,
-    now, size_text,
+    CodeRound, Comment, CommentKind, Draft, LEASE_SECS, Note, Plan, Run, RunState, Status, Task, TaskDetail, age,
+    lease_expired, now, size_text,
 };
 use std::fmt::Write;
 
@@ -41,12 +41,15 @@ pub fn attachment_deleted(reference: &str, attachment_id: i64) -> String {
     format!("attachment #{attachment_id} deleted from {reference}")
 }
 
+/// What an agent does with the memory.
+pub const MEMORY_RULE: &str = "decisions of the human; follow them";
+
 /// The memory of a project (P-43).
 pub fn memory(key: &str, notes: &[Note]) -> String {
     if notes.is_empty() {
         return format!("the memory of {key} is empty");
     }
-    let mut s = format!("memory of {key} (decisions of the human; follow them):");
+    let mut s = format!("memory of {key} ({MEMORY_RULE}):");
     for note in notes {
         let _ = write!(s, "\n- {}", note.body.replace('\n', "\n  "));
     }
@@ -117,33 +120,49 @@ pub fn round_line(r: &CodeRound) -> String {
     line
 }
 
-/// The task line, the description and the comments.
 /// The part of the goal of a plan that each task shows.
 const GOAL_CHARS: usize = 1000;
+/// The number of changes that a full task shows.
+pub const MAX_CHANGES: usize = 5;
+/// What an agent does with the plan of a task.
+pub const PLAN_CONTEXT: &str = "This is context: do only this task.";
 
+/// The start of the goal of a plan, and `true` when it is cut.
+pub fn goal_start(goal: &str) -> (String, bool) {
+    (goal.chars().take(GOAL_CHARS).collect(), goal.chars().count() > GOAL_CHARS)
+}
+
+/// The owner and its last signal, when the lease is expired. Only for a task in `doing` (P-15).
+pub fn no_signal(d: &TaskDetail, now: i64) -> Option<(&str, i64)> {
+    let lease = d.task.lease_at.filter(|lease| d.task.status == Status::Doing && lease_expired(*lease, now))?;
+    Some((d.task.owner.as_deref()?, lease))
+}
+
+/// The run of the workflow that a full task shows: the last one, when it is active or failed.
+pub fn shown_run(d: &TaskDetail) -> Option<&Run> {
+    d.runs.first().filter(|r| r.state.active() || r.state == RunState::Failed)
+}
+
+/// The task line, the description and the comments.
 pub fn task_detail(d: &TaskDetail) -> String {
     let now = now();
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
     let _ = write!(s, "\nin {} for {}", d.task.status, age(d.task.status_at, now));
-    // The warning is only for a task in doing (P-15).
-    let expired = (d.task.status == Status::Doing)
-        .then_some(d.task.lease_at)
-        .flatten()
-        .filter(|lease| lease_expired(*lease, now));
-    if let (Some(owner), Some(lease)) = (&d.task.owner, expired) {
+    if let Some((owner, lease)) = no_signal(d, now) {
         let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
     }
-    if let Some(run) = d.runs.first().filter(|r| r.state.active() || r.state == RunState::Failed) {
+    if let Some(run) = shown_run(d) {
         let _ = write!(s, "\nworkflow: {} by {} {}", run.rule.as_str(), run.choice.agent, run.state.as_str());
         if !run.reason.is_empty() {
             let _ = write!(s, " ({})", run.reason);
         }
     }
     if let Some(p) = &d.plan {
-        let _ = write!(s, "\nplan {} · task {} of {}. This is context: do only this task.", p.id, p.position, p.total);
-        let _ = write!(s, "\nplan goal: {}", p.goal.chars().take(GOAL_CHARS).collect::<String>());
-        if p.goal.chars().count() > GOAL_CHARS {
+        let _ = write!(s, "\nplan {} · task {} of {}. {PLAN_CONTEXT}", p.id, p.position, p.total);
+        let (goal, cut) = goal_start(&p.goal);
+        let _ = write!(s, "\nplan goal: {goal}");
+        if cut {
             let _ = write!(s, "… (get_plan {} has the full text)", p.id);
         }
         if !p.summary.is_empty() {
@@ -162,7 +181,7 @@ pub fn task_detail(d: &TaskDetail) -> String {
     }
     if !d.changes.is_empty() {
         s.push_str("\nchanges:");
-        for c in d.changes.iter().take(5) {
+        for c in d.changes.iter().take(MAX_CHANGES) {
             let _ = write!(s, "\n- {}", c.line(now));
         }
     }
@@ -310,10 +329,20 @@ pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String
     s
 }
 
+/// The draft that the agent sees: the one that the human sent, else its own.
+pub fn sent_draft(p: &Plan) -> Draft {
+    p.asked.clone().unwrap_or_else(|| p.agent_draft())
+}
+
+/// `true` when the human has changes that they did not send.
+pub fn unsent_changes(p: &Plan) -> bool {
+    p.asked.is_none() && p.edits.is_some()
+}
+
 /// The draft of a plan for its agent. The numbers are the positions for `was`.
 pub fn plan(p: &Plan) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
-    let draft = p.asked.clone().unwrap_or_else(|| p.agent_draft());
+    let draft = sent_draft(p);
     if !draft.summary.trim().is_empty() {
         let _ = write!(s, "\ndecisions: {}", draft.summary.trim());
         if draft.summary != p.summary {
@@ -354,7 +383,7 @@ pub fn plan(p: &Plan) -> String {
             let _ = write!(s, "\nHUMAN COMMENT: {}", d.comment.trim());
         }
     }
-    if p.asked.is_none() && p.edits.is_some() {
+    if unsent_changes(p) {
         s.push_str("\n\nThe human has changes that they did not send yet.");
     }
     s

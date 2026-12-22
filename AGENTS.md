@@ -32,7 +32,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/backup.rs` | Daily copies of the database, restore. |
 | `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents, `worktree.rs` makes the worktrees. |
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
-| `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies. |
+| `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies, `output.rs` the structured content. |
 | `crates/gui/src/app.rs` | GUI state, start, navigation and the main render. |
 | `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
 | `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `answer_window` (small window of the menu bar item). |
@@ -60,7 +60,7 @@ Read the doc for the area before you change it: `docs/business-rules.md`, `docs/
 1. Put business rules only in `Service` (`crates/core/src/service.rs`, `service_workflow.rs`). The GUI, MCP and CLI only call `Service`.
 2. Each write is one `IMMEDIATE` transaction and records an event (`record(...)`).
 3. Do not edit old entries in `MIGRATIONS`. Add a new entry at the end.
-4. Keep MCP replies short text. Use `crates/mcp/src/format.rs`. Do not return JSON.
+4. Each MCP reply has a short text (`crates/mcp/src/format.rs`) and the same data as structured content (`crates/mcp/src/output.rs`). When you change one, change the other (M-29).
 5. Do not decide a business rule yourself. If a task needs a rule that `docs/` does not give, ask the human.
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.

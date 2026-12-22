@@ -3616,6 +3616,7 @@ name = "kartaro-mcp"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "jiff 1.1.1",
  "kartaro-core",
  "rmcp",
  "rusqlite",

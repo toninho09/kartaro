@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 kartaro-core.workspace = true
+jiff.workspace = true
 rmcp = { version = "3.16", default-features = false, features = ["macros", "server", "transport-io", "schemars"] }
 tokio = { version = "1", features = ["rt", "macros", "io-std", "sync", "time"] }
 serde.workspace = true

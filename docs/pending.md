@@ -9,6 +9,7 @@ Items marked **Decision** need an answer from the project owner before work star
 
 Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
+- Structured content (M-29): test it with Gemini CLI, OpenCode, Pi and Cursor CLI. `get_task` is verified with Claude Code and Codex 0.179.0, and `list_tasks` with the code mode of Codex. `ask_human` and the memory are verified only with the `rmcp` client.
 - Codex: test "Continue" and the tokens with a real Codex (P-39, P-40). The arguments and the session files come from its documentation.
 - OpenCode 2: test "Continue" with a real run, headless and in a terminal (P-39, P-60). In a terminal it uses `opencode mini`.
 - Gemini CLI: test a run, "Continue" and the tokens (P-60). The arguments and the files come from its source code. `--session-id` needs a version from April 2026 or later.
@@ -68,6 +69,7 @@ No missing items.
 
 ## Done (for reference)
 
+- Structured content in the MCP replies (2026-12-22, M-29): `output.rs`, an output schema for each tool, a test that compares each reply with its schema.
 - Stricter MCP input payloads (2026-12-22, M-28): `deny_unknown_fields` on each tool, `id` in `heartbeat` and `log`, schema enums for `status` and `verdict`, limits of the core in the schema.
 - Zombie processes (2026-12-22): `check::group_alive` and `check::process_running` count a zombie (`Z`) as stopped. Before, a cancelled agent stayed "alive" until the parent collected it, and the tests of a cancel waited for the grace time.
 - Review fixes (2026-12-22, A-26, G-125): restore with the last IDs of the tables, safe write of the agent configs, the last merge decides the branch, cleanup with an open parent, web links only in the Markdown, column confirmations on the confirmed cards, merge dialog with git reads in the background, project move in its section, PTY dropped at the end of a terminal.

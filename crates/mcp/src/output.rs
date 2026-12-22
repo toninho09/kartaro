@@ -1,0 +1,788 @@
+//! Structured replies for agents (M-29).
+//!
+//! Each reply has the compact text and the same data as JSON. Some clients show only one of them
+//! to the model, so the two must be complete. Empty fields are left out, as in the text.
+//! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
+
+use kartaro_core::{
+    Comment, CommentKind, Note, Plan, Project, Question, Status, Step, Task, TaskChange, TaskDetail, WaitEnd,
+    WorkLogEntry, now,
+};
+use rmcp::ErrorData;
+use rmcp::handler::server::tool::IntoCallToolResult;
+use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use crate::format;
+
+/// The reply of a tool: `text` goes in `content`, `data` in `structuredContent`.
+pub struct Reply<T> {
+    pub text: String,
+    pub data: T,
+}
+
+impl<T> Reply<T> {
+    pub fn new(text: impl Into<String>, data: T) -> Self {
+        Reply { text: text.into(), data }
+    }
+}
+
+impl<T: Serialize> IntoCallToolResult for Reply<T> {
+    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
+        let data = serde_json::to_value(self.data).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let mut result = CallToolResult::success(vec![ContentBlock::text(self.text)]);
+        result.structured_content = Some(data);
+        Ok(result.into())
+    }
+}
+
+/// A Unix time as ISO 8601 in UTC, for example `2026-12-22T17:24:00Z`.
+fn iso(ts: i64) -> String {
+    jiff::Timestamp::from_second(ts).map(|t| t.to_string()).unwrap_or_default()
+}
+
+fn priority(p: Option<u8>) -> Option<String> {
+    p.map(|p| format!("P{p}"))
+}
+
+fn filled(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusOut {
+    Backlog,
+    Todo,
+    Doing,
+    AwaitingHuman,
+    Review,
+    Done,
+    Archived,
+}
+
+impl From<Status> for StatusOut {
+    fn from(s: Status) -> Self {
+        match s {
+            Status::Backlog => StatusOut::Backlog,
+            Status::Todo => StatusOut::Todo,
+            Status::Doing => StatusOut::Doing,
+            Status::AwaitingHuman => StatusOut::AwaitingHuman,
+            Status::Review => StatusOut::Review,
+            Status::Done => StatusOut::Done,
+            Status::Archived => StatusOut::Archived,
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ProjectsOut {
+    pub projects: Vec<ProjectOut>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ProjectOut {
+    pub key: String,
+    pub name: String,
+    /// The number of open tasks.
+    pub open: i64,
+    pub repos: Vec<String>,
+    /// `true` for the project of the current repo.
+    #[serde(skip_serializing_if = "is_false")]
+    pub current: bool,
+}
+
+impl ProjectOut {
+    pub fn new(p: &Project, current: bool) -> Self {
+        ProjectOut { key: p.key.clone(), name: p.name.clone(), open: p.open_tasks, repos: p.repos.clone(), current }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct FocusOut {
+    /// The task that the human has open. Absent: no card is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub id: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Progress {
+    pub done: i64,
+    pub total: i64,
+}
+
+/// The fields of a task line. An absent field is empty, false or 0.
+#[derive(Serialize, JsonSchema)]
+pub struct TaskOut {
+    /// For example `api#12`.
+    pub id: String,
+    pub status: StatusOut,
+    pub title: String,
+    /// P0 (highest) to P3. Absent counts as P2.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub priority: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub owner: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub human_only: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_on: Vec<String>,
+    /// `true` when a task in `waits_on` or a subtask is not finished.
+    #[serde(skip_serializing_if = "is_false")]
+    pub waiting: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub parent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Progress")]
+    pub subtask_count: Option<Progress>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub comment_count: i64,
+}
+
+impl From<&Task> for TaskOut {
+    fn from(t: &Task) -> Self {
+        let (done, total) = t.children;
+        TaskOut {
+            id: t.reference.clone(),
+            status: t.status.into(),
+            title: t.title.clone(),
+            priority: priority(t.priority),
+            tags: t.tags.clone(),
+            owner: t.owner.clone(),
+            human_only: t.human,
+            waits_on: t.waits_on.clone(),
+            waiting: t.waiting,
+            parent: t.parent.clone(),
+            subtask_count: (total > 0).then_some(Progress { done, total }),
+            comment_count: t.comments,
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct TasksOut {
+    pub tasks: Vec<TaskOut>,
+    /// The number of tasks after the limit. Add a query to see them.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub more: i64,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct TaskReply {
+    pub task: TaskOut,
+}
+
+impl TaskReply {
+    pub fn reply(text: String, t: &Task) -> Reply<Self> {
+        Reply::new(text, TaskReply { task: t.into() })
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct WorkflowOut {
+    pub rule: String,
+    pub agent: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub reason: Option<String>,
+}
+
+/// The plan of a task.
+#[derive(Serialize, JsonSchema)]
+pub struct PlanContextOut {
+    pub id: i64,
+    #[schemars(with = "i64")]
+    pub position: usize,
+    #[schemars(with = "i64")]
+    pub total: usize,
+    pub goal: String,
+    /// `true` when `goal` is cut. `get_plan` has the full text.
+    #[serde(skip_serializing_if = "is_false")]
+    pub goal_cut: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub decisions: Option<String>,
+    pub message: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct LinkedTask {
+    pub id: String,
+    pub status: StatusOut,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub title: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ChangeOut {
+    pub field: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub from: Option<String>,
+    pub to: String,
+    pub by: String,
+    pub at: String,
+}
+
+impl From<&TaskChange> for ChangeOut {
+    fn from(c: &TaskChange) -> Self {
+        ChangeOut {
+            field: c.field.clone(),
+            from: filled(&c.old_value),
+            to: c.new_value.clone(),
+            by: c.actor_name.clone(),
+            at: iso(c.created_at),
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct FileOut {
+    pub id: i64,
+    /// The local path.
+    pub path: String,
+    pub name: String,
+    /// The size in bytes.
+    pub size: i64,
+}
+
+/// One code round.
+#[derive(Serialize, JsonSchema)]
+pub struct RoundOut {
+    pub round: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub base: Option<String>,
+    /// The SHAs of a round without a branch.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commits: Vec<String>,
+    #[schemars(with = "i64")]
+    pub commit_count: usize,
+    #[schemars(with = "i64")]
+    pub file_count: usize,
+    #[schemars(with = "i64")]
+    pub added: u32,
+    #[schemars(with = "i64")]
+    pub removed: u32,
+    /// The seconds of the check that passed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "i64")]
+    pub check_secs: Option<u32>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct StepOut {
+    pub text: String,
+    pub done: bool,
+}
+
+impl From<&Step> for StepOut {
+    fn from(s: &Step) -> Self {
+        StepOut { text: s.text.clone(), done: s.done }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct QuestionOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub header: Option<String>,
+    pub question: String,
+    /// The labels of the options.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub multi_select: bool,
+}
+
+impl From<&Question> for QuestionOut {
+    fn from(q: &Question) -> Self {
+        QuestionOut {
+            header: filled(&q.header),
+            question: q.question.trim().to_string(),
+            options: q.options.iter().map(|o| o.label.clone()).collect(),
+            multi_select: q.multi_select,
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct AnswerOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub header: Option<String>,
+    pub question: String,
+    /// The labels of the selected options.
+    pub selected: Vec<String>,
+    /// The free text of the human.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub other: Option<String>,
+}
+
+fn answers(question: &Comment, answer: &Comment) -> Vec<AnswerOut> {
+    let pairs = question.questions.iter().zip(&answer.answers);
+    pairs
+        .map(|(q, a)| AnswerOut {
+            header: filled(&q.header),
+            question: q.question.trim().to_string(),
+            selected: a.selected.clone(),
+            other: a.other.clone(),
+        })
+        .collect()
+}
+
+/// The code lines of a line note.
+#[derive(Serialize, JsonSchema)]
+pub struct LineOut {
+    pub path: String,
+    /// `42`, or `50-52` for a range.
+    pub lines: String,
+    pub round: i64,
+    pub code: String,
+    /// Who solved the note. Absent: the note is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub resolved_by: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct CommentOut {
+    pub id: i64,
+    pub author: String,
+    /// `note`, `question` or `answer`.
+    pub kind: String,
+    pub at: String,
+    #[serde(skip_serializing_if = "is_false")]
+    pub edited: bool,
+    /// The place of a line note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "LineOut")]
+    pub on: Option<LineOut>,
+    /// Absent when `questions` or `answers` has the content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<QuestionOut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<AnswerOut>,
+}
+
+impl CommentOut {
+    fn new(c: &Comment, all: &[Comment]) -> Self {
+        let question = (c.kind == CommentKind::Answer).then(|| kartaro_core::question_of(all, c.id)).flatten();
+        let answers = question.map(|q| answers(q, c)).unwrap_or_default();
+        let questions: Vec<QuestionOut> = c.questions.iter().map(QuestionOut::from).collect();
+        let body = (answers.is_empty() && questions.is_empty()).then(|| c.body.trim().to_string());
+        CommentOut {
+            id: c.id,
+            author: c.author.clone(),
+            kind: c.kind.as_str().into(),
+            at: iso(c.created_at),
+            edited: c.edited_at.is_some(),
+            on: c.note.as_ref().map(|at| LineOut {
+                path: at.path.clone(),
+                lines: at.lines(),
+                round: at.round,
+                code: at.code.clone(),
+                resolved_by: c.resolved.as_ref().map(|(by, _)| by.clone()),
+            }),
+            body,
+            questions,
+            answers,
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct LogOut {
+    pub author: String,
+    pub at: String,
+    pub text: String,
+}
+
+impl From<&WorkLogEntry> for LogOut {
+    fn from(l: &WorkLogEntry) -> Self {
+        LogOut { author: l.author.clone(), at: iso(l.created_at), text: l.body.trim().to_string() }
+    }
+}
+
+/// A full task. An absent field is empty. The times are ISO 8601 in UTC.
+#[derive(Serialize, JsonSchema)]
+pub struct TaskFull {
+    #[serde(flatten)]
+    pub task: TaskOut,
+    pub created_by: String,
+    pub created_at: String,
+    /// When the task entered its status.
+    pub status_at: String,
+    /// The last signal of the owner, when the lease is expired.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub no_signal_since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "WorkflowOut")]
+    pub workflow: Option<WorkflowOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "PlanContextOut")]
+    pub plan: Option<PlanContextOut>,
+    /// The tasks that wait on this task.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<LinkedTask>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subtasks: Vec<LinkedTask>,
+    /// The last changes, newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<ChangeOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileOut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub code: Vec<RoundOut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<StepOut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<CommentOut>,
+    /// The work log, oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<LogOut>,
+}
+
+impl From<&TaskDetail> for TaskFull {
+    fn from(d: &TaskDetail) -> Self {
+        let blocks = d.blocks.iter();
+        let subtasks = d.subtasks.iter();
+        TaskFull {
+            task: (&d.task).into(),
+            created_by: d.task.created_by.clone(),
+            created_at: iso(d.task.created_at),
+            status_at: iso(d.task.status_at),
+            no_signal_since: format::no_signal(d, now()).map(|(_, lease)| iso(lease)),
+            workflow: format::shown_run(d).map(|run| WorkflowOut {
+                rule: run.rule.as_str().into(),
+                agent: run.choice.agent.clone(),
+                state: run.state.as_str().into(),
+                reason: filled(&run.reason),
+            }),
+            plan: d.plan.as_ref().map(|p| {
+                let (goal, goal_cut) = format::goal_start(&p.goal);
+                PlanContextOut {
+                    id: p.id,
+                    position: p.position,
+                    total: p.total,
+                    goal,
+                    goal_cut,
+                    decisions: filled(&p.summary),
+                    message: format::PLAN_CONTEXT.into(),
+                }
+            }),
+            blocks: blocks
+                .map(|b| LinkedTask { id: b.reference.clone(), status: b.status.into(), title: None })
+                .collect(),
+            subtasks: subtasks
+                .map(|t| LinkedTask { id: t.reference.clone(), status: t.status.into(), title: Some(t.title.clone()) })
+                .collect(),
+            changes: d.changes.iter().take(format::MAX_CHANGES).map(ChangeOut::from).collect(),
+            description: filled(&d.task.description),
+            files: d
+                .attachments
+                .iter()
+                .map(|a| FileOut { id: a.id, path: a.file.clone(), name: a.name.clone(), size: a.size })
+                .collect(),
+            code: d
+                .rounds
+                .iter()
+                .map(|r| RoundOut {
+                    round: r.round,
+                    branch: r.branch.clone(),
+                    base: r.base.clone(),
+                    commits: if r.branch.is_some() {
+                        Vec::new()
+                    } else {
+                        r.commits.iter().map(|c| c.sha.clone()).collect()
+                    },
+                    commit_count: r.commits.len(),
+                    file_count: r.files.len(),
+                    added: r.added,
+                    removed: r.removed,
+                    check_secs: r.check_secs,
+                })
+                .collect(),
+            steps: d.task.steps.iter().map(StepOut::from).collect(),
+            comments: d.comment_list.iter().map(|c| CommentOut::new(c, &d.comment_list)).collect(),
+            log: d.logs.iter().map(LogOut::from).collect(),
+        }
+    }
+}
+
+/// The accepted notes of a project.
+#[derive(Serialize, JsonSchema)]
+pub struct MemoryOut {
+    pub project: String,
+    pub notes: Vec<String>,
+    /// What to do with the notes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub message: Option<String>,
+}
+
+impl MemoryOut {
+    pub fn new(key: &str, notes: &[Note]) -> Self {
+        MemoryOut {
+            project: key.into(),
+            notes: notes.iter().map(|n| n.body.clone()).collect(),
+            message: (!notes.is_empty()).then(|| format::MEMORY_RULE.into()),
+        }
+    }
+}
+
+#[derive(Default, Serialize, JsonSchema)]
+pub struct DetailOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "TaskFull")]
+    pub task: Option<TaskFull>,
+    /// The memory of the project, with the first task of each project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "MemoryOut")]
+    pub memory: Option<MemoryOut>,
+    /// Why there is no task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub message: Option<String>,
+}
+
+impl DetailOut {
+    /// The reply of `next_task` when it gives no task.
+    pub fn no_task(text: String) -> Reply<Self> {
+        Reply::new(text.clone(), DetailOut { message: Some(text), ..Default::default() })
+    }
+}
+
+/// One task of a plan. Its place in the list, from 1, is the position for `was` and `waits_on`.
+#[derive(Serialize, JsonSchema)]
+pub struct PlanTaskOut {
+    #[schemars(with = "i64")]
+    pub position: usize,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub priority: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<i64>")]
+    pub waits_on: Vec<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
+    /// The human left this task out: it will not be created.
+    #[serde(skip_serializing_if = "is_false")]
+    pub left_out: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub added_by_human: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub changed_by_human: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub human_comment: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct PlanOut {
+    pub id: i64,
+    pub project: String,
+    pub state: String,
+    pub goal: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub decisions: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub decisions_changed_by_human: bool,
+    /// The comment of the human on the whole plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub human_comment: Option<String>,
+    pub tasks: Vec<PlanTaskOut>,
+    /// The human has changes that they did not send yet.
+    #[serde(skip_serializing_if = "is_false")]
+    pub unsent_changes: bool,
+}
+
+impl From<&Plan> for PlanOut {
+    fn from(p: &Plan) -> Self {
+        let draft = format::sent_draft(p);
+        let decisions = filled(&draft.summary);
+        let tasks = draft.items.iter().enumerate();
+        PlanOut {
+            id: p.id,
+            project: p.project.clone(),
+            state: p.state.as_str().into(),
+            goal: p.goal.clone(),
+            decisions_changed_by_human: decisions.is_some() && draft.summary != p.summary,
+            decisions,
+            human_comment: filled(&draft.notes),
+            tasks: tasks
+                .map(|(i, d)| PlanTaskOut {
+                    position: i + 1,
+                    title: d.item.title.clone(),
+                    priority: priority(d.item.priority),
+                    tags: d.item.tags.clone(),
+                    waits_on: d.item.waits_on.clone(),
+                    description: filled(&d.item.description),
+                    steps: d.item.steps.clone(),
+                    left_out: d.skip,
+                    added_by_human: d.origin.is_none(),
+                    changed_by_human: draft.edited(p, i),
+                    human_comment: filled(&d.comment),
+                })
+                .collect(),
+            unsent_changes: format::unsent_changes(p),
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+// No doc on a variant: it makes `oneOf` in the schema.
+pub enum Outcome {
+    Answered,
+    Timeout,
+    Left,
+    NoQuestion,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DecisionOut {
+    pub id: String,
+    /// `timeout`: the task still waits. `left`: the task left `awaiting_human` without an answer.
+    pub outcome: Outcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub answered_by: Option<String>,
+    /// One answer for each question, in the same order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<AnswerOut>,
+    /// What happened when there is no answer, or an answer with only a text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub message: Option<String>,
+}
+
+impl DecisionOut {
+    /// `text` is the text reply of the same `end`.
+    pub fn new(id: String, end: &WaitEnd, text: &str) -> Self {
+        let mut out = DecisionOut {
+            id,
+            outcome: match end {
+                WaitEnd::Answer(..) => Outcome::Answered,
+                WaitEnd::Timeout => Outcome::Timeout,
+                WaitEnd::Left => Outcome::Left,
+                WaitEnd::NoQuestion => Outcome::NoQuestion,
+            },
+            answered_by: None,
+            answers: Vec::new(),
+            message: None,
+        };
+        if let WaitEnd::Answer(question, answer) = end {
+            out.answered_by = Some(answer.author.clone());
+            out.answers = answers(question, answer);
+            if out.answers.is_empty() {
+                out.message = filled(&answer.body);
+            }
+        } else {
+            out.message = Some(text.into());
+        }
+        out
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct WaitedTask {
+    pub id: String,
+    /// The status at the call.
+    pub from: StatusOut,
+    /// The first new status. Absent on a timeout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "StatusOut")]
+    pub to: Option<StatusOut>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub timeout: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct WaitedOut {
+    pub tasks: Vec<WaitedTask>,
+}
+
+impl WaitedOut {
+    pub fn new(results: &[(String, Status, Option<Status>)]) -> Self {
+        let tasks = results.iter().map(|(id, from, to)| WaitedTask {
+            id: id.clone(),
+            from: (*from).into(),
+            to: to.map(StatusOut::from),
+            timeout: to.is_none(),
+        });
+        WaitedOut { tasks: tasks.collect() }
+    }
+}
+
+/// The confirmation of a write on a task.
+#[derive(Serialize, JsonSchema)]
+pub struct TaskDone {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "i64")]
+    pub comment_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "i64")]
+    pub attachment_id: Option<i64>,
+    pub message: String,
+}
+
+impl TaskDone {
+    pub fn reply(id: String, comment_id: Option<i64>, attachment_id: Option<i64>, text: String) -> Reply<Self> {
+        Reply::new(text.clone(), TaskDone { id, comment_id, attachment_id, message: text })
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct NoteSent {
+    pub project: String,
+    pub message: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct PlanSent {
+    pub plan: i64,
+    #[schemars(with = "i64")]
+    pub task_count: usize,
+    pub message: String,
+}

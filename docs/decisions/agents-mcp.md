@@ -30,6 +30,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: Tools return short text, for example `api#12 [doing] P1 Fix login  tags:auth  owner:claude-code`. Not JSON.
 - **Reason**: Fewer tokens for agents.
+- **Changed by**: M-29 (each reply also has structured content).
 
 ## M-05 — Project from the git remote
 
@@ -176,3 +177,10 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: All MCP tool argument structs use `#[serde(deny_unknown_fields)]`. `heartbeat` and `log` rename `reference` to `id` (no alias). `create_task.status`, `update_task.status` and `review_task.verdict` use local schema enums (`backlog`/`todo`, the 6 statuses without `awaiting_human`, and `approve`/`changes`). The schema exposes the size and range limits from `kartaro-core` (`minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`). `maxLength` counts characters and the core counts bytes, so the core gives the final error for text that is not ASCII. `priority` stays `Option<String>`, `code` stays a flat object, `timeout_s` above 300 stays clamped to 300 (M-13), and replies stay compact text (M-04).
 - **Reason**: Agents get clear contracts and catch typos early, without breaking clients that reject `anyOf` or changing the reply format.
+
+## M-29 — Structured content together with the text
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Each of the 20 tools declares an `outputSchema` and returns `structuredContent`. `content` keeps the compact text of M-04, not a copy of the JSON. The two have the same data, also the memory and the instructions. The JSON leaves out empty fields. Its times are ISO 8601 in UTC; the text keeps the ages. The schemas have no `anyOf`, `oneOf` or `null`, and no `uint` formats, because Claude Code warns about them. An error has only a text. The types are in `crates/mcp/src/output.rs`, separate from the JSON of `kartaro export`.
+- **Reason**: Decision of the human (2026-12-22). A script of an agent (code mode) can read fields and does not parse text. Claude Code shows only `structuredContent` to the model, and Codex 0.179.0 gives the two (tests with the real CLIs). Public reports say that Gemini CLI shows only the text. So each one must be complete. A script can compare times, but not ages.
+- **Cost**: The JSON is longer than the text. With the test data, `list_tasks` with 50 tasks has 3.7 KB of text and 6.0 KB of JSON (1.6 times), and a small full task has 198 and 403 bytes. The reply of `tools/list` goes from 17 KB to 42 KB because of the output schemas.

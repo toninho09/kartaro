@@ -81,7 +81,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
-| M-04 | 2026-12-19 | Accepted | Compact text replies, not JSON. |
+| M-04 | 2026-12-19 | Accepted | Compact text replies, not JSON. Changed by M-29. |
 | M-05 | 2026-12-19 | Accepted | Project from the git remote of the agent directory. |
 | M-06 | 2026-12-19 | Accepted | Agent name from MCP `clientInfo.name`. |
 | M-07 | 2026-12-19 | Accepted | Structured questions (1–4, options, multi-select, other); `ask_human` blocks with a timeout. |
@@ -106,6 +106,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-26 | 2026-12-22 | Accepted | The default prompts say what the next reader needs. |
 | M-27 | 2026-12-22 | Accepted | The first task of a connection has the memory of the project. |
 | M-28 | 2026-12-22 | Accepted | Stricter MCP input payloads: `id` in `heartbeat`/`log`, `deny_unknown_fields`, enums and schema limits. |
+| M-29 | 2026-12-22 | Accepted | Structured content with an output schema, together with the compact text. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
