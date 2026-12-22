@@ -267,7 +267,10 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - The numbers of a continued conversation replace the old ones. "Start over" makes a new conversation, which adds to the run.
 - The work time goes from the start of the process to the end of the run. When the process died and nobody saw it, that part of the time is not known. A plan has no work time of its planner.
 - "Back from review" counts each move of a card from `review` to `todo` for the agent of its last run that is not a review.
-- "Run agent" and the terminals of the user do not count.
+- "Run agent" and the agents of the schedules count too (P-52). The terminals of the user do not count.
+- **Costs of a project** (P-52): the sum of all its conversations. The use stays when the card, the plan, the schedule or an old start of a schedule is deleted. It goes away with the project.
+- The use of a card is its runs and "Run agent". The use of a plan is its planner and the use of its cards.
+- A conversation counts on the day of its start, also when it continues later. `+` after a number: some conversations do not have it.
 
 **Review.** `review_task(actor, reference, verdict, comment)` needs an active `review` run on the card: `<id> has no active review run`. The reviewer does not own the card.
 

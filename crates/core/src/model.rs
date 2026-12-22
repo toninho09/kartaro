@@ -512,6 +512,8 @@ pub struct TaskDetail {
     pub plan: Option<crate::plan::PlanContext>,
     /// The time and the tokens of each run, by the ID of the run (P-40).
     pub spent: std::collections::HashMap<i64, crate::Spent>,
+    /// The use of all the agents of the card: the runs and "Run agent" (P-52).
+    pub total_spent: crate::Spent,
     /// The last conversation of "Run agent" (P-45).
     #[serde(skip)]
     pub conversation: Option<crate::AgentSession>,

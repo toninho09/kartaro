@@ -59,6 +59,12 @@ impl Dispatcher {
                     }
                     continue;
                 }
+                SessionOwner::Schedule(id) => {
+                    if !alive(&runs, &schedule_stem(id)) {
+                        session::finish(svc, &Stores::from_env(), &s, None)?;
+                    }
+                    continue;
+                }
                 SessionOwner::Plan(_) => continue,
             };
             let run = svc.run(id)?;
@@ -209,11 +215,14 @@ impl Dispatcher {
         let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
         std::fs::create_dir_all(&runs).map_err(io)?;
         let mode = RunMode::Headless;
+        let agent = &run.choice.agent;
+        let template = session::with_choice(&config.command_for(agent, mode), &run.choice)?;
+        let template = session::prepare(svc, SessionOwner::Schedule(run.id), agent, &template, mode, &repo, false)?;
         let request = RunRequest {
             reference: &run.project,
-            bin: &run.choice.agent,
+            bin: agent,
             mode,
-            template: &session::with_choice(&config.command_for(&run.choice.agent, mode), &run.choice)?,
+            template: &template,
             prompt: &run.prompt,
             repo: &repo,
             runs: &runs,
@@ -542,6 +551,9 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
         }),
         Err(e) => Some(format!("cannot run the agent: {e}")),
     };
+    if let Some(s) = svc.last_session(SessionOwner::Schedule(id))? {
+        session::finish(svc, &Stores::from_env(), &s, Some(crate::now()))?;
+    }
     svc.end_schedule_run(id, error.as_deref())
 }
 

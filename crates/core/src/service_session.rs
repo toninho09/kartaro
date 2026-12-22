@@ -1,10 +1,13 @@
 //! The saved conversations of the agents (P-39).
 
 use super::*;
+use crate::schedule::local_date;
 use crate::session::{AgentSession, SessionOwner};
-use crate::usage::{AgentUsage, Spent, Usage};
+use crate::usage::{AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent, TOP_CARDS, Usage, by_cost};
+use jiff::tz::TimeZone;
+use std::collections::BTreeMap;
 
-const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL \
+const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id \
      FROM agent_sessions s";
 
 const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
@@ -26,9 +29,10 @@ fn spent_row(r: &Row) -> rusqlite::Result<Spent> {
 }
 
 fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
-    let owner = match (r.get(1)?, r.get(2)?) {
-        (Some(run), _) => SessionOwner::Run(run),
-        (_, Some(plan)) => SessionOwner::Plan(plan),
+    let owner = match (r.get(1)?, r.get(2)?, r.get(10)?) {
+        (Some(run), _, _) => SessionOwner::Run(run),
+        (_, Some(plan), _) => SessionOwner::Plan(plan),
+        (_, _, Some(run)) => SessionOwner::Schedule(run),
         _ => SessionOwner::Task(r.get(8)?),
     };
     Ok(AgentSession {
@@ -49,14 +53,14 @@ fn owner_key(owner: SessionOwner) -> (&'static str, i64) {
         SessionOwner::Run(id) => ("run_id", id),
         SessionOwner::Plan(id) => ("plan_id", id),
         SessionOwner::Task(id) => ("task_id", id),
+        SessionOwner::Schedule(id) => ("schedule_run_id", id),
     }
 }
 
 fn record_session(tx: &Transaction, id: i64) -> Result<(), Error> {
     let (project, task): (i64, Option<i64>) = tx.query_row(
-        "SELECT COALESCE(t.project_id, l.project_id), t.id FROM agent_sessions s \
-         LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN tasks t ON t.id = COALESCE(r.task_id, s.task_id) \
-         LEFT JOIN plans l ON l.id = s.plan_id WHERE s.id = ?1",
+        "SELECT s.project_id, COALESCE(r.task_id, s.task_id) FROM agent_sessions s \
+         LEFT JOIN runs r ON r.id = s.run_id WHERE s.id = ?1",
         [id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
@@ -98,12 +102,23 @@ impl Service {
         let tx = self.write()?;
         close_sessions(&tx, owner)?;
         let (column, id) = owner_key(owner);
+        let (kind, project) = match owner {
+            SessionOwner::Run(_) => {
+                (CostKind::Workflow, "SELECT t.project_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?1")
+            }
+            SessionOwner::Plan(_) => (CostKind::Plan, "SELECT project_id FROM plans WHERE id = ?1"),
+            SessionOwner::Task(_) => (CostKind::Task, "SELECT project_id FROM tasks WHERE id = ?1"),
+            SessionOwner::Schedule(_) => (
+                CostKind::Schedule,
+                "SELECT s.project_id FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id WHERE r.id = ?1",
+            ),
+        };
         tx.execute(
             &format!(
-                "INSERT INTO agent_sessions ({column}, agent, session, folder, created_at, started_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)"
+                "INSERT INTO agent_sessions (project_id, kind, {column}, agent, session, folder, created_at, started_at) \
+                 VALUES (({project}), ?2, ?1, ?3, ?4, ?5, ?6, ?6)"
             ),
-            params![id, agent, session, folder.to_string_lossy(), now()],
+            params![id, kind.key(), agent, session, folder.to_string_lossy(), now()],
         )?;
         record_session(&tx, tx.last_insert_rowid())?;
         tx.commit()?;
@@ -166,29 +181,92 @@ impl Service {
         Ok(stmt.query_map([task_id], |r| Ok((r.get(9)?, spent_row(r)?)))?.collect::<Result<_, _>>()?)
     }
 
-    /// The use of a plan: its planner and the runs of its cards.
+    /// The use of each card: its runs and "Run agent". A card with no conversation is not in the map.
+    pub fn card_costs(&self) -> Result<HashMap<i64, Spent>, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, COALESCE(r.task_id, s.task_id) AS card FROM agent_sessions s \
+             LEFT JOIN runs r ON r.id = s.run_id WHERE card IS NOT NULL GROUP BY card"
+        ))?;
+        Ok(stmt.query_map([], |r| Ok((r.get(9)?, spent_row(r)?)))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The use of one card: its runs and "Run agent".
+    pub(super) fn card_spent(&self, task_id: i64) -> Result<Spent, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS} FROM agent_sessions s \
+             WHERE s.task_id = ?1 OR s.run_id IN (SELECT id FROM runs WHERE task_id = ?1)"
+        ))?;
+        Ok(stmt.query_row([task_id], spent_row)?)
+    }
+
+    /// The use of all the agents of a project (P-52), in the conversations that started at `since` or
+    /// later. `None`: all the conversations. `tz` gives the days.
+    pub fn project_costs(&self, key: &str, since: Option<i64>, tz: &TimeZone) -> Result<ProjectCosts, Error> {
+        let project = find_project(&self.conn, key)?;
+        let since = since.unwrap_or(0);
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, s.kind, s.created_at, t.number, t.title, l.id, l.goal FROM agent_sessions s \
+             LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN tasks t ON t.id = COALESCE(r.task_id, s.task_id) \
+             LEFT JOIN plans l ON l.id = COALESCE(s.plan_id, t.plan_id) \
+             WHERE s.project_id = ?1 AND s.created_at >= ?2 GROUP BY s.id"
+        ))?;
+        let mut rows = stmt.query(params![project.id, since])?;
+        let mut costs = ProjectCosts { agents: self.agent_usage(Some(project.id), since)?, ..Default::default() };
+        let mut kinds: HashMap<String, Spent> = HashMap::new();
+        let mut days = BTreeMap::new();
+        let mut cards: BTreeMap<i64, CardCost> = BTreeMap::new();
+        let mut plans: BTreeMap<i64, PlanCost> = BTreeMap::new();
+        while let Some(r) = rows.next()? {
+            let spent = spent_row(r)?;
+            costs.total.add(&spent);
+            kinds.entry(r.get(9)?).or_default().add(&spent);
+            days.entry(local_date(r.get(10)?, tz)).or_insert_with(Spent::default).add(&spent);
+            if let Some(number) = r.get::<_, Option<i64>>(11)? {
+                let title = r.get(12)?;
+                let new = || CardCost { reference: format!("{key}#{number}"), title, spent: Spent::default() };
+                cards.entry(number).or_insert_with(new).spent.add(&spent);
+            }
+            if let Some(id) = r.get::<_, Option<i64>>(13)? {
+                let goal = r.get(14)?;
+                plans.entry(id).or_insert_with(|| PlanCost { id, goal, spent: Spent::default() }).spent.add(&spent);
+            }
+        }
+        costs.kinds = CostKind::ALL.into_iter().filter_map(|k| Some((k, *kinds.get(k.key())?))).collect();
+        costs.days = days.into_iter().collect();
+        costs.cards = cards.into_values().collect();
+        costs.cards.sort_by(|a, b| by_cost(&a.spent, &b.spent));
+        costs.cards.truncate(TOP_CARDS);
+        costs.plans = plans.into_values().collect();
+        costs.plans.sort_by(|a, b| by_cost(&a.spent, &b.spent));
+        Ok(costs)
+    }
+
+    /// The use of a plan: its planner and the agents of its cards.
     pub(super) fn plan_spent(&self, plan_id: i64) -> Result<Spent, Error> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.plan_id = ?1 OR s.run_id IN \
-             (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1)"
+             (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1) \
+             OR s.task_id IN (SELECT id FROM tasks WHERE plan_id = ?1)"
         ))?;
         Ok(stmt.query_row([plan_id], spent_row)?)
     }
 
     /// The use of each agent CLI in the conversations that started at `since` or later (P-40).
-    /// "Run agent" does not count.
-    pub fn agent_usage(&self, since: i64) -> Result<Vec<AgentUsage>, Error> {
+    /// No `project`: all the projects.
+    pub fn agent_usage(&self, project: Option<i64>, since: i64) -> Result<Vec<AgentUsage>, Error> {
         // A card that comes back belongs to the agent of its last run that is not a review.
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT {SPENT_COLUMNS}, s.agent, COUNT(DISTINCT r.task_id), \
+            "SELECT {SPENT_COLUMNS}, s.agent, COUNT(DISTINCT COALESCE(r.task_id, s.task_id)), \
                (SELECT COUNT(*) FROM task_changes c WHERE c.field = 'status' AND c.old_value = 'review' \
-                AND c.new_value = 'todo' AND c.created_at >= ?1 AND s.agent = \
+                AND c.new_value = 'todo' AND c.created_at >= ?1 \
+                AND (?2 IS NULL OR c.task_id IN (SELECT id FROM tasks WHERE project_id = ?2)) AND s.agent = \
                   (SELECT w.agent FROM runs w WHERE w.task_id = c.task_id AND w.rule <> 'review' \
                    AND w.created_at <= c.created_at ORDER BY w.id DESC LIMIT 1)) \
-             FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id WHERE s.created_at >= ?1 AND s.task_id IS NULL \
+             FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id WHERE s.created_at >= ?1 \
+               AND (?2 IS NULL OR s.project_id = ?2) \
              GROUP BY s.agent ORDER BY COUNT(*) DESC, s.agent"
         ))?;
-        let rows = stmt.query_map([since], |r| {
+        let rows = stmt.query_map(params![since, project], |r| {
             Ok(AgentUsage { agent: r.get(9)?, cards: r.get(10)?, returned: r.get(11)?, spent: spent_row(r)? })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -200,12 +278,13 @@ impl Service {
         Ok(stmt.query_map([agent], |r| r.get(0))?.collect::<Result<_, _>>()?)
     }
 
-    /// The conversations with no saved end. A run that starts or runs is not in the list. The
-    /// caller checks that the process ended.
+    /// The conversations with no saved end. A run that starts or runs is not in the list, and also not
+    /// a conversation whose card, plan or schedule is deleted. The caller checks that the process ended.
     pub fn unfinished_sessions(&self) -> Result<Vec<AgentSession>, Error> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {SESSION_COLUMNS} LEFT JOIN runs r ON r.id = s.run_id WHERE s.ended_at IS NULL \
-             AND COALESCE(r.state, '') NOT IN ('starting', 'running')"
+            "SELECT {SESSION_COLUMNS} LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN schedule_runs c ON c.id = s.schedule_run_id \
+             WHERE s.ended_at IS NULL AND COALESCE(r.state, c.state, '') NOT IN ('starting', 'running') \
+             AND COALESCE(s.run_id, s.plan_id, s.task_id, s.schedule_run_id) IS NOT NULL"
         ))?;
         Ok(stmt.query_map([], session_row)?.collect::<Result<_, _>>()?)
     }

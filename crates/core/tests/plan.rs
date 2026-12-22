@@ -316,3 +316,60 @@ fn a_plan_continues_its_conversation() {
     assert!(!s.plan(id).unwrap().can_continue);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Saves a conversation of `owner` with a cost, as Pi reports it.
+fn spend(s: &mut Service, dir: &std::path::Path, owner: SessionOwner, cost: f64) {
+    use kartaro_core::session::{self, Stores};
+    let mode = kartaro_core::config::RunMode::Kartaro;
+    session::prepare(s, owner, "pi", "pi {prompt}", mode, std::path::Path::new("/"), false).unwrap();
+    let open = s.last_session(owner).unwrap().unwrap();
+    let mut stores = Stores::from_env();
+    stores.pi = dir.to_path_buf();
+    std::fs::create_dir_all(dir.join("--api--")).unwrap();
+    let line = format!(r#"{{"message":{{"usage":{{"input":8,"output":3,"cost":{{"total":{cost}}}}}}}}}"#);
+    std::fs::write(dir.join(format!("--api--/1_{}.jsonl", open.session)), line).unwrap();
+    session::finish(s, &stores, &open, None).unwrap();
+}
+
+#[test]
+fn the_costs_of_a_project() {
+    use kartaro_core::schedule::{local_date, local_zone};
+    let dir = std::env::temp_dir().join(format!("kartaro-costs-{}", std::process::id()));
+    let mut s = Service::open_in_memory().unwrap();
+    for key in ["api", "web"] {
+        s.create_project(key, key).unwrap();
+    }
+    let new = |title: &str| NewTask { title: title.into(), ..Default::default() };
+    let cheap = s.create_task(&Actor::Human, "api", new("cheap")).unwrap();
+    let dear = s.create_task(&Actor::Human, "api", new("dear")).unwrap();
+    let other = s.create_task(&Actor::Human, "web", new("other")).unwrap();
+    let plan = s.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("pi")).unwrap().id;
+    let tz = local_zone();
+    assert_eq!(s.project_costs("api", None, &tz).unwrap(), ProjectCosts::default());
+    spend(&mut s, &dir, SessionOwner::Task(cheap.id), 0.25);
+    spend(&mut s, &dir, SessionOwner::Task(dear.id), 0.5);
+    spend(&mut s, &dir, SessionOwner::Task(dear.id), 0.5);
+    spend(&mut s, &dir, SessionOwner::Plan(plan), 2.);
+    spend(&mut s, &dir, SessionOwner::Task(other.id), 8.);
+
+    let costs = s.project_costs("api", None, &tz).unwrap();
+    assert_eq!((costs.total.cost, costs.total.sessions), (Some(3.25), 4));
+    let kinds: Vec<_> = costs.kinds.iter().map(|(k, s)| (k.label(), s.cost)).collect();
+    assert_eq!(kinds, [("Plans", Some(2.)), ("Run agent", Some(1.25))]);
+    let cards: Vec<_> = costs.cards.iter().map(|c| (c.reference.as_str(), c.title.as_str(), c.spent.cost)).collect();
+    assert_eq!(cards, [("api#2", "dear", Some(1.)), ("api#1", "cheap", Some(0.25))]);
+    assert_eq!((costs.plans[0].id, costs.plans[0].goal.as_str(), costs.plans[0].spent.cost), (plan, "Goal", Some(2.)));
+    assert_eq!((costs.agents.len(), costs.agents[0].cards), (1, 2));
+    assert_eq!(costs.days.iter().map(|(_, s)| s.sessions).sum::<i64>(), 4);
+    assert!(costs.days.last().unwrap().0 <= local_date(now(), &tz));
+    assert_eq!(s.project_costs("api", Some(now() + 60), &tz).unwrap(), ProjectCosts::default());
+    assert!(s.project_costs("none", None, &tz).is_err());
+    assert_eq!(s.card_costs().unwrap()[&dear.id], costs.cards[0].spent);
+    assert_eq!(s.task_detail("api#2").unwrap().total_spent, costs.cards[0].spent);
+
+    // The cost stays in the project after the card goes away.
+    s.delete_task(&Actor::Human, "api#2").unwrap();
+    let after = s.project_costs("api", None, &tz).unwrap();
+    assert_eq!((after.total, after.cards.len()), (costs.total, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -68,6 +68,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-48 | 2026-12-22 | Accepted | An interval counts from a start that the human selects. |
 | P-49 | 2026-12-22 | Accepted | The human wins an edit conflict; ignored files go with the worktree; backlog to `doing` on request. |
 | P-50 | 2026-12-22 | Accepted | Kill a cancelled agent after 10 s; delete the stash entries of merge checks after 7 days. Both are settings. |
+| P-51 | 2026-12-22 | Accepted | A headless run keeps its slot until its process ends. |
+| P-52 | 2026-12-22 | Accepted | The costs of a project, with "Run agent" and the schedules. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -238,6 +240,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-120 | 2026-12-22 | Accepted | Stop the headless agents of "Run agent" in the view "Agents". |
 | G-121 | 2026-12-22 | Accepted | Task dialog: the open question at the top, the actions at the bottom, one main action. |
 | G-122 | 2026-12-22 | Accepted | Small windows: a button for the file list and a scroll bar for the board. No red tags. |
+| G-123 | 2026-12-22 | Accepted | Tab "Costs", and the cost on the cards. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

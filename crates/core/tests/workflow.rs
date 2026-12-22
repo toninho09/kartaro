@@ -631,11 +631,11 @@ fn the_time_of_a_run_counts_one_time() {
     // The human sends the card back from review: it counts for the author.
     mv(&mut s, &Actor::Human, "api#1", Status::Review);
     mv(&mut s, &Actor::Human, "api#1", Status::Todo);
-    let usage = s.agent_usage(0).unwrap();
+    let usage = s.agent_usage(None, 0).unwrap();
     assert_eq!(usage.len(), 1);
     assert_eq!((usage[0].agent.as_str(), usage[0].cards, usage[0].returned), ("fake", 1, 1));
     assert_eq!(usage[0].spent, spent);
-    assert!(s.agent_usage(now() + 60).unwrap().is_empty());
+    assert!(s.agent_usage(None, now() + 60).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -783,8 +783,9 @@ fn run_agent_keeps_the_conversation_of_the_task() {
     session::finish(&mut s, &stores, &first, None).unwrap();
     let open = s.task_detail("api#1").unwrap().conversation.unwrap();
     assert_eq!((open.id, open.owner, open.running), (first.id, owner, false));
-    // "Run agent" is not a part of the use of the agents.
-    assert!(s.agent_usage(0).unwrap().is_empty());
+    // "Run agent" is a part of the use of the agents (P-52).
+    assert_eq!(s.agent_usage(None, 0).unwrap()[0].cards, 1);
+    assert_eq!(s.card_costs().unwrap()[&task].sessions, 1);
 
     let command = session::continue_task(&mut s, &open, template).unwrap();
     assert_eq!(command, format!("claude --resume {} --model opus {{prompt}}", first.session));

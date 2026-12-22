@@ -1373,6 +1373,7 @@ impl Service {
         let runs = self.runs(task.id)?;
         let plan = service_plan::load_plan_context(&self.conn, task.id)?;
         let spent = self.run_spent(task.id)?;
+        let total_spent = self.card_spent(task.id)?;
         let conversation = self.last_session(crate::SessionOwner::Task(task.id))?;
         Ok(TaskDetail {
             task,
@@ -1386,6 +1387,7 @@ impl Service {
             runs,
             plan,
             spent,
+            total_spent,
             conversation,
         })
     }

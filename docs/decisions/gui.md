@@ -764,3 +764,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: A button at the start of the code panel header hides and shows the file list (session only). When the columns do not fit, the board shows a scroll bar at the bottom, and a selection scrolls to its column. The minimum width of a column stays 250 px. A tag whose color was red is now cyan. The other tags and the agents keep their colors.
 - **Reason**: Decision of the human. In a small window the file list used all the code panel, and nothing showed that the board had more columns. A red tag looked like P0.
+
+## G-123 — Tab "Costs"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The tab "Costs" is beside "Schedules". It shows the total, one bar for each day (each month for "All"), and lists by source, agent, plan and card. The range is 30 days at the start. A card shows its cost in line 1 only when a cost is known.
+- **Reason**: The human selected a page of its own (2026-12-22). A card with "not reported" on each line has no use.

@@ -158,6 +158,7 @@ No missing items.
 - Tab "Plans" and the progress of a plan (P-38).
 - Small windows and tag colors (2026-12-22, G-122): button for the file list of the code panel, scroll bar of the board, no red tags.
 - Visual review (2026-12-22, G-121): the question and the actions of the task dialog, the age in the Activity panel, "Reconnect", a selected card opens Done and Archived.
+- Costs of a project (P-52, G-123): `project_costs`, `costs.rs`, `kartaro costs`, migration 39.
 - Schedules of a project (P-47, G-118): `schedule.rs`, `service_schedule.rs`, `schedules/`, migration 37.
 - Start of an interval, calendar in the dialog (P-48): `schedules/form.rs`, migration 38.
 - Calendar of the schedules (G-119): `schedules/calendar.rs`, `Schedule::starts`.

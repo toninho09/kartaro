@@ -486,6 +486,11 @@ fn work_runs_the_agent_of_a_schedule() {
     assert_eq!((run.state, run.reason.as_str()), (ScheduleState::Done, ""));
     let log = std::fs::read_to_string(home.dir.join(format!("runs/schedule-{}.log", run.id))).unwrap();
     assert_eq!(log, "did the logs\n");
+    let costs = home.ok(&["costs", "-p", "api", "--days", "7"]);
+    assert!(costs.starts_with("total  "), "{costs}");
+    assert!(costs.contains("\nsource\n  Schedules  ") && costs.contains("\nagents\n  fake  "), "{costs}");
+    home.ok_in(&home.dir, &["project", "add", "web"]);
+    assert_eq!(home.ok(&["costs", "-p", "web"]).trim(), "no agent ran");
     // A run starts one time.
     assert!(!home.error(&["schedule-exec", &run.id.to_string()]).is_empty());
 }

@@ -208,6 +208,7 @@ impl KartaroApp {
         self.reload_agents();
         self.reload_plans();
         self.reload_schedules();
+        self.reload_costs();
         self.reload_pending_notes();
         // The menu needs only the first cards. A counter needs no row.
         let waiting_query = self.config.gui.waiting_query();
@@ -377,6 +378,7 @@ impl KartaroApp {
 
     /// The end of a sync of the board: the cursor, the open dialog and the floating window.
     pub(super) fn finish_board(&mut self, cx: &mut Context<Self>) {
+        self.card_costs = self.svc.card_costs().unwrap_or_default();
         self.rebuild_lanes();
         let (c, r) = self.cursor;
         self.cursor = (c, r.min(self.columns[c].len().saturating_sub(1)));

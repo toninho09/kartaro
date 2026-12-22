@@ -1,13 +1,17 @@
 //! The time, the tokens and the cost of the agents (P-40). The numbers come from the files of the
 //! CLIs, which Kartaro only reads. A file that Kartaro cannot read gives no numbers.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::schedule;
 use crate::session::{Stores, open};
 
 /// The use of one conversation, from its start.
@@ -112,6 +116,83 @@ pub struct AgentUsage {
     /// How many times a card of the agent went from review back to todo.
     pub returned: i64,
     pub spent: Spent,
+}
+
+/// What started a conversation (P-52).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CostKind {
+    Workflow,
+    Plan,
+    /// "Run agent".
+    Task,
+    Schedule,
+}
+
+impl CostKind {
+    pub const ALL: [CostKind; 4] = [CostKind::Workflow, CostKind::Plan, CostKind::Task, CostKind::Schedule];
+
+    /// The value of `agent_sessions.kind`.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            CostKind::Workflow => "run",
+            CostKind::Plan => "plan",
+            CostKind::Task => "task",
+            CostKind::Schedule => "schedule",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CostKind::Workflow => "Workflow",
+            CostKind::Plan => "Plans",
+            CostKind::Task => "Run agent",
+            CostKind::Schedule => "Schedules",
+        }
+    }
+}
+
+/// The use of a plan: its planner and the agents of its cards.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanCost {
+    pub id: i64,
+    pub goal: String,
+    pub spent: Spent,
+}
+
+/// The use of a card: its runs and "Run agent".
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardCost {
+    pub reference: String,
+    pub title: String,
+    pub spent: Spent,
+}
+
+/// The use of all the agents of a project (P-52).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProjectCosts {
+    pub total: Spent,
+    /// Only the kinds with a conversation, in the order of `CostKind::ALL`.
+    pub kinds: Vec<(CostKind, Spent)>,
+    /// Only the days with a conversation, oldest first. A conversation counts on the day of its start.
+    pub days: Vec<(Date, Spent)>,
+    pub agents: Vec<AgentUsage>,
+    /// The highest cost first.
+    pub plans: Vec<PlanCost>,
+    /// The cards with the highest cost first, at most `TOP_CARDS`. A deleted card is not in the list.
+    pub cards: Vec<CardCost>,
+}
+
+/// The number of cards in `ProjectCosts::cards`.
+pub const TOP_CARDS: usize = 10;
+
+/// The start of the last `days` days, with today.
+pub fn since_days(days: i64, now: i64, tz: &TimeZone) -> i64 {
+    schedule::hour_start(schedule::add_days(schedule::local_date(now, tz), 1 - days), 0, tz)
+}
+
+/// The order of the costs: the highest cost first, then the most output.
+pub(crate) fn by_cost(a: &Spent, b: &Spent) -> Ordering {
+    b.cost.unwrap_or(0.).total_cmp(&a.cost.unwrap_or(0.)).then(b.output.cmp(&a.output))
 }
 
 /// A short number: `950`, `3.4k`, `120k`, `1.2M`.
@@ -328,6 +409,14 @@ mod tests {
         assert_eq!(read(&stores, "opencode", "other"), usage(7, 0, 0, 0, Some(1.5)));
         assert_eq!(read(&stores, "opencode", "none"), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_days_start_at_midnight() {
+        let day = 86_400;
+        assert_eq!(since_days(1, 5 * day + 7, &TimeZone::UTC), 5 * day);
+        assert_eq!(since_days(3, 5 * day, &TimeZone::UTC), 3 * day);
+        assert_eq!(CostKind::ALL.map(CostKind::label), ["Workflow", "Plans", "Run agent", "Schedules"]);
     }
 
     #[test]

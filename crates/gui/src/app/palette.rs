@@ -37,6 +37,8 @@ pub(crate) enum Cmd {
     /// The tab "Schedules" of the current project (P-47).
     Schedules,
     NewSchedule,
+    /// The tab "Costs" of the current project (P-52).
+    Costs,
     NewCard,
     Release,
     ToggleHuman,
@@ -65,6 +67,7 @@ impl Cmd {
             Cmd::Terminal(_) | Cmd::NewTerminal => gpui_kit_assets::IconName::SquareTerminal.into(),
             Cmd::Plans => gpui_kit_assets::IconName::ListOrdered.into(),
             Cmd::Schedules | Cmd::NewSchedule => IconName::Calendar.into(),
+            Cmd::Costs => gpui_kit_assets::IconName::Coins.into(),
             Cmd::Plan => gpui_kit_assets::IconName::ListOrdered.into(),
             Cmd::NewCard => IconName::Plus.into(),
             Cmd::Release => gpui_kit_assets::IconName::CornerUpLeft.into(),
@@ -166,6 +169,10 @@ impl KartaroApp {
             Cmd::Schedules => {
                 self.hide_terminal(cx);
                 self.show_schedules(cx);
+            }
+            Cmd::Costs => {
+                self.hide_terminal(cx);
+                self.show_costs(cx);
             }
             Cmd::NewSchedule => self.open_schedule(None, None, window, cx),
             Cmd::NewCard => self.open_new_card(Status::Todo, None, window, cx),
@@ -271,6 +278,7 @@ impl KartaroApp {
             items.push((format!("Plans of {}", p.name), Cmd::Plans));
             items.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
             items.push((format!("Schedules of {}", p.name), Cmd::Schedules));
+            items.push((format!("Costs of {}", p.name), Cmd::Costs));
             items.push((format!("New schedule in {}", p.name), Cmd::NewSchedule));
             let state = if p.agents_can_finish { "on" } else { "off" };
             items.push((format!("Toggle agents can finish (now {state})"), Cmd::ToggleAgentsFinish));

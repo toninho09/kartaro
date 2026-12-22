@@ -343,6 +343,11 @@ fn the_end_of_the_process_is_the_result() {
         assert_eq!((run.state, run.reason.as_str()), (state, reason), "{name}");
         assert_eq!(s.open_schedule_runs().unwrap().len(), usize::from(state == ScheduleState::Failed));
         assert!(dispatch::exec_schedule(&mut s, &dir, run.id).is_err(), "a run starts one time");
+        assert!(s.unfinished_sessions().unwrap().is_empty(), "{name}");
+        // The cost stays after the end of the schedule (P-52).
+        s.delete_schedule(&HUMAN, id).unwrap();
+        let costs = s.project_costs("api", None, &local_zone()).unwrap();
+        assert_eq!((costs.total.sessions, costs.kinds[0].0), (1, CostKind::Schedule), "{name}");
         if name == "ok" {
             let log = std::fs::read_to_string(dispatch::schedule_log_path(&dir, run.id)).unwrap();
             assert_eq!(log, "hello\n");
@@ -369,6 +374,7 @@ fn a_dead_process_is_a_failure() {
     assert_eq!(s.schedule_run(run.id).unwrap().state, ScheduleState::Running);
     let run = tick(&dir, "/usr/bin/true", &mut s, &config, id);
     assert_eq!((run.state, run.reason.as_str()), (ScheduleState::Failed, "the agent process stopped"));
+    assert!(s.unfinished_sessions().unwrap().is_empty());
 }
 
 #[test]

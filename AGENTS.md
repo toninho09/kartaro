@@ -35,7 +35,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies. |
 | `crates/gui/src/app.rs` | GUI state, start, navigation and the main render. |
 | `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
-| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `schedules/` (list, dialog, calendar), `answer_window` (small window of the menu bar item). |
+| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `answer_window` (small window of the menu bar item). |
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
 | `crates/core/src/config.rs` | `config.toml` (the theme). `prompts.rs` has the default prompts. |
 | `crates/cli/src/main.rs` | CLI commands. |

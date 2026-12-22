@@ -240,6 +240,7 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Kartaro reads the use of each conversation of the workflow and the plans from the files of the CLI. The card, the plan and the view "Agents" show it. Input, output and cache are separate. The cost is only what the CLI reports. Missing numbers show as "not reported" or with a `+`.
 - **Reason**: Decision of the human (2026-12-22). Nobody could see what a card or an agent costs. The cache is most of the tokens, so one sum would be misleading. An own price table gets old. A continued conversation has cumulative numbers, so the new numbers replace the old ones.
+- **Change** (2026-12-22): P-52 adds the total of a project, and counts "Run agent" and the agents of the schedules.
 
 ## P-41 — The agent for each card
 
@@ -271,6 +272,7 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: Kartaro saves the conversation of "Run agent" on a task. After the agent ends, the task shows "Continue", which opens the conversation in a terminal in Kartaro and sends no prompt. The task keeps only the last conversation. Its use does not count in the usage of the agents.
 - **Reason**: Request of the human (2026-12-22). A closed terminal lost the conversation. The human started this agent, so the human writes the next message. The script of the run saves the end, because Kartaro does not see the process in an external terminal. The script does not trap signals: a trap kept the agent alive after its terminal closed. The dispatcher finds a script that stopped with its process ID.
+- **Change** (2026-12-22): The use of "Run agent" counts (P-52).
 
 ## P-46 — Cursor CLI
 
@@ -285,6 +287,7 @@
 - **Decision**: A schedule creates a card or runs a headless agent with no card ([rule 23](../business-rules.md#23-schedules-of-a-project)). The time is one time, days of the week, an interval or a cron expression. A late start and an overlap are options of each schedule. An agent of a schedule uses a slot of the workflow. A paused project gets cards, but no agents. Only humans change the schedules.
 - **Reason**: Request of the human (2026-12-22), who selected these rules. The dispatcher of the workflow already looks at the board at short intervals, so no new process is necessary.
 - **Consequence**: Nothing starts when the board and `kartaro work` are closed. The time and the cost of these agents are not in "Usage".
+- **Change** (2026-12-22): The use of the agents of a schedule counts (P-52), for the starts after this change.
 
 ## P-48 — An interval has a start
 
@@ -311,3 +314,10 @@
 - **Decision**: A headless run is `done` only when its card is complete and its process ended. A terminal run does not change: its slot is free when the card is complete.
 - **Reason**: Decision of the human (2026-12-22). The agent can still write in the folder after its last move of the card, and the next agent started in the same folder.
 - **Consequence**: An agent that does not end keeps the next card and the merge of its card waiting. The human stops it in the view "Agents" (G-120).
+
+## P-52 — The costs of a project
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Each project has the total time, tokens and cost of all the agents that Kartaro started: the workflow, the plans, "Run agent" and the schedules. The tab "Costs" and `kartaro costs` show it. The cards on the board, the cards of a plan and the list of the plans show their cost. The use stays in the total when the card, the plan or the schedule is deleted. There is no limit and no warning.
+- **Reason**: Decision of the human (2026-12-22). A total without "Run agent" and the schedules is less than the real cost. Kartaro deletes the old starts of a schedule, so their use must not go with them. Some CLIs do not report a cost, so a limit is not reliable.
+- **Consequence**: The CLI gives only the total of a conversation, so all its use counts on the day of its start. There is no list by model: a conversation does not save its model.

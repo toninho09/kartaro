@@ -21,6 +21,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro project archive <key> on\|off` | Archive or unarchive a project. The tasks stay. |
 | `kartaro project delete <key> [--force]` | Delete a project. It fails when the project has tasks, unless `--force` is given. |
 | `kartaro list [query] [-p <key>\|--all]` | List tasks, one line each. Default query: `is:open`. Use `--all` for all active projects. `-p all` lists the project named `all`, or all active projects if that key does not exist. |
+| `kartaro costs [-p <key>] [--days <n>]` | Print the time, the tokens and the cost of the agents of a project: the total, by source, by agent, by plan, and the 10 cards with the highest cost (P-52). `--days` counts today. Without it, all the time. |
 | `kartaro move <id> <status> [-c <text>]` | Move a task to a status, with an optional comment. |
 | `kartaro comment <id> <text>` | Add a comment. The text `-` reads the comment from stdin. |
 | `kartaro log <id> <text>` | Add a line to the work log of the task. The text `-` reads the line from stdin. |

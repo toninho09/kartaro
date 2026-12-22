@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Event, NewTask, Project, Service, Status, TaskUpdate, backup, civil_time, config,
-    connect, db, dispatch, parse_priority, repo,
+    Actor, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service, Spent, Status, TaskUpdate, backup,
+    civil_time, config, connect, db, dispatch, parse_priority, repo, schedule, usage,
 };
 
 #[derive(Parser)]
@@ -24,7 +24,7 @@ struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "PATH")]
     screenshot: Option<std::path::PathBuf>,
-    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette`, `terminal` (a new terminal), or `<task>@<path>` to show the image `path` of the code round large.
+    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `palette`, `terminal` (a new terminal), or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
     open: Option<String>,
@@ -107,6 +107,15 @@ enum Cmd {
         /// List tasks from all active projects.
         #[arg(long)]
         all: bool,
+    },
+    /// Print the time, the tokens and the cost of the agents of a project.
+    Costs {
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// Only the last N days, with today. Default: all the time.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..=36500))]
+        days: Option<i64>,
     },
     /// Move a task to another status.
     Move {
@@ -437,6 +446,12 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 out!("{}", kartaro_mcp::task_line(&t));
             }
         }
+        Cmd::Costs { project, days } => {
+            let tz = schedule::local_zone();
+            let since = days.map(|days| usage::since_days(days, kartaro_core::now(), &tz));
+            let costs = svc.project_costs(&current_project(svc, project.as_deref())?.key, since, &tz)?;
+            print_costs(&costs)?;
+        }
         Cmd::Move { id, status, comment } => {
             let up = TaskUpdate { status: Some(Status::parse(&status)?), comment, ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
@@ -663,6 +678,28 @@ fn connect_on(exe: &str, path: &str) -> Result<(Vec<String>, usize)> {
         );
     }
     Ok((lines, failed))
+}
+
+fn print_costs(costs: &ProjectCosts) -> Result<()> {
+    let text = |spent: &Spent| spent.text().unwrap_or_default();
+    if costs.total.sessions == 0 {
+        out!("no agent ran");
+        return Ok(());
+    }
+    out!("total  {}", text(&costs.total));
+    let kinds = costs.kinds.iter().map(|(kind, spent)| (kind.label().to_string(), spent)).collect();
+    let agents = costs.agents.iter().map(|a| (a.agent.clone(), &a.spent)).collect();
+    let plans = costs.plans.iter().map(|p| (p.goal.lines().next().unwrap_or_default().to_string(), &p.spent)).collect();
+    let cards = costs.cards.iter().map(|c| (format!("{}  {}", c.reference, c.title), &c.spent)).collect();
+    let sections: [(&str, Vec<(String, &Spent)>); 4] =
+        [("source", kinds), ("agents", agents), ("plans", plans), ("top cards", cards)];
+    for (name, rows) in sections.into_iter().filter(|(_, rows)| !rows.is_empty()) {
+        out!("\n{name}");
+        for (label, spent) in rows {
+            out!("  {label}  {}", text(spent));
+        }
+    }
+    Ok(())
 }
 
 fn seed(svc: &mut Service, count: usize) -> Result<()> {

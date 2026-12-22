@@ -19,6 +19,8 @@ pub enum SessionOwner {
     Plan(i64),
     /// "Run agent" of a task (P-45).
     Task(i64),
+    /// The agent that a schedule started (P-52).
+    Schedule(i64),
 }
 
 /// One conversation of an agent CLI.

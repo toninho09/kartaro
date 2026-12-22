@@ -78,6 +78,27 @@ struct Row {
     actions: Vec<AnyElement>,
 }
 
+/// The cards, the time, the tokens and the cost of each agent CLI.
+pub(super) fn usage_rows(usage: &[AgentUsage], cx: &gpui::App) -> Vec<AnyElement> {
+    let row = |(i, u): (usize, &AgentUsage)| {
+        let mut facts = vec![format!("{} card{}", u.cards, if u.cards == 1 { "" } else { "s" })];
+        if u.returned > 0 {
+            facts.push(format!("{} back from review", u.returned));
+        }
+        facts.extend(u.spent.time_text());
+        let tokens = div().text_xs().text_color(cx.theme().muted_foreground).child(u.spent.tokens_text());
+        h_flex()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .child(div().flex_none().w(px(120.)).child(owner_chip(&u.agent, ("usage-agent", i))))
+            .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(facts.join(" · "))).child(tokens))
+            .child(div().flex_none().text_sm().children(u.spent.cost_text()))
+            .into_any_element()
+    };
+    usage.iter().enumerate().map(row).collect()
+}
+
 impl KartaroApp {
     /// Starts the loop that reads the last output lines while the view is open.
     pub(super) fn start_agent_output(&self, cx: &mut Context<Self>) {
@@ -153,7 +174,7 @@ impl KartaroApp {
         });
         self.agents_view.queue = queue;
         let days = USAGE_DAYS[self.agents_view.usage_range];
-        self.agents_view.usage = self.svc.agent_usage(now() - days * 86_400).unwrap_or_default();
+        self.agents_view.usage = self.svc.agent_usage(None, now() - days * 86_400).unwrap_or_default();
         let finished = |r: &&Run| {
             let left = |t: Task| matches!(t.status, Status::Review | Status::Done | Status::Archived);
             r.verdict.is_some() || (r.rule != RuleKind::Review && task(r.task_id).is_some_and(left))
@@ -362,48 +383,20 @@ impl KartaroApp {
                 cx.notify();
             }))
         }));
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let last = view.usage.len().saturating_sub(1);
-        let rows = view.usage.iter().enumerate().map(|(i, u)| {
-            let mut facts = vec![format!("{} card{}", u.cards, if u.cards == 1 { "" } else { "s" })];
-            if u.returned > 0 {
-                facts.push(format!("{} back from review", u.returned));
-            }
-            facts.extend(u.spent.time_text());
-            h_flex()
-                .gap_3()
-                .px_3()
-                .py_2()
-                .when(i < last, |d| d.border_b_1().border_color(theme.border))
-                .child(div().flex_none().w(px(120.)).child(owner_chip(&u.agent, ("usage-agent", i))))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_sm().child(facts.join(" · ")))
-                        .child(div().text_xs().text_color(muted).child(u.spent.tokens_text())),
-                )
-                .child(div().flex_none().text_sm().children(u.spent.cost_text()))
-        });
+        let muted = cx.theme().muted_foreground;
         let header = h_flex()
             .gap_2()
             .px_1()
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Usage"))
             .child(div().flex_1())
             .child(ranges);
-        let group = v_flex()
-            .rounded(theme.radius_lg)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .shadow(theme::card_shadow(cx))
-            .overflow_hidden()
-            .children(rows)
-            .when(view.usage.is_empty(), |d| {
-                d.child(div().px_3().py_2().text_sm().text_color(muted).child("No agent ran in this time."))
-            });
-        let note = "The workflow and the plans only. The cost is what the CLI reports; with a subscription it is not a bill. + means that some numbers are missing.";
+        let mut rows = usage_rows(&view.usage, cx);
+        if rows.is_empty() {
+            let text = "No agent ran in this time.";
+            rows.push(div().px_3().py_2().text_sm().text_color(muted).child(text).into_any_element());
+        }
+        let group = super::costs::group(rows, cx);
+        let note = "All the agents that Kartaro started. The cost is what the CLI reports; with a subscription it is not a bill. + means that some numbers are missing.";
         Some(
             v_flex()
                 .flex_none()

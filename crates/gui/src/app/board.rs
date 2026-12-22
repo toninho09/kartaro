@@ -688,6 +688,7 @@ impl KartaroApp {
             run: self.run_mark(t.id, cx),
             since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
             branch: self.review_branches.contains_key(&t.id),
+            cost: self.card_cost(t.id, format!("card-cost-{id}-{}", lane.unwrap_or(usize::MAX)), cx),
         };
         div()
             .id(element_id)
@@ -811,6 +812,8 @@ struct CardMarks {
     since: i64,
     /// The card has a branch to merge (P-34).
     branch: bool,
+    /// The cost of its agents (P-52).
+    cost: Option<gpui::AnyElement>,
 }
 
 /// One card: ID and priority, the title, then tags and the owner.
@@ -823,7 +826,7 @@ fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let CardMarks { unread, run: run_mark, since, branch } = marks;
+    let CardMarks { unread, run: run_mark, since, branch, cost } = marks;
     let muted = cx.theme().muted_foreground;
     let accent_color = cx.theme().accent;
     let theme_radius = cx.theme().radius;
@@ -1097,6 +1100,7 @@ fn card(
                         })
                         .child(div().flex_1().truncate().font_family(mono).child(t.reference.clone()))
                         .children(review)
+                        .children(cost)
                         .children(priority),
                 )
                 .child(title)

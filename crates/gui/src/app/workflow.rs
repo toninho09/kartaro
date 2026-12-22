@@ -249,10 +249,9 @@ impl KartaroApp {
                 list = list.child(div().pl_6().text_xs().text_color(muted).child(text));
             }
         }
-        if d.spent.len() > 1 {
-            let mut total = Spent::default();
-            d.spent.values().for_each(|s| total.add(s));
-            let text = total.text().map(|text| format!("Total: {text}"));
+        // With "Run agent", the total is not the sum of the runs that show.
+        if d.total_spent.sessions > 0 && (d.spent.len() > 1 || d.conversation.is_some()) {
+            let text = d.total_spent.text().map(|text| format!("Total: {text}"));
             list = list.children(text.map(|text| div().text_xs().text_color(muted).child(text)));
         }
         Some(v_flex().gap_2().child(section_label("Workflow", cx)).child(list).into_any_element())

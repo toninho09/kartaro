@@ -457,6 +457,48 @@ SET timing = json_object('every', json_object('hours', json_extract(timing, '$.e
                                               'start', coalesce(next_at, created_at)))
 WHERE json_type(timing, '$.every') = 'integer';
 "#,
+    // 39: a conversation belongs to a project (P-52), so its cost stays when the card, the plan or the
+    // start of a schedule goes away. SQLite cannot change a CHECK, so the table is new.
+    r#"
+CREATE TABLE agent_sessions_new (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id      INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    run_id          INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+    plan_id         INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+    task_id         INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    schedule_run_id INTEGER REFERENCES schedule_runs(id) ON DELETE SET NULL,
+    agent           TEXT NOT NULL,
+    session         TEXT NOT NULL,
+    folder          TEXT NOT NULL,
+    closed          INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL,
+    started_at      INTEGER NOT NULL,
+    ended_at        INTEGER,
+    work_secs       INTEGER,
+    input           INTEGER,
+    output          INTEGER,
+    cache_read      INTEGER,
+    cache_write     INTEGER,
+    cost            REAL,
+    CHECK ((run_id IS NOT NULL) + (plan_id IS NOT NULL) + (task_id IS NOT NULL) + (schedule_run_id IS NOT NULL) <= 1)
+);
+INSERT INTO agent_sessions_new (id, project_id, kind, run_id, plan_id, task_id, agent, session, folder, closed,
+    created_at, started_at, ended_at, work_secs, input, output, cache_read, cache_write, cost)
+SELECT s.id, COALESCE(t.project_id, l.project_id),
+    CASE WHEN s.run_id IS NOT NULL THEN 'run' WHEN s.plan_id IS NOT NULL THEN 'plan' ELSE 'task' END,
+    s.run_id, s.plan_id, s.task_id, s.agent, s.session, s.folder, s.closed,
+    s.created_at, s.started_at, s.ended_at, s.work_secs, s.input, s.output, s.cache_read, s.cache_write, s.cost
+FROM agent_sessions s LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN tasks t ON t.id = COALESCE(r.task_id, s.task_id)
+    LEFT JOIN plans l ON l.id = s.plan_id;
+DROP TABLE agent_sessions;
+ALTER TABLE agent_sessions_new RENAME TO agent_sessions;
+CREATE INDEX agent_sessions_project ON agent_sessions(project_id);
+CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
+CREATE INDEX agent_sessions_task ON agent_sessions(task_id) WHERE task_id IS NOT NULL;
+CREATE INDEX agent_sessions_schedule ON agent_sessions(schedule_run_id) WHERE schedule_run_id IS NOT NULL;
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.
@@ -722,6 +764,27 @@ mod tests {
             conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
         };
         assert_eq!((count("tasks"), count("schedules"), count("schedule_runs")), (1, 0, 0));
+    }
+
+    #[test]
+    fn migration_39_gives_a_conversation_its_project() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..38].join("\n")).unwrap();
+        conn.pragma_update(None, "user_version", 38).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 1), (2, 'web', 'Web', 2);
+             INSERT INTO tasks (id, project_id, number, title, status, position, created_by, created_at, updated_at)
+             VALUES (1, 1, 1, 'a', 'todo', 1, 'human', 0, 0);
+             INSERT INTO plans (id, project_id, goal, agent, state, created_at, updated_at) VALUES (5, 2, 'g', 'pi', 'x', 0, 0);
+             INSERT INTO agent_sessions (id, plan_id, task_id, agent, session, folder, created_at, started_at, cost)
+             VALUES (3, NULL, 1, 'pi', 's', '/', 7, 7, 0.5), (4, 5, NULL, 'pi', 't', '/', 8, 8, NULL);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let mut stmt = conn.prepare("SELECT id, project_id, kind, cost FROM agent_sessions ORDER BY id").unwrap();
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        let rows: Vec<(i64, i64, String, Option<f64>)> = rows.map(Result::unwrap).collect();
+        assert_eq!(rows, [(3, 1, "task".into(), Some(0.5)), (4, 2, "plan".into(), None)]);
     }
 
     #[test]

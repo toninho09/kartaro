@@ -37,6 +37,7 @@ impl KartaroApp {
     pub(in crate::app) fn show_plans(&mut self, open: Option<i64>, cx: &mut Context<Self>) {
         let Some(project) = self.project().map(|p| p.id) else { return };
         self.leave_schedules();
+        self.leave_costs();
         self.plans_view = Some(PlansView { project, open });
         // The board and its selection are not on the screen.
         self.selection.clear();
@@ -51,9 +52,10 @@ impl KartaroApp {
         true
     }
 
-    /// "Board", "Plans" and "Schedules" in the header of a project.
+    /// "Board", "Plans", "Schedules" and "Costs" in the header of a project.
     pub(in crate::app) fn render_project_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let (open, schedules) = (self.plans_open(), self.schedules_open());
+        let costs = self.costs_open();
         let on = self.schedules_on();
         let count = self.project_plans.iter().filter(|p| !p.finished()).count();
         h_flex()
@@ -61,10 +63,11 @@ impl KartaroApp {
             .p(px(2.))
             .rounded(cx.theme().radius)
             .bg(cx.theme().muted)
-            .child(segment("tab-board", "Board", !open && !schedules, cx).on_click(cx.listener(
+            .child(segment("tab-board", "Board", !open && !schedules && !costs, cx).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.plans_view = None;
                     this.leave_schedules();
+                    this.leave_costs();
                     this.focus_main(window, cx);
                     cx.notify();
                 },
@@ -81,6 +84,7 @@ impl KartaroApp {
                     .when(on > 0, |d| d.child(count_pill(on, cx.theme().muted_foreground)))
                     .on_click(cx.listener(|this, _, _, cx| this.show_schedules(cx))),
             )
+            .child(segment("tab-costs", "Costs", costs, cx).on_click(cx.listener(|this, _, _, cx| this.show_costs(cx))))
             .into_any_element()
     }
 
@@ -221,6 +225,7 @@ impl KartaroApp {
                     .gap_2()
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(goal))
                     .children(mark.map(|(text, color)| badge(text, color)))
+                    .children(p.spent.cost_text().map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
                     .child(
                         div()
                             .flex_none()

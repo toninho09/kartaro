@@ -10,6 +10,7 @@ mod bench;
 mod board;
 mod code;
 mod copy;
+mod costs;
 mod detail;
 mod dialogs;
 mod filter_box;
@@ -289,6 +290,10 @@ pub struct KartaroApp {
     /// The schedules (P-47) and their dialog.
     schedules: schedules::SchedulesView,
     schedule_form: Option<schedules::ScheduleForm>,
+    /// The tab "Costs" (P-52).
+    costs: costs::CostsView,
+    /// The use of the agents of each card, by task ID.
+    card_costs: HashMap<i64, kartaro_core::Spent>,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
@@ -682,6 +687,8 @@ impl KartaroApp {
             plans_view: None,
             schedules: Default::default(),
             schedule_form: None,
+            costs: Default::default(),
+            card_costs: HashMap::new(),
             failed_runs: None,
             title_input,
             tags_input,
@@ -833,6 +840,8 @@ impl KartaroApp {
                     }
                 }
                 "schedules" => this.show_schedules(cx),
+                "costs" => this.show_costs(cx),
+                "plans" => this.show_plans(None, cx),
                 "schedules-month" => {
                     this.show_schedules(cx);
                     this.set_schedule_view(schedules::View::Month, cx);
@@ -1191,6 +1200,7 @@ impl KartaroApp {
             // `leave_plans` closed one level.
         } else if self.terminal_open.is_none() {
             self.leave_schedules();
+            self.leave_costs();
         }
         self.focus_main(window, cx);
         cx.notify();
@@ -1225,7 +1235,8 @@ impl Render for KartaroApp {
         let sidebar = self.render_sidebar(cx);
         // An open terminal or an open plan takes the place of the board (G-87, G-113).
         let main = self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx));
-        let main = match main.or_else(|| self.render_plans(cx)).or_else(|| self.render_schedules(window, cx)) {
+        let main = main.or_else(|| self.render_plans(cx)).or_else(|| self.render_schedules(window, cx));
+        let main = match main.or_else(|| self.render_costs(cx)) {
             Some(terminal) => terminal,
             None => {
                 let header = self.render_header(cx);

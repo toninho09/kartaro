@@ -206,7 +206,9 @@ impl KartaroApp {
                     .text_xs()
                     .text_color(muted)
                     .children(agent.map(|a| h_flex().gap_1().child(avatar(&a, 14.)).child(a)))
-                    .child(format!("{} for {}", t.status.label(), age(t.status_at, now()))),
+                    .child(format!("{} for {}", t.status.label(), age(t.status_at, now())))
+                    .child(div().flex_1())
+                    .children(self.card_cost(t.id, format!("plan-cost-{}", t.id), cx)),
             )
             .children(need.map(|why| h_flex().child(badge(why, theme::question_color()))))
             .children(blocked.map(|text| div().text_xs().text_color(muted).line_clamp(2).text_ellipsis().child(text)))

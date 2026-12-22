@@ -336,7 +336,10 @@ impl KartaroApp {
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(text))
             .child(div().flex_1())
             .children(button.map(|b| b.outline().xsmall()));
-        Some(v_flex().gap_2().child(section_label("Conversation", cx)).child(row).into_any_element())
+        // With runs, the section "Workflow" shows the total of the card.
+        let spent = d.total_spent.text().filter(|_| d.runs.is_empty());
+        let spent = spent.map(|text| div().pl_6().text_xs().text_color(cx.theme().muted_foreground).child(text));
+        Some(v_flex().gap_2().child(section_label("Conversation", cx)).child(row).children(spent).into_any_element())
     }
 
     /// Copies the ready prompt of `agent` for the open task (G-46).
