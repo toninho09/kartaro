@@ -205,6 +205,7 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -229,6 +230,7 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -244,6 +246,7 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -285,6 +288,7 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
             logs: Vec::new(),
             attachments: Vec::new(),
         };
@@ -326,6 +330,7 @@ mod tests {
             changes: Vec::new(),
             rounds: Vec::new(),
             subtasks: Vec::new(),
+            runs: Vec::new(),
             logs: vec![kartaro_core::WorkLogEntry {
                 id: 1,
                 author_kind: "agent".into(),

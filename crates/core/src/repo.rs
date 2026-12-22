@@ -44,16 +44,30 @@ pub fn identities(dir: &Path) -> Vec<String> {
     if let Some(root) = root {
         out.push(format!("path:{root}"));
     }
+    // A linked worktree also has the identity of its main repository.
+    if let Some(main) = main_root(dir) {
+        let id = format!("path:{}", main.display());
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
     out
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
+/// The folder of the main repository of `dir`. `None` for a bare repository or no repository.
+fn main_root(dir: &Path) -> Option<std::path::PathBuf> {
+    let common = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let common = Path::new(common.trim());
+    (common.file_name()? == ".git").then(|| common.parent().map(Path::to_path_buf))?
+}
+
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Runs git in `dir` and returns its output, or an error with the git message.
-fn run(dir: &Path, args: &[&str]) -> Result<String, Error> {
+pub(crate) fn run(dir: &Path, args: &[&str]) -> Result<String, Error> {
     let out = run_bytes(dir, args)?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }

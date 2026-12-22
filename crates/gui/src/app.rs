@@ -19,6 +19,7 @@ mod settings;
 mod sidebar;
 mod terminals;
 mod views;
+mod workflow;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -336,6 +337,14 @@ pub struct KartaroApp {
     /// The check command of the project and its time limit in Settings (P-29).
     check_command_input: Entity<InputState>,
     check_timeout_input: Entity<InputState>,
+    /// The page Workflow of the project settings (G-103).
+    workflow_form: settings::WorkflowForm,
+    /// The run that each card shows, by task ID (P-32).
+    board_runs: HashMap<i64, kartaro_core::Run>,
+    /// Why the workflow does not start a card yet, by task ID.
+    run_waiting: HashMap<i64, String>,
+    /// The failed runs of the last reload. `None` before the first reload.
+    failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
     tags_input: Entity<InputState>,
     waits_input: Entity<InputState>,
@@ -525,6 +534,7 @@ impl KartaroApp {
         let terminal_idle_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
         let check_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
+        let workflow_form = settings::WorkflowForm::new(window, cx);
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
         let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
@@ -686,6 +696,10 @@ impl KartaroApp {
             wip_limit_input,
             check_command_input,
             check_timeout_input,
+            workflow_form,
+            board_runs: HashMap::new(),
+            run_waiting: HashMap::new(),
+            failed_runs: None,
             title_input,
             tags_input,
             waits_input,
@@ -848,6 +862,10 @@ impl KartaroApp {
         }
         if let Some(view) = restore {
             cx.defer_in(window, move |this, _, cx| this.restore_view(&view, cx));
+        }
+        // A screenshot or a benchmark starts no agent.
+        if opts.screenshot.is_none() && !bench_scroll && !bench_poll {
+            app.start_dispatcher(cx);
         }
         if let Some(path) = opts.screenshot {
             // Wait for a few frames, so the window shows the final layout.
@@ -1218,6 +1236,7 @@ impl KartaroApp {
             Err(e) => self.error(e.to_string(), cx),
         }
         self.agent_names = self.svc.agents().unwrap_or_default();
+        self.reload_runs();
         // The Settings dialog reads no SQL at each render: a reload reads its lists while it is open.
         if self.settings_open {
             self.reload_settings_lists();

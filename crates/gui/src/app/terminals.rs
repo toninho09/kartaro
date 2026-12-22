@@ -582,7 +582,7 @@ impl KartaroApp {
             .icon(IconName::Plus)
             .ghost()
             .xsmall()
-            .disabled(!runnable)
+            .disabled(!runnable || agents.is_empty())
             .tooltip("Run an agent in Kartaro")
             .dropdown_menu(move |mut menu, _, _| {
                 for (bin, name) in &agents {

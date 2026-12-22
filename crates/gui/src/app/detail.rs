@@ -474,6 +474,7 @@ impl KartaroApp {
             .child(self.task_text(cx))
             .child(self.attachments_section(&d.attachments, cx))
             .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
+            .children(self.runs_section(&d, cx))
             .child({
                 let mut actions = h_flex().gap_2().child(
                     Button::new("save").icon(IconName::Check).label("Save").primary().small().on_click(cx.listener(
@@ -1456,23 +1457,26 @@ pub(super) fn fill_task_menu(
     let run_app = app.clone();
     let agents = app.upgrade().map(|a| a.read(cx).config.run_agents()).unwrap_or_default();
     let run_ref = reference.clone();
-    menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
-        for (bin, name) in &agents {
-            let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
-            menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
-                for mode in RUN_MODES {
-                    let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
-                    let item = PopupMenuItem::new(mode_label(mode)).disabled(!runnable);
-                    menu = menu.item(item.on_click(move |_, window, cx| {
-                        let _ = run_app
-                            .update(cx, |this, cx| this.run_agent(RunTarget::Task(&run_ref), &bin, mode, window, cx));
-                    }));
-                }
-                menu
-            });
-        }
-        menu
-    });
+    if !agents.is_empty() {
+        menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
+            for (bin, name) in &agents {
+                let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
+                menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
+                    for mode in RUN_MODES {
+                        let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
+                        let item = PopupMenuItem::new(mode_label(mode)).disabled(!runnable);
+                        menu = menu.item(item.on_click(move |_, window, cx| {
+                            let _ = run_app.update(cx, |this, cx| {
+                                this.run_agent(RunTarget::Task(&run_ref), &bin, mode, window, cx)
+                            });
+                        }));
+                    }
+                    menu
+                });
+            }
+            menu
+        });
+    }
     if !prompts.is_empty() {
         menu = menu.submenu("Send to agent", window, cx, move |mut menu, _, _| {
             for (agent, text) in prompts.clone() {

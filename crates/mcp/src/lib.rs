@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Error, NewTask, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
-    WaitEnd, check, parse_priority, repo,
+    Verdict, WaitEnd, check, parse_priority, repo,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
@@ -172,6 +172,16 @@ impl CodeArg {
             _ => Err(Error::Invalid("give code as commits, or branch and base, or none: true".into())),
         }
     }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ReviewArgs {
+    /// Task ID, for example `api#12`.
+    pub id: String,
+    /// `approve` or `changes`.
+    pub verdict: String,
+    /// The result of the review. For each problem, give the file, the line and what to change.
+    pub comment: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -593,6 +603,15 @@ impl KartaroMcp {
             let task = svc.update_task_with_files(&actor, &args.id, up, &files)?;
             Ok(format::task_line(&task))
         })
+    }
+
+    #[tool(
+        description = "Give the verdict of your code review. Use it only when Kartaro started you to review the task. approve: the task stays in review for the human. changes: the task goes back to the author when the project permits it, else it stays in review with your comment."
+    )]
+    async fn review_task(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ReviewArgs>) -> ToolResult {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let verdict = Verdict::parse(&args.verdict).map_err(err)?;
+        self.with(|svc| Ok(format::task_line(&svc.review_task(&actor, &args.id, verdict, &args.comment)?)))
     }
 
     #[tool(

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::Status;
@@ -140,12 +141,21 @@ impl KartaroApp {
         );
         for (i, (bin, terminal, headless)) in self.command_inputs.iter().enumerate() {
             let bin = bin.clone();
+            let show_bin = bin.clone();
+            let show = Checkbox::new(("show-agent", i))
+                .label(bin.clone())
+                .checked(!self.config.hidden_agents.contains(&bin))
+                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                    this.config.show_agent(&show_bin, *checked);
+                    this.save_config(cx);
+                    cx.notify();
+                }));
             commands =
                 commands.child(
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(name_cell(bin.clone()))
+                        .child(div().w(px(NAME_W)).flex_none().child(show))
                         .child(div().flex_1().min_w_0().child(Input::new(terminal)))
                         .child(div().flex_1().min_w_0().child(Input::new(headless)))
                         .child(
@@ -180,7 +190,7 @@ impl KartaroApp {
                 setting_row("Terminal app", Some("The app of \"In terminal\"."), terminals, cx),
                 v_flex()
                     .child(hint(
-                        "The commands of \"Run agent\". {prompt} becomes the prompt of the agent. An empty field uses the default.",
+                        "The commands of \"Run agent\". {prompt} becomes the prompt of the agent. An empty field uses the default. Clear a checkbox to hide the agent in the menus and the commands.",
                         cx,
                     ))
                     .child(commands)
@@ -249,7 +259,7 @@ impl KartaroApp {
         };
         self.command_inputs = self
             .config
-            .run_agents()
+            .all_agents()
             .into_iter()
             .map(|(bin, _)| {
                 let (terminal, headless) =

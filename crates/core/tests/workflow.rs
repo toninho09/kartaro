@@ -1,0 +1,441 @@
+//! The rules of the workflow (P-32, P-33).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use kartaro_core::*;
+
+fn agent(name: &str) -> Actor {
+    Actor::Agent(name.into())
+}
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kartaro-workflow-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn all_on() -> Workflow {
+    let rule = Rule { enabled: true, headless: true, ..Default::default() };
+    Workflow { work: rule.clone(), changes: rule.clone(), review: rule, ..Default::default() }
+}
+
+/// A project with a folder and the workflow `wf`.
+fn setup(wf: Workflow) -> Service {
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    s
+}
+
+fn add(s: &mut Service, title: &str) -> Task {
+    s.create_task(&Actor::Human, "api", NewTask { title: title.into(), ..Default::default() }).unwrap()
+}
+
+fn mv(s: &mut Service, actor: &Actor, r: &str, status: Status) {
+    let code = (status == Status::Review).then_some(CodeChange::None);
+    s.update_task(actor, r, TaskUpdate { status: Some(status), code, ..Default::default() }).unwrap();
+}
+
+/// The first candidate and why it does not start.
+fn first(s: &Service) -> Option<(String, RuleKind, Option<String>)> {
+    s.run_candidates("api").unwrap().into_iter().next().map(|c| (c.reference, c.rule, c.blocked))
+}
+
+fn claim(s: &mut Service) -> Run {
+    let c = s.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()).expect("a card is ready");
+    let run = s.claim_run(&c).unwrap().unwrap();
+    assert!(s.begin_run(run.id).unwrap());
+    run
+}
+
+fn state(s: &Service, run: &Run) -> RunState {
+    s.run(run.id).unwrap().state
+}
+
+#[test]
+fn a_card_in_todo_starts_one_time() {
+    let mut s = setup(all_on());
+    add(&mut s, "a");
+    let c = s.run_candidates("api").unwrap().remove(0);
+    let run = s.claim_run(&c).unwrap().unwrap();
+    assert_eq!((run.rule, run.state, run.headless), (RuleKind::Work, RunState::Starting, true));
+    // A second dispatcher with the same candidate gets nothing. `next_task` skips the card.
+    assert!(s.claim_run(&c).unwrap().is_none());
+    let pid = s.project("api").unwrap().id;
+    assert!(s.next_task("codex", pid, "").unwrap().is_none());
+
+    assert!(s.begin_run(run.id).unwrap());
+    assert!(!s.begin_run(run.id).unwrap());
+    // The process ends and the card did not move: a failure, with no automatic start.
+    s.end_run(run.id, "exit 1").unwrap();
+    let failed = s.run(run.id).unwrap();
+    assert_eq!((failed.state, failed.reason.as_str()), (RunState::Failed, "exit 1"));
+    assert!(first(&s).is_none());
+    assert_eq!(s.board_runs().unwrap().len(), 1);
+
+    assert!(s.retry_run(&agent("claude"), run.id).is_err());
+    s.retry_run(&Actor::Human, run.id).unwrap();
+    assert!(s.retry_run(&Actor::Human, run.id).is_err());
+    let c = s.run_candidates("api").unwrap().remove(0);
+    assert_eq!(c.resume, Some(run.id));
+    assert_eq!(s.claim_run(&c).unwrap().unwrap().id, run.id);
+}
+
+#[test]
+fn two_connections_start_a_card_one_time() {
+    let db = temp("claim").join("kartaro.db");
+    let mut s = Service::open(&db).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    s.set_workflow(&Actor::Human, "api", all_on()).unwrap();
+    add(&mut s, "a");
+    let candidate = s.run_candidates("api").unwrap().remove(0);
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let (db, c) = (db.clone(), candidate.clone());
+            std::thread::spawn(move || Service::open(&db).unwrap().claim_run(&c).unwrap().is_some())
+        })
+        .collect();
+    assert_eq!(threads.into_iter().filter_map(|t| t.join().unwrap().then_some(())).count(), 1);
+}
+
+#[test]
+fn the_reasons_that_stop_a_card() {
+    let mut s = setup(all_on());
+    let a = add(&mut s, "a");
+    let blocked = |s: &Service| first(s).unwrap().2.unwrap_or_default();
+    s.set_paused(&Actor::Human, "api", true).unwrap();
+    assert_eq!(blocked(&s), "the project is paused");
+    s.set_paused(&Actor::Human, "api", false).unwrap();
+
+    // The card waits for a dependency, and is ready when the dependency ends.
+    let b =
+        s.create_task(&Actor::Human, "api", NewTask { title: "b".into(), human: true, ..Default::default() }).unwrap();
+    let up = TaskUpdate { waits_on: Some(vec![b.reference.clone()]), ..Default::default() };
+    s.update_task(&Actor::Human, &a.reference, up).unwrap();
+    assert_eq!(blocked(&s), "api#1 waits on api#2");
+    // A card for humans never starts.
+    assert_eq!(s.run_candidates("api").unwrap().len(), 1);
+    mv(&mut s, &Actor::Human, &b.reference, Status::Done);
+    assert_eq!(first(&s), Some(("api#1".into(), RuleKind::Work, None)));
+
+    // The WIP limit and the slots.
+    let c = add(&mut s, "c");
+    s.set_wip_limit(&Actor::Human, "api", 1).unwrap();
+    mv(&mut s, &Actor::Human, &c.reference, Status::Doing);
+    assert_eq!(blocked(&s), "WIP limit (1/1)");
+    s.set_wip_limit(&Actor::Human, "api", 0).unwrap();
+    claim(&mut s);
+    add(&mut s, "d");
+    assert_eq!(blocked(&s), "waits for a free slot");
+    let wf = Workflow { concurrency: Concurrency::Parallel, max_parallel: 2, ..all_on() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    assert_eq!(blocked(&s), "");
+
+    s.archive_project("api", true).unwrap();
+    assert!(first(&s).is_none());
+
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    s.set_workflow(&Actor::Human, "api", all_on()).unwrap();
+    add(&mut s, "a");
+    assert_eq!(blocked(&s), "link the repository folder first");
+}
+
+#[test]
+fn the_order_is_priority_then_review_before_work() {
+    let mut s = setup(all_on());
+    let a = add(&mut s, "a");
+    let b = add(&mut s, "b");
+    add(&mut s, "c");
+    mv(&mut s, &agent("claude"), &b.reference, Status::Doing);
+    mv(&mut s, &agent("claude"), &b.reference, Status::Review);
+    let order = |s: &Service| s.run_candidates("api").unwrap().into_iter().map(|c| c.reference).collect::<Vec<_>>();
+    assert_eq!(order(&s), ["api#2", "api#1", "api#3"]);
+    s.update_task(&Actor::Human, &a.reference, TaskUpdate { priority: Some(Some(0)), ..Default::default() }).unwrap();
+    assert_eq!(order(&s), ["api#1", "api#2", "api#3"]);
+}
+
+#[test]
+fn author_and_reviewer_work_in_rounds() {
+    let mut s = setup(Workflow { review_rounds: 1, max_runs: 4, ..all_on() });
+    let r = add(&mut s, "a").reference;
+    let (author, reviewer) = (agent("claude"), agent("codex"));
+    // No review run: no verdict.
+    assert!(s.review_task(&reviewer, &r, Verdict::Approve, "ok").is_err());
+
+    let work = claim(&mut s);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &work), RunState::Done);
+
+    let review = claim(&mut s);
+    assert_eq!(review.rule, RuleKind::Review);
+    let t = s.review_task(&reviewer, &r, Verdict::Changes, "src/a.rs:1 is wrong").unwrap();
+    assert_eq!((t.status, t.owner), (Status::Todo, None));
+    assert_eq!(state(&s, &review), RunState::Done);
+    // The end of the process does not change the result.
+    s.end_run(review.id, "exit 0").unwrap();
+    assert_eq!(state(&s, &review), RunState::Done);
+
+    let changes = claim(&mut s);
+    assert_eq!(changes.rule, RuleKind::Changes);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.end_run(changes.id, "").unwrap();
+    assert_eq!(state(&s, &changes), RunState::Done);
+
+    // No rounds left: the card stays in review for the human.
+    claim(&mut s);
+    let t = s.review_task(&reviewer, &r, Verdict::Changes, "still wrong").unwrap();
+    assert_eq!((t.status, t.owner.as_deref()), (Status::Review, Some("claude")));
+    assert!(first(&s).is_none());
+
+    // A move by the human starts the limits again.
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+    assert_eq!(first(&s), Some((r, RuleKind::Changes, None)));
+}
+
+#[test]
+fn the_run_limit_stops_a_card() {
+    let mut s = setup(Workflow { max_runs: 1, ..all_on() });
+    let r = add(&mut s, "a").reference;
+    claim(&mut s);
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    mv(&mut s, &agent("claude"), &r, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(first(&s).unwrap().2.unwrap(), "run limit (1/1); move the card to start again");
+}
+
+#[test]
+fn a_question_keeps_the_run_and_the_answer_continues_it() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    add(&mut s, "b");
+    let run = claim(&mut s);
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    let q = Question { header: String::new(), question: "Which?".into(), options: vec![], multi_select: false };
+    s.ask_human("claude", &r, &[q]).unwrap();
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Running);
+    s.end_run(run.id, "exit 0").unwrap();
+    assert_eq!(state(&s, &run), RunState::Waiting);
+    // The slot is not free: the folder can have changes.
+    assert_eq!(first(&s).unwrap().2.unwrap(), "waits for a free slot");
+    s.answer(&r, &[Answer { selected: vec![], other: Some("this".into()) }]).unwrap();
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(state(&s, &run), RunState::Queued);
+    let c = s.run_candidates("api").unwrap().remove(0);
+    assert_eq!((c.reference.as_str(), c.resume, c.blocked), (r.as_str(), Some(run.id), None));
+}
+
+#[test]
+fn a_human_move_or_stop_cancels_the_run() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let run = claim(&mut s);
+    mv(&mut s, &Actor::Human, &r, Status::Backlog);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+    let run = claim(&mut s);
+    assert!(s.cancel_run(&agent("claude"), run.id).is_err());
+    s.cancel_run(&Actor::Human, run.id).unwrap();
+    assert!(s.cancel_run(&Actor::Human, run.id).is_err());
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    assert!(first(&s).is_none());
+
+    // The card leaves review with no verdict.
+    mv(&mut s, &Actor::Human, &r, Status::Review);
+    let run = claim(&mut s);
+    mv(&mut s, &Actor::Human, &r, Status::Done);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    assert!(s.retry_run(&Actor::Human, run.id).is_err());
+}
+
+#[test]
+fn the_settings_are_checked() {
+    let mut s = setup(Workflow::default());
+    let r = add(&mut s, "a").reference;
+    assert!(first(&s).is_none(), "all the rules are off by default");
+    assert!(!s.workflow("api").unwrap().enabled());
+    assert_eq!(s.count_rule_cards("api", RuleKind::Work).unwrap(), 1);
+    assert_eq!(s.count_rule_cards("api", RuleKind::Changes).unwrap(), 0);
+    assert!(s.set_workflow(&agent("claude"), "api", all_on()).is_err());
+    assert!(s.set_workflow(&Actor::Human, "api", Workflow { max_parallel: 0, ..all_on() }).is_err());
+    let mut wf = all_on();
+    wf.work.agent = " ".into();
+    assert!(s.set_workflow(&Actor::Human, "api", wf).is_err());
+    // A card that was in review before the rule does not start.
+    mv(&mut s, &Actor::Human, &r, Status::Review);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    s.set_workflow(&Actor::Human, "api", all_on()).unwrap();
+    assert!(first(&s).is_none());
+    assert!(RuleKind::parse("x").is_err() && RunState::parse("x").is_err() && Verdict::parse("x").is_err());
+    assert_eq!(Verdict::parse("approve").unwrap(), Verdict::Approve);
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn a_card_has_its_own_worktree() {
+    let dir = temp("worktree");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = format!("path:{}", repo.display());
+    s.link_repo("api", &id, Some(&repo)).unwrap();
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Worktree, ..all_on() }).unwrap();
+    let a = add(&mut s, "a").reference;
+    let b = NewTask { title: "b".into(), waits_on: vec![a.clone()], ..Default::default() };
+    s.create_task(&Actor::Human, "api", b).unwrap();
+
+    // `true` is the process: this test starts no agent.
+    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, Some("api".into()));
+    let started = d.tick(&mut s, &config::Config::default()).unwrap();
+    assert_eq!(started.len(), 1);
+    let run = s.run(started[0].0.id).unwrap();
+    assert_eq!(run.branch.as_deref(), Some("kartaro/api-1"));
+    let folder = PathBuf::from(run.folder.unwrap());
+    assert!(std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap().contains("worktrees/api-1"));
+    // The worktree has no remote, and it is still the folder of the project.
+    assert_eq!(s.resolve_project(&folder).unwrap().unwrap().key, "api");
+
+    // A dependency that is done but not merged stops the next card.
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    std::fs::write(folder.join("left"), "x").unwrap();
+    mv(&mut s, &Actor::Human, &a, Status::Done);
+    assert!(d.tick(&mut s, &config::Config::default()).unwrap().is_empty());
+    assert_eq!(dispatch::queue(&s, "api").unwrap()[0].blocked.as_deref(), Some("merge kartaro/api-1 first"));
+    // The folder has a file with no commit, so it stays and the log says so one time.
+    assert!(folder.exists());
+    d.tick(&mut s, &config::Config::default()).unwrap();
+    assert_eq!(s.task_detail(&a).unwrap().logs.len(), 1);
+
+    std::fs::remove_file(folder.join("left")).unwrap();
+    git(&repo, &["merge", "-q", "kartaro/api-1"]);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    assert_eq!(d.tick(&mut s, &config::Config::default()).unwrap().len(), 1);
+    assert!(!folder.exists(), "the folder goes, the branch stays");
+    git(&repo, &["rev-parse", "--verify", "kartaro/api-1"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A project with a folder and the agent `fake`, a script that runs `body`.
+fn with_agent(name: &str, body: &str, headless: bool) -> (PathBuf, Service, config::Config) {
+    let dir = temp(name);
+    let fake = dir.join("fake.sh");
+    std::fs::write(&fake, body).unwrap();
+    let command = format!("/bin/sh {} {{prompt}}", fake.display());
+    let toml = format!("[agent_commands.fake]\nheadless = \"{command}\"\nterminal = \"{command}\"\n");
+    std::fs::write(dir.join("config.toml"), toml).unwrap();
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let work = Rule { enabled: true, headless, agent: "fake".into(), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    add(&mut s, "a");
+    let config = config::load(&dir).unwrap();
+    (dir, s, config)
+}
+
+fn dispatcher(dir: &Path, exe: &str, terminals: bool) -> dispatch::Dispatcher {
+    dispatch::Dispatcher::new(dir.to_path_buf(), exe.into(), terminals, None)
+}
+
+#[test]
+fn a_terminal_run_ends_and_starts_again_in_its_folder() {
+    let (dir, mut s, config) = with_agent("terminal", "exit 3\n", false);
+    // Another project, or a caller with no terminals, starts nothing.
+    s.create_project("web", "Web").unwrap();
+    let mut other = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, Some("web".into()));
+    assert!(other.tick(&mut s, &config).unwrap().is_empty());
+    assert!(dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().is_empty());
+
+    let mut d = dispatcher(&dir, "/usr/bin/true", true);
+    let (run, program) = d.tick(&mut s, &config).unwrap().remove(0);
+    assert_eq!(program, ("/usr/bin/true".to_string(), vec!["run-exec".to_string(), run.id.to_string()]));
+    dispatch::exec(&mut s, &dir, run.id).unwrap();
+    let ended = s.run(run.id).unwrap();
+    assert_eq!(ended.state, RunState::Failed);
+    assert!(ended.reason.contains("exit 3"), "{}", ended.reason);
+
+    s.retry_run(&Actor::Human, run.id).unwrap();
+    let (again, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    assert_eq!((again.id, again.folder), (run.id, ended.folder));
+    let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    assert!(script.contains("continue from its current state"), "{script}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_cancel_stops_a_headless_agent_and_its_children() {
+    let (dir, mut s, config) = with_agent("cancel", "sleep 60 &\necho $! > \"$(dirname \"$0\")/pid\"\nwait\n", true);
+    let (run, _) = dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().remove(0);
+    let home = dir.clone();
+    let id = run.id;
+    let process = std::thread::spawn(move || {
+        dispatch::exec(&mut Service::open(&home.join("kartaro.db")).unwrap(), &home, id).unwrap();
+    });
+    let start = std::time::Instant::now();
+    let pid = loop {
+        match std::fs::read_to_string(dir.join("pid")) {
+            Ok(pid) if pid.ends_with('\n') => break pid.trim().to_string(),
+            _ => assert!(start.elapsed().as_secs() < 20, "the agent did not start"),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    s.cancel_run(&Actor::Human, id).unwrap();
+    process.join().unwrap();
+    assert!(start.elapsed().as_secs() < 30, "the agent did not stop");
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    // `kill -0` fails when the process does not exist. The system can need a moment to collect it.
+    let gone = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        !Command::new("kill").args(["-0", &pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
+    });
+    assert!(gone, "the child of the agent still runs");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_start_error_is_a_failed_run() {
+    let (dir, mut s, config) = with_agent("error", "", true);
+    assert!(dispatcher(&dir, "/no/such/kartaro", false).tick(&mut s, &config).unwrap().is_empty());
+    let run = s.board_runs().unwrap().remove(0);
+    assert_eq!(run.state, RunState::Failed);
+    assert!(run.reason.starts_with("cannot start the agent"), "{}", run.reason);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_worktree_uses_the_branch_that_exists() {
+    let dir = temp("branch");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    assert!(worktree::remove(&repo).is_err());
+    assert!(worktree::ensure(&repo, &dir.join("trees"), "api", 1).is_err());
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let (folder, branch) = worktree::ensure(&repo, &dir.join("trees"), "api", 1).unwrap();
+    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1).unwrap(), (folder.clone(), branch.clone()));
+    // The user deletes the folder: the next run gets it again, on the same branch.
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1).unwrap(), (folder.clone(), branch));
+    assert!(folder.join(".git").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

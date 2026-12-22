@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Event, NewTask, Project, Service, Status, TaskUpdate, backup, civil_time, db,
-    parse_priority, repo,
+    Actor, CodeChange, CodeSpec, Event, NewTask, Project, Service, Status, TaskUpdate, backup, civil_time, config,
+    connect, db, dispatch, parse_priority, repo,
 };
 
 #[derive(Parser)]
@@ -185,6 +185,15 @@ enum Cmd {
         /// The name of a backup, for example kartaro-2026-12-21.
         name: Option<String>,
     },
+    /// Start the headless agents of the workflows when cards move. Runs until Ctrl+C.
+    Work {
+        /// Project key. Default: all projects.
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// The process of one run of the workflow. Kartaro starts it.
+    #[command(hide = true)]
+    RunExec { id: i64 },
     /// Developer tools.
     #[command(hide = true)]
     Dev {
@@ -338,6 +347,33 @@ fn restore(path: &Path, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Starts the headless agents of the workflows until the process stops (P-32).
+fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
+    let project = project.map(|key| svc.project(&key).map(|p| p.key)).transpose()?;
+    let home = db::home_dir();
+    let mut dispatcher = dispatch::Dispatcher::new(home.clone(), connect::kartaro_exe()?, false, project.clone());
+    out!("waiting for cards; the rules that use a terminal start only in the board");
+    let mut enabled = false;
+    for p in svc.list_projects()? {
+        enabled |= project.as_ref().is_none_or(|key| *key == p.key) && svc.workflow(&p.key)?.enabled();
+    }
+    if !enabled {
+        out!("no workflow is on; turn it on in the settings of the project in the board");
+    }
+    loop {
+        // An error of one step (for example a busy database) does not stop the command.
+        match config::load(&home).and_then(|config| dispatcher.tick(svc, &config)) {
+            Ok(started) => {
+                for (run, _) in started {
+                    out!("{} {} started ({})", run.reference, run.agent, run.rule.as_str());
+                }
+            }
+            Err(e) => eprintln!("kartaro: {e}"),
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 fn current_project(svc: &Service, key: Option<&str>) -> Result<Project> {
     let cwd = std::env::current_dir()?;
     Ok(match key {
@@ -373,6 +409,8 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             let t = svc.create_task(&Actor::Human, &p.key, new)?;
             out!("{}", kartaro_mcp::task_line(&t));
         }
+        Cmd::Work { project } => work(project, svc)?,
+        Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
         Cmd::Project { command } => project(command, svc)?,
         Cmd::List { query, project, all } => {
             let pid = match project.as_deref() {

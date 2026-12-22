@@ -16,7 +16,7 @@ Add new migrations at the end. Do not edit old entries.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `projects` | `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number`, `archived`, `paused`, `wip_limit`, `icon`, `color`, `check_command`, `check_timeout_s` | `next_number` gives the task numbers. `archived` hides the project from the sidebar and the lists. `paused` stops new task claims by agents (P-14). `wip_limit` is the maximum cards in `doing`, 0 = no limit (P-17). `icon` is a name from `PROJECT_ICONS`; empty shows the first letter of the key (G-59). `color` is a value from `PROJECT_COLORS`; empty uses the color from the key (G-62). `check_command` is the check of an agent move to `review`, empty = no check; `check_timeout_s` is its time limit, default 300 (migration 23, P-29). |
+| `projects` | `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number`, `archived`, `paused`, `wip_limit`, `icon`, `color`, `check_command`, `check_timeout_s`, `workflow` | `workflow` is the JSON of the rules and limits, `{}` = all off (P-32, migration 25). `next_number` gives the task numbers. `archived` hides the project from the sidebar and the lists. `paused` stops new task claims by agents (P-14). `wip_limit` is the maximum cards in `doing`, 0 = no limit (P-17). `icon` is a name from `PROJECT_ICONS`; empty shows the first letter of the key (G-59). `color` is a value from `PROJECT_COLORS`; empty uses the color from the key (G-62). `check_command` is the check of an agent move to `review`, empty = no check; `check_timeout_s` is its time limit, default 300 (migration 23, P-29). |
 | `project_repos` | `project_id`, `remote` UNIQUE, `path` NULL | One project can have many repo identities. `path` is the local folder of the repo; NULL = not known (migration 23, A-21). |
 | `tasks` | `id`, `project_id`, `number`, `title`, `description`, `status`, `position` REAL, `priority` NULL, `human_only`, `owner` NULL, `created_by`, `created_at`, `updated_at`, `status_at`, `steps`, `lease_at` NULL, `seen_at` NULL, `parent_id` NULL | UNIQUE (`project_id`, `number`). `status_at` is the time the task entered the current status. `steps` is JSON `[{text, done}]` (migration 7). `lease_at` is the time of the last signal from the owner agent (migration 9, P-15). `seen_at` is the time the human last opened the task; NULL = never opened (migration 12, G-43). `parent_id` is the parent of a subtask, `ON DELETE CASCADE` (migration 23, P-30). |
 | `task_tags` | `task_id`, `tag` | Lowercase. No `#`. |
@@ -27,9 +27,10 @@ Add new migrations at the end. Do not edit old entries.
 | `events` | `seq` AUTOINCREMENT, `kind`, `project_id`, `task_id`, `created_at`, `human_move`, `project_key` | See [architecture.md](architecture.md#event-feed). `project_key` is the key of the project at event time. |
 | `task_changes` | `id`, `task_id`, `field`, `old_value`, `new_value`, `actor_kind`, `actor_name`, `created_at` | The history of a task from updates, claims, questions and answers (A-14). `field`: `status`, `priority`, `tags`, `owner`, `title`, `parent`. Values are text for display. Migration 6 added this table. |
 | `work_log` | `id`, `task_id`, `author_kind`, `author`, `body`, `created_at` | One short line of work, append-only (P-16). Migration 10 added this table. |
+| `runs` | `id`, `task_id`, `rule`, `entry`, `agent`, `mode`, `prompt`, `state`, `reason`, `folder` NULL, `branch` NULL, `verdict` NULL, `created_at`, `started_at`, `ended_at` NULL | The agents that the workflow started (P-32). `entry` is the ID of the status change in `task_changes` that started the run; 0 = the card did not move. `mode`: `headless` or `kartaro`. `folder` is the folder of the agent; `branch` is set for a worktree (P-33). The unique partial index `runs_active` permits one active run for each task. Migration 25 added this table. |
 | `attachments` | `id`, `task_id`, `comment_id` NULL, `file`, `name`, `mime`, `size`, `created_at` | Files attached to a task (P-19). `file` is the file name in the `files/` directory (not the path); `name` is the display name; `size` is in bytes. `comment_id` is NULL (attachments belong to the task). Migration 13 added this table. |
 
-Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `tasks(parent_id)`, `comments(task_id, id)`, `comments(created_at)`, `task_changes(task_id, id)`, `task_changes(created_at)`, `work_log(task_id, id)`, `attachments(task_id, id)`.
+Indexes: `tasks(project_id, status, position)`, `tasks(status)`, `task_tags(tag)`, `task_deps(waits_on_id)`, `tasks(parent_id)`, `comments(task_id, id)`, `comments(created_at)`, `task_changes(task_id, id)`, `task_changes(created_at)`, `work_log(task_id, id)`, `attachments(task_id, id)`, `runs(task_id, id)`.
 
 Times are Unix seconds.
 
@@ -107,5 +108,6 @@ Archived projects do not count in the order.
 1. Each git remote (`origin` first), normalized: no scheme, no user, no port, no `.git`, lowercase.
    `git@github.com:Acme/API.git` and `https://github.com/acme/api` both become `github.com/acme/api`.
 2. `path:<repo root>` (or `path:<directory>` when it is not a git repo).
+3. For a linked git worktree, also `path:<root of the main repository>` (P-33).
 
 `Service::resolve_project(dir)` returns the project linked to the first identity that matches.

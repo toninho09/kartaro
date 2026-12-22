@@ -9,7 +9,7 @@ before each tool that needs it.
 
 ## 1. Claim (`next_task`)
 
-1. Select tasks in `todo` of the project, with no owner, not human-only, and not waiting. When the agent gives a `query`, the selection also matches the search filter.
+1. Select tasks in `todo` of the project, with no owner, not human-only, not waiting, and with no active run of the workflow (rule 19). When the agent gives a `query`, the selection also matches the search filter.
 2. Order by priority (no priority = P2), then by position.
 3. Move the first task to `doing` and set the owner to the agent, in the same `IMMEDIATE` transaction. The claim sets `lease_at` (see rule 12).
 
@@ -163,6 +163,60 @@ An update with attachments commits the task change and attachment rows in one tr
 - A parent waits while a subtask is not finished (rule 6). Nothing moves by itself.
 - `delete_task` of a parent also deletes its subtasks and their files. Each subtask records `task.deleted`.
 - `task_detail` returns the subtasks. The search term `parent:<id>` gives the subtasks of a task.
+
+## 19. Workflow
+
+A workflow starts agents when cards move (P-32). The rules are in `crates/core/src/service_workflow.rs`. `crates/core/src/dispatch.rs` starts the processes.
+
+**Rules of a project.** Each rule is on or off and has an agent, a mode (terminal in Kartaro or headless) and a prompt. All rules are off by default.
+
+| Rule | It starts an agent for a card that is |
+|---|---|
+| `work` | in `todo`, and did not come from `review`. A card that waits starts when its last dependency finishes. |
+| `changes` | in `todo`, and came from `review`. |
+| `review` | in `review`, and came there after the human turned the rule on. |
+
+- The state of the card decides, not the event. Thus a card that moved while Kartaro was closed starts later.
+- A card gets one run for each entry in a column. A move by an agent also counts as an entry.
+- The order is: priority, then `review`, `changes`, `work`, then the board order.
+- `claim_run` checks the card and saves the run in one transaction. The board and `kartaro work` cannot start the same card. A card has one active run at most. `next_task` skips a card with an active run.
+- A human-only card does not start. For `work` and `changes`, a card with an owner does not start.
+
+**A card stays in the queue**, with the reason, when:
+
+| Cause | Reason text |
+|---|---|
+| The project is paused | `the project is paused` |
+| The project has no folder | `link the repository folder first` |
+| The card waits on other cards | The list of the cards |
+| The card used all its runs since the last move by a human | `run limit (<n>/<max>); move the card to start again` |
+| All the slots are in use | `waits for a free slot` |
+| The project is at its WIP limit (`work` and `changes`) | `WIP limit (<doing>/<limit>)` |
+| Worktrees: the branch of a dependency is not in the `HEAD` of the repository | `merge kartaro/<key>-<number> first` |
+
+**States of a run**
+
+| State | Meaning |
+|---|---|
+| `starting` | The run has a slot. The process has 30 s to start. |
+| `running` | The process runs. |
+| `waiting` | The process ended and the card is in `awaiting_human`. The run keeps its slot, because the folder can have unfinished changes. |
+| `queued` | The human answered, or clicked "Try again". The same run starts again when a slot is free. |
+| `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. The slot is free, also when the CLI stays open. |
+| `failed` | The process ended before that. The run does not start again alone. "Try again" is for humans only. |
+| `cancelled` | The human stopped the run or moved the card out of its column. A headless process stops. A terminal stays open. |
+
+**Review.** `review_task(actor, reference, verdict, comment)` needs an active `review` run on the card: `<id> has no active review run`. The reviewer does not own the card.
+
+- `approve`: the comment is saved and the card stays in `review`. A human approves.
+- `changes`: the comment is saved. The card goes to `todo` when the `changes` rule is on and the project has review rounds left. Else it stays in `review`.
+- The rounds count from the last move by a human. The default is 0: the reviewer only comments.
+
+**Concurrency** (one choice for each project): one agent at a time (default), or many agents in the same folder, or one git worktree for each card. `max_parallel` (1 to 16, default 2) is the limit for the last two. `max_runs` is 1 to 100 (default 5). `review_rounds` is 0 to 20.
+
+**Worktrees** (P-33): the folder is `worktrees/<key>-<number>` in the data folder, and the branch is `kartaro/<key>-<number>`. A new branch starts at the `HEAD` of the repository. When the card is in `done` or `archived` and the process ended, Kartaro removes the folder and keeps the branch. Kartaro does not merge the branch. A folder with changes that have no commit stays, and the work log gets one line.
+
+Only a human changes the workflow, or starts and stops a run: `agents cannot change the workflow`, `agents cannot start or stop a run`.
 
 ## Other rules
 

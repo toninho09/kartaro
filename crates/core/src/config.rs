@@ -413,6 +413,9 @@ pub struct Config {
     /// Its commands are in `agent_commands` under this name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub custom_agent: String,
+    /// The binaries of the agents that the lists and the commands of the board do not show (G-104).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_agents: Vec<String>,
     #[serde(default)]
     pub gui: GuiConfig,
     /// The prompt per agent for "Send to agent". `{ref}` becomes the task reference (G-46).
@@ -483,12 +486,26 @@ impl Config {
         let custom = custom.trim();
         if !RUN_AGENTS.iter().any(|(bin, _)| *bin == custom) {
             self.agent_commands.remove(custom);
+            self.show_agent(custom, true);
         }
+    }
+
+    /// Shows or hides an agent in the lists and the commands (G-104).
+    pub fn show_agent(&mut self, bin: &str, show: bool) {
+        self.hidden_agents.retain(|b| b != bin);
+        if !show {
+            self.hidden_agents.push(bin.to_string());
+        }
+    }
+
+    /// The agents that the lists and the commands show: `all_agents` without the hidden ones (G-104).
+    pub fn run_agents(&self) -> Vec<(String, String)> {
+        self.all_agents().into_iter().filter(|(bin, _)| !self.hidden_agents.contains(bin)).collect()
     }
 
     /// The agents of "Run agent": `RUN_AGENTS`, then the custom agent when it is set (G-89).
     /// The custom agent has its binary as its name.
-    pub fn run_agents(&self) -> Vec<(String, String)> {
+    pub fn all_agents(&self) -> Vec<(String, String)> {
         let mut agents: Vec<(String, String)> =
             RUN_AGENTS.iter().map(|(bin, name)| (bin.to_string(), name.to_string())).collect();
         let custom = self.custom_agent.trim();
@@ -657,6 +674,22 @@ mod tests {
         cfg.custom_agent = "claude".into();
         cfg.remove_custom_agent();
         assert!(cfg.custom_agent.is_empty() && cfg.agent_commands.contains_key("claude"));
+    }
+
+    #[test]
+    fn a_hidden_agent_is_not_in_the_lists() {
+        let mut cfg = Config { custom_agent: "aider".into(), ..Default::default() };
+        cfg.show_agent("codex", false);
+        cfg.show_agent("aider", false);
+        cfg.show_agent("aider", false);
+        assert!(!cfg.run_agents().iter().any(|(bin, _)| bin == "codex" || bin == "aider"));
+        assert_eq!(cfg.all_agents().len(), RUN_AGENTS.len() + 1);
+        assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+        // A custom agent that comes back shows again.
+        cfg.remove_custom_agent();
+        assert_eq!(cfg.hidden_agents, ["codex"]);
+        cfg.show_agent("codex", true);
+        assert_eq!(cfg.run_agents(), cfg.all_agents());
     }
 
     #[test]

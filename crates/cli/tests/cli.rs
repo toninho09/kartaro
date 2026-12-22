@@ -346,3 +346,97 @@ fn restore_lists_the_backups_and_puts_one_back() {
     assert!(text.contains("was damaged"), "{text}");
     assert!(!home.run(&["restore", "no-such-backup"]).status.success());
 }
+
+/// The headless agent of the workflow test. It talks to `kartaro mcp` as a real agent does.
+const FAKE_AGENT: &str = r#"#!/bin/sh
+call() {
+  { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; sleep 1; } | "$KARTARO_BIN" mcp
+}
+case "$1" in
+  Hang*) echo $$ > "$KARTARO_HOME/pid"; sleep 60 ;;
+  Review*)
+    if [ -f "$KARTARO_HOME/reviewed" ]; then verdict=approve; else verdict=changes; touch "$KARTARO_HOME/reviewed"; fi
+    call review_task "{\"id\":\"api#1\",\"verdict\":\"$verdict\",\"comment\":\"see a.rs:1\"}" ;;
+  *)
+    call update_task '{"id":"api#1","status":"doing"}'
+    call update_task '{"id":"api#1","status":"review","code":{"none":true}}' ;;
+esac
+"#;
+
+#[test]
+fn work_runs_the_author_and_the_reviewer() {
+    use kartaro_core::{Actor, Rule, RunState, Service, Status, Workflow};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let home = Home::new("work");
+    let agent = home.dir.join("fake.sh");
+    std::fs::write(&agent, FAKE_AGENT).unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        home.dir.join("config.toml"),
+        format!("[agent_commands.fake]\nheadless = \"{} {{prompt}}\"\n", agent.display()),
+    )
+    .unwrap();
+    let repo = home.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    home.ok_in(&repo, &["project", "add", "api"]);
+
+    let mut svc = Service::open(&home.dir.join("kartaro.db")).unwrap();
+    let rule = Rule { enabled: true, headless: true, agent: "fake".into(), prompt: String::new() };
+    let mut wf = Workflow { work: rule.clone(), changes: rule.clone(), review: rule, ..Default::default() };
+    wf.review_rounds = 1;
+    svc.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    home.ok(&["add", "First", "-p", "api"]);
+
+    let mut work = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["work", "-p", "api"])
+        .env("KARTARO_HOME", &home.dir)
+        .env("KARTARO_BIN", env!("CARGO_BIN_EXE_kartaro"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !done() && start.elapsed() < Duration::from_secs(40) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        done().then_some(()).ok_or(what.to_string())
+    };
+    let runs = |r: &str| svc.task_detail(r).unwrap().runs;
+    // Work, review (changes), changes, review (approve).
+    let first = wait("the four runs", &|| {
+        let runs = runs("api#1");
+        runs.len() == 4 && runs.iter().all(|r| r.state == RunState::Done)
+    });
+
+    // The command ends at its next line, because nothing reads its output. The agent continues.
+    let mut lines = work.stdout.take().unwrap();
+    let mut line = [0; 17];
+    std::io::Read::read_exact(&mut lines, &mut line).unwrap();
+    assert_eq!(&line, b"waiting for cards");
+    drop(lines);
+
+    // An agent that dies gives a failed run.
+    wf.work.prompt = "Hang".into();
+    Service::open(&home.dir.join("kartaro.db")).unwrap().set_workflow(&Actor::Human, "api", wf).unwrap();
+    home.ok(&["add", "Second", "-p", "api"]);
+    let pid = home.dir.join("pid");
+    let started = wait("the second agent", &|| std::fs::read_to_string(&pid).is_ok_and(|p| p.ends_with('\n')));
+    if let Ok(pid) = std::fs::read_to_string(&pid) {
+        let _ = Command::new("kill").args(["-KILL", pid.trim()]).status();
+    }
+    let failed = wait("the failed run", &|| runs("api#2").first().is_some_and(|r| r.state == RunState::Failed));
+    let _ = work.kill();
+    let _ = work.wait();
+    let log = |id: i64| std::fs::read_to_string(home.dir.join(format!("runs/run-{id}.log"))).unwrap_or_default();
+    assert_eq!(first, Ok(()), "{:?}\n{}", runs("api#1"), log(1));
+    assert_eq!((started, failed), (Ok(()), Ok(())), "{:?}", runs("api#2"));
+    let task = svc.task_detail("api#1").unwrap();
+    assert_eq!(task.task.status, Status::Review);
+    assert_eq!(task.comment_list.len(), 2);
+    let error = home.error(&["run-exec", "1"]);
+    assert!(error.contains("does not wait for a start"), "{error}");
+}

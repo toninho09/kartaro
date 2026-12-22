@@ -1,11 +1,12 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `project` (Project, Columns, Archived projects) and `lists` (Sidebar).
+//! `agents`, `project` (Project, Columns, Archived projects), `workflow` and `lists` (Sidebar).
 
 mod agents;
 mod general;
 mod lists;
 mod project;
+mod workflow;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, SharedString, div};
@@ -13,6 +14,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 
 pub(in crate::app) use agents::AgentRow;
+pub(in crate::app) use workflow::WorkflowForm;
 
 use super::KartaroApp;
 use crate::theme;
@@ -33,6 +35,7 @@ pub(in crate::app) enum SettingsPage {
     Terminals,
     Sidebar,
     Project,
+    Workflow,
     Columns,
     Archived,
 }
@@ -47,6 +50,7 @@ impl SettingsPage {
             Self::Terminals => "Terminals",
             Self::Sidebar => "Sidebar",
             Self::Project => "Project",
+            Self::Workflow => "Workflow",
             Self::Columns => "Columns",
             Self::Archived => "Archived projects",
         }
@@ -61,6 +65,7 @@ impl SettingsPage {
             Self::Terminals => Icon::new(gpui_kit_assets::IconName::SquareTerminal),
             Self::Sidebar => IconName::PanelLeft.into(),
             Self::Project => IconName::Folder.into(),
+            Self::Workflow => Icon::new(gpui_kit_assets::IconName::Workflow),
             Self::Columns => Icon::new(gpui_kit_assets::IconName::Kanban),
             Self::Archived => Icon::new(gpui_kit_assets::IconName::Archive),
         }
@@ -68,16 +73,16 @@ impl SettingsPage {
 }
 
 impl KartaroApp {
-    /// The pages of Settings now. Project and Columns need a project board. Archived projects
-    /// needs an archived project. The settings dialog of a project has only its two pages (G-102).
+    /// The pages of Settings now. Project, Workflow and Columns need a project board. Archived projects
+    /// needs an archived project. The settings dialog of a project has only its three pages (G-102).
     pub(in crate::app) fn settings_pages(&self) -> Vec<SettingsPage> {
         use SettingsPage::*;
         if self.project_edit_key.is_some() {
-            return vec![Project, Columns];
+            return vec![Project, Workflow, Columns];
         }
         let mut pages = vec![General, Appearance, Notifications, Agents, Terminals, Sidebar];
         if self.project().is_some() {
-            pages.extend([Project, Columns]);
+            pages.extend([Project, Workflow, Columns]);
         }
         if !self.archived_projects.is_empty() {
             pages.push(Archived);
@@ -96,6 +101,7 @@ impl KartaroApp {
             SettingsPage::Terminals => self.render_terminals_page(cx),
             SettingsPage::Sidebar => self.render_sidebar_page(cx),
             SettingsPage::Project => self.render_project_page(cx),
+            SettingsPage::Workflow => self.render_workflow_page(cx),
             SettingsPage::Columns => self.render_columns_page(cx),
             SettingsPage::Archived => self.render_archived_page(cx),
         };
@@ -151,6 +157,7 @@ impl KartaroApp {
     /// reload (while the dialog is open) call it. Thus a render of the dialog reads no SQL.
     pub(in crate::app) fn reload_settings_lists(&mut self) {
         self.archived_projects = self.svc.list_archived_projects().unwrap_or_default();
+        self.reload_workflow();
     }
 
     /// Closes the dialog after a save. When a Settings page opened the dialog, Settings opens

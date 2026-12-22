@@ -186,3 +186,15 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The last status is `archived` (label "Archived") in the database, MCP, the CLI and the search (`status:archived`). Migration 24 changes the tasks and the status history, and makes the status triggers again. The input accepts only `archived`; `closed` gives `unknown status`. Only the load of `config.toml` accepts `closed` (a serde alias), and the load changes `status:closed` in the saved filters to `status:archived`. Without the alias, an old `config.toml` becomes `config.toml.bad` and the user loses the settings.
 - **Reason**: Decision of the human (2026-12-21). The last column is an archive of old cards, not a second Done.
+
+## P-32 — Workflow: a card that moves starts an agent
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: Each project has three rules: `work`, `changes` and `review` ([rule 19](../business-rules.md#19-workflow)). Each rule selects the agent, the mode and the prompt. The board and `kartaro work` start the agents. The state of the card decides, not the event. A failed run does not start again alone. The moves of agents also start runs, with a limit for each card that starts again at a move by a human. A reviewer can send a card back for the number of rounds of the project (default 0). A human gives the final approval.
+- **Reason**: Decision of the human (2026-12-21). The human moves cards and does not start each agent. The decision by state also covers the moves while Kartaro was closed, and the event feed is pruned.
+
+## P-33 — A git worktree for each card
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The concurrency of a project is one agent at a time (default), many agents in the same folder, or one worktree for each card. Kartaro makes the folder and the branch `kartaro/<key>-<number>`. In `done`, it removes the folder and keeps the branch; it does not merge and does not use `--force`. A card does not start while the branch of a dependency is not merged. Rule 10 of `AGENTS.md` (no worktrees) is for the development of Kartaro, not for this function.
+- **Reason**: Decision of the human (2026-12-21). Agents that work at the same time need separate folders. Without the merge check, an agent works without the code that it depends on.

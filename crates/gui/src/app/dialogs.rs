@@ -550,7 +550,7 @@ impl KartaroApp {
         }
     }
 
-    /// Opens the settings dialog of the project `key`: only the pages Project and Columns (G-102).
+    /// Opens the settings dialog of the project `key`: only the pages Project, Workflow and Columns (G-102).
     /// The board does not change.
     pub(super) fn open_project_settings(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_dialog_state();
@@ -569,6 +569,7 @@ impl KartaroApp {
         self.refresh_agents(cx);
         self.refresh_prompt_inputs(window, cx);
         self.refresh_command_inputs(window, cx);
+        self.refresh_workflow_inputs(window, cx);
         if let Some(name) = self.edited_project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }

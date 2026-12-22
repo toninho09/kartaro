@@ -41,7 +41,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 15);
+    assert_eq!(tools.len(), 16);
 
     let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
     assert!(!e, "{out}");
@@ -908,4 +908,36 @@ async fn bad_arguments_give_short_errors() {
     assert!(!e && out.starts_with("no answer after 1s"), "{out}");
 
     client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_task_needs_a_review_run() {
+    use kartaro_core::{Rule, Workflow};
+    let db = temp_db("review-task");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let new = NewTask { title: "Fix".into(), status: Some(Status::Review), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", new).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let args = |verdict: &str| json!({"id": "api#1", "verdict": verdict, "comment": "a.rs:1 is wrong"});
+    let (e, out) = call(&client, "review_task", args("approve")).await;
+    assert!(e && out.contains("no active review run"), "{out}");
+    let candidate = svc.run_candidates("api").unwrap().remove(0);
+    svc.claim_run(&candidate).unwrap().unwrap();
+    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains("workflow: review by claude starting"), "{out}");
+    let (e, out) = call(&client, "review_task", args("maybe")).await;
+    assert!(e && out.contains("unknown verdict"), "{out}");
+    // The project has no review rounds: the card stays in review.
+    let (e, out) = call(&client, "review_task", args("changes")).await;
+    assert!(!e && out.starts_with("api#1 [review]"), "{out}");
 }

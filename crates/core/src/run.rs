@@ -60,7 +60,7 @@ pub fn command_line(template: &str, prompt: &str) -> String {
 }
 
 /// The text of the script that runs the agent.
-fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
+pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
     let mut text = String::from("#!/bin/sh\n");
     text += &format!("export PATH={}\n", quote(crate::connect::login_shell_path()));
     // The agent and `kartaro log` must open the same board as the GUI.

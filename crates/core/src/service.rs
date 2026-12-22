@@ -21,6 +21,9 @@ const EVENT_RETENTION: i64 = 5_000;
 /// The time without a signal from the owner agent before the lease expires (2 hours).
 pub const LEASE_SECS: i64 = 7_200;
 
+#[path = "service_workflow.rs"]
+mod service_workflow;
+
 pub struct Service {
     conn: Connection,
     /// The `files/` directory of the attachments.
@@ -36,6 +39,9 @@ impl Drop for Service {
         }
     }
 }
+
+/// The states of a run that still has work (P-32).
+const ACTIVE_RUNS: &str = "('queued', 'starting', 'running', 'waiting')";
 
 const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.description, t.status, t.position, \
      t.priority, t.human_only, t.owner, t.created_by, t.created_at, t.updated_at, \
@@ -1239,7 +1245,8 @@ impl Service {
         } else {
             Vec::new()
         };
-        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds, subtasks })
+        let runs = self.runs(task.id)?;
+        Ok(TaskDetail { task, comment_list, blocks, changes, logs, attachments, rounds, subtasks, runs })
     }
 
     /// The patches of the code round `round_id`, for the diff view (M-21).
@@ -2057,7 +2064,8 @@ impl Service {
         let agent = actor.name();
         let mut filter = self.task_filter(Some(project_id), query)?;
         filter.sql = format!(
-            "{} AND p.archived = 0 AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL}",
+            "{} AND p.archived = 0 AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL} \
+             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state IN {ACTIVE_RUNS})",
             filter.sql
         );
         let sql = format!(

@@ -29,6 +29,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. |
 | `crates/core/src/db.rs` | Schema and migrations. |
 | `crates/core/src/backup.rs` | Daily copies of the database, restore. |
+| `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents, `worktree.rs` makes the worktrees. |
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
 | `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies. |
 | `crates/gui/src/app.rs` | GUI state, data and actions, header, toast. |
@@ -43,7 +44,7 @@ Read the doc for the area before you change it: `docs/business-rules.md`, `docs/
 
 ## Rules
 
-1. Put business rules only in `Service` (`crates/core/src/service.rs`). The GUI, MCP and CLI only call `Service`.
+1. Put business rules only in `Service` (`crates/core/src/service.rs`, `service_workflow.rs`). The GUI, MCP and CLI only call `Service`.
 2. Each write is one `IMMEDIATE` transaction and records an event (`record(...)`).
 3. Do not edit old entries in `MIGRATIONS`. Add a new entry at the end.
 4. Keep MCP replies short text. Use `crates/mcp/src/format.rs`. Do not return JSON.

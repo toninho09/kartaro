@@ -626,13 +626,14 @@ impl KartaroApp {
         let menu_reference = t.reference.clone();
         let prompts = self.task_prompts(&t.reference);
         let runnable = can_run(t);
+        let run_mark = self.run_mark(t.id, cx);
         div()
             .id(element_id)
             .h(px(CARD_H))
             .px(px(CARD_INSET))
             .pt(px(CARD_INSET))
             .pb(px(CARD_GAP - CARD_INSET))
-            .child(card(t, selected, in_selection, self.unread.contains(&t.id), actions_group, cx))
+            .child(card(t, selected, in_selection, self.unread.contains(&t.id), run_mark, actions_group, cx))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 this.board_focus.focus(window, cx);
                 let mods = e.modifiers();
@@ -747,6 +748,7 @@ fn card(
     selected: bool,
     in_selection: bool,
     unread: bool,
+    run_mark: Option<gpui::AnyElement>,
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
@@ -1031,6 +1033,7 @@ fn card(
                         .children(code)
                         .children(subtasks)
                         .children(steps)
+                        .children(run_mark)
                         .children(no_signal)
                         .child(in_column)
                         .children(owner),

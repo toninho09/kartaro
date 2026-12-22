@@ -255,6 +255,29 @@ CREATE TRIGGER tasks_status_update BEFORE UPDATE OF status ON tasks
 WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'archived')
 BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
 "#,
+    // 25: the workflow of a project and the runs that it starts (P-32).
+    r#"
+ALTER TABLE projects ADD COLUMN workflow TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE runs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    rule       TEXT NOT NULL,
+    entry      INTEGER NOT NULL,
+    agent      TEXT NOT NULL,
+    mode       TEXT NOT NULL,
+    prompt     TEXT NOT NULL,
+    state      TEXT NOT NULL,
+    reason     TEXT NOT NULL DEFAULT '',
+    folder     TEXT,
+    branch     TEXT,
+    verdict    TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER
+);
+CREATE INDEX runs_task ON runs(task_id, id);
+CREATE UNIQUE INDEX runs_active ON runs(task_id) WHERE state IN ('queued', 'starting', 'running', 'waiting');
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

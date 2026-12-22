@@ -1,7 +1,7 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    CodeRound, Comment, CommentKind, LEASE_SECS, Status, Task, TaskDetail, age, lease_expired, now, size_text,
+    CodeRound, Comment, CommentKind, LEASE_SECS, RunState, Status, Task, TaskDetail, age, lease_expired, now, size_text,
 };
 use std::fmt::Write;
 
@@ -112,6 +112,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
         .filter(|lease| lease_expired(*lease, now));
     if let (Some(owner), Some(lease)) = (&d.task.owner, expired) {
         let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
+    }
+    if let Some(run) = d.runs.first().filter(|r| r.state.active() || r.state == RunState::Failed) {
+        let _ = write!(s, "\nworkflow: {} by {} {}", run.rule.as_str(), run.agent, run.state.as_str());
+        if !run.reason.is_empty() {
+            let _ = write!(s, " ({})", run.reason);
+        }
     }
     if !d.blocks.is_empty() {
         let list: Vec<String> = d.blocks.iter().map(|b| format!("{} ({})", b.reference, b.status)).collect();

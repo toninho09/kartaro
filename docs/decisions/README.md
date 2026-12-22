@@ -49,6 +49,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-29 | 2026-12-21 | Accepted | A check command per project blocks an agent move to review when it fails. |
 | P-30 | 2026-12-21 | Accepted | Subtasks with one level; the parent waits on them; delete of the parent deletes them. |
 | P-31 | 2026-12-21 | Accepted | The status `closed` is now `archived`; migration 24; `config.toml` keeps an alias. |
+| P-32 | 2026-12-21 | Accepted | Workflow: a card that moves starts an agent; three rules for each project; `kartaro work`. |
+| P-33 | 2026-12-21 | Accepted | A git worktree and a branch for each card, as an option of the workflow. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -71,6 +73,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-20 | 2026-12-21 | Accepted | The owner agent can move a task out of `awaiting_human` with `update_task`. |
 | M-21 | 2026-12-21 | Accepted | The agent sends the code of a task to review (`update_task` with `code`, `kartaro code`); a move to review needs a round. |
 | M-22 | 2026-12-21 | Accepted | The snapshot of a code round copies the images to `files/`: one version, 5 MB per image, 20 MB per round. |
+| M-23 | 2026-12-21 | Accepted | `review_task` gives the verdict of the reviewer agent. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -193,6 +196,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-100 | 2026-12-21 | Accepted | Button for a test notification. |
 | G-101 | 2026-12-21 | Accepted | Tray icon on Linux (StatusNotifierItem, `ksni`). |
 | G-102 | 2026-12-21 | Accepted | Settings dialog of a project from the sidebar menu. |
+| G-103 | 2026-12-21 | Accepted | The workflow in the board: settings page, card marks, runs in the task dialog. |
+| G-104 | 2026-12-21 | Accepted | Checkbox to hide an agent in the menus and the commands. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

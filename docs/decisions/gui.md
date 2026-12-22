@@ -641,3 +641,15 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The project menu of the sidebar has "Settings…". It opens the Settings dialog with only the pages Project and Columns, for the project of the menu (`project_edit_key`). The board stays on its project. The two pages in Settings stay, for the project of the board.
 - **Reason**: The human asked for it (2026-12-21). Before, the user had to open the board of a project to change its settings.
+
+## G-103 — The workflow in the board
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The project settings have the page Workflow. A card shows a mark for a run, the queue or a failure. The task dialog lists the runs with "Log", "Stop" and "Try again". A failure sends a notification. A background thread starts the agents. A terminal rule opens a terminal and does not take the focus. A switch that starts agents at once asks first.
+- **Reason**: Decision of the human (P-32). An agent that starts alone must be easy to see and to stop.
+
+## G-104 — Hide agents
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: Each agent in Settings → Agents → "Run agent" has a checkbox (default on). `hidden_agents` in `config.toml` keeps the agents with no check. `Config::run_agents` does not return them, so the menus, the palette and the workflow list do not show them. Their commands stay saved. A workflow rule that uses a hidden agent continues to use it. "Connect" and "Send to agent" show all their agents.
+- **Reason**: Request of the human (2026-12-21). Most users have one or two of the CLIs. A stop of a workflow because of a display choice would be a surprise.

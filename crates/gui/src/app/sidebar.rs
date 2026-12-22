@@ -367,22 +367,24 @@ fn project_menu(
     let run_app = app.clone();
     let run_key = key.clone();
     let agents = app.upgrade().map(|a| a.read(cx).config.run_agents()).unwrap_or_default();
-    menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
-        for (bin, name) in &agents {
-            let (run_app, run_key, bin) = (run_app.clone(), run_key.clone(), bin.clone());
-            menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
-                for mode in [RunMode::Terminal, RunMode::Kartaro] {
-                    let bin = bin.clone();
-                    let run = project_action(&run_app, &run_key, move |this, key, window, cx| {
-                        this.run_agent(RunTarget::Project(key), &bin, mode, window, cx)
-                    });
-                    menu = menu.item(PopupMenuItem::new(mode_label(mode)).on_click(run));
-                }
-                menu
-            });
-        }
-        menu
-    });
+    if !agents.is_empty() {
+        menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
+            for (bin, name) in &agents {
+                let (run_app, run_key, bin) = (run_app.clone(), run_key.clone(), bin.clone());
+                menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
+                    for mode in [RunMode::Terminal, RunMode::Kartaro] {
+                        let bin = bin.clone();
+                        let run = project_action(&run_app, &run_key, move |this, key, window, cx| {
+                            this.run_agent(RunTarget::Project(key), &bin, mode, window, cx)
+                        });
+                        menu = menu.item(PopupMenuItem::new(mode_label(mode)).on_click(run));
+                    }
+                    menu
+                });
+            }
+            menu
+        });
+    }
     menu = menu.separator();
 
     let icon_app = app.clone();

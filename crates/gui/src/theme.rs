@@ -55,7 +55,10 @@ gpui_kit_assets::icon_assets!(
         CornerDownRight,
         ListTree,
         SquareTerminal,
-        Pencil
+        Pencil,
+        Workflow,
+        ScanSearch,
+        Gauge
     ]
 );
 

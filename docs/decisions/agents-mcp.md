@@ -140,3 +140,9 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: `repo::snapshot` copies each image file of the round (a path with an `image/*` MIME type) to `files/`, the directory of the attachments (A-19). It copies one version only: the version in the last commit of the round. A deleted image gives the version before the first commit. The limit is 5 MB for one image and 20 MB for all the images of one round; an image past a limit stays "not shown". `CodeFile.image` has the file name in `files/`. The rounds before this decision have no copy: their images stay "not shown". No migration: the `files` column of `code_rounds` is JSON.
 - **Reason**: Decision of the human (2026-12-21). The human wants to see the image of a commit in the task dialog. The GUI does not run git. A copy works after a rebase or a squash.
+
+## M-23 — `review_task` gives the verdict of the reviewer agent
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The tool `review_task(id, verdict, comment)` works only while a review run of the workflow is active on the card. The reviewer does not own the card. The tool has no line notes.
+- **Reason**: An agent cannot change the card of another agent. The run gives this one right, for this one card. Agents have no line notes in the other tools.

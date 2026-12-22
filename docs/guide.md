@@ -129,6 +129,20 @@ With "Agents can finish" on, an agent can also move a card to `Done` or `Archive
 
 Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`.
 
+### Start the agents from the board
+
+A workflow starts an agent when a card moves. You write the cards and approve the result.
+
+1. Right click the project → "Settings…" → "Workflow".
+2. In "Card in Todo", select the agent and the mode, then turn on "Start an agent". If cards are ready, Kartaro shows how many agents start and asks you first.
+3. Turn on "Changes requested" to start the author again after "Request changes".
+4. Turn on "Card in Review" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Automatic review rounds" to 1 or more.
+5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. You merge the branch.
+
+A headless agent cannot ask you for permissions. Set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". For example: `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
+
+When an agent stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Try again". Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
+
 ## 8. Keep control
 
 | Action | Where | Effect |

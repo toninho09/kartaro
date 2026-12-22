@@ -7,14 +7,18 @@ pub mod config;
 pub mod connect;
 pub mod db;
 pub mod diff;
+pub mod dispatch;
 pub mod filter;
 pub mod model;
 pub mod repo;
 pub mod run;
 mod service;
+pub mod workflow;
+pub mod worktree;
 
 pub use model::*;
 pub use service::{LEASE_SECS, Service};
+pub use workflow::{Candidate, Concurrency, Rule, RuleKind, Run, RunState, Verdict, Workflow};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
