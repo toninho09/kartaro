@@ -724,7 +724,7 @@ pub const MAX_CODE_ROUND_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 pub fn size_text(size: i64) -> String {
     if size < 1024 {
         format!("{size} B")
-    } else if size < 1024 * 1024 {
+    } else if size <= 1023 * 1024 {
         format!("{} KB", (size + 1023) / 1024)
     } else {
         format!("{:.1} MB", size as f64 / (1024.0 * 1024.0))

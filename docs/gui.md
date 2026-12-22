@@ -456,12 +456,12 @@ Git runs on a background thread. The base branch is in Settings of the project â
 | Section | Rows | Buttons |
 |---|---|---|
 | Needs attention | Runs that failed or wait for an answer; terminals that ask or rang the bell | "Continue", "Start over", "Try again", "Answer", "Terminal" |
-| Working | Active runs, the terminals of "Run agent", and the cards in Doing of other agents ("external", at most 50) | "Stop", "Log", "Terminal" |
+| Working | Active runs, the terminals and the headless agents of "Run agent" (G-120), and the cards in Doing of other agents ("external", at most 50) | "Stop", "Log", "Terminal" |
 | Queue | The cards that the workflow does not start yet, with the reason | None |
 | Recent | The last 20 ended runs | "Log" |
 | Usage (P-40) | For each agent CLI: the cards, how many came back from review, the time, the tokens and the cost | "7 days", "30 days" |
 
-A row has the card (a click opens it), the last output line, the rule, the agent and the time. A headless run reads the end of its log. A terminal reads its screen. An external agent shows the progress text of its card (G-109), or for how long it gave no signal. The view reads the output each second on a background thread, only while it is open. An external agent has no "Stop": Kartaro does not control its process.
+A row has the card (a click opens it), the last output line, the rule, the agent and the time. A headless run reads the end of its log. A terminal reads its screen. An external agent shows the progress text of its card (G-109), or for how long it gave no signal. The view reads the output each second on a background thread, only while it is open. "Stop" sends `SIGTERM` to the agent and its children, then `SIGKILL` after `stop_grace_s` (P-50). A run shows "finishing" when its card is complete and its process still works (P-51). An external agent has no "Stop": Kartaro does not control its process.
 
 ## Plan with an agent (P-35, G-113)
 

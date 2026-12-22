@@ -150,7 +150,9 @@ impl KartaroApp {
         if run.state.active() {
             let button = Button::new(("schedule-stop", id as u64)).label("Stop").outline().xsmall();
             let stop = cx.listener(move |this, _, _, cx| {
-                this.write(cx, |svc| svc.cancel_schedule_run(&Actor::Human, id));
+                if this.write(cx, |svc| svc.cancel_schedule_run(&Actor::Human, id)) {
+                    cx.background_spawn(async move { dispatch::stop_schedule_orphan(&db::home_dir(), id) }).detach();
+                }
             });
             buttons.push(button.on_click(stop).into_any_element());
         } else if latest && run.state == ScheduleState::Failed {

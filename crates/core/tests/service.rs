@@ -863,6 +863,16 @@ fn reorder_projects() {
     s.reorder_project("api", Some("two")).unwrap();
     assert_eq!(keys(&s), ["api", "two"]);
     assert!(s.reorder_project("three", None).is_err());
+
+    // Many drops between the same neighbours use all the values between them.
+    s.archive_project("three", false).unwrap();
+    s.reorder_project("three", None).unwrap();
+    for _ in 0..40 {
+        s.reorder_project("three", Some("two")).unwrap();
+        assert_eq!(keys(&s), ["api", "three", "two"]);
+        s.reorder_project("two", Some("three")).unwrap();
+        assert_eq!(keys(&s), ["api", "two", "three"]);
+    }
 }
 
 #[test]

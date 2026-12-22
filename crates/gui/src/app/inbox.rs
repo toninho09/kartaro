@@ -16,9 +16,12 @@ use crate::theme::px;
 
 impl KartaroApp {
     /// Makes the forms agree with the items of the feed. A new question makes a new form. An
-    /// item that leaves the feed (for example an answered question) drops its form.
+    /// item that leaves the feed (for example an answered question) drops its form. The search box
+    /// only hides items: their forms stay, so the text that the user typed stays too.
     pub(super) fn sync_inbox_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.inbox_forms.retain(|f| self.inbox.iter().any(|i| i.question.id == f.read(cx).comment_id));
+        if self.search.read(cx).value().trim().is_empty() {
+            self.inbox_forms.retain(|f| self.inbox.iter().any(|i| i.question.id == f.read(cx).comment_id));
+        }
         let app = cx.weak_entity();
         for item in &self.inbox {
             let known = self.inbox_forms.iter().any(|f| f.read(cx).comment_id == item.question.id);

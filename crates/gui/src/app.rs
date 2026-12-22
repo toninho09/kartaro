@@ -453,8 +453,8 @@ pub struct KartaroApp {
     terminal_rename: Option<u64>,
     terminal_name_input: Entity<InputState>,
     /// The status of the task of each "Run agent" terminal and `true` when its lease is
-    /// expired, by reference (G-88).
-    terminal_tasks: HashMap<String, (Status, bool)>,
+    /// expired, by reference (G-88), then the title.
+    terminal_tasks: HashMap<String, (Status, bool, String)>,
     /// The action that waits for the answer of the terminal confirmation dialog.
     terminal_confirm: Option<terminals::TerminalConfirm>,
     _subs: Vec<Subscription>,

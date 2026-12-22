@@ -314,7 +314,12 @@ const TAIL_BYTES: u64 = 8 * 1024;
 
 /// The last line with text in the output of a headless run, with no terminal codes.
 pub fn last_output(home: &Path, id: i64) -> Option<String> {
-    let mut file = File::open(log_path(home, id)).ok()?;
+    last_output_in(&log_path(home, id))
+}
+
+/// `last_output` for the log file `log`.
+pub fn last_output_in(log: &Path) -> Option<String> {
+    let mut file = File::open(log).ok()?;
     let size = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(size.saturating_sub(TAIL_BYTES))).ok()?;
     let mut bytes = Vec::new();
@@ -361,10 +366,48 @@ fn lock_file(runs: &Path, stem: &str) -> std::io::Result<File> {
     OpenOptions::new().create(true).truncate(false).write(true).open(runs.join(format!("{stem}.lock")))
 }
 
-/// `true` when the process of the run holds its lock.
+/// `true` when the process of the run holds its lock, or when its headless agent still works. The
+/// agent has its own process group, so it can continue when the process of the run is killed.
 fn alive(runs: &Path, stem: &str) -> bool {
-    let Ok(file) = File::open(runs.join(format!("{stem}.lock"))) else { return false };
-    matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))
+    let locked = File::open(runs.join(format!("{stem}.lock")))
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)));
+    locked || agent_pid(&script(runs, stem)).is_some()
+}
+
+/// The file with the process ID of a headless agent, while it works.
+fn pid_file(script: &Path) -> PathBuf {
+    script.with_extension("pid")
+}
+
+/// The process ID in the PID file, when this process still runs `script`.
+fn agent_pid(script: &Path) -> Option<u32> {
+    let pid = std::fs::read_to_string(pid_file(script)).ok()?.trim().parse().ok()?;
+    run::process_runs(pid, script).then_some(pid)
+}
+
+/// Stops the headless agent of a run that the human stopped, when the process of the run was killed.
+/// With its process, the agent stops there (`exec`). It waits for the end of the agent.
+pub fn stop_orphan(home: &Path, id: i64) {
+    stop_orphan_of(home, &run_stem(id));
+}
+
+/// `stop_orphan` for the agent of a schedule.
+pub fn stop_schedule_orphan(home: &Path, id: i64) {
+    stop_orphan_of(home, &schedule_stem(id));
+}
+
+fn stop_orphan_of(home: &Path, stem: &str) {
+    let runs = runs_dir(home);
+    // The lock is free only without the process of the run. This also stops a new start for a moment.
+    let Ok(lock) = File::open(runs.join(format!("{stem}.lock"))) else { return };
+    if lock.try_lock_shared().is_err() {
+        return;
+    }
+    let file = script(&runs, stem);
+    if let Some(pid) = agent_pid(&file) {
+        run::stop_group(pid, stop_grace(home));
+        let _ = std::fs::remove_file(pid_file(&file));
+    }
 }
 
 /// The process of a run (`kartaro run-exec <id>`): runs the script, waits for its end and saves
@@ -380,10 +423,10 @@ pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
     }
     let run = svc.run(id)?;
     let log = run.headless.then(|| log_path(home, id));
-    // A new start of the run can come before this process sees the cancel.
+    // A new start of the run can come before this process sees the stop. The run of a headless agent
+    // ends before its process only when the human or a move of the card stops it (P-51).
     let cancelled = || {
-        svc.run(id)
-            .is_ok_and(|r| matches!(r.state, RunState::Cancelled | RunState::Queued) || r.started_at != run.started_at)
+        svc.run(id).is_ok_and(|r| !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at)
     };
     let result = run_script(
         &script(&runs, &run_stem(id)),
@@ -431,19 +474,25 @@ fn run_script(
     if log.is_none() {
         return child.wait();
     }
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
+    // Without the file, only the lock tells that the agent works.
+    let _ = std::fs::write(pid_file(script), child.id().to_string());
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(e) => break Err(e),
         }
         if cancelled() {
-            return stop(child, grace());
+            break stop(child, grace());
         }
         std::thread::sleep(Duration::from_millis(500));
-    }
+    };
+    let _ = std::fs::remove_file(pid_file(script));
+    result
 }
 
 /// The time that a cancelled agent has to end. The read is at the cancel, so a new value works at once.
-fn stop_grace(home: &Path) -> Duration {
+pub fn stop_grace(home: &Path) -> Duration {
     config::load(home).unwrap_or_default().stop_grace()
 }
 
@@ -507,6 +556,30 @@ mod tests {
         assert_eq!(last_line("\u{1b}]0;title\u{7}a\u{1b}]8;;x\u{1b}\\b\tc").as_deref(), Some("ab c"));
         assert_eq!(last_line(" \n\u{1b}[0m"), None);
         assert_eq!(last_line(&"é".repeat(500)), Some("é".repeat(200)));
+    }
+
+    #[test]
+    fn an_agent_without_its_run_process_is_alive() {
+        let dir = std::env::temp_dir().join(format!("kartaro-orphan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = script(&dir, "run-1");
+        std::fs::write(&file, "sleep 30\ntrue\n").unwrap();
+        assert!(!alive(&dir, "run-1"));
+        let mut child = Command::new("/bin/sh").arg(&file).process_group(0).spawn().unwrap();
+        std::fs::write(pid_file(&file), child.id().to_string()).unwrap();
+        // `ps` shows the command of the parent until the shell starts.
+        let end = Instant::now() + Duration::from_secs(5);
+        while !alive(&dir, "run-1") && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(alive(&dir, "run-1"));
+        // The same ID with a different command is not the agent.
+        std::fs::write(pid_file(&script(&dir, "run-2")), child.id().to_string()).unwrap();
+        assert!(!alive(&dir, "run-2"));
+        signal_group(child.id(), "KILL");
+        child.wait().unwrap();
+        assert!(!alive(&dir, "run-1"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

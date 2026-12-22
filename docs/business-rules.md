@@ -155,7 +155,7 @@ An update with attachments commits the task change and attachment rows in one tr
 - `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`. The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`). The server does not hold the database lock while the check runs.
 - Fail (exit code not 0, or the time limit): the card does not move. The work log gets one line from the agent: `check failed (exit <code>, <n> s)` or `check timed out after <n> s`, and the last 40 lines of the output. The reply to the agent is `error: ` and the same text.
 - Pass: the update continues. The latest code round of the task keeps the run time (`check_secs`). `get_task` shows `check passed (<n> s)` on the round line. The card in Review shows a check mark next to the line counts.
-- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. Only the MCP server runs the check. The check does not run when the task belongs to a different agent. A human move skips the check.
+- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. Only the MCP server runs the check. The check does not run when the task belongs to a different agent, or when the move needs code (rule 16). A human move skips the check.
 
 ## 18. Subtasks
 
@@ -201,10 +201,10 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | State | Meaning |
 |---|---|
 | `starting` | The run has a slot. The process has 30 s to start. |
-| `running` | The process runs. |
+| `running` | The process runs. A headless agent that continues after the process of its run was killed also counts. |
 | `waiting` | The process ended and the card is in `awaiting_human`. The run keeps its slot, because the folder can have unfinished changes. |
 | `queued` | The human answered, or clicked "Continue", "Start over" or "Try again". The same run starts again when a slot is free. |
-| `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. The slot is free, also when the CLI stays open. |
+| `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. For a headless run, the process ended too: until then the run stays `running` and keeps its slot (P-51). For a terminal run, the slot is free, also when the CLI stays open. |
 | `failed` | The process ended before that. The run does not start again alone. Only a human starts it again. |
 | `cancelled` | The human stopped the run or moved the card out of its column. A headless process gets `SIGTERM`. When a process of its group still works after `stop_grace_s` (1 to 300 seconds, default 10), Kartaro sends `SIGKILL` (P-50). The slot is free at the cancel. A terminal stays open. |
 
@@ -288,7 +288,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - The human selects the target branch and the type: a merge commit or a squash. The project keeps the last choice.
 - `git merge-tree` calculates the result with no change to a folder. It needs git 2.38 or newer. With a conflict, nothing changes.
 - When a folder has the target branch open, `git merge --ff-only` updates it there. Git refuses when it would replace a local change. Else only the branch moves. A target that moved at the same time gives an error, and the human tries again.
-- Kartaro does not push. The merge runs no commit hooks and does not sign the commit.
+- Kartaro does not push. The merge runs no commit hooks and does not sign the commit. When a folder has the target branch open, git runs the `post-merge` hook of the repository there.
 - `finish_merge` saves the merge and moves the card to `done` in one transaction. When the code is already in the target, there is no new commit, and the card only goes to `done`. Thus the human can approve again after a crash.
 - **Check** (P-42): when the project has a check command, it runs on the merged code before the target moves. `crates/core/src/merge_check.rs` has the steps:
   1. Git makes the merge commit in no branch.
@@ -380,7 +380,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - The dispatcher of the board and of `kartaro work` starts the schedules. When neither runs, nothing starts.
 - `fire_due` checks the time and saves the next time in one transaction. Two processes cannot start the same time.
 - More than 5 minutes late: with "Start late" (`catch_up`), the schedule starts one time, for all the missed times. Without it, the start is `skipped`.
-- The last card is not in `done` or `archived`, or the last agent still works: the start is `skipped`, unless the schedule permits an overlap (`overlap`). A deleted card counts as finished. A second agent of the same schedule does not go in the queue.
+- A card of an earlier start is not in `done` or `archived`, or the last agent still works: the start is `skipped`, unless the schedule permits an overlap (`overlap`). A deleted card counts as finished. A second agent of the same schedule does not go in the queue.
 - "Run now" also works when the schedule is off. It does not change the next time. It gives an error when the last card or agent is not finished and `overlap` is off.
 - A paused project gets cards, but starts no agents. After the pause, the rule for a late start applies. An archived project starts nothing.
 

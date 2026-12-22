@@ -745,3 +745,9 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The tab "Schedules" has the views "List", "Month" and "Week". The calendar shows the next starts and the starts that occurred. The starts of one schedule in one day (month) or one hour (week) are one entry.
 - **Reason**: The human selected the two periods, the history and the clicks. The list does not show how the starts spread over the days. Without the groups, a schedule each 5 minutes fills a day with 288 entries.
+
+## G-120 — Stop the headless agents of "Run agent"
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The view "Agents" shows the headless agents of "Run agent" with "Log" and "Stop". `run::start` writes `runs/<name>.agent` with the process ID, the card, the CLI and the time.
+- **Reason**: The human wants one place to see and stop all the headless agents. The runs of the workflow and of the schedules had "Stop" already.

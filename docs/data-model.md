@@ -99,7 +99,7 @@ A value outside P0–P3 gives an error: `unknown priority 'P4'; use P0, P1, P2 o
 - Drag and drop in the GUI sets the middle value between the two neighbours.
 
 Projects also have a `position`. A new project goes to the end (`MAX(position) + 1`).
-`reorder_project` sets the middle value between the visible neighbours, or `MAX(position) + 1` at the end.
+`reorder_project` sets the middle value between the visible neighbours, or `MAX(position) + 1` at the end. When no value is free between the neighbours, the visible projects get the positions 0, 1, 2, ... first.
 Archived projects do not count in the order.
 
 ## Tags

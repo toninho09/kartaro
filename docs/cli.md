@@ -78,17 +78,20 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ## `connect`
 
-For each of `claude`, `codex`, `agy` and `gemini` found on `PATH`, `connect` runs:
+`connect` registers the server in each agent CLI on `PATH`. For `claude`, `codex`, `agy`, `gemini` and `pi`, it runs:
 
 ```
 claude mcp add --scope user kartaro -- <kartaro path> mcp
 codex  mcp add kartaro -- <kartaro path> mcp
 agy mcp add kartaro -- <kartaro path> mcp
 gemini mcp add --scope user kartaro <kartaro path> mcp
+pi mcp add kartaro -- <kartaro path> mcp
 ```
 
+For `opencode` and `cursor-agent`, `connect` adds the server to their config file (G-89, P-46).
+
 If a command fails (for example, `kartaro` is registered already), `connect` prints the command so you can run it by hand. When one or more commands fail, `connect` exits with code 1.
-If no CLI is found, it prints the server command to register by hand.
+If no CLI is found, `connect` gives an error with the server command to register by hand.
 The GUI Settings → Agents does the same, shows the state from the CLI config files and reads the `PATH` of the login shell (A-17, G-40).
 
 ## Data folder

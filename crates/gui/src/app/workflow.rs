@@ -196,7 +196,9 @@ impl KartaroApp {
         if run.state.active() {
             let button = Button::new(("run-stop", id as u64)).label("Stop").outline().xsmall();
             let stop = cx.listener(move |this, _, _, cx| {
-                this.write(cx, |svc| svc.cancel_run(&Actor::Human, id));
+                if this.write(cx, |svc| svc.cancel_run(&Actor::Human, id)) {
+                    cx.background_spawn(async move { dispatch::stop_orphan(&db::home_dir(), id) }).detach();
+                }
             });
             buttons.push(button.on_click(stop).into_any_element());
         } else if latest && matches!(run.state, RunState::Failed | RunState::Cancelled) {

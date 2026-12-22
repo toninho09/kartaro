@@ -304,3 +304,10 @@
 - **Decision**: Kartaro kills a cancelled headless agent that does not end in 10 seconds. Kartaro deletes the changes that the check of a merge put in `git stash` after 7 days. The human can change the two times in Settings → Agents, or in `config.toml` (`stop_grace_s`, `merge_stash_days`).
 - **Reason**: Decision of the human (2026-12-22). An agent that ignores `SIGTERM` worked for ever. The stash entries had no end.
 - **Consequence**: The slot is free at the cancel, so another agent can start before the old process ends. This time is now short.
+
+## P-51 — A headless run keeps its slot until its process ends
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A headless run is `done` only when its card is complete and its process ended. A terminal run does not change: its slot is free when the card is complete.
+- **Reason**: Decision of the human (2026-12-22). The agent can still write in the folder after its last move of the card, and the next agent started in the same folder.
+- **Consequence**: An agent that does not end keeps the next card and the merge of its card waiting. The human stops it in the view "Agents" (G-120).

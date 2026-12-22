@@ -9,8 +9,10 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::run::HeadlessAgent;
 use kartaro_core::{
-    AgentUsage, Run, RunState, ScheduleRun, ScheduleState, Task, age, db, dispatch, lease_expired, now,
+    AgentUsage, RuleKind, Run, RunState, ScheduleRun, ScheduleState, Status, Task, age, db, dispatch, lease_expired,
+    now, run,
 };
 
 use super::terminals::TerminalState;
@@ -41,6 +43,10 @@ pub(super) struct AgentsView {
     queue: Vec<(Task, String)>,
     titles: HashMap<String, String>,
     output: HashMap<Source, String>,
+    /// The headless agents of "Run agent" (G-120). The loop of the output reads them.
+    headless: Vec<HeadlessAgent>,
+    /// The runs whose card is complete while the process still works (P-51).
+    ending: HashSet<i64>,
     /// The index in `USAGE_DAYS`.
     usage_range: usize,
     usage: Vec<AgentUsage>,
@@ -51,6 +57,8 @@ pub(super) struct AgentsView {
 enum Source {
     Run(i64),
     Terminal(u64),
+    /// The process of a headless "Run agent".
+    Process(u32),
 }
 
 /// One row of the view.
@@ -82,13 +90,21 @@ impl KartaroApp {
                 let read = cx
                     .background_executor()
                     .spawn(async move {
-                        runs.into_iter()
-                            .filter_map(|id| Some((Source::Run(id), dispatch::last_output(&home, id)?)))
-                            .collect::<Vec<_>>()
+                        let headless = run::headless_agents(&dispatch::runs_dir(&home));
+                        let runs = runs
+                            .into_iter()
+                            .filter_map(|id| Some((Source::Run(id), dispatch::last_output(&home, id)?)));
+                        let agents = headless
+                            .iter()
+                            .filter_map(|a| Some((Source::Process(a.pid), dispatch::last_output_in(&a.log())?)));
+                        let lines = runs.chain(agents).collect::<Vec<_>>();
+                        (headless, lines)
                     })
                     .await;
-                output.extend(read);
+                let (headless, lines) = read;
+                output.extend(lines);
                 let updated = this.update(cx, |this, cx| {
+                    this.agents_view.headless = headless;
                     this.agents_view.output = output;
                     // The times of the rows change too.
                     cx.notify();
@@ -138,6 +154,12 @@ impl KartaroApp {
         self.agents_view.queue = queue;
         let days = USAGE_DAYS[self.agents_view.usage_range];
         self.agents_view.usage = self.svc.agent_usage(now() - days * 86_400).unwrap_or_default();
+        let finished = |r: &&Run| {
+            let left = |t: Task| matches!(t.status, Status::Review | Status::Done | Status::Archived);
+            r.verdict.is_some() || (r.rule != RuleKind::Review && task(r.task_id).is_some_and(left))
+        };
+        let active = self.board_runs.values().filter(|r| r.headless && r.state == RunState::Running);
+        self.agents_view.ending = active.filter(finished).map(|r| r.id).collect();
         let runs = self.board_runs.values().chain(&self.agents_view.recent);
         self.agents_view.titles =
             runs.filter_map(|r| task(r.task_id).map(|t| (r.reference.clone(), t.title))).collect();
@@ -200,7 +222,8 @@ impl KartaroApp {
             let (id, reference) = (s.id, s.reference.clone());
             let agent = s.title.split(' ').next().unwrap_or_default().to_string();
             shown.extend(reference.clone());
-            let title = reference.as_ref().and_then(|r| self.svc.task(r).ok()).map(|t| t.title).unwrap_or_default();
+            let title =
+                reference.as_ref().and_then(|r| self.terminal_tasks.get(r)).map(|t| t.2.clone()).unwrap_or_default();
             let row = Row {
                 id: format!("agent-terminal-{id}").into(),
                 icon: super::terminals::state_icon(state, ("agent-terminal-state", id), cx),
@@ -215,6 +238,25 @@ impl KartaroApp {
                 actions: vec![self.terminal_button(id, cx)],
             };
             if needs_human { attention.push(row) } else { working.push(row) }
+        }
+        for a in &self.agents_view.headless {
+            let project = a.reference.split('#').next().unwrap_or_default().to_string();
+            let reference = a.reference.contains('#').then(|| a.reference.clone());
+            let card = self.agents_view.external.iter().find(|t| t.reference == a.reference);
+            shown.extend(reference.clone());
+            working.push(Row {
+                id: format!("agent-headless-{}", a.pid).into(),
+                icon: run_icon(RunState::Running, cx).into_any_element(),
+                agent: a.agent.clone(),
+                title: card.map(|t| t.title.clone()).unwrap_or_default(),
+                reference,
+                project,
+                label: "headless".into(),
+                time: age(a.started_at, now),
+                detail: self.agents_view.output.get(&Source::Process(a.pid)).cloned(),
+                danger: false,
+                actions: self.headless_buttons(a, cx),
+            });
         }
         for t in self.agents_view.external.iter().filter(|t| !shown.contains(&t.reference)) {
             let expired = t.lease_at.filter(|l| lease_expired(*l, now));
@@ -417,6 +459,7 @@ impl KartaroApp {
             title: self.agents_view.titles.get(&run.reference).cloned().unwrap_or_default(),
             project: run.project.clone(),
             label: match run.verdict {
+                _ if self.agents_view.ending.contains(&run.id) => format!("{}: finishing", run.rule.as_str()),
                 Some(verdict) => format!("{}: {}", run.rule.as_str(), verdict.as_str()),
                 None => run.rule.as_str().to_string(),
             },
@@ -444,6 +487,24 @@ impl KartaroApp {
             danger: run.state == ScheduleState::Failed,
             actions: self.schedule_run_buttons(run, true, cx),
         }
+    }
+
+    /// The "Log" and "Stop" buttons of a headless "Run agent" (G-120).
+    fn headless_buttons(&self, agent: &HeadlessAgent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (log, agent, pid) = (agent.log(), agent.clone(), agent.pid as u64);
+        let log = Button::new(("headless-log", pid))
+            .label("Log")
+            .ghost()
+            .xsmall()
+            .on_click(move |_, _, cx| cx.open_with_system(&log));
+        let stop = Button::new(("headless-stop", pid)).label("Stop").outline().xsmall().on_click(cx.listener(
+            move |this, _, _, cx| {
+                let (agent, grace) = (agent.clone(), this.config.stop_grace());
+                this.notice(format!("Stopping {} on {}", agent.agent, agent.reference), cx);
+                cx.background_spawn(async move { agent.stop(grace) }).detach();
+            },
+        ));
+        vec![log.into_any_element(), stop.into_any_element()]
     }
 
     fn terminal_button(&self, id: u64, cx: &mut Context<Self>) -> AnyElement {

@@ -7,6 +7,7 @@ bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 out=$2
 root=$(cd "$(dirname "$0")/.." && pwd)
 [ -n "${KARTARO_HOME:-}" ] || { echo "set KARTARO_HOME to an empty folder" >&2; exit 1; }
+[ ! -e "$KARTARO_HOME/kartaro.db" ] || { echo "KARTARO_HOME has a board: set it to an empty folder" >&2; exit 1; }
 
 "$bin" project add api --name "API" --no-link >/dev/null
 "$bin" project add web --name "Web app" --no-link >/dev/null

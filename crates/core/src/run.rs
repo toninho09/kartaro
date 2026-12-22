@@ -6,8 +6,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::Error;
+use crate::check::{group_alive, signal_group};
 use crate::config::{RunMode, TerminalApp};
 use crate::connect::quote;
 
@@ -76,13 +79,87 @@ pub(crate) fn session_alive(runs: &Path, session: i64, started_at: i64) -> bool 
     let Ok(pid) = std::fs::read_to_string(&file) else { return crate::now() - started_at < START_SECS };
     // The system can give the ID to another process, so look at the command too.
     let alive = Command::new("ps")
-        .args(["-o", "args=", "-p", pid.trim()])
+        .args(["-ww", "-o", "args=", "-p", pid.trim()])
         .output()
         .map_or(true, |out| String::from_utf8_lossy(&out.stdout).contains(&*runs.to_string_lossy()));
     if !alive {
         let _ = std::fs::remove_file(&file);
     }
     alive
+}
+
+/// `true` when the process `pid` runs `script`. The system can give the ID of an old process to a new
+/// one, so this compares the command.
+pub(crate) fn process_runs(pid: u32, script: &Path) -> bool {
+    Command::new("ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(&*script.to_string_lossy()))
+}
+
+/// Asks the process group to end, and kills it after `grace` (P-50).
+pub(crate) fn stop_group(group: u32, grace: Duration) {
+    let end = Instant::now() + grace;
+    signal_group(group, "TERM");
+    while group_alive(group) {
+        if Instant::now() >= end {
+            return signal_group(group, "KILL");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// A headless agent of "Run agent" that works now (G-120).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadlessAgent {
+    /// The process, and the ID of its process group.
+    pub pid: u32,
+    /// The task reference, or the key of the project (G-91).
+    pub reference: String,
+    pub agent: String,
+    pub started_at: i64,
+    script: PathBuf,
+}
+
+impl HeadlessAgent {
+    pub fn log(&self) -> PathBuf {
+        self.script.with_extension("log")
+    }
+
+    /// Stops the agent and its children. It waits for their end, `grace` at most.
+    pub fn stop(&self, grace: Duration) {
+        if process_runs(self.pid, &self.script) {
+            stop_group(self.pid, grace);
+        }
+    }
+}
+
+/// The headless agents of "Run agent" that work now, oldest first. It removes the files of the agents
+/// that ended after the GUI quit.
+pub fn headless_agents(runs: &Path) -> Vec<HeadlessAgent> {
+    let Ok(files) = std::fs::read_dir(runs) else { return Vec::new() };
+    let mut list: Vec<HeadlessAgent> = files
+        .filter_map(|f| f.ok().map(|f| f.path()))
+        .filter(|f| f.extension().is_some_and(|e| e == "agent"))
+        .filter_map(|file| {
+            let text = std::fs::read_to_string(&file).ok()?;
+            let mut lines = text.lines();
+            let agent = HeadlessAgent {
+                pid: lines.next()?.parse().ok()?,
+                reference: lines.next()?.to_string(),
+                agent: lines.next()?.to_string(),
+                started_at: lines.next()?.parse().ok()?,
+                script: file.with_extension("sh"),
+            };
+            let alive = process_runs(agent.pid, &agent.script);
+            if !alive {
+                let _ = std::fs::remove_file(&file);
+            }
+            alive.then_some(agent)
+        })
+        .collect();
+    list.sort_by_key(|a| (a.started_at, a.pid));
+    list
 }
 
 /// The text of the script that runs the agent.
@@ -131,7 +208,10 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
     }
     let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
     std::fs::create_dir_all(req.runs).map_err(io)?;
-    let stem = format!("{}-{}", req.reference.replace('#', "-"), crate::now());
+    // Two starts can come in the same second, so the time is not sufficient.
+    static STARTS: AtomicU32 = AtomicU32::new(1);
+    let start = STARTS.fetch_add(1, Ordering::Relaxed);
+    let stem = format!("{}-{}-{start}", req.reference.replace('#', "-"), crate::now());
     let script = req.runs.join(format!("{stem}.sh"));
     let log = (req.mode == RunMode::Headless).then(|| req.runs.join(format!("{stem}.log")));
     std::fs::write(&script, script_text(req, log.as_deref())).map_err(io)?;
@@ -148,8 +228,15 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(io)?;
+            // The view "Agents" finds the agent with this file (G-120).
+            let file = script.with_extension("agent");
+            let text = format!("{}\n{}\n{}\n{}\n", child.id(), req.reference, req.bin, crate::now());
+            let _ = std::fs::write(&file, text);
             // Collect the exit status, so the process does not stay as a zombie while the GUI runs.
-            std::thread::spawn(move || child.wait());
+            std::thread::spawn(move || {
+                let _ = child.wait();
+                let _ = std::fs::remove_file(file);
+            });
         }
     }
     Ok(Started { script, log })
@@ -369,6 +456,29 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert_eq!(text.trim(), "Work on api#3 in Kartaro. Don't wait.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_headless_agent_is_in_the_list_until_it_stops() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut req = request(RunMode::Headless, &dir, &dir);
+        req.template = "sleep 30";
+        req.exe = Path::new("/usr/bin/true");
+        start(&req).unwrap();
+        // `ps` shows the command of the parent until the shell starts.
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut list = headless_agents(&dir);
+        while list.is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            list = headless_agents(&dir);
+        }
+        assert_eq!((list.len(), list[0].reference.as_str(), list[0].agent.as_str()), (1, "api#3", "claude"));
+        list[0].stop(Duration::from_secs(5));
+        assert!(!group_alive(list[0].pid));
+        assert!(headless_agents(&dir).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

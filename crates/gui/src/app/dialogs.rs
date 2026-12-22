@@ -154,8 +154,8 @@ pub(super) struct DialogSpec {
 pub(super) enum PendingDiscard {
     /// Close the dialog.
     Close,
-    /// Show another card of the board (column and row).
-    Switch(usize, usize),
+    /// Show the card of the reference. The board can change while the question is open.
+    Switch(String),
     /// Close the dialog, then open the task dialog of the reference. It comes from the socket.
     OpenTask(String),
     /// Open the merge dialog of the reference (P-34).
@@ -322,8 +322,11 @@ impl KartaroApp {
         let Some(pending) = self.discard.take() else { return };
         match pending {
             PendingDiscard::Close => window.close_dialog(cx),
-            PendingDiscard::Switch(col, row) => {
-                self.select(col, row, window, cx);
+            PendingDiscard::Switch(reference) => {
+                match self.find_card(&reference) {
+                    Some((col, row)) => self.select(col, row, window, cx),
+                    None => self.error(format!("{reference} is not on the board now"), cx),
+                }
                 self.task_focus.focus(window, cx);
             }
             PendingDiscard::OpenTask(reference) => {

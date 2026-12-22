@@ -176,15 +176,15 @@ fn author_and_reviewer_work_in_rounds() {
     let work = claim(&mut s);
     mv(&mut s, &author, &r, Status::Doing);
     mv(&mut s, &author, &r, Status::Review);
-    s.settle_runs(|_| true).unwrap();
+    s.settle_runs(|_| false).unwrap();
     assert_eq!(state(&s, &work), RunState::Done);
 
     let review = claim(&mut s);
     assert_eq!(review.rule, RuleKind::Review);
     let t = s.review_task(&reviewer, &r, Verdict::Changes, "src/a.rs:1 is wrong").unwrap();
     assert_eq!((t.status, t.owner), (Status::Todo, None));
-    assert_eq!(state(&s, &review), RunState::Done);
-    // The end of the process does not change the result.
+    // The slot is free when the process ends (P-51), and its exit code does not change the result.
+    assert_eq!(state(&s, &review), RunState::Running);
     s.end_run(review.id, "exit 0").unwrap();
     assert_eq!(state(&s, &review), RunState::Done);
 
@@ -196,8 +196,9 @@ fn author_and_reviewer_work_in_rounds() {
     assert_eq!(state(&s, &changes), RunState::Done);
 
     // No rounds left: the card stays in review for the human.
-    claim(&mut s);
+    let last = claim(&mut s);
     let t = s.review_task(&reviewer, &r, Verdict::Changes, "still wrong").unwrap();
+    s.end_run(last.id, "exit 0").unwrap();
     assert_eq!((t.status, t.owner.as_deref()), (Status::Review, Some("claude")));
     assert!(first(&s).is_none());
 
@@ -429,6 +430,53 @@ fn a_cancel_stops_a_headless_agent_and_its_children() {
         !Command::new("kill").args(["-0", &pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
     });
     assert!(gone, "the child of the agent still runs");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_headless_run_keeps_its_slot_until_the_process_ends() {
+    let wf = all_on();
+    let headless = |r: &Rule| Rule { headless: true, ..r.clone() };
+    let mut s = setup(Workflow {
+        work: headless(&wf.work),
+        review: headless(&wf.review),
+        changes: headless(&wf.changes),
+        review_rounds: 1,
+        ..wf
+    });
+    let r = add(&mut s, "a").reference;
+    add(&mut s, "b");
+    let (author, reviewer) = (agent("claude"), agent("codex"));
+    let work = claim(&mut s);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &work), RunState::Running);
+    assert!(s.run_candidates("api").unwrap().iter().all(|c| c.blocked.is_some()), "the slot is not free");
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(state(&s, &work), RunState::Done);
+
+    // The reviewer keeps its slot after the verdict too, and gives one verdict only.
+    let review = claim(&mut s);
+    assert_eq!(review.rule, RuleKind::Review);
+    s.review_task(&reviewer, &r, Verdict::Changes, "wrong").unwrap();
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &review), RunState::Running);
+    assert!(s.review_task(&reviewer, &r, Verdict::Approve, "ok").is_err());
+    // A stop after the verdict does not change the result.
+    s.cancel_run(&Actor::Human, review.id).unwrap();
+    assert_eq!(state(&s, &review), RunState::Done);
+}
+
+#[test]
+fn a_card_that_moves_before_the_start_does_not_start_the_agent() {
+    let (dir, mut s, config) = with_agent("moved", "touch \"$(dirname \"$0\")/started\"\n", true);
+    let (run, _) = dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().remove(0);
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Done);
+    assert!(dispatch::exec(&mut s, &dir, run.id).is_err());
+    assert!(!dir.join("started").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

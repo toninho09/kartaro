@@ -1181,7 +1181,7 @@ impl Service {
 
     /// Moves a project before the project `before`, or to the end when `before` is `None`.
     /// Only the visible (not archived) projects count. The new position is the middle value
-    /// between the neighbours.
+    /// between the neighbours. When no value is free between them, the projects get new positions.
     pub fn reorder_project(&mut self, key: &str, before: Option<&str>) -> Result<(), Error> {
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
@@ -1205,7 +1205,13 @@ impl Service {
                 }
                 let i = visible.iter().position(|(id, _)| *id == target_p.id).unwrap_or(visible.len());
                 match (i.checked_sub(1).map(|j| visible[j].1), visible.get(i).map(|x| x.1)) {
-                    (Some(a), Some(b)) => (a + b) / 2.,
+                    (Some(a), Some(b)) if a < (a + b) / 2. && (a + b) / 2. < b => (a + b) / 2.,
+                    (Some(_), Some(_)) => {
+                        for (n, (id, _)) in visible.iter().enumerate() {
+                            tx.execute("UPDATE projects SET position = ?1 WHERE id = ?2", params![n as f64, id])?;
+                        }
+                        i as f64 - 0.5
+                    }
                     (None, Some(b)) => b - 1.,
                     (Some(a), None) => a + 1.,
                     (None, None) => 0.,
@@ -1923,6 +1929,14 @@ fn needed_check(
     }
     // A move that the agent cannot make does not run the check or write in the work log.
     check_agent_move(conn, task, me, Status::Review)?;
+    // An agent move to `review` in a linked project needs new code (M-21). This error comes before
+    // the check runs, because a check can take minutes.
+    if up.code.is_none() && is_linked(conn, task.project_id)? && !has_fresh_round(conn, task.id)? {
+        return Err(Error::Invalid(format!(
+            "{} needs code: send code with commits, or branch and base, or none: true",
+            task.reference
+        )));
+    }
     let (command, timeout): (String, i64) =
         conn.query_row("SELECT check_command, check_timeout_s FROM projects WHERE id = ?1", [task.project_id], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -2011,24 +2025,11 @@ fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpda
         return Err(Error::Forbidden(format!("{} belongs to {o}", task.reference)));
     }
 
-    // An agent move to `review` in a project with a check command needs a passed check (P-29).
+    // An agent move to `review` needs new code (M-21) and, in a project with a check command, a
+    // passed check (P-29).
     let check = needed_check(tx, actor, &task, &up)?;
     if check.is_some() && up.check.is_none() {
         return Err(Error::Invalid(format!("{} needs a passed check", task.reference)));
-    }
-
-    // An agent move to `review` in a linked project needs new code (M-21).
-    if status == Status::Review
-        && status != task.status
-        && matches!(actor, Actor::Agent(_))
-        && up.code.is_none()
-        && is_linked(tx, task.project_id)?
-        && !has_fresh_round(tx, task.id)?
-    {
-        return Err(Error::Invalid(format!(
-            "{} needs code: send code with commits, or branch and base, or none: true",
-            task.reference
-        )));
     }
 
     let ts = now();

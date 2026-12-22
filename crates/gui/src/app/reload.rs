@@ -384,11 +384,18 @@ impl KartaroApp {
             self.confirm_delete_selection = false;
         }
         if let Some(d) = &self.detail {
-            self.detail = self.svc.task_detail(&d.task.reference).ok().map(Rc::new);
+            match self.svc.task_detail(&d.task.reference) {
+                Ok(d) => self.detail = Some(Rc::new(d)),
+                Err(kartaro_core::Error::NotFound(_)) => self.detail = None,
+                // A failed read keeps the open task.
+                Err(e) => self.error(e.to_string(), cx),
+            }
             self.sync_code(cx);
         }
         if let Some((_, view)) = &self.floating {
-            view.update(cx, |f, cx| f.sync(cx));
+            // `sync` updates this entity, so it runs after the current update. A direct call panics.
+            let view = view.clone();
+            cx.defer(move |cx| view.update(cx, |f, cx| f.sync(cx)));
         }
         cx.notify();
     }

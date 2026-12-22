@@ -110,17 +110,17 @@ impl KartaroApp {
         for reference in refs {
             if let Ok(t) = self.svc.task(&reference) {
                 let expired = t.lease_at.is_some_and(|l| kartaro_core::lease_expired(l, now));
-                self.terminal_tasks.insert(reference, (t.status, expired));
+                self.terminal_tasks.insert(reference, (t.status, expired, t.title));
             }
         }
     }
 
     /// The state of a terminal for the sidebar, the header and "Waiting for me" (G-88).
     pub(super) fn terminal_state(&self, s: &TerminalSession, cx: &gpui::App) -> TerminalState {
-        let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r)).copied();
+        let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r));
         if let Some(code) = s.exit_code {
             TerminalState::Exited(code)
-        } else if task.is_some_and(|(status, _)| status == Status::AwaitingHuman) {
+        } else if task.is_some_and(|(status, ..)| *status == Status::AwaitingHuman) {
             TerminalState::Asks
         } else if s.bell {
             TerminalState::Bell
@@ -422,14 +422,14 @@ impl KartaroApp {
             let state = self.terminal_state(s, cx);
             let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
             let unseen = s.unseen() && !open && s.running();
-            let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r).map(|t| (r.clone(), *t)));
+            let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r));
             let tooltip = self.terminal_tooltip(s, state);
             let mark = state_icon(state, ("terminal-state", id), cx);
-            let task_mark = task.map(|(_, (status, expired))| {
-                if expired && status == Status::Doing {
+            let task_mark = task.map(|(status, expired, _)| {
+                if *expired && *status == Status::Doing {
                     Icon::new(gpui_kit_assets::IconName::Clock).xsmall().text_color(cx.theme().warning)
                 } else {
-                    theme::status_icon(status, cx).xsmall()
+                    theme::status_icon(*status, cx).xsmall()
                 }
             });
             // The terminal of an agent shows the mark of its project (G-91).
@@ -475,7 +475,7 @@ impl KartaroApp {
             TerminalState::Idle => "Idle".to_string(),
         }];
         if let Some(r) = &s.reference
-            && let Some((status, expired)) = self.terminal_tasks.get(r)
+            && let Some((status, expired, _)) = self.terminal_tasks.get(r)
         {
             let lease = if *expired { ", no signal for 2 h" } else { "" };
             parts.push(format!("{r}: {}{lease}", status.as_str()));

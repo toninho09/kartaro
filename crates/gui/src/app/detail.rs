@@ -204,6 +204,9 @@ impl KartaroApp {
                 let title = format!("{bin} {name}");
                 let agent = (project.clone(), reference.map(str::to_string));
                 let Some(id) = self.start_terminal(title, &repo, Some(program), Some(agent), cx) else {
+                    if let Some(Err(e)) = saved.map(|id| session::end(&mut self.svc, id)) {
+                        eprintln!("kartaro: cannot save the end of the conversation: {e}");
+                    }
                     return;
                 };
                 self.set_terminal_conversation(id, saved, cx);
@@ -895,7 +898,8 @@ impl KartaroApp {
             return;
         }
         if self.has_unsaved_changes(cx) {
-            self.open_discard(PendingDiscard::Switch(c, row), window, cx);
+            let reference = column[row].reference.clone();
+            self.open_discard(PendingDiscard::Switch(reference), window, cx);
         } else {
             self.select(c, row, window, cx);
         }

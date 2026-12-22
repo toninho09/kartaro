@@ -186,22 +186,25 @@ fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Resu
     record(tx, "run.changed", project, Some(run.task_id))
 }
 
-/// The state of an active run from its card and its process. `None` = no change.
+/// The state of an active run from its card and its process. `None` = no change. A headless run keeps
+/// its slot until its process ends (P-51): the agent can still write in the folder after its last move.
 fn next_state(conn: &Connection, run: &Run, alive: bool, exit: &str) -> Result<Option<(RunState, String)>, Error> {
     let task = load_task(conn, run.task_id)?;
     let (entry, _) = last_entry(conn, run.task_id)?;
     let end = |state, reason: &str| Ok(Some((state, reason.to_string())));
+    let working = run.headless && alive && run.state == RunState::Running;
+    let done = || if working { Ok(None) } else { end(RunState::Done, "") };
     let same_entry = entry == run.entry;
     if run.rule == RuleKind::Review {
         if run.verdict.is_some() {
-            return end(RunState::Done, "");
+            return done();
         }
         if task.status != Status::Review || !same_entry {
             return end(RunState::Cancelled, "the card left review");
         }
     } else {
         match task.status {
-            Status::Review | Status::Done | Status::Archived => return end(RunState::Done, ""),
+            Status::Review | Status::Done | Status::Archived => return done(),
             Status::Backlog => return end(RunState::Cancelled, "the card went to backlog"),
             Status::Todo if !same_entry => return end(RunState::Cancelled, "the card went back to todo"),
             Status::AwaitingHuman => {
@@ -512,7 +515,12 @@ impl Service {
         if !run.state.active() {
             return Err(Error::Invalid("the run ended already".into()));
         }
-        set_state(&tx, &run, RunState::Cancelled, "stopped by the human")?;
+        // The work of the card can be complete while the process still runs (P-51).
+        let state = match next_state(&tx, &run, false, "")? {
+            Some((RunState::Done, _)) => RunState::Done,
+            _ => RunState::Cancelled,
+        };
+        set_state(&tx, &run, state, "stopped by the human")?;
         tx.commit()?;
         Ok(())
     }
@@ -549,7 +557,10 @@ impl Service {
         let up = TaskUpdate { comment: Some(body), ..Default::default() };
         let mut updated = update_task_tx(&tx, actor, &task.reference, up)?;
         tx.execute("UPDATE runs SET verdict = ?1 WHERE id = ?2", params![verdict.as_str(), run.id])?;
-        set_state(&tx, run, RunState::Done, "")?;
+        // `settle_runs` ends a headless run when its process ends (P-51).
+        if !run.headless {
+            set_state(&tx, run, RunState::Done, "")?;
+        }
         if verdict == Verdict::Changes && wf.changes.enabled && used < wf.review_rounds {
             // The reviewer is not the owner. The move to `todo` clears the owner for all actors.
             let ts = now();

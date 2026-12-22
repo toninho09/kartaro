@@ -362,6 +362,30 @@ fn delete_task_and_delete_project_remove_the_copies_of_the_images() {
 }
 
 #[test]
+fn snapshot_keeps_the_patch_of_files_with_special_names() {
+    let dir = repo("names");
+    let names = ["my notes.txt", "q\"uo te.txt", "back\\slash.txt", "tab\there.txt", "bell\u{1}.txt", "é ã.txt"];
+    for name in names {
+        write(&dir, name, "text\n");
+    }
+    commit(&dir, "Names");
+    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
+    assert_eq!(snap.files.len(), names.len());
+    let patch = snap.patch.as_deref().unwrap();
+    assert_eq!(patch.matches("diff --git ").count(), names.len(), "{patch}");
+    assert_eq!(snap.commits[0].1.matches("diff --git ").count(), names.len());
+
+    // A change of the mode has no `+++` line: the path comes from the header.
+    for name in ["my notes.txt", "q\"uo te.txt"] {
+        git(&dir, &["update-index", "--chmod=+x", name]);
+    }
+    git(&dir, &["commit", "-q", "-m", "Mode"]);
+    let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
+    assert_eq!(snap.patch.as_deref().unwrap().matches("new mode 100755").count(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn agent_move_to_review_needs_a_passed_check() {
     let dir = repo("check");
     let (mut s, t) = setup(true);
@@ -385,6 +409,9 @@ fn agent_move_to_review_needs_a_passed_check() {
     let other = Actor::Agent("other".into());
     assert!(matches!(s.check_for(&other, &t.reference, &up), Err(Error::Forbidden(_))));
     assert_eq!(s.check_for(&agent(), &t.reference, &to_review(Some(CodeChange::None))).unwrap(), None);
+    // A move without the needed code gives the error before the check runs (M-21).
+    let err = s.check_for(&agent(), &t.reference, &to_review(None)).unwrap_err();
+    assert!(err.to_string().contains("needs code"), "{err}");
     // No move to review: no check.
     let comment = TaskUpdate { comment: Some("hi".into()), ..Default::default() };
     assert_eq!(s.check_for(&agent(), &t.reference, &comment).unwrap(), None);
