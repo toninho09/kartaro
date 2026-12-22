@@ -69,9 +69,12 @@ impl SettingsPage {
 
 impl KartaroApp {
     /// The pages of Settings now. Project and Columns need a project board. Archived projects
-    /// needs an archived project.
+    /// needs an archived project. The settings dialog of a project has only its two pages (G-102).
     pub(in crate::app) fn settings_pages(&self) -> Vec<SettingsPage> {
         use SettingsPage::*;
+        if self.project_edit_key.is_some() {
+            return vec![Project, Columns];
+        }
         let mut pages = vec![General, Appearance, Notifications, Agents, Terminals, Sidebar];
         if self.project().is_some() {
             pages.extend([Project, Columns]);

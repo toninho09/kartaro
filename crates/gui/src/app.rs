@@ -438,7 +438,7 @@ pub struct KartaroApp {
     shortcut_recording: bool,
     /// The action that the confirmation dialog of a Done or Archived column runs (G-58).
     column_action: Option<(dialogs::ColumnAction, usize)>,
-    /// The project that the rename dialog changes (G-62).
+    /// The project that the rename dialog (G-62) or the project settings dialog (G-102) changes.
     project_edit_key: Option<String>,
     /// The page that Settings shows (G-94).
     settings_page: settings::SettingsPage,
@@ -567,9 +567,14 @@ impl KartaroApp {
                 InputEvent::PressEnter { .. } => this.delete_project_now(window, cx),
                 _ => {}
             }),
-            cx.subscribe_in(&project_name_input, window, |this, _, ev: &InputEvent, _, cx| {
+            cx.subscribe_in(&project_name_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
-                    this.save_project_name(cx);
+                    // The Settings dialog stays open. The rename dialog closes.
+                    if this.settings_open {
+                        this.save_project_name(cx);
+                    } else {
+                        this.save_renamed_project(window, cx);
+                    }
                 }
             }),
             cx.subscribe_in(&my_tasks_input, window, |this, _, ev: &InputEvent, _, cx| {
@@ -1470,6 +1475,14 @@ impl KartaroApp {
         }
     }
 
+    /// The project that the open dialog changes: the project of the menu, else the project of the board.
+    fn edited_project(&self) -> Option<&Project> {
+        match &self.project_edit_key {
+            Some(key) => self.projects.iter().find(|p| p.key == *key),
+            None => self.project(),
+        }
+    }
+
     fn selected(&self) -> Option<&Task> {
         self.columns[self.cursor.0].get(self.cursor.1)
     }
@@ -1765,7 +1778,7 @@ impl KartaroApp {
 
     /// Opens the folder dialog and links the git remote of that folder to the project.
     fn pick_repo_folder(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
         self.pick_folder(cx, move |this, dir, cx| this.link_repo_folder(&key, &dir, cx));
     }
 

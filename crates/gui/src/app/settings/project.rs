@@ -18,7 +18,7 @@ use crate::theme::px;
 
 impl KartaroApp {
     pub(super) fn render_project_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(p) = self.project() else { return div().into_any_element() };
+        let Some(p) = self.edited_project() else { return div().into_any_element() };
         let key = p.key.clone();
         let muted = cx.theme().muted_foreground;
 
@@ -265,7 +265,7 @@ impl KartaroApp {
     }
 
     pub(super) fn render_columns_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(p) = self.project() else { return div().into_any_element() };
+        let Some(p) = self.edited_project() else { return div().into_any_element() };
         let key = p.key.clone();
         let list = self.config.gui.columns_for(&key);
         let mut items = Vec::new();
@@ -367,7 +367,7 @@ impl KartaroApp {
     }
 
     pub(in crate::app) fn save_project_name(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
         let name = self.project_name_input.read(cx).value().trim().to_string();
         self.write(cx, |svc| svc.rename_project(&key, &name));
     }

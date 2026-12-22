@@ -303,3 +303,46 @@ fn dev_seed_and_mcp_stop_when_stdin_closes() {
     let out = home.run(&["mcp"]);
     assert!(out.status.code().is_some(), "kartaro mcp must end");
 }
+
+#[test]
+fn restore_lists_the_backups_and_puts_one_back() {
+    let home = Home::new("restore");
+    assert!(String::from_utf8_lossy(&home.run(&["restore"]).stdout).starts_with("no backups in "));
+    assert!(home.run(&["project", "add", "api", "--no-link"]).status.success());
+    assert!(home.run(&["add", "First", "-p", "api"]).status.success());
+    // `kartaro mcp` makes the daily copy. It ends when stdin closes, so stdin stays open here.
+    let mut mcp = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .arg("mcp")
+        .env("KARTARO_HOME", &home.dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut name = String::new();
+    for _ in 0..100 {
+        name = String::from_utf8_lossy(&home.run(&["restore"]).stdout).trim().to_string();
+        if name.starts_with("kartaro-") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    mcp.kill().unwrap();
+    mcp.wait().unwrap();
+    assert!(name.starts_with("kartaro-"), "{name}");
+
+    assert!(home.run(&["add", "Second", "-p", "api"]).status.success());
+    let out = home.run(&["restore", &name]);
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(text.contains(&format!("restored {name}")) && text.contains("before-restore-"), "{text}");
+    let list = String::from_utf8_lossy(&home.run(&["list", "-p", "api"]).stdout).to_string();
+    assert!(list.contains("First") && !list.contains("Second"), "{list}");
+
+    // A damaged database does not stop the restore.
+    for file in ["kartaro.db-wal", "kartaro.db-shm"] {
+        let _ = std::fs::remove_file(home.dir.join(file));
+    }
+    std::fs::write(home.dir.join("kartaro.db"), "x".repeat(8192)).unwrap();
+    let text = String::from_utf8_lossy(&home.run(&["restore", &name]).stdout).to_string();
+    assert!(text.contains("was damaged"), "{text}");
+    assert!(!home.run(&["restore", "no-such-backup"]).status.success());
+}

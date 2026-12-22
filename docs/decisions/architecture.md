@@ -126,3 +126,11 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: `project_repos.path` keeps the local folder of a linked repo (migration 23). "Link repository folder…" in the GUI and `kartaro project link <key>` (without a remote) save the folder at the link. A new link of the same repo with another folder changes the folder and records `project.updated`. `kartaro mcp` saves its folder at start when the repo has no folder. `Service::repo_path(key)` gives the first saved folder that exists.
 - **Reason**: Decision of the human (2026-12-21). "Run agent" (G-86) must start the agent in the repo folder. The GUI does not know the folder from the remote only.
+
+## A-22 — Daily backup of the database
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The GUI and `kartaro mcp` make one copy of the database each day (UTC) in `backups/kartaro-YYYY-MM-DD.db`, at start and then with a check each hour. The last 7 copies stay. `VACUUM INTO` makes the copy, so other processes can write at the same time. `kartaro restore` lists the copies and `kartaro restore <name>` puts one back. The code is in `crates/core/src/backup.rs`, not in `Service`, because a restore must work when the database does not open.
+- **Restore**: The backup API of SQLite writes the copy in the live database in one transaction, so the GUI and the MCP servers can stay open. The restored database has one event, `database.restored`, with a `seq` above all old cursors: each reader then reads everything again. The restore first saves the current database in `backups/before-restore-<time>.db`. Kartaro does not delete these files. A damaged database moves to `before-restore-<time>.damaged`; the open processes must then start again.
+- **Reason**: The human asked for it (2026-12-21). All the data is in one file.
+- **Consequence**: The copies do not contain `files/` (attachments and images of the code rounds). A restore brings back a deleted task without its files.

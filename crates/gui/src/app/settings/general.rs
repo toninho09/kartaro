@@ -9,7 +9,7 @@ use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, 
 use kartaro_core::config::{
     self, GuiConfig, MenuBarFormat, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS, ThemeChoice, ZOOMS,
 };
-use kartaro_core::{Status, db};
+use kartaro_core::{Status, backup, db};
 
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
@@ -166,6 +166,15 @@ impl KartaroApp {
                     "Database",
                     Some("The board of the GUI, the MCP server and the CLI."),
                     db::default_db_path(),
+                    div().into_any_element(),
+                    cx,
+                ),
+                path_row(
+                    "Backups",
+                    Some(
+                        "One copy of the database each day, for 7 days. `kartaro restore` lists them and puts one back.",
+                    ),
+                    backup::dir(&db::default_db_path()),
                     div().into_any_element(),
                     cx,
                 ),

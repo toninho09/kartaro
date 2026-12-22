@@ -92,6 +92,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-19 | 2026-12-20 | Accepted | `attachments.file` holds only the file name (migration 19); the path is `files/` next to the database. |
 | A-20 | 2026-12-20 | Accepted | `kartaro add` prints `task_line`, the same line as `list`, `move`, `comment` and `done`. |
 | A-21 | 2026-12-21 | Accepted | A linked repo keeps its local folder (`project_repos.path`). |
+| A-22 | 2026-12-21 | Accepted | Daily backup of the database, 7 copies; `kartaro restore`. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -190,6 +191,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-98 | 2026-12-21 | Accepted | Zoom of the interface, 80% to 200%. |
 | G-99 | 2026-12-21 | Accepted | Pi in Connect. |
 | G-100 | 2026-12-21 | Accepted | Button for a test notification. |
+| G-101 | 2026-12-21 | Accepted | Tray icon on Linux (StatusNotifierItem, `ksni`). |
+| G-102 | 2026-12-21 | Accepted | Settings dialog of a project from the sidebar menu. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -204,3 +207,5 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-12 | 2026-12-21 | Accepted | `make coverage`: each file of core, MCP and CLI has at least 90% line coverage; the GUI is not in the measure. |
 | T-13 | 2026-12-21 | Accepted | A `v*` tag builds the macOS arm64 binary and publishes a GitHub Release (`release.yml`). |
 | T-14 | 2026-12-21 | Accepted | The check and release workflows also run on Linux x86_64 (`ubuntu-24.04`). |
+| T-15 | 2026-12-21 | Accepted | Linux packages: desktop file, AppImage and `PKGBUILD` for the AUR. |
+| T-16 | 2026-12-21 | Accepted | Homebrew formula in `toninho09/homebrew-tap`. |

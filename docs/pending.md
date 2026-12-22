@@ -22,7 +22,7 @@ No missing items.
 
 | # | Item | Plan | Now | Next step |
 |---|---|---|---|---|
-| 9 | Release build | `profile.release` with LTO. | `.github/workflows/release.yml` builds it for macOS and Linux on a `v*` tag (T-13, T-14). The tag `v0.2.0` ran and published the macOS archive. The Linux jobs did not run yet. | Set the new version in `Cargo.toml`, push its tag, then check the two archives of the GitHub Release. |
+| 9 | Release build | `profile.release` with LTO. | `.github/workflows/release.yml` builds it for macOS and Linux on a `v*` tag (T-13, T-14). The tag `v0.2.0` ran and published the macOS archive. The Linux jobs did not run yet. | Set the new version in `Cargo.toml`, push its tag, then check the files of the GitHub Release. Publish the `PKGBUILD` in the AUR (T-15). Set the new version in the Homebrew formula and add the Linux archive to it (T-16). |
 | 24 | Click on a notification | A click on the notification opens the task (`UNUserNotificationCenter` delegate). | Not built: an unbundled binary has no bundle identifier and `UNUserNotificationCenter` aborts (G-26). | Ship a signed app bundle with a bundle identifier, then add the delegate and call `menubar::open_in_app`. |
 
 ## Changed
@@ -56,11 +56,13 @@ No missing items.
 | 31 | Archived column (P-31, G-92) | Status `archived`, migration 24, last 10 cards, column search, "Archive N cards", "Delete all archived cards". | Migration test, `delete_archived` test, alias test of saved filters. `make shot` shows the last 10, the hint and `5 of 13` with a search. | Type in the search of Archived; run "Archive N cards" with a filter on; run "Delete all archived cards"; open an old `config.toml` with `closed`. |
 | 32 | Organize many projects (G-93) | Pins, groups (open/close, rename, move, delete), "Find a project", drop on a section header, "Delete project…" with the typed key, scroll of the sidebar list. | Config tests of groups and pins. `make shot` shows PINNED, two groups (one collapsed) and PROJECTS, and the search `i`. | Drag a project onto a group header; open and close a group; delete a project with tasks in the dialog. |
 | 33 | Settings with pages (G-94) | Pages on the left, notifications/badge/menu bar switches, terminal font and idle time, full Project page, Sidebar page. | Config test of the new settings. `make shot` of each page. | Turn off the Dock badge and the counters; change the terminal font with a terminal open; edit a saved filter from the Sidebar page and see Settings again. |
+| 35 | Tray icon (G-101) | The icon, the dot and the menu on KDE Plasma and on GNOME with the extension. | The D-Bus interface gives the icon, the tooltip and the menu; the menu commands work. No test in a real tray. | Move a card to review, then look at the icon and click the menu. |
 | 34 | Linux (G-95) | GUI on Wayland and X11, `ctrl` shortcuts, notifications, sounds, terminal windows. | Tests and clippy pass on Linux. The board opens on Wayland (GNOME) and X11. | Use the window buttons, the shortcuts, a notification, a sound and "Run agent" in a terminal window on Linux. Run `make check` on macOS. |
 
 ## Done (for reference)
 
 - Test notification (2026-12-21, G-100): `notify::post`, Settings → Notifications → "Send test".
+- Daily backup and `kartaro restore` (A-22), tray icon on Linux (G-101), Linux packages (T-15) (2026-12-21).
 - Review follow-up (2026-12-21): one term splitter in the core (`filter::terms`), the floating window keeps its position (`[gui] floating_x/y`), the Linux notification shows `\`, `<` and `&` as text, the confetti covers the window at each zoom. `make coverage` stops with a message when `llvm-tools` is not installed. `run.rs` has tests of the Linux terminals.
 - Linux in the workflows (2026-12-21, T-14): `check.yml` and `release.yml` run on macOS and Linux. A release has one more archive, `x86_64-unknown-linux-gnu`.
 - Release workflow (2026-12-21, T-13): a `v*` tag builds `kartaro-<version>-aarch64-apple-darwin.tar.gz` with its `.sha256` and publishes a GitHub Release. The version is 0.2.0. README has "From a release".

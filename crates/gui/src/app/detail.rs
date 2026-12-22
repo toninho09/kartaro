@@ -18,7 +18,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{
     Actor, Attachment, CommentKind, HUMAN, Status, Step, Task, TaskDetail, TaskUpdate, age, now, size_text,
 };
-use kartaro_core::{config, run};
+use kartaro_core::{config, connect, run};
 
 use super::dialogs::{PendingDiscard, TASK_W};
 use crate::theme::px;
@@ -164,7 +164,7 @@ impl KartaroApp {
         };
         // The name of the run: the task reference, else the project key.
         let name = reference.unwrap_or(&project);
-        let exe = std::env::current_exe().unwrap_or_else(|_| "kartaro".into());
+        let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
         let template = self.config.command_for(bin, mode);
         let prompt = reference.map(|r| config::fill_prompt(&self.config.prompt_for(bin), r)).unwrap_or_default();
         let runs = kartaro_core::db::home_dir().join("runs");

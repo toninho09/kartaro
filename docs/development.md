@@ -38,11 +38,16 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 
+## Linux packages
+
+`scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.
+
 ## Tests
 
 | File | Covers |
 |---|---|
 | `crates/core/tests/service.rs` | Rules 1–7, concurrent claim (8 threads, one winner), owner rules, dependencies, events, `task_by_id`. |
+| `crates/core/tests/backup.rs` | Daily copies, restore with an open connection, damaged database. |
 | `crates/core/src/filter.rs` (unit) | Search parser. |
 | `crates/core/src/repo.rs` (unit) | Remote normalization. |
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |

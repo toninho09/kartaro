@@ -1,5 +1,5 @@
 # Builds the release binary for macOS arm64 (T-13) and Linux x86_64 (T-14).
-# A push of a `v*` tag publishes a GitHub Release with the archives and their checksums.
+# A push of a `v*` tag publishes a GitHub Release with the archives, the AppImage, their checksums and the PKGBUILD.
 # A manual run only builds the archives (workflow artifacts).
 name: release
 
@@ -46,7 +46,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
-            libfontconfig-dev libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+            libfontconfig-dev libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev squashfs-tools
 
       # GPUI 0.3 needs the beta channel (see rust-toolchain.toml).
       - name: Install Rust beta
@@ -84,13 +84,19 @@ jobs:
         run: |
           binary="target/$TARGET/release/kartaro"
           version="$("$binary" --version | awk '{print $2}')"
-          package="kartaro-$version-$TARGET"
-          mkdir -p "dist/$package"
-          cp "$binary" README.md LICENSE-MIT LICENSE-APACHE "dist/$package/"
+          mkdir -p dist
           {
             printf 'Version: %s\nCommit: %s\nTarget: %s\n' "$version" "$GITHUB_SHA" "$TARGET"
             rustc --version
-          } > "dist/$package/BUILD-INFO.txt"
+          } > BUILD-INFO.txt
+          # Linux: the archive, the AppImage and the PKGBUILD (T-15).
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            scripts/package-linux.sh "$binary" dist BUILD-INFO.txt
+            exit
+          fi
+          package="kartaro-$version-$TARGET"
+          mkdir "dist/$package"
+          cp "$binary" README.md LICENSE-MIT LICENSE-APACHE BUILD-INFO.txt "dist/$package/"
           tar -czf "dist/$package.tar.gz" -C dist "$package"
           cd dist
           shasum -a 256 "$package.tar.gz" > "$package.tar.gz.sha256"
@@ -101,7 +107,9 @@ jobs:
           name: kartaro-${{ matrix.target }}
           path: |
             dist/*.tar.gz
-            dist/*.tar.gz.sha256
+            dist/*.AppImage
+            dist/*.sha256
+            dist/PKGBUILD
           if-no-files-found: error
           retention-days: 14
 
@@ -134,5 +142,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" dist/*.tar.gz dist/*.tar.gz.sha256 \
+          gh release create "$RELEASE_TAG" dist/* \
             --verify-tag --title "$RELEASE_TAG" --generate-notes

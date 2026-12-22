@@ -419,7 +419,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    fn save_renamed_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_renamed_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.project_edit_key.clone() else { return };
         let name = self.project_name_input.read(cx).value().trim().to_string();
         if self.write(cx, |svc| svc.rename_project(&key, &name)) {
@@ -550,6 +550,15 @@ impl KartaroApp {
         }
     }
 
+    /// Opens the settings dialog of the project `key`: only the pages Project and Columns (G-102).
+    /// The board does not change.
+    pub(super) fn open_project_settings(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_dialog_state();
+        self.project_edit_key = Some(key.to_string());
+        self.settings_page = super::settings::SettingsPage::Project;
+        self.open_settings_dialog(window, cx);
+    }
+
     /// Opens the Settings dialog at `settings_page`. A page that the board does not have gives General.
     pub(super) fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_open = true;
@@ -560,10 +569,10 @@ impl KartaroApp {
         self.refresh_agents(cx);
         self.refresh_prompt_inputs(window, cx);
         self.refresh_command_inputs(window, cx);
-        if let Some(name) = self.project().map(|p| p.name.clone()) {
+        if let Some(name) = self.edited_project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
-        if let Some(p) = self.project() {
+        if let Some(p) = self.edited_project() {
             let (limit, command, timeout) =
                 (p.wip_limit.to_string(), p.check_command.clone(), p.check_timeout_s.to_string());
             self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
@@ -582,7 +591,10 @@ impl KartaroApp {
         self.shortcut_recording = false;
         let spec = DialogSpec {
             width: SETTINGS_W,
-            title: |_, _, _| Self::title_part("Settings"),
+            title: |app, _, _| match app.project_edit_key.as_ref().and(app.edited_project()) {
+                Some(p) => div().child(format!("Settings of {}", p.name)).into_any_element(),
+                None => Self::title_part("Settings"),
+            },
             body: |app, _, cx| app.render_settings(cx),
             footer: None,
         };

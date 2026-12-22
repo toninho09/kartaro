@@ -29,6 +29,7 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro open <id>` | Open the task dialog in the board GUI. Starts the GUI when it is closed. |
 | `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex, Gemini CLI, Pi (G-99) and OpenCode (G-89). For OpenCode, it adds `mcp.kartaro` to `~/.config/opencode/opencode.json`. |
 | `kartaro export [--json\|--md]` | Print all projects and tasks, including archived projects. JSON is the default. |
+| `kartaro restore [name]` | Without a name, list the backups of the database, oldest first. With a name (`kartaro-2026-12-21`), put that backup in the database (A-22). The current database stays in `backups/before-restore-<time>.db`. The board and the agents can stay open. |
 | `kartaro dev seed <n>` | Hidden. Add `n` test tasks in project `seed`. |
 
 ## `add` options

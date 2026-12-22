@@ -303,7 +303,7 @@ impl KartaroApp {
     /// Reads the PATH and the state of the agent CLIs of "Connect" for Settings → Agents (G-40).
     /// The reads run in the background, because the login shell can take one second or more.
     pub(in crate::app) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
-        let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+        let exe = connect::kartaro_exe().ok();
         let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro").to_string();
         cx.spawn(async move |this, cx| {
             let rows = cx
@@ -353,7 +353,7 @@ impl KartaroApp {
         cx.notify();
         let path = connect::login_shell_path().to_string();
         cx.spawn(async move |this, cx| {
-            let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+            let exe = connect::kartaro_exe().ok();
             let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro").to_string();
             let job = target.clone();
             let output = cx.background_spawn(async move { connect::register(&job, &bin, &exe, &path) }).await;

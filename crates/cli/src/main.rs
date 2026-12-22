@@ -2,7 +2,7 @@
 
 use std::io::Read;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Event, NewTask, Project, Service, Status, TaskUpdate, civil_time, db, parse_priority,
-    repo,
+    Actor, CodeChange, CodeSpec, Event, NewTask, Project, Service, Status, TaskUpdate, backup, civil_time, db,
+    parse_priority, repo,
 };
 
 #[derive(Parser)]
@@ -180,6 +180,11 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Put a backup in the database. Without a name, list the backups.
+    Restore {
+        /// The name of a backup, for example kartaro-2026-12-21.
+        name: Option<String>,
+    },
     /// Developer tools.
     #[command(hide = true)]
     Dev {
@@ -279,15 +284,56 @@ fn main() -> Result<()> {
             }
             let svc = Service::open(&path)?;
             kartaro_gui::mark("db open");
+            if opts.screenshot.is_none() {
+                start_backups(path);
+            }
             kartaro_gui::run(svc, opts)
         }
         Some(Cmd::Mcp) => {
             // The event table stays small also when only agents use the database (rule 7).
             let mut svc = Service::open(&path)?;
             let _ = svc.prune_events();
+            start_backups(path.clone());
             kartaro_mcp::serve_stdio(path)?
         }
+        // The restore does not open the database first: the database can be damaged.
+        Some(Cmd::Restore { name }) => restore(&path, name.as_deref())?,
         Some(cmd) => run(cmd, &mut Service::open(&path)?)?,
+    }
+    Ok(())
+}
+
+/// Makes the daily copy of the database now and then checks each hour (A-22).
+fn start_backups(path: PathBuf) {
+    std::thread::spawn(move || {
+        loop {
+            if let Err(e) = backup::daily(&path) {
+                eprintln!("kartaro: the daily backup failed: {e}");
+            }
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    });
+}
+
+/// Lists the backups, or puts the backup `name` in the database.
+fn restore(path: &Path, name: Option<&str>) -> Result<()> {
+    let Some(name) = name else {
+        let names = backup::list(path)?;
+        if names.is_empty() {
+            out!("no backups in {}", backup::dir(path).display());
+        }
+        for name in names {
+            out!("{name}");
+        }
+        return Ok(());
+    };
+    let restored = backup::restore(path, name)?;
+    out!("restored {name}");
+    if let Some(before) = &restored.before {
+        out!("the old database is in {}", before.display());
+    }
+    if restored.damaged {
+        out!("the old database was damaged; start the board and the agents again");
     }
     Ok(())
 }
@@ -310,7 +356,7 @@ fn current_identity() -> Result<String> {
 
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        Cmd::Mcp => unreachable!(),
+        Cmd::Mcp | Cmd::Restore { .. } => unreachable!(),
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {
@@ -397,7 +443,7 @@ fn open_task(id: &str) -> Result<()> {
     let line = format!("open {id}\n");
     let mut reply = send_open(&path, &line);
     if reply == Sent::NoGui {
-        Command::new(std::env::current_exe()?).spawn().context("cannot start the kartaro gui")?;
+        Command::new(kartaro_core::connect::kartaro_exe()?).spawn().context("cannot start the kartaro gui")?;
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(5) && reply == Sent::NoGui {
             reply = send_open(&path, &line);
@@ -535,7 +581,7 @@ fn export(svc: &Service, md: bool) -> Result<()> {
 
 /// Registers the MCP server in each agent CLI on the PATH of the login shell.
 fn connect() -> Result<()> {
-    let exe = std::env::current_exe()?.canonicalize()?;
+    let exe = kartaro_core::connect::kartaro_exe()?;
     let exe = exe.to_str().context("the binary path is not UTF-8")?;
     // A CLI that a GUI started does not have the PATH of the login shell.
     let (lines, failed) = connect_on(exe, kartaro_core::connect::login_shell_path())?;

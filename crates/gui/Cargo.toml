@@ -47,6 +47,12 @@ objc2-app-kit = { version = "0.3.2", features = [
 ] }
 objc2-foundation = { version = "0.3.2", features = ["NSString", "NSGeometry", "NSData"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The tray icon (StatusNotifierItem over D-Bus). GPUI uses `zbus` with async-io too.
+ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
+# Decodes the PNG of the tray icon.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [features]
 # Screenshots of the window with `Window::render_to_image`. This GPUI API is only in `test-support`.
 # Do not enable it for releases.

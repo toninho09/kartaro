@@ -11,7 +11,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 |---|---|---|---|
 | `kartaro-core` | `crates/core` | Model, SQLite, business rules, events, search, repo identity. | `rusqlite` (bundled), `serde` |
 | `kartaro-mcp` | `crates/mcp` | MCP server over stdio (`rmcp`), text replies. | core |
-| `kartaro-gui` | `crates/gui` | GPUI app and notifications. On macOS also the menu bar item and the Dock badge. | core, `gpui`, `gpui-component`, `objc2-app-kit` |
+| `kartaro-gui` | `crates/gui` | GPUI app and notifications. On macOS also the menu bar item and the Dock badge, on Linux the tray icon. | core, `gpui`, `gpui-component`, `objc2-app-kit`, `ksni` |
 | `kartaro` | `crates/cli` | The binary. `clap` commands. | core, mcp, gui |
 
 `kartaro-core` has no GPUI dependency. The core and MCP tests compile without the GUI.
@@ -22,6 +22,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 |---|---|
 | `crates/core/src/model.rs` | `Status`, `Actor`, `Project`, `Task`, `Comment`, `Event`, `NewTask`, `TaskUpdate`, ID and date helpers. |
 | `crates/core/src/db.rs` | Data folder, connection, PRAGMAs, migrations. |
+| `crates/core/src/backup.rs` | Daily copies of the database and the restore (A-22). |
 | `crates/core/src/service.rs` | `Service`: all reads and writes. |
 | `crates/core/src/filter.rs` | Search parser to SQL `WHERE` with parameters. |
 | `crates/core/src/repo.rs` | Directory → repository identities. |
@@ -61,7 +62,7 @@ The GUI and the MCP server do not contain business rules. They only call `Servic
 ## Event feed
 
 Each write adds rows to `events` with an increasing `seq`. Kinds:
-`project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `seen`, `comment.added`, `comment.updated`, `comment.deleted`, `attachment.added`, `attachment.deleted`.
+`project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `seen`, `comment.added`, `comment.updated`, `comment.deleted`, `attachment.added`, `attachment.deleted`, `database.restored`.
 
 `seen` is the event of `mark_seen`: the human saw the changes of the agents on a task (G-43).
 
@@ -71,6 +72,10 @@ Each write adds rows to `events` with an increasing `seq`. Kinds:
 - Each event stores `project_key` (migration 16), the key of the project at event time. A `project.deleted` event keeps the key after the project row is removed.
 
 A future share mode can serve this feed over HTTP. No other change is necessary for that.
+
+## Backup
+
+The GUI and `kartaro mcp` make one copy of the database each day in `backups/` and keep 7 (A-22). A restore writes the copy in the live database and leaves one event, `database.restored`, with a `seq` above all cursors. So `events_since` returns `None` and each reader reads everything again. The copies do not contain `files/`.
 
 ## Change detection
 

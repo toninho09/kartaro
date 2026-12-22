@@ -90,3 +90,18 @@
 - **Reason**: The human asked for it (2026-12-21). Kartaro runs on Linux (G-95).
 - **Found by the check on Ubuntu**: `kill -KILL -<pgid>` of procps 4.0.4 reads the group incorrectly and can kill all the processes of the user. The time limit of the check command now uses `kill -s KILL -- -<pgid>` of `sh`.
 - **Consequence**: The Linux binary needs glibc 2.39 or newer. There is no Linux arm64 build and no `.deb`, AppImage or `.desktop` file.
+
+## T-15 — Linux packages
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: `scripts/package-linux.sh` makes the Linux files of a release: the archive (now with `kartaro.desktop` and `kartaro.png`), `kartaro-<version>-x86_64.AppImage`, and a `PKGBUILD` for the AUR package `kartaro-bin`. The AppImage is the pinned `type2-runtime` 20251108 (with a checked SHA-256) and a squashfs of the binary, the desktop file and the icon. It has no system libraries, so it has the same requirements as the archive. The sources are in `packaging/`.
+- **Executable path**: In an AppImage, `current_exe` is in a mount that goes away. `connect::kartaro_exe` gives the AppImage file, so "Connect" and "Run agent" write a path that stays.
+- **Reason**: The human asked for it (2026-12-21).
+- **Consequence**: The human publishes the `PKGBUILD` in the AUR, with an AUR account. There is no `.deb`, no `.rpm` and no arm64 build. This changes the consequence of T-14.
+
+## T-16 — Homebrew formula
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The tap `toninho09/homebrew-tap` has the formula `kartaro`. It installs the macOS arm64 binary of the GitHub Release.
+- **Reason**: The human asked for it (2026-12-21). Homebrew sets no quarantine flag on a formula, so the user does not need `xattr` and the project does not need a paid Apple certificate.
+- **Consequence**: Each release needs a new `url` and `sha256` in the tap. The formula has no Linux part, because v0.2.0 has no Linux binary.

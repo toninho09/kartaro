@@ -629,3 +629,15 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: Settings → Notifications → "Send test" posts a notification, also when `[gui] notifications` is off. A toast shows "Test notification sent" or the error, for example when `notify-send` is not installed.
 - **Reason**: The human asked for it (2026-12-21). The other notifications ignore errors, so the user does not see why none shows.
+
+## G-101 — Tray icon on Linux
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: On Linux, Kartaro has a tray icon (`crates/gui/src/menubar_linux.rs`). It uses StatusNotifierItem over D-Bus, with the crate `ksni`. The icon has a red dot when a card or a terminal waits for you. The menu has the same lines as the macOS menu. A click on a card always opens the board on the task, because the desktop does not give the position of the icon for the small answer window. A left click shows the board, when the desktop sends it. The close button still quits the app (G-95).
+- **Reason**: The human asked for it (2026-12-21). StatusNotifierItem has no text next to the icon, so the dot replaces the counters. GNOME shows no tray without an extension, and GPUI cannot hide a window on Linux, so a close button that only hides the window could leave no way back.
+
+## G-102 — Settings dialog of a project
+
+- **Date**: 2026-12-21 · **Status**: Accepted
+- **Decision**: The project menu of the sidebar has "Settings…". It opens the Settings dialog with only the pages Project and Columns, for the project of the menu (`project_edit_key`). The board stays on its project. The two pages in Settings stay, for the project of the board.
+- **Reason**: The human asked for it (2026-12-21). Before, the user had to open the board of a project to change its settings.

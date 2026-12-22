@@ -316,7 +316,7 @@ fn project_action(
     }
 }
 
-/// The context menu of a project: rename, "Run agent" (G-91), icon and color (G-62).
+/// The context menu of a project: settings (G-102), rename, "Run agent" (G-91), icon and color (G-62).
 fn project_menu(
     mut menu: PopupMenu,
     key: String,
@@ -328,7 +328,10 @@ fn project_menu(
     let rename = project_action(&app, &key, move |this, key, window, cx| {
         this.open_rename_project(key.to_string(), name.clone(), window, cx)
     });
-    menu = menu.item(PopupMenuItem::new("Rename…").on_click(rename));
+    let settings = project_action(&app, &key, |this, key, window, cx| this.open_project_settings(key, window, cx));
+    menu = menu
+        .item(PopupMenuItem::new("Settings…").on_click(settings))
+        .item(PopupMenuItem::new("Rename…").on_click(rename));
 
     // Pin and group (G-93).
     let (pinned, groups) = app

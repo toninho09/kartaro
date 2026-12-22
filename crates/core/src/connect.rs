@@ -1,9 +1,23 @@
 //! Agent CLI registration and status, shared by the CLI `connect` and the GUI Settings (A-17).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+/// The path of this program for a config file or a new process.
+pub fn kartaro_exe() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    Ok(appimage(&exe, std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")).unwrap_or(exe))
+}
+
+/// The AppImage file, when `exe` runs from one. The folder of `exe` (`APPDIR`) then goes away when
+/// Kartaro stops. A program that another AppImage started has the variables of that AppImage.
+fn appimage(exe: &Path, appdir: Option<OsString>, appimage: Option<OsString>) -> Option<PathBuf> {
+    let appdir = PathBuf::from(appdir.filter(|dir| !dir.is_empty())?);
+    exe.starts_with(appdir).then_some(PathBuf::from(appimage?))
+}
 
 /// The state of the Kartaro server in an agent CLI configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,6 +304,21 @@ mod tests {
 
     fn target(config: &'static str) -> ConnectTarget {
         targets("/usr/local/bin/kartaro").into_iter().find(|t| t.config == config).unwrap()
+    }
+
+    #[test]
+    fn an_appimage_gives_its_own_file() {
+        let exe = Path::new("/tmp/.mount_kartaro/usr/bin/kartaro");
+        let file = Some(OsString::from("/home/me/Kartaro.AppImage"));
+        assert_eq!(
+            appimage(exe, Some("/tmp/.mount_kartaro".into()), file.clone()),
+            Some("/home/me/Kartaro.AppImage".into())
+        );
+        // The variables of another AppImage, for example an editor.
+        assert_eq!(appimage(exe, Some("/tmp/.mount_editor".into()), file.clone()), None);
+        assert_eq!(appimage(exe, Some("".into()), file), None);
+        assert_eq!(appimage(exe, None, None), None);
+        assert!(kartaro_exe().unwrap().is_absolute());
     }
 
     #[test]

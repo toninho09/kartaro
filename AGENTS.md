@@ -28,6 +28,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/service.rs` | All reads, writes and business rules. Start here. |
 | `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. |
 | `crates/core/src/db.rs` | Schema and migrations. |
+| `crates/core/src/backup.rs` | Daily copies of the database, restore. |
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
 | `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies. |
 | `crates/gui/src/app.rs` | GUI state, data and actions, header, toast. |

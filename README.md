@@ -24,7 +24,7 @@ One binary. One SQLite file. No server. The GUI and the agents read and write th
 - **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Gemini CLI, Pi and OpenCode connect with one command. No plugin.
 - **Made for code review.** The agent sends its commits. You read the diff in the task, write line notes, approve or ask for changes.
 
-Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS and Linux (Wayland and X11). On Linux there is no menu bar item, no Dock badge and no global shortcut.
+Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS and Linux (Wayland and X11). On Linux a tray icon replaces the menu bar item, and there is no Dock badge and no global shortcut.
 
 ## How it works
 
@@ -195,6 +195,14 @@ In a project with a linked repository, an agent can move a card to `Review` only
 
 ## Install
 
+### With Homebrew (macOS on Apple silicon)
+
+```sh
+brew install toninho09/tap/kartaro
+```
+
+Homebrew sets no quarantine flag on the binary, so no other step is necessary. The formula is in [homebrew-tap](https://github.com/toninho09/homebrew-tap).
+
 ### From a release
 
 Download `kartaro-<version>-aarch64-apple-darwin.tar.gz` from [Releases](https://github.com/toninho09/kartaro/releases) (macOS on Apple silicon). The binary has no Apple signature. Remove the quarantine flag before the first start:
@@ -213,6 +221,22 @@ tar -xzf kartaro-*-x86_64-unknown-linux-gnu.tar.gz
 mkdir -p ~/.local/bin
 mv kartaro-*-x86_64-unknown-linux-gnu/kartaro ~/.local/bin/   # or another folder in your PATH
 ```
+
+To show Kartaro in the app menu of the desktop, copy the desktop file and the icon of the same folder:
+
+```sh
+install -Dm644 kartaro-*-x86_64-unknown-linux-gnu/kartaro.desktop -t ~/.local/share/applications/
+install -Dm644 kartaro-*-x86_64-unknown-linux-gnu/kartaro.png -t ~/.local/share/icons/hicolor/512x512/apps/
+```
+
+Or download `kartaro-<version>-x86_64.AppImage`, which is one file with no installation:
+
+```sh
+chmod +x kartaro-*-x86_64.AppImage
+./kartaro-*-x86_64.AppImage             # also with commands, for example `connect`
+```
+
+On Arch Linux, put the `PKGBUILD` of the release in an empty folder and run `makepkg -si` there.
 
 The binary needs a Vulkan driver and the libraries `libxkbcommon-x11`, `libxcb`, `fontconfig` and `libwayland-client`. Most desktops have them.
 
@@ -343,6 +367,7 @@ kartaro log <id> "text"                   # adds a line to the work log
 kartaro code <id> [--commits <sha>...] [--branch <branch> --base <base>]   # send a code round for the review
 kartaro open <id>                         # opens the task dialog in the GUI; starts the GUI when it is not running
 kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]   # one line per event as the board changes
+kartaro restore [<name>]                 # list the daily backups, or put one back
 kartaro export [--json | --md]            # all projects and tasks, also archived
 
 kartaro project add <key> [--name "Name"]         # creates the project and links the current repository
