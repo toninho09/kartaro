@@ -278,6 +278,22 @@ CREATE TABLE runs (
 CREATE INDEX runs_task ON runs(task_id, id);
 CREATE UNIQUE INDEX runs_active ON runs(task_id) WHERE state IN ('queued', 'starting', 'running', 'waiting');
 "#,
+    // 26: the merge of the branch of a card (P-34).
+    r#"
+ALTER TABLE projects ADD COLUMN merge_prefs TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE merges (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id       INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    branch        TEXT NOT NULL,
+    branch_commit TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    merge_commit  TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    delete_branch INTEGER NOT NULL,
+    created_at    INTEGER NOT NULL
+);
+CREATE INDEX merges_task ON merges(task_id, id);
+"#,
 ];
 
 /// Returns the data directory: `$KARTARO_HOME` or `~/.kartaro`.

@@ -441,14 +441,14 @@ fn a_worktree_uses_the_branch_that_exists() {
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     assert!(worktree::remove(&repo).is_err());
-    assert!(worktree::ensure(&repo, &dir.join("trees"), "api", 1).is_err());
+    assert!(worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").is_err());
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "one"]);
-    let (folder, branch) = worktree::ensure(&repo, &dir.join("trees"), "api", 1).unwrap();
-    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1).unwrap(), (folder.clone(), branch.clone()));
+    let (folder, branch) = worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").unwrap();
+    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").unwrap(), (folder.clone(), branch.clone()));
     // The user deletes the folder: the next run gets it again, on the same branch.
     std::fs::remove_dir_all(&folder).unwrap();
-    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1).unwrap(), (folder.clone(), branch));
+    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").unwrap(), (folder.clone(), branch));
     assert!(folder.join(".git").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

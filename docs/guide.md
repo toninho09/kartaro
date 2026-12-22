@@ -137,7 +137,8 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 2. The diagram shows each agent in the column that starts it. Click "Author", select the agent and where it runs, then turn on its switch. If cards are ready, Kartaro shows how many agents start and asks you first.
 3. Turn on "Changes" to start the author again after "Request changes".
 4. Turn on "Reviewer" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Review rounds" to 1 or more.
-5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. You merge the branch.
+5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. "Base branch" is where new worktrees start.
+6. When you approve a card with a branch, select the target and the type of merge. With a conflict, nothing changes, and you can send the card back to the agent.
 
 A headless agent cannot ask you for permissions. Set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". For example: `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
 

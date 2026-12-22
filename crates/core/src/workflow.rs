@@ -106,6 +106,8 @@ pub struct Workflow {
     pub review_rounds: i64,
     /// The time the review rule was turned on. Cards that were in review before do not start.
     pub review_since: i64,
+    /// The branch that a new worktree starts at. Empty = the current branch of the repository.
+    pub base_branch: String,
 }
 
 impl Default for Workflow {
@@ -119,6 +121,7 @@ impl Default for Workflow {
             max_runs: 5,
             review_rounds: 0,
             review_since: 0,
+            base_branch: String::new(),
         }
     }
 }

@@ -149,6 +149,7 @@ impl KartaroApp {
 
     /// Reads the runs that the board shows. A new failure sends a notification.
     pub(super) fn reload_runs(&mut self) {
+        self.review_branches = self.svc.review_branches().unwrap_or_default();
         let Ok(runs) = self.svc.board_runs() else { return };
         let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
         if let Some(old) = self.failed_runs.replace(failed)

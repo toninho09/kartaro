@@ -10,11 +10,12 @@ use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::{Actor, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, RuleKind, Workflow};
+use kartaro_core::{Actor, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, RuleKind, Workflow, merge};
 
 use super::workflow_flow::{stage_icon, stage_name};
 use super::{choice, page, rows, setting_block, settings_group};
 use crate::app::KartaroApp;
+use crate::app::merge::branch_menu;
 use crate::theme;
 use crate::theme::px;
 
@@ -27,6 +28,8 @@ pub(in crate::app) struct WorkflowForm {
     /// The stage of the diagram that shows its options.
     pub selected: RuleKind,
     prompt_open: bool,
+    /// The branches of the repository, for the base of the worktrees.
+    branches: Vec<String>,
     /// The rule to turn on and the number of its cards. The user must confirm it.
     confirm: Option<(RuleKind, usize)>,
 }
@@ -40,6 +43,7 @@ impl WorkflowForm {
             prompts: RuleKind::ALL.map(|kind| input(kind.default_prompt())),
             selected: RuleKind::Work,
             prompt_open: false,
+            branches: Vec::new(),
             confirm: None,
         }
     }
@@ -59,7 +63,10 @@ impl KartaroApp {
     /// Puts the saved values in the fields, when Settings opens.
     pub(in crate::app) fn refresh_workflow_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reload_workflow();
+        let key = self.edited_project().map(|p| p.key.clone());
+        let repo = key.and_then(|key| self.svc.repo_path(&key).ok().flatten());
         let form = &mut self.workflow_form;
+        form.branches = repo.map(|repo| merge::targets(&repo)).unwrap_or_default();
         form.confirm = None;
         let wf = &form.saved;
         for kind in RuleKind::ALL {
@@ -298,7 +305,7 @@ impl KartaroApp {
                 "Worktrees",
                 Lucide::GitBranch,
                 Concurrency::Worktree,
-                "Each card has its own folder and branch. You merge the branch.",
+                "Each card has its own folder and branch. You merge it when you approve.",
             ),
         ];
         h_flex()
@@ -426,8 +433,33 @@ impl KartaroApp {
             },
         ];
         let steppers = steppers.map(|s| self.stepper(s, cx));
+        let base = (wf.concurrency == Concurrency::Worktree).then(|| {
+            let current = "The current branch of the repository";
+            let mut options = vec![(current.to_string(), String::new())];
+            options.extend(self.workflow_form.branches.iter().map(|b| (b.clone(), b.clone())));
+            let value = wf.base_branch.clone();
+            let label = if value.is_empty() { current.to_string() } else { value.clone() };
+            let menu = branch_menu(
+                "base-branch",
+                label,
+                options,
+                value,
+                |this, branch, cx| {
+                    this.change_workflow(|wf| wf.base_branch = branch, cx);
+                },
+                cx,
+            );
+            let text = "A new worktree starts here. A card waits until the code of its dependencies is here.";
+            setting_block("Base branch", Some(text), h_flex().child(menu), cx)
+        });
         let limits = rows(
-            [self.concurrency_cards(cx), h_flex().gap_4().py_3().items_start().children(steppers).into_any_element()],
+            [
+                Some(self.concurrency_cards(cx)),
+                base,
+                Some(h_flex().gap_4().py_3().items_start().children(steppers).into_any_element()),
+            ]
+            .into_iter()
+            .flatten(),
             cx,
         );
         groups.push(settings_group(Icon::new(Lucide::Gauge), "Limits", limits, cx));

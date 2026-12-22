@@ -25,6 +25,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/backup.rs` | Daily copies of the database and the restore (A-22). |
 | `crates/core/src/service.rs` | `Service`: all reads and writes. |
 | `crates/core/src/workflow.rs`, `service_workflow.rs` | Types and rules of the workflow (P-32). |
+| `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
 | `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow, git worktrees (P-33). |
 | `crates/core/src/filter.rs` | Search parser to SQL `WHERE` with parameters. |
 | `crates/core/src/repo.rs` | Directory → repository identities. |

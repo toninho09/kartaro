@@ -47,6 +47,7 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 | File | Covers |
 |---|---|
 | `crates/core/tests/service.rs` | Rules 1–7, concurrent claim (8 threads, one winner), owner rules, dependencies, events, `task_by_id`. |
+| `crates/core/tests/merge.rs` | Rule 20: merge, squash, conflict, base branch, deletion of the branch. |
 | `crates/core/tests/workflow.rs` | Rule 19: starts, limits, reviews, cancel, worktrees. |
 | `crates/core/tests/backup.rs` | Daily copies, restore with an open connection, damaged database. |
 | `crates/core/src/filter.rs` (unit) | Search parser. |

@@ -417,3 +417,15 @@ Builds with the `screenshot` feature can save a PNG of the window. GPUI draws th
 ## Start time
 
 `kartaro --timing` prints the time from process start to the first frame.
+
+## Merge dialog (P-34, G-108)
+
+`crates/gui/src/app/merge.rs`. "Approve" of a card with a branch is "Approve and merge…", in the task dialog and on the card. It opens a dialog:
+
+- The branch, the target (a menu of the local branches), and a summary: commits, files and lines, or the files with a conflict.
+- The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch" (on).
+- "Approve without merge" only moves the card. A drag to Done does the same.
+- With a conflict, the main button is "Ask the agent to fix".
+- A warning when the target is not the base of the next worktrees.
+
+Git runs on a background thread. The base branch is in Settings of the project → Workflow → Limits, when "Worktrees" is selected.

@@ -49,6 +49,7 @@ gpui_kit_assets::icon_assets!(
         Archive,
         Code,
         GitBranch,
+        GitMerge,
         Image,
         ArrowLeft,
         Bookmark,

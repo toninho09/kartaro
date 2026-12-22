@@ -147,5 +147,6 @@ No missing items.
 - Collapsed Done and Closed (G-50): 48 px strips in all projects and views; click opens, header click closes; session only; drag over expands and receives the drop.
 - Filter ranges (P-18): `a..b` inclusive on `created`, `updated`, `id`, `priority`, `comments`; open sides accepted; operator plus range is an error; date end covers the day.
 - Attachments (P-19): `attachments` table, `files/` copies, 10 MB limit, MCP `update_task attachments` and `delete_attachment`, GUI paste/drop inserts Markdown and shows thumbnails.
+- Merge of a card (P-34, G-108): `merge.rs`, table `merges` (migration 26), base branch of the worktrees.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.

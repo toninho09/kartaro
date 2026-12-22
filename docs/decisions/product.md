@@ -195,6 +195,12 @@
 
 ## P-33 — A git worktree for each card
 
-- **Date**: 2026-12-21 · **Status**: Accepted
+- **Date**: 2026-12-21 · **Status**: Changed (P-34 adds the merge and the deletion of the branch)
 - **Decision**: The concurrency of a project is one agent at a time (default), many agents in the same folder, or one worktree for each card. Kartaro makes the folder and the branch `kartaro/<key>-<number>`. In `done`, it removes the folder and keeps the branch; it does not merge and does not use `--force`. A card does not start while the branch of a dependency is not merged. Rule 10 of `AGENTS.md` (no worktrees) is for the development of Kartaro, not for this function.
 - **Reason**: Decision of the human (2026-12-21). Agents that work at the same time need separate folders. Without the merge check, an agent works without the code that it depends on.
+
+## P-34 — Merge of the branch when the human approves
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: A human can merge the branch of a card in review. The human selects the target and the type (merge commit or squash). A conflict changes nothing, and the human can send the card back to the agent. The branch is deleted by default. The workflow has a base branch for new worktrees. Kartaro does not push. This changes P-33: Kartaro now merges, and it deletes a branch when the human asks.
+- **Reason**: Decision of the human (2026-12-22). With worktrees, each approved card needed a merge by hand, and the next cards waited for it. `git merge-tree` finds a conflict before a file changes.

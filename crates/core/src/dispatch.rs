@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::config::{self, Config};
 use crate::run::{self, RunRequest};
-use crate::{Actor, Candidate, Concurrency, Error, Run, RunState, Service, worktree};
+use crate::{Actor, Candidate, Concurrency, Error, Run, RunState, Service, merge, worktree};
 
 /// The files of the runs: `<home>/runs`.
 pub struct Dispatcher {
@@ -76,7 +76,8 @@ impl Dispatcher {
             folder
         } else if candidate.concurrency == Concurrency::Worktree || run.branch.is_some() {
             let (key, number) = crate::parse_reference(&run.reference)?;
-            let (folder, branch) = worktree::ensure(&repo, &self.home.join("worktrees"), key, number)?;
+            let base = svc.workflow(&run.project)?.base_branch;
+            let (folder, branch) = worktree::ensure(&repo, &self.home.join("worktrees"), key, number, &base)?;
             svc.set_run_folder(run.id, &folder, Some(&branch))?;
             folder
         } else {
@@ -119,7 +120,7 @@ impl Dispatcher {
         Ok(program)
     }
 
-    /// Removes the worktrees of the finished cards. A worktree with changes stays, and the work
+    /// Removes the worktrees and the merged branches of the finished cards. A worktree with changes stays, and the work
     /// log of the card says so.
     fn clean_worktrees(&mut self, svc: &mut Service) -> Result<(), Error> {
         let list = svc.finished_worktrees()?;
@@ -140,6 +141,15 @@ impl Dispatcher {
                 self.kept.push(folder);
             }
         }
+        for old in svc.old_branches()? {
+            let Some(repo) = svc.repo_path(&old.project)? else { continue };
+            // The worktree stays for now, thus the branch stays too.
+            if merge::open_in(&repo, &old.branch).is_some() {
+                continue;
+            }
+            merge::delete_branch(&repo, &old.branch, &old.commit);
+            svc.close_old_branch(old.merge_id)?;
+        }
         Ok(())
     }
 }
@@ -147,12 +157,24 @@ impl Dispatcher {
 /// The cards that the workflow can start, with the branch check of the worktrees.
 pub fn queue(svc: &Service, key: &str) -> Result<Vec<Candidate>, Error> {
     let mut list = svc.run_candidates(key)?;
-    for c in list.iter_mut().filter(|c| c.blocked.is_none() && c.concurrency == Concurrency::Worktree) {
-        let cards = svc.finished_dependencies(c.task_id)?;
-        if !cards.is_empty()
-            && let Some(repo) = svc.repo_path(key)?
-        {
-            c.blocked = worktree::unmerged(&repo, &cards).map(|branch| format!("merge {branch} first"));
+    let ready = |c: &Candidate| c.blocked.is_none() && c.concurrency == Concurrency::Worktree;
+    if !list.iter().any(ready) {
+        return Ok(list);
+    }
+    let Some(repo) = svc.repo_path(key)? else { return Ok(list) };
+    let base = svc.workflow(key)?.base_branch;
+    let error = worktree::base_error(&repo, &base);
+    for c in list.iter_mut().filter(|c| ready(c)) {
+        c.blocked = error.clone();
+        if error.is_some() {
+            continue;
+        }
+        for (key, number) in svc.finished_dependencies(c.task_id)? {
+            let merge = svc.last_merge(&key, number)?;
+            if let Some(branch) = worktree::unmerged(&repo, &key, number, merge.as_ref(), &base) {
+                c.blocked = Some(format!("merge {branch} first"));
+                break;
+            }
         }
     }
     Ok(list)

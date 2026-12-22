@@ -9,6 +9,7 @@ pub mod db;
 pub mod diff;
 pub mod dispatch;
 pub mod filter;
+pub mod merge;
 pub mod model;
 pub mod repo;
 pub mod run;
@@ -17,7 +18,7 @@ pub mod workflow;
 pub mod worktree;
 
 pub use model::*;
-pub use service::{LEASE_SECS, Service};
+pub use service::{CardBranch, CardMerge, LEASE_SECS, OldBranch, Service};
 pub use workflow::{
     Candidate, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Rule, RuleKind, Run, RunState, Verdict, Workflow,
 };

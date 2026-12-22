@@ -14,6 +14,7 @@ mod filter_box;
 mod floating;
 mod header;
 mod inbox;
+mod merge;
 pub(crate) mod palette;
 mod prefs;
 mod projects;
@@ -45,7 +46,7 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::{
-    ActivityItem, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState, db, now,
+    ActivityItem, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState, db, now,
 };
 
 use crate::theme::px;
@@ -240,6 +241,9 @@ pub struct KartaroApp {
     board_runs: HashMap<i64, kartaro_core::Run>,
     /// Why the workflow does not start a card yet, by task ID.
     run_waiting: HashMap<i64, String>,
+    /// The cards in review that have a branch to merge (P-34).
+    review_branches: HashMap<i64, CardBranch>,
+    merge_form: Option<merge::MergeForm>,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
@@ -596,6 +600,8 @@ impl KartaroApp {
             workflow_form,
             board_runs: HashMap::new(),
             run_waiting: HashMap::new(),
+            review_branches: HashMap::new(),
+            merge_form: None,
             failed_runs: None,
             title_input,
             tags_input,

@@ -626,14 +626,18 @@ impl KartaroApp {
         let menu_reference = t.reference.clone();
         let prompts = self.task_prompts(&t.reference);
         let runnable = can_run(t);
-        let run_mark = self.run_mark(t.id, cx);
+        let marks = CardMarks {
+            unread: self.unread.contains(&t.id),
+            run: self.run_mark(t.id, cx),
+            branch: self.review_branches.contains_key(&t.id),
+        };
         div()
             .id(element_id)
             .h(px(CARD_H))
             .px(px(CARD_INSET))
             .pt(px(CARD_INSET))
             .pb(px(CARD_GAP - CARD_INSET))
-            .child(card(t, selected, in_selection, self.unread.contains(&t.id), run_mark, actions_group, cx))
+            .child(card(t, selected, in_selection, marks, actions_group, cx))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 this.board_focus.focus(window, cx);
                 let mods = e.modifiers();
@@ -741,17 +745,25 @@ fn hero_icon(icon: Icon) -> impl IntoElement {
     )
 }
 
+/// What the app knows about a card that is not in its `Task`.
+struct CardMarks {
+    unread: bool,
+    run: Option<gpui::AnyElement>,
+    /// The card has a branch to merge (P-34).
+    branch: bool,
+}
+
 /// One card: ID and priority, the title, then tags and the owner.
 /// A card in `review` has Approve and Request changes buttons (G-31).
 fn card(
     t: &Task,
     selected: bool,
     in_selection: bool,
-    unread: bool,
-    run_mark: Option<gpui::AnyElement>,
+    marks: CardMarks,
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
+    let CardMarks { unread, run: run_mark, branch } = marks;
     let muted = cx.theme().muted_foreground;
     let accent_color = cx.theme().accent;
     let theme_radius = cx.theme().radius;
@@ -896,11 +908,11 @@ fn card(
                     .icon(IconName::Check)
                     .ghost()
                     .xsmall()
-                    .tooltip("Approve")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .tooltip(if branch { "Approve and merge…" } else { "Approve" })
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let reference = approve.clone();
-                        this.move_task(&reference, Status::Done, None, cx);
+                        this.approve(&reference, window, cx);
                     })),
             )
             .child(

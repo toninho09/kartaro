@@ -238,6 +238,7 @@ impl Service {
                 return Err(Error::Invalid(format!("the {} rule needs an agent", kind.as_str())));
             }
         }
+        wf.base_branch = wf.base_branch.trim().into();
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
         let old = load_workflow(&tx, p.id)?;

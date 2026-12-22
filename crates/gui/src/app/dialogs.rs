@@ -148,6 +148,8 @@ pub(super) enum PendingDiscard {
     Switch(usize, usize),
     /// Close the dialog, then open the task dialog of the reference. It comes from the socket.
     OpenTask(String),
+    /// Open the merge dialog of the reference (P-34).
+    Merge(String),
     OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
     /// Open the "New card" dialog: the status and the parent of a subtask (P-30).
     NewCard(Status, Option<String>),
@@ -232,6 +234,7 @@ impl KartaroApp {
         self.project_subs.clear();
         self.confirm_delete = false;
         self.group_edit = None;
+        self.merge_form = None;
         self.delete_project = None;
         self.column_action = None;
         self.project_edit_key = None;
@@ -311,6 +314,10 @@ impl KartaroApp {
                 window.close_dialog(cx);
                 self.clear_dialog_state();
                 let _ = self.open_reference(&reference, window, cx);
+            }
+            PendingDiscard::Merge(reference) => {
+                self.clear_dialog_state();
+                self.open_merge(&reference, window, cx);
             }
             PendingDiscard::OpenDialog(open) => {
                 self.clear_dialog_state();

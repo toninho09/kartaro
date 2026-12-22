@@ -486,16 +486,17 @@ impl KartaroApp {
                 if t.status == Status::Review {
                     let approve_ref = t.reference.clone();
                     let changes_ref = t.reference.clone();
+                    let branch = self.review_branches.contains_key(&t.id);
                     actions = actions
                         .child(
                             Button::new("approve-task")
                                 .icon(IconName::Check)
-                                .label("Approve")
+                                .label(if branch { "Approve and merge…" } else { "Approve" })
                                 .primary()
                                 .small()
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let reference = approve_ref.clone();
-                                    this.approve_task(&reference, window, cx);
+                                    this.approve(&reference, window, cx);
                                 })),
                         )
                         .child(

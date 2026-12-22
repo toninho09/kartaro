@@ -192,7 +192,8 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | The card used all its runs since the last move by a human | `run limit (<n>/<max>); move the card to start again` |
 | All the slots are in use | `waits for a free slot` |
 | The project is at its WIP limit (`work` and `changes`) | `WIP limit (<doing>/<limit>)` |
-| Worktrees: the branch of a dependency is not in the `HEAD` of the repository | `merge kartaro/<key>-<number> first` |
+| Worktrees: the code of a dependency is not in the base branch | `merge <branch> first` |
+| Worktrees: the base branch was deleted | `the base branch <name> does not exist` |
 
 **States of a run**
 
@@ -214,9 +215,30 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Concurrency** (one choice for each project): one agent at a time (default), or many agents in the same folder, or one git worktree for each card. `max_parallel` (1 to 16, default 2) is the limit for the last two. `max_runs` is 1 to 100 (default 5). `review_rounds` is 0 to 20.
 
-**Worktrees** (P-33): the folder is `worktrees/<key>-<number>` in the data folder, and the branch is `kartaro/<key>-<number>`. A new branch starts at the `HEAD` of the repository. When the card is in `done` or `archived` and the process ended, Kartaro removes the folder and keeps the branch. Kartaro does not merge the branch. A folder with changes that have no commit stays, and the work log gets one line.
+**Worktrees** (P-33): the folder is `worktrees/<key>-<number>` in the data folder, and the branch is `kartaro/<key>-<number>`. A new branch starts at the base branch of the workflow (`base_branch`; empty = the `HEAD` of the repository). When the card is in `done` or `archived` and the process ended, Kartaro removes the folder. The branch stays, unless a merge asked for its deletion (rule 20). A folder with changes that have no commit stays, and the work log gets one line.
 
 Only a human changes the workflow, or starts and stops a run: `agents cannot change the workflow`, `agents cannot start or stop a run`.
+
+## 20. Merge of a card
+
+A card in `review` with a branch of the workflow can merge when a human approves it (P-34). `crates/core/src/merge.rs` runs git. `crates/core/src/service_merge.rs` has the rules.
+
+- The human selects the target branch and the type: a merge commit or a squash. The project keeps the last choice.
+- `git merge-tree` calculates the result with no change to a folder. It needs git 2.38 or newer. With a conflict, nothing changes.
+- When a folder has the target branch open, `git merge --ff-only` updates it there. Git refuses when it would replace a local change. Else only the branch moves. A target that moved at the same time gives an error, and the human tries again.
+- Kartaro does not push. The merge runs no commit hooks and does not sign the commit.
+- `finish_merge` saves the merge and moves the card to `done` in one transaction. When the code is already in the target, there is no new commit, and the card only goes to `done`. Thus the human can approve again after a crash.
+- After a conflict, the human can send the card to `todo` with a comment that lists the files. The `changes` rule then starts the agent.
+- The deletion of the branch occurs after the worktree goes away, and only when the branch has no newer commit.
+- A dependency is merged when its branch, or its saved merge commit, is in the base branch.
+- Undo does not revert a merge. A move to `done` in another way does not merge.
+
+| Cause | Error text |
+|---|---|
+| The card is not in `review` | `<id> is not in review` |
+| The card has an active run | `an agent still works on <id>` |
+| The worktree has changes with no commit | The dialog says so and does not merge. |
+| An agent merges | `agents cannot merge a card` |
 
 ## Other rules
 

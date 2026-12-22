@@ -50,7 +50,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-30 | 2026-12-21 | Accepted | Subtasks with one level; the parent waits on them; delete of the parent deletes them. |
 | P-31 | 2026-12-21 | Accepted | The status `closed` is now `archived`; migration 24; `config.toml` keeps an alias. |
 | P-32 | 2026-12-21 | Accepted | Workflow: a card that moves starts an agent; three rules for each project; `kartaro work`. |
-| P-33 | 2026-12-21 | Accepted | A git worktree and a branch for each card, as an option of the workflow. |
+| P-33 | 2026-12-21 | Changed | A git worktree and a branch for each card, as an option of the workflow. |
+| P-34 | 2026-12-22 | Accepted | Merge of the branch of a card when the human approves it. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -201,6 +202,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-105 | 2026-12-21 | Changed | The page Workflow is a diagram of the columns and the stages. |
 | G-106 | 2026-12-21 | Accepted | The diagram shows each agent in the column that starts it. |
 | G-107 | 2026-12-22 | Accepted | `app.rs` in smaller files. |
+| G-108 | 2026-12-22 | Accepted | Merge dialog. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
