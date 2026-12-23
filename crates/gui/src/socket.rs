@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use kartaro_core::gui_client::{self, Reply};
+use kartaro_core::journal::OrLog;
 use kartaro_core::platform::ipc::{self, Stream};
 
 /// The maximum length of a request line in bytes.
@@ -31,9 +32,10 @@ pub fn lock_instance() -> bool {
     static LOCK: OnceLock<File> = OnceLock::new();
     let path = kartaro_core::db::home_dir().join("gui.lock");
     if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir).or_log("socket.folder");
     }
-    let Ok(file) = OpenOptions::new().create(true).truncate(false).write(true).open(&path) else {
+    let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path);
+    let Some(file) = file.or_log("gui.lock") else {
         return true;
     };
     match file.try_lock() {
@@ -66,9 +68,9 @@ pub fn listen(tx: Sender<Request>) {
         return;
     }
     if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir).or_log("socket.folder");
     }
-    let Ok(listener) = ipc::bind(&path) else {
+    let Some(listener) = ipc::bind(&path).or_log("socket.bind") else {
         return;
     };
     std::thread::spawn(move || {

@@ -10,14 +10,15 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::config::{self, Config, RunMode};
+use crate::journal::{self, OrLog};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
 use crate::service::limit_text;
 use crate::session::{self, SessionOwner, Stores};
 use crate::workflow::open_text;
 use crate::{
-    Actor, AgentChoice, Candidate, Concurrency, Error, Run, RunState, ScheduleRun, ScheduleState, Service, merge,
-    merge_check, models, platform, quota, schedule, worktree,
+    Actor, AgentChoice, AgentSession, Candidate, Concurrency, Error, OldBranch, Run, RunState, ScheduleRun,
+    ScheduleState, Service, merge, merge_check, models, platform, quota, schedule, worktree,
 };
 
 /// The time between two looks at the old entries of `git stash`.
@@ -42,6 +43,27 @@ pub struct Dispatcher {
     stashes: Option<Instant>,
 }
 
+/// The result of `Dispatcher::tick`.
+#[derive(Default)]
+pub struct Tick {
+    /// The runs that started, also when there are errors.
+    pub started: Vec<TerminalStart>,
+    /// The parts of the step that failed.
+    pub errors: Vec<String>,
+}
+
+impl Tick {
+    /// The value of `result`. An error goes in the list and in the service log.
+    fn check<T>(&mut self, part: &str, name: &str, result: Result<T, Error>) -> Option<T> {
+        result
+            .inspect_err(|e| {
+                journal::error("dispatcher", name, format!("{part}: {e}"));
+                self.errors.push(format!("{part} {name}: {e}").replace(" :", ":"));
+            })
+            .ok()
+    }
+}
+
 /// A run that the caller opens in a terminal: the run and the program with its arguments.
 pub type TerminalStart = (Run, (String, Vec<String>));
 
@@ -51,65 +73,56 @@ impl Dispatcher {
     }
 
     /// One step: updates the runs, removes the worktrees of finished cards and starts the cards
-    /// that are ready. Returns the runs that started. The caller opens a terminal for each run
-    /// that is not headless.
-    pub fn tick(&mut self, svc: &mut Service, config: &Config) -> Result<Vec<TerminalStart>, Error> {
+    /// that are ready. The caller opens a terminal for each run that is not headless. An error stops
+    /// only its own part: the other projects continue (A-30).
+    pub fn tick(&mut self, svc: &mut Service, config: &Config) -> Tick {
+        let mut tick = Tick::default();
         let runs = runs_dir(&self.home);
-        svc.settle_runs(|id| alive(&runs, &run_stem(id)))?;
-        svc.settle_schedule_runs(|id| alive(&runs, &schedule_stem(id)))?;
-        for s in svc.unfinished_sessions()? {
-            let id = match s.owner {
-                SessionOwner::Run(id) => id,
-                SessionOwner::Task(_) => {
-                    if !run::session_alive(&runs, s.id, s.started_at) {
-                        session::finish(svc, &Stores::from_env(), &s, None)?;
-                    }
-                    continue;
-                }
-                SessionOwner::Schedule(id) => {
-                    if !alive(&runs, &schedule_stem(id)) {
-                        session::finish(svc, &Stores::from_env(), &s, None)?;
-                    }
-                    continue;
-                }
-                SessionOwner::Plan(_) => continue,
-            };
-            let run = svc.run(id)?;
-            let end = run.ended_at.filter(|end| *end >= s.started_at);
-            if !alive(&runs, &run_stem(id)) {
-                // The process died and did not save its end. The end of a failed run is the time
-                // when Kartaro saw it, not the end of the work.
-                let end = end.filter(|_| run.state != RunState::Failed);
-                session::finish(svc, &Stores::from_env(), &s, end)?;
-            } else if let Some(end) = end.filter(|end| *end > s.started_at) {
-                // The card is done and the CLI stays open in its terminal.
-                session::measure(svc, &Stores::from_env(), &s, end)?;
-            }
+        tick.check("runs", "", svc.settle_runs(|id| alive(&runs, &run_stem(id))));
+        tick.check("schedules", "", svc.settle_schedule_runs(|id| alive(&runs, &schedule_stem(id))));
+        for s in tick.check("conversations", "", svc.unfinished_sessions()).unwrap_or_default() {
+            tick.check("conversation", &s.id.to_string(), settle_session(svc, &runs, &s));
         }
         merge_check::recover(&self.home);
-        self.drop_stashes(svc, config)?;
-        self.clean_worktrees(svc)?;
-        svc.fire_due(crate::now(), &schedule::local_zone(), self.project.as_deref())?;
-        let mut started = Vec::new();
-        for project in svc.list_projects()? {
+        tick.check("stashes", "", self.drop_stashes(svc, config));
+        self.clean_worktrees(svc, &mut tick);
+        tick.check("schedules", "", svc.fire_due(crate::now(), &schedule::local_zone(), self.project.as_deref()));
+        for project in tick.check("projects", "", svc.list_projects()).unwrap_or_default() {
             if self.project.as_ref().is_some_and(|key| *key != project.key) {
                 continue;
             }
-            while let Some(run) = svc.claim_schedule_run(&project.key, config)? {
-                if let Err(e) = self.start_schedule(svc, config, &run) {
-                    svc.end_schedule_run(run.id, Some(&e.to_string()))?;
-                }
+            let result = self.start_project(svc, config, &project.key, &mut tick.started);
+            tick.check("project", &project.key, result);
+        }
+        tick
+    }
+
+    /// Starts the schedules and the cards of one project that are ready.
+    fn start_project(
+        &self,
+        svc: &mut Service,
+        config: &Config,
+        key: &str,
+        started: &mut Vec<TerminalStart>,
+    ) -> Result<(), Error> {
+        while let Some(run) = svc.claim_schedule_run(key, config)? {
+            if let Err(e) = self.start_schedule(svc, config, &run) {
+                journal::error("schedule.start", key, &e);
+                svc.end_schedule_run(run.id, Some(&e.to_string()))?;
             }
-            // Each start changes the slots, so the list is read again after it.
-            while let Some(candidate) = self.next(svc, &project.key, config)? {
-                let Some(run) = svc.claim_run(&candidate, config)? else { break };
-                match self.start(svc, config, &run, &candidate) {
-                    Ok(program) => started.push((svc.run(run.id)?, program)),
-                    Err(e) => svc.end_run(run.id, &e.to_string())?,
+        }
+        // Each start changes the slots, so the list is read again after it.
+        while let Some(candidate) = self.next(svc, key, config)? {
+            let Some(run) = svc.claim_run(&candidate, config)? else { break };
+            match self.start(svc, config, &run, &candidate) {
+                Ok(program) => started.push((svc.run(run.id)?, program)),
+                Err(e) => {
+                    journal::error("run.start", &run.reference, &e);
+                    svc.end_run(run.id, &e.to_string())?;
                 }
             }
         }
-        Ok(started)
+        Ok(())
     }
 
     /// The time until the next `tick`, when the database does not change before. The end of a process
@@ -269,8 +282,8 @@ impl Dispatcher {
 
     /// Removes the worktrees and the merged branches of the finished cards. A worktree with changes stays, and the work
     /// log of the card says so.
-    fn clean_worktrees(&mut self, svc: &mut Service) -> Result<(), Error> {
-        let list = svc.finished_worktrees()?;
+    fn clean_worktrees(&mut self, svc: &mut Service, tick: &mut Tick) {
+        let list = tick.check("worktrees", "", svc.finished_worktrees()).unwrap_or_default();
         let runs = runs_dir(&self.home);
         // The CLI of a finished card can still be open in its terminal.
         let busy: Vec<_> =
@@ -282,24 +295,68 @@ impl Dispatcher {
             }
             if let Err(e) = worktree::remove(&folder) {
                 let line = format!("the worktree {} stays: {e}", folder.display());
-                let logs = svc.task_detail(&reference)?.logs;
-                if !logs.iter().any(|l| l.body == line) {
-                    svc.add_log(&Actor::Human, &reference, &line)?;
-                }
+                journal::warn("worktree.remove", &reference, &line);
                 self.kept.push(folder);
+                tick.check("worktree", &reference, log_once(svc, &reference, &line));
             }
         }
-        for old in svc.old_branches()? {
-            let Some(repo) = svc.repo_path(&old.project)? else { continue };
-            // The worktree stays for now, thus the branch stays too.
-            if merge::open_in(&repo, &old.branch).is_some() {
-                continue;
-            }
-            merge::delete_branch(&repo, &old.branch, &old.commit);
-            svc.close_old_branch(old.merge_id)?;
+        for old in tick.check("branches", "", svc.old_branches()).unwrap_or_default() {
+            tick.check("branch", &old.branch, delete_old_branch(svc, &old));
         }
-        Ok(())
     }
+}
+
+/// Saves the end of a conversation whose process ended, or its use until now.
+fn settle_session(svc: &mut Service, runs: &Path, s: &AgentSession) -> Result<(), Error> {
+    let id = match s.owner {
+        SessionOwner::Run(id) => id,
+        SessionOwner::Task(_) => {
+            if !run::session_alive(runs, s.id, s.started_at) {
+                session::finish(svc, &Stores::from_env(), s, None)?;
+            }
+            return Ok(());
+        }
+        SessionOwner::Schedule(id) => {
+            if !alive(runs, &schedule_stem(id)) {
+                session::finish(svc, &Stores::from_env(), s, None)?;
+            }
+            return Ok(());
+        }
+        SessionOwner::Plan(_) => return Ok(()),
+    };
+    let run = svc.run(id)?;
+    let end = run.ended_at.filter(|end| *end >= s.started_at);
+    if !alive(runs, &run_stem(id)) {
+        // The process died and did not save its end. The end of a failed run is the time
+        // when Kartaro saw it, not the end of the work.
+        let end = end.filter(|_| run.state != RunState::Failed);
+        session::finish(svc, &Stores::from_env(), s, end)?;
+    } else if let Some(end) = end.filter(|end| *end > s.started_at) {
+        // The card is done and the CLI stays open in its terminal.
+        session::measure(svc, &Stores::from_env(), s, end)?;
+    }
+    Ok(())
+}
+
+/// Adds a line to the work log of a card when the line is not there.
+fn log_once(svc: &mut Service, reference: &str, line: &str) -> Result<(), Error> {
+    if !svc.task_detail(reference)?.logs.iter().any(|l| l.body == line) {
+        svc.add_log(&Actor::Human, reference, line)?;
+    }
+    Ok(())
+}
+
+/// Deletes a merged branch. A branch with a worktree stays for now.
+fn delete_old_branch(svc: &mut Service, old: &OldBranch) -> Result<(), Error> {
+    let Some(repo) = svc.repo_path(&old.project)? else { return Ok(()) };
+    if merge::open_in(&repo, &old.branch).is_some() {
+        return Ok(());
+    }
+    if !merge::delete_branch(&repo, &old.branch, &old.commit) {
+        // For example, the branch has a new commit.
+        journal::warn("branch.delete", &old.project, format!("{} stays", old.branch));
+    }
+    svc.close_old_branch(old.merge_id)
 }
 
 /// The cards that the workflow can start, with all the reasons why they wait. The open conversation of
@@ -467,7 +524,7 @@ fn stop_orphan_of(home: &Path, stem: &str) {
     let file = platform::script_path(&runs, stem);
     if let Some(pid) = agent_pid(&file) {
         run::stop_group(pid, stop_grace(home));
-        let _ = std::fs::remove_file(pid_file(&file));
+        journal::remove_file(&pid_file(&file));
     }
 }
 
@@ -563,6 +620,7 @@ fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<
                 .run(id)
                 .is_ok_and(|r| !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at)
     };
+    journal::info("agent.start", &run.reference, format!("{} ({}, run {id})", run.choice.text(), run.rule.as_str()));
     let before = log.as_deref().map_or(0, size);
     let result = run_script(
         &platform::script_path(&runs, &run_stem(id)),
@@ -573,6 +631,7 @@ fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<
         || stop_grace(home),
     );
     let output = log.as_deref().map(|log| failed_output(log, before, &result)).unwrap_or_default();
+    let ended = end_text(&result);
     let reason = match result {
         Ok(_) if timer.over() => timer.reason(),
         Ok(status) => match status.code() {
@@ -581,6 +640,7 @@ fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<
         },
         Err(e) => format!("cannot run the agent: {e}"),
     };
+    journal::info("agent.end", &run.reference, format!("run {id}: {ended}"));
     // Before the end of the run, so that "Continue" shows with the failure.
     if let Some(s) = svc.last_session(SessionOwner::Run(id))? {
         let end = svc.run(id)?.ended_at.filter(|end| *end >= s.started_at).unwrap_or_else(crate::now);
@@ -596,6 +656,11 @@ fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<
         }
     }
     svc.end_run_from(id, Some(run.started_at), &reason)
+}
+
+/// How the process of an agent ended, for the service log.
+fn end_text(result: &std::io::Result<ExitStatus>) -> String {
+    result.as_ref().map_or_else(|e| format!("cannot run: {e}"), ToString::to_string)
 }
 
 /// The ID of the last conversation. Some CLIs have it only after `session::finish`.
@@ -650,7 +715,7 @@ fn run_script(
     // The agent has its own process tree, so a cancel stops its children too.
     let mut child = platform::spawn_tree(&mut command)?;
     // Without the file, only the lock tells that the agent works.
-    let _ = std::fs::write(pid_file(script), child.id().to_string());
+    std::fs::write(pid_file(script), child.id().to_string()).or_log("agent.pid");
     let result = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
@@ -662,13 +727,13 @@ fn run_script(
         }
         std::thread::sleep(Duration::from_millis(500));
     };
-    let _ = std::fs::remove_file(pid_file(script));
+    journal::remove_file(&pid_file(script));
     result
 }
 
 /// The time that a cancelled agent has to end. The read is at the cancel, so a new value works at once.
 pub fn stop_grace(home: &Path) -> Duration {
-    config::load(home).unwrap_or_default().stop_grace()
+    config::load(home).or_log("config.load").unwrap_or_default().stop_grace()
 }
 
 /// Asks the process group of an agent to end, and kills it after `grace` (P-50). The shell of the
@@ -707,6 +772,7 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     let log = schedule_log_path(home, id);
     let timer = WorkTimer::new(work_limit(svc, &run.project)?);
     let cancelled = || timer.tick(|| false) || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
+    journal::info("agent.start", &run.project, format!("{} (schedule run {id})", run.choice.text()));
     let before = size(&log);
     let result = run_script(
         &platform::script_path(&runs, &stem),
@@ -717,6 +783,7 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
         || stop_grace(home),
     );
     let output = failed_output(&log, before, &result);
+    journal::info("agent.end", &run.project, format!("schedule run {id}: {}", end_text(&result)));
     let mut error = match result {
         Ok(_) if timer.over() => Some(timer.reason()),
         Ok(status) if status.success() => None,

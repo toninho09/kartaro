@@ -806,3 +806,10 @@
 - **Decision**: On Windows, Kartaro has a tray icon with the same dot, menu and commands as on Linux (G-101). `platform/tray.rs` has the common part. `platform/windows/tray_icon.rs` draws the icon with `Shell_NotifyIconW`, on its own thread. The same icon posts the notifications, without a sound. `PlaySoundW` plays the system sounds. The close button still quits the app.
 - **Reason**: The human asked for it (2026-12-22). A notification of the tray icon needs no installer and no app ID. The Windows API needs no new crate: `windows-sys` is in Kartaro already.
 - **Consequence**: After a click on a notification, Windows does not let Kartaro become the active app. The board opens in front of the other windows, but it does not have the keyboard until a click. Tested on a Windows 11 virtual machine (2026-12-22): the icon, the dot, the menu, the notifications and the three sounds.
+
+## G-128 — Page Log of Settings
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Settings has the page "Log" after "Storage". It shows the last 1,000 lines of the service log (A-29) with a filter by level and by text. It opens with the level "Info". The recorded level is on the same page.
+- **Reason**: The human asked to see the log in Settings, with levels to find a line (2026-12-22).
+- **Consequence**: The filter reads the full files, at most about 10 MB, on a background thread, and only when the file changed.

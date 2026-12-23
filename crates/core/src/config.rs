@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use crate::journal::Level;
 use crate::prompts::PromptKind;
 use serde::{Deserialize, Serialize};
 
@@ -444,6 +445,7 @@ impl Default for Config {
             merge_stash_days: default_merge_stash_days(),
             storage_limit_mb: default_storage_limit_mb(),
             cleanup_days: default_cleanup_days(),
+            log_level: Level::default(),
             gui: GuiConfig::default(),
             agent_prompts: HashMap::new(),
             prompts: BTreeMap::new(),
@@ -481,6 +483,9 @@ pub struct Config {
     /// The cleanup deletes the cards that are archived for more days (P-53).
     #[serde(default = "default_cleanup_days")]
     pub cleanup_days: u32,
+    /// The least important level in the service log (A-29).
+    #[serde(default)]
+    pub log_level: Level,
     #[serde(default)]
     pub gui: GuiConfig,
     /// The prompt per agent for "Copy prompt for". `{ref}` becomes the task reference (G-46).

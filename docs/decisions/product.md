@@ -385,6 +385,13 @@
 - **Reason**: Decision of the human (2026-12-22). A new agent does not know why the code is as it is.
 - **Consequence**: A text that the human did not send in the closed terminal is lost. A long conversation costs more tokens. Kartaro cannot close a terminal of another app, so the card waits.
 
+## P-62 — A time limit by default
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The time limit of a headless agent is 120 minutes by default. This changes P-57, where it was off. The budgets stay without a limit. A workflow that was saved without a limit keeps no limit (migration 42).
+- **Reason**: Decision of the human (2026-12-22). An agent that hangs must not work without an end in a project where the user did not think of a limit.
+- **Consequence**: A project that never saved its workflow gets the limit, also for its schedules. A longer task needs a higher value, or 0, in "Budget".
+
 ## P-63 — No own agent for the changes that continue the conversation
 
 - **Date**: 2026-12-22 · **Status**: Accepted

@@ -326,7 +326,7 @@ fn a_card_has_its_own_worktree() {
 
     // `true` is the process: this test starts no agent.
     let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, Some("api".into()));
-    let started = d.tick(&mut s, &config::Config::default()).unwrap();
+    let started = d.tick(&mut s, &config::Config::default()).started;
     assert_eq!(started.len(), 1);
     let run = s.run(started[0].0.id).unwrap();
     assert_eq!(run.branch.as_deref(), Some("kartaro/api-1"));
@@ -344,20 +344,20 @@ fn a_card_has_its_own_worktree() {
     git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
     std::fs::write(folder.join("left"), "x").unwrap();
     mv(&mut s, &Actor::Human, &a, Status::Done);
-    assert!(d.tick(&mut s, &config::Config::default()).unwrap().is_empty());
+    assert!(d.tick(&mut s, &config::Config::default()).started.is_empty());
     assert_eq!(
         dispatch::queue(&s, "api", &config::Config::default()).unwrap()[0].blocked.as_deref(),
         Some("merge kartaro/api-1 first")
     );
     // The folder has a file with no commit, so it stays and the log says so one time.
     assert!(folder.exists());
-    d.tick(&mut s, &config::Config::default()).unwrap();
+    assert!(d.tick(&mut s, &config::Config::default()).errors.is_empty());
     assert_eq!(s.task_detail(&a).unwrap().logs.len(), 1);
 
     std::fs::remove_file(folder.join("left")).unwrap();
     git(&repo, &["merge", "-q", "kartaro/api-1"]);
     let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
-    assert_eq!(d.tick(&mut s, &config::Config::default()).unwrap().len(), 1);
+    assert_eq!(d.tick(&mut s, &config::Config::default()).started.len(), 1);
     assert!(!folder.exists(), "the folder goes, the branch stays");
     git(&repo, &["rev-parse", "--verify", "kartaro/api-1"]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -392,11 +392,11 @@ fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     // Another project, or a caller with no terminals, starts nothing.
     s.create_project("web", "Web").unwrap();
     let mut other = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, Some("web".into()));
-    assert!(other.tick(&mut s, &config).unwrap().is_empty());
-    assert!(dispatcher(&dir, &nothing(), false).tick(&mut s, &config).unwrap().is_empty());
+    assert!(other.tick(&mut s, &config).started.is_empty());
+    assert!(dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.is_empty());
 
     let mut d = dispatcher(&dir, &nothing(), true);
-    let (run, program) = d.tick(&mut s, &config).unwrap().remove(0);
+    let (run, program) = d.tick(&mut s, &config).started.remove(0);
     assert_eq!(program, (nothing(), vec!["run-exec".to_string(), run.id.to_string()]));
     dispatch::exec(&mut s, &dir, run.id).unwrap();
     let ended = s.run(run.id).unwrap();
@@ -404,7 +404,7 @@ fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     assert!(ended.reason.contains("exit 3"), "{}", ended.reason);
 
     s.retry_run(&Actor::Human, run.id, false).unwrap();
-    let (again, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let (again, _) = d.tick(&mut s, &config).started.remove(0);
     assert_eq!((again.id, again.folder), (run.id, ended.folder));
     let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
     assert!(script.contains("Do api#1 my way You worked on this task before"), "{script}");
@@ -418,7 +418,7 @@ const CHILD: &str =
 #[test]
 fn a_cancel_stops_a_headless_agent_and_its_children() {
     let (dir, mut s, config) = with_agent("cancel", CHILD, true);
-    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).unwrap().remove(0);
+    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
     let home = dir.clone();
     let id = run.id;
     let process = std::thread::spawn(move || {
@@ -484,7 +484,7 @@ fn a_headless_run_keeps_its_slot_until_the_process_ends() {
 #[test]
 fn a_card_that_moves_before_the_start_does_not_start_the_agent() {
     let (dir, mut s, config) = with_agent("moved", "touch \"$(dirname \"$0\")/started\"\n", true);
-    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).unwrap().remove(0);
+    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
     mv(&mut s, &Actor::Human, "api#1", Status::Done);
     s.settle_runs(|_| true).unwrap();
     assert_eq!(state(&s, &run), RunState::Done);
@@ -496,7 +496,7 @@ fn a_card_that_moves_before_the_start_does_not_start_the_agent() {
 #[test]
 fn a_start_error_is_a_failed_run() {
     let (dir, mut s, config) = with_agent("error", "", true);
-    assert!(dispatcher(&dir, "/no/such/kartaro", false).tick(&mut s, &config).unwrap().is_empty());
+    assert!(dispatcher(&dir, "/no/such/kartaro", false).tick(&mut s, &config).started.is_empty());
     let run = s.board_runs().unwrap().remove(0);
     assert_eq!(run.state, RunState::Failed);
     assert!(run.reason.starts_with("cannot start the agent"), "{}", run.reason);
@@ -560,7 +560,7 @@ fn an_agent_continues_its_conversation() {
     let mut stores = session::Stores::from_env();
     stores.claude = dir.join("projects");
     let mut d = dispatcher(&dir, &nothing(), true);
-    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
     let owner = SessionOwner::Run(run.id);
     let script = || std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
     let first = s.last_session(owner).unwrap().unwrap();
@@ -577,7 +577,7 @@ fn an_agent_continues_its_conversation() {
 
     // "Continue" keeps the conversation and sends the short prompt.
     s.retry_run(&Actor::Human, run.id, false).unwrap();
-    d.tick(&mut s, &config).unwrap();
+    assert!(d.tick(&mut s, &config).errors.is_empty());
     assert!(script().contains(&format!("/no/claude --resume {} 'Continue your work on api#1", first.session)));
     assert!(!script().contains("do not have that conversation"));
     session::finish(&mut s, &stores, &first, None).unwrap();
@@ -587,13 +587,13 @@ fn an_agent_continues_its_conversation() {
     s.retry_run(&Actor::Human, run.id, false).unwrap();
     let old = config.clone();
     config.agent_commands.get_mut("claude").unwrap().terminal = "/no/claude -c {prompt}".into();
-    assert!(d.tick(&mut s, &config).unwrap().is_empty());
+    assert!(d.tick(&mut s, &config).started.is_empty());
     let failed = s.run(run.id).unwrap();
     assert!(failed.state == RunState::Failed && failed.reason.contains("start over"), "{}", failed.reason);
 
     // "Start over" makes a new conversation. One without a file cannot continue.
     s.retry_run(&Actor::Human, run.id, true).unwrap();
-    d.tick(&mut s, &old).unwrap();
+    assert!(d.tick(&mut s, &old).errors.is_empty());
     let second = s.last_session(owner).unwrap().unwrap();
     assert_ne!(second.session, first.session);
     assert!(script().contains(&format!("--session-id {}", second.session)));
@@ -608,10 +608,10 @@ fn an_agent_continues_its_conversation() {
 fn a_dead_process_does_not_lose_its_conversation() {
     let (dir, mut s, config) = with_agent("dead", "", false);
     let mut d = dispatcher(&dir, &nothing(), true);
-    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
     s.cancel_run(&Actor::Human, run.id).unwrap();
     assert_eq!(s.unfinished_sessions().unwrap().len(), 1);
-    d.tick(&mut s, &config).unwrap();
+    assert!(d.tick(&mut s, &config).errors.is_empty());
     assert!(s.unfinished_sessions().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -620,7 +620,7 @@ fn a_dead_process_does_not_lose_its_conversation() {
 fn the_time_of_a_run_counts_one_time() {
     let (dir, mut s, config) = with_agent("spent", "exit 0\n", false);
     let mut d = dispatcher(&dir, &nothing(), true);
-    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
     let owner = SessionOwner::Run(run.id);
     let stores = session::Stores::from_env();
     let open = s.last_session(owner).unwrap().unwrap();
@@ -638,7 +638,7 @@ fn the_time_of_a_run_counts_one_time() {
 
     // A second conversation of the same run adds to the use of the run. Its end is not known.
     s.retry_run(&Actor::Human, run.id, true).unwrap();
-    d.tick(&mut s, &config).unwrap();
+    assert!(d.tick(&mut s, &config).errors.is_empty());
     let again = s.last_session(owner).unwrap().unwrap();
     session::finish(&mut s, &stores, &again, None).unwrap();
     let spent = s.task_detail("api#1").unwrap().spent[&run.id];
@@ -906,7 +906,7 @@ impl Kept {
     }
 
     fn tick(&mut self) -> Option<Run> {
-        self.d.tick(&mut self.s, &self.config).unwrap().pop().map(|(run, _)| run)
+        self.d.tick(&mut self.s, &self.config).started.pop().map(|(run, _)| run)
     }
 
     fn script(&self, run: &Run) -> String {
@@ -1082,4 +1082,27 @@ fn the_changes_skip_the_reviewer_and_accept_run_agent() {
     assert!(k.script(&run).contains(&format!("--resume {}", own.session)), "{}", k.script(&run));
     assert!(k.s.task_conversation(run.task_id).unwrap().is_none());
     let _ = std::fs::remove_dir_all(&k.dir);
+}
+
+/// An error of one project stops neither the other projects nor the list of the runs that started (A-30).
+#[test]
+fn an_error_of_a_project_does_not_stop_the_others() {
+    let dir = temp("isolated");
+    let path = dir.join("kartaro.db");
+    let mut s = Service::open(&path).unwrap();
+    for key in ["a", "bad", "c"] {
+        s.create_project(key, key).unwrap();
+        s.link_repo(key, &format!("path:/{key}"), Some(&dir)).unwrap();
+        s.set_workflow(&Actor::Human, key, all_on()).unwrap();
+        s.create_task(&Actor::Human, key, NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    }
+    let conn = kartaro_core::db::open(&path).unwrap();
+    conn.execute("UPDATE projects SET workflow = 'bad' WHERE key = 'bad'", []).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    let step = d.tick(&mut s, &config::Config::default());
+    let started: Vec<_> = step.started.iter().map(|(run, _)| run.reference.as_str()).collect();
+    assert_eq!(started, ["a#1", "c#1"]);
+    assert_eq!(step.errors.len(), 1, "{:?}", step.errors);
+    assert!(step.errors[0].starts_with("project bad: the saved workflow is not valid"), "{:?}", step.errors);
+    let _ = std::fs::remove_dir_all(&dir);
 }

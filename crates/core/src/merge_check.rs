@@ -12,6 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crate::check::{self, CheckOutcome};
+use crate::journal::OrLog;
 use crate::merge::{self, MergeCheck, MergeKind, Merged};
 use crate::repo::run as git;
 use crate::{CardBranch, CheckCommand, Error};
@@ -215,9 +216,11 @@ pub(crate) fn recover(home: &Path) {
         if path.extension().is_none_or(|e| e != "lock") || entry.metadata().is_ok_and(|m| m.len() == 0) {
             continue;
         }
-        let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else { continue };
+        let Some(file) = OpenOptions::new().read(true).write(true).open(&path).or_log("merge.recover") else {
+            continue;
+        };
         if file.try_lock().is_ok() {
-            let _ = Lock { file, home: home.into(), name: String::new() }.recover();
+            Lock { file, home: home.into(), name: String::new() }.recover().or_log("merge.recover");
         }
     }
 }
@@ -225,7 +228,7 @@ pub(crate) fn recover(home: &Path) {
 /// Deletes the entries of `restore` in `git stash` that are older than `before`. The other entries
 /// are from the user and stay.
 pub(crate) fn drop_stashes(repo: &Path, before: i64) {
-    let list = git(repo, &["stash", "list", "--format=%H %ct %gs"]).unwrap_or_default();
+    let list = git(repo, &["stash", "list", "--format=%H %ct %gs"]).or_log("stash.list").unwrap_or_default();
     // The last entry first, so the numbers of the others do not change.
     for (i, line) in list.lines().enumerate().collect::<Vec<_>>().into_iter().rev() {
         let mut words = line.splitn(3, ' ');
@@ -236,7 +239,7 @@ pub(crate) fn drop_stashes(repo: &Path, before: i64) {
         // A new entry of the user moves the numbers.
         let entry = format!("stash@{{{i}}}");
         if git(repo, &["rev-parse", &entry]).is_ok_and(|now| now.trim() == sha) {
-            let _ = git(repo, &["stash", "drop", "-q", &entry]);
+            git(repo, &["stash", "drop", "-q", &entry]).or_log("stash.drop");
         }
     }
 }

@@ -23,7 +23,9 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/model.rs` | `Status`, `Actor`, `Project`, `Task`, `Comment`, `Event`, `NewTask`, `TaskUpdate`, ID and date helpers. |
 | `crates/core/src/db.rs` | Data folder, connection, PRAGMAs, migrations. |
 | `crates/core/src/backup.rs` | Daily copies of the database and the restore (A-22). |
-| `crates/core/src/service.rs` | `Service`: all reads and writes. |
+| `crates/core/src/service.rs` | `Service`: all reads and writes. This file has the tasks. |
+| `crates/core/src/service_project.rs`, `service_question.rs`, `service_attachment.rs`, `service_code.rs`, `service_comment.rs`, `service_event.rs` | The other parts of the board: projects, questions, attachments, code rounds, comments and work log, events. |
+| `crates/core/src/journal.rs` | The service log (A-29). |
 | `crates/core/src/workflow.rs`, `service_workflow.rs` | Types and rules of the workflow (P-32). |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Types and rules of the plans of agents (P-35). |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs: start, continue, find the ID (P-39). |
@@ -98,6 +100,26 @@ A future share mode can serve this feed over HTTP. No other change is necessary 
 
 The GUI and `kartaro mcp` make one copy of the database each day in `backups/` and keep 7 (A-22). A restore writes the copy in the live database and leaves one event, `database.restored`, with a `seq` above all cursors. So `events_since` returns `None` and each reader reads everything again. The copies do not contain `files/`.
 
+## Service log
+
+All the Kartaro processes write `logs/kartaro.log` in the data folder (A-29, `crates/core/src/journal.rs`). It is not in the database: it also has the errors of the database, and a line does not wake the processes that wait for a change. "Settings → Log" shows it (G-128).
+
+One line has the time, the level, the source (`gui`, `mcp` or `cli`), the process ID, the operation, the card or project, and the text, with a tab between them.
+
+| Level | Content |
+|---|---|
+| `error` | An operation failed, a message of an error in the board, a panic. |
+| `warn` | Something failed and Kartaro continued. A tool call that Kartaro refused. |
+| `info` | Each write (the kind of its event), the start and the end of a process and of an agent, the backup, the cleanup. |
+| `debug` | Each other tool call of an agent, with its time in ms. |
+
+- `log_level` in `config.toml` is the least important level that a process writes. The default is `debug`.
+- `Service::write` gives a transaction that writes its events in the log after the commit. A write that fails has no line.
+- The log has the references, the names of the agents and the searches. It does not have titles, descriptions, comments or prompts. The text of an error is in the log without a change.
+- A process writes the same warning or error at most one time each minute.
+- A file above 5 MB becomes `kartaro.old.log` and replaces the old one.
+- `kartaro doctor` writes no log.
+
 ## Change detection
 
 SQLite changes `PRAGMA data_version` when another connection commits. The check costs microseconds.
@@ -112,7 +134,7 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
   After its own writes, the GUI moves its cursor to `last_seq()`. So it does not notify the user about the user's own actions.
 - **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and wait for a change until the answer comes or the timeout ends. Other tools of the same server keep working.
 
-- **Dispatcher** (the GUI and `kartaro work`): one step after a change, at most one each second. Without a change, `Dispatcher::pause` gives the time to the next step: 5 s while an agent works or a card waits for one, else the time of the next schedule, 60 s at most. The GUI looks at this time each 5 s.
+- **Dispatcher** (the GUI and `kartaro work`): an error in one part of a step, for example in one project, does not stop the other parts (A-30). One step after a change, at most one each second. Without a change, `Dispatcher::pause` gives the time to the next step: 5 s while an agent works or a card waits for one, else the time of the next schedule, 60 s at most. The GUI looks at this time each 5 s.
 
 ## Concurrency
 
@@ -125,6 +147,8 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 `config.toml` is in the data folder (`~/.kartaro/` or `$KARTARO_HOME`). Code: `crates/core/src/config.rs`.
 
 ```toml
+log_level = "debug"                             # the least important level in the service log: error, warn, info or debug (A-29)
+
 [gui]
 theme = "system"                                # light, dark or system
 waiting_statuses = ["awaiting_human", "review"]  # the statuses that wait for the user

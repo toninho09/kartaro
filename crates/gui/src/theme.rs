@@ -63,6 +63,7 @@ gpui_kit_assets::icon_assets!(
         Layers,
         ListOrdered,
         FileText,
+        ScrollText,
         Wallet,
         GitCompare
     ]

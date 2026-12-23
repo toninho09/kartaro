@@ -10,6 +10,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Root, Sizable, h_flex, v_flex};
+use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, NewTask, Project, Status};
 
 use super::{Close, KartaroApp};
@@ -67,7 +68,7 @@ impl QuickAddWindow {
     fn new(app: WeakEntity<KartaroApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (projects, default_id) = app
             .update(cx, |app, _| {
-                let projects = app.svc.list_projects().unwrap_or_default();
+                let projects = app.svc.list_projects().or_log("read.list_projects").unwrap_or_default();
                 let current = app.project().map(|p| p.id);
                 let default = current
                     .filter(|id| projects.iter().any(|p| p.id == *id))

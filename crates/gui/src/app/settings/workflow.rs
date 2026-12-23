@@ -11,6 +11,7 @@ use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
+use kartaro_core::journal::OrLog;
 use kartaro_core::{
     Actor, AgentChoice, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow, merge,
 };
@@ -90,9 +91,9 @@ impl KartaroApp {
     /// Reads the workflow of the edited project.
     pub(in crate::app) fn reload_workflow(&mut self) {
         let key = self.edited_project().map(|p| p.key.clone());
-        let saved = key.as_ref().and_then(|key| self.svc.workflow(key).ok()).unwrap_or_default();
+        let saved = key.as_ref().and_then(|key| self.svc.workflow(key).or_log("read.workflow")).unwrap_or_default();
         self.workflow_form.saved = saved;
-        let cards = key.and_then(|key| self.svc.count_route_cards(&key).ok());
+        let cards = key.and_then(|key| self.svc.count_route_cards(&key).or_log("read.count_route_cards"));
         self.workflow_form.route_cards = cards.unwrap_or_default();
     }
 
@@ -100,7 +101,7 @@ impl KartaroApp {
     pub(in crate::app) fn refresh_workflow_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reload_workflow();
         let key = self.edited_project().map(|p| p.key.clone());
-        let repo = key.and_then(|key| self.svc.repo_path(&key).ok().flatten());
+        let repo = key.and_then(|key| self.svc.repo_path(&key).or_log("read.repo_path").flatten());
         let form = &mut self.workflow_form;
         form.branches = repo.map(|repo| merge::targets(&repo)).unwrap_or_default();
         form.confirm = None;

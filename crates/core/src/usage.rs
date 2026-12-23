@@ -11,6 +11,7 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::journal::OrLog;
 use crate::schedule;
 use crate::session::{Stores, open, opencode_table};
 
@@ -224,9 +225,9 @@ pub(crate) fn read(stores: &Stores, agent: &str, id: &str) -> Option<Usage> {
         "claude" => read_claude(&stores.file(agent, id)?),
         "pi" => read_pi(&stores.file(agent, id)?),
         "codex" => read_codex(&stores.file(agent, id)?),
-        "opencode" => read_opencode(&stores.opencode, id).ok()?,
+        "opencode" => read_opencode(&stores.opencode, id).or_log("usage.read")?,
         "gemini" => read_gemini(stores, id),
-        "agy" => read_agy(&stores.agy, id).ok()?,
+        "agy" => read_agy(&stores.agy, id).or_log("usage.read")?,
         _ => None,
     }
 }

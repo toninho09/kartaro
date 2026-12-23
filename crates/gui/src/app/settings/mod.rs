@@ -1,11 +1,12 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `budget`, `prompts`, `storage`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
+//! `agents`, `budget`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
 mod budget;
 mod general;
 mod lists;
+mod log;
 mod memory;
 mod project;
 mod prompts;
@@ -17,8 +18,10 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, SharedString, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
+use kartaro_core::journal::OrLog;
 
 pub(in crate::app) use agents::AgentRow;
+pub(in crate::app) use log::LogView;
 pub(in crate::app) use storage::StorageView;
 pub(in crate::app) use workflow::WorkflowForm;
 
@@ -41,6 +44,7 @@ pub(in crate::app) enum SettingsPage {
     Prompts,
     Terminals,
     Storage,
+    Log,
     Sidebar,
     Project,
     Workflow,
@@ -60,6 +64,7 @@ impl SettingsPage {
             Self::Prompts => "Prompts",
             Self::Terminals => "Terminals",
             Self::Storage => "Storage",
+            Self::Log => "Log",
             Self::Sidebar => "Sidebar",
             Self::Project => "Project",
             Self::Workflow => "Workflow",
@@ -79,6 +84,7 @@ impl SettingsPage {
             Self::Prompts => gpui_kit_assets::IconName::MessageSquare.into(),
             Self::Terminals => Icon::new(gpui_kit_assets::IconName::SquareTerminal),
             Self::Storage => Icon::new(gpui_kit_assets::IconName::Database),
+            Self::Log => Icon::new(gpui_kit_assets::IconName::ScrollText),
             Self::Sidebar => IconName::PanelLeft.into(),
             Self::Project => IconName::Folder.into(),
             Self::Workflow => Icon::new(gpui_kit_assets::IconName::Workflow),
@@ -98,7 +104,7 @@ impl KartaroApp {
         if self.project_edit_key.is_some() {
             return vec![Project, Workflow, Budget, Memory, Columns];
         }
-        let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Sidebar];
+        let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Log, Sidebar];
         if self.project().is_some() {
             pages.extend([Project, Workflow, Budget, Memory, Columns]);
         }
@@ -119,6 +125,7 @@ impl KartaroApp {
             SettingsPage::Prompts => self.render_prompts_page(cx),
             SettingsPage::Terminals => self.render_terminals_page(cx),
             SettingsPage::Storage => self.render_storage_page(cx),
+            SettingsPage::Log => self.render_log_page(cx),
             SettingsPage::Sidebar => self.render_sidebar_page(cx),
             SettingsPage::Project => self.render_project_page(cx),
             SettingsPage::Workflow => self.render_workflow_page(cx),
@@ -156,6 +163,9 @@ impl KartaroApp {
                         if p == SettingsPage::Storage {
                             this.refresh_storage(cx);
                         }
+                        if p == SettingsPage::Log {
+                            this.watch_log(cx);
+                        }
                         cx.notify();
                     })),
             );
@@ -184,7 +194,8 @@ impl KartaroApp {
     /// Reads the list of archived projects of the Settings dialog. `open_settings_dialog` and the
     /// reload (while the dialog is open) call it. Thus a render of the dialog reads no SQL.
     pub(in crate::app) fn reload_settings_lists(&mut self) {
-        self.archived_projects = self.svc.list_archived_projects().unwrap_or_default();
+        self.archived_projects =
+            self.svc.list_archived_projects().or_log("read.list_archived_projects").unwrap_or_default();
         self.reload_workflow();
         self.reload_memory();
     }

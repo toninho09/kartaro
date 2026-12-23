@@ -18,6 +18,7 @@ use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
+use kartaro_core::journal::{self, OrLog};
 use kartaro_core::platform;
 use kartaro_core::{AgentSession, SessionOwner};
 
@@ -54,7 +55,7 @@ impl KartaroApp {
     /// Opens a terminal with the login shell. It starts in the repo folder of the current
     /// project, else in the home folder.
     pub(super) fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let repo = self.project().and_then(|p| self.svc.repo_path(&p.key).ok().flatten());
+        let repo = self.project().and_then(|p| self.svc.repo_path(&p.key).or_log("read.repo_path").flatten());
         let cwd = repo.unwrap_or_else(|| platform::user_home().unwrap_or_else(platform::root_dir));
         let title = cwd.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Terminal".into());
         if let Some(id) = self.start_terminal(title, &cwd, None, None, cx) {
@@ -110,7 +111,7 @@ impl KartaroApp {
         let refs: Vec<String> = self.terminals.iter().filter_map(|t| t.read(cx).reference.clone()).collect();
         self.terminal_tasks.clear();
         for reference in refs {
-            if let Ok(t) = self.svc.task(&reference) {
+            if let Some(t) = journal::found("read.task", self.svc.task(&reference)) {
                 let expired = t.lease_at.is_some_and(|l| kartaro_core::lease_expired(l, now));
                 self.terminal_tasks.insert(reference, (t.status, expired, t.title));
             }

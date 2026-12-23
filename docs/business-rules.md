@@ -1,6 +1,6 @@
 # Business rules
 
-All rules are in `crates/core/src/service.rs`. The GUI and the MCP server do not check rules.
+All rules are in `crates/core/src/service.rs` and `service_*.rs`. The GUI and the MCP server do not check rules.
 An actor is `Actor::Human` or `Actor::Agent(name)`. The agent name is the MCP `clientInfo.name` (for example `claude-code`).
 `Actor::agent(name)` validates the name. It removes the spaces at the ends and keeps the case. The name has 1 to 64 bytes of
 letters, digits, `.`, `_` or `-`. `human` is the name of the human, in any case: an agent cannot use it.
@@ -243,7 +243,8 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 **Quiet agents and the time limit** (P-57).
 
 - A headless run of the workflow is quiet when its log, its conversation and its card have no write for `quiet_minutes` (`config.toml`, default 15, 0 = never). The board shows a mark and sends one notification. The run continues: a long build also looks quiet.
-- `max_minutes` of the workflow (0 = no limit, at most 1440) stops a headless agent of the workflow or of a schedule. The run fails with `stopped after <n> min (time limit)` and its slot is free.
+- `max_minutes` of the workflow (default 120, 0 = no limit, at most 1440) stops a headless agent of the workflow or of a schedule. The run fails with `stopped after <n> min (time limit)` and its slot is free.
+- A workflow that was saved before the default (P-62) and has no limit keeps no limit. A project that never saved its workflow gets the default, also for its schedules.
 - The time while the card is in `awaiting_human` does not count.
 
 **Conflicts between cards** (P-59). `crates/core/src/conflicts.rs`. In a project with worktrees, Kartaro compares the branches of the cards in `doing`, `awaiting_human` and `review`, at most each 30 s. A strong warning: git cannot merge the two branches. A weak warning: the cards change the same file, also with no commit. Nothing is blocked.
@@ -448,7 +449,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - **Events**: the last 5,000 stay. Then `VACUUM` gives the space of the database back.
 - The costs of a project stay (P-52). The deleted cards stay in the daily backups for up to 7 days. The files of the attachments are in no backup.
 
-**Limit**: `storage_limit_mb` in `config.toml`. When the data folder is larger, the board shows a message at its start and each day. It deletes nothing. The worktrees do not count: the cleanup cannot remove them.
+**Limit**: `storage_limit_mb` in `config.toml`. When the data folder is larger, the board shows a message at its start and each day. It deletes nothing. The worktrees do not count: the cleanup cannot remove them. The service log counts, and it limits its own size (A-29).
 
 ## Other rules
 

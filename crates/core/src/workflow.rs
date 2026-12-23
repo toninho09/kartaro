@@ -195,7 +195,7 @@ pub struct Workflow {
     /// The budget of the project for one day.
     pub day_cost_cents: i64,
     pub day_tokens: i64,
-    /// The time that a headless agent can work (P-57). 0 = no limit.
+    /// The time that a headless agent can work (P-57, P-62). 0 = no limit.
     pub max_minutes: i64,
     /// The time the review rule was turned on. Cards that were in review before do not start.
     pub review_since: i64,
@@ -221,7 +221,7 @@ impl Default for Workflow {
             card_tokens: 0,
             day_cost_cents: 0,
             day_tokens: 0,
-            max_minutes: 0,
+            max_minutes: 120,
             review_since: 0,
             base_branch: String::new(),
             routes: Vec::new(),

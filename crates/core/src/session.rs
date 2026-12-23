@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::config::{AgentOption, RunMode};
+use crate::journal::OrLog;
 use crate::workflow::AgentChoice;
 use crate::{Error, Service, models, platform};
 
@@ -468,8 +469,8 @@ impl Stores {
     fn find(&self, agent: &str, folder: &Path, since: i64, known: &[String]) -> Option<String> {
         let time = since..=since + FIND_SECS;
         let mut ids = match agent {
-            "opencode" => self.find_opencode(folder, &time).ok()?,
-            "agy" => self.find_agy(folder, &time).ok()?,
+            "opencode" => self.find_opencode(folder, &time).or_log("conversation.find")?,
+            "agy" => self.find_agy(folder, &time).or_log("conversation.find")?,
             "codex" => self.find_codex(folder, &time),
             _ => return None,
         };

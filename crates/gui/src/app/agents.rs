@@ -9,6 +9,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::journal::OrLog;
 use kartaro_core::run::HeadlessAgent;
 use kartaro_core::{
     AgentUsage, RuleKind, Run, RunState, ScheduleRun, ScheduleState, Status, Task, age, db, dispatch, lease_expired,
@@ -169,7 +170,7 @@ impl KartaroApp {
 
     /// Reads the data of the view. `reload_counts` calls it after the runs.
     pub(super) fn reload_agents(&mut self) {
-        self.agents_view.at_work = self.svc.agents_at_work().unwrap_or_default();
+        self.agents_view.at_work = self.svc.agents_at_work().or_log("read.agents_at_work").unwrap_or_default();
         if self.scope != Some(Scope::Agents) {
             return;
         }
@@ -177,10 +178,11 @@ impl KartaroApp {
             let _ = wake.try_send(());
         }
         let own: HashSet<i64> = self.board_runs.keys().copied().collect();
-        self.agents_view.recent = self.svc.recent_runs(RECENT + own.len()).unwrap_or_default();
+        self.agents_view.recent =
+            self.svc.recent_runs(RECENT + own.len()).or_log("read.recent_runs").unwrap_or_default();
         self.agents_view.recent.retain(|r| self.board_runs.get(&r.task_id).is_none_or(|b| b.id != r.id));
         self.agents_view.recent.truncate(RECENT);
-        let task = |id: i64| self.svc.task_by_id(id).ok().flatten();
+        let task = |id: i64| self.svc.task_by_id(id).or_log("read.task_by_id").flatten();
         let external = self.agents_view.at_work.iter().filter(|(id, _)| !own.contains(id));
         self.agents_view.external = external.take(EXTERNAL).filter_map(|(id, _)| task(*id)).collect();
         let mut queue: Vec<_> =
@@ -189,7 +191,9 @@ impl KartaroApp {
             (&a.project, a.effective_priority(), a.number).cmp(&(&b.project, b.effective_priority(), b.number))
         });
         self.agents_view.queue = queue;
-        let usage = |days: i64| self.svc.agent_usage(None, now() - days * 86_400).unwrap_or_default();
+        let usage = |days: i64| {
+            self.svc.agent_usage(None, now() - days * 86_400).or_log("read.agent_usage").unwrap_or_default()
+        };
         let (days, longest) = (USAGE_DAYS[self.agents_view.usage_range], USAGE_DAYS[1]);
         self.agents_view.usage = usage(days);
         self.agents_view.has_usage =

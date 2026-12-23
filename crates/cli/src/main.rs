@@ -6,9 +6,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::gui_client::{Reply, request};
+use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service, Spent, Status, TaskUpdate, backup,
     civil_time, config, connect, db, dispatch, doctor, parse_priority, repo, schedule, usage,
@@ -286,11 +287,29 @@ macro_rules! out {
 
 fn main() -> Result<()> {
     let started = Instant::now();
-    let cli = Cli::parse();
-    let path = db::default_db_path();
-    if let Ok(config) = kartaro_core::config::read(&db::home_dir()) {
-        kartaro_core::platform::use_shell(config.windows.shell);
+    let matches = Cli::command().get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let home = db::home_dir();
+    // The board shows an error of the config.
+    let config = config::read(&home).unwrap_or_default();
+    kartaro_core::platform::use_shell(config.windows.shell);
+    // The doctor changes nothing, so it writes no log.
+    if !matches!(cli.command, Some(Cmd::Doctor)) {
+        let source = match cli.command {
+            None => "gui",
+            Some(Cmd::Mcp) => "mcp",
+            Some(_) => "cli",
+        };
+        journal::init(&home, source, config.log_level);
+        journal::log_panics();
+        journal::info("start", "", matches.subcommand_name().unwrap_or("board"));
     }
+    start(cli, started).inspect_err(|e| journal::error("exit", "", format!("{e:#}")))
+}
+
+/// Runs the command. No command opens the board.
+fn start(cli: Cli, started: Instant) -> Result<()> {
+    let path = db::default_db_path();
     match cli.command {
         None => {
             if kartaro_core::platform::leave_console() {
@@ -324,7 +343,7 @@ fn main() -> Result<()> {
         Some(Cmd::Mcp) => {
             // The event table stays small also when only agents use the database (rule 7).
             let mut svc = Service::open(&path)?;
-            let _ = svc.prune_events();
+            svc.prune_events().or_log("events.prune");
             start_backups(path.clone());
             kartaro_mcp::serve_stdio(path)?
         }
@@ -360,6 +379,7 @@ fn start_backups(path: PathBuf) {
     std::thread::spawn(move || {
         loop {
             if let Err(e) = backup::daily(&path) {
+                journal::error("backup.daily", "", &e);
                 eprintln!("kartaro: the daily backup failed: {e}");
             }
             std::thread::sleep(Duration::from_secs(3600));
@@ -399,7 +419,9 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
     let mut enabled = false;
     for p in svc.list_projects()? {
         if project.as_ref().is_none_or(|key| *key == p.key) {
-            enabled |= svc.workflow(&p.key)?.enabled() || svc.schedules(&p.key)?.iter().any(|s| s.enabled);
+            // An error of one project does not stop the others (A-30). The step shows it.
+            enabled |= svc.workflow(&p.key).or_log("read.workflow").is_some_and(|wf| wf.enabled())
+                || svc.schedules(&p.key).or_log("read.schedules").is_some_and(|list| list.iter().any(|s| s.enabled));
         }
     }
     if !enabled {
@@ -409,18 +431,26 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
     loop {
         let version = svc.data_version()?;
         // An error of one step (for example a busy database) does not stop the command.
-        match config::load(&home).and_then(|config| dispatcher.tick(svc, &config)) {
-            Ok(started) => {
-                for (run, _) in started {
+        match config::load(&home) {
+            Ok(config) => {
+                let step = dispatcher.tick(svc, &config);
+                for e in step.errors {
+                    eprintln!("kartaro: {e}");
+                }
+                for (run, _) in step.started {
                     out!("{} {} started ({})", run.reference, run.choice.agent, run.rule.as_str());
                 }
             }
-            Err(e) => eprintln!("kartaro: {e}"),
+            Err(e) => {
+                journal::error("config.load", "", &e);
+                eprintln!("kartaro: {e}");
+            }
         }
         // One second collects the writes that come together.
         std::thread::sleep(Duration::from_secs(1));
-        let pause = dispatcher.pause(svc).unwrap_or(Duration::from_secs(5));
+        let pause = dispatcher.pause(svc).or_log("dispatcher.pause").unwrap_or(Duration::from_secs(5));
         if let Err(e) = svc.wait_change(&mut watch, version, Some(pause)) {
+            journal::error("watch.wait", "", &e);
             eprintln!("kartaro: {e}");
         }
     }

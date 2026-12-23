@@ -16,6 +16,7 @@ use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuIte
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::journal::OrLog;
 use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};
 
 use super::detail::{can_run, fill_task_menu};
@@ -741,7 +742,7 @@ fn column_menu(menu: PopupMenu, status: Status, weak: gpui::WeakEntity<KartaroAp
             let mut items = vec![(ColumnAction::Delete, app.columns[status.index()].len())];
             // The action ignores the search box, so the count ignores it too.
             if let Some(Scope::Project(id)) = app.scope {
-                let count = app.svc.count_tasks(Some(id), "status:archived").unwrap_or(0);
+                let count = app.svc.count_tasks(Some(id), "status:archived").or_log("read.count_tasks").unwrap_or(0);
                 items.push((ColumnAction::DeleteAll, count));
             }
             items

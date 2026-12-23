@@ -49,7 +49,7 @@ fn project(dir: &Path, repo: &Path, base: &str) -> (Service, dispatch::Dispatche
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
     s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
     let mut d = dispatch::Dispatcher::new(dir.to_path_buf(), platform::posix_program("true"), true, None);
-    let (run, _) = d.tick(&mut s, &config::Config::default()).unwrap().remove(0);
+    let (run, _) = d.tick(&mut s, &config::Config::default()).started.remove(0);
     let folder = PathBuf::from(run.folder.unwrap());
     let b = NewTask { title: "b".into(), waits_on: vec!["api#1".into()], ..Default::default() };
     s.create_task(&Actor::Human, "api", b).unwrap();
@@ -181,7 +181,7 @@ fn a_squash_finishes_the_card_and_starts_the_next() {
 
     // The branch is not in the history of `main`, but the saved merge is.
     assert_eq!(blocked(&s), None);
-    let started = d.tick(&mut s, &config::Config::default()).unwrap();
+    let started = d.tick(&mut s, &config::Config::default()).started;
     assert_eq!(started[0].0.reference, "api#2");
     assert!(!folder.exists());
     assert!(merge::branch_commit(&repo, "kartaro/api-1").is_none());
@@ -207,7 +207,7 @@ fn the_base_branch_decides_where_the_code_must_be() {
     // A new commit after the merge keeps the branch.
     commit(&folder, "a", "three\n");
     assert_eq!(blocked(&s).as_deref(), Some("merge kartaro/api-1 first"));
-    assert!(d.tick(&mut s, &config::Config::default()).unwrap().is_empty());
+    assert!(d.tick(&mut s, &config::Config::default()).started.is_empty());
     assert!(!folder.exists());
     assert!(merge::branch_commit(&repo, "kartaro/api-1").is_some());
     assert!(s.old_branches().unwrap().is_empty());
@@ -342,7 +342,7 @@ fn a_stop_and_a_crash_restore_the_worktree() {
     std::fs::write(dir.join("merges/api-1.lock"), state).unwrap();
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
-    d.tick(&mut s, &config::Config::default()).unwrap();
+    assert!(d.tick(&mut s, &config::Config::default()).errors.is_empty());
     assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
     assert!(git(&repo, &["stash", "list"]).contains("changes during the check of a merge"));
     assert_eq!(std::fs::read_to_string(dir.join("merges/api-1.lock")).unwrap(), "");
@@ -394,9 +394,7 @@ fn the_old_changes_of_a_check_go_away() {
     s.link_repo("api", "path:/nowhere", Some(&repo)).unwrap();
     let mut tick = |days| {
         let config = config::Config { merge_stash_days: days, ..Default::default() };
-        dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None)
-            .tick(&mut s, &config)
-            .unwrap();
+        dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None).tick(&mut s, &config);
         git(&repo, &["stash", "list", "--format=%gs"]).lines().count()
     };
     assert_eq!(tick(0), 4, "0 keeps all the entries");
@@ -417,7 +415,7 @@ fn cards_that_change_the_same_files_have_a_conflict() {
     let c = s.create_task(&Actor::Human, "api", NewTask { title: "c".into(), ..Default::default() }).unwrap();
     let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
     let config = config::Config::default();
-    let run = d.tick(&mut s, &config).unwrap().into_iter().find(|(r, _)| r.task_id == c.id).unwrap().0;
+    let run = d.tick(&mut s, &config).started.into_iter().find(|(r, _)| r.task_id == c.id).unwrap().0;
     let second = PathBuf::from(run.folder.unwrap());
     for r in ["api#1", "api#3"] {
         let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };

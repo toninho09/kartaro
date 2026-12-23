@@ -27,7 +27,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 
 | Path | Content |
 |---|---|
-| `crates/core/src/service.rs` | All reads, writes and business rules. Start here. |
+| `crates/core/src/service.rs` | All reads, writes and business rules. Start here: it has the tasks. `service_{project,question,attachment,code,comment,event}.rs` have the other parts of the board. |
+| `crates/core/src/journal.rs` | The service log: errors, warnings and operations. |
 | `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. |
 | `crates/core/src/db.rs` | Schema and migrations. |
 | `crates/core/src/backup.rs` | Daily copies of the database, restore. |
@@ -60,7 +61,7 @@ Read the doc for the area before you change it: `docs/business-rules.md`, `docs/
 
 ## Rules
 
-1. Put business rules only in `Service` (`crates/core/src/service.rs`, `service_workflow.rs`). The GUI, MCP and CLI only call `Service`.
+1. Put business rules only in `Service` (`crates/core/src/service.rs`, `service_*.rs`). The GUI, MCP and CLI only call `Service`.
 2. Each write is one `IMMEDIATE` transaction and records an event (`record(...)`).
 3. Do not edit old entries in `MIGRATIONS`. Add a new entry at the end.
 4. Each MCP reply has a short text (`crates/mcp/src/format.rs`) and the same data as structured content (`crates/mcp/src/output.rs`). When you change one, change the other (M-29).

@@ -15,6 +15,7 @@ use gpui_component::resizable::{h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::journal::OrLog;
 use kartaro_core::{
     Actor, AgentChoice, Attachment, CommentKind, Error, HUMAN, SessionOwner, Status, Step, Task, TaskDetail,
     TaskUpdate, age, now, size_text,
@@ -281,7 +282,7 @@ impl KartaroApp {
             session: Some(s.id),
         };
         let started = run::start(&request).inspect_err(|_| {
-            let _ = session::end(&mut self.svc, s.id);
+            session::end(&mut self.svc, s.id).or_log("conversation.end");
         })?;
         let program = kartaro_core::platform::script_program(&started.script);
         let agent = (task.project, Some(reference.to_string()));

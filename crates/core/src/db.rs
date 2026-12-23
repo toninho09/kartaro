@@ -516,6 +516,11 @@ ALTER TABLE code_rounds ADD COLUMN since_patch TEXT;
 ALTER TABLE comments ADD COLUMN resolved_at INTEGER;
 ALTER TABLE comments ADD COLUMN resolved_by TEXT;
 "#,
+    // 42: the time limit has a default (P-62). A workflow that was saved without a limit keeps no limit.
+    r#"
+UPDATE projects SET workflow = json_set(workflow, '$.max_minutes', 0)
+WHERE workflow <> '{}' AND CASE WHEN json_valid(workflow) THEN json_extract(workflow, '$.max_minutes') IS NULL END;
+"#,
 ];
 
 /// The version of the schema that this program writes.
@@ -633,6 +638,27 @@ mod tests {
         let q: Vec<crate::Question> = serde_json::from_str(data[1].as_deref().unwrap()).unwrap();
         assert!(q[0].options.is_empty());
         assert_eq!(data[2], None);
+    }
+
+    #[test]
+    fn migration_42_keeps_a_saved_workflow_without_a_limit() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..41] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 41).unwrap();
+        let saved = ["{}", r#"{"max_runs":3}"#, r#"{"max_minutes":30}"#, "bad"];
+        for (i, text) in saved.iter().enumerate() {
+            let sql = "INSERT INTO projects (key, name, position, workflow) VALUES (?1, 'x', ?1, ?2)";
+            conn.execute(sql, rusqlite::params![i as i64, text]).unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        let mut stmt = conn.prepare("SELECT workflow FROM projects ORDER BY id").unwrap();
+        let texts: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        let minutes: Vec<_> =
+            texts.iter().map(|t| serde_json::from_str::<crate::Workflow>(t).ok().map(|w| w.max_minutes)).collect();
+        assert_eq!(minutes, [Some(120), Some(0), Some(30), None]);
+        assert_eq!(serde_json::from_str::<crate::Workflow>(&texts[1]).unwrap().max_runs, 3);
     }
 
     #[test]

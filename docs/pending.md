@@ -73,6 +73,7 @@ No missing items.
 
 ## Done (for reference)
 
+- Service log (2026-12-22, A-29, G-128): `journal.rs`, `settings/log.rs`, `log_level`. Separate errors of the dispatcher (A-30), time limit of 120 minutes (P-62, migration 42), `service.rs` in smaller files.
 - Changes in the conversation of the author (2026-12-22, P-61): `Workflow.keep_conversation`, `Candidate.from`, `session::adopt`. The changes then have no agent of their own (P-63).
 - Shorter default prompts (2026-12-22, M-31).
 - Fewer MCP tools and small schemas (2026-12-22, M-30): 16 tools, `schema.rs`, a test of the size.

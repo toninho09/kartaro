@@ -145,6 +145,7 @@ impl KartaroApp {
                 setting_row("Database", Some("The cards, the comments and the diffs."), size(|u| u.database), cx),
                 setting_row("Attachments and images", None, size(|u| u.files), cx),
                 setting_row("Scripts and logs of the agents", None, size(|u| u.runs), cx),
+                setting_row("Service log", None, size(|u| u.logs), cx),
                 setting_row(
                     "Backups",
                     Some("Deleted cards stay in the backups for up to 7 days."),

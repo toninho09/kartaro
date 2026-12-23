@@ -9,6 +9,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::journal::OrLog;
 use kartaro_core::plan::{Change, stages};
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::{Actor, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status, plan};
@@ -137,7 +138,11 @@ impl KartaroApp {
             card_subs: Vec::new(),
             _plan_subs: [notes_sub, summary_sub],
             status: Status::Todo,
-            starts_agents: self.svc.workflow(&plan.project).is_ok_and(|wf| wf.rule(RuleKind::Work).enabled),
+            starts_agents: self
+                .svc
+                .workflow(&plan.project)
+                .or_log("read.workflow")
+                .is_some_and(|wf| wf.rule(RuleKind::Work).enabled),
             seen: 0,
             confirm_discard: false,
             focus: cx.focus_handle(),

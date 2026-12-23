@@ -32,6 +32,9 @@ impl KartaroApp {
 
     /// Shows a toast. `error` is `true` for an error and `false` for information.
     pub(super) fn toast(&mut self, text: SharedString, error: bool, cx: &mut Context<Self>) {
+        if error {
+            kartaro_core::journal::error("board", "", &text);
+        }
         self.message_id += 1;
         let id = self.message_id;
         self.message = Some((text, error));

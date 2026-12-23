@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
-use crate::{Error, civil_time, db, now};
+use crate::{Error, civil_time, db, journal, now};
 
 /// The number of daily copies that stay.
 pub const KEEP: usize = 7;
@@ -54,8 +54,9 @@ pub fn daily(db_path: &Path) -> Result<Option<PathBuf>, Error> {
     copy(db_path, &target)?;
     let names: Vec<String> = list(db_path)?.into_iter().filter(|name| name.starts_with(DAILY)).collect();
     for name in &names[..names.len().saturating_sub(KEEP)] {
-        let _ = std::fs::remove_file(dir(db_path).join(format!("{name}.db")));
+        journal::remove_file(&dir(db_path).join(format!("{name}.db")));
     }
+    journal::info("backup.daily", "", target.display());
     Ok(Some(target))
 }
 

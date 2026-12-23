@@ -10,20 +10,23 @@ mod schema;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use kartaro_core::gui_client;
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
     MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
     Verdict, WaitEnd, check, parse_priority, plan::MAX_SUMMARY_BYTES, repo,
 };
+use kartaro_core::{gui_client, journal};
 use output::{
     DecisionOut, DetailOut, FocusOut, MemoryOut, NoteSent, PlanOut, PlanSent, ProjectOut, ProjectsOut, Reply, TaskDone,
     TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
 };
 use rmcp::handler::server::common::schema_for_output;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolRequestParams, CallToolResponse, JsonObject};
+use rmcp::service::RequestContext;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
@@ -920,7 +923,45 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
     name = "kartaro",
     instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
 )]
-impl rmcp::ServerHandler for KartaroMcp {}
+impl rmcp::ServerHandler for KartaroMcp {
+    /// Runs a tool and writes the call in the service log (A-29).
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let (tool, target) = (format!("mcp.{}", request.name), call_target(request.arguments.as_ref()));
+        let agent = agent_name(&context.peer).unwrap_or_else(|_| "agent".into());
+        let start = Instant::now();
+        let result = schema::ROUTER.call(ToolCallContext::new(self, request, context)).await;
+        let failure = match &result {
+            Ok(CallToolResponse::Complete(r)) if r.is_error == Some(true) => Some(
+                r.content.iter().filter_map(|c| c.as_text()).map(|t| t.text.as_str()).collect::<Vec<_>>().join(" "),
+            ),
+            Ok(_) => None,
+            Err(e) => Some(e.to_string()),
+        };
+        match failure {
+            Some(e) => journal::warn(&tool, &target.0, format!("{agent}{}: {e}", target.1)),
+            None => {
+                journal::debug(&tool, &target.0, format!("{agent}{} ({} ms)", target.1, start.elapsed().as_millis()))
+            }
+        }
+        result
+    }
+}
+
+/// The card or the project of a call, and its search. The other arguments can have the text of a card,
+/// so they are not in the log.
+fn call_target(args: Option<&JsonObject>) -> (String, String) {
+    let text = |key: &str| args.and_then(|a| a.get(key)).and_then(|v| v.as_str()).unwrap_or_default();
+    let ids = args.and_then(|a| a.get("ids")).and_then(|v| v.as_array());
+    let ids = ids.map(|ids| ids.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(","));
+    let reference = [text("id").to_string(), ids.unwrap_or_default(), text("project").to_string()];
+    let query = text("query");
+    let query = if query.is_empty() { String::new() } else { format!(" query={query}") };
+    (reference.into_iter().find(|r| !r.is_empty()).unwrap_or_default(), query)
+}
 
 /// Runs the MCP server on stdin/stdout until the client closes it.
 pub fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {

@@ -7,6 +7,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, MAX_MEMORY_BYTES, Note};
 
 use super::KartaroApp;
@@ -40,13 +41,13 @@ impl MemoryForm {
 
 impl KartaroApp {
     pub(super) fn reload_pending_notes(&mut self) {
-        self.memory_form.pending = self.svc.pending_notes().unwrap_or_default();
+        self.memory_form.pending = self.svc.pending_notes().or_log("read.pending_notes").unwrap_or_default();
     }
 
     /// Reads the memory for the page of the settings.
     pub(super) fn reload_memory(&mut self) {
         let key = self.edited_project().map(|p| p.key.clone());
-        self.memory_form.notes = key.and_then(|key| self.svc.memory(&key).ok()).unwrap_or_default();
+        self.memory_form.notes = key.and_then(|key| self.svc.memory(&key).or_log("read.memory")).unwrap_or_default();
     }
 
     /// Empties the fields when the settings open.

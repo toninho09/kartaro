@@ -12,6 +12,7 @@ pub mod dispatch;
 pub mod doctor;
 pub mod filter;
 pub mod gui_client;
+pub mod journal;
 pub mod merge;
 pub mod merge_check;
 pub mod model;

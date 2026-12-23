@@ -324,7 +324,8 @@ fn with_agent(name: &str, body: &str) -> (PathBuf, Service, config::Config, i64)
 
 /// One step with an executable that does nothing. Returns the run that started.
 fn tick(dir: &Path, exe: &str, s: &mut Service, config: &config::Config, id: i64) -> ScheduleRun {
-    Dispatcher::new(dir.to_path_buf(), exe.into(), false, None).tick(s, config).unwrap();
+    let step = Dispatcher::new(dir.to_path_buf(), exe.into(), false, None).tick(s, config);
+    assert!(step.errors.is_empty(), "{:?}", step.errors);
     s.schedule_runs(id).unwrap().remove(0)
 }
 

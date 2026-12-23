@@ -7,6 +7,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 
 use super::{ACTIVE_RUNS, Service, all_task_files, record};
+use crate::journal::{self, OrLog};
 use crate::model::*;
 use crate::{Error, dispatch, now, platform, run};
 
@@ -19,6 +20,8 @@ pub struct StorageUse {
     pub database: u64,
     pub files: u64,
     pub runs: u64,
+    /// The service log (A-29).
+    pub logs: u64,
     pub backups: u64,
     /// The worktrees of the cards at work. The limit does not count them: the cleanup cannot remove them.
     pub worktrees: u64,
@@ -32,6 +35,7 @@ impl StorageUse {
             database: database.iter().filter_map(|f| home.join(f).metadata().ok()).map(|m| m.len()).sum(),
             files: folder_size(files),
             runs: folder_size(&dispatch::runs_dir(home)),
+            logs: folder_size(&journal::dir(home)),
             backups: folder_size(&home.join("backups")),
             worktrees: if worktrees { folder_size(&home.join("worktrees")) } else { 0 },
         }
@@ -39,7 +43,7 @@ impl StorageUse {
 
     /// The bytes that count for the limit.
     pub fn counted(&self) -> u64 {
-        self.database + self.files + self.runs + self.backups
+        self.database + self.files + self.runs + self.logs + self.backups
     }
 }
 
@@ -98,11 +102,12 @@ impl Service {
         }
         tx.commit()?;
         for file in &old.files {
-            let _ = std::fs::remove_file(file);
+            journal::remove_file(file);
         }
         self.prune_events()?;
         // The content is gone already. A busy database gets its space back at the next cleanup.
-        let _ = self.conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+        self.conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").or_log("cleanup.compact");
+        journal::info("cleanup", "", format!("{} cards, {} files, {} bytes", done.cards, done.files, done.bytes));
         Ok(done)
     }
 

@@ -13,6 +13,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::journal::OrLog;
 use kartaro_core::schedule::{local_text, local_zone};
 use kartaro_core::{
     Actor, RunState, Schedule, ScheduleAction, ScheduleRun, ScheduleState, Timing, age, db, dispatch, now,
@@ -99,16 +100,16 @@ impl KartaroApp {
     /// Reads the schedules. An agent that failed sends a notification.
     pub(in crate::app) fn reload_schedules(&mut self) {
         let project = self.project().map(|p| p.key.clone());
-        let list = project.and_then(|key| self.svc.schedules(&key).ok()).unwrap_or_default();
+        let list = project.and_then(|key| self.svc.schedules(&key).or_log("read.schedules")).unwrap_or_default();
         self.schedules.list = list
             .into_iter()
             .map(|s| {
-                let runs = self.svc.schedule_runs(s.id).unwrap_or_default();
+                let runs = self.svc.schedule_runs(s.id).or_log("read.schedule_runs").unwrap_or_default();
                 (s, runs)
             })
             .collect();
         self.fill_calendar();
-        let Ok(runs) = self.svc.open_schedule_runs() else { return };
+        let Some(runs) = self.svc.open_schedule_runs().or_log("read.open_schedule_runs") else { return };
         let failed = |r: &&ScheduleRun| r.state == ScheduleState::Failed;
         let ids = runs.iter().filter(failed).map(|r| r.id).collect();
         if let Some(old) = self.schedules.failed.replace(ids)
@@ -121,8 +122,10 @@ impl KartaroApp {
         let mut waiting: Vec<String> =
             runs.iter().filter(|r| r.state == ScheduleState::Queued).map(|r| r.project.clone()).collect();
         waiting.dedup();
-        self.schedules.blocked =
-            waiting.into_iter().filter_map(|key| Some((key.clone(), self.svc.schedule_blocked(&key).ok()??))).collect();
+        self.schedules.blocked = waiting
+            .into_iter()
+            .filter_map(|key| Some((key.clone(), self.svc.schedule_blocked(&key).or_log("read.schedule_blocked")??)))
+            .collect();
         self.schedules.runs = runs;
     }
 

@@ -1,0 +1,445 @@
+//! The projects: the list, the settings, the order and the repositories.
+
+use super::*;
+
+pub(super) fn clean_project_key(key: &str) -> Result<String, Error> {
+    let key = key.trim().to_lowercase();
+    if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(Error::Invalid("project key must use only a-z, 0-9, '-' and '_'".into()));
+    }
+    Ok(key)
+}
+
+pub(super) fn insert_project(tx: &Transaction, key: &str, name: &str) -> Result<i64, Error> {
+    let pos: f64 = tx.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM projects", [], |r| r.get(0))?;
+    tx.execute("INSERT INTO projects (key, name, position) VALUES (?1, ?2, ?3)", params![key, name, pos]).map_err(
+        |e| match e {
+            rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
+                Error::Invalid(format!("project '{key}' exists"))
+            }
+            e => e.into(),
+        },
+    )?;
+    Ok(tx.last_insert_rowid())
+}
+
+pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
+     (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
+     (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','archived')), \
+     p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s";
+
+pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
+    Ok(Project {
+        id: r.get(0)?,
+        key: r.get(1)?,
+        name: r.get(2)?,
+        agents_can_finish: r.get(3)?,
+        repos: r
+            .get::<_, Option<String>>(4)?
+            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+            .unwrap_or_default(),
+        open_tasks: r.get(5)?,
+        archived: r.get(6)?,
+        paused: r.get(7)?,
+        wip_limit: r.get(8)?,
+        icon: r.get(9)?,
+        color: r.get(10)?,
+        check_command: r.get(11)?,
+        check_timeout_s: r.get(12)?,
+    })
+}
+
+/// The project with the key `key`, with or without the archive.
+pub(super) fn find_project(conn: &Connection, key: &str) -> Result<Project, Error> {
+    // The keys are in lower case (create_project).
+    let key = key.trim().to_lowercase();
+    conn.query_row(&format!("SELECT {PROJECT_COLUMNS} FROM projects p WHERE p.key = ?1"), [&key], project_row)
+        .optional()?
+        .ok_or_else(|| Error::NotFound(format!("no project '{key}'")))
+}
+
+pub(super) fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Project>, Error> {
+    let where_sql = if include_archived { "" } else { "WHERE p.archived = 0" };
+    let sql = format!("SELECT {PROJECT_COLUMNS} FROM projects p {where_sql} ORDER BY p.position, p.id");
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map([], project_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// `true` when the project links to at least one repository.
+pub(super) fn is_linked(conn: &Connection, project_id: i64) -> Result<bool, Error> {
+    Ok(conn
+        .query_row("SELECT EXISTS (SELECT 1 FROM project_repos WHERE project_id = ?1)", [project_id], |r| r.get(0))?)
+}
+
+impl Service {
+    pub fn list_projects(&self) -> Result<Vec<Project>, Error> {
+        list_projects(&self.conn, false)
+    }
+
+    /// The archived projects, in board order. The Settings dialog shows them.
+    pub fn list_archived_projects(&self) -> Result<Vec<Project>, Error> {
+        Ok(list_projects(&self.conn, true)?.into_iter().filter(|p| p.archived).collect())
+    }
+
+    pub fn project(&self, key: &str) -> Result<Project, Error> {
+        find_project(&self.conn, key)
+    }
+
+    /// Creates a project. The key is short and used in task IDs (`api#12`).
+    pub fn create_project(&mut self, key: &str, name: &str) -> Result<Project, Error> {
+        let key = clean_project_key(key)?;
+        let name = name.trim();
+        let name = if name.is_empty() { key.as_str() } else { name };
+        let tx = self.write()?;
+        let id = insert_project(&tx, &key, name)?;
+        record(&tx, "project.created", id, None)?;
+        tx.commit()?;
+        self.project(&key)
+    }
+
+    /// Creates a project and links a repository identity in one transaction. `path` is the local
+    /// folder of the repo (A-21).
+    pub fn create_linked_project(
+        &mut self,
+        key: &str,
+        name: &str,
+        remote: &str,
+        path: Option<&Path>,
+    ) -> Result<(Project, String), Error> {
+        let key = clean_project_key(key)?;
+        let name = name.trim();
+        let name = if name.is_empty() { key.as_str() } else { name };
+        let id = repo::normalize_remote(remote);
+        if id.is_empty() {
+            return Err(Error::Invalid("the remote cannot be empty".into()));
+        }
+        let tx = self.write()?;
+        let linked: Option<i64> = tx
+            .query_row("SELECT project_id FROM project_repos WHERE remote = ?1", [&id], |row| row.get(0))
+            .optional()?;
+        if linked.is_some() {
+            return Err(Error::Forbidden(format!("{id} is already linked to another project")));
+        }
+        let project_id = insert_project(&tx, &key, name)?;
+        tx.execute(
+            "INSERT INTO project_repos (project_id, remote, path) VALUES (?1, ?2, ?3)",
+            params![project_id, id, path.map(|p| p.to_string_lossy().into_owned())],
+        )?;
+        record(&tx, "project.created", project_id, None)?;
+        record(&tx, "project.updated", project_id, None)?;
+        let project = find_project(&tx, &key)?;
+        tx.commit()?;
+        Ok((project, id))
+    }
+
+    pub fn set_agents_can_finish(&mut self, key: &str, value: bool) -> Result<(), Error> {
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET agents_can_finish = ?1 WHERE id = ?2", params![value, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Changes the name of a project. The key does not change.
+    pub fn rename_project(&mut self, key: &str, name: &str) -> Result<(), Error> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("project name cannot be empty".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET name = ?1 WHERE id = ?2", params![name, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Archives or unarchives a project. The tasks stay in the database.
+    pub fn archive_project(&mut self, key: &str, archived: bool) -> Result<(), Error> {
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET archived = ?1 WHERE id = ?2", params![archived, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Pauses or resumes the agents on the project. Only a human can do it (P-14).
+    pub fn set_paused(&mut self, actor: &Actor, key: &str, paused: bool) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot pause or resume a project".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET paused = ?1 WHERE id = ?2", params![paused, p.id])?;
+        record(&tx, "project.paused", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets the WIP limit for `doing` of the project. 0 = no limit. Only a human can do it (P-17).
+    pub fn set_wip_limit(&mut self, actor: &Actor, key: &str, limit: i64) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot change the WIP limit".into()));
+        }
+        if limit < 0 {
+            return Err(Error::Invalid("WIP limit cannot be negative".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET wip_limit = ?1 WHERE id = ?2", params![limit, p.id])?;
+        record(&tx, "project.wip_limit", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets the check of the project: the command that an agent move to review must pass, and its
+    /// time limit in seconds. An empty command removes the check. Only a human can do it (P-29).
+    pub fn set_check(&mut self, actor: &Actor, key: &str, command: &str, timeout_s: i64) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot change the check command".into()));
+        }
+        if !(1..=3600).contains(&timeout_s) {
+            return Err(Error::Invalid("the check time limit must be 1 to 3600 seconds".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute(
+            "UPDATE projects SET check_command = ?1, check_timeout_s = ?2 WHERE id = ?3",
+            params![command.trim(), timeout_s, p.id],
+        )?;
+        record(&tx, "project.check", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The check that this update must pass before it writes (P-29): the command and the time limit.
+    /// `None` when the actor is a human, the update does not move the task into `review`, the
+    /// project has no check command, or the update sends `none: true`.
+    pub fn check_for(
+        &self,
+        actor: &Actor,
+        reference: &str,
+        up: &TaskUpdate,
+    ) -> Result<Option<(String, Duration)>, Error> {
+        let task = find_task(&self.conn, reference)?;
+        needed_check(&self.conn, actor, &task, up)
+    }
+
+    /// Adds the report of a failed check to the work log of the task (P-29).
+    pub fn record_check_failure(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        outcome: &crate::check::CheckOutcome,
+    ) -> Result<(), Error> {
+        let mut text = outcome.report();
+        if text.len() > MAX_TEXT_BYTES {
+            // Keep the end of the output: the errors are usually there.
+            let mut cut = text.len() - MAX_TEXT_BYTES + 64;
+            while !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            text = format!("{}:\n…{}", outcome.summary(), &text[cut..]);
+        }
+        self.add_log(actor, reference, &text).map(|_| ())
+    }
+
+    /// Sets the icon of a project. An empty value gives the first letter. Returns an error
+    /// for a name that is not in `PROJECT_ICONS` (G-59).
+    pub fn set_project_icon(&mut self, key: &str, icon: &str) -> Result<(), Error> {
+        let icon = icon.trim();
+        if !icon.is_empty() && !crate::PROJECT_ICONS.contains(&icon) {
+            return Err(Error::Invalid(format!("unknown project icon '{icon}'")));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET icon = ?1 WHERE id = ?2", params![icon, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets the color of a project. An empty value gives the color from the key. Returns an
+    /// error for a value that is not in `PROJECT_COLORS` (G-62).
+    pub fn set_project_color(&mut self, key: &str, color: &str) -> Result<(), Error> {
+        let color = color.trim();
+        if !color.is_empty() && !crate::PROJECT_COLORS.contains(&color) {
+            return Err(Error::Invalid(format!("unknown project color '{color}'")));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET color = ?1 WHERE id = ?2", params![color, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Moves a project before the project `before`, or to the end when `before` is `None`.
+    /// Only the visible (not archived) projects count. The new position is the middle value
+    /// between the neighbours. When no value is free between them, the projects get new positions.
+    pub fn reorder_project(&mut self, key: &str, before: Option<&str>) -> Result<(), Error> {
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        if p.archived {
+            return Err(Error::Invalid(format!("project '{}' is archived", p.key)));
+        }
+        let visible: Vec<(i64, f64)> = {
+            let mut stmt = tx.prepare("SELECT id, position FROM projects WHERE archived = 0 ORDER BY position, id")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let visible: Vec<(i64, f64)> = visible.into_iter().filter(|(id, _)| *id != p.id).collect();
+        let position = match before {
+            Some(target) => {
+                let target_p = find_project(&tx, target)?;
+                if target_p.id == p.id {
+                    return Err(Error::Invalid("a project cannot go before itself".into()));
+                }
+                if target_p.archived {
+                    return Err(Error::Invalid(format!("project '{}' is archived", target_p.key)));
+                }
+                let i = visible.iter().position(|(id, _)| *id == target_p.id).unwrap_or(visible.len());
+                match (i.checked_sub(1).map(|j| visible[j].1), visible.get(i).map(|x| x.1)) {
+                    (Some(a), Some(b)) if a < (a + b) / 2. && (a + b) / 2. < b => (a + b) / 2.,
+                    (Some(_), Some(_)) => {
+                        for (n, (id, _)) in visible.iter().enumerate() {
+                            tx.execute("UPDATE projects SET position = ?1 WHERE id = ?2", params![n as f64, id])?;
+                        }
+                        i as f64 - 0.5
+                    }
+                    (None, Some(b)) => b - 1.,
+                    (Some(a), None) => a + 1.,
+                    (None, None) => 0.,
+                }
+            }
+            None => {
+                let max = visible.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
+                if max.is_finite() { max + 1. } else { 1. }
+            }
+        };
+        tx.execute("UPDATE projects SET position = ?1 WHERE id = ?2", params![position, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Deletes a project and its repositories. A project with tasks needs `force = true`.
+    /// Only a human can delete a project.
+    pub fn delete_project(&mut self, actor: &Actor, key: &str, force: bool) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot delete projects".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        let count: i64 = tx.query_row("SELECT count(*) FROM tasks WHERE project_id = ?1", [p.id], |r| r.get(0))?;
+        if count > 0 && !force {
+            return Err(Error::Invalid(format!("project '{}' has tasks; delete the tasks first", p.key)));
+        }
+        // The cascade removes the rows. The files go after the commit.
+        let files = task_files(&tx, "SELECT id FROM tasks WHERE project_id = ?1", p.id)?;
+        record(&tx, "project.deleted", p.id, None)?;
+        tx.execute("DELETE FROM projects WHERE id = ?1", [p.id])?;
+        tx.commit()?;
+        remove_files(&self.files, files);
+        Ok(())
+    }
+
+    /// Links a repository identity (git remote URL or `path:/dir`) to a project. `path` is the local
+    /// folder of the repo (A-21). A new link of a linked repo with a new path changes the path.
+    pub fn link_repo(&mut self, key: &str, remote: &str, path: Option<&Path>) -> Result<String, Error> {
+        let id = repo::normalize_remote(remote);
+        if id.is_empty() {
+            return Err(Error::Invalid("the remote cannot be empty".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        let linked: Option<i64> = tx
+            .query_row("SELECT project_id FROM project_repos WHERE remote = ?1", [&id], |row| row.get(0))
+            .optional()?;
+        if let Some(project_id) = linked {
+            if project_id != p.id {
+                return Err(Error::Forbidden(format!("{id} is already linked to another project")));
+            }
+            if let Some(path) = path {
+                let changed = tx.execute(
+                    "UPDATE project_repos SET path = ?1 WHERE remote = ?2 AND path IS NOT ?1",
+                    params![path.to_string_lossy(), id],
+                )?;
+                if changed > 0 {
+                    record(&tx, "project.updated", p.id, None)?;
+                    tx.commit()?;
+                }
+            }
+            return Ok(id);
+        }
+        tx.execute(
+            "INSERT INTO project_repos (project_id, remote, path) VALUES (?1, ?2, ?3)",
+            params![p.id, id, path.map(|p| p.to_string_lossy().into_owned())],
+        )?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Saves `dir` as the folder of its linked repo when the repo has no folder (A-21).
+    /// `kartaro mcp` calls it at start.
+    pub fn remember_repo_path(&mut self, dir: &Path) -> Result<(), Error> {
+        let ids = repo::identities(dir);
+        let tx = self.write()?;
+        for id in ids {
+            let row: Option<(i64, Option<String>)> = tx
+                .query_row("SELECT project_id, path FROM project_repos WHERE remote = ?1", [&id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+            if let Some((project_id, path)) = row {
+                if path.is_none() {
+                    tx.execute(
+                        "UPDATE project_repos SET path = ?1 WHERE remote = ?2",
+                        params![dir.to_string_lossy(), id],
+                    )?;
+                    record(&tx, "project.updated", project_id, None)?;
+                    tx.commit()?;
+                }
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// The first saved repo folder of the project that exists on disk (A-21).
+    pub fn repo_path(&self, key: &str) -> Result<Option<PathBuf>, Error> {
+        let p = find_project(&self.conn, key)?;
+        let paths: Vec<String> = column(
+            &self.conn,
+            "SELECT path FROM project_repos WHERE project_id = ?1 AND path IS NOT NULL ORDER BY rowid",
+            p.id,
+        )?;
+        Ok(paths.into_iter().map(PathBuf::from).find(|p| p.is_dir()))
+    }
+
+    /// Finds the project of a directory by its git remotes, then by its path.
+    pub fn resolve_project(&self, dir: &Path) -> Result<Option<Project>, Error> {
+        for id in repo::identities(dir) {
+            let key: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT p.key FROM project_repos r JOIN projects p ON p.id = r.project_id WHERE r.remote = ?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(key) = key {
+                return self.project(&key).map(Some);
+            }
+        }
+        Ok(None)
+    }
+}

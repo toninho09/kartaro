@@ -125,6 +125,7 @@ pub fn run(svc: Service, opts: RunOptions) {
         // Without the board window there is nothing to show, and the process must not stay.
         cx.spawn(async move |_| {
             if let Err(e) = opened.await {
+                kartaro_core::journal::error("window.open", "", format!("{e:#}"));
                 eprintln!("kartaro: cannot open the window: {e:#}");
                 std::process::exit(1);
             }

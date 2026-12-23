@@ -53,6 +53,7 @@ use gpui_component::WindowExt;
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
+use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
     ActivityItem, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState,
     TaskUpdate, db, now,
@@ -93,12 +94,14 @@ fn watch_database() -> (async_channel::Receiver<()>, async_channel::Receiver<()>
         let mut version = -1;
         while !board.is_closed() {
             if open.is_none() {
-                open = Service::open(&db::default_db_path()).ok().map(|svc| {
+                open = Service::open(&db::default_db_path()).or_log("watch.open").map(|svc| {
                     let watch = svc.watch();
                     (svc, watch)
                 });
             }
-            let seen = open.as_mut().and_then(|(svc, watch)| svc.wait_change(watch, version, Some(HEARTBEAT)).ok());
+            let seen = open
+                .as_mut()
+                .and_then(|(svc, watch)| svc.wait_change(watch, version, Some(HEARTBEAT)).or_log("watch.wait"));
             match seen {
                 Some(seen) => version = seen,
                 // The next turn opens the database again.
@@ -458,6 +461,7 @@ pub struct KartaroApp {
     /// The page that Settings shows (G-94).
     settings_page: settings::SettingsPage,
     storage: settings::StorageView,
+    log: settings::LogView,
     /// Open Settings again after the save of a dialog that the Sidebar page opened (G-94).
     settings_return: bool,
     terminal_font_input: Entity<InputState>,
@@ -543,6 +547,7 @@ impl KartaroApp {
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
         let custom_agent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example aider"));
         let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let log_search = cx.new(|cx| InputState::new(window, cx).placeholder("Card, operation or text"));
         let terminal_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
         let terminal_idle_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
@@ -576,6 +581,11 @@ impl KartaroApp {
                 InputEvent::Focus => this.update_suggestions(cx),
                 InputEvent::Blur => this.clear_suggestions(cx),
                 _ => {}
+            }),
+            cx.subscribe_in(&log_search, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    this.watch_log(cx);
+                }
             }),
             cx.subscribe_in(&archive_search, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {
@@ -795,6 +805,7 @@ impl KartaroApp {
             project_edit_key: None,
             settings_page: settings::SettingsPage::General,
             storage: settings::StorageView::default(),
+            log: settings::LogView::new(log_search),
             settings_return: false,
             terminal_font_input,
             terminal_idle_input,
@@ -830,9 +841,9 @@ impl KartaroApp {
         if let Some(e) = config_error {
             app.error(e, cx);
         }
-        let _ = app.svc.prune_events();
-        app.data_version = app.svc.data_version().unwrap_or(0);
-        app.cursor_seq = app.svc.last_seq().unwrap_or(0);
+        app.svc.prune_events().or_log("events.prune");
+        app.data_version = app.svc.data_version().or_log("read.data_version").unwrap_or(0);
+        app.cursor_seq = app.svc.last_seq().or_log("read.last_seq").unwrap_or(0);
         if let Some(key) = &opts.project {
             app.scope = app.projects_by_key(key, cx);
         }
@@ -881,6 +892,10 @@ impl KartaroApp {
                 "settings-agents" => this.open_settings_agents(window, cx),
                 "settings-storage" => {
                     this.settings_page = settings::SettingsPage::Storage;
+                    this.open_settings(window, cx);
+                }
+                "settings-log" => {
+                    this.settings_page = settings::SettingsPage::Log;
                     this.open_settings(window, cx);
                 }
                 "workflow" | "budget" => {
@@ -1078,7 +1093,9 @@ impl KartaroApp {
         cx.on_keyboard_layout_change(move |cx| {
             if let Some(view) = view.upgrade() {
                 let shortcut = view.read(cx).config.gui.quick_add_shortcut();
-                let _ = crate::menubar::set_quick_add(shortcut.as_deref());
+                if !crate::menubar::set_quick_add(shortcut.as_deref()) {
+                    journal::warn("shortcut", "", "cannot set the shortcut of Quick add");
+                }
             }
         })
         .detach();
@@ -1095,7 +1112,7 @@ impl KartaroApp {
     // platform-check: allow. Only `answer_window` uses it.
     #[cfg(target_os = "macos")]
     pub(super) fn detail_of(&self, reference: &str) -> Option<TaskDetail> {
-        self.svc.task_detail(reference).ok()
+        journal::found("read.task_detail", self.svc.task_detail(reference))
     }
 
     /// Opens the task dialog of `reference`. `Err` gives the text for the error toast.
@@ -1208,7 +1225,7 @@ impl KartaroApp {
             self.config.gui.last_view = Some(view);
         }
         if let Err(e) = config::save(&db::home_dir(), &self.config) {
-            eprintln!("kartaro: cannot save the window state: {e}");
+            journal::warn("window.save", "", e);
         }
     }
 

@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::Root;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::journal;
 use kartaro_core::{TaskDetail, age, now};
 
 use super::{Close, KartaroApp, avatar, owner_chip, tooltip_text};
@@ -82,14 +83,16 @@ impl FloatingWindow {
             });
         })
         .detach();
-        let detail = app.update(cx, |app, _| app.svc.task_detail(&reference).ok()).ok().flatten();
+        let detail =
+            app.update(cx, |app, _| journal::found("read.task_detail", app.svc.task_detail(&reference))).ok().flatten();
         Self { app, reference, detail, focus }
     }
 
     /// Reads the card again. `KartaroApp::reload` calls it with each sync of the board and after
     /// each write of the GUI: a write of this connection does not change `data_version`.
     pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
-        let detail = self.app.update(cx, |app, _| app.svc.task_detail(&self.reference).ok());
+        let detail =
+            self.app.update(cx, |app, _| journal::found("read.task_detail", app.svc.task_detail(&self.reference)));
         self.detail = detail.ok().flatten();
         cx.notify();
     }

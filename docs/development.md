@@ -66,6 +66,7 @@ The job `windows` of the CI runs `make check` and gives a debug `kartaro.exe` as
 | `crates/core/tests/merge.rs` | Rule 20: merge, squash, conflict, base branch, deletion of the branch. |
 | `crates/core/tests/workflow.rs` | Rule 19: starts, limits, reviews, cancel, worktrees. |
 | `crates/core/tests/backup.rs` | Daily copies, restore with an open connection, damaged database. |
+| `crates/core/tests/journal.rs`, `crates/mcp/tests/journal.rs` | The service log of a process: writes, errors, panics, tool calls, no text of a card. |
 | `crates/core/src/filter.rs` (unit) | Search parser. |
 | `crates/core/src/repo.rs` (unit) | Remote normalization. |
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |

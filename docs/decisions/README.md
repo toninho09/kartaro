@@ -74,11 +74,12 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-54 | 2026-12-22 | Accepted | Search: `OR` between two terms, ages, `cost:` and `run:`. |
 | P-55 | 2026-12-22 | Accepted | Budget of a card and of a day; no new agent starts at the limit. |
 | P-56 | 2026-12-22 | Accepted | A run waits for the usage limit of its CLI and continues after the reset. |
-| P-57 | 2026-12-22 | Accepted | Warning for a quiet agent, and a time limit that is off by default. |
+| P-57 | 2026-12-22 | Accepted | Warning for a quiet agent, and a time limit that is off by default. The default changed in P-62. |
 | P-58 | 2026-12-22 | Accepted | Changes since the last code round, and line notes that can be resolved. |
 | P-59 | 2026-12-22 | Accepted | Warning of conflicts between the cards with worktrees. |
 | P-60 | 2026-12-22 | Accepted | Usage limits, tokens and "Continue" for the other CLIs. |
 | P-61 | 2026-12-22 | Accepted | Option: the changes after a review go to the conversation of the author. |
+| P-62 | 2026-12-22 | Accepted | The time limit of a headless agent is 120 minutes by default. Changes P-57. |
 | P-63 | 2026-12-22 | Accepted | The changes have no agent of their own when they continue the conversation. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
@@ -139,6 +140,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-26 | 2026-12-22 | Accepted | Review fixes in core: restore with the last IDs, safe write of the agent configs, the last merge decides the branch, cleanup with an open parent. |
 | A-27 | 2026-12-22 | Accepted | The code for one operating system is only in the `platform` modules of core and GUI; `make platform-check` checks it. |
 | A-28 | 2026-12-22 | Accepted | Windows: the user selects Git Bash or PowerShell 7, a stop is immediate, the GUI socket stays a Unix socket. |
+| A-29 | 2026-12-22 | Accepted | The service log is a text file with levels, without the text of the cards. |
+| A-30 | 2026-12-22 | Accepted | An error of one part of the dispatcher does not stop the other parts. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -264,6 +267,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-125 | 2026-12-22 | Accepted | Review fixes in the GUI: web links only in the Markdown, column confirmations on the confirmed cards, merge dialog with git reads in the background, project move in its section. |
 | G-126 | 2026-12-22 | Accepted | `--open` targets `agents`, `plan-page` and `plan-progress` for the screenshots of the team in the README. |
 | G-127 | 2026-12-22 | Accepted | Windows has the tray icon of Linux. The icon posts the notifications, and the system plays the sounds. |
+| G-128 | 2026-12-22 | Accepted | Page Log of Settings. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

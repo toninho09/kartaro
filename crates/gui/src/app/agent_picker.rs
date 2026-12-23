@@ -12,6 +12,7 @@ use gpui_component::popover::Popover;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::{AgentOption, RunMode};
+use kartaro_core::journal::OrLog;
 use kartaro_core::{AgentChoice, models, session};
 
 use super::KartaroApp;
@@ -380,7 +381,7 @@ impl Render for AgentPicker {
 impl KartaroApp {
     /// The folder where a CLI looks for the profiles of a project.
     fn profile_folder(&self, project: Option<&str>) -> Option<PathBuf> {
-        let repo = project.and_then(|key| self.svc.repo_path(key).ok().flatten());
+        let repo = project.and_then(|key| self.svc.repo_path(key).or_log("read.repo_path").flatten());
         repo.or_else(|| std::env::var_os("HOME").map(PathBuf::from))
     }
 

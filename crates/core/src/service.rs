@@ -17,18 +17,27 @@ use crate::watch::Watch;
 use crate::workflow::AgentChoice;
 use crate::{Error, db, repo};
 
-/// Number of events to keep.
-const EVENT_RETENTION: i64 = 5_000;
-
 /// The time without a signal from the owner agent before the lease expires (2 hours).
 pub const LEASE_SECS: i64 = 7_200;
 
+#[path = "service_attachment.rs"]
+mod service_attachment;
+#[path = "service_code.rs"]
+mod service_code;
+#[path = "service_comment.rs"]
+mod service_comment;
+#[path = "service_event.rs"]
+mod service_event;
 #[path = "service_memory.rs"]
 mod service_memory;
 #[path = "service_merge.rs"]
 mod service_merge;
 #[path = "service_plan.rs"]
 mod service_plan;
+#[path = "service_project.rs"]
+mod service_project;
+#[path = "service_question.rs"]
+mod service_question;
 #[path = "service_schedule.rs"]
 mod service_schedule;
 #[path = "service_session.rs"]
@@ -37,8 +46,14 @@ mod service_session;
 mod service_storage;
 #[path = "service_workflow.rs"]
 mod service_workflow;
+pub(crate) use service_attachment::guess_mime;
+use service_attachment::*;
+use service_code::*;
+use service_comment::*;
+use service_event::*;
 pub use service_memory::{MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note, answer_note};
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
+use service_project::*;
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_workflow::limit_text;
 
@@ -179,130 +194,11 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
     Ok(t)
 }
 
-/// Reads the file at `path` for an attachment (P-19). Returns the file name and the bytes.
-/// Inserts the row of the file `file` that is already in the `files/` directory. The row holds
-/// only the file name, so the data directory can move. The result has the file name in `file`.
-/// Does not commit.
-fn insert_attachment_row(
-    tx: &Transaction,
-    actor: &Actor,
-    task: &Task,
-    file: &str,
-    name: &str,
-    mime: &str,
-    size: i64,
-) -> Result<Attachment, Error> {
-    let ts = now();
-    tx.execute(
-        "INSERT INTO attachments (task_id, comment_id, file, name, mime, size, created_at)
-         VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
-        params![task.id, file, name, mime, size, ts],
-    )?;
-    let id = tx.last_insert_rowid();
-    // An attachment of the owner agent is a signal (rule 12).
-    if let Actor::Agent(me) = actor
-        && task.owner.as_deref() == Some(me.as_str())
-    {
-        tx.execute("UPDATE tasks SET lease_at = ?1 WHERE id = ?2", params![ts, task.id])?;
-    }
-    record(tx, "attachment.added", task.project_id, Some(task.id))?;
-    Ok(Attachment { id, file: file.to_string(), name: name.to_string(), mime: mime.to_string(), size, created_at: ts })
-}
-
-/// Checks the size and the name of an attachment. Returns the trimmed name.
-fn check_attachment<'a>(name: &'a str, bytes: &[u8]) -> Result<&'a str, Error> {
-    if bytes.len() > MAX_ATTACHMENT_BYTES {
-        return Err(Error::Invalid("attachment is larger than 10 MB".into()));
-    }
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(Error::Invalid("attachment name cannot be empty".into()));
-    }
-    Ok(name)
-}
-
-/// Removes the files `names` of the `files/` directory. A file that is already gone is not an error.
-fn remove_files(files: &Path, names: impl IntoIterator<Item = impl AsRef<str>>) {
-    for name in names {
-        let _ = std::fs::remove_file(files.join(name.as_ref()));
-    }
-}
-
 /// The values of the first column that `sql` selects. `sql` has one `i64` parameter.
 fn column<T: rusqlite::types::FromSql>(conn: &Connection, sql: &str, id: i64) -> Result<Vec<T>, Error> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([id], |r| r.get::<_, T>(0))?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
-}
-
-/// The file names of `files/` that the tasks of `sql` point to: the attachments and the copies of
-/// the images of the code rounds (M-22). `sql` selects task ids and has one `i64` parameter.
-fn task_files(conn: &Connection, tasks: &str, id: i64) -> Result<Vec<String>, Error> {
-    let mut names: Vec<String> = column(conn, &format!("SELECT file FROM attachments WHERE task_id IN ({tasks})"), id)?;
-    let rounds: Vec<String> = column(conn, &format!("SELECT files FROM code_rounds WHERE task_id IN ({tasks})"), id)?;
-    for json in rounds {
-        for file in serde_json::from_str::<Vec<CodeFile>>(&json).unwrap_or_default() {
-            names.extend(file.image);
-        }
-    }
-    Ok(names)
-}
-
-/// The file names of `files/` that all the tasks point to, with the task.
-fn all_task_files(conn: &Connection) -> Result<Vec<(i64, String)>, Error> {
-    let pairs = |sql: &str| -> Result<Vec<(i64, String)>, Error> {
-        let mut stmt = conn.prepare(sql)?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    };
-    let mut names = pairs("SELECT task_id, file FROM attachments")?;
-    for (task, json) in pairs("SELECT task_id, files FROM code_rounds")? {
-        // A name that Kartaro cannot read must not look like a free file.
-        let files: Vec<CodeFile> = serde_json::from_str(&json)
-            .map_err(|e| Error::Invalid(format!("a code round of the task {task} is damaged: {e}")))?;
-        names.extend(files.into_iter().filter_map(|f| f.image).map(|name| (task, name)));
-    }
-    Ok(names)
-}
-
-fn record(tx: &Transaction, kind: &str, project_id: i64, task_id: Option<i64>) -> Result<(), Error> {
-    tx.execute(
-        "INSERT INTO events (kind, project_id, task_id, created_at, project_key)
-         VALUES (?1, ?2, ?3, ?4, (SELECT key FROM projects WHERE id = ?2))",
-        params![kind, project_id, task_id, now()],
-    )?;
-    Ok(())
-}
-
-fn record_human_move(tx: &Transaction, task: &Task) -> Result<(), Error> {
-    tx.execute(
-        "INSERT INTO events (kind, project_id, task_id, created_at, human_move, project_key)
-         VALUES ('task.moved', ?1, ?2, ?3, 1, (SELECT key FROM projects WHERE id = ?1))",
-        params![task.project_id, task.id, now()],
-    )?;
-    Ok(())
-}
-
-/// Writes one line of the task history (rule 10).
-fn record_change(
-    tx: &Transaction,
-    task_id: i64,
-    field: &str,
-    old_value: &str,
-    new_value: &str,
-    actor: &Actor,
-    ts: i64,
-) -> Result<(), Error> {
-    let (actor_kind, actor_name) = match actor {
-        Actor::Human => (HUMAN, HUMAN),
-        Actor::Agent(name) => ("agent", name.as_str()),
-    };
-    tx.execute(
-        "INSERT INTO task_changes (task_id, field, old_value, new_value, actor_kind, actor_name, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![task_id, field, old_value, new_value, actor_kind, actor_name, ts],
-    )?;
-    Ok(())
 }
 
 fn priority_text(priority: Option<u8>) -> String {
@@ -331,74 +227,11 @@ fn clean_tags(tags: &[String]) -> Vec<String> {
 
 static FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// A unique stored file name with the extension of `name`.
-fn unique_file_name(name: &str) -> String {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let count = FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    match Path::new(name).extension().and_then(|e| e.to_str()) {
-        Some(ext) => format!("{nanos}-{count}.{ext}"),
-        None => format!("{nanos}-{count}"),
-    }
-}
-
-/// The MIME type from the file extension. Unknown types give `application/octet-stream`.
-pub(crate) fn guess_mime(name: &str) -> String {
-    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        "bmp" => "image/bmp",
-        "tif" | "tiff" => "image/tiff",
-        "ico" => "image/ico",
-        "pdf" => "application/pdf",
-        "txt" | "log" => "text/plain",
-        "md" | "markdown" => "text/markdown",
-        "json" => "application/json",
-        "zip" => "application/zip",
-        _ => "application/octet-stream",
-    };
-    mime.to_string()
-}
-
 fn check_priority(priority: Option<u8>) -> Result<(), Error> {
     if let Some(p) = priority
         && p > 3
     {
         return Err(Error::Invalid(format!("unknown priority 'P{p}'; use P0, P1, P2 or P3")));
-    }
-    Ok(())
-}
-
-fn clean_project_key(key: &str) -> Result<String, Error> {
-    let key = key.trim().to_lowercase();
-    if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err(Error::Invalid("project key must use only a-z, 0-9, '-' and '_'".into()));
-    }
-    Ok(key)
-}
-
-fn insert_project(tx: &Transaction, key: &str, name: &str) -> Result<i64, Error> {
-    let pos: f64 = tx.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM projects", [], |r| r.get(0))?;
-    tx.execute("INSERT INTO projects (key, name, position) VALUES (?1, ?2, ?3)", params![key, name, pos]).map_err(
-        |e| match e {
-            rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
-                Error::Invalid(format!("project '{key}' exists"))
-            }
-            e => e.into(),
-        },
-    )?;
-    Ok(tx.last_insert_rowid())
-}
-
-fn check_comment(body: &str) -> Result<(), Error> {
-    if body.trim().is_empty() {
-        return Err(Error::Invalid("comment cannot be empty".into()));
-    }
-    if body.len() > MAX_TEXT_BYTES {
-        return Err(Error::Invalid("comment is longer than 16 KiB".into()));
     }
     Ok(())
 }
@@ -497,49 +330,6 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
     }
     record(tx, "task.created", project.id, Some(id))?;
     load_task(tx, id)
-}
-
-const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
-     (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
-     (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','archived')), \
-     p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s";
-
-fn project_row(r: &Row) -> rusqlite::Result<Project> {
-    Ok(Project {
-        id: r.get(0)?,
-        key: r.get(1)?,
-        name: r.get(2)?,
-        agents_can_finish: r.get(3)?,
-        repos: r
-            .get::<_, Option<String>>(4)?
-            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
-            .unwrap_or_default(),
-        open_tasks: r.get(5)?,
-        archived: r.get(6)?,
-        paused: r.get(7)?,
-        wip_limit: r.get(8)?,
-        icon: r.get(9)?,
-        color: r.get(10)?,
-        check_command: r.get(11)?,
-        check_timeout_s: r.get(12)?,
-    })
-}
-
-/// The project with the key `key`, with or without the archive.
-fn find_project(conn: &Connection, key: &str) -> Result<Project, Error> {
-    // The keys are in lower case (create_project).
-    let key = key.trim().to_lowercase();
-    conn.query_row(&format!("SELECT {PROJECT_COLUMNS} FROM projects p WHERE p.key = ?1"), [&key], project_row)
-        .optional()?
-        .ok_or_else(|| Error::NotFound(format!("no project '{key}'")))
-}
-
-fn list_projects(conn: &Connection, include_archived: bool) -> Result<Vec<Project>, Error> {
-    let where_sql = if include_archived { "" } else { "WHERE p.archived = 0" };
-    let sql = format!("SELECT {PROJECT_COLUMNS} FROM projects p {where_sql} ORDER BY p.position, p.id");
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map([], project_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
@@ -655,229 +445,6 @@ fn load_changes(conn: &Connection, task_id: i64) -> Result<Vec<TaskChange>, Erro
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn load_logs(conn: &Connection, task_id: i64) -> Result<Vec<WorkLogEntry>, Error> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, author_kind, author, body, created_at FROM work_log WHERE task_id = ?1 ORDER BY id",
-    )?;
-    let rows = stmt.query_map([task_id], |r| {
-        Ok(WorkLogEntry {
-            id: r.get(0)?,
-            author_kind: r.get(1)?,
-            author: r.get(2)?,
-            body: r.get(3)?,
-            created_at: r.get(4)?,
-        })
-    })?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
-}
-
-/// The attachments of the task, oldest first. `file` is the path in the `files/` directory.
-fn load_attachments(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<Attachment>, Error> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, file, name, mime, size, created_at FROM attachments WHERE task_id = ?1 ORDER BY id",
-    )?;
-    let rows = stmt.query_map([task_id], |r| {
-        Ok(Attachment {
-            id: r.get(0)?,
-            file: files.join(r.get::<_, String>(1)?).to_string_lossy().into_owned(),
-            name: r.get(2)?,
-            mime: r.get(3)?,
-            size: r.get(4)?,
-            created_at: r.get(5)?,
-        })
-    })?;
-    Ok(rows.collect::<Result<_, _>>()?)
-}
-
-/// The columns and the tables that `comment_row` reads. The task ID is the column 14.
-const COMMENT_COLUMNS: &str = "c.id, c.author, c.author_kind, c.kind, c.body, c.data, c.created_at, c.edited_at, \
-     c.round_id, c.path, c.line, c.side, c.code, r.round, c.task_id, c.start_line, c.start_side, c.resolved_by, c.resolved_at \
-     FROM comments c LEFT JOIN code_rounds r ON r.id = c.round_id";
-
-fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
-    let kind = CommentKind::parse(&r.get::<_, String>(3)?);
-    let data: Option<String> = r.get(5)?;
-    let data = data.as_deref().unwrap_or("[]");
-    let (questions, answers) = match kind {
-        CommentKind::Question => (serde_json::from_str(data).unwrap_or_default(), Vec::new()),
-        CommentKind::Answer => (Vec::new(), serde_json::from_str(data).unwrap_or_default()),
-        CommentKind::Note => (Vec::new(), Vec::new()),
-    };
-    Ok(Comment {
-        id: r.get(0)?,
-        author: r.get(1)?,
-        author_kind: r.get(2)?,
-        kind,
-        body: r.get(4)?,
-        questions,
-        answers,
-        created_at: r.get(6)?,
-        edited_at: r.get(7)?,
-        note: match (r.get::<_, Option<i64>>(8)?, r.get::<_, Option<String>>(9)?) {
-            (Some(round_id), Some(path)) => {
-                let line: u32 = r.get(10)?;
-                let side = Side::parse(&r.get::<_, String>(11)?);
-                Some(LineRef {
-                    round_id,
-                    round: r.get::<_, Option<i64>>(13)?.unwrap_or(0),
-                    path,
-                    start: r.get::<_, Option<u32>>(15)?.unwrap_or(line),
-                    start_side: r.get::<_, Option<String>>(16)?.map_or(side, |s| Side::parse(&s)),
-                    line,
-                    side,
-                    code: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
-                })
-            }
-            _ => None,
-        },
-        resolved: r.get::<_, Option<String>>(17)?.zip(r.get(18)?),
-    })
-}
-
-/// Resolves or opens a line note again (P-58). The caller checks the owner.
-fn set_resolved(tx: &Transaction, actor: &Actor, task: &Task, comment_id: i64, resolved: bool) -> Result<(), Error> {
-    let comment = find_comment(tx, task.id, comment_id)?;
-    if comment.note.is_none() {
-        return Err(Error::Invalid(format!("comment #{comment_id} is not a line note")));
-    }
-    // A second "resolved" keeps the first name and time.
-    if comment.resolved.is_some() != resolved {
-        let (by, at) = if resolved { (Some(actor.name()), Some(now())) } else { (None, None) };
-        tx.execute(
-            "UPDATE comments SET resolved_by = ?1, resolved_at = ?2 WHERE id = ?3",
-            params![by, at, comment.id],
-        )?;
-    }
-    Ok(())
-}
-
-fn load_comments(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, Error> {
-    let mut stmt = conn.prepare_cached(&format!("SELECT {COMMENT_COLUMNS} WHERE c.task_id = ?1 ORDER BY c.id"))?;
-    let rows = stmt.query_map([task_id], comment_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
-}
-
-/// The code rounds of the task, oldest first, without the patches.
-/// `CodeFile::image` is the path of the copy in the `files/` directory.
-fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<CodeRound>, Error> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at,
-                check_secs, since_patch IS NOT NULL
-         FROM code_rounds WHERE task_id = ?1 ORDER BY round",
-    )?;
-    let mut rounds = stmt
-        .query_map([task_id], |r| {
-            let mut round_files: Vec<CodeFile> = serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default();
-            for f in &mut round_files {
-                f.image = f.image.as_ref().map(|name| files.join(name).to_string_lossy().into_owned());
-            }
-            Ok(CodeRound {
-                id: r.get(0)?,
-                round: r.get(1)?,
-                author: r.get(2)?,
-                author_kind: r.get(3)?,
-                branch: r.get(4)?,
-                base: r.get(5)?,
-                commits: Vec::new(),
-                files: round_files,
-                added: r.get(7)?,
-                removed: r.get(8)?,
-                combined: r.get(9)?,
-                created_at: r.get(10)?,
-                check_secs: r.get(11)?,
-                since: r.get(12)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut commits = conn.prepare_cached(
-        "SELECT sha, subject, author, committed_at FROM code_commits WHERE round_id = ?1 ORDER BY ord",
-    )?;
-    for round in &mut rounds {
-        round.commits = commits
-            .query_map([round.id], |r| {
-                Ok(CodeCommit { sha: r.get(0)?, subject: r.get(1)?, author: r.get(2)?, committed_at: r.get(3)? })
-            })?
-            .collect::<Result<_, _>>()?;
-    }
-    Ok(rounds)
-}
-
-/// Adds `snap` as the next code round of the task. Returns the number of the round.
-fn insert_round(tx: &Transaction, task_id: i64, actor: &Actor, snap: &CodeSnapshot, ts: i64) -> Result<i64, Error> {
-    let round: i64 =
-        tx.query_row("SELECT coalesce(max(round), 0) + 1 FROM code_rounds WHERE task_id = ?1", [task_id], |r| {
-            r.get(0)
-        })?;
-    let (added, removed) = snap.stat();
-    let files = serde_json::to_string(&snap.files).map_err(|e| Error::Invalid(e.to_string()))?;
-    tx.execute(
-        "INSERT INTO code_rounds (task_id, round, author_kind, author, branch, base, files, added, removed, patch, created_at,
-             from_sha, to_sha, since_patch)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-        params![
-            task_id,
-            round,
-            actor.kind(),
-            actor.name(),
-            snap.branch,
-            snap.base,
-            files,
-            added,
-            removed,
-            snap.patch,
-            ts,
-            snap.range.as_ref().map(|r| &r.0),
-            snap.range.as_ref().map(|r| &r.1),
-            snap.since
-        ],
-    )?;
-    let round_id = tx.last_insert_rowid();
-    for (ord, (c, patch)) in snap.commits.iter().enumerate() {
-        tx.execute(
-            "INSERT INTO code_commits (round_id, ord, sha, subject, author, committed_at, patch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![round_id, ord as i64, c.sha, c.subject, c.author, c.committed_at, patch],
-        )?;
-    }
-    Ok(round)
-}
-
-/// `true` when the task has a code round from after the last time it left `review` (M-21).
-fn has_fresh_round(conn: &Connection, task_id: i64) -> Result<bool, Error> {
-    Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM code_rounds WHERE task_id = ?1 AND created_at >= coalesce(
-             (SELECT max(created_at) FROM task_changes
-              WHERE task_id = ?1 AND field = 'status' AND old_value = 'review'), 0))",
-        [task_id],
-        |r| r.get(0),
-    )?)
-}
-
-/// `true` when the project links to at least one repository.
-fn is_linked(conn: &Connection, project_id: i64) -> Result<bool, Error> {
-    Ok(conn
-        .query_row("SELECT EXISTS (SELECT 1 FROM project_repos WHERE project_id = ?1)", [project_id], |r| r.get(0))?)
-}
-
-fn find_comment(conn: &Connection, task_id: i64, comment_id: i64) -> Result<Comment, Error> {
-    load_comments(conn, task_id)?
-        .into_iter()
-        .find(|c| c.id == comment_id)
-        .ok_or_else(|| Error::NotFound(format!("no comment {comment_id}")))
-}
-
-/// A human changes any `note` comment. An agent changes only its own `note` comments.
-fn check_comment_change(actor: &Actor, c: &Comment) -> Result<(), Error> {
-    if c.kind != CommentKind::Note {
-        return Err(Error::Invalid("question and answer comments cannot be changed".into()));
-    }
-    match actor {
-        Actor::Human => Ok(()),
-        Actor::Agent(name) if c.author_kind == "agent" && c.author == *name => Ok(()),
-        Actor::Agent(_) => Err(Error::Forbidden(format!("comment {} belongs to {}", c.id, c.author))),
-    }
-}
-
 fn next_position(conn: &Connection, project_id: i64, status: Status) -> Result<f64, Error> {
     Ok(conn.query_row(
         "SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE project_id = ?1 AND status = ?2",
@@ -956,8 +523,8 @@ fn parent_text(parent: Option<&str>) -> String {
 impl Service {
     /// Starts a write transaction. `IMMEDIATE` takes the write lock first, so
     /// the checks inside the transaction see the same data as the writes.
-    fn write(&mut self) -> Result<Transaction<'_>, Error> {
-        Ok(self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?)
+    fn write(&mut self) -> Result<Write<'_>, Error> {
+        Write::new(self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
 
     /// Opens the default database (`~/.kartaro/kartaro.db`).
@@ -980,17 +547,6 @@ impl Service {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         Ok(Service { conn: db::open_in_memory()?, files, own_files: true })
-    }
-
-    // ---------------------------------------------------------------- projects
-
-    pub fn list_projects(&self) -> Result<Vec<Project>, Error> {
-        list_projects(&self.conn, false)
-    }
-
-    /// The archived projects, in board order. The Settings dialog shows them.
-    pub fn list_archived_projects(&self) -> Result<Vec<Project>, Error> {
-        Ok(list_projects(&self.conn, true)?.into_iter().filter(|p| p.archived).collect())
     }
 
     /// The tags in use in the project `project_id`, or in all visible projects when `None`.
@@ -1038,369 +594,6 @@ impl Service {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn project(&self, key: &str) -> Result<Project, Error> {
-        find_project(&self.conn, key)
-    }
-
-    /// Creates a project. The key is short and used in task IDs (`api#12`).
-    pub fn create_project(&mut self, key: &str, name: &str) -> Result<Project, Error> {
-        let key = clean_project_key(key)?;
-        let name = name.trim();
-        let name = if name.is_empty() { key.as_str() } else { name };
-        let tx = self.write()?;
-        let id = insert_project(&tx, &key, name)?;
-        record(&tx, "project.created", id, None)?;
-        tx.commit()?;
-        self.project(&key)
-    }
-
-    /// Creates a project and links a repository identity in one transaction. `path` is the local
-    /// folder of the repo (A-21).
-    pub fn create_linked_project(
-        &mut self,
-        key: &str,
-        name: &str,
-        remote: &str,
-        path: Option<&Path>,
-    ) -> Result<(Project, String), Error> {
-        let key = clean_project_key(key)?;
-        let name = name.trim();
-        let name = if name.is_empty() { key.as_str() } else { name };
-        let id = repo::normalize_remote(remote);
-        if id.is_empty() {
-            return Err(Error::Invalid("the remote cannot be empty".into()));
-        }
-        let tx = self.write()?;
-        let linked: Option<i64> = tx
-            .query_row("SELECT project_id FROM project_repos WHERE remote = ?1", [&id], |row| row.get(0))
-            .optional()?;
-        if linked.is_some() {
-            return Err(Error::Forbidden(format!("{id} is already linked to another project")));
-        }
-        let project_id = insert_project(&tx, &key, name)?;
-        tx.execute(
-            "INSERT INTO project_repos (project_id, remote, path) VALUES (?1, ?2, ?3)",
-            params![project_id, id, path.map(|p| p.to_string_lossy().into_owned())],
-        )?;
-        record(&tx, "project.created", project_id, None)?;
-        record(&tx, "project.updated", project_id, None)?;
-        let project = find_project(&tx, &key)?;
-        tx.commit()?;
-        Ok((project, id))
-    }
-
-    pub fn set_agents_can_finish(&mut self, key: &str, value: bool) -> Result<(), Error> {
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        tx.execute("UPDATE projects SET agents_can_finish = ?1 WHERE id = ?2", params![value, p.id])?;
-        record(&tx, "project.updated", p.id, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Changes the name of a project. The key does not change.
-    pub fn rename_project(&mut self, key: &str, name: &str) -> Result<(), Error> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(Error::Invalid("project name cannot be empty".into()));
-        }
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        tx.execute("UPDATE projects SET name = ?1 WHERE id = ?2", params![name, p.id])?;
-        record(&tx, "project.updated", p.id, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Archives or unarchives a project. The tasks stay in the database.
-    pub fn archive_project(&mut self, key: &str, archived: bool) -> Result<(), Error> {
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        tx.execute("UPDATE projects SET archived = ?1 WHERE id = ?2", params![archived, p.id])?;
-        record(&tx, "project.updated", p.id, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Pauses or resumes the agents on the project. Only a human can do it (P-14).
-    pub fn set_paused(&mut self, actor: &Actor, key: &str, paused: bool) -> Result<(), Error> {
-        actor.check()?;
-        if matches!(actor, Actor::Agent(_)) {
-            return Err(Error::Forbidden("agents cannot pause or resume a project".into()));
-        }
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        tx.execute("UPDATE projects SET paused = ?1 WHERE id = ?2", params![paused, p.id])?;
-        record(&tx, "project.paused", p.id, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Sets the WIP limit for `doing` of the project. 0 = no limit. Only a human can do it (P-17).
-    pub fn set_wip_limit(&mut self, actor: &Actor, key: &str, limit: i64) -> Result<(), Error> {
-        actor.check()?;
-        if matches!(actor, Actor::Agent(_)) {
-            return Err(Error::Forbidden("agents cannot change the WIP limit".into()));
-        }
-        if limit < 0 {
-            return Err(Error::Invalid("WIP limit cannot be negative".into()));
-        }
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        tx.execute("UPDATE projects SET wip_limit = ?1 WHERE id = ?2", params![limit, p.id])?;
-        record(&tx, "project.wip_limit", p.id, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Sets the check of the project: the command that an agent move to review must pass, and its
-    /// time limit in seconds. An empty command removes the check. Only a human can do it (P-29).
-    pub fn set_check(&mut self, actor: &Actor, key: &str, command: &str, timeout_s: i64) -> Result<(), Error> {
-        actor.check()?;
-        if matches!(actor, Actor::Agent(_)) {
-            return Err(Error::Forbidden("agents cannot change the check command".into()));
-        }
-        if !(1..=3600).contains(&timeout_s) {
-            return Err(Error::Invalid("the check time limit must be 1 to 3600 seconds".into()));
-        }
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        tx.execute(
-            "UPDATE projects SET check_command = ?1, check_timeout_s = ?2 WHERE id = ?3",
-            params![command.trim(), timeout_s, p.id],
-        )?;
-        record(&tx, "project.check", p.id, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// The check that this update must pass before it writes (P-29): the command and the time limit.
-    /// `None` when the actor is a human, the update does not move the task into `review`, the
-    /// project has no check command, or the update sends `none: true`.
-    pub fn check_for(
-        &self,
-        actor: &Actor,
-        reference: &str,
-        up: &TaskUpdate,
-    ) -> Result<Option<(String, Duration)>, Error> {
-        let task = find_task(&self.conn, reference)?;
-        needed_check(&self.conn, actor, &task, up)
-    }
-
-    /// Adds the report of a failed check to the work log of the task (P-29).
-    pub fn record_check_failure(
-        &mut self,
-        actor: &Actor,
-        reference: &str,
-        outcome: &crate::check::CheckOutcome,
-    ) -> Result<(), Error> {
-        let mut text = outcome.report();
-        if text.len() > MAX_TEXT_BYTES {
-            // Keep the end of the output: the errors are usually there.
-            let mut cut = text.len() - MAX_TEXT_BYTES + 64;
-            while !text.is_char_boundary(cut) {
-                cut += 1;
-            }
-            text = format!("{}:\n…{}", outcome.summary(), &text[cut..]);
-        }
-        self.add_log(actor, reference, &text).map(|_| ())
-    }
-
-    /// Sets the icon of a project. An empty value gives the first letter. Returns an error
-    /// for a name that is not in `PROJECT_ICONS` (G-59).
-    pub fn set_project_icon(&mut self, key: &str, icon: &str) -> Result<(), Error> {
-        let icon = icon.trim();
-        if !icon.is_empty() && !crate::PROJECT_ICONS.contains(&icon) {
-            return Err(Error::Invalid(format!("unknown project icon '{icon}'")));
-        }
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        tx.execute("UPDATE projects SET icon = ?1 WHERE id = ?2", params![icon, p.id])?;
-        record(&tx, "project.updated", p.id, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Sets the color of a project. An empty value gives the color from the key. Returns an
-    /// error for a value that is not in `PROJECT_COLORS` (G-62).
-    pub fn set_project_color(&mut self, key: &str, color: &str) -> Result<(), Error> {
-        let color = color.trim();
-        if !color.is_empty() && !crate::PROJECT_COLORS.contains(&color) {
-            return Err(Error::Invalid(format!("unknown project color '{color}'")));
-        }
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        tx.execute("UPDATE projects SET color = ?1 WHERE id = ?2", params![color, p.id])?;
-        record(&tx, "project.updated", p.id, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Moves a project before the project `before`, or to the end when `before` is `None`.
-    /// Only the visible (not archived) projects count. The new position is the middle value
-    /// between the neighbours. When no value is free between them, the projects get new positions.
-    pub fn reorder_project(&mut self, key: &str, before: Option<&str>) -> Result<(), Error> {
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        if p.archived {
-            return Err(Error::Invalid(format!("project '{}' is archived", p.key)));
-        }
-        let visible: Vec<(i64, f64)> = {
-            let mut stmt = tx.prepare("SELECT id, position FROM projects WHERE archived = 0 ORDER BY position, id")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))?;
-            rows.collect::<Result<Vec<_>, _>>()?
-        };
-        let visible: Vec<(i64, f64)> = visible.into_iter().filter(|(id, _)| *id != p.id).collect();
-        let position = match before {
-            Some(target) => {
-                let target_p = find_project(&tx, target)?;
-                if target_p.id == p.id {
-                    return Err(Error::Invalid("a project cannot go before itself".into()));
-                }
-                if target_p.archived {
-                    return Err(Error::Invalid(format!("project '{}' is archived", target_p.key)));
-                }
-                let i = visible.iter().position(|(id, _)| *id == target_p.id).unwrap_or(visible.len());
-                match (i.checked_sub(1).map(|j| visible[j].1), visible.get(i).map(|x| x.1)) {
-                    (Some(a), Some(b)) if a < (a + b) / 2. && (a + b) / 2. < b => (a + b) / 2.,
-                    (Some(_), Some(_)) => {
-                        for (n, (id, _)) in visible.iter().enumerate() {
-                            tx.execute("UPDATE projects SET position = ?1 WHERE id = ?2", params![n as f64, id])?;
-                        }
-                        i as f64 - 0.5
-                    }
-                    (None, Some(b)) => b - 1.,
-                    (Some(a), None) => a + 1.,
-                    (None, None) => 0.,
-                }
-            }
-            None => {
-                let max = visible.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
-                if max.is_finite() { max + 1. } else { 1. }
-            }
-        };
-        tx.execute("UPDATE projects SET position = ?1 WHERE id = ?2", params![position, p.id])?;
-        record(&tx, "project.updated", p.id, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Deletes a project and its repositories. A project with tasks needs `force = true`.
-    /// Only a human can delete a project.
-    pub fn delete_project(&mut self, actor: &Actor, key: &str, force: bool) -> Result<(), Error> {
-        actor.check()?;
-        if matches!(actor, Actor::Agent(_)) {
-            return Err(Error::Forbidden("agents cannot delete projects".into()));
-        }
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        let count: i64 = tx.query_row("SELECT count(*) FROM tasks WHERE project_id = ?1", [p.id], |r| r.get(0))?;
-        if count > 0 && !force {
-            return Err(Error::Invalid(format!("project '{}' has tasks; delete the tasks first", p.key)));
-        }
-        // The cascade removes the rows. The files go after the commit.
-        let files = task_files(&tx, "SELECT id FROM tasks WHERE project_id = ?1", p.id)?;
-        record(&tx, "project.deleted", p.id, None)?;
-        tx.execute("DELETE FROM projects WHERE id = ?1", [p.id])?;
-        tx.commit()?;
-        remove_files(&self.files, files);
-        Ok(())
-    }
-
-    /// Links a repository identity (git remote URL or `path:/dir`) to a project. `path` is the local
-    /// folder of the repo (A-21). A new link of a linked repo with a new path changes the path.
-    pub fn link_repo(&mut self, key: &str, remote: &str, path: Option<&Path>) -> Result<String, Error> {
-        let id = repo::normalize_remote(remote);
-        if id.is_empty() {
-            return Err(Error::Invalid("the remote cannot be empty".into()));
-        }
-        let tx = self.write()?;
-        let p = find_project(&tx, key)?;
-        let linked: Option<i64> = tx
-            .query_row("SELECT project_id FROM project_repos WHERE remote = ?1", [&id], |row| row.get(0))
-            .optional()?;
-        if let Some(project_id) = linked {
-            if project_id != p.id {
-                return Err(Error::Forbidden(format!("{id} is already linked to another project")));
-            }
-            if let Some(path) = path {
-                let changed = tx.execute(
-                    "UPDATE project_repos SET path = ?1 WHERE remote = ?2 AND path IS NOT ?1",
-                    params![path.to_string_lossy(), id],
-                )?;
-                if changed > 0 {
-                    record(&tx, "project.updated", p.id, None)?;
-                    tx.commit()?;
-                }
-            }
-            return Ok(id);
-        }
-        tx.execute(
-            "INSERT INTO project_repos (project_id, remote, path) VALUES (?1, ?2, ?3)",
-            params![p.id, id, path.map(|p| p.to_string_lossy().into_owned())],
-        )?;
-        record(&tx, "project.updated", p.id, None)?;
-        tx.commit()?;
-        Ok(id)
-    }
-
-    /// Saves `dir` as the folder of its linked repo when the repo has no folder (A-21).
-    /// `kartaro mcp` calls it at start.
-    pub fn remember_repo_path(&mut self, dir: &Path) -> Result<(), Error> {
-        let ids = repo::identities(dir);
-        let tx = self.write()?;
-        for id in ids {
-            let row: Option<(i64, Option<String>)> = tx
-                .query_row("SELECT project_id, path FROM project_repos WHERE remote = ?1", [&id], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
-                .optional()?;
-            if let Some((project_id, path)) = row {
-                if path.is_none() {
-                    tx.execute(
-                        "UPDATE project_repos SET path = ?1 WHERE remote = ?2",
-                        params![dir.to_string_lossy(), id],
-                    )?;
-                    record(&tx, "project.updated", project_id, None)?;
-                    tx.commit()?;
-                }
-                return Ok(());
-            }
-        }
-        Ok(())
-    }
-
-    /// The first saved repo folder of the project that exists on disk (A-21).
-    pub fn repo_path(&self, key: &str) -> Result<Option<PathBuf>, Error> {
-        let p = find_project(&self.conn, key)?;
-        let paths: Vec<String> = column(
-            &self.conn,
-            "SELECT path FROM project_repos WHERE project_id = ?1 AND path IS NOT NULL ORDER BY rowid",
-            p.id,
-        )?;
-        Ok(paths.into_iter().map(PathBuf::from).find(|p| p.is_dir()))
-    }
-
-    /// Finds the project of a directory by its git remotes, then by its path.
-    pub fn resolve_project(&self, dir: &Path) -> Result<Option<Project>, Error> {
-        for id in repo::identities(dir) {
-            let key: Option<String> = self
-                .conn
-                .query_row(
-                    "SELECT p.key FROM project_repos r JOIN projects p ON p.id = r.project_id WHERE r.remote = ?1",
-                    [&id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(key) = key {
-                return self.project(&key).map(Some);
-            }
-        }
-        Ok(None)
-    }
-
-    // ------------------------------------------------------------------- reads
-
     pub fn task(&self, reference: &str) -> Result<Task, Error> {
         find_task(&self.conn, reference)
     }
@@ -1447,53 +640,6 @@ impl Service {
             total_spent,
             conversation,
         })
-    }
-
-    /// The patches of the code round `round_id`, for the diff view (M-21).
-    pub fn code_patches(&self, round_id: i64) -> Result<CodePatches, Error> {
-        let (combined, since) = self
-            .conn
-            .query_row("SELECT patch, since_patch FROM code_rounds WHERE id = ?1", [round_id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()?
-            .ok_or_else(|| Error::NotFound(format!("no code round {round_id}")))?;
-        let mut stmt = self.conn.prepare_cached("SELECT patch FROM code_commits WHERE round_id = ?1 ORDER BY ord")?;
-        let commits = stmt.query_map([round_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        Ok(CodePatches { combined, commits, since })
-    }
-
-    /// The commits before and at the end of the last code round of a task, for `repo::since`.
-    pub fn last_round_range(&self, reference: &str) -> Result<Option<(String, String)>, Error> {
-        let sql = "SELECT from_sha, to_sha FROM code_rounds WHERE task_id = ?1 ORDER BY round DESC LIMIT 1";
-        let row = self.conn.query_row(sql, [find_task(&self.conn, reference)?.id], |r| {
-            Ok(r.get::<_, Option<String>>(0)?.zip(r.get(1)?))
-        });
-        Ok(row.optional()?.flatten())
-    }
-
-    /// Marks a line note as resolved, or opens it again (P-58). An agent resolves the notes of the
-    /// card that it owns. Only the human opens a note again.
-    pub fn resolve_note(
-        &mut self,
-        actor: &Actor,
-        reference: &str,
-        comment_id: i64,
-        resolved: bool,
-    ) -> Result<(), Error> {
-        if resolved {
-            let up = TaskUpdate { resolve_notes: vec![comment_id], ..Default::default() };
-            return self.update_task(actor, reference, up).map(|_| ());
-        }
-        if matches!(actor, Actor::Agent(_)) {
-            return Err(Error::Forbidden("only the human can open a note again".into()));
-        }
-        let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        set_resolved(&tx, actor, &task, comment_id, false)?;
-        record(&tx, "comment.updated", task.project_id, Some(task.id))?;
-        tx.commit()?;
-        Ok(())
     }
 
     /// The open questions of the agents in all projects, newest question first (G-64).
@@ -1548,115 +694,6 @@ impl Service {
             |r| r.get(0),
         )?;
         Ok(count as usize)
-    }
-
-    /// The work log of the task `task_id`, oldest first.
-    pub fn logs(&self, task_id: i64) -> Result<Vec<WorkLogEntry>, Error> {
-        load_logs(&self.conn, task_id)
-    }
-
-    /// Attaches the file at `path` to the task (P-19). The file is copied to the `files/`
-    /// directory. Any file type is accepted, up to 10 MB.
-    /// Reads the file `path` for an attachment. Returns the display name and the bytes.
-    /// Any file type is accepted, up to 10 MB. A caller that holds a lock reads the file before
-    /// the lock, so the lock does not wait for the disk.
-    pub fn read_attachment(path: &Path) -> Result<(String, Vec<u8>), Error> {
-        let meta =
-            std::fs::metadata(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
-        if !meta.is_file() {
-            return Err(Error::Invalid(format!("{} is not a file", path.display())));
-        }
-        if meta.len() > MAX_ATTACHMENT_BYTES as u64 {
-            return Err(Error::Invalid("attachment is larger than 10 MB".into()));
-        }
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| Error::Invalid(format!("bad file path {}", path.display())))?;
-        let bytes = std::fs::read(path).map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?;
-        Ok((name.to_string(), bytes))
-    }
-
-    pub fn add_attachment(&mut self, actor: &Actor, reference: &str, path: &Path) -> Result<Attachment, Error> {
-        let (name, bytes) = Self::read_attachment(path)?;
-        self.insert_attachment(actor, reference, &name, None, &bytes)
-    }
-
-    /// Attaches `bytes` with the display `name` to the task (P-19). The MIME type comes from
-    /// `mime`, or from the file extension when `mime` is `None`.
-    pub fn add_attachment_bytes(
-        &mut self,
-        actor: &Actor,
-        reference: &str,
-        name: &str,
-        mime: Option<&str>,
-        bytes: &[u8],
-    ) -> Result<Attachment, Error> {
-        self.insert_attachment(actor, reference, name, mime, bytes)
-    }
-
-    fn insert_attachment(
-        &mut self,
-        actor: &Actor,
-        reference: &str,
-        name: &str,
-        mime: Option<&str>,
-        bytes: &[u8],
-    ) -> Result<Attachment, Error> {
-        actor.check()?;
-        let name = check_attachment(name, bytes)?;
-        let mime =
-            mime.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string).unwrap_or_else(|| guess_mime(name));
-        // The file goes to disk before the transaction. The write lock does not wait for the disk.
-        let file = self.write_file(name, bytes)?;
-        let dir = self.files.clone();
-        let result = (|| -> Result<Attachment, Error> {
-            let tx = self.write()?;
-            let task = find_task(&tx, reference)?;
-            let mut attachment = insert_attachment_row(&tx, actor, &task, &file, name, &mime, bytes.len() as i64)?;
-            // The caller gets the path, as `task_detail` gives it.
-            attachment.file = dir.join(&attachment.file).to_string_lossy().into_owned();
-            tx.commit()?;
-            Ok(attachment)
-        })();
-        if result.is_err() {
-            remove_files(&self.files, [&file]);
-        }
-        result
-    }
-
-    /// Writes `bytes` to the `files/` directory with a unique name. Returns the file name.
-    fn write_file(&self, name: &str, bytes: &[u8]) -> Result<String, Error> {
-        std::fs::create_dir_all(&self.files)
-            .map_err(|e| Error::Invalid(format!("cannot create {}: {e}", self.files.display())))?;
-        let file = unique_file_name(name);
-        let path = self.files.join(&file);
-        std::fs::write(&path, bytes).map_err(|e| Error::Invalid(format!("cannot write {}: {e}", path.display())))?;
-        Ok(file)
-    }
-
-    /// Removes the attachment `attachment_id` of `reference` and its file. Any actor can
-    /// delete (P-19).
-    pub fn delete_attachment(&mut self, reference: &str, attachment_id: i64) -> Result<(), Error> {
-        let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        let file: String = tx
-            .query_row(
-                "SELECT file FROM attachments WHERE id = ?1 AND task_id = ?2",
-                params![attachment_id, task.id],
-                |r| r.get(0),
-            )
-            .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => {
-                    Error::NotFound(format!("no attachment {attachment_id} in {reference}"))
-                }
-                e => Error::Db(e),
-            })?;
-        tx.execute("DELETE FROM attachments WHERE id = ?1", params![attachment_id])?;
-        record(&tx, "attachment.deleted", task.project_id, Some(task.id))?;
-        tx.commit()?;
-        remove_files(&self.files, [file]);
-        Ok(())
     }
 
     /// Marks the task as seen by the human. The unread dot goes out (G-43).
@@ -1799,8 +836,6 @@ impl Service {
         let rows = stmt.query_map(params_from_iter(filter.params.iter()), state_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
-
-    // ------------------------------------------------------------------ writes
 
     pub fn create_task(&mut self, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
         actor.check()?;
@@ -1958,28 +993,6 @@ impl Service {
             remove_files(&self.files, written.iter().map(|(file, ..)| file).chain(&code_files));
         }
         result
-    }
-
-    /// Writes the images of the code round of `up` to the `files/` directory and sets their file
-    /// name in `CodeFile::image` (M-22). Returns the written file names, for the clean-up on an
-    /// error. An error removes the files that this call wrote.
-    fn write_code_images(&self, up: &mut TaskUpdate) -> Result<Vec<String>, Error> {
-        let Some(CodeChange::Round(snap)) = up.code.as_mut() else { return Ok(Vec::new()) };
-        let mut written = Vec::new();
-        for image in &snap.images {
-            let file = match self.write_file(&image.path, &image.bytes) {
-                Ok(file) => file,
-                Err(e) => {
-                    remove_files(&self.files, &written);
-                    return Err(e);
-                }
-            };
-            if let Some(f) = snap.files.iter_mut().find(|f| f.path == image.path) {
-                f.image = Some(file.clone());
-            }
-            written.push(file);
-        }
-        Ok(written)
     }
 }
 
@@ -2332,41 +1345,6 @@ impl Service {
         Ok(Some(task))
     }
 
-    /// The owner agent asks a question. The task moves to `awaiting_human`.
-    pub fn ask_human(&mut self, agent: &str, reference: &str, questions: &[Question]) -> Result<Task, Error> {
-        let actor = Actor::agent(agent)?;
-        let agent = actor.name();
-        check_questions(questions)?;
-        let body = questions.iter().map(|q| q.question.trim()).collect::<Vec<_>>().join("\n");
-        check_comment(&body)?;
-        let data = serde_json::to_string(questions).map_err(|e| Error::Invalid(e.to_string()))?;
-        let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        if task.owner.as_deref() != Some(agent) {
-            return Err(Error::Forbidden(format!(
-                "only the owner can ask about {}; claim it first (status doing)",
-                task.reference
-            )));
-        }
-        if task.status != Status::Doing {
-            return Err(Error::Invalid(format!("{} is {}, not doing", task.reference, task.status)));
-        }
-        let ts = now();
-        insert_comment(&tx, task.id, &actor, CommentKind::Question, &body, Some(data), ts)?;
-        let pos = next_position(&tx, task.project_id, Status::AwaitingHuman)?;
-        tx.execute(
-            "UPDATE tasks SET status = 'awaiting_human', position = ?1, status_at = ?2, updated_at = ?2, lease_at = ?2
-             WHERE id = ?3",
-            params![pos, ts, task.id],
-        )?;
-        record(&tx, "comment.added", task.project_id, Some(task.id))?;
-        record(&tx, "task.moved", task.project_id, Some(task.id))?;
-        record_change(&tx, task.id, "status", Status::Doing.as_str(), Status::AwaitingHuman.as_str(), &actor, ts)?;
-        let task = load_task(&tx, task.id)?;
-        tx.commit()?;
-        Ok(task)
-    }
-
     /// Renews the lease of the task. Only the owner agent can send a heartbeat (P-15).
     pub fn heartbeat(&mut self, actor: &Actor, reference: &str) -> Result<Task, Error> {
         actor.check()?;
@@ -2381,142 +1359,6 @@ impl Service {
         let task = load_task(&tx, task.id)?;
         tx.commit()?;
         Ok(task)
-    }
-
-    /// The human answers the last question: one answer for each question.
-    /// The task goes back to `doing` with the same owner.
-    pub fn answer(&mut self, reference: &str, answers: &[Answer]) -> Result<Task, Error> {
-        let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        if task.status != Status::AwaitingHuman {
-            return Err(Error::Invalid(format!("{} does not wait for a decision", task.reference)));
-        }
-        let comments = load_comments(&tx, task.id)?;
-        let Some(index) = comments.iter().rposition(|c| c.kind == CommentKind::Question) else {
-            return Err(Error::Invalid(format!("{} has no question", task.reference)));
-        };
-        if answer_of(&comments, comments[index].id).is_some() {
-            return Err(Error::Invalid(format!("{} already has an answer", task.reference)));
-        }
-        let question = &comments[index];
-        let answers = check_answers(&question.questions, answers)?;
-        let body = answer_text(&question.questions, &answers);
-        check_comment(&body)?;
-        let data = serde_json::to_string(&answers).map_err(|e| Error::Invalid(e.to_string()))?;
-        let ts = now();
-        insert_comment(&tx, task.id, &Actor::Human, CommentKind::Answer, &body, Some(data), ts)?;
-        let pos = next_position(&tx, task.project_id, Status::Doing)?;
-        tx.execute(
-            "UPDATE tasks SET status = 'doing', position = ?1, status_at = ?2, updated_at = ?2,
-                              lease_at = CASE WHEN owner IS NOT NULL THEN ?2 END WHERE id = ?3",
-            params![pos, ts, task.id],
-        )?;
-        record(&tx, "comment.added", task.project_id, Some(task.id))?;
-        record_human_move(&tx, &task)?;
-        record_change(
-            &tx,
-            task.id,
-            "status",
-            Status::AwaitingHuman.as_str(),
-            Status::Doing.as_str(),
-            &Actor::Human,
-            ts,
-        )?;
-        let task = load_task(&tx, task.id)?;
-        tx.commit()?;
-        Ok(task)
-    }
-
-    /// Returns the last question and its human answer, if there is one.
-    /// A task with no question comment gives `None`.
-    pub fn decision(&self, reference: &str) -> Result<Option<(Comment, Comment)>, Error> {
-        let task = self.task(reference)?;
-        let comments = load_comments(&self.conn, task.id)?;
-        let Some(q) = comments.iter().rposition(|c| c.kind == CommentKind::Question) else {
-            return Ok(None);
-        };
-        let answer = answer_of(&comments, comments[q].id).cloned();
-        Ok(answer.map(|a| (comments[q].clone(), a)))
-    }
-
-    /// Returns `true` when the task has a `question` comment.
-    pub fn has_question(&self, reference: &str) -> Result<bool, Error> {
-        let task = self.task(reference)?;
-        let found: i64 = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM comments WHERE task_id = ?1 AND kind = 'question' AND data IS NOT NULL AND data != '[]')",
-            [task.id],
-            |r| r.get(0),
-        )?;
-        Ok(found != 0)
-    }
-
-    /// Changes the text of a `note` comment and sets `edited_at`.
-    /// A human changes any note comment. An agent changes only its own note comments.
-    pub fn update_comment(
-        &mut self,
-        actor: &Actor,
-        reference: &str,
-        comment_id: i64,
-        body: &str,
-    ) -> Result<Comment, Error> {
-        actor.check()?;
-        check_comment(body)?;
-        let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        let comment = find_comment(&tx, task.id, comment_id)?;
-        check_comment_change(actor, &comment)?;
-        tx.execute("UPDATE comments SET body = ?1, edited_at = ?2 WHERE id = ?3", params![body, now(), comment.id])?;
-        record(&tx, "comment.updated", task.project_id, Some(task.id))?;
-        let updated = find_comment(&tx, task.id, comment.id)?;
-        tx.commit()?;
-        Ok(updated)
-    }
-
-    /// Deletes a `note` comment.
-    /// A human deletes any note comment. An agent deletes only its own note comments.
-    pub fn delete_comment(&mut self, actor: &Actor, reference: &str, comment_id: i64) -> Result<(), Error> {
-        actor.check()?;
-        let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        let comment = find_comment(&tx, task.id, comment_id)?;
-        check_comment_change(actor, &comment)?;
-        tx.execute("DELETE FROM comments WHERE id = ?1", [comment.id])?;
-        record(&tx, "comment.deleted", task.project_id, Some(task.id))?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Adds a line to the work log of a task (P-16). The log is append-only.
-    /// A line of the owner agent renews the lease.
-    pub fn add_log(&mut self, actor: &Actor, reference: &str, body: &str) -> Result<WorkLogEntry, Error> {
-        actor.check()?;
-        check_comment(body)?;
-        let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        let ts = now();
-        let (author_kind, author) = match actor {
-            Actor::Human => (HUMAN, HUMAN),
-            Actor::Agent(name) => ("agent", name.as_str()),
-        };
-        tx.execute(
-            "INSERT INTO work_log (task_id, author_kind, author, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![task.id, author_kind, author, body, ts],
-        )?;
-        let id = tx.last_insert_rowid();
-        if let Actor::Agent(me) = actor
-            && task.owner.as_deref() == Some(me.as_str())
-        {
-            tx.execute("UPDATE tasks SET lease_at = ?1 WHERE id = ?2", params![ts, task.id])?;
-        }
-        record(&tx, "task.log", task.project_id, Some(task.id))?;
-        tx.commit()?;
-        Ok(WorkLogEntry {
-            id,
-            author_kind: author_kind.into(),
-            author: author.into(),
-            body: body.into(),
-            created_at: ts,
-        })
     }
 
     pub fn delete_task(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {
@@ -2559,150 +1401,4 @@ impl Service {
         remove_files(&self.files, files);
         Ok(count)
     }
-
-    /// Blocks until the human answers the last question. `Some(timeout)` ends the wait after
-    /// the timeout (`WaitEnd::Timeout`). `None` waits with no limit.
-    /// The wait also ends when the task is no longer in `awaiting_human`: the human moved the
-    /// card without an answer (`WaitEnd::Left`).
-    /// A task with no question comment gives `WaitEnd::NoQuestion` at once (M-19).
-    /// It sleeps until the database changes (A-24), so it costs almost nothing.
-    pub fn wait_for_decision(&self, reference: &str, timeout: Option<std::time::Duration>) -> Result<WaitEnd, Error> {
-        let end = timeout.map(|timeout| std::time::Instant::now() + timeout);
-        let mut watch = self.watch();
-        let mut version = -1;
-        loop {
-            let left = end.map(|end| end.saturating_duration_since(std::time::Instant::now()));
-            let v = self.wait_change(&mut watch, version, left)?;
-            if v != version {
-                version = v;
-                // Read the status before the answer. An answer that comes between the two reads
-                // is then in the answer read, and the wait does not miss it.
-                let waiting = self.task(reference)?.status == Status::AwaitingHuman;
-                let asked = self.has_question(reference)?;
-                if let Some((question, answer)) = self.decision(reference)? {
-                    return Ok(WaitEnd::Answer(Box::new(question), Box::new(answer)));
-                }
-                if !asked {
-                    return Ok(WaitEnd::NoQuestion);
-                }
-                if !waiting {
-                    return Ok(WaitEnd::Left);
-                }
-            }
-            if end.is_some_and(|end| std::time::Instant::now() >= end) {
-                return Ok(WaitEnd::Timeout);
-            }
-        }
-    }
-
-    // ------------------------------------------------------------------ events
-
-    /// SQLite changes this value when another connection commits.
-    pub fn data_version(&self) -> Result<i64, Error> {
-        Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
-    }
-
-    /// The signal for `wait_change`. Make it before the first read of the data.
-    pub fn watch(&self) -> Watch {
-        Watch::new(self.conn.path().filter(|p| !p.is_empty()).map(Path::new))
-    }
-
-    /// Sleeps until `data_version` is not `seen`, or until the end of `limit`. Returns `data_version`.
-    /// `None` has no limit. A process that waits here does almost no work (A-24).
-    pub fn wait_change(&self, watch: &mut Watch, seen: i64, limit: Option<Duration>) -> Result<i64, Error> {
-        let end = limit.map(|limit| std::time::Instant::now() + limit);
-        loop {
-            let version = self.data_version()?;
-            let left = end.map_or(Duration::MAX, |end| end.saturating_duration_since(std::time::Instant::now()));
-            if version != seen || left.is_zero() {
-                return Ok(version);
-            }
-            watch.sleep(left);
-        }
-    }
-
-    pub fn last_seq(&self) -> Result<i64, Error> {
-        Ok(self.conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |r| r.get(0))?)
-    }
-
-    /// Returns events after `seq`. `None` means the cursor is too old: read everything again.
-    pub fn events_since(&self, seq: i64) -> Result<Option<Vec<Event>>, Error> {
-        let oldest: i64 = self.conn.query_row("SELECT COALESCE(MIN(seq), 0) FROM events", [], |r| r.get(0))?;
-        if oldest > seq + 1 {
-            return Ok(None);
-        }
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT seq, kind, project_id, task_id, created_at, human_move, project_key
-             FROM events WHERE seq > ?1 ORDER BY seq",
-        )?;
-        let rows = stmt.query_map([seq], |r| {
-            Ok(Event {
-                seq: r.get(0)?,
-                kind: r.get(1)?,
-                project_id: r.get(2)?,
-                task_id: r.get(3)?,
-                created_at: r.get(4)?,
-                human_move: r.get(5)?,
-                project_key: r.get(6)?,
-            })
-        })?;
-        Ok(Some(rows.collect::<Result<_, _>>()?))
-    }
-
-    /// Deletes old events. The GUI calls this at start.
-    pub fn prune_events(&mut self) -> Result<(), Error> {
-        self.conn.execute("DELETE FROM events WHERE seq <= (SELECT MAX(seq) FROM events) - ?1", [EVENT_RETENTION])?;
-        Ok(())
-    }
-}
-
-/// Inserts the line note `note` as a comment. The round must be a round of the task.
-fn insert_note(tx: &Transaction, task_id: i64, actor: &Actor, note: &LineNote, ts: i64) -> Result<(), Error> {
-    let at = &note.at;
-    let ok: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM code_rounds WHERE id = ?1 AND task_id = ?2)",
-        params![at.round_id, task_id],
-        |r| r.get(0),
-    )?;
-    if !ok {
-        return Err(Error::Invalid("a line note is for a code round of another task".into()));
-    }
-    tx.execute(
-        "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, round_id, path, line, side, code,
-                               start_line, start_side)
-         VALUES (?1, ?2, ?3, ?11, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?12, ?13)",
-        params![
-            task_id,
-            actor.kind(),
-            actor.name(),
-            note.body,
-            ts,
-            at.round_id,
-            at.path,
-            at.line,
-            at.side.as_str(),
-            at.code,
-            CommentKind::Note.as_str(),
-            at.start,
-            at.start_side.as_str()
-        ],
-    )?;
-    Ok(())
-}
-
-fn insert_comment(
-    tx: &Transaction,
-    task_id: i64,
-    actor: &Actor,
-    kind: CommentKind,
-    body: &str,
-    data: Option<String>,
-    ts: i64,
-) -> Result<(), Error> {
-    tx.execute(
-        "INSERT INTO comments (task_id, author_kind, author, kind, body, data, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![task_id, actor.kind(), actor.name(), kind.as_str(), body, data, ts],
-    )?;
-    Ok(())
 }

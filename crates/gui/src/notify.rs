@@ -3,9 +3,11 @@
 //! app bundle with a bundle identifier. Without one it aborts the process (G-26). An
 //! unbundled binary sends text-only notifications. The menu bar item opens the task.
 
+use kartaro_core::journal::OrLog;
+
 pub use crate::platform::notify::post;
 
-/// Posts a notification on a separate thread. An error has no effect.
+/// Posts a notification on a separate thread. An error goes in the service log.
 pub fn send(title: String, message: String) {
-    std::thread::spawn(move || post(&title, &message));
+    std::thread::spawn(move || post(&title, &message).or_log("notification"));
 }

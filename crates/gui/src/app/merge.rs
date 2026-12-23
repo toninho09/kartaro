@@ -14,6 +14,7 @@ use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::check::CheckOutcome;
+use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::{Actor, CardBranch, Concurrency, RuleKind, Service, Status, TaskUpdate, db};
@@ -106,9 +107,10 @@ fn count(n: usize, one: &str) -> String {
 impl KartaroApp {
     /// "Approve" of a card: a card with a branch opens the merge dialog, another card goes to Done.
     pub(super) fn approve(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(task) = self.svc.task(reference) else { return };
+        let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
         // Read the branch again: the board can be older than the database.
-        let branch = self.svc.review_branches().ok().and_then(|mut list| list.remove(&task.id));
+        let branch =
+            self.svc.review_branches().or_log("read.review_branches").and_then(|mut list| list.remove(&task.id));
         if branch.is_none() {
             // The approval closes the task dialog, so edited fields ask first.
             if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
@@ -122,15 +124,23 @@ impl KartaroApp {
     }
 
     pub(super) fn open_merge(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(task) = self.svc.task(reference) else { return };
-        let Some(card) = self.svc.review_branches().ok().and_then(|mut list| list.remove(&task.id)) else { return };
+        let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
+        let Some(card) =
+            self.svc.review_branches().or_log("read.review_branches").and_then(|mut list| list.remove(&task.id))
+        else {
+            return;
+        };
         let project = task.project.clone();
-        let Ok(Some(repo)) = self.svc.repo_path(&project) else {
+        let Some(Some(repo)) = self.svc.repo_path(&project).or_log("read.repo_path") else {
             return self.error("The repository folder does not exist.", cx);
         };
-        let prefs = self.svc.merge_prefs(&project).unwrap_or_default();
-        let wf = self.svc.workflow(&project).unwrap_or_default();
-        let checks = self.svc.check_for_merge(reference).is_ok_and(|(check, _)| check.is_some());
+        let prefs = self.svc.merge_prefs(&project).or_log("read.merge_prefs").unwrap_or_default();
+        let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
+        let checks = self
+            .svc
+            .check_for_merge(reference)
+            .or_log("read.check_for_merge")
+            .is_some_and(|(check, _)| check.is_some());
         let message = format!("{} ({reference})", task.title);
         let message = cx.new(|cx| InputState::new(window, cx).default_value(message));
         let spec = DialogSpec {

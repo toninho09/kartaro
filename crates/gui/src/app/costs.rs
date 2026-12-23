@@ -5,6 +5,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div, relative};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::journal::OrLog;
 use kartaro_core::schedule::{Date, add_days, add_months, local_date, local_zone};
 use kartaro_core::{PlanState, ProjectCosts, Spent, now, usage};
 
@@ -85,7 +86,7 @@ impl KartaroApp {
         let Some(key) = self.project().map(|p| p.key.clone()) else { return };
         let (tz, now, days) = (local_zone(), now(), RANGES[self.costs.range].1);
         let since = days.map(|days| usage::since_days(days, now, &tz));
-        self.costs.costs = self.svc.project_costs(&key, since, &tz).unwrap_or_default();
+        self.costs.costs = self.svc.project_costs(&key, since, &tz).or_log("read.project_costs").unwrap_or_default();
         self.costs.bars = bars(&self.costs.costs.days, days, local_date(now, &tz));
     }
 
