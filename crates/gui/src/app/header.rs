@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{AnyElement, Bounds, Context, SharedString, deferred, div, point};
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::{Button, ButtonVariants, DropdownButton};
 use gpui_component::input::Input;
 use gpui_component::kbd::Kbd;
+use gpui_component::menu::PopupMenuItem;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex};
 use kartaro_core::{Actor, Status};
 
@@ -255,16 +256,30 @@ impl KartaroApp {
                     d.child(self.render_group_menu(cx))
                 })
                 .when(can_add, |d| {
+                    let weak = cx.entity().downgrade();
+                    let new_card = Button::new("new-card")
+                        .icon(IconName::Plus)
+                        .when(!self.narrow, |b| b.label("New card"))
+                        .tooltip("New card")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, None, window, cx)),
+                        );
+                    // The arrow has the other ways to create cards (G-143).
                     d.child(
-                        Button::new("new-card")
-                            .icon(IconName::Plus)
-                            .when(!self.narrow, |b| b.label("New card"))
+                        DropdownButton::new("new-card-split")
+                            .button(new_card)
                             .primary()
                             .small()
-                            .tooltip("New card")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, None, window, cx)),
-                            ),
+                            .menu_accessibility_label("More ways to create cards")
+                            .dropdown_menu(move |menu, _, _| {
+                                let weak = weak.clone();
+                                menu.item(PopupMenuItem::new("Plan with agent…").icon(IconName::Bot).on_click(
+                                    move |_, window, cx| {
+                                        let _ = weak
+                                            .update(cx, |this, cx| this.run_cmd(super::palette::Cmd::Plan, window, cx));
+                                    },
+                                ))
+                            }),
                     )
                 })
             })

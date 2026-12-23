@@ -909,3 +909,10 @@
 - **Decision**: The empty board has two steps: connect the installed agent CLIs in place, then "Open a repository…". The folder gives the name and the key of the new project, also in "Choose folder…" of the New project dialog. This changes the steps of G-45.
 - **Reason**: Request of the human (2026-12-23). The step "Link a repository" was only a text that sent the user to Settings.
 - **Consequence**: "Connect" is the first step, because the empty board goes away with the first project.
+
+## G-143 — "Plan with agent…" beside "New card"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: "New card" in the header is a split button. The button opens the New card dialog, as before. The arrow opens a menu with "Plan with agent…", which opens the goal dialog of the plan.
+- **Reason**: Request of the human (2026-12-23). On a board with cards, the action was only in the menu of the project, in the palette and in the tab "Plans".
+- **Consequence**: The "+" of a column has no arrow, because a plan has no target column.
