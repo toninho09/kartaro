@@ -220,6 +220,7 @@ impl KartaroApp {
     /// Reads the runs that the board shows. A new failure sends a notification.
     pub(super) fn reload_runs(&mut self) {
         self.review_branches = self.svc.review_branches().or_log("read.review_branches").unwrap_or_default();
+        self.agent_approvals = self.svc.agent_approvals().or_log("read.agent_approvals").unwrap_or_default();
         self.merge_queue = self.svc.merge_queue().or_log("read.merge_queue").unwrap_or_default();
         let Some(runs) = self.svc.board_runs().or_log("read.board_runs") else { return };
         let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
@@ -258,6 +259,18 @@ impl KartaroApp {
         let text = list.iter().map(|c| c.text()).collect::<Vec<_>>().join("\n");
         let icon = Icon::new(Lucide::GitCompare).xsmall().text_color(color);
         let mark = div().id(("card-conflict", task_id as u64)).flex_none().tooltip(tooltip_text(text)).child(icon);
+        Some(mark.into_any_element())
+    }
+
+    /// The mark of a card in `review` that the reviewer agent approved (G-137).
+    pub(super) fn approval_mark(&self, task_id: i64, _cx: &gpui::App) -> Option<AnyElement> {
+        let agent = self.agent_approvals.get(&task_id)?;
+        let icon = Icon::new(Lucide::BadgeCheck).xsmall().text_color(theme::hex(theme::GREEN));
+        let mark = div()
+            .id(("card-approval", task_id as u64))
+            .flex_none()
+            .tooltip(tooltip_text(format!("Approved by the reviewer {agent}")))
+            .child(icon);
         Some(mark.into_any_element())
     }
 

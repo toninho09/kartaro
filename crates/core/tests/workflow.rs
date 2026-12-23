@@ -219,6 +219,103 @@ fn author_and_reviewer_work_in_rounds() {
     assert_eq!(first(&s), Some((r, RuleKind::Changes, None)));
 }
 
+/// One code round without a repository: the files are enough for the rules of the board.
+fn round() -> CodeChange {
+    CodeChange::Round(CodeSnapshot {
+        branch: Some("fix".into()),
+        base: Some("main".into()),
+        commits: Vec::new(),
+        files: vec![CodeFile {
+            path: "src/a.rs".into(),
+            old_path: None,
+            added: 2,
+            removed: 0,
+            shown: true,
+            image: None,
+        }],
+        patch: None,
+        images: Vec::new(),
+        range: None,
+        since: None,
+    })
+}
+
+fn approval(s: &Service, task_id: i64) -> Option<String> {
+    s.agent_approvals().unwrap().get(&task_id).cloned()
+}
+
+#[test]
+fn the_board_shows_the_approval_of_the_reviewer() {
+    let review = Rule {
+        enabled: true,
+        headless: true,
+        choice: AgentChoice { agent: "codex".into(), ..Default::default() },
+        ..Default::default()
+    };
+    let mut s = setup(Workflow { review, review_rounds: 1, max_runs: 4, ..all_on() });
+    let task = add(&mut s, "a");
+    let r = task.reference.clone();
+    let (author, reviewer) = (agent("claude"), agent("codex"));
+
+    claim(&mut s);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+    let review = claim(&mut s);
+    assert_eq!(review.rule, RuleKind::Review);
+
+    // No verdict: no approval.
+    assert_eq!(approval(&s, task.id), None);
+
+    // The verdict counts at once, also while the run still runs (P-51), and after its end.
+    s.review_task(&reviewer, &r, Verdict::Approve, "ok").unwrap();
+    assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
+    s.end_run(review.id, "exit 0").unwrap();
+    assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
+
+    // New code in the same stay: the reviewer did not read it. The rule compares seconds, so the
+    // round comes in a later second than the start of the run.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    s.update_task(&author, &r, TaskUpdate { code: Some(round()), ..Default::default() }).unwrap();
+    assert_eq!(approval(&s, task.id), None);
+
+    // The card leaves `review` and comes back: the approval of the last stay does not count.
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+    assert_eq!(approval(&s, task.id), None);
+    mv(&mut s, &Actor::Human, &r, Status::Review);
+    assert_eq!(approval(&s, task.id), None);
+
+    // A new verdict in the new stay counts again.
+    let again = claim(&mut s);
+    assert_eq!(again.rule, RuleKind::Review);
+    assert_eq!(approval(&s, task.id), None);
+    s.review_task(&reviewer, &r, Verdict::Approve, "ok now").unwrap();
+    assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
+    s.end_run(again.id, "exit 0").unwrap();
+    assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
+}
+
+#[test]
+fn the_verdict_changes_shows_no_approval() {
+    let mut s = setup(Workflow { changes: Rule { enabled: false, ..Default::default() }, ..all_on() });
+    let task = add(&mut s, "a");
+    let r = task.reference.clone();
+    let (author, reviewer) = (agent("claude"), agent("codex"));
+
+    claim(&mut s);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+    let review = claim(&mut s);
+
+    // `changes` with no rounds left: the card stays in review and no approval shows.
+    let t = s.review_task(&reviewer, &r, Verdict::Changes, "not yet").unwrap();
+    assert_eq!(t.status, Status::Review);
+    assert_eq!(approval(&s, task.id), None);
+    s.end_run(review.id, "exit 0").unwrap();
+    assert_eq!(approval(&s, task.id), None);
+}
+
 #[test]
 fn the_run_limit_stops_a_card() {
     let mut s = setup(Workflow { max_runs: 1, ..all_on() });

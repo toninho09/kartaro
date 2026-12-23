@@ -234,6 +234,7 @@ impl KartaroApp {
             quiet_runs: HashMap::new(),
             conflicts: HashMap::new(),
             review_branches: HashMap::new(),
+            agent_approvals: HashMap::new(),
             merge_form: None,
             queue_form: None,
             away: Default::default(),

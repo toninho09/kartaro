@@ -379,6 +379,24 @@ impl Service {
         Ok(self.conn.query_row("SELECT status_at FROM tasks WHERE id = ?1", [task_id], |r| r.get(0))?)
     }
 
+    /// The cards in `review` that the reviewer agent approved: the task ID and the agent name. The
+    /// board shows a mark for them. An approval counts only when it is the verdict of the latest
+    /// review run of the card, the run belongs to the present stay in `review` (`runs.entry` is the
+    /// last status change), and no code round came after the run started: the reviewer did not read
+    /// it. The state of the run does not matter: a headless run ends late (P-51).
+    pub fn agent_approvals(&self) -> Result<HashMap<i64, String>, Error> {
+        let sql = "SELECT r.task_id, r.agent FROM runs r JOIN tasks t ON t.id = r.task_id \
+             WHERE t.status = 'review' AND r.rule = 'review' AND r.verdict = 'approve' \
+             AND r.id = (SELECT MAX(id) FROM runs WHERE task_id = r.task_id AND rule = 'review') \
+             AND r.entry = COALESCE((SELECT MAX(id) FROM task_changes \
+                 WHERE task_id = r.task_id AND field = 'status'), 0) \
+             AND NOT EXISTS (SELECT 1 FROM code_rounds c \
+                 WHERE c.task_id = r.task_id AND c.created_at > r.started_at)";
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<Result<HashMap<_, _>, _>>()?)
+    }
+
     /// All the runs with work.
     pub fn active_runs(&self) -> Result<Vec<Run>, Error> {
         load_runs(&self.conn, &format!("WHERE r.id > ?1 AND r.state IN {ACTIVE_RUNS} ORDER BY r.id"), 0)

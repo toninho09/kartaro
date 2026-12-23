@@ -263,6 +263,8 @@ pub struct KartaroApp {
     conflicts: kartaro_core::conflicts::Conflicts,
     /// The cards in review that have a branch to merge (P-34).
     review_branches: HashMap<i64, CardBranch>,
+    /// The cards in review that the reviewer agent approved, with the agent name (G-137).
+    agent_approvals: HashMap<i64, String>,
     merge_form: Option<merge::MergeForm>,
     queue_form: Option<merge_queue::QueueForm>,
     away: away::Away,

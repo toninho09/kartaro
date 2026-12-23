@@ -98,6 +98,8 @@ pub(super) struct CardMarks {
     pub(super) since: i64,
     /// The card has a branch to merge (P-34).
     pub(super) branch: bool,
+    /// The reviewer agent approved the card in `review` (G-137).
+    pub(super) approval: Option<gpui::AnyElement>,
     /// The cost of its agents (P-52).
     pub(super) cost: Option<gpui::AnyElement>,
 }
@@ -112,7 +114,7 @@ pub(super) fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let CardMarks { unread, run: run_mark, conflict, queue, since, branch, cost } = marks;
+    let CardMarks { unread, run: run_mark, conflict, queue, since, branch, approval, cost } = marks;
     let muted = cx.theme().muted_foreground;
     let accent_color = cx.theme().accent;
     let theme_radius = cx.theme().radius;
@@ -417,6 +419,7 @@ pub(super) fn card(
                         .h(px(18.))
                         .child(div().flex_1().min_w_0().child(meta))
                         .children(code)
+                        .children(approval)
                         .children(subtasks)
                         .children(steps)
                         .children(conflict)

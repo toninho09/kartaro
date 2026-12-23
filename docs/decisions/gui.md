@@ -874,3 +874,10 @@
 - **Decision**: With the right panel open, the task side starts at 35 % of the dialog (at least 360 px). In Review, one line shows the main properties, with "Show properties". Below 1200 px the dialog has the tabs "Task" and "Code". The first row of the code header wraps. "Save" shows only with a change, next to "Unsaved changes". "Delete…" is in the "…" menu, and the bottom of the dialog asks for the confirmation.
 - **Reason**: Decision of the human (2026-12-23) for "Save" and "Delete". The diff had less than half of the dialog and was not readable at 1000 px, and "Delete" was next to "Save".
 - **Consequence**: The right click menu of a card has no "Delete…".
+
+## G-137 — Mark for the approval of the reviewer
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A card in `review` that its reviewer agent approved shows a green `BadgeCheck` icon in the third line, always visible. The tooltip is `Approved by the reviewer <agent>`. `Service::agent_approvals` gives the task IDs and the agent names in one query. An approval counts when the verdict `approve` is on the latest review run of the card, the run belongs to the present stay in `review` (`runs.entry` is the last change of the status), and no code round came after the run started. The state of the run does not matter (P-51). The icon is in the `ExtraIcons` of `theme.rs`: the default bundle of `gpui-kit-assets` does not have it.
+- **Reason**: Task kartaro#37. The human had to open each card in Review to see the verdict of the reviewer agent.
+- **Consequence**: The mark is information only: the human still approves and merges. `CircleCheck` stays the mark of the passed check of the code, and the simple check stays the Approve button.

@@ -94,7 +94,8 @@ gpui_kit_assets::icon_assets!(
         ScrollText,
         Wallet,
         Coins,
-        GitCompare
+        GitCompare,
+        BadgeCheck
     ]
 );
 
