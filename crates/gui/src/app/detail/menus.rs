@@ -121,14 +121,19 @@ pub(in crate::app) fn fill_task_menu(
     // "Run agent" (G-86, G-89): one submenu for each CLI, with one item for each mode.
     // The items are disabled for human-only and finished tasks.
     let run_app = app.clone();
-    let agents = app.upgrade().map(|a| a.read(cx).config.run_agents()).unwrap_or_default();
+    let agents = app.upgrade().map(|a| {
+        let config = &a.read(cx).config;
+        config.run_agents().into_iter().map(|(bin, name)| (run_modes(config, &bin), bin, name)).collect::<Vec<_>>()
+    });
+    let agents = agents.unwrap_or_default();
     let run_ref = reference;
     if !agents.is_empty() {
         menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
-            for (bin, name) in &agents {
+            for (modes, bin, name) in &agents {
                 let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
+                let modes = modes.clone();
                 menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
-                    for mode in RUN_MODES {
+                    for mode in modes.clone() {
                         let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
                         let item = PopupMenuItem::new(mode_label(mode)).disabled(!runnable);
                         menu = menu.item(item.on_click(move |_, window, cx| {

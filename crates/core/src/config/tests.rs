@@ -105,7 +105,7 @@ fn commands_use_the_default_when_empty() {
     assert_eq!(cfg.command_for("aider", RunMode::Headless), "aider {prompt}");
     cfg.agent_commands.insert(
         "claude".into(),
-        AgentCommands { terminal: " ".into(), headless: "claude -p --verbose {prompt}".into() },
+        AgentCommands { terminal: " ".into(), headless: "claude -p --verbose {prompt}".into(), ..Default::default() },
     );
     assert_eq!(cfg.command_for("claude", RunMode::Terminal), "claude {prompt}");
     assert_eq!(cfg.command_for("claude", RunMode::Headless), "claude -p --verbose {prompt}");
@@ -162,7 +162,7 @@ fn an_empty_choice_gets_the_defaults() {
 
 #[test]
 fn remove_custom_agent_removes_its_commands() {
-    let commands = AgentCommands { terminal: "x {prompt}".into(), headless: String::new() };
+    let commands = AgentCommands { terminal: "x {prompt}".into(), ..Default::default() };
     let mut cfg = Config::default();
     for name in ["aider", "claude"] {
         cfg.agent_commands.insert(name.into(), commands.clone());

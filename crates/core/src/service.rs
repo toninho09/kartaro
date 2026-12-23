@@ -33,6 +33,8 @@ use service_update::{needed_check, update_task_tx};
 /// The time without a signal from the owner agent before the lease expires (2 hours).
 pub const LEASE_SECS: i64 = 7_200;
 
+#[path = "service_acp.rs"]
+mod service_acp;
 #[path = "service_attachment.rs"]
 mod service_attachment;
 #[path = "service_code.rs"]
@@ -65,6 +67,7 @@ mod service_session;
 mod service_storage;
 #[path = "service_workflow.rs"]
 mod service_workflow;
+pub use service_acp::{AcpRequest, AcpRequestKind};
 pub(crate) use service_attachment::guess_mime;
 use service_attachment::*;
 use service_code::*;

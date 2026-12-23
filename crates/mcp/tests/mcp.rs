@@ -3,6 +3,7 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+use kartaro_core::config::RunMode;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -1139,7 +1140,7 @@ async fn propose_plan_sends_a_draft() {
     let card = svc.approve_plan(&Actor::Human, one.id, "", &items, Status::Todo, true).unwrap().remove(0);
     let dir = std::env::temp_dir();
     svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
-    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     svc.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
     let list = svc.run_candidates("api").unwrap();
     let candidate = list.into_iter().find(|c| c.task_id == card.id).unwrap();

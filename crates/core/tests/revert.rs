@@ -3,6 +3,7 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+use kartaro_core::config::RunMode;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -172,7 +173,7 @@ fn service(dir: &Path, repo: &Path) -> Service {
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
     s.link_repo("api", &format!("path:{}", repo.display()), Some(repo)).unwrap();
-    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
     s

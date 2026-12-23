@@ -33,6 +33,11 @@ impl PlanState {
         }
     }
 
+    /// The agent makes the draft, or the human reads it.
+    pub fn open(self) -> bool {
+        matches!(self, PlanState::Planning | PlanState::Ready)
+    }
+
     pub(crate) fn parse(text: &str) -> Self {
         [PlanState::Planning, PlanState::Ready, PlanState::Approved, PlanState::Discarded]
             .into_iter()

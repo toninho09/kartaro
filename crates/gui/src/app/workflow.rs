@@ -9,12 +9,13 @@ use gpui::{AnyElement, Context, SharedString, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::Config;
+use kartaro_core::config::{Config, RunMode};
 use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    Actor, AgentSession, Error, RuleKind, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now, platform,
+    Actor, AgentSession, Error, RuleKind, Run, RunState, Service, SessionOwner, Spent, TaskDetail, age, connect, db,
+    now, platform,
 };
 
 use super::{KartaroApp, section_label, tooltip_text};
@@ -189,7 +190,7 @@ impl KartaroApp {
                             for conversation in &close {
                                 this.close_conversation(conversation, cx);
                             }
-                            for start in started.into_iter().filter(|(run, _)| !run.headless) {
+                            for start in started.into_iter().filter(|(run, _)| !run.in_background()) {
                                 this.open_run_terminal(start, cx);
                             }
                             this.warn_quiet(&quiet);
@@ -356,7 +357,12 @@ impl KartaroApp {
         let mut buttons = Vec::new();
         let log = dispatch::log_path(&db::home_dir(), id);
         // The cleanup deletes old logs (P-53).
-        if run.headless && run.state != RunState::Queued && log.exists() {
+        if run.mode == RunMode::Acp && run.state != RunState::Queued {
+            let button = Button::new(("run-talk", id as u64)).label("Conversation").ghost().xsmall();
+            let show = cx.listener(move |this, _, window, cx| this.show_talk_of(SessionOwner::Run(id), window, cx));
+            buttons.push(button.on_click(show).into_any_element());
+        }
+        if run.headless() && run.state != RunState::Queued && log.exists() {
             let button = Button::new(("run-log", id as u64)).label("Log").ghost().xsmall();
             buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
         }

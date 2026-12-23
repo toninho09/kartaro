@@ -21,7 +21,7 @@ const COLUMNS: &str = "s.id, p.key, s.enabled, s.next_at, s.name, s.action, s.ti
 
 const RUN_COLUMNS: &str = "r.id, r.schedule_id, s.name, p.key, r.state, r.reason, \
      (SELECT p.key || '#' || t.number FROM tasks t WHERE t.id = r.task_id), \
-     r.agent, r.model, r.effort, r.profile, r.prompt, r.folder, r.created_at, r.started_at, r.ended_at \
+     r.agent, r.model, r.effort, r.profile, r.prompt, r.folder, r.created_at, r.started_at, r.ended_at, r.mode \
      FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id JOIN projects p ON p.id = s.project_id";
 
 fn bad_value(e: impl std::error::Error + Send + Sync + 'static) -> rusqlite::Error {
@@ -59,6 +59,7 @@ fn run_row(r: &Row) -> rusqlite::Result<ScheduleRun> {
         created_at: r.get(13)?,
         started_at: r.get(14)?,
         ended_at: r.get(15)?,
+        mode: Some(r.get::<_, String>(16)?).filter(|m| !m.is_empty()).map(|m| RunMode::parse(&m)),
     })
 }
 
@@ -115,7 +116,7 @@ fn checked(mut draft: ScheduleDraft) -> Result<ScheduleDraft, Error> {
             check_new_task(&new_task(card))?;
             card.choice = std::mem::take(&mut card.choice).cleaned()?;
         }
-        ScheduleAction::Agent { choice, prompt } => {
+        ScheduleAction::Agent { choice, prompt, .. } => {
             *choice = std::mem::take(choice).cleaned()?;
             *prompt = prompt.trim().into();
             if prompt.is_empty() {
@@ -170,14 +171,14 @@ fn insert_run(
     reason: &str,
     task: Option<i64>,
 ) -> Result<(), Error> {
-    let (choice, prompt) = match &s.draft.action {
-        ScheduleAction::Agent { choice, prompt } => (choice.clone(), prompt.as_str()),
+    let (choice, prompt, mode) = match &s.draft.action {
+        ScheduleAction::Agent { choice, prompt, mode } => (choice.clone(), prompt.as_str(), *mode),
         ScheduleAction::Card(_) => Default::default(),
     };
     let ts = now();
     tx.execute(
         "INSERT INTO schedule_runs (schedule_id, due_at, state, reason, task_id, agent, model, effort, profile, \
-           prompt, created_at, ended_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+           prompt, created_at, ended_at, mode) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             s.id,
             due,
@@ -190,7 +191,8 @@ fn insert_run(
             choice.profile,
             prompt,
             ts,
-            (!state.active()).then_some(ts)
+            (!state.active()).then_some(ts),
+            mode.map_or("", RunMode::as_str)
         ],
     )?;
     // A run with an open card stays: `open_work` reads it.
@@ -442,17 +444,18 @@ impl Service {
         // An agent at its usage limit waits, and another agent can start (P-56).
         let mut next = None;
         for run in load_runs(&tx, NEXT, project.id)? {
-            let choice = config.resolve(run.choice.clone(), RunMode::Headless);
+            let mode = config.schedule_mode(&run.choice, run.mode);
+            let choice = config.resolve(run.choice.clone(), mode);
             let sql = "SELECT EXISTS (SELECT 1 FROM agent_limits WHERE agent = ?1 AND until > ?2)";
             if !tx.query_row(sql, params![choice.limit_key(), now()], |r| r.get::<_, bool>(0))? {
-                next = Some((run, choice));
+                next = Some((run, choice, mode));
                 break;
             }
         }
-        let Some((run, choice)) = next else { return Ok(None) };
+        let Some((run, choice, mode)) = next else { return Ok(None) };
         tx.execute(
-            "UPDATE schedule_runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, started_at = ?5 WHERE id = ?6",
-            params![choice.agent, choice.model, choice.effort, choice.profile, now(), run.id],
+            "UPDATE schedule_runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, started_at = ?5, mode = ?7 WHERE id = ?6",
+            params![choice.agent, choice.model, choice.effort, choice.profile, now(), run.id, mode.as_str()],
         )?;
         set_run_state(&tx, &run, ScheduleState::Starting, "")?;
         let run = find_schedule_run(&tx, run.id)?;

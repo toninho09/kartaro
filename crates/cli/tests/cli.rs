@@ -3,6 +3,7 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+use kartaro_core::config::RunMode;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -398,7 +399,8 @@ fn work_runs_the_author_and_the_reviewer() {
     home.ok_in(&repo, &["project", "add", "api"]);
 
     let mut svc = Service::open(&home.dir.join("kartaro.db")).unwrap();
-    let rule = Rule { enabled: true, headless: true, choice: AgentChoice::of("fake"), ..Default::default() };
+    let rule =
+        Rule { enabled: true, mode: Some(RunMode::Headless), choice: AgentChoice::of("fake"), ..Default::default() };
     let mut wf = Workflow { work: rule.clone(), changes: rule.clone(), review: rule, ..Default::default() };
     wf.review_rounds = 1;
     svc.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
@@ -475,7 +477,7 @@ fn work_runs_the_agent_of_a_schedule() {
     let mut svc = Service::open(&home.dir.join("kartaro.db")).unwrap();
     let draft = ScheduleDraft {
         name: "Logs".into(),
-        action: ScheduleAction::Agent { choice: AgentChoice::of("fake"), prompt: "the logs".into() },
+        action: ScheduleAction::Agent { choice: AgentChoice::of("fake"), prompt: "the logs".into(), mode: None },
         timing: Timing::Every { hours: 1, start: 0 },
         catch_up: true,
         overlap: false,
@@ -555,7 +557,7 @@ fn work_and_watch_continue_after_an_error() {
     conn.execute("UPDATE projects SET workflow = 'bad' WHERE key = 'bad'", []).unwrap();
     let rule = kartaro_core::Rule {
         enabled: true,
-        headless: true,
+        mode: Some(RunMode::Headless),
         // Never the default agent: it can be a real CLI on this computer.
         choice: kartaro_core::AgentChoice::of("fake"),
         ..Default::default()

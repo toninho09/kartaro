@@ -3,6 +3,7 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+use kartaro_core::config::RunMode;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -44,7 +45,7 @@ fn project(dir: &Path, repo: &Path, base: &str) -> (Service, dispatch::Dispatche
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
     s.link_repo("api", &format!("path:{}", repo.display()), Some(repo)).unwrap();
-    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: base.into(), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
     s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
@@ -410,7 +411,7 @@ fn cards_that_change_the_same_files_have_a_conflict() {
     let (dir, repo) = repo("between-cards");
     commit(&repo, "long", "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
     let (mut s, _, first) = project(&dir, &repo, "main");
-    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
     let c = s.create_task(&Actor::Human, "api", NewTask { title: "c".into(), ..Default::default() }).unwrap();
@@ -485,7 +486,7 @@ fn queue_of(name: &str, n: i64) -> (PathBuf, PathBuf, Service, dispatch::Dispatc
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
     s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
-    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     let wf = Workflow { work, concurrency: Concurrency::Worktree, max_parallel: 9, ..Default::default() };
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
     for i in 1..=n {
@@ -668,7 +669,7 @@ fn a_plan_with_one_agent_has_one_branch_and_one_merge() {
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
     s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
-    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
     let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;

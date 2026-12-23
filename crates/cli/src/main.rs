@@ -246,6 +246,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
         Cmd::MergeExec { key } => dispatch::exec_merges(svc, &db::home_dir(), &key)?,
+        Cmd::AcpExec { id } => dispatch::exec_talk(svc, &db::home_dir(), id)?,
         Cmd::ScheduleExec { id } => dispatch::exec_schedule(svc, &db::home_dir(), id)?,
         Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
         Cmd::Project { command } => project(command, svc)?,

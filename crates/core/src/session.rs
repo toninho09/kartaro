@@ -39,6 +39,18 @@ pub struct AgentSession {
     pub started_at: i64,
     /// Kartaro does not know the end of the process.
     pub running: bool,
+    /// Kartaro talks to the agent with ACP (P-80).
+    pub acp: bool,
+    /// The turn of an ACP agent: `working`, or `idle` when it waits for a message. Else empty.
+    pub turn: String,
+}
+
+impl AgentSession {
+    /// `true` when an agent in `mode` can find this conversation (P-80).
+    pub fn continues_in(&self, mode: RunMode) -> bool {
+        let same = self.acp == (mode == RunMode::Acp);
+        !self.session.is_empty() && (same || crate::acp::shares_conversations(&self.agent))
+    }
 }
 
 /// A CLI creates its conversation at the first prompt. The user can need some time to trust the folder.
@@ -367,7 +379,7 @@ pub fn prepare(
     resume: bool,
 ) -> Result<String, Error> {
     if resume {
-        let old = svc.last_session(owner)?.filter(|s| !s.session.is_empty());
+        let old = svc.last_session(owner)?.filter(|s| s.continues_in(mode));
         let command = old.as_ref().and_then(|s| continue_command(agent, template, mode, &s.session));
         let (Some(old), Some(command)) = (old, command) else {
             return Err(Error::Invalid("the agent cannot continue its conversation; start over".into()));
@@ -410,7 +422,7 @@ pub(crate) fn measure(svc: &mut Service, stores: &Stores, s: &AgentSession, end:
 fn save(svc: &mut Service, stores: &Stores, s: &AgentSession, end: Option<i64>, ended: bool) -> Result<(), Error> {
     let id = if s.session.is_empty() {
         find_id(svc, stores, s)?
-    } else if stores.exists(&s.agent, &s.session) {
+    } else if s.acp || stores.exists(&s.agent, &s.session) {
         s.session.clone()
     } else {
         String::new()

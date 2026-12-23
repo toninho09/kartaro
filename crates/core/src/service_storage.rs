@@ -180,6 +180,11 @@ fn old_run_files(conn: &Connection, runs: &Path) -> Result<Vec<PathBuf>, Error> 
     let mut stmt = conn.prepare(&format!("SELECT id FROM runs WHERE state IN {ACTIVE_RUNS}"))?;
     let active = stmt.query_map([], |r| Ok(format!("run-{}", r.get::<_, i64>(0)?)))?;
     let mut busy: HashSet<String> = active.collect::<Result<_, _>>()?;
+    // The events of an ACP conversation have the name of the conversation, not of its run (P-80).
+    let mut stmt = conn.prepare("SELECT id FROM agent_sessions WHERE acp = 1 AND ended_at IS NULL")?;
+    for id in stmt.query_map([], |r| r.get::<_, i64>(0))? {
+        busy.insert(format!("acp-{}", id?));
+    }
     for (path, _) in &list {
         let stem = stem(path);
         let session = stem.strip_prefix("session-").and_then(|id| id.parse().ok());

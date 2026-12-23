@@ -96,7 +96,9 @@ gpui_kit_assets::icon_assets!(
         Wallet,
         Coins,
         GitCompare,
-        BadgeCheck
+        BadgeCheck,
+        Brain,
+        Wrench
     ]
 );
 

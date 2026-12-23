@@ -188,7 +188,7 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
     std::fs::write(&script, script_text(req, log.as_deref())).map_err(io)?;
     platform::make_executable(&script).map_err(io)?;
     match req.mode {
-        RunMode::Kartaro => {}
+        RunMode::Kartaro | RunMode::Acp => {}
         RunMode::Terminal => platform::open_terminal(req.terminal, &script)?,
         RunMode::Headless => {
             let (program, args) = platform::script_program(&script);

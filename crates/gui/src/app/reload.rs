@@ -216,6 +216,7 @@ impl KartaroApp {
         self.scope = scope;
         self.reload_agents();
         self.reload_plans();
+        self.reload_talks(cx);
         self.reload_schedules();
         self.reload_costs();
         self.reload_away();

@@ -3,6 +3,7 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+use kartaro_core::config::RunMode;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -21,7 +22,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 fn all_on() -> Workflow {
-    let rule = Rule { enabled: true, headless: true, ..Default::default() };
+    let rule = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     Workflow { work: rule.clone(), changes: rule.clone(), review: rule, ..Default::default() }
 }
 
@@ -77,7 +78,7 @@ fn a_card_in_todo_starts_one_time() {
     add(&mut s, "a");
     let c = s.run_candidates("api").unwrap().remove(0);
     let run = s.claim_run(&c, &config::Config::default()).unwrap().unwrap();
-    assert_eq!((run.rule, run.state, run.headless), (RuleKind::Work, RunState::Starting, true));
+    assert_eq!((run.rule, run.state, run.mode), (RuleKind::Work, RunState::Starting, RunMode::Headless));
     // A second dispatcher with the same candidate gets nothing. `next_task` skips the card.
     assert!(s.claim_run(&c, &config::Config::default()).unwrap().is_none());
     let pid = s.project("api").unwrap().id;
@@ -248,7 +249,7 @@ fn approval(s: &Service, task_id: i64) -> Option<String> {
 fn the_board_shows_the_approval_of_the_reviewer() {
     let review = Rule {
         enabled: true,
-        headless: true,
+        mode: Some(RunMode::Headless),
         choice: AgentChoice { agent: "codex".into(), ..Default::default() },
         ..Default::default()
     };
@@ -500,7 +501,12 @@ fn with_agent(name: &str, body: &str, headless: bool) -> (PathBuf, Service, conf
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
     s.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
-    let work = Rule { enabled: true, headless, choice: AgentChoice::of("fake"), ..Default::default() };
+    let work = Rule {
+        enabled: true,
+        mode: headless.then_some(RunMode::Headless),
+        choice: AgentChoice::of("fake"),
+        ..Default::default()
+    };
     s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
     add(&mut s, "a");
     let config = config::load(&dir).unwrap();
@@ -522,8 +528,12 @@ fn a_run_uses_the_project_instructions_only_with_the_field() {
 
     let (dir, mut s, config) = with_agent("instructions-rule", "exit 0\n", true);
     s.set_project_instructions(&Actor::Human, "api", "Follow AGENTS.md.").unwrap();
-    let rule =
-        Rule { enabled: true, headless: true, prompt: "Do {ref} my way".into(), choice: AgentChoice::of("fake") };
+    let rule = Rule {
+        enabled: true,
+        mode: Some(RunMode::Headless),
+        prompt: "Do {ref} my way".into(),
+        choice: AgentChoice::of("fake"),
+    };
     let wf = s.workflow("api").unwrap();
     s.set_workflow(&Actor::Human, "api", Workflow { work: rule, ..wf }).unwrap();
     let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
@@ -597,7 +607,7 @@ fn a_cancel_stops_a_headless_agent_and_its_children() {
 #[test]
 fn a_headless_run_keeps_its_slot_until_the_process_ends() {
     let wf = all_on();
-    let headless = |r: &Rule| Rule { headless: true, ..r.clone() };
+    let headless = |r: &Rule| Rule { mode: Some(RunMode::Headless), ..r.clone() };
     let mut s = setup(Workflow {
         work: headless(&wf.work),
         review: headless(&wf.review),
@@ -919,7 +929,7 @@ fn an_old_workflow_keeps_its_agent() {
     let old = r#"{"work": {"enabled": true, "agent": "claude", "model": "opus", "headless": true, "prompt": ""},
         "routes": [{"tag": "docs", "priority": null, "choice": {"agent": "pi", "model": ""}}]}"#;
     let wf: Workflow = serde_json::from_str(old).unwrap();
-    assert_eq!((wf.work.choice.text().as_str(), wf.work.headless), ("claude (opus)", true));
+    assert_eq!((wf.work.choice.text().as_str(), wf.work.mode), ("claude (opus)", Some(RunMode::Headless)));
     assert_eq!(wf.routes[0].choice, AgentChoice::of("pi"));
     assert_eq!(wf.review.choice, AgentChoice::default());
     assert_eq!(serde_json::from_str::<Workflow>(&serde_json::to_string(&wf).unwrap()).unwrap(), wf);
@@ -1333,7 +1343,7 @@ fn the_quality_of_an_agent_comes_from_its_approved_cards() {
     s.create_project("api", "API").unwrap();
     s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
     let choice = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
-    let work = Rule { enabled: true, headless: true, choice, ..Default::default() };
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), choice, ..Default::default() };
     s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
     // One run of the author, then the review and the approval.
     let author = |s: &mut Service, r: &str| {
@@ -1610,7 +1620,8 @@ fn the_next_card_is_none_with_no_start() {
 #[test]
 fn a_send_in_review_starts_a_new_review_run() {
     let (dir, mut s, config) = with_agent("send-review", "exit 0\n", true);
-    let rule = Rule { enabled: true, headless: true, choice: AgentChoice::of("fake"), ..Default::default() };
+    let rule =
+        Rule { enabled: true, mode: Some(RunMode::Headless), choice: AgentChoice::of("fake"), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", Workflow { review: rule, ..s.workflow("api").unwrap() }).unwrap();
     let r = "api#1";
     // The reviewer approves, and the card stays in `review`.
@@ -1823,7 +1834,8 @@ fn a_send_waits_for_the_open_conversation_of_the_author() {
 fn the_prompt_of_a_send_matches_the_work_in_the_folder() {
     let (dir, mut s, mut config) = with_agent("send-prompt", "exit 0\n", true);
     config.set_prompt(PromptKind::Work, "Do {ref} my way").unwrap();
-    let rule = Rule { enabled: true, headless: true, choice: AgentChoice::of("fake"), ..Default::default() };
+    let rule =
+        Rule { enabled: true, mode: Some(RunMode::Headless), choice: AgentChoice::of("fake"), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", Workflow { review: rule, ..s.workflow("api").unwrap() }).unwrap();
     let mut d = dispatcher(&dir, &nothing(), true);
 

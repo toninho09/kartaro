@@ -56,7 +56,7 @@ impl KartaroApp {
     fn render_plan_goal(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(form) = &self.goal_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
-        let note = "The agent opens in a terminal, reads the repository of the project and can ask you questions. \
+        let note = "The agent opens in Kartaro, reads the repository of the project and can ask you questions. \
                     It sends a draft. No card is created before you approve the draft.";
         v_flex()
             .gap_4()

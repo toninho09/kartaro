@@ -295,7 +295,7 @@ impl KartaroApp {
         }
         if self.selected().is_some_and(super::detail::can_run) {
             for (bin, name) in self.config.run_agents() {
-                for mode in super::detail::RUN_MODES {
+                for mode in super::detail::run_modes(&self.config, &bin) {
                     let label = format!("Run agent: {}", super::detail::run_label(&name, mode));
                     card.push((label, Cmd::RunAgent(bin.clone(), mode)));
                 }
@@ -311,6 +311,10 @@ impl KartaroApp {
         for t in &self.terminals {
             let t = t.read(cx);
             go.push((format!("Go to terminal {}", t.title), Cmd::Terminal(t.id)));
+        }
+        for t in &self.talks {
+            let t = t.read(cx);
+            go.push((format!("Go to conversation {}", t.title), Cmd::Terminal(t.id)));
         }
         for (i, v) in self.config.gui.views.iter().enumerate() {
             go.push((format!("Open view {}", v.name), Cmd::View(i)));

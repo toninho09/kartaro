@@ -51,6 +51,18 @@ impl KartaroApp {
             Ok(None) => return self.error("Link the repository folder first", cx),
             Err(e) => return self.error(e.to_string(), cx),
         };
+        if mode == config::RunMode::Acp {
+            let (Some(reference), Some(task)) = (reference, task) else {
+                return self.error("A conversation needs a card", cx);
+            };
+            let prompt = self.config.prompt_for(bin);
+            let prompt = config::fill_prompt(&prompt, reference, self.project_instructions(&project));
+            return match self.start_task_talk(task, bin, &repo, &prompt, false, cx) {
+                Ok(Some(id)) => self.show_task_terminal(reference, id, window, cx),
+                Ok(None) => {}
+                Err(e) => self.error(e.to_string(), cx),
+            };
+        }
         // The name of the run: the task reference, else the project key.
         let name = reference.unwrap_or(&project);
         let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
@@ -126,6 +138,33 @@ impl KartaroApp {
         }
     }
 
+    /// Starts or continues an ACP conversation of a task (P-80). Returns the ID of its view.
+    fn start_task_talk(
+        &mut self,
+        task: i64,
+        bin: &str,
+        folder: &std::path::Path,
+        prompt: &str,
+        resume: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<u64>, Error> {
+        let choice = self.config.resolve(AgentChoice::of(bin), config::RunMode::Acp);
+        let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+        let (home, owner) = (kartaro_core::db::home_dir(), SessionOwner::Task(task));
+        let id = kartaro_core::dispatch::start_talk(
+            &mut self.svc,
+            &home,
+            &exe,
+            &self.config,
+            owner,
+            &choice,
+            folder,
+            prompt,
+            resume,
+        )?;
+        Ok(self.talk_of_session(id, cx))
+    }
+
     /// Shows the terminal `id` in a tab of the task dialog (G-90). Opens the dialog first when it
     /// does not show this task.
     fn show_task_terminal(&mut self, reference: &str, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -157,6 +196,9 @@ impl KartaroApp {
         let task = self.svc.task(reference)?;
         // Read it again: a second click must not open the same conversation two times.
         let Some(s) = self.svc.task_conversation(task.id)? else { return Ok(None) };
+        if s.acp {
+            return self.start_task_talk(task.id, &s.agent, &s.folder, "", true, cx);
+        }
         let choice = self.config.resolve(AgentChoice::of(&s.agent), mode);
         let template = session::with_choice(&self.config.command_for(&s.agent, mode), &choice)?;
         let template = session::continue_task(&mut self.svc, &s, &template)?;
@@ -204,11 +246,14 @@ impl KartaroApp {
     pub(super) fn conversation_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = d.conversation.as_ref()?;
         let reference = d.task.reference.clone();
-        let terminal = self.conversation_terminal(s.id, cx);
+        let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == s.id && t.running()).map(|t| t.id);
+        let terminal = self.conversation_terminal(s.id, cx).or(talk);
         let (state, button) = if let Some(id) = terminal {
             let show = cx.listener(move |this, _, window, cx| this.show_task_terminal(&reference, id, window, cx));
-            let button =
-                Button::new("agent-show").label("Show terminal").tooltip("The agent still runs").on_click(show);
+            let button = Button::new("agent-show")
+                .label(if s.acp { "Show conversation" } else { "Show terminal" })
+                .tooltip("The agent still runs")
+                .on_click(show);
             ("running", Some(button))
         } else if s.running {
             ("open outside Kartaro", None)
@@ -255,9 +300,11 @@ pub(in crate::app) enum RunTarget<'a> {
     Project(&'a str),
 }
 
-/// The modes of "Run agent", in menu order (G-86, G-87).
-pub(in crate::app) const RUN_MODES: [config::RunMode; 3] =
-    [config::RunMode::Terminal, config::RunMode::Kartaro, config::RunMode::Headless];
+/// The modes of "Run agent" for the CLI `bin`, in menu order (G-86, G-87, P-80).
+pub(in crate::app) fn run_modes(config: &config::Config, bin: &str) -> Vec<config::RunMode> {
+    use config::RunMode::{Acp, Headless, Kartaro, Terminal};
+    [Terminal, Kartaro, Acp, Headless].into_iter().filter(|m| *m != Acp || config.can_talk(bin)).collect()
+}
 
 /// The label of a "Run agent" item in the palette, for example `Claude Code in terminal` (G-86).
 pub(in crate::app) fn run_label(name: &str, mode: config::RunMode) -> String {
@@ -265,6 +312,7 @@ pub(in crate::app) fn run_label(name: &str, mode: config::RunMode) -> String {
         config::RunMode::Terminal => format!("{name} in terminal"),
         config::RunMode::Headless => format!("{name} headless"),
         config::RunMode::Kartaro => format!("{name} in Kartaro"),
+        config::RunMode::Acp => format!("{name} in a conversation (ACP)"),
     }
 }
 
@@ -273,6 +321,7 @@ pub(in crate::app) fn mode_label(mode: config::RunMode) -> &'static str {
     match mode {
         config::RunMode::Terminal => "In terminal",
         config::RunMode::Kartaro => "In Kartaro",
+        config::RunMode::Acp => "Conversation (ACP)",
         config::RunMode::Headless => "Headless",
     }
 }

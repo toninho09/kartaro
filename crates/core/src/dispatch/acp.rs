@@ -1,0 +1,201 @@
+//! The process of an ACP conversation (P-80): the start of its files, the agent and the end.
+
+use super::*;
+use crate::acp::{self, End, Job, Limits, Talk};
+
+/// The name of the files of a conversation that has no run: "Run agent" and a plan.
+pub(super) fn talk_stem(session: i64) -> String {
+    format!("acp-{session}")
+}
+
+/// Saves the conversation of a start and writes the script and the job of its process. With `kept`, the
+/// agent continues this conversation of another owner; with `resume`, the last one of `owner`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare(
+    svc: &mut Service,
+    home: &Path,
+    exe: &Path,
+    config: &Config,
+    owner: SessionOwner,
+    choice: &AgentChoice,
+    folder: &Path,
+    prompt: &str,
+    kept: Option<&AgentSession>,
+    resume: bool,
+) -> Result<AgentSession, Error> {
+    let agent = &choice.agent;
+    let template = config.command_for(agent, RunMode::Acp);
+    if template.is_empty() {
+        return Err(Error::Invalid(format!("{agent} has no ACP command; write one in Settings → Agents")));
+    }
+    if !choice.profile.is_empty() {
+        return Err(Error::Invalid(format!(
+            "the ACP command of {agent} cannot take the agent profile {}",
+            choice.profile
+        )));
+    }
+    let bin = template.split(' ').next().unwrap_or_default();
+    if !bin.contains(std::path::is_separator)
+        && crate::connect::find_on_path(bin, platform::login_shell_path()).is_none()
+    {
+        let hint = acp::install_hint(agent).map(|h| format!("; install it: {h}")).unwrap_or_default();
+        return Err(Error::Invalid(format!("{bin} is not installed{hint}")));
+    }
+    let runs = runs_dir(home);
+    let mut old = None;
+    if let (Some(s), SessionOwner::Run(run)) = (kept, owner) {
+        svc.adopt_session(s.id, run)?;
+        old = Some(s.id);
+    } else if resume {
+        let last = svc.last_session(owner)?.filter(|s| s.continues_in(RunMode::Acp));
+        let last =
+            last.ok_or_else(|| Error::Invalid("the agent cannot continue its conversation; start over".into()))?;
+        svc.resume_session(last.id)?;
+    } else {
+        svc.open_session(owner, agent, "", folder)?;
+    }
+    let s = svc.last_session(owner)?.ok_or_else(|| Error::NotFound("no conversation".into()))?;
+    svc.mark_acp(s.id)?;
+    let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
+    platform::shell_ready().map_err(|e| io(std::io::Error::other(e)))?;
+    std::fs::create_dir_all(&runs).map_err(io)?;
+    // The human also sees the messages before the change of the owner.
+    if let Some(from) = old.map(|id| acp::events_path(home, id)).filter(|f| f.is_file()) {
+        std::fs::copy(from, acp::events_path(home, s.id)).map_err(io)?;
+    }
+    let stem = stem_of(&s);
+    let skip = config.skip_permissions.iter().any(|b| b == agent);
+    let job = Job { prompt: prompt.to_string(), choice: choice.clone(), skip };
+    let job = serde_json::to_string(&job).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(runs.join(format!("{stem}.json")), job).map_err(io)?;
+    let request = RunRequest {
+        reference: "",
+        bin: agent,
+        mode: RunMode::Acp,
+        template: &template,
+        prompt: "",
+        repo: folder,
+        runs: &runs,
+        exe,
+        terminal: config.gui.terminal_app,
+        session: None,
+    };
+    std::fs::write(platform::script_path(&runs, &stem), platform::script_text(&request, None)).map_err(io)?;
+    svc.session(s.id)
+}
+
+fn stem_of(s: &AgentSession) -> String {
+    match s.owner {
+        SessionOwner::Run(id) => run_stem(id),
+        SessionOwner::Schedule(id) => schedule_stem(id),
+        SessionOwner::Task(_) | SessionOwner::Plan(_) => talk_stem(s.id),
+    }
+}
+
+/// Starts an agent of "Run agent" or of a plan in an ACP conversation. An empty prompt with `resume`
+/// waits for a message of the human.
+#[allow(clippy::too_many_arguments)]
+pub fn start_talk(
+    svc: &mut Service,
+    home: &Path,
+    exe: &Path,
+    config: &Config,
+    owner: SessionOwner,
+    choice: &AgentChoice,
+    folder: &Path,
+    prompt: &str,
+    resume: bool,
+) -> Result<i64, Error> {
+    let s = prepare(svc, home, exe, config, owner, choice, folder, prompt, None, resume)?;
+    let args = ["acp-exec".to_string(), s.id.to_string()];
+    if let Err(e) = spawn(exe, home, &args) {
+        svc.end_talk(s.id)?;
+        session::finish(svc, &Stores::from_env(), &s, None)?;
+        return Err(Error::Invalid(format!("cannot start the agent: {e}")));
+    }
+    Ok(s.id)
+}
+
+/// Runs the agent of the last conversation of `owner` and waits for its end. The text is the error output.
+pub(super) fn talk(svc: &mut Service, home: &Path, owner: SessionOwner, limits: Limits) -> (End, String) {
+    let fail = |e: String| (End::Failed(e), String::new());
+    let s = match svc.last_session(owner) {
+        Ok(Some(s)) => s,
+        Ok(None) => return fail("the conversation does not exist".into()),
+        Err(e) => return fail(e.to_string()),
+    };
+    let (runs, stem) = (runs_dir(home), stem_of(&s));
+    let script = platform::script_path(&runs, &stem);
+    let errors = runs.join(format!("{stem}.log"));
+    let before = exec::size(&errors);
+    let start = || -> std::io::Result<(Job, Child)> {
+        let job = std::fs::read_to_string(runs.join(format!("{stem}.json")))?;
+        let (program, args) = platform::script_program(&script);
+        let mut command = Command::new(program);
+        command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(platform::open_log(&errors)?);
+        Ok((serde_json::from_str(&job)?, platform::spawn_tree(&mut command)?))
+    };
+    let (job, mut child) = match start() {
+        Ok(started) => started,
+        Err(e) => return fail(format!("cannot run the agent: {e}")),
+    };
+    std::fs::write(pid_file(&script), child.id().to_string()).or_log("agent.pid");
+    let end = match (child.stdin.take(), child.stdout.take()) {
+        (Some(input), Some(output)) => {
+            match Talk::new(svc, s.id, (input, output), &acp::events_path(home, s.id), job.skip, limits) {
+                Ok(mut talk) => talk.run(&job, &s.session, &s.folder),
+                Err(e) => End::Failed(format!("cannot run the agent: {e}")),
+            }
+        }
+        _ => End::Failed("cannot run the agent: no pipes".into()),
+    };
+    exec::stop(child, stop_grace(home)).or_log("agent.stop");
+    journal::remove_file(&pid_file(&script));
+    let mut output = exec::text_after(&errors, before);
+    if let End::Failed(e) = &end {
+        output += e;
+    }
+    (end, output)
+}
+
+/// Saves the end and the use of a conversation.
+pub(super) fn finish(svc: &mut Service, home: &Path, s: &AgentSession, end: Option<i64>) -> Result<(), Error> {
+    session::finish(svc, &Stores::from_env(), s, end)?;
+    if let Some(cost) = acp::last_cost(&acp::events_path(home, s.id)) {
+        svc.save_talk_cost(s.id, cost)?;
+    }
+    svc.end_talk(s.id)
+}
+
+/// The process of a conversation with no run (`kartaro acp-exec <id>`).
+pub fn exec_talk(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
+    let io = |e: std::io::Error| Error::Invalid(format!("cannot run the agent: {e}"));
+    let lock = lock_file(&runs_dir(home), &talk_stem(id)).map_err(io)?;
+    // A dispatcher can hold the shared lock for a moment (`alive`), so wait for it.
+    lock.lock().map_err(io)?;
+    let s = svc.session(id)?;
+    if !s.running {
+        return Err(Error::Invalid(format!("the conversation {id} ended")));
+    }
+    journal::info("agent.start", "", format!("{} (conversation {id})", s.agent));
+    let owner = s.owner;
+    // The human ends the plan: its agent has no more work.
+    let finished = |svc: &Service| match owner {
+        SessionOwner::Plan(plan) => !svc.plan(plan).is_ok_and(|p| p.state.open()),
+        _ => false,
+    };
+    // A new start or a deleted owner closes the conversation.
+    let stop = |svc: &Service, _: bool| !svc.last_session(owner).is_ok_and(|l| l.is_some_and(|l| l.id == id));
+    let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: false, grace: Duration::ZERO };
+    let (end, _) = talk(svc, home, owner, limits);
+    journal::info("agent.end", "", format!("conversation {id}: {end:?}"));
+    finish(svc, home, &svc.session(id)?, Some(crate::now()))?;
+    if let SessionOwner::Plan(plan) = owner {
+        let reason = match end {
+            End::Failed(e) => e,
+            _ => "the agent ended".into(),
+        };
+        svc.fail_plan(plan, &reason)?;
+    }
+    Ok(())
+}

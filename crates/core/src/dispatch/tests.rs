@@ -1,6 +1,7 @@
 use super::exec::*;
 use super::logs::last_line;
 use super::*;
+use crate::config::RunMode;
 
 #[test]
 fn the_time_limit_stops_an_agent_and_frees_the_slot() {
@@ -10,7 +11,7 @@ fn the_time_limit_stops_an_agent_and_frees_the_slot() {
     let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
     svc.create_project("api", "API").unwrap();
     svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
-    let work = crate::Rule { enabled: true, headless: true, ..Default::default() };
+    let work = crate::Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     svc.set_workflow(&Actor::Human, "api", crate::Workflow { work, ..Default::default() }).unwrap();
     svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() }).unwrap();
     let config = Config::default();
@@ -34,7 +35,7 @@ fn a_run_waits_for_the_usage_limit_of_its_agent() {
     let mut svc = Service::open(&file).unwrap();
     svc.create_project("api", "API").unwrap();
     svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
-    let work = crate::Rule { enabled: true, headless: true, ..Default::default() };
+    let work = crate::Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     let wf = crate::Workflow { work, ..Default::default() };
     svc.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
     for title in ["a", "b", "c"] {
@@ -106,7 +107,7 @@ fn the_output_of_a_failed_agent_gives_its_limit() {
     svc.create_project("api", "API").unwrap();
     svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
     let agent = |model: &str| AgentChoice { model: model.into(), ..AgentChoice::of("agy") };
-    let work = crate::Rule { enabled: true, headless: true, choice: agent("m1"), ..Default::default() };
+    let work = crate::Rule { enabled: true, mode: Some(RunMode::Headless), choice: agent("m1"), ..Default::default() };
     let wf = crate::Workflow { work, concurrency: Concurrency::Parallel, ..Default::default() };
     svc.set_workflow(&Actor::Human, "api", wf).unwrap();
     for model in ["m1", "m1", "m2"] {
@@ -143,7 +144,7 @@ fn a_run_with_no_sign_of_work_is_quiet() {
     let mut svc = Service::open(&file).unwrap();
     svc.create_project("api", "API").unwrap();
     svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
-    let work = crate::Rule { enabled: true, headless: true, ..Default::default() };
+    let work = crate::Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     svc.set_workflow(&Actor::Human, "api", crate::Workflow { work, ..Default::default() }).unwrap();
     svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() }).unwrap();
     let c = svc.run_candidates("api").unwrap().remove(0);

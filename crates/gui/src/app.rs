@@ -11,6 +11,7 @@ mod away;
 mod bench;
 mod board;
 mod code;
+mod conversation;
 mod copy;
 mod costs;
 mod detail;
@@ -441,7 +442,7 @@ pub struct KartaroApp {
     /// `true` while "Restore all defaults" waits for the confirmation.
     confirm_restore_prompts: bool,
     /// The "Run agent" command fields in Settings, one pair (terminal, headless) per CLI (G-86).
-    command_inputs: Vec<(String, Entity<InputState>, Entity<InputState>)>,
+    command_inputs: Vec<settings::CommandInputs>,
     /// The name (binary) of the custom agent of "Run agent" in Settings (G-89).
     custom_agent_input: Entity<InputState>,
     /// The floating card window: handle and view (G-48).
@@ -479,6 +480,8 @@ pub struct KartaroApp {
     terminals: Vec<Entity<crate::terminal::TerminalSession>>,
     /// The terminal that the main area shows in place of the board. `None` shows the board.
     terminal_open: Option<u64>,
+    /// The conversations with the ACP agents (P-80). They use the IDs of the terminals.
+    talks: Vec<Entity<conversation::Conversation>>,
     /// The ID of the next terminal.
     next_terminal: u64,
     /// The terminal that the rename dialog changes and its name field.

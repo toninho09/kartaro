@@ -6,7 +6,7 @@ Index: [business-rules.md](../business-rules.md).
 
 A workflow starts agents when cards move (P-32). The rules are in `crates/core/src/service_workflow.rs`. `crates/core/src/dispatch.rs` starts the processes.
 
-**Rules of a project.** Each rule is on or off and has an agent, a mode (terminal in Kartaro or headless) and a prompt. All rules are off by default. A rule with no prompt uses the default prompt of `config.toml` at the time the agent starts (G-112). A prompt puts the instructions of the project where it has `{project_instructions}` (P-69): the line `Instructions of the project:`, a line break, and the text. When the project has no instructions, the field disappears with the blank line before it, and no title stays. A prompt with no field gets no instructions. The text of the instructions is literal, and Kartaro reads it when it makes the prompt.
+**Rules of a project.** Each rule is on or off and has an agent, a mode (default, terminal in Kartaro, conversation or headless; P-80) and a prompt. All rules are off by default. A rule with no prompt uses the default prompt of `config.toml` at the time the agent starts (G-112). A prompt puts the instructions of the project where it has `{project_instructions}` (P-69): the line `Instructions of the project:`, a line break, and the text. When the project has no instructions, the field disappears with the blank line before it, and no title stays. A prompt with no field gets no instructions. The text of the instructions is literal, and Kartaro reads it when it makes the prompt.
 
 **Recommended setup** (P-75, `Workflow::recommended`). It selects worktrees and turns on `work` and `review`. A reviewer with no agent gets the first installed CLI that is not the author; with one CLI, the default agent does both. All the other values stay. Only a click of the human applies it.
 
@@ -54,7 +54,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | `running` | The process runs. A headless agent that continues after the process of its run was killed also counts. |
 | `waiting` | The process ended and the card is in `awaiting_human`. The run keeps its slot, because the folder can have unfinished changes. |
 | `queued` | The human answered, or clicked "Continue", "Start over" or "Try again", or sent the card to an agent again (P-71), or the run waits for a usage limit (P-56). The same run starts again when a slot is free. |
-| `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. For a headless run, the process ended too: until then the run stays `running` and keeps its slot (P-51). For a terminal run, the slot is free, also when the CLI stays open. The board then closes the terminal (G-140). |
+| `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. For a headless run, the process ended too: until then the run stays `running` and keeps its slot (P-51). For a terminal run and a conversation, the slot is free, also when the CLI stays open. The board then closes the terminal (G-140). |
 | `failed` | The process ended before that. The run does not start again alone. Only a human starts it again. |
 | `cancelled` | The human stopped the run or moved the card out of its column. A headless process gets `SIGTERM`. When a process of its group still works after `stop_grace_s` (1 to 300 seconds, default 10), Kartaro sends `SIGKILL` (P-50). The slot is free at the cancel. A terminal stays open. |
 
@@ -154,6 +154,22 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - A command can have the fields `{agent}`, `{model}` and `{effort}`. A custom agent needs them. A field without a value, or a value that the command cannot take, stops the run with the reason.
 
 <a id="skip-the-permissions"></a>
+### Conversations (ACP)
+
+An agent can work in a conversation through the Agent Client Protocol (P-80). `crates/core/src/acp.rs` is the client, `service_acp.rs` has the writes, `dispatch/acp.rs` is the process.
+
+- A stage has a mode: default, terminal, conversation or headless. The default is the one of the agent in `config.toml`: a terminal, or a conversation when "Use ACP" is on. "Use ACP" is off by default. A saved stage with `headless` stays headless.
+- A schedule can use default, conversation or headless. The default is a conversation only when "Use ACP" is on for the agent, else headless.
+- A Kartaro process is the client of the agent, not the board. `kartaro work` starts these runs too. A question then waits until a human opens the board.
+- When a turn ends and the card is not complete, the run waits for a message. A schedule ends with its first turn.
+- When the card is complete, the process ends after 30 s with no turn.
+- The time limit does not count the time that the agent waits for a permission or a message.
+- An answer to a permission is valid one time. With "Skip permissions", Kartaro selects the option `allow_once`, never `allow_always`. When there is no such option, it asks the human.
+- Kartaro sets the model and the effort with the options of the agent. A profile does not work in a conversation: the start fails.
+- Claude Code, Codex, OpenCode, Command Code and Antigravity CLI use the same conversations in a terminal and through ACP, so "Continue" can change the mode. The other agents continue only in the mode of the start.
+- Claude Code, Codex and Pi need one more program: `claude-agent-acp`, `codex-acp` and `pi-acp`. Kartaro installs it only when the human clicks "Install" in Settings → Agents (P-81). The error of a start shows the command.
+- "Run agent" on a project has no conversation, because it has no card.
+
 **Skip the permissions** (P-79). `skip_permissions` in `config.toml` has the CLIs that the human trusts. `Config::command_for` adds the option of the CLI to its terminal and headless commands, in all the projects: "Run agent", the workflow, the plans, the schedules and "Continue". The list is empty by default, and only a human changes it.
 
 | CLI | Option |

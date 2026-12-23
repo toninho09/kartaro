@@ -144,6 +144,10 @@ impl Config {
     pub fn takes(&self, bin: &str, option: AgentOption, mode: Option<RunMode>) -> bool {
         let modes = mode.map_or(vec![RunMode::Kartaro, RunMode::Headless], |m| vec![m]);
         modes.into_iter().any(|mode| {
+            // The agent has its own list of models and efforts, but no profiles.
+            if mode == RunMode::Acp {
+                return option != AgentOption::Profile;
+            }
             let command = self.command_for(bin, mode);
             command.contains(option.field()) || session::argument(bin, &command, option).is_some()
         })
@@ -167,10 +171,33 @@ impl Config {
     /// when the human selected it (P-79).
     pub fn command_for(&self, bin: &str, mode: RunMode) -> String {
         let template = self.template(bin, mode);
-        if !self.skip_permissions.iter().any(|b| b == bin) {
+        // In a conversation, Kartaro answers the permission requests itself.
+        if mode == RunMode::Acp || !self.skip_permissions.iter().any(|b| b == bin) {
             return template;
         }
         session::with_skip(bin, &template).unwrap_or(template)
+    }
+
+    /// The mode of `choice` when a stage has the mode `selected` (P-80). `None`: the default of the agent.
+    pub fn run_mode(&self, choice: &AgentChoice, selected: Option<RunMode>) -> RunMode {
+        selected.unwrap_or_else(|| {
+            let agent = if choice.agent.is_empty() { self.default_agent() } else { choice.agent.clone() };
+            let acp = self.agent_defaults.get(&agent).is_some_and(|d| d.acp) && self.can_talk(&agent);
+            if acp { RunMode::Acp } else { RunMode::Kartaro }
+        })
+    }
+
+    /// The mode of an agent of a schedule. It has no terminal, so the default is headless.
+    pub fn schedule_mode(&self, choice: &AgentChoice, selected: Option<RunMode>) -> RunMode {
+        match self.run_mode(choice, selected) {
+            RunMode::Acp => RunMode::Acp,
+            _ => RunMode::Headless,
+        }
+    }
+
+    /// `true` when Kartaro knows a command that starts `bin` as an ACP server.
+    pub fn can_talk(&self, bin: &str) -> bool {
+        !self.template(bin, RunMode::Acp).is_empty()
     }
 
     /// The saved text of the command, or the default.
@@ -178,6 +205,7 @@ impl Config {
         let saved = self.agent_commands.get(bin).map(|c| match mode {
             RunMode::Terminal | RunMode::Kartaro => c.terminal.trim(),
             RunMode::Headless => c.headless.trim(),
+            RunMode::Acp => c.acp.trim(),
         });
         match saved {
             Some(text) if !text.is_empty() => text.to_string(),
@@ -193,6 +221,9 @@ pub struct AgentDefaults {
     pub profile: String,
     pub model: String,
     pub effort: String,
+    /// The agent opens as an ACP conversation, not in a terminal, when a stage selects no mode (P-80).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub acp: bool,
     /// The models that the lists show for the custom agent. Kartaro cannot ask its CLI.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
@@ -225,10 +256,14 @@ pub struct AgentCommands {
     pub terminal: String,
     #[serde(default)]
     pub headless: String,
+    /// The command that starts the agent as an ACP server (P-80). It has no prompt.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub acp: String,
 }
 
 /// The mode of "Run agent" (G-86).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RunMode {
     /// The agent runs in a terminal window, and the user can talk to it.
     Terminal,
@@ -236,14 +271,23 @@ pub enum RunMode {
     Headless,
     /// The agent runs in a terminal in the Kartaro window (G-87). It uses the terminal command.
     Kartaro,
+    /// Kartaro talks to the agent with the Agent Client Protocol and shows the conversation (P-80).
+    Acp,
 }
 
 impl RunMode {
+    /// The mode of a saved text. An unknown text is a terminal, as before the modes had names.
+    pub(crate) fn parse(text: &str) -> Self {
+        let all = [RunMode::Terminal, RunMode::Headless, RunMode::Acp];
+        all.into_iter().find(|m| m.as_str() == text).unwrap_or(RunMode::Kartaro)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             RunMode::Terminal => "terminal",
             RunMode::Headless => "headless",
             RunMode::Kartaro => "kartaro",
+            RunMode::Acp => "acp",
         }
     }
 }
@@ -279,6 +323,12 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
         // Without `--trust`, a headless run stops in each new folder, for example a worktree (P-46).
         ("cursor-agent", RunMode::Headless) => "cursor-agent -p --trust {prompt}",
         ("commandcode", RunMode::Headless) => "commandcode -p {prompt}",
+        ("claude", RunMode::Acp) => "claude-agent-acp",
+        ("codex", RunMode::Acp) => "codex-acp",
+        ("pi", RunMode::Acp) => "pi-acp",
+        ("gemini", RunMode::Acp) => "gemini --acp",
+        ("agy" | "opencode" | "cursor-agent" | "commandcode", RunMode::Acp) => return format!("{bin} acp"),
+        (_, RunMode::Acp) => "",
         _ => return format!("{bin} {{prompt}}"),
     };
     text.to_string()

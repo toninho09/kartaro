@@ -1,6 +1,8 @@
 //! The process of one run: `kartaro run-exec`.
 
+use super::acp::talk;
 use super::*;
+use crate::acp::{End, Limits};
 
 /// The work time of an agent (P-57). The time while the card waits for the human does not count.
 pub(super) struct WorkTimer {
@@ -59,7 +61,7 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
         return Err(Error::Invalid(format!("the run {id} does not wait for a start")));
     }
     let run = svc.run(id)?;
-    let log = run.headless.then(|| log_path(home, id));
+    let log = run.headless().then(|| log_path(home, id));
     // A new start of the run can come before this process sees the stop. The run of a headless agent
     // ends before its process only when the human or a move of the card stops it (P-51).
     let stopped = |svc: &Service| {
@@ -69,6 +71,11 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
     let setup = save_setup(svc, &run.reference, setup);
     // The setup does not use the time of the agent.
     let timer = WorkTimer::new(limit);
+    if run.mode == RunMode::Acp
+        && let Ok(()) = &setup
+    {
+        return exec_talk_run(svc, home, &run, &timer);
+    }
     let cancelled = || timer.tick(|| matches!(svc.card_activity(run.task_id), Ok(None))) || stopped(svc);
     journal::info("agent.start", &run.reference, format!("{} ({}, run {id})", run.choice.text(), run.rule.as_str()));
     let before = log.as_deref().map_or(0, size);
@@ -101,10 +108,44 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
         let stores = Stores::from_env();
         session::finish(svc, &stores, &s, Some(end))?;
         // In a terminal, the CLI stays open and shows the limit to the human.
-        if run.headless
+        if run.headless()
             && ready
             && !timer.over()
             && let Some(until) = quota::limit_until(&stores, &s.agent, &session_id(svc, s.owner)?, &output)
+            && svc.wait_for_limit(id, run.started_at, until)?
+        {
+            return Ok(());
+        }
+    }
+    svc.end_run_from(id, Some(run.started_at), &reason)
+}
+
+/// The agent of a run in an ACP conversation (P-80). A finished run gives its slot free, as in a terminal,
+/// and the conversation closes a short time later.
+fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -> Result<(), Error> {
+    let id = run.id;
+    journal::info("agent.start", &run.reference, format!("{} ({}, run {id})", run.choice.text(), run.rule.as_str()));
+    let stop = |svc: &Service, waits: bool| {
+        let stopped = |r: Run| !(r.state.active() || r.state == RunState::Done) || r.state == RunState::Queued;
+        timer.tick(|| waits || matches!(svc.card_activity(run.task_id), Ok(None)))
+            || svc.run(id).is_ok_and(|r| r.started_at != run.started_at || stopped(r))
+    };
+    let finished = |svc: &Service| svc.run_finished(id).unwrap_or(false);
+    let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: true, grace: Limits::GRACE };
+    let owner = SessionOwner::Run(id);
+    let (end, output) = talk(svc, home, owner, limits);
+    let reason = match &end {
+        End::Stopped if timer.over() => timer.reason(),
+        End::Stopped => "the agent was stopped".into(),
+        End::Closed => "the conversation closed and the agent did not finish the card".into(),
+        End::Failed(e) => e.clone(),
+    };
+    journal::info("agent.end", &run.reference, format!("run {id}: {reason}"));
+    if let Some(s) = svc.last_session(owner)? {
+        let ended = svc.run(id)?.ended_at.filter(|end| *end >= s.started_at).unwrap_or_else(crate::now);
+        super::acp::finish(svc, home, &s, Some(ended))?;
+        if matches!(end, End::Failed(_))
+            && let Some(until) = quota::limit_until(&Stores::from_env(), &s.agent, &session_id(svc, owner)?, &output)
             && svc.wait_for_limit(id, run.started_at, until)?
         {
             return Ok(());
@@ -121,7 +162,7 @@ fn set_up(svc: &Service, run: &Run, stop: impl Fn() -> bool) -> Result<Option<Ch
     let Some(command) = svc.setup_for(&run.project)? else { return done };
     let repo =
         svc.repo_path(&run.project)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
-    if !run.headless {
+    if !run.in_background() {
         println!("kartaro: setup of the worktree: {}", command.0);
     }
     worktree::set_up(&repo, Path::new(folder), &command, stop)
@@ -163,6 +204,11 @@ fn failed_output(log: &Path, before: u64, result: &std::io::Result<ExitStatus>) 
     if !matches!(result, Ok(status) if !status.success()) {
         return String::new();
     }
+    text_after(log, before)
+}
+
+/// The end of the text of `log` after its first `before` bytes.
+pub(super) fn text_after(log: &Path, before: u64) -> String {
     let from = before.max(size(log).saturating_sub(ERROR_BYTES));
     let mut bytes = Vec::new();
     let read = File::open(log).and_then(|mut f| {
@@ -253,6 +299,9 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     let run = svc.schedule_run(id)?;
     let log = schedule_log_path(home, id);
     let timer = WorkTimer::new(work_limit(svc, &run.project)?);
+    if run.mode == Some(RunMode::Acp) {
+        return exec_talk_schedule(svc, home, &run, &timer);
+    }
     let cancelled = || timer.tick(|| false) || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
     journal::info("agent.start", &run.project, format!("{} (schedule run {id})", run.choice.text()));
     let before = size(&log);
@@ -282,6 +331,37 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
         if error.is_some()
             && !timer.over()
             && let Some(until) = quota::limit_until(&stores, &s.agent, &session_id(svc, s.owner)?, &output)
+        {
+            let key = run.choice.limit_key();
+            svc.set_agent_limit(&key, until)?;
+            error = Some(limit_text(&key, until));
+        }
+    }
+    svc.end_schedule_run(id, error.as_deref())
+}
+
+/// The agent of a schedule in an ACP conversation (P-80). It ends with its first turn.
+fn exec_talk_schedule(svc: &mut Service, home: &Path, run: &ScheduleRun, timer: &WorkTimer) -> Result<(), Error> {
+    let id = run.id;
+    journal::info("agent.start", &run.project, format!("{} (schedule run {id})", run.choice.text()));
+    let stop = |svc: &Service, waits: bool| {
+        timer.tick(|| waits) || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled)
+    };
+    let limits = Limits { stop: &stop, finished: &|_| true, one_turn: true, fail: true, grace: Duration::ZERO };
+    let owner = SessionOwner::Schedule(id);
+    let (end, output) = talk(svc, home, owner, limits);
+    journal::info("agent.end", &run.project, format!("schedule run {id}: {end:?}"));
+    let mut error = match end {
+        End::Closed => None,
+        End::Stopped if timer.over() => Some(timer.reason()),
+        End::Stopped => Some("the agent was stopped".into()),
+        End::Failed(e) => Some(e),
+    };
+    if let Some(s) = svc.last_session(owner)? {
+        super::acp::finish(svc, home, &s, Some(crate::now()))?;
+        if error.is_some()
+            && !timer.over()
+            && let Some(until) = quota::limit_until(&Stores::from_env(), &s.agent, &session_id(svc, owner)?, &output)
         {
             let key = run.choice.limit_key();
             svc.set_agent_limit(&key, until)?;

@@ -59,7 +59,7 @@ pub fn quiet_runs(svc: &Service, home: &Path, minutes: u32) -> Result<HashMap<i6
         return Ok(quiet);
     }
     let (stores, limit) = (Stores::from_env(), crate::now() - i64::from(minutes) * 60);
-    for run in svc.active_runs()?.into_iter().filter(|r| r.headless && r.state == RunState::Running) {
+    for run in svc.active_runs()?.into_iter().filter(|r| r.headless() && r.state == RunState::Running) {
         let Some(card) = svc.card_activity(run.task_id)? else { continue };
         let mut last = card.max(run.started_at).max(session::modified(&log_path(home, run.id)).unwrap_or(0));
         // The search of the conversation reads folders, so it is only for a run that looks quiet.

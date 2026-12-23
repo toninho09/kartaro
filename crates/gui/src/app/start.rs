@@ -353,6 +353,7 @@ impl KartaroApp {
             bench: None,
             terminals: Vec::new(),
             terminal_open: None,
+            talks: Vec::new(),
             next_terminal: 1,
             terminal_rename: None,
             terminal_name_input,
@@ -452,6 +453,12 @@ impl KartaroApp {
                 "help" => this.open_help(window, cx),
                 "palette" => this.open_palette("", window, cx),
                 "terminal" => this.new_terminal(window, cx),
+                // The first open ACP conversation.
+                "talk" => {
+                    if let Some(id) = this.talks.first().map(|t| t.read(cx).id) {
+                        this.show_terminal(id, window, cx);
+                    }
+                }
                 // `<task>@<path>` opens the task and shows the image `path` of its code round large.
                 value if value.contains('@') => {
                     let (reference, path) = value.split_once('@').expect("the value has '@'");

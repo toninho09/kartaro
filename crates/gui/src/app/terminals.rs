@@ -17,10 +17,9 @@ use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::Status;
-use kartaro_core::config::RunMode;
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::platform;
-use kartaro_core::{AgentSession, SessionOwner};
+use kartaro_core::{AgentChoice, AgentSession, SessionOwner};
 
 use super::detail::RunTarget;
 use super::dialogs::DialogSpec;
@@ -144,11 +143,15 @@ impl KartaroApp {
             .map(|t| t.read(cx))
             .filter(|s| self.terminal_state(s, cx) == TerminalState::Bell)
             .map(|s| (s.id, s.title.to_string()))
+            .chain(self.talks.iter().map(|t| t.read(cx)).filter(|t| t.needs_human()).map(|t| (t.id, t.title.clone())))
             .collect()
     }
 
     /// Shows the terminal `id` in the main area and gives it the focus.
     pub(crate) fn show_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(talk) = self.talk(id, cx) {
+            return self.show_talk(&talk, window, cx);
+        }
         let Some(session) = self.terminal(id, cx) else { return };
         // The terminal of an open plan shows on the page of the plan (G-113).
         if let Some(plan) = session.read(cx).plan.filter(|id| self.plans.iter().any(|p| p.id == *id)) {
@@ -177,6 +180,7 @@ impl KartaroApp {
     /// Sets `visible` of each terminal: the main area or the task dialog shows it (G-88, G-90).
     pub(super) fn sync_terminal_visible(&mut self, cx: &mut Context<Self>) {
         let (main, dialog) = (self.terminal_open.or(self.plan_terminal(cx)), self.dialog_terminal(cx));
+        self.sync_talks_visible(main, dialog, cx);
         for t in &self.terminals {
             t.update(cx, |s, cx| {
                 let shown = main == Some(s.id) || dialog == Some(s.id);
@@ -193,22 +197,23 @@ impl KartaroApp {
 
     /// `true` when the task in the task dialog has a terminal (G-90).
     pub(super) fn task_has_terminals(&self, cx: &gpui::App) -> bool {
-        !self.task_terminals(cx).is_empty()
+        !self.task_terminals(cx).is_empty() || !self.task_talks(cx).is_empty()
     }
 
     /// The tab that the right panel of the task dialog shows (G-90): the chosen tab when it
     /// still exists, else the code, else the first terminal of the task.
     fn current_detail_tab(&self, cx: &gpui::App) -> Option<DetailTab> {
-        let terminals = self.task_terminals(cx);
+        let terminals = self.task_terminals(cx).into_iter().map(|t| t.read(cx).id);
+        let terminals: Vec<u64> = terminals.chain(self.task_talks(cx).iter().map(|t| t.read(cx).id)).collect();
         if let DetailTab::Terminal(id) = self.detail_tab
-            && terminals.iter().any(|t| t.read(cx).id == id)
+            && terminals.contains(&id)
         {
             return Some(self.detail_tab);
         }
         if self.code.is_some() {
             return Some(DetailTab::Code);
         }
-        terminals.first().map(|t| DetailTab::Terminal(t.read(cx).id))
+        terminals.first().map(|id| DetailTab::Terminal(*id))
     }
 
     /// The terminal that the task dialog shows, when the dialog is open and shows a terminal tab.
@@ -228,6 +233,8 @@ impl KartaroApp {
         self.code_hidden = false;
         if let Some(session) = self.terminal(id, cx) {
             session.read(cx).focus_handle().clone().focus(window, cx);
+        } else {
+            self.focus_talk(id, cx);
         }
         self.sync_terminal_visible(cx);
         cx.notify();
@@ -535,6 +542,20 @@ impl KartaroApp {
                     });
             items.push(item.into_any_element());
         }
+        for talk in &self.talks {
+            let t = talk.read(cx);
+            let (id, state) = (t.id, t.state());
+            let (title, tip) = (t.title.clone(), t.state_text());
+            let project = t.project.clone();
+            let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
+            let mark = state_icon(state, ("talk-state", id), cx);
+            let project = project.and_then(|k| self.projects.iter().find(|p| p.key == k));
+            let project_mark = project.map(|p| super::sidebar::project_mark(p, 16.));
+            let item =
+                super::sidebar::nav_item(("talk-item", id).into(), mark, title, None, open, Cmd::Terminal(id), cx);
+            let item = item.children(project_mark).tooltip(tooltip_text(tip));
+            items.push(item.into_any_element());
+        }
         items
     }
 
@@ -580,9 +601,11 @@ impl KartaroApp {
                             .flex_1()
                             .min_w_0()
                             .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(title))
-                            .child(div().text_xs().text_color(muted).child("The terminal rang the bell.")),
+                            .child(div().text_xs().text_color(muted).child(
+                                self.talk(id, cx).map_or("The terminal rang the bell.", |t| t.read(cx).state_text()),
+                            )),
                     )
-                    .child(Button::new(("bell-open", id)).label("Open terminal").small().on_click(
+                    .child(Button::new(("bell-open", id)).label("Open").small().on_click(
                         cx.listener(move |this, _: &ClickEvent, window, cx| this.show_terminal(id, window, cx)),
                     ))
                     .into_any_element()
@@ -594,8 +617,13 @@ impl KartaroApp {
     /// the terminal. `None` when no terminal is open.
     pub(super) fn render_terminal_main(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.terminal_open?;
-        let session = self.terminal(id, cx)?;
-        let header = super::title_bar(self.terminal_header(&session, "main", cx)).pl(px(14.)).pr(px(10.));
+        let (header, view) = if let Some(talk) = self.talk(id, cx) {
+            (self.talk_header(&talk, cx), talk.into_any_element())
+        } else {
+            let session = self.terminal(id, cx)?;
+            (self.terminal_header(&session, "main", cx), session.into_any_element())
+        };
+        let header = super::title_bar(header).pl(px(14.)).pr(px(10.));
         // The task dialog draws this terminal now: a view draws in one place only (G-90).
         let body = if self.dialog_terminal(cx) == Some(id) {
             div()
@@ -608,7 +636,7 @@ impl KartaroApp {
                 .child("Shown in the task dialog")
                 .into_any_element()
         } else {
-            session.into_any_element()
+            view
         };
         Some(
             v_flex()
@@ -655,6 +683,15 @@ impl KartaroApp {
             )
     }
 
+    /// The header and the view of the terminal or the conversation `id` in the task dialog.
+    fn dialog_view(&self, id: u64, cx: &mut Context<Self>) -> Option<(gpui::Div, AnyElement)> {
+        if let Some(talk) = self.talk(id, cx) {
+            return Some((self.talk_header(&talk, cx), talk.into_any_element()));
+        }
+        let session = self.terminal(id, cx)?;
+        Some((self.terminal_header(&session, "dialog", cx), session.into_any_element()))
+    }
+
     /// The right panel of the task dialog (G-90): the tabs (the code and each terminal of the
     /// task, and `+` to run an agent in Kartaro), then the code or the terminal.
     pub(super) fn render_detail_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -673,6 +710,13 @@ impl KartaroApp {
             let icon = state_icon(self.terminal_state(s, cx), ("detail-tab-state", s.id), cx);
             items.push(Tab::new().label(s.title.clone()).prefix(icon));
         }
+        let talks = self.task_talks(cx);
+        for t in &talks {
+            let t = t.read(cx);
+            tabs.push(DetailTab::Terminal(t.id));
+            let icon = state_icon(t.state(), ("detail-tab-state", t.id), cx);
+            items.push(Tab::new().label(t.title.clone()).prefix(icon));
+        }
         let selected = tabs.iter().position(|t| Some(*t) == current).unwrap_or(0);
         let runnable = super::detail::can_run(&d.task);
         let (reference, weak, agents) = (d.task.reference.clone(), cx.entity().downgrade(), self.config.run_agents());
@@ -687,7 +731,8 @@ impl KartaroApp {
                     let (weak, reference, bin) = (weak.clone(), reference.clone(), bin.clone());
                     menu = menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, window, cx| {
                         let _ = weak.update(cx, |this, cx| {
-                            this.run_agent(RunTarget::Task(&reference), &bin, RunMode::Kartaro, window, cx)
+                            let mode = this.config.run_mode(&AgentChoice::of(&bin), None);
+                            this.run_agent(RunTarget::Task(&reference), &bin, mode, window, cx)
                         });
                     }));
                 }
@@ -705,9 +750,9 @@ impl KartaroApp {
                 let _ = click.update(cx, |this, cx| this.select_detail_tab(tab, window, cx));
             });
         let body = match current {
-            Some(DetailTab::Terminal(id)) => match terminals.iter().find(|t| t.read(cx).id == id).cloned() {
-                Some(session) => {
-                    let header = self.terminal_header(&session, "dialog", cx).flex_none().px_3().py_1();
+            Some(DetailTab::Terminal(id)) => match self.dialog_view(id, cx) {
+                Some((header, view)) => {
+                    let header = header.flex_none().px_3().py_1();
                     v_flex()
                         .size_full()
                         .border_1()
@@ -715,7 +760,7 @@ impl KartaroApp {
                         .rounded(cx.theme().radius_lg)
                         .overflow_hidden()
                         .child(header)
-                        .child(div().flex_1().min_h_0().child(session))
+                        .child(div().flex_1().min_h_0().child(view))
                         .into_any_element()
                 }
                 None => div().into_any_element(),

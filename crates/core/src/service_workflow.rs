@@ -26,7 +26,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         rule: RuleKind::parse(&r.get::<_, String>(4)?).map_err(bad)?,
         entry: r.get(5)?,
         choice: AgentChoice { agent: r.get(6)?, model: r.get(18)?, effort: r.get(19)?, profile: r.get(20)? },
-        headless: r.get::<_, String>(7)? == "headless",
+        mode: RunMode::parse(&r.get::<_, String>(7)?),
         prompt: r.get(8)?,
         state: RunState::parse(&r.get::<_, String>(9)?).map_err(bad)?,
         reason: r.get(10)?,
@@ -127,8 +127,8 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         let resume = active.filter(|r| r.state == RunState::Queued);
         let plan = same_agent_plan(conn, task.id)?;
         let mut kept = None;
-        let (kind, entry, headless, choice) = if let Some(run) = resume {
-            (run.rule, run.entry, run.headless, run.choice.clone())
+        let (kind, entry, mode, choice) = if let Some(run) = resume {
+            (run.rule, run.entry, Some(run.mode), run.choice.clone())
         } else {
             let kind = match (task.status, from.as_deref()) {
                 (Status::Review, _) => RuleKind::Review,
@@ -157,7 +157,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             {
                 (kept, choice) = (Some(s), author);
             }
-            (kind, entry, rule.headless, choice)
+            (kind, entry, rule.mode, choice)
         };
         let human = last_human_entry(conn, task.id)?;
         let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
@@ -212,7 +212,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
                 rule: kind,
                 entry,
                 choice,
-                headless,
+                mode,
                 concurrency: wf.concurrency,
                 resume: resume.map(|r| r.id),
                 from: kept,
@@ -349,7 +349,7 @@ fn queue_run(
 ) -> Result<i64, Error> {
     let ts = now();
     let rule_cfg = wf.rule(rule);
-    let mode = if rule_cfg.headless { RunMode::Headless } else { RunMode::Kartaro };
+    let mode = config.run_mode(&agent, rule_cfg.mode);
     let choice = config.resolve(agent, mode);
     conn.execute(
         "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at,
@@ -425,7 +425,7 @@ fn next_state(conn: &Connection, run: &Run, alive: bool, exit: &str) -> Result<O
     let task = load_task(conn, run.task_id)?;
     let (entry, _) = last_entry(conn, run.task_id)?;
     let end = |state, reason: &str| Ok(Some((state, reason.to_string())));
-    let working = run.headless && alive && run.state == RunState::Running;
+    let working = run.headless() && alive && run.state == RunState::Running;
     let done = || if working { Ok(None) } else { end(RunState::Done, "") };
     let same_entry = entry == run.entry;
     if run.rule == RuleKind::Review {
@@ -788,6 +788,13 @@ impl Service {
         )?)
     }
 
+    /// `true` when the card of a run is complete. The state of the run can come later, because a dispatcher writes it.
+    pub fn run_finished(&self, id: i64) -> Result<bool, Error> {
+        let run = self.run(id)?;
+        let done = || Ok(matches!(next_state(&self.conn, &run, true, "")?, Some((RunState::Done, _))));
+        if run.state.active() { done() } else { Ok(run.state == RunState::Done) }
+    }
+
     /// Updates the active runs from their cards and their processes. `alive` is `true` when the
     /// process of the run holds its lock.
     pub fn settle_runs(&mut self, alive: impl Fn(i64) -> bool) -> Result<(), Error> {
@@ -895,7 +902,7 @@ impl Service {
         let mut updated = update_task_tx(&tx, actor, &task.reference, up)?;
         tx.execute("UPDATE runs SET verdict = ?1 WHERE id = ?2", params![verdict.as_str(), run.id])?;
         // `settle_runs` ends a headless run when its process ends (P-51).
-        if !run.headless {
+        if !run.headless() {
             set_state(&tx, run, RunState::Done, "")?;
         }
         if verdict == Verdict::Changes && wf.changes.enabled && used < wf.review_rounds {

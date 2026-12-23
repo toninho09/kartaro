@@ -34,6 +34,7 @@ Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is
 | `kartaro export [--json\|--md]` | Print all projects and tasks, including archived projects. JSON is the default. |
 | `kartaro restore [name]` | Without a name, list the backups of the database, oldest first. With a name (`kartaro-2026-12-21`), put that backup in the database (A-22). The current database stays in `backups/before-restore-<time>.db` (`-2` for a second restore in the same second). The board and the agents can stay open: each table continues after its last ID of before the restore, so a row that an agent writes after the backup gets a new ID. |
 | `kartaro work [-p <key>]` | Start the headless agents of the workflows and the schedules (P-47) until `Ctrl+C` (P-32). Without `-p`, it looks at all projects. The rules that use a terminal start only in the board. After `Ctrl+C`, the agents that run continue. The board can stay open: a card starts one time. |
+| `kartaro acp-exec <id>` | Hidden. The process of an ACP conversation of "Run agent" or a plan (P-80). Kartaro starts it. |
 | `kartaro run-exec <id>` | Hidden. The process of one run of the workflow. Kartaro starts it. |
 | `kartaro dev seed <n>` | Hidden. Add `n` test tasks in project `seed`. |
 

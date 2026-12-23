@@ -20,7 +20,7 @@ use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
-use kartaro_core::{Actor, Plan, PlanState, SessionOwner, connect, db, plan, run};
+use kartaro_core::{Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, plan, run};
 
 use super::KartaroApp;
 use crate::notify;
@@ -70,8 +70,27 @@ impl KartaroApp {
     ) -> Result<Option<u64>, String> {
         let repo = self.svc.repo_path(&plan.project).map_err(|e| e.to_string())?;
         let repo = repo.ok_or("The repository folder does not exist.")?;
-        let mode = RunMode::Kartaro;
         let agent = &plan.choice.agent;
+        let mode = RunMode::Kartaro;
+        if self.config.run_mode(&plan.choice, None) == RunMode::Acp {
+            let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
+            let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+            let owner = SessionOwner::Plan(plan.id);
+            let home = db::home_dir();
+            let id = dispatch::start_talk(
+                &mut self.svc,
+                &home,
+                &exe,
+                &self.config,
+                owner,
+                &plan.choice,
+                &repo,
+                &text,
+                resume,
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok(self.talk_of_session(id, cx));
+        }
         let template =
             session::with_choice(&self.config.command_for(agent, mode), &plan.choice).map_err(|e| e.to_string())?;
         let owner = SessionOwner::Plan(plan.id);
@@ -139,6 +158,12 @@ impl KartaroApp {
         // A plan whose terminal is closing keeps its running mark until all its processes end
         // (P-40). The wait reads the use of the agent before this fails the plan.
         running.extend(self.plan_finishing.iter().copied());
+        // The process of an ACP conversation works without the GUI. The dispatcher ends a dead one.
+        let Some(talks) = self.svc.open_talks().or_log("read.open_talks") else { return };
+        running.extend(talks.iter().filter_map(|s| match s.owner {
+            SessionOwner::Plan(id) => Some(id),
+            _ => None,
+        }));
         // Before the plans fail, so that "Continue" shows with the failure.
         for s in self.svc.unfinished_sessions().or_log("read.unfinished_sessions").unwrap_or_default() {
             if matches!(s.owner, SessionOwner::Plan(id) if !running.contains(&id)) {

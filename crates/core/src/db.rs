@@ -560,6 +560,23 @@ ALTER TABLE plans ADD COLUMN same_agent INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE merges ADD COLUMN new_commit INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE merges ADD COLUMN revert_commit TEXT NOT NULL DEFAULT '';
 "#,
+    // 49: the ACP conversations (P-80). `turn` is `working` or `idle`, and empty with no ACP process.
+    // An `acp_requests` row is a message, a cancel or a close of the human, or a permission of the agent.
+    r#"
+ALTER TABLE schedule_runs ADD COLUMN mode TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_sessions ADD COLUMN acp INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_sessions ADD COLUMN turn TEXT NOT NULL DEFAULT '';
+CREATE TABLE acp_requests (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    body       TEXT NOT NULL DEFAULT '',
+    state      TEXT NOT NULL DEFAULT 'open',
+    answer     TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX acp_requests_open ON acp_requests(session_id) WHERE state <> 'done';
+"#,
 ];
 
 /// The version of the schema that this program writes.

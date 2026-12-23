@@ -42,7 +42,7 @@ A schedule creates a card or runs an agent at set times (P-47). `crates/core/src
 
 **Action**
 - Card: a title, a description, tags, a priority, an agent, and `todo` or `backlog`. The workflow then handles the card as any other card.
-- Agent: a prompt and an agent (empty = the default agent). The agent is headless, has no card and works in the folder of the project. `{project_instructions}` in the prompt becomes the instructions of the project when the agent starts (P-69). The other fields, for example `{ref}`, stay as text. The database keeps the field. When the prompt is empty after this, the start fails: `the prompt cannot be empty`.
+- Agent: a prompt and an agent (empty = the default agent). The agent is headless or works in a conversation (P-80), has no card and works in the folder of the project. `{project_instructions}` in the prompt becomes the instructions of the project when the agent starts (P-69). The other fields, for example `{ref}`, stay as text. The database keeps the field. When the prompt is empty after this, the start fails: `the prompt cannot be empty`.
 
 **Time**, in the time zone of the machine:
 - One time. The schedule then goes off. A new time turns it on again.
@@ -69,7 +69,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 `clean_up(actor, days)` deletes old content (P-53). Only the human can do it: `agents cannot clean up`. `cleanup_preview(days)` gives the same numbers and deletes nothing.
 
 - **Cards**: the cards in `archived` for more than `days` days, in all the projects, with their subtasks, comments, code rounds and files. A card stays when a subtask is not old or not archived, when a run is active, when its worktree exists, when its merged branch waits for the delete, or when its parent or a card that waits on it is not finished.
-- **Files**: the files in `files/` that no card uses, and the scripts, logs and locks in `runs/` of the agents that ended. A file that changed in the last hour stays.
+- **Files**: the files in `files/` that no card uses, and the scripts, logs, locks and conversation events in `runs/` of the agents that ended. A file that changed in the last hour stays.
 - **Events**: the last 5,000 stay. Then `VACUUM` gives the space of the database back.
 - The costs of a project stay (P-52). The deleted cards stay in the daily backups for up to 7 days. The files of the attachments are in no backup.
 

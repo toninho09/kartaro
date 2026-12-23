@@ -90,6 +90,16 @@ fn index(kind: RuleKind) -> usize {
     RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
 }
 
+/// The name of the mode of a stage. `None`: the default of the agent.
+pub(super) fn mode_name(mode: Option<RunMode>) -> &'static str {
+    match mode {
+        None => "Default",
+        Some(RunMode::Acp) => "Conversation",
+        Some(RunMode::Headless) => "Headless",
+        Some(_) => "Terminal",
+    }
+}
+
 impl KartaroApp {
     /// Reads the workflow of the edited project.
     pub(in crate::app) fn reload_workflow(&mut self) {
@@ -473,7 +483,7 @@ impl KartaroApp {
 
         // The changes have no agent of their own when they continue the conversation (P-63).
         if self.workflow_form.saved.agent_rule(kind) == kind {
-            let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
+            let mode = self.config.run_mode(&rule.choice, rule.mode);
             let project = self.edited_project().map(|p| p.key.clone());
             let picker = &self.workflow_form.stage_picker;
             picker.update(cx, |p, cx| p.sync(&rule.choice, Some(mode), project.as_deref(), cx));
@@ -482,18 +492,24 @@ impl KartaroApp {
             items.push(setting_block("Agent", Some(agent_text), picker.clone(), cx));
         }
 
-        let modes = [("Terminal", Lucide::SquareTerminal, false), ("Headless", Lucide::FileText, true)];
-        let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (label, icon, headless))| {
-            choice(("rule-mode", n), label, rule.headless == headless).icon(Icon::new(icon)).on_click(cx.listener(
+        let modes = [
+            (Lucide::Settings2, None),
+            (Lucide::SquareTerminal, Some(RunMode::Kartaro)),
+            (Lucide::MessageSquare, Some(RunMode::Acp)),
+            (Lucide::FileText, Some(RunMode::Headless)),
+        ];
+        let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (icon, mode))| {
+            choice(("rule-mode", n), mode_name(mode), rule.mode == mode).icon(Icon::new(icon)).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    this.change_workflow(|wf| wf.rule_mut(kind).headless = headless, cx);
+                    this.change_workflow(|wf| wf.rule_mut(kind).mode = mode, cx);
                 },
             ))
         }));
-        let where_text = if rule.headless {
-            "No window. The output goes to a log file."
-        } else {
-            "A terminal in Kartaro. You can talk to the agent."
+        let where_text = match rule.mode {
+            None => "The default of the agent, from Agents settings: a terminal or a conversation.",
+            Some(RunMode::Headless) => "No window. The output goes to a log file.",
+            Some(RunMode::Acp) => "A conversation in Kartaro (ACP). You answer the permission requests there.",
+            Some(_) => "A terminal in Kartaro. You can talk to the agent.",
         };
         items.push(setting_block("Opens in", Some(where_text), mode, cx));
 
@@ -557,7 +573,7 @@ impl KartaroApp {
                 )));
             banner(Icon::new(stage_icon(kind)), ready_text(count), buttons, accent)
         });
-        let permissions = rule.headless.then(|| self.permissions_banner(kind, cx)).flatten();
+        let permissions = (rule.mode == Some(RunMode::Headless)).then(|| self.permissions_banner(kind, cx)).flatten();
 
         let t = cx.theme();
         v_flex()

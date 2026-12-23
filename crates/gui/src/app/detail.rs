@@ -32,7 +32,7 @@ mod menus;
 mod new_card;
 mod text;
 
-pub(super) use agent::{RUN_MODES, RunTarget, can_run, mode_label, run_label};
+pub(super) use agent::{RunTarget, can_run, mode_label, run_label, run_modes};
 pub(super) use attachments::PasteTarget;
 use attachments::has_file_payload;
 use fields::{property, ref_chip, ref_links, status_pill};

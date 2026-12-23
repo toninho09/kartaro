@@ -142,16 +142,35 @@ pub const MAX_ROUTES: usize = 20;
 
 /// One rule. A missing field of the saved text has its default.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, from = "RuleText")]
 pub struct Rule {
     pub enabled: bool,
     /// An empty agent is the default agent of `Config` (P-44).
     #[serde(flatten)]
     pub choice: AgentChoice,
-    /// `true`: no window, with a log file. `false`: a terminal in Kartaro.
-    pub headless: bool,
+    /// `None`: the default of the agent, a terminal or a conversation (P-80).
+    pub mode: Option<RunMode>,
     /// Empty = the default prompt of `Config::prompt`.
     pub prompt: String,
+}
+
+/// The saved text of a `Rule`. An old rule has `headless` and no `mode`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RuleText {
+    enabled: bool,
+    #[serde(flatten)]
+    choice: AgentChoice,
+    headless: bool,
+    mode: Option<RunMode>,
+    prompt: String,
+}
+
+impl From<RuleText> for Rule {
+    fn from(r: RuleText) -> Self {
+        let mode = r.mode.or(r.headless.then_some(RunMode::Headless));
+        Self { enabled: r.enabled, choice: r.choice, mode, prompt: r.prompt }
+    }
 }
 
 /// How many runs a project has at the same time, and in which folder.
@@ -384,7 +403,7 @@ pub struct Run {
     /// The agent with the defaults of the start. A later change of the defaults does not change it.
     #[serde(flatten)]
     pub choice: AgentChoice,
-    pub headless: bool,
+    pub mode: RunMode,
     /// Empty = the default prompt when the agent starts.
     pub prompt: String,
     pub state: RunState,
@@ -419,8 +438,13 @@ impl Run {
         self.resume_at.is_some() && self.branch.is_none()
     }
 
-    pub fn mode(&self) -> RunMode {
-        if self.headless { RunMode::Headless } else { RunMode::Kartaro }
+    /// `true` when the process of the run has no terminal: Kartaro starts it itself.
+    pub fn in_background(&self) -> bool {
+        matches!(self.mode, RunMode::Headless | RunMode::Acp)
+    }
+
+    pub fn headless(&self) -> bool {
+        self.mode == RunMode::Headless
     }
 }
 
@@ -434,7 +458,8 @@ pub struct Candidate {
     pub entry: i64,
     /// The agent, without the defaults of `Config` for a new run.
     pub choice: AgentChoice,
-    pub headless: bool,
+    /// The mode of the rule, or of the run to start again. `None`: the default of the agent.
+    pub mode: Option<RunMode>,
     pub concurrency: Concurrency,
     /// The run to start again. `None` = a new run.
     pub resume: Option<i64>,
@@ -487,7 +512,7 @@ mod tests {
             rule: RuleKind::Work,
             entry: 0,
             choice: AgentChoice::default(),
-            headless: false,
+            mode: RunMode::Kartaro,
             prompt: String::new(),
             state,
             reason: String::new(),

@@ -1,0 +1,338 @@
+//! The view of one ACP conversation (P-80): the messages, the tool calls, the permission requests and
+//! the message field.
+
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, Window, div, list};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{InputEvent, Textarea, TextareaState};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::acp;
+use kartaro_core::{AcpRequest, AcpRequestKind};
+
+use super::Conversation;
+use super::events::{Item, Part, Tool};
+use crate::app::KartaroApp;
+use crate::app::detail::markdown;
+use crate::app::terminals::{TerminalState, state_icon};
+use crate::theme;
+use crate::theme::px;
+
+/// The longest line of text, so that a wide window stays easy to read.
+const TEXT_W: f32 = 820.;
+
+impl Render for Conversation {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let input = self.input(window, cx);
+        if std::mem::take(&mut self.focus_input) {
+            input.update(cx, |s, cx| s.focus(window, cx));
+        }
+        let empty = self.log.items.is_empty();
+        let muted = cx.theme().muted_foreground;
+        let body = if empty {
+            let text = if self.running() { "The agent starts…" } else { "The conversation has no messages." };
+            div().p_4().text_sm().text_color(muted).child(text).into_any_element()
+        } else {
+            list(self.list.clone(), cx.processor(|this, ix, _, cx| this.render_item(ix, cx)))
+                .size_full()
+                .into_any_element()
+        };
+        let requests: Vec<AnyElement> =
+            acp::permissions(&self.requests).map(|r| self.render_permission(r, cx)).collect();
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .child(div().flex_1().min_h_0().child(body))
+            .children(requests)
+            .children(self.running().then(|| self.render_input(&input, cx)))
+    }
+}
+
+impl Conversation {
+    fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextareaState> {
+        if let Some(input) = &self.input {
+            return input.clone();
+        }
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message to the agent")
+        });
+        let id = self.id;
+        cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                // The app changes this view, so it must run after this update.
+                let app = this.app.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = app.update(cx, |app, cx| app.send_message(id, window, cx));
+                });
+            }
+        })
+        .detach();
+        self.input = Some(input.clone());
+        input
+    }
+
+    fn render_item(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(item) = self.log.items.get(ix) else { return div().into_any_element() };
+        let theme = cx.theme();
+        let (muted, border, radius) = (theme.muted_foreground, theme.border, theme.radius_lg);
+        let content = match item {
+            Item::User(text) => div()
+                .px_3()
+                .py_2()
+                .rounded(radius)
+                .bg(theme.secondary)
+                .text_sm()
+                .child(markdown(("talk-user", ix), text.clone()))
+                .into_any_element(),
+            Item::Agent(text) => div().text_sm().child(markdown(("talk-agent", ix), text.clone())).into_any_element(),
+            Item::Thought(text) => {
+                let open = self.open.contains(&ix);
+                v_flex()
+                    .gap_1()
+                    .child(self.fold(ix, open, Lucide::Brain, "Thinking".into(), None, cx))
+                    .when(open, |d| {
+                        d.child(
+                            div()
+                                .pl_6()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(markdown(("talk-thought", ix), text.clone())),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Item::Tool(tool) => {
+                // A change of a file is important, so its diff shows at once.
+                let diff = tool.parts.iter().any(|p| matches!(p, Part::Diff { .. }));
+                let open = self.open.contains(&ix) != diff;
+                let title = if tool.title.is_empty() { "Tool" } else { &tool.title };
+                v_flex()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(border)
+                    .px_3()
+                    .py_1p5()
+                    .gap_1p5()
+                    .child(self.fold(ix, open, Lucide::Wrench, title.to_string(), Some(&tool.status), cx))
+                    .when(open, |d| d.child(tool_body(tool, cx)))
+                    .into_any_element()
+            }
+            Item::Plan(steps) => v_flex()
+                .gap_1()
+                .text_sm()
+                .children(steps.iter().map(|(text, status)| {
+                    let done = status == "completed";
+                    h_flex()
+                        .gap_2()
+                        .items_start()
+                        .child(div().pt_1().child(status_icon(status, cx)))
+                        .child(div().flex_1().min_w_0().when(done, |d| d.text_color(muted)).child(text.clone()))
+                }))
+                .into_any_element(),
+            Item::Note(text) => h_flex()
+                .gap_2()
+                .text_xs()
+                .text_color(muted)
+                .child(Icon::new(IconName::Info).xsmall())
+                .child(div().flex_1().min_w_0().child(text.clone()))
+                .into_any_element(),
+        };
+        div()
+            .w_full()
+            .px_4()
+            .py_1p5()
+            .child(div().w_full().max_w(px(TEXT_W)).mx_auto().child(content))
+            .into_any_element()
+    }
+
+    /// The first line of a part that opens and closes with a click.
+    fn fold(
+        &self,
+        ix: usize,
+        open: bool,
+        icon: Lucide,
+        title: String,
+        status: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        h_flex()
+            .id(("talk-fold", ix))
+            .gap_2()
+            .text_xs()
+            .text_color(muted)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.open.remove(&ix) {
+                    this.open.insert(ix);
+                }
+                this.list.remeasure_items(ix..ix + 1);
+                cx.notify();
+            }))
+            .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).xsmall())
+            .child(Icon::new(icon).xsmall())
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .children(status.map(|s| status_icon(s, cx)))
+            .into_any_element()
+    }
+
+    /// The question of the agent, with one button for each option.
+    fn render_permission(&self, request: &AcpRequest, cx: &mut Context<Self>) -> AnyElement {
+        let body: serde_json::Value = serde_json::from_str(&request.body).unwrap_or_default();
+        // The request can have only the ID of a tool call that the conversation shows already.
+        let id = body["toolCall"]["toolCallId"].as_str().unwrap_or_default();
+        let known = self.log.items.iter().rev().find_map(|i| match i {
+            Item::Tool(t) if t.id == id => Some(t.clone()),
+            _ => None,
+        });
+        let mut tool = known.unwrap_or_default();
+        tool.change(&body["toolCall"]);
+        let (request, app) = (request.id, self.app.clone());
+        let options = body["options"].as_array().cloned().unwrap_or_default();
+        let buttons = options.into_iter().enumerate().filter_map(|(n, option)| {
+            let value = option["optionId"].as_str()?.to_string();
+            let label = option["name"].as_str().unwrap_or(&value).to_string();
+            let app = app.clone();
+            let button = Button::new(gpui::ElementId::NamedInteger(format!("permission-{request}").into(), n as u64));
+            let button = button.label(label).small().on_click(move |_, _, cx| {
+                let _ = app.update(cx, |app, cx| app.write(cx, |svc| svc.answer_permission(request, &value)));
+            });
+            Some(if option["kind"] == "allow_once" { button.primary() } else { button.outline() })
+        });
+        let title = if tool.title.is_empty() { "use a tool".to_string() } else { tool.title.clone() };
+        div()
+            .flex_none()
+            .px_4()
+            .py_1p5()
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(TEXT_W))
+                    .mx_auto()
+                    .gap_2()
+                    .p_3()
+                    .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(theme::question_color())
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(Icon::new(IconName::Bell).small().text_color(theme::question_color()))
+                            .child(div().flex_1().min_w_0().child(format!("The agent asks for permission: {title}"))),
+                    )
+                    .child(
+                        div()
+                            .id(("permission-body", request as u64))
+                            .max_h(px(220.))
+                            .overflow_y_scroll()
+                            .child(tool_body(&tool, cx)),
+                    )
+                    .child(h_flex().gap_2().flex_wrap().children(buttons)),
+            )
+            .into_any_element()
+    }
+
+    fn render_input(&self, input: &Entity<TextareaState>, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let queued = self.requests.iter().filter(|r| r.kind == AcpRequestKind::Message).count();
+        let mut notes = Vec::new();
+        if queued > 0 {
+            notes.push(format!("{queued} waiting for the end of the turn"));
+        }
+        if let Some((used, size)) = self.log.context.filter(|(_, size)| *size > 0) {
+            notes.push(format!("Context: {}%", used * 100 / size));
+        }
+        let (id, session) = (self.id, self.session.id);
+        let (send_app, stop_app) = (self.app.clone(), self.app.clone());
+        let working = matches!(self.state(), TerminalState::Working | TerminalState::Asks);
+        let send = Button::new("talk-send").label("Send").primary().small().on_click(move |_, window, cx| {
+            let _ = send_app.update(cx, |app, cx| app.send_message(id, window, cx));
+        });
+        let stop = Button::new("talk-stop").label("Stop turn").outline().small().on_click(move |_, _, cx| {
+            let _ = stop_app.update(cx, |app, cx| app.send_talk(session, AcpRequestKind::Cancel, cx));
+        });
+        div()
+            .flex_none()
+            .px_4()
+            .py_2()
+            .child(
+                v_flex().w_full().max_w(px(TEXT_W)).mx_auto().gap_1p5().child(Textarea::new(input)).child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().text_xs().text_color(muted).child(notes.join(" · ")))
+                        .when(working, |d| d.child(stop))
+                        .child(send),
+                ),
+            )
+            .into_any_element()
+    }
+}
+
+fn status_icon(status: &str, cx: &App) -> Icon {
+    let (icon, color) = match status {
+        "completed" => (Lucide::CircleCheck, theme::hex(theme::GREEN)),
+        "failed" => (Lucide::CircleX, cx.theme().danger),
+        "in_progress" => (Lucide::LoaderCircle, theme::hex(theme::GREEN)),
+        _ => (Lucide::Clock, cx.theme().muted_foreground),
+    };
+    Icon::new(icon).xsmall().text_color(color)
+}
+
+/// The arguments, the output and the changes of a tool call.
+fn tool_body(tool: &Tool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let code = |text: &str| {
+        div().w_full().font_family(theme.mono_font_family.clone()).text_xs().child(text.to_string()).into_any_element()
+    };
+    let mut parts = Vec::new();
+    if !tool.input.is_empty() && !tool.parts.iter().any(|p| matches!(p, Part::Diff { .. })) {
+        parts.push(code(&tool.input));
+    }
+    for part in &tool.parts {
+        match part {
+            Part::Text(text) => {
+                parts.push(div().text_color(theme.muted_foreground).child(code(text)).into_any_element())
+            }
+            Part::Diff { path, lines } => {
+                parts.push(div().text_xs().text_color(theme.muted_foreground).child(path.clone()).into_any_element());
+                let lines = lines.iter().map(|(mark, line)| {
+                    let color = match mark {
+                        '+' => Some(theme::hex(theme::GREEN)),
+                        '-' => Some(theme.danger),
+                        _ => None,
+                    };
+                    div().when_some(color, |d, c| d.bg(c.opacity(0.12))).child(code(&format!("{mark} {line}")))
+                });
+                parts.push(v_flex().w_full().children(lines).into_any_element());
+            }
+        }
+    }
+    v_flex().w_full().min_w_0().gap_1p5().children(parts)
+}
+
+impl KartaroApp {
+    /// The header of a conversation: its state, its name and the button that ends it.
+    pub(in crate::app) fn talk_header(&self, talk: &Entity<Conversation>, cx: &mut Context<Self>) -> Div {
+        let t = talk.read(cx);
+        let (id, running) = (t.id, t.running());
+        let (title, text) = (t.title.clone(), t.state_text());
+        let icon = state_icon(t.state(), ("talk-header-state", id), cx);
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(icon)
+            .child(div().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().min_w_0().truncate().text_xs().text_color(cx.theme().muted_foreground).child(text))
+            .child(div().flex_1())
+            .child(
+                Button::new(("talk-close", id))
+                    .label(if running { "End conversation" } else { "Close" })
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(move |this, _, window, cx| this.close_talk(id, window, cx))),
+            )
+    }
+}

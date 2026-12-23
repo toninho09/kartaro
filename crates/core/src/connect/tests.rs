@@ -292,6 +292,36 @@ fn register_runs_the_cli_and_gives_its_error() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn install_adapter_runs_npm_and_uses_the_home_folder_without_permission() {
+    let home = dir("adapter");
+    let path = format!("{}:/usr/bin:/bin", home.display());
+    let log = home.join("log");
+    let install = |body: &str, path: &str| {
+        script(&home, "npm", &format!("echo \"$@\" >> {}\n{body}", log.display()));
+        install_adapter("codex", path)
+    };
+    let command = "install -g @agentclientprotocol/codex-acp";
+    assert_eq!(install("exit 0", &path), Ok(()));
+    assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), command);
+
+    // The first line of npm is only a code.
+    let failed = "echo 'npm error code E404' >&2\necho 'npm error Not found' >&2\nexit 1";
+    assert_eq!(install(failed, &path), Err("Not found".into()));
+
+    let denied = "case \"$*\" in *--prefix*) exit 0;; esac\necho 'npm error code EACCES' >&2\nexit 1";
+    assert!(install(denied, &path).unwrap_err().contains("cannot write"));
+    let local = platform::env_path("HOME").unwrap().join(".local");
+    assert_eq!(install(denied, &format!("{path}:{}", local.join("bin").display())), Ok(()));
+    let last = std::fs::read_to_string(&log).unwrap();
+    assert!(last.trim().ends_with(&format!("{command} --prefix {}", local.display())), "{last}");
+
+    assert!(install_adapter("codex", "/no/such/folder").unwrap_err().contains("npm is not installed"));
+    assert!(install_adapter("opencode", &path).is_err());
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 #[test]
 fn output_with_limit_stops_a_slow_command() {
     let mut slow = Command::new(platform::posix_program("sleep"));

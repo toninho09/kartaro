@@ -510,3 +510,17 @@
 - **Decision**: Settings → Agents has the checkbox "Skip permissions" for each CLI with such an option. It is off by default and applies to the terminal and headless commands, in all the projects. Kartaro adds the option when it makes the command, and the saved text does not change. Pi has no permissions, and Kartaro does not know the option of the custom agent, so they have no checkbox.
 - **Reason**: Request of the human (2026-12-23), who selected one checkbox for each agent and both modes. A user who trusts an agent does not have to know the option of its CLI. The decision stays with the human (P-46, P-75).
 - **Consequence**: The agent can run all commands with no question. `opencode mini` does not have the option: in a terminal, OpenCode 2 still asks when it has a model or a profile, or when it continues a conversation. A saved command with an option that conflicts, for example `codex -a`, does not change.
+
+## P-80 — Conversations with the agents through ACP
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: An agent can work in a terminal, in a conversation (Agent Client Protocol) or headless. Each agent has a default, and each stage can change it. The terminal stays the default. A Kartaro process is the client, not the board. The text of the conversation is in a JSON Lines file, and the messages and the answers of the human are in the database. The client is synchronous code with `serde_json`, with no ACP crate. Kartaro does not install the adapters.
+- **Reason**: Request of the human (2026-12-23), who approved the rules. A process outside the board keeps the agent at work when the board closes, and uses the locks, the stop and the time limit of the runs. A file prevents one database write for each piece of text.
+- **Consequence**: The permission questions show in the board. A headless run still cannot ask. Claude Code, Codex and Pi need an adapter from npm. A profile does not work in a conversation. "Run agent" on a project has no conversation.
+
+## P-81 — "Install" for the ACP adapters
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Settings → Agents shows the npm command of a missing ACP adapter, with "Copy command" and "Install". "Install" runs `npm install -g`. When npm cannot write in its global folder, Kartaro installs in `~/.local`, if `~/.local/bin` is on the PATH. It never uses `sudo`. This changes the part of P-80 that says that Kartaro does not install the adapters.
+- **Reason**: Request of the human (2026-12-23). A user must not have to look for the package.
+- **Consequence**: Kartaro installs nothing without a click. A command that the user changed shows no "Install".

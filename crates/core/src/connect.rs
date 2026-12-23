@@ -123,6 +123,44 @@ pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Re
     }
 }
 
+/// Installs the ACP adapter of `bin` with the command of `acp::install_hint` (P-81). When npm cannot write in
+/// its global folder, it installs in `~/.local`, if the PATH has `~/.local/bin`. It never uses `sudo`.
+pub fn install_adapter(bin: &str, path: &str) -> Result<(), String> {
+    let hint = crate::acp::install_hint(bin).ok_or_else(|| format!("{bin} needs no ACP adapter"))?;
+    let mut words = hint.split(' ');
+    let program = words.next().unwrap_or_default();
+    let npm = find_on_path(program, path)
+        .ok_or_else(|| format!("{program} is not installed. Install Node.js, then try again"))?;
+    let args: Vec<&str> = words.collect();
+    let run = |prefix: Option<&Path>| {
+        let mut command = Command::new(&npm);
+        command.args(&args).env("PATH", path).stdin(Stdio::null());
+        if let Some(prefix) = prefix {
+            command.arg("--prefix").arg(prefix);
+        }
+        command.output().map_err(|e| e.to_string())
+    };
+    let mut out = run(None)?;
+    if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("EACCES") {
+        let local = platform::env_path("HOME").map(|home| home.join(".local"));
+        let local = local.filter(|dir| std::env::split_paths(path).any(|p| p == dir.join("bin")));
+        let Some(local) = local else {
+            return Err(
+                "npm cannot write in its global folder. Run the command in a terminal with the permission".into()
+            );
+        };
+        out = run(Some(&local))?;
+    }
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    // The first line of npm has only the error code.
+    let mut lines = text.lines().map(|l| l.trim_start_matches("npm error ").trim());
+    let line = lines.find(|l| !l.is_empty() && !l.starts_with("code ") && !l.starts_with("npm warn"));
+    Err(line.map_or_else(|| out.status.to_string(), str::to_string))
+}
+
 /// Adds the Kartaro server to the config `file` of `bin`. A missing or empty file is created. A file
 /// that is not plain JSON (for example with comments) does not change.
 fn add_server(bin: &str, file: &Path, exe: &str) -> Result<(), String> {

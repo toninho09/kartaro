@@ -22,11 +22,13 @@ use crate::{
     ScheduleState, Service, Status, merge, merge_check, models, platform, quota, schedule, worktree,
 };
 
+mod acp;
 mod exec;
 mod logs;
 mod merges;
 mod process;
 
+pub use acp::{exec_talk, start_talk};
 pub use exec::{exec, exec_schedule, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
@@ -41,6 +43,8 @@ const STASH_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// The longest time between two steps while an agent works or a card waits for one.
 const BUSY_PAUSE: Duration = Duration::from_secs(5);
+/// The time that the process of a conversation has to take its lock.
+const TALK_START_SECS: i64 = 30;
 /// The longest time between two steps while there is no work.
 const IDLE_PAUSE: Duration = Duration::from_secs(60);
 
@@ -96,7 +100,7 @@ impl Dispatcher {
         tick.check("runs", "", svc.settle_runs(|id| alive(&runs, &run_stem(id))));
         tick.check("schedules", "", svc.settle_schedule_runs(|id| alive(&runs, &schedule_stem(id))));
         for s in tick.check("conversations", "", svc.unfinished_sessions()).unwrap_or_default() {
-            tick.check("conversation", &s.id.to_string(), settle_session(svc, &runs, &s));
+            tick.check("conversation", &s.id.to_string(), settle_session(svc, &self.home, &s));
         }
         merge_check::recover(&self.home);
         tick.check("stashes", "", self.drop_stashes(svc, config));
@@ -157,7 +161,7 @@ impl Dispatcher {
         let mut busy = working
             || !svc.active_runs()?.is_empty()
             || svc.merge_queue()?.iter().any(|q| q.reason.is_empty())
-            || svc.unfinished_sessions()?.iter().any(|s| !matches!(s.owner, SessionOwner::Plan(_)))
+            || svc.unfinished_sessions()?.iter().any(|s| s.acp || !matches!(s.owner, SessionOwner::Plan(_)))
             || svc.finished_worktrees()?.iter().any(|(_, _, f)| f.is_dir() && !self.kept.contains(f));
         for project in svc.list_projects()? {
             busy = busy || !svc.run_candidates(&project.key)?.is_empty();
@@ -188,7 +192,9 @@ impl Dispatcher {
 
     fn next(&self, svc: &Service, key: &str, config: &Config) -> Result<Option<Candidate>, Error> {
         // The check of a merge uses the worktree of the card (P-42).
-        let ready = |c: &Candidate| c.blocked.is_none() && (c.headless || self.terminals);
+        let ready = |c: &Candidate| {
+            c.blocked.is_none() && (self.terminals || config.run_mode(&c.choice, c.mode) != RunMode::Kartaro)
+        };
         for c in queue(svc, key, config)?.into_iter().filter(ready) {
             // The name of the worktree of a card is also the name of the lock of its merge.
             if !merge_check::working(&self.home, &svc.card_worktree(&c.reference)?) {
@@ -228,37 +234,32 @@ impl Dispatcher {
         platform::shell_ready().map_err(|e| io(std::io::Error::other(e)))?;
         std::fs::create_dir_all(&runs).map_err(io)?;
         let owner = SessionOwner::Run(run.id);
+        let program = (self.exe.to_string_lossy().to_string(), vec!["run-exec".to_string(), run.id.to_string()]);
         // The answer of the human or "Continue": the agent keeps its conversation when it has one.
         let resume = candidate.resume.is_some() && run.can_continue;
-        let agent = &run.choice.agent;
-        let template = session::with_choice(&config.command_for(agent, run.mode()), &run.choice)?;
+        let prompt = run_prompt(svc, config, run, candidate, resume)?;
         // The conversation of the author, when it is in the same folder (P-61).
-        let kept = match candidate.from.as_ref().filter(|s| !s.running && s.folder == folder) {
-            Some(s) => session::adopt(svc, s, run.id, &template, run.mode())?,
+        let kept = candidate.from.as_ref();
+        let kept = kept.filter(|s| !s.running && s.folder == folder && s.continues_in(run.mode));
+        if run.mode == RunMode::Acp {
+            acp::prepare(svc, &self.home, &self.exe, config, owner, &run.choice, &folder, &prompt, kept, resume)?;
+            self.spawn(&program.1).map_err(io)?;
+            return Ok(program);
+        }
+        let agent = &run.choice.agent;
+        let template = session::with_choice(&config.command_for(agent, run.mode), &run.choice)?;
+        let kept = match kept {
+            Some(s) => session::adopt(svc, s, run.id, &template, run.mode)?,
             None => None,
         };
         let template = match kept {
             Some(command) => command,
-            None => session::prepare(svc, owner, agent, &template, run.mode(), &folder, resume)?,
+            None => session::prepare(svc, owner, agent, &template, run.mode, &folder, resume)?,
         };
-        let instructions = svc.project(&run.project)?.instructions;
-        let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
-        let text = if resume { config.prompt(PromptKind::Continue) } else { own };
-        let mut prompt = config::fill_prompt(text, &run.reference, &instructions);
-        // The agent has work in the folder when the run started before, or when the card is in
-        // `doing`: the human sends the card to the agent again (P-71). A new run of a card in
-        // `todo` or `review` starts clean.
-        if candidate.resume.is_some()
-            && !resume
-            && (run.folder.is_some() || svc.task(&run.reference)?.status == Status::Doing)
-        {
-            prompt += "\n\n";
-            prompt += &config::fill_prompt(config.prompt(PromptKind::Resume), &run.reference, &instructions);
-        }
         let request = RunRequest {
             reference: &run.reference,
             bin: agent,
-            mode: run.mode(),
+            mode: run.mode,
             template: &template,
             prompt: &prompt,
             repo: &folder,
@@ -269,8 +270,7 @@ impl Dispatcher {
         };
         std::fs::write(platform::script_path(&runs, &run_stem(run.id)), platform::script_text(&request, None))
             .map_err(io)?;
-        let program = (self.exe.to_string_lossy().to_string(), vec!["run-exec".to_string(), run.id.to_string()]);
-        if run.headless {
+        if run.in_background() {
             self.spawn(&program.1).map_err(io)?;
         }
         Ok(program)
@@ -278,13 +278,7 @@ impl Dispatcher {
 
     /// Starts `kartaro` with no terminal.
     fn spawn(&self, args: &[String]) -> std::io::Result<()> {
-        let mut command = Command::new(&self.exe);
-        command.args(args).env("KARTARO_HOME", &self.home);
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let mut child = platform::spawn_tree(&mut command)?;
-        // Collect the exit status, so the process does not stay as a zombie.
-        std::thread::spawn(move || child.wait());
-        Ok(())
+        spawn(&self.exe, &self.home, args)
     }
 
     /// Writes the script of an agent of a schedule (P-47) and starts its process. The agent works
@@ -304,7 +298,13 @@ impl Dispatcher {
         let io = |e: std::io::Error| Error::Invalid(format!("cannot start the agent: {e}"));
         platform::shell_ready().map_err(|e| io(std::io::Error::other(e)))?;
         std::fs::create_dir_all(&runs).map_err(io)?;
-        let mode = RunMode::Headless;
+        let args = ["schedule-exec".to_string(), run.id.to_string()];
+        let mode = run.mode.unwrap_or(RunMode::Headless);
+        if mode == RunMode::Acp {
+            let owner = SessionOwner::Schedule(run.id);
+            acp::prepare(svc, &self.home, &self.exe, config, owner, &run.choice, &repo, &prompt, None, false)?;
+            return self.spawn(&args).map_err(io);
+        }
         let agent = &run.choice.agent;
         let template = session::with_choice(&config.command_for(agent, mode), &run.choice)?;
         let template = session::prepare(svc, SessionOwner::Schedule(run.id), agent, &template, mode, &repo, false)?;
@@ -322,7 +322,7 @@ impl Dispatcher {
         };
         std::fs::write(platform::script_path(&runs, &schedule_stem(run.id)), platform::script_text(&request, None))
             .map_err(io)?;
-        self.spawn(&["schedule-exec".to_string(), run.id.to_string()]).map_err(io)
+        self.spawn(&args).map_err(io)
     }
 
     /// Removes the worktrees and the merged branches of the finished cards. A worktree with changes stays, and the work
@@ -352,8 +352,49 @@ impl Dispatcher {
     }
 }
 
+/// The text that the agent of a run gets.
+fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, resume: bool) -> Result<String, Error> {
+    let instructions = svc.project(&run.project)?.instructions;
+    let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
+    let text = if resume { config.prompt(PromptKind::Continue) } else { own };
+    let mut prompt = config::fill_prompt(text, &run.reference, &instructions);
+    // The agent has work in the folder when the run started before, or when the card is in
+    // `doing`: the human sends the card to the agent again (P-71). A new run of a card in
+    // `todo` or `review` starts clean.
+    if candidate.resume.is_some()
+        && !resume
+        && (run.folder.is_some() || svc.task(&run.reference)?.status == Status::Doing)
+    {
+        prompt += "\n\n";
+        prompt += &config::fill_prompt(config.prompt(PromptKind::Resume), &run.reference, &instructions);
+    }
+    Ok(prompt)
+}
+
+/// Starts `kartaro` with no terminal.
+fn spawn(exe: &Path, home: &Path, args: &[String]) -> std::io::Result<()> {
+    let mut command = Command::new(exe);
+    command.args(args).env("KARTARO_HOME", home);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = platform::spawn_tree(&mut command)?;
+    // Collect the exit status, so the process does not stay as a zombie.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// Saves the end of a conversation whose process ended, or its use until now.
-fn settle_session(svc: &mut Service, runs: &Path, s: &AgentSession) -> Result<(), Error> {
+fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<(), Error> {
+    let runs = &runs_dir(home);
+    if s.acp && matches!(s.owner, SessionOwner::Task(_) | SessionOwner::Plan(_)) {
+        // A new process needs a moment to take its lock.
+        if !alive(runs, &acp::talk_stem(s.id)) && crate::now() - s.started_at > TALK_START_SECS {
+            acp::finish(svc, home, s, None)?;
+            if let SessionOwner::Plan(id) = s.owner {
+                svc.fail_plan(id, "the agent process stopped")?;
+            }
+        }
+        return Ok(());
+    }
     let id = match s.owner {
         SessionOwner::Run(id) => id,
         SessionOwner::Task(_) => {
@@ -364,7 +405,7 @@ fn settle_session(svc: &mut Service, runs: &Path, s: &AgentSession) -> Result<()
         }
         SessionOwner::Schedule(id) => {
             if !alive(runs, &schedule_stem(id)) {
-                session::finish(svc, &Stores::from_env(), s, None)?;
+                acp::finish(svc, home, s, None)?;
             }
             return Ok(());
         }
@@ -376,7 +417,7 @@ fn settle_session(svc: &mut Service, runs: &Path, s: &AgentSession) -> Result<()
         // The process died and did not save its end. The end of a failed run is the time
         // when Kartaro saw it, not the end of the work.
         let end = end.filter(|_| run.state != RunState::Failed);
-        session::finish(svc, &Stores::from_env(), s, end)?;
+        acp::finish(svc, home, s, end)?;
     } else if let Some(end) = end.filter(|end| *end > s.started_at) {
         // The card is done and the CLI stays open in its terminal.
         session::measure(svc, &Stores::from_env(), s, end)?;
@@ -411,11 +452,12 @@ pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>
     let mut list = checked_candidates(svc, key, config)?;
     for c in list.iter_mut().filter(|c| c.blocked.is_none()) {
         let Some(s) = c.from.as_ref().filter(|s| s.running) else { continue };
-        let mode = if c.headless { RunMode::Headless } else { RunMode::Kartaro };
+        let mode = config.run_mode(&c.choice, c.mode);
         let choice = config.resolve(c.choice.clone(), mode);
         // The start shows the error of a command that is not valid.
         let resumes = session::with_choice(&config.command_for(&s.agent, mode), &choice)
-            .is_ok_and(|command| session::can_resume(&s.agent, &command, mode));
+            .is_ok_and(|command| mode == RunMode::Acp || session::can_resume(&s.agent, &command, mode))
+            && s.continues_in(mode);
         if resumes {
             c.blocked = Some(open_text(&s.agent));
         }
@@ -457,7 +499,7 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
 fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
     let mut list = svc.run_candidates(key)?;
     for c in list.iter_mut().filter(|c| c.blocked.is_none()) {
-        let mode = if c.headless { RunMode::Headless } else { RunMode::Kartaro };
+        let mode = config.run_mode(&c.choice, c.mode);
         let agent = config.resolve(c.choice.clone(), mode).limit_key();
         c.blocked = svc.agent_limit(&agent)?.map(|until| limit_text(&agent, until));
     }

@@ -14,7 +14,8 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::plan::{Change, stages};
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::{
-    Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status, plan,
+    AcpRequestKind, Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status,
+    plan,
 };
 
 use super::super::{Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, section_label, split_list};
@@ -201,7 +202,10 @@ impl KartaroApp {
 
     /// The last terminal of the agent of a plan.
     pub(super) fn terminal_of_plan(&self, id: i64, cx: &gpui::App) -> Option<u64> {
-        self.terminals.iter().rev().map(|t| t.read(cx)).find(|t| t.plan == Some(id)).map(|t| t.id)
+        let terminals = self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.plan == Some(id)).map(|t| t.id);
+        let talks = self.talks.iter().map(|t| t.read(cx)).filter(|t| t.plan() == Some(id)).map(|t| t.id);
+        // The last one has the highest ID.
+        terminals.chain(talks).max()
     }
 
     /// `true` when the agent of the plan still runs.
@@ -216,6 +220,7 @@ impl KartaroApp {
         let session = self.plan_terminal(cx).and_then(|id| self.terminal(id, cx));
         match session {
             Some(session) => session.read(cx).focus_handle().clone().focus(window, cx),
+            None if self.plan_terminal(cx).is_some_and(|id| self.focus_talk(id, cx)) => {}
             None => self.focus_main(window, cx),
         }
         cx.notify();
@@ -416,14 +421,17 @@ impl KartaroApp {
             page.dirty = false;
             page.edit = None;
         }
-        if self.plan_agent_runs(id, cx) {
+        let talk = self.plan_talk(id, cx);
+        if talk.is_some() || self.plan_agent_runs(id, cx) {
             let text = plan::prompt(
                 self.config.prompt(PromptKind::PlanChanges),
                 &plan,
                 self.project_instructions(&plan.project),
             );
             let session = self.terminal_of_plan(id, cx).and_then(|id| self.terminal(id, cx));
-            if let Some(session) = session {
+            if let Some(talk) = talk {
+                self.write(cx, |svc| svc.send_acp(talk, AcpRequestKind::Message, &text));
+            } else if let Some(session) = session {
                 session.update(cx, |s, cx| s.send_line(&text, cx));
             }
         } else {
@@ -444,6 +452,9 @@ impl KartaroApp {
         let (summary, same_agent) = (page.draft.summary.clone(), page.same_agent);
         match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &summary, &items, status, same_agent)) {
             Ok(tasks) => {
+                if let Some(talk) = self.plan_talk(id, cx) {
+                    self.send_talk(talk, AcpRequestKind::Close, cx);
+                }
                 self.close_plan_page(cx);
                 let terminals: Vec<u64> = self
                     .terminals

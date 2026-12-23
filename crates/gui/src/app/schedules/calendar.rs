@@ -537,6 +537,7 @@ mod tests {
             reason: String::new(),
             reference: None,
             choice: AgentChoice::default(),
+            mode: None,
             prompt: String::new(),
             folder: None,
             created_at,

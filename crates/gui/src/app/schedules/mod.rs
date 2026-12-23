@@ -13,10 +13,11 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::schedule::{local_text, local_zone};
 use kartaro_core::{
-    Actor, RunState, Schedule, ScheduleAction, ScheduleRun, ScheduleState, Timing, age, db, dispatch, now,
+    Actor, RunState, Schedule, ScheduleAction, ScheduleRun, ScheduleState, SessionOwner, Timing, age, db, dispatch, now,
 };
 
 use crate::app::palette::Cmd;
@@ -146,7 +147,12 @@ impl KartaroApp {
     ) -> Vec<AnyElement> {
         let (id, schedule) = (run.id, run.schedule_id);
         let mut buttons = Vec::new();
-        if run.started_at.is_some() && run.reference.is_none() {
+        if run.started_at.is_some() && run.mode == Some(RunMode::Acp) {
+            let button = Button::new(("schedule-talk", id as u64)).label("Conversation").ghost().xsmall();
+            let show =
+                cx.listener(move |this, _, window, cx| this.show_talk_of(SessionOwner::Schedule(id), window, cx));
+            buttons.push(button.on_click(show).into_any_element());
+        } else if run.started_at.is_some() && run.reference.is_none() {
             let log = dispatch::schedule_log_path(&db::home_dir(), id);
             let button = Button::new(("schedule-log", id as u64)).label("Log").ghost().xsmall();
             buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
