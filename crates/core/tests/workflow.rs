@@ -512,6 +512,28 @@ fn dispatcher(dir: &Path, exe: &str, terminals: bool) -> dispatch::Dispatcher {
 }
 
 #[test]
+fn a_run_uses_the_project_instructions_only_with_the_field() {
+    let (dir, mut s, config) = with_agent("instructions-default", "exit 0\n", true);
+    s.set_project_instructions(&Actor::Human, "api", "Follow AGENTS.md.").unwrap();
+    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
+    let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    assert!(script.contains("Instructions of the project:\nFollow AGENTS.md."), "{script}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (dir, mut s, config) = with_agent("instructions-rule", "exit 0\n", true);
+    s.set_project_instructions(&Actor::Human, "api", "Follow AGENTS.md.").unwrap();
+    let rule =
+        Rule { enabled: true, headless: true, prompt: "Do {ref} my way".into(), choice: AgentChoice::of("fake") };
+    let wf = s.workflow("api").unwrap();
+    s.set_workflow(&Actor::Human, "api", Workflow { work: rule, ..wf }).unwrap();
+    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
+    let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    assert!(script.contains("Do api#1 my way"), "{script}");
+    assert!(!script.contains("Follow AGENTS.md.") && !script.contains("Instructions of the project"), "{script}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     let (dir, mut s, mut config) = with_agent("terminal", "exit 3\n", false);
     config.set_prompt(PromptKind::Work, "Do {ref} my way").unwrap();
@@ -533,7 +555,7 @@ fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     let (again, _) = d.tick(&mut s, &config).started.remove(0);
     assert_eq!((again.id, again.folder), (run.id, ended.folder));
     let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
-    assert!(script.contains("Do api#1 my way You worked on this task before"), "{script}");
+    assert!(script.contains("Do api#1 my way\n\nYou worked on this task before"), "{script}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1628,7 +1650,7 @@ fn a_send_in_doing_clears_the_owner_and_another_agent_takes_the_card() {
     assert_eq!((a.status, a.owner.as_deref()), (Status::Doing, None));
     let (run2, _) = d.tick(&mut s, &config).started.remove(0);
     let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run2.id))).unwrap();
-    assert!(script.contains("Do api#1 again You worked on this task before"), "{script}");
+    assert!(script.contains("Do api#1 again\n\nYou worked on this task before"), "{script}");
     dispatch::exec(&mut s, &dir, run2.id).unwrap();
     // The owner is free: another agent takes the card and moves it to `review`.
     mv(&mut s, &agent("codex"), r, Status::Doing);
@@ -1821,7 +1843,7 @@ fn the_prompt_of_a_send_matches_the_work_in_the_folder() {
     s.send_to_agent(&Actor::Human, &b.reference, RuleKind::Work, &config).unwrap();
     let (run, _) = d.tick(&mut s, &config).started.remove(0);
     let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
-    assert!(script.contains("Do api#2 my way You worked on this task before"), "{script}");
+    assert!(script.contains("Do api#2 my way\n\nYou worked on this task before"), "{script}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

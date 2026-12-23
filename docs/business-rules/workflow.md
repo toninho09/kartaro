@@ -6,7 +6,7 @@ Index: [business-rules.md](../business-rules.md).
 
 A workflow starts agents when cards move (P-32). The rules are in `crates/core/src/service_workflow.rs`. `crates/core/src/dispatch.rs` starts the processes.
 
-**Rules of a project.** Each rule is on or off and has an agent, a mode (terminal in Kartaro or headless) and a prompt. All rules are off by default. A rule with no prompt uses the default prompt of `config.toml` at the time the agent starts (G-112).
+**Rules of a project.** Each rule is on or off and has an agent, a mode (terminal in Kartaro or headless) and a prompt. All rules are off by default. A rule with no prompt uses the default prompt of `config.toml` at the time the agent starts (G-112). A prompt puts the instructions of the project where it has `{project_instructions}` (P-69): the line `Instructions of the project:`, a line break, and the text. When the project has no instructions, the field disappears with the blank line before it, and no title stays. A prompt with no field gets no instructions. The text of the instructions is literal, and Kartaro reads it when it makes the prompt.
 
 **Recommended setup** (P-75, `Workflow::recommended`). It selects worktrees and turns on `work` and `review`. A reviewer with no agent gets the first installed CLI that is not the author; with one CLI, the default agent does both. All the other values stay. Only a click of the human applies it.
 

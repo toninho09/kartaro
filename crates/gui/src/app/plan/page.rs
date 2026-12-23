@@ -417,7 +417,11 @@ impl KartaroApp {
             page.edit = None;
         }
         if self.plan_agent_runs(id, cx) {
-            let text = plan::prompt(self.config.prompt(PromptKind::PlanChanges), &plan);
+            let text = plan::prompt(
+                self.config.prompt(PromptKind::PlanChanges),
+                &plan,
+                self.project_instructions(&plan.project),
+            );
             let session = self.terminal_of_plan(id, cx).and_then(|id| self.terminal(id, cx));
             if let Some(session) = session {
                 session.update(cx, |s, cx| s.send_line(&text, cx));

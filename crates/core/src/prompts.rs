@@ -59,7 +59,7 @@ impl PromptKind {
                  of the project. Commit only the files of this task and do not merge.\n\nWhen the work is done, \
                  you must move the task to review with update_task: send the code and a comment with what you \
                  changed, how you checked it and what is still open. The work is not complete while the task is \
-                 in doing. If the move fails, fix the cause and move it again."
+                 in doing. If the move fails, fix the cause and move it again.\n\n{project_instructions}"
             }
             Self::Work => {
                 "Work on {ref} in Kartaro. Read it with get_task, then move it to doing. Read the related code \
@@ -69,7 +69,8 @@ impl PromptKind {
                  decides something that later tasks need and the repository does not say, call remember.\n\nWhen \
                  the work is done, you must move the task to review with update_task: send the code and a \
                  comment with what you changed, how you checked it and what is still open. The work is not \
-                 complete while the task is in doing. If the move fails, fix the cause and move it again."
+                 complete while the task is in doing. If the move fails, fix the cause and move it again.\n\n\
+                 {project_instructions}"
             }
             Self::Changes => {
                 "The review of {ref} in Kartaro asks for changes. Read the latest comments and the line notes \
@@ -79,7 +80,8 @@ impl PromptKind {
                  need and the repository does not say, call remember.\n\nWhen the work is done, you must move \
                  the task to review with update_task: send the code, a comment with what you did for each point, \
                  and in resolve_notes the IDs of the line notes that you solved. The work is not complete while \
-                 the task is in doing. If the move fails, fix the cause and move it again."
+                 the task is in doing. If the move fails, fix the cause and move it again.\n\n\
+                 {project_instructions}"
             }
             Self::Review => {
                 "Review the code of {ref} in Kartaro. Read the task with get_task, then the commits of its \
@@ -90,7 +92,8 @@ impl PromptKind {
                  something must change before the merge: it moves the task back to todo for the author when \
                  the project permits it, else the task stays in review for the human. If nothing must change, \
                  use approve. Do not move the task with update_task. In the comment, give the file, the line, \
-                 the problem and the fix of each point, the most important first, and mark the optional ones."
+                 the problem and the fix of each point, the most important first, and mark the optional ones.\n\n\
+                 {project_instructions}"
             }
             Self::Resume => {
                 "You worked on this task before, but you do not have that conversation. Read the latest \
@@ -119,7 +122,8 @@ impl PromptKind {
                  files. The other tasks can run at the same time.\n- Do not add work that the goal does not \
                  need.\n\nI review the draft in Kartaro. If I ask for a change here, call propose_plan again \
                  with the whole list, and give in `was` the old position of each task that you keep. If I \
-                 decide something that later plans need and the repository does not say, call remember."
+                 decide something that later plans need and the repository does not say, call remember.\n\n\
+                 {project_instructions}"
             }
             Self::PlanContinue => {
                 "Continue the plan {plan} in Kartaro: you stopped before you sent it. If a question to me is \
@@ -159,8 +163,22 @@ fn review_prompt_names_review_task_and_todo() {
 #[test]
 fn author_prompts_end_with_the_move_to_review() {
     for kind in [PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Continue] {
-        let end = kind.builtin().rsplit("\n\n").next().unwrap();
+        let text = kind.builtin().strip_suffix("\n\n{project_instructions}").unwrap_or(kind.builtin());
+        let end = text.rsplit("\n\n").next().unwrap();
         assert!(end.contains("you must move the task to review with update_task"), "{}", kind.as_str());
+    }
+}
+
+#[test]
+fn only_the_five_default_prompts_end_with_the_project_instructions_field() {
+    let with_field: Vec<_> = PromptKind::ALL
+        .into_iter()
+        .filter(|kind| kind.builtin().contains("{project_instructions}"))
+        .map(PromptKind::as_str)
+        .collect();
+    assert_eq!(with_field, ["task", "work", "changes", "review", "plan"]);
+    for kind in [PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Review, PromptKind::Plan] {
+        assert!(kind.builtin().ends_with("\n\n{project_instructions}"), "{}", kind.as_str());
     }
 }
 

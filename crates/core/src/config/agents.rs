@@ -251,7 +251,21 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
     text.to_string()
 }
 
-/// Replaces `{ref}` with the task reference in a prompt (G-46).
-pub fn fill_prompt(template: &str, reference: &str) -> String {
-    template.replace("{ref}", reference)
+/// Fills `{project_instructions}` in `template` with `instructions`, and fills the other fields
+/// of each part with `fill` (P-69). It does not fill `instructions` again.
+pub fn fill_project_instructions(template: &str, instructions: &str, fill: impl Fn(&str) -> String) -> String {
+    const FIELD: &str = "{project_instructions}";
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        let template = template.replace(&format!("\n\n{FIELD}"), "");
+        let template = template.replace(FIELD, "");
+        return fill(&template);
+    }
+    let block = format!("Instructions of the project:\n{instructions}");
+    template.split(FIELD).map(fill).collect::<Vec<_>>().join(&block)
+}
+
+/// Replaces `{ref}` and `{project_instructions}` in a prompt (G-46, P-69).
+pub fn fill_prompt(template: &str, reference: &str, instructions: &str) -> String {
+    fill_project_instructions(template, instructions, |part| part.replace("{ref}", reference))
 }

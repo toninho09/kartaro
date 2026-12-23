@@ -327,9 +327,11 @@ pub fn can_wait(items: &[DraftItem], i: usize, on: usize) -> bool {
 }
 
 /// The prompt for the agent of the plan, from the text of `PromptKind::Plan` or `PlanChanges`.
-pub fn prompt(template: &str, plan: &Plan) -> String {
-    // The goal is the last one: its text can have the other fields.
-    template.replace("{project}", &plan.project).replace("{plan}", &plan.id.to_string()).replace("{goal}", &plan.goal)
+pub fn prompt(template: &str, plan: &Plan, instructions: &str) -> String {
+    crate::config::fill_project_instructions(template, instructions, |part| {
+        // The goal is the last one: its text can have the other fields.
+        part.replace("{project}", &plan.project).replace("{plan}", &plan.id.to_string()).replace("{goal}", &plan.goal)
+    })
 }
 
 /// Removes the card at `index`. The other cards keep their dependencies with the new positions.

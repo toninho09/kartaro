@@ -78,14 +78,13 @@ impl KartaroApp {
         // The reference has the key, so the name comes after it. An archived project has only the key here.
         let project = self.projects.iter().find(|p| p.key == t.project).map_or(&t.project, |p| &p.name).clone();
         let weak = cx.entity().downgrade();
-        let prompts = self.task_prompts(&reference);
         let delete_app = weak.clone();
         let menu_reference = reference.clone();
         let runnable = can_run(t);
         let more = Button::new("detail-more").icon(IconName::Ellipsis).ghost().xsmall().tooltip("More").dropdown_menu(
             move |menu, window, cx| {
                 let delete_app = delete_app.clone();
-                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), runnable, weak.clone(), window, cx)
+                fill_task_menu(menu, menu_reference.clone(), runnable, weak.clone(), window, cx)
                     .separator()
                     // The footer asks for the confirmation (G-136).
                     .item(PopupMenuItem::new("Delete…").icon(IconName::Delete).on_click(move |_, _, cx| {

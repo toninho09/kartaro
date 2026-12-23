@@ -48,7 +48,42 @@ fn prompt_uses_the_default_when_empty() {
     assert_eq!(cfg.prompt_for("pi"), PromptKind::Task.builtin());
     cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
     assert_eq!(cfg.prompt_for("pi"), "Do {ref}");
-    assert_eq!(fill_prompt("Do {ref} now", "api#1"), "Do api#1 now");
+    assert_eq!(fill_prompt("Do {ref} now", "api#1", ""), "Do api#1 now");
+}
+
+#[test]
+fn project_instructions_fill_the_field_or_disappear() {
+    let field = "{project_instructions}";
+    assert_eq!(
+        fill_prompt(&format!("Do {{ref}} now\n\n{field}"), "api#1", "Run the tests."),
+        "Do api#1 now\n\nInstructions of the project:\nRun the tests."
+    );
+    assert_eq!(fill_prompt(&format!("Do {{ref}} now\n\n{field}"), "api#1", ""), "Do api#1 now");
+    assert_eq!(fill_prompt(&format!("Do {{ref}} now\n\n{field}"), "api#1", "  \n "), "Do api#1 now");
+    // The field in the middle: only the blank line before it goes away.
+    let middle = format!("A {{ref}}\n\n{field}\n\nB");
+    assert_eq!(fill_prompt(&middle, "api#1", "X"), "A api#1\n\nInstructions of the project:\nX\n\nB");
+    assert_eq!(fill_prompt(&middle, "api#1", ""), "A api#1\n\nB");
+    // The field two times, and no field.
+    let twice = format!("X{field}Y{field}Z");
+    assert_eq!(fill_prompt(&twice, "api#1", "X"), "XInstructions of the project:\nXYInstructions of the project:\nXZ");
+    assert_eq!(fill_prompt(&twice, "api#1", ""), "XYZ");
+    assert_eq!(fill_prompt("Do {ref}", "api#1", "X"), "Do api#1");
+}
+
+#[test]
+fn project_instructions_are_literal() {
+    let template = "Do {ref}\n\n{project_instructions}";
+    let text = fill_prompt(template, "api#1", "Edit {ref}; goal {goal}.");
+    assert_eq!(text, "Do api#1\n\nInstructions of the project:\nEdit {ref}; goal {goal}.");
+    // A field in the value of another field stays literal too.
+    let template = "Goal {goal}\n\n{project_instructions}";
+    let filled = |part: &str| part.replace("{goal}", "Ship {project_instructions}");
+    assert_eq!(
+        fill_project_instructions(template, "Use {goal} and {project_instructions}.", filled),
+        "Goal Ship {project_instructions}\n\nInstructions of the project:\nUse {goal} and {project_instructions}."
+    );
+    assert_eq!(fill_project_instructions(template, "", filled), "Goal Ship {project_instructions}");
 }
 
 #[test]

@@ -52,6 +52,10 @@ impl KartaroApp {
         let plan = self.prompt_rows(&[Plan, PlanChanges, PlanContinue], cx);
         let mut groups = vec![
             self.render_restore_prompts(cx),
+            hint(
+                "{project_instructions} becomes the instructions from the Project page of the project; it disappears when they are empty.",
+                cx,
+            ),
             settings_group(IconName::Bot.into(), "Cards", general, cx),
             settings_group(
                 Icon::new(Lucide::Workflow),

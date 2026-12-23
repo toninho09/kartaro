@@ -22,11 +22,25 @@ fn agent() -> Actor {
 }
 
 #[test]
+fn a_plan_prompt_uses_the_instructions_of_the_project() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of("claude")).unwrap();
+    let without = prompt(PromptKind::Plan.builtin(), &plan, "");
+    assert!(!without.contains("Instructions of the project"), "{without}");
+    assert!(without.ends_with("call remember."), "{without}");
+    s.set_project_instructions(&Actor::Human, "api", "Run make check.").unwrap();
+    let instructions = s.project("api").unwrap().instructions;
+    let with = prompt(PromptKind::Plan.builtin(), &plan, &instructions);
+    assert!(with.ends_with("\n\nInstructions of the project:\nRun make check."), "{with}");
+    assert!(with.contains("Add a login") && with.contains(&format!("plan {}", plan.id)));
+}
+
+#[test]
 fn a_draft_becomes_cards_only_after_the_approval() {
     let mut s = setup();
     let plan = s.start_plan(&Actor::Human, "api", " Add a login ", AgentChoice::of("claude")).unwrap();
     assert_eq!((plan.state, plan.goal.as_str(), plan.revision), (PlanState::Planning, "Add a login", 0));
-    let text = prompt(PromptKind::Plan.builtin(), &plan);
+    let text = prompt(PromptKind::Plan.builtin(), &plan, "");
     assert!(text.contains("Add a login") && text.contains(&format!("plan {}", plan.id)));
 
     // The first card waits for a later card.

@@ -75,12 +75,12 @@ fn status_menu_icon(status: Status) -> Icon {
 pub(in crate::app) fn fill_task_menu(
     mut menu: PopupMenu,
     reference: String,
-    prompts: Vec<(String, String)>,
     runnable: bool,
     app: WeakEntity<KartaroApp>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    let prompts = app.upgrade().map(|a| a.read(cx).task_prompts(&reference)).unwrap_or_default();
     let copy_app = app.clone();
     let copy_ref = reference.clone();
     menu = menu.item(PopupMenuItem::new("Copy reference").on_click(move |_, _, cx| {

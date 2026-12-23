@@ -523,14 +523,10 @@ impl KartaroApp {
             prompt = prompt.child(Textarea::new(&self.workflow_form.prompts[i])).child(
                 h_flex()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("{ref} is the card. Empty = the text of Settings → Prompts."),
-                    )
+                    .child(div().flex_1().min_w_0().text_xs().text_color(cx.theme().muted_foreground).child(
+                        "{ref} is the card. {project_instructions} is the instructions from the Project \
+                                 page; it disappears when they are empty. Empty = the text of Settings → Prompts.",
+                    ))
                     .child(save),
             );
         }

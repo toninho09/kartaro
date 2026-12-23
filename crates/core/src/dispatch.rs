@@ -241,9 +241,10 @@ impl Dispatcher {
             Some(command) => command,
             None => session::prepare(svc, owner, agent, &template, run.mode(), &folder, resume)?,
         };
+        let instructions = svc.project(&run.project)?.instructions;
         let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
         let text = if resume { config.prompt(PromptKind::Continue) } else { own };
-        let mut prompt = config::fill_prompt(text, &run.reference);
+        let mut prompt = config::fill_prompt(text, &run.reference, &instructions);
         // The agent has work in the folder when the run started before, or when the card is in
         // `doing`: the human sends the card to the agent again (P-71). A new run of a card in
         // `todo` or `review` starts clean.
@@ -251,8 +252,8 @@ impl Dispatcher {
             && !resume
             && (run.folder.is_some() || svc.task(&run.reference)?.status == Status::Doing)
         {
-            prompt += " ";
-            prompt += &config::fill_prompt(config.prompt(PromptKind::Resume), &run.reference);
+            prompt += "\n\n";
+            prompt += &config::fill_prompt(config.prompt(PromptKind::Resume), &run.reference, &instructions);
         }
         let request = RunRequest {
             reference: &run.reference,

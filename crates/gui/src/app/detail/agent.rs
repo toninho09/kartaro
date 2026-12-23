@@ -3,13 +3,24 @@
 use super::*;
 
 impl KartaroApp {
-    /// The "Copy prompt for" prompts of the task `reference`, one per agent (G-46). It reads the
-    /// agent names of the last reload: a card calls it at each render.
+    /// The instructions of the project `key` from the projects in memory (G-67).
+    pub(in crate::app) fn project_instructions(&self, key: &str) -> &str {
+        self.projects
+            .iter()
+            .chain(&self.archived_projects)
+            .find(|p| p.key == key)
+            .map_or("", |p| p.instructions.as_str())
+    }
+
+    /// The "Copy prompt for" prompts of the task `reference`, one per agent (G-46). It runs when
+    /// the menu opens, and reads the instructions of the project from memory (G-67, P-69).
     pub(in crate::app) fn task_prompts(&self, reference: &str) -> Vec<(String, String)> {
+        let key = reference.split_once('#').map_or("", |(key, _)| key);
+        let instructions = self.project_instructions(key);
         self.agent_names
             .iter()
             .map(|agent| {
-                let text = config::fill_prompt(&self.config.prompt_for(agent), reference);
+                let text = config::fill_prompt(&self.config.prompt_for(agent), reference, instructions);
                 (agent.clone(), text)
             })
             .collect()
@@ -50,7 +61,12 @@ impl KartaroApp {
             Ok(template) => template,
             Err(e) => return self.error(e.to_string(), cx),
         };
-        let prompt = reference.map(|r| config::fill_prompt(&self.config.prompt_for(bin), r)).unwrap_or_default();
+        let prompt = reference
+            .map(|r| {
+                let instructions = self.project_instructions(&project);
+                config::fill_prompt(&self.config.prompt_for(bin), r, instructions)
+            })
+            .unwrap_or_default();
         let runs = kartaro_core::db::home_dir().join("runs");
         // The task can continue this conversation later (P-45).
         let (template, saved) = match task.map(SessionOwner::Task) {

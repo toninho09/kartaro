@@ -314,7 +314,6 @@ impl KartaroApp {
         let actions_group = SharedString::from(format!("card-actions-{id}-{}", lane.unwrap_or(usize::MAX)));
         let weak = cx.entity().downgrade();
         let menu_reference = t.reference.clone();
-        let prompts = self.task_prompts(&t.reference);
         let runnable = can_run(t);
         let marks = CardMarks {
             unread: self.unread.contains(&t.id),
@@ -355,7 +354,7 @@ impl KartaroApp {
                 this.drop_cards(&d.reference, d.group, target.0, Some(target.1), cx);
             }))
             .context_menu(move |menu, window, cx| {
-                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), runnable, weak.clone(), window, cx)
+                fill_task_menu(menu, menu_reference.clone(), runnable, weak.clone(), window, cx)
             })
             .into_any_element()
     }

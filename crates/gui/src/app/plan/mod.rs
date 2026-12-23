@@ -77,12 +77,13 @@ impl KartaroApp {
         let owner = SessionOwner::Plan(plan.id);
         let template =
             session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume).map_err(|e| e.to_string())?;
+        let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
         let request = run::RunRequest {
             reference: &format!("{}-plan-{}", plan.project, plan.id),
             bin: agent,
             mode,
             template: &template,
-            prompt: &plan::prompt(self.config.prompt(prompt), plan),
+            prompt: &text,
             repo: &repo,
             runs: &db::home_dir().join("runs"),
             exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
