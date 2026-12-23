@@ -1,9 +1,9 @@
 //! The business rules of the workflow (P-32): which cards start an agent, and when a run ends.
 
 use super::*;
-use crate::SessionOwner;
 use crate::config::{Config, RunMode};
 use crate::schedule::{local_date, local_text, local_zone};
+use crate::session::{AgentSession, SessionOwner};
 use crate::workflow::*;
 
 /// The time that a new process has to take its lock.
@@ -123,6 +123,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         let active = runs.iter().find(|r| r.state.active());
         let (entry, from) = last_entry(conn, task.id)?;
         let resume = active.filter(|r| r.state == RunState::Queued);
+        let mut kept = None;
         let (kind, entry, headless, choice) = if let Some(run) = resume {
             (run.rule, run.entry, run.headless, run.choice.clone())
         } else {
@@ -140,7 +141,14 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             {
                 continue;
             }
-            (kind, entry, rule.headless, wf.agent_for(&task, kind))
+            let mut choice = wf.agent_for(&task, kind);
+            if kind == RuleKind::Changes
+                && wf.keep_conversation
+                && let Some((s, author)) = kept_conversation(conn, &task, &runs, wf)?
+            {
+                (kept, choice) = (Some(s), author);
+            }
+            (kind, entry, rule.headless, choice)
         };
         let human = last_human_entry(conn, task.id)?;
         let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
@@ -185,6 +193,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
                 headless,
                 concurrency: wf.concurrency,
                 resume: resume.map(|r| r.id),
+                from: kept,
                 blocked,
             },
         ));
@@ -201,6 +210,30 @@ pub(crate) fn limit_text(agent: &str, until: i64) -> String {
         at = at.split_off(11);
     }
     format!("{agent}: usage limit until {at}")
+}
+
+/// The conversation that a new `changes` run continues, and the agent for it (P-61). The human can
+/// select another CLI on the card: then the run makes a new conversation.
+fn kept_conversation(
+    conn: &Connection,
+    task: &Task,
+    runs: &[Run],
+    wf: &Workflow,
+) -> Result<Option<(AgentSession, AgentChoice)>, Error> {
+    let Some(s) = service_session::author_session(conn, task.id)? else { return Ok(None) };
+    let run = runs.iter().find(|r| s.owner == SessionOwner::Run(r.id));
+    // "Run agent" always works in the folder of the repository.
+    let worktree = run.is_some_and(|r| r.branch.is_some());
+    // Some CLIs give the ID only after the end of the process.
+    if worktree != (wf.concurrency == Concurrency::Worktree) || (s.session.is_empty() && !s.running) {
+        return Ok(None);
+    }
+    let choice = match &task.agent {
+        Some(own) if own.agent != s.agent => return Ok(None),
+        Some(own) => own.clone(),
+        None => run.map_or_else(|| AgentChoice::of(&s.agent), |r| r.choice.clone()),
+    };
+    Ok(Some((s, choice)))
 }
 
 fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Result<(), Error> {
@@ -409,9 +442,8 @@ impl Service {
             }
             None => {
                 let rule = wf.rule(candidate.rule);
-                let choice = wf.agent_for(&load_task(&tx, candidate.task_id)?, candidate.rule);
                 let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
-                let choice = config.resolve(choice, mode);
+                let choice = config.resolve(candidate.choice.clone(), mode);
                 tx.execute(
                     "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at,
                        effort, profile)

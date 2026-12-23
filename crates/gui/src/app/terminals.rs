@@ -19,6 +19,7 @@ use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, 
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
 use kartaro_core::platform;
+use kartaro_core::{AgentSession, SessionOwner};
 
 use super::detail::RunTarget;
 use super::dialogs::DialogSpec;
@@ -263,6 +264,26 @@ impl KartaroApp {
     /// Stops the process of the terminal `id` and removes the terminal. The board shows again
     /// when the terminal was open.
     fn remove_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.terminal_open == Some(id);
+        self.stop_terminal(id, cx);
+        if shown && !window.has_active_dialog(cx) {
+            self.focus_main(window, cx);
+        }
+    }
+
+    /// Closes the terminal of an open conversation, so that a new run can continue it (P-61).
+    pub(super) fn close_conversation(&mut self, s: &AgentSession, cx: &mut Context<Self>) {
+        let found = self.terminals.iter().map(|t| t.read(cx)).find(|t| match s.owner {
+            SessionOwner::Run(run) => t.run == Some(run),
+            _ => t.conversation == Some(s.id),
+        });
+        if let Some(id) = found.map(|t| t.id) {
+            self.stop_terminal(id, cx);
+        }
+    }
+
+    /// `remove_terminal` without the focus.
+    fn stop_terminal(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };
         let session = self.terminals.remove(pos);
         let (ended, conversation) = session.update(cx, |s, _| (s.shutdown(), s.conversation));
@@ -282,9 +303,6 @@ impl KartaroApp {
         self.fail_stopped_plans(cx);
         if self.terminal_open == Some(id) {
             self.hide_terminal(cx);
-            if !window.has_active_dialog(cx) {
-                self.focus_main(window, cx);
-            }
         }
         self.sync_terminal_visible(cx);
         cx.notify();

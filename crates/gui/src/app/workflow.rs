@@ -12,7 +12,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::Config;
 use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart};
-use kartaro_core::{Actor, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
+use kartaro_core::{Actor, AgentSession, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
 
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::{notify, theme};
@@ -37,6 +37,8 @@ struct StepResult {
     started: Vec<TerminalStart>,
     /// Why the other cards wait.
     waiting: HashMap<i64, String>,
+    /// The open conversations that a new run continues (P-61).
+    close: Vec<AgentSession>,
     /// The runs with no sign of work, and the time of the last sign (P-57).
     quiet: HashMap<i64, i64>,
     conflicts: Conflicts,
@@ -64,16 +66,17 @@ impl Worker {
         // After an error, the next call tries again.
         (self.version, self.next) = (version, None);
         let started = self.dispatcher.tick(&mut self.svc, config)?;
-        let mut waiting = HashMap::new();
+        let (mut waiting, mut close) = (HashMap::new(), Vec::new());
         for p in self.svc.list_projects()? {
             for c in dispatch::queue(&self.svc, &p.key, config)? {
+                close.extend(c.open_conversation().cloned());
                 waiting.extend(c.blocked.map(|reason| (c.task_id, reason)));
             }
         }
         self.next = Some(Instant::now() + self.dispatcher.pause(&self.svc)?);
         let quiet = dispatch::quiet_runs(&self.svc, &db::home_dir(), config.quiet_minutes)?;
         let conflicts = self.detector.look(&self.svc)?.clone();
-        Ok(Some(StepResult { started, waiting, quiet, conflicts }))
+        Ok(Some(StepResult { started, waiting, close, quiet, conflicts }))
     }
 }
 
@@ -128,8 +131,11 @@ impl KartaroApp {
                     .await;
                 worker = back;
                 let updated = this.update(cx, |this, cx| match result {
-                    Ok(Some(StepResult { started, waiting, quiet, conflicts })) => {
+                    Ok(Some(StepResult { started, waiting, close, quiet, conflicts })) => {
                         last_error.clear();
+                        for conversation in &close {
+                            this.close_conversation(conversation, cx);
+                        }
                         for start in started.into_iter().filter(|(run, _)| !run.headless) {
                             this.open_run_terminal(start, cx);
                         }
@@ -168,10 +174,17 @@ impl KartaroApp {
         let title = format!("{} {}", run.choice.agent, run.reference);
         let folder = run.folder.clone().map_or_else(kartaro_core::platform::root_dir, Into::into);
         let agent = (run.project.clone(), Some(run.reference.clone()));
-        if self.start_terminal(title, &folder, Some(program), Some(agent), cx).is_none()
-            && let Err(e) = self.svc.end_run(run.id, "cannot start the terminal")
-        {
-            self.error(e.to_string(), cx);
+        match self.start_terminal(title, &folder, Some(program), Some(agent), cx) {
+            Some(id) => {
+                if let Some(t) = self.terminal(id, cx) {
+                    t.update(cx, |t, _| t.run = Some(run.id));
+                }
+            }
+            None => {
+                if let Err(e) = self.svc.end_run(run.id, "cannot start the terminal") {
+                    self.error(e.to_string(), cx);
+                }
+            }
         }
         cx.notify();
     }

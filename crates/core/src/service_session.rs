@@ -80,6 +80,16 @@ pub(super) fn save_limit(tx: &Transaction, agent: &str, until: i64) -> Result<()
     Ok(())
 }
 
+/// The last conversation of an author of the card: a run that is not a review, or "Run agent".
+pub(super) fn author_session(conn: &Connection, task_id: i64) -> Result<Option<AgentSession>, Error> {
+    let sql = format!(
+        "SELECT {SESSION_COLUMNS} LEFT JOIN runs r ON r.id = s.run_id \
+         WHERE (s.task_id = ?1 OR (r.task_id = ?1 AND r.rule <> 'review')) AND s.closed = 0 \
+         ORDER BY s.started_at DESC, s.id DESC LIMIT 1"
+    );
+    Ok(conn.query_row(&sql, [task_id], session_row).optional()?)
+}
+
 /// Why a card is over its budget (P-55). The count starts again at the last move by the human
 /// (`human` = the ID of this change).
 pub(super) fn card_budget(conn: &Connection, task_id: i64, human: i64, wf: &Workflow) -> Result<Option<String>, Error> {
@@ -170,8 +180,24 @@ impl Service {
         Ok(())
     }
 
+    /// The run `run` continues the conversation `old` of another owner (P-61). `old` keeps its use and
+    /// does not continue anymore.
+    pub(crate) fn adopt_session(&mut self, old: i64, run: i64) -> Result<(), Error> {
+        let tx = self.write()?;
+        tx.execute("UPDATE agent_sessions SET closed = 1 WHERE id = ?1", [old])?;
+        tx.execute(
+            "INSERT INTO agent_sessions (project_id, kind, run_id, agent, session, folder, created_at, started_at) \
+             SELECT project_id, ?1, ?2, agent, session, folder, ?3, ?3 FROM agent_sessions WHERE id = ?4",
+            params![CostKind::Workflow.key(), run, now(), old],
+        )?;
+        record_session(&tx, tx.last_insert_rowid())?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Saves the ID and the use of a conversation. The use replaces the old one, because it counts
-    /// from the start of the conversation. The time from the last start to `end` adds to the work
+    /// from the start of the conversation. The use of the runs before in the same conversation is not
+    /// a part of it (P-61). The time from the last start to `end` adds to the work
     /// time. A second save with the same `end` adds nothing.
     pub(crate) fn save_session(
         &mut self,
@@ -191,9 +217,15 @@ impl Service {
         }
         if let Some(u) = usage {
             tx.execute(
-                "UPDATE agent_sessions SET input = ?1, output = ?2, cache_read = ?3, cache_write = ?4, cost = ?5 \
-                 WHERE id = ?6",
-                params![u.input, u.output, u.cache_read, u.cache_write, u.cost, id],
+                "UPDATE agent_sessions SET input = MAX(0, ?1 - o.input), output = MAX(0, ?2 - o.output), \
+                 cache_read = MAX(0, ?3 - o.cache_read), cache_write = MAX(0, ?4 - o.cache_write), \
+                 cost = MAX(0, ?5 - o.cost) FROM (SELECT COALESCE(SUM(input), 0) AS input, \
+                 COALESCE(SUM(output), 0) AS output, COALESCE(SUM(cache_read), 0) AS cache_read, \
+                 COALESCE(SUM(cache_write), 0) AS cache_write, COALESCE(SUM(cost), 0) AS cost \
+                 FROM agent_sessions WHERE session = ?7 AND session <> '' AND id < ?6 \
+                 AND agent = (SELECT agent FROM agent_sessions WHERE id = ?6)) AS o \
+                 WHERE agent_sessions.id = ?6",
+                params![u.input, u.output, u.cache_read, u.cache_write, u.cost, id, session],
             )?;
         }
         if let Some(end) = end {

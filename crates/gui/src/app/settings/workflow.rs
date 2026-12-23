@@ -17,7 +17,7 @@ use kartaro_core::{
 
 use super::budget::Limit;
 use super::workflow_flow::{stage_icon, stage_name};
-use super::{choice, hint, page, rows, setting_block, settings_group};
+use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::merge::option_menu;
 use crate::app::{AgentMenu, AgentPicked, AgentPicker, KartaroApp};
 use crate::theme;
@@ -359,6 +359,17 @@ impl KartaroApp {
             "A terminal in Kartaro. You can talk to the agent."
         };
         items.push(setting_block("Opens in", Some(where_text), mode, cx));
+
+        if kind == RuleKind::Changes {
+            let switch = Switch::new("keep-conversation").checked(self.workflow_form.saved.keep_conversation).on_click(
+                cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.change_workflow(|wf| wf.keep_conversation = on, cx);
+                }),
+            );
+            let text = "The agent that did the work gets the changes. Kartaro closes its terminal first.";
+            items.push(setting_row("Continue the conversation", Some(text), switch, cx));
+        }
 
         let open = self.workflow_form.prompt_open;
         let mut prompt = v_flex().gap_1p5().py_2().child(

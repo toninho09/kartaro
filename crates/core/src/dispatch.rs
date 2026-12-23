@@ -14,6 +14,7 @@ use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
 use crate::service::limit_text;
 use crate::session::{self, SessionOwner, Stores};
+use crate::workflow::open_text;
 use crate::{
     Actor, AgentChoice, Candidate, Concurrency, Error, Run, RunState, ScheduleRun, ScheduleState, Service, merge,
     merge_check, models, platform, quota, schedule, worktree,
@@ -186,7 +187,15 @@ impl Dispatcher {
         let resume = candidate.resume.is_some() && run.can_continue;
         let agent = &run.choice.agent;
         let template = session::with_choice(&config.command_for(agent, run.mode()), &run.choice)?;
-        let template = session::prepare(svc, owner, agent, &template, run.mode(), &folder, resume)?;
+        // The conversation of the author, when it is in the same folder (P-61).
+        let kept = match candidate.from.as_ref().filter(|s| !s.running && s.folder == folder) {
+            Some(s) => session::adopt(svc, s, run.id, &template, run.mode())?,
+            None => None,
+        };
+        let template = match kept {
+            Some(command) => command,
+            None => session::prepare(svc, owner, agent, &template, run.mode(), &folder, resume)?,
+        };
         let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
         let text = if resume { config.prompt(PromptKind::Continue) } else { own };
         let mut prompt = config::fill_prompt(text, &run.reference);
@@ -293,9 +302,26 @@ impl Dispatcher {
     }
 }
 
-/// The cards that the workflow can start, with the usage limits of the agents (P-56) and the branch
-/// check of the worktrees.
+/// The cards that the workflow can start, with all the reasons why they wait. The open conversation of
+/// the author (P-61) is the last reason, because the GUI then closes its terminal.
 pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
+    let mut list = checked_candidates(svc, key, config)?;
+    for c in list.iter_mut().filter(|c| c.blocked.is_none()) {
+        let Some(s) = c.from.as_ref().filter(|s| s.running) else { continue };
+        let mode = if c.headless { RunMode::Headless } else { RunMode::Kartaro };
+        let choice = config.resolve(c.choice.clone(), mode);
+        // The start shows the error of a command that is not valid.
+        let resumes = session::with_choice(&config.command_for(&s.agent, mode), &choice)
+            .is_ok_and(|command| session::can_resume(&s.agent, &command, mode));
+        if resumes {
+            c.blocked = Some(open_text(&s.agent));
+        }
+    }
+    Ok(list)
+}
+
+/// The candidates with the usage limits of the agents (P-56) and the branch check of the worktrees.
+fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
     let mut list = svc.run_candidates(key)?;
     for c in list.iter_mut().filter(|c| c.blocked.is_none()) {
         let mode = if c.headless { RunMode::Headless } else { RunMode::Kartaro };

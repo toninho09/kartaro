@@ -9,6 +9,7 @@ use crate::Error;
 use crate::Task;
 use crate::config::RunMode;
 use crate::prompts::PromptKind;
+use crate::session::AgentSession;
 
 /// The event that starts an agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -202,6 +203,8 @@ pub struct Workflow {
     pub base_branch: String,
     /// The agents for some cards. The first one that matches wins (P-41).
     pub routes: Vec<Route>,
+    /// The `changes` rule continues the conversation of the agent that did the work (P-61).
+    pub keep_conversation: bool,
 }
 
 impl Default for Workflow {
@@ -222,6 +225,7 @@ impl Default for Workflow {
             review_since: 0,
             base_branch: String::new(),
             routes: Vec::new(),
+            keep_conversation: true,
         }
     }
 }
@@ -399,6 +403,19 @@ pub struct Candidate {
     pub concurrency: Concurrency,
     /// The run to start again. `None` = a new run.
     pub resume: Option<i64>,
+    /// The conversation of the author that a new `changes` run continues (P-61).
+    pub from: Option<AgentSession>,
     /// Why the card does not start now.
     pub blocked: Option<String>,
+}
+
+impl Candidate {
+    /// The conversation whose process must end before the card starts. Nothing else blocks the card.
+    pub fn open_conversation(&self) -> Option<&AgentSession> {
+        self.from.as_ref().filter(|s| s.running && self.blocked.as_deref() == Some(&open_text(&s.agent)))
+    }
+}
+
+pub(crate) fn open_text(agent: &str) -> String {
+    format!("waits for the terminal of {agent} to close")
 }

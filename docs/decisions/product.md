@@ -377,3 +377,10 @@
 - **Decision**: P-56 applies to all the CLIs of the list when they give the time of the reset. Claude Code and Codex have one limit for the account; the others have one for each model. Kartaro also reads the tokens of Antigravity CLI and Gemini CLI, and the conversations of OpenCode 2 and Gemini CLI.
 - **Reason**: The human wants the same functions for all the official CLIs, when possible (2026-12-22). OpenCode and Pi use many providers, so a limit of one model must not stop the others.
 - **Consequence**: Antigravity CLI, Gemini CLI and Cursor CLI only print the limit, so a new text of the CLI can hide it: then the run fails as before. Cursor CLI and custom agents still give no tokens.
+
+## P-61 — The changes go to the conversation of the author
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: An option of the workflow, on by default, also in the projects from before. When a card comes back from review, the new run continues the last conversation of the author: a run of the workflow that is not a review, or "Run agent". The agent of the author stays, unless the human selected another CLI on the card. Kartaro closes the open terminal of the author first. When the conversation does not fit, the run starts a new one.
+- **Reason**: Decision of the human (2026-12-22). A new agent does not know why the code is as it is.
+- **Consequence**: A text that the human did not send in the closed terminal is lost. A long conversation costs more tokens. Kartaro cannot close a terminal of another app, so the card waits.

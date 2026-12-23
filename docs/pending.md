@@ -11,6 +11,7 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 - Show `propose_plan` and `review_task` only to the agents that Kartaro starts for them (about 500 tokens). First test if each agent CLI gives its environment to the MCP server. **Decision**.
 - Structured content (M-29): test it with Gemini CLI, OpenCode, Pi and Cursor CLI. `get_task` is verified with Claude Code and Codex 0.179.0, and `list_tasks` with the code mode of Codex. `ask_human` and the memory are verified only with the `rmcp` client.
+- Changes in the conversation of the author (P-61): test it with a real CLI. Move a card from review to todo while its terminal is open: the terminal must close, and a new one must continue the conversation. Test it headless too.
 - Codex: test "Continue" and the tokens with a real Codex (P-39, P-40). The arguments and the session files come from its documentation.
 - OpenCode 2: test "Continue" with a real run, headless and in a terminal (P-39, P-60). In a terminal it uses `opencode mini`.
 - Gemini CLI: test a run, "Continue" and the tokens (P-60). The arguments and the files come from its source code. `--session-id` needs a version from April 2026 or later.
@@ -72,6 +73,7 @@ No missing items.
 
 ## Done (for reference)
 
+- Changes in the conversation of the author (2026-12-22, P-61): `Workflow.keep_conversation`, `Candidate.from`, `session::adopt`.
 - Shorter default prompts (2026-12-22, M-31).
 - Fewer MCP tools and small schemas (2026-12-22, M-30): 16 tools, `schema.rs`, a test of the size.
 - Structured content in the MCP replies (2026-12-22, M-29): `output.rs`, an output schema for each tool, a test that compares each reply with its schema.

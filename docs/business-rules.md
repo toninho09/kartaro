@@ -200,6 +200,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | The project is at its WIP limit (`work` and `changes`) | `WIP limit (<doing>/<limit>)` |
 | Worktrees: the code of a dependency is not in the base branch | `merge <branch> first` |
 | Worktrees: the base branch was deleted | `the base branch <name> does not exist` |
+| The conversation to continue is open (P-61) | `waits for the terminal of claude to close` |
 
 **States of a run**
 
@@ -254,6 +255,11 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - A custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
 - When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.
 - A failed plan continues in the same way, with the prompt `plan_continue`. "Ask for changes" with a closed terminal also continues the conversation.
+- **Changes in the same conversation** (P-61). `keep_conversation` of the workflow, on by default, also in the projects from before this option. A new run of the rule `changes` continues the last conversation of the author of the card: a run of `work` or `changes`, or "Run agent". It never continues the conversation of the reviewer.
+  - The agent gets the prompt of the rule `changes`, in the mode of the rule.
+  - The run gets a new conversation when the ID is not known, the folder is different, or the command cannot continue. With worktrees, a conversation of "Run agent" does not fit.
+  - While the process of the conversation is open, the card waits: `waits for the terminal of claude to close`. This is the last check. When no other cause holds the card, the board closes the terminal in Kartaro. Kartaro does not stop a "Run agent" that is headless or in another terminal app: the card waits for its end.
+  - The old run or "Run agent" cannot continue the conversation anymore. The use of the new run is only its own part.
 - "Run agent" on a task saves its conversation too (P-45), in all the modes. When the agent ends, the task shows "Continue". It opens the conversation in a terminal in Kartaro with no prompt, in the folder of the first start and with the current defaults of the CLI. A task keeps only its last conversation of "Run agent". The script of the run calls `kartaro session-end <id>` at the end. A closed terminal stops the script and the agent before this call. Then the GUI saves the end, or the dispatcher does it when the process in `runs/session-<id>.pid` does not run. "Run agent" of a project saves nothing.
 
 **Agent of a card** (P-41). `Workflow::agent_for` selects the agent and its options (profile, model, effort) of a new run:
@@ -263,6 +269,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 3. The agent of the rule.
 
 - The rule `review` always uses its own agent and options.
+- A `changes` run that continues a conversation (P-61) keeps the agent and the options of the author. When the human selected the same CLI on the card, the options of the card apply. When the human selected another CLI, the run uses it with a new conversation.
 - Only a human changes these values. An existing run keeps its agent, also after "Start over".
 - A project has at most 20 rows. A row needs a tag or a priority. A model, an effort and a profile are one word each.
 

@@ -265,6 +265,36 @@ fn new_id() -> Result<String, Error> {
     Ok([&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-"))
 }
 
+/// `resume_command` for the installed version of the CLI.
+fn continue_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Option<String> {
+    let command = resume_command(agent, template, mode, id)?;
+    if agent == "opencode" && mode != RunMode::Headless && models::opencode_major() >= 2 {
+        return Some(opencode_2_resume(&command));
+    }
+    Some(command)
+}
+
+/// `true` when a conversation of the agent can continue with this command.
+pub(crate) fn can_resume(agent: &str, template: &str, mode: RunMode) -> bool {
+    resume_command(agent, template, mode, "id").is_some()
+}
+
+/// The run `run` continues the conversation `s` of the author of the card (P-61). `None`: the
+/// command cannot continue it, and nothing changes.
+pub(crate) fn adopt(
+    svc: &mut Service,
+    s: &AgentSession,
+    run: i64,
+    template: &str,
+    mode: RunMode,
+) -> Result<Option<String>, Error> {
+    let command = continue_command(&s.agent, template, mode, &s.session);
+    if command.is_some() {
+        svc.adopt_session(s.id, run)?;
+    }
+    Ok(command)
+}
+
 /// Saves the start of an agent and gives the command for it. With `resume`, the agent continues
 /// the last conversation of `owner`.
 pub fn prepare(
@@ -278,13 +308,10 @@ pub fn prepare(
 ) -> Result<String, Error> {
     if resume {
         let old = svc.last_session(owner)?.filter(|s| !s.session.is_empty());
-        let command = old.as_ref().and_then(|s| resume_command(agent, template, mode, &s.session));
-        let (Some(old), Some(mut command)) = (old, command) else {
+        let command = old.as_ref().and_then(|s| continue_command(agent, template, mode, &s.session));
+        let (Some(old), Some(command)) = (old, command) else {
             return Err(Error::Invalid("the agent cannot continue its conversation; start over".into()));
         };
-        if agent == "opencode" && mode != RunMode::Headless && models::opencode_major() >= 2 {
-            command = opencode_2_resume(&command);
-        }
         svc.resume_session(old.id)?;
         return Ok(command);
     }

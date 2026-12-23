@@ -876,3 +876,210 @@ fn a_budget_stops_the_new_runs() {
 fn nothing() -> String {
     platform::posix_program("true").display().to_string()
 }
+
+/// A project whose author is the CLI `claude`, and whose `changes` rule has the agent `pi` (P-61).
+struct Kept {
+    dir: PathBuf,
+    s: Service,
+    config: config::Config,
+    stores: session::Stores,
+    d: dispatch::Dispatcher,
+}
+
+impl Kept {
+    fn new(name: &str, keep: bool) -> Self {
+        let (dir, mut s, mut config) = with_agent(name, "exit 0\n", false);
+        let rule = |agent: &str| Rule { enabled: true, choice: AgentChoice::of(agent), ..Default::default() };
+        let (work, changes) = (rule("claude"), rule("pi"));
+        let wf = Workflow { work, changes, keep_conversation: keep, max_runs: 20, ..Default::default() };
+        s.set_workflow(&Actor::Human, "api", wf).unwrap();
+        for agent in ["claude", "pi"] {
+            let terminal = format!("/no/{agent} {{prompt}}");
+            let command = config::AgentCommands { terminal, ..Default::default() };
+            config.agent_commands.insert(agent.into(), command);
+        }
+        std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
+        let mut stores = session::Stores::from_env();
+        stores.claude = dir.join("projects");
+        let d = dispatcher(&dir, &nothing(), true);
+        Self { dir, s, config, stores, d }
+    }
+
+    fn tick(&mut self) -> Option<Run> {
+        self.d.tick(&mut self.s, &self.config).unwrap().pop().map(|(run, _)| run)
+    }
+
+    fn script(&self, run: &Run) -> String {
+        std::fs::read_to_string(self.dir.join(format!("runs/run-{}.sh", run.id))).unwrap()
+    }
+
+    fn session(&self, owner: SessionOwner) -> AgentSession {
+        self.s.last_session(owner).unwrap().unwrap()
+    }
+
+    /// The process ends, and its conversation has `tokens` of output from its start.
+    fn finish(&mut self, s: &AgentSession, tokens: i64) {
+        let line = format!(
+            r#"{{"type":"assistant","requestId":"r","message":{{"id":"m","model":"x","usage":{{"input_tokens":1,"output_tokens":{tokens}}}}}}}"#
+        );
+        std::fs::write(self.dir.join(format!("projects/-api/{}.jsonl", s.session)), line + "\n").unwrap();
+        session::finish(&mut self.s, &self.stores, s, None).unwrap();
+    }
+
+    fn back(&mut self) {
+        mv(&mut self.s, &Actor::Human, "api#1", Status::Review);
+        self.s.settle_runs(|_| true).unwrap();
+        mv(&mut self.s, &Actor::Human, "api#1", Status::Todo);
+    }
+
+    fn blocked(&self) -> Option<String> {
+        dispatch::queue(&self.s, "api", &self.config).unwrap().remove(0).blocked
+    }
+}
+
+#[test]
+fn the_changes_go_to_the_conversation_of_the_author() {
+    let mut k = Kept::new("kept", true);
+    let first = k.tick().unwrap();
+    let talk = k.session(SessionOwner::Run(first.id));
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Review);
+    // The CLI stays open in its terminal. The other reasons come first.
+    k.s.settle_runs(|_| true).unwrap();
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Todo);
+    k.s.set_paused(&Actor::Human, "api", true).unwrap();
+    let c = dispatch::queue(&k.s, "api", &k.config).unwrap().remove(0);
+    assert!(c.blocked.as_deref() == Some("the project is paused") && c.open_conversation().is_none());
+    k.s.set_paused(&Actor::Human, "api", false).unwrap();
+    let c = dispatch::queue(&k.s, "api", &k.config).unwrap().remove(0);
+    assert_eq!(c.blocked.as_deref(), Some("waits for the terminal of claude to close"));
+    assert_eq!(c.open_conversation().unwrap().id, talk.id);
+
+    k.finish(&talk, 100);
+    let second = k.tick().unwrap();
+    assert_eq!((second.rule, second.choice.agent.as_str()), (RuleKind::Changes, "claude"));
+    assert_ne!(second.id, first.id);
+    let script = k.script(&second);
+    assert!(script.contains(&format!("/no/claude --resume {} 'The review of api#1", talk.session)), "{script}");
+    let again = k.session(SessionOwner::Run(second.id));
+    assert_eq!((again.session.as_str(), again.running), (talk.session.as_str(), true));
+    // The old run cannot continue it too, and the use counts one time.
+    assert!(k.s.last_session(SessionOwner::Run(first.id)).unwrap().is_none());
+    k.finish(&again, 150);
+    let spent = k.s.task_detail("api#1").unwrap().spent;
+    assert_eq!((spent[&first.id].output, spent[&second.id].output), (100, 50));
+    assert_eq!((spent[&first.id].input, spent[&second.id].input), (1, 0));
+
+    // "Continue" and "Start over" work for the new run.
+    k.s.end_run(second.id, "stopped").unwrap();
+    assert!(k.s.run(second.id).unwrap().can_continue);
+    k.s.retry_run(&Actor::Human, second.id, false).unwrap();
+    k.tick().unwrap();
+    assert!(k.script(&second).contains(&format!("--resume {} 'Continue", talk.session)));
+    k.finish(&again, 150);
+    k.s.end_run(second.id, "stopped").unwrap();
+    k.s.retry_run(&Actor::Human, second.id, true).unwrap();
+    k.tick().unwrap();
+    assert!(k.script(&second).contains("--session-id"));
+    let _ = std::fs::remove_dir_all(&k.dir);
+}
+
+#[test]
+fn the_changes_get_a_new_conversation_when_the_old_one_does_not_fit() {
+    // The option is on by default, also for a saved workflow without the field. Here it is off.
+    assert!(serde_json::from_str::<Workflow>("{}").unwrap().keep_conversation);
+    let mut k = Kept::new("kept-off", false);
+    let run = k.tick().unwrap();
+    k.back();
+    assert_eq!(k.blocked(), None);
+    let next = k.tick().unwrap();
+    assert_eq!((next.rule, next.choice.agent.as_str()), (RuleKind::Changes, "pi"));
+    assert_ne!(next.id, run.id);
+    let _ = std::fs::remove_dir_all(&k.dir);
+
+    // Each case ends the work of the first run, and changes one thing.
+    let start = |name: &str| {
+        let mut k = Kept::new(name, true);
+        let run = k.tick().unwrap();
+        let talk = k.session(SessionOwner::Run(run.id));
+        (k, talk)
+    };
+    let new = |k: &mut Kept, agent: &str| {
+        let run = k.tick().unwrap();
+        assert_eq!((run.rule, run.choice.agent.as_str()), (RuleKind::Changes, agent));
+        assert!(k.script(&run).contains(&format!("/no/{agent} --session-id ")), "{}", k.script(&run));
+        let _ = std::fs::remove_dir_all(&k.dir);
+    };
+
+    // The CLI has no file of the conversation.
+    let (mut k, talk) = start("kept-lost");
+    session::finish(&mut k.s, &k.stores, &talk, None).unwrap();
+    k.back();
+    new(&mut k, "pi");
+
+    // The human selected another CLI on the card.
+    let (mut k, talk) = start("kept-card");
+    k.finish(&talk, 1);
+    k.back();
+    let up = TaskUpdate { agent: Some(Some(AgentChoice::of("pi"))), ..Default::default() };
+    k.s.update_task(&Actor::Human, "api#1", up).unwrap();
+    new(&mut k, "pi");
+
+    // The repository has another folder now. The author stays.
+    let (mut k, talk) = start("kept-folder");
+    k.finish(&talk, 1);
+    k.back();
+    let other = k.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    k.s.link_repo("api", "path:/nowhere", Some(&other)).unwrap();
+    new(&mut k, "claude");
+
+    // The command of the human selects a conversation itself, so the open terminal does not matter.
+    let (mut k, talk) = start("kept-command");
+    k.back();
+    k.config.agent_commands.get_mut("claude").unwrap().terminal = "/no/claude -c {prompt}".into();
+    assert_eq!(k.blocked(), None);
+    k.finish(&talk, 1);
+    let run = k.tick().unwrap();
+    assert!(k.script(&run).contains("/no/claude -c 'The review of"), "{}", k.script(&run));
+    let _ = std::fs::remove_dir_all(&k.dir);
+}
+
+#[test]
+fn the_changes_skip_the_reviewer_and_accept_run_agent() {
+    let mut k = Kept::new("kept-author", true);
+    let mut wf = k.s.workflow("api").unwrap();
+    wf.review = wf.changes.clone();
+    k.s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    let author = k.tick().unwrap();
+    let talk = k.session(SessionOwner::Run(author.id));
+    k.finish(&talk, 1);
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Review);
+    assert_eq!(k.tick().unwrap().rule, RuleKind::Review);
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Todo);
+    let model = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
+    let up = TaskUpdate { agent: Some(Some(model)), ..Default::default() };
+    k.s.update_task(&Actor::Human, "api#1", up).unwrap();
+    // The options of the card apply to the same conversation.
+    let run = k.tick().unwrap();
+    let script = k.script(&run);
+    assert!(script.contains(&format!("--resume {}", talk.session)) && script.contains("--model opus"), "{script}");
+    let again = k.session(SessionOwner::Run(run.id));
+    k.finish(&again, 1);
+
+    // The human worked with "Run agent" after that.
+    let owner = SessionOwner::Task(run.task_id);
+    let (mode, dir) = (config::RunMode::Kartaro, k.dir.clone());
+    session::prepare(&mut k.s, owner, "claude", "/no/claude {prompt}", mode, &dir, false).unwrap();
+    let own = k.session(owner);
+    k.finish(&own, 1);
+    k.back();
+    // With worktrees, "Run agent" worked in another folder.
+    let tree = Workflow { concurrency: Concurrency::Worktree, ..wf.clone() };
+    k.s.set_workflow(&Actor::Human, "api", tree).unwrap();
+    assert!(k.s.run_candidates("api").unwrap().remove(0).from.is_none());
+    k.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let run = k.tick().unwrap();
+    assert!(k.script(&run).contains(&format!("--resume {}", own.session)), "{}", k.script(&run));
+    assert!(k.s.task_conversation(run.task_id).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&k.dir);
+}

@@ -114,6 +114,8 @@ pub struct TerminalSession {
     pub plan: Option<i64>,
     /// The saved conversation of "Run agent" that runs here (P-45).
     pub conversation: Option<i64>,
+    /// The run of the workflow in this terminal.
+    pub run: Option<i64>,
     /// The title that the program sets (OSC 0 or 2).
     pub program_title: Option<String>,
     /// The program rang the bell. Input of the user or a click on the item clears it (G-88).
@@ -193,6 +195,7 @@ impl TerminalSession {
             project: None,
             plan: None,
             conversation: None,
+            run: None,
             program_title: None,
             bell: false,
             visible: false,
