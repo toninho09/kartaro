@@ -60,7 +60,10 @@ mod tests {
         assert_eq!(request(&path, "focus"), Reply::NoReply);
         server.join().unwrap();
         // The file of a GUI that ended does not stop a new one.
-        assert_eq!(request(&path, "focus"), Reply::NoGui);
+        // macOS cannot make a socket that a child does not inherit in one step. A process that another test
+        // starts at that moment can keep the listener open, and then there is no reply.
+        let reply = request(&path, "focus");
+        assert!(reply == Reply::NoGui || cfg!(target_os = "macos") && reply == Reply::NoReply, "{reply:?}");
         assert!(ipc::bind(&path).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
     }
