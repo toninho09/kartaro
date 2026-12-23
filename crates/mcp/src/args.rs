@@ -102,7 +102,7 @@ pub struct ListArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IdArg {
-    /// For example `api#12`.
+    /// The task reference, for example `api#12`. The argument name is `id`.
     pub id: String,
 }
 

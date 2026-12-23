@@ -346,6 +346,26 @@ async fn get_task_shows_five_changes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_task_rejects_the_task_argument() {
+    let db = temp_db("wrong-arg");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // A wrong argument name fails, and the error names `id` (M-35).
+    let (e, out) = call(&client, "get_task", json!({"task": "api#1"})).await;
+    assert!(e && out.contains("unknown field `task`") && out.contains("id"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn steps_in_create_update_and_get() {
     let db = temp_db("steps");
     let mut svc = Service::open(&db).unwrap();

@@ -211,3 +211,9 @@
 - **Date**: 2026-12-23 · **Status**: Accepted
 - **Decision**: The default review prompt says that the verdict `changes` sends the card back to `todo` for the author when the project permits it, else the card stays in `review` for the human. It also says that `review_task` does the move and that the reviewer does not move the card with `update_task`. The rule in `Service::review_task` does not change. This is a request of the human and an exception to M-31: the prompt repeats what the tool description of `review_task` says.
 - **Reason**: The human wants the reviewer to see the effect of `changes` in its prompt. A prompt that the user changed does not change (M-31).
+
+## M-35 — The description of `get_task` names its argument
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The tool description of `get_task` says that the argument is `id`, shows the call `{"id": "api#12"}`, and says that there is no `task` argument. The description of the `id` parameter says the same. A call with a wrong argument name stays an error. There is no serde alias. The default prompts do not change (M-31).
+- **Reason**: Agents of the workflow pass `task` instead of `id`, and each call fails with `unknown field \`task\``. Request of the human (2026-12-23).
