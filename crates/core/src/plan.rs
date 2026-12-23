@@ -212,6 +212,27 @@ impl PlanProgress {
         let (done, all) = self.done();
         self.plan.state == PlanState::Approved && done == all
     }
+
+    /// The search of the tab "Plans" (G-151). `#14` is the plan 14. Else each word of `query` is in
+    /// the number, the goal, the decisions or a card title. An empty query matches all.
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        if let Some(number) = query.strip_prefix('#').and_then(|n| n.parse::<i64>().ok()) {
+            return self.plan.id == number;
+        }
+        // An item with no card has only the title of the draft.
+        let titles = self.plan.items.iter().enumerate().map(|(i, item)| match self.cards.get(i) {
+            Some(Some(card)) => &card.title,
+            _ => &item.title,
+        });
+        let number = self.plan.id.to_string();
+        let texts: Vec<String> = [&number, &self.plan.goal, &self.plan.summary]
+            .into_iter()
+            .chain(titles)
+            .map(|t| t.to_lowercase())
+            .collect();
+        query.split_whitespace().all(|word| texts.iter().any(|t| t.contains(word)))
+    }
 }
 
 /// How a card compares with the draft before.

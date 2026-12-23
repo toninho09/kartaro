@@ -972,3 +972,10 @@
 - **Decision**: The row and the progress page of an approved plan have "Archive" (P-82). It always opens a dialog with the counts of the cards and a warning when cards are open. "Unarchive" acts at once. The archived plans are in a last section "Archived", closed at the start. They do not count in the number of the tab.
 - **Reason**: Task kartaro#42. The archive moves cards and Kartaro cannot bring back their statuses, so the human must see the effect first.
 - **Consequence**: There is no shortcut, palette command, Undo or archive of many plans. The state of the section is not saved.
+
+## G-151 — The search of the plans
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The list of the tab "Plans" has the field "Search plans…". The rule is `PlanProgress::matches`. It searches the plans of the open project, also the archived ones. Discarded plans and approved plans with no card stay hidden.
+- **Reason**: Request of the human (2026-12-23). The human wants to find old plans.
+- **Consequence**: There is no search in all the projects, no filter syntax and no shortcut.

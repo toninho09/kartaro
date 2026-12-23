@@ -462,6 +462,9 @@ pub struct KartaroApp {
     show_properties: bool,
     /// The search field of the Archived column (G-92).
     pub(super) archive_search: Entity<InputState>,
+    /// The search of the tab "Plans", and the project of its text.
+    plan_search: Entity<InputState>,
+    plan_search_project: i64,
     /// The number of archived cards of the view before the limit of 10 and the column search (G-92).
     pub(super) archived_total: usize,
     /// The number of cards of the current view without the search filter (G-36).
@@ -535,6 +538,13 @@ impl Render for KartaroApp {
             });
         }
         let sidebar = self.render_sidebar(cx);
+        // The search of the plans is of one project (G-151).
+        if let Some(Scope::Project(id)) = self.scope
+            && id != self.plan_search_project
+        {
+            self.plan_search_project = id;
+            self.plan_search.update(cx, |input, cx| input.set_value("", window, cx));
+        }
         // An open terminal or an open plan takes the place of the board (G-87, G-113).
         let main = self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx));
         let main = main.or_else(|| self.render_plans(cx)).or_else(|| self.render_schedules(window, cx));

@@ -473,3 +473,26 @@ fn a_plan_that_is_not_approved_has_no_archive() {
     assert!(matches!(s.archive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
     assert!(!s.plan(plan.id).unwrap().archived);
 }
+
+#[test]
+fn the_search_finds_a_plan_by_number_and_text() {
+    let mut s = setup();
+    let project = s.project("api").unwrap().id;
+    let plan = s.start_plan(&Actor::Human, "api", "Add a Login", AgentChoice::of("claude")).unwrap();
+    let items = [item("Session table", &[])];
+    s.propose_plan(&agent(), plan.id, Some("Use cookies"), &items).unwrap();
+    let id = plan.id;
+    let found = |s: &Service, query: &str| s.project_plans(project).unwrap()[0].matches(query);
+
+    // A draft has no card: the title of the item counts.
+    assert!(found(&s, "session"));
+    let cards = s.approve_plan(&Actor::Human, id, "Use cookies", &items, Status::Todo, false).unwrap();
+    let up = TaskUpdate { title: Some("Token store".into()), ..Default::default() };
+    s.update_task(&Actor::Human, &cards[0].reference, up).unwrap();
+    for query in ["", "  ", &id.to_string(), &format!("#{id}"), "LOGIN", "cookies", " token ", "store add cookies"] {
+        assert!(found(&s, query), "{query}");
+    }
+    for query in [&format!("#{}", id + 1), "session", "login missing"] {
+        assert!(!found(&s, query), "{query}");
+    }
+}

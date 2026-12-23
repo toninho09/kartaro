@@ -19,6 +19,7 @@ impl KartaroApp {
         let bench_poll = opts.bench_poll;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
         let archive_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search archived cards…"));
+        let plan_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search plans…").clean_on_escape());
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let project_search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a project"));
         let group_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example Work"));
@@ -81,6 +82,11 @@ impl KartaroApp {
             cx.subscribe_in(&archive_search, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {
                     this.reload_board(cx);
+                }
+            }),
+            cx.subscribe_in(&plan_search, window, |_, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
                 }
             }),
             cx.subscribe_in(&project_search, window, |this, _, ev: &InputEvent, window, cx| match ev {
@@ -341,6 +347,8 @@ impl KartaroApp {
             detail_code_tab: false,
             show_properties: false,
             archive_search,
+            plan_search,
+            plan_search_project: 0,
             archived_total: 0,
             filter_total: 0,
             agents: Vec::new(),

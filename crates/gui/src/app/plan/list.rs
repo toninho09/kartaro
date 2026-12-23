@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Hsla, div};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::Input;
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::{PlanProgress, PlanState, RunState, Status, Task, age, now};
@@ -147,9 +148,12 @@ impl KartaroApp {
                 )
                 .into_any_element();
         }
+        let query = self.plan_search.read(cx).value().trim().to_string();
+        let found: Vec<&PlanProgress> = self.project_plans.iter().filter(|p| p.matches(&query)).collect();
         let group = |approved: bool, finished: bool| {
-            self.project_plans
+            found
                 .iter()
+                .copied()
                 .filter(move |p| !p.plan.archived)
                 .filter(move |p| (p.plan.state == PlanState::Approved) == approved && p.finished() == finished)
                 .collect::<Vec<_>>()
@@ -159,7 +163,14 @@ impl KartaroApp {
             ("In progress", group(true, false), theme::hex(theme::ACCENT)),
             ("Finished", group(true, true), theme::hex(theme::GREEN)),
         ];
-        let mut list = v_flex().w_full().max_w(px(860.)).gap_5();
+        let search = Input::new(&self.plan_search)
+            .small()
+            .prefix(Icon::new(Lucide::Search).xsmall().text_color(muted))
+            .cleanable(true);
+        let mut list = v_flex().w_full().max_w(px(860.)).gap_5().child(div().flex_none().child(search));
+        if found.is_empty() {
+            list = list.child(h_flex().justify_center().text_sm().text_color(muted).child("No plans match"));
+        }
         for (name, plans, color) in sections.into_iter().filter(|(_, plans, _)| !plans.is_empty()) {
             let title =
                 h_flex().gap_2().px_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(name).child(count_pill(
@@ -170,9 +181,11 @@ impl KartaroApp {
             let rows: Vec<AnyElement> = plans.into_iter().map(|p| self.render_plan_row(p, cx)).collect();
             list = list.child(v_flex().flex_none().gap_2().child(title).children(rows));
         }
-        let archived: Vec<_> = self.project_plans.iter().filter(|p| p.plan.archived).collect();
+        let archived: Vec<_> = found.iter().copied().filter(|p| p.plan.archived).collect();
         if !archived.is_empty() {
-            let open = self.archived_plans_open;
+            // A search shows its results. The state of the user comes back with an empty field.
+            let searching = !query.is_empty();
+            let open = searching || self.archived_plans_open;
             let chevron = if open { Lucide::ChevronDown } else { Lucide::ChevronRight };
             let title = h_flex()
                 .id("plans-archived")
@@ -184,9 +197,11 @@ impl KartaroApp {
                 .child(Icon::new(chevron).xsmall().text_color(muted))
                 .child("Archived")
                 .child(count_pill(archived.len(), muted, cx))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.archived_plans_open = !this.archived_plans_open;
-                    cx.notify();
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !searching {
+                        this.archived_plans_open = !this.archived_plans_open;
+                        cx.notify();
+                    }
                 }));
             let shown = archived.into_iter().filter(|_| open);
             let rows: Vec<AnyElement> = shown.map(|p| self.render_plan_row(p, cx)).collect();
@@ -242,6 +257,8 @@ impl KartaroApp {
             .cursor_pointer()
             .hover(move |d| d.border_color(accent.opacity(0.5)))
             .on_click(cx.listener(move |this, _, window, cx| {
+                // The search field leaves the screen: Esc must go to the board.
+                this.focus_main(window, cx);
                 if approved { this.show_plans(Some(id), cx) } else { this.open_plan(id, PlanTab::Card, window, cx) }
             }))
             .child(

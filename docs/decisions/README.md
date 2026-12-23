@@ -314,6 +314,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-148 | 2026-12-23 | Accepted | The GUI shows the number of a plan (`plans.id`) as `#14`. |
 | G-149 | 2026-12-23 | Accepted | A row of "To review" shows the seal and "Approved by <agent>" when the reviewer agent approved the card. |
 | G-150 | 2026-12-23 | Accepted | "Archive" of a plan opens a warning; the archived plans are in a closed section "Archived" of the tab "Plans". |
+| G-151 | 2026-12-23 | Accepted | The tab "Plans" has a search of the plans of the project, also the archived ones. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
