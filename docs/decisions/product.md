@@ -446,7 +446,7 @@
 - **Date**: 2026-12-23 · **Status**: Accepted
 - **Decision**: The board shows the card that the workflow of a project starts next: one card at most for each project. `dispatch::next_card` gives it: the first candidate that can start now, else the first candidate, in the start order, with no obstacle of its own. An obstacle of the card itself: the card waits on other cards, a dependency has no merge in the base branch, the run limit, the budget of the card, or the merge queue. The limits that the project shares do not hold a card: no free slot, the WIP limit, the usage limit of the agent, the budget of the day, a paused project, the open terminal of the author. `Candidate::held` marks the obstacle of the card itself, and only `candidates` sets it. A project with all the rules off has no next card.
 - **Reason**: Decision of the human (2026-12-23). The human wants to see which card the agents get next. `Candidate::blocked` has only the first reason as text, so a paused project hides that a card waits on another card.
-- **Consequence**: The start order, the rules of the dispatcher and the texts of the reasons do not change. The core gives the next card; the GUI only shows it. The check of the dependencies runs again for the cards with no obstacle, and stops at the first card that passes, so git runs for one card at most.
+- **Consequence**: The start order, the rules of the dispatcher and the texts of the reasons do not change. The core gives the next card; the GUI only shows it. The check of the dependencies runs again for the cards with no obstacle, and stops at the first card that passes.
 
 ## P-71 — The human sends a card again to an agent
 

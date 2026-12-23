@@ -416,20 +416,20 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
     if let Some(c) = queue.iter().find(|c| c.blocked.is_none()) {
         return Ok(Some(c.task_id));
     }
+    // The dependency check runs git, only for worktrees. The empty base is the default and is
+    // valid: it is the `HEAD` of the repository. With no linked folder, or when the base branch
+    // was deleted, no card waits on a merge: the first card stays the next card.
     let mut repo = None;
     let mut base = String::new();
+    if queue.iter().any(|c| !c.held && c.concurrency == Concurrency::Worktree) {
+        repo = svc.repo_path(key)?;
+        base = svc.workflow(key)?.base_branch;
+    }
+    // The base is the same for all the cards: one check of it, like `checked_candidates`.
+    let base_error = repo.as_ref().and_then(|repo| worktree::base_error(repo, &base));
     for c in queue.iter().filter(|c| !c.held) {
-        // The dependency check runs git, only for worktrees. With no linked folder or no base
-        // branch it cannot run, and the card stays the next card.
-        if c.concurrency == Concurrency::Worktree && repo.is_none() {
-            repo = svc.repo_path(key)?;
-            base = svc.workflow(key)?.base_branch;
-        }
-        let waits_merge = match (&repo, c.concurrency) {
-            (Some(repo), Concurrency::Worktree) if !base.is_empty() => {
-                worktree::base_error(repo, &base).is_none()
-                    && unmerged_dependency(svc, repo, &base, c.task_id)?.is_some()
-            }
+        let waits_merge = match (&repo, &base_error, c.concurrency) {
+            (Some(repo), None, Concurrency::Worktree) => unmerged_dependency(svc, repo, &base, c.task_id)?.is_some(),
             _ => false,
         };
         if !waits_merge {

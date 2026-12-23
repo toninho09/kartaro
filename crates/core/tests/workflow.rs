@@ -1493,6 +1493,89 @@ fn the_next_card_skips_a_card_whose_dependency_has_no_merge() {
 }
 
 #[test]
+fn the_next_card_checks_a_merge_with_the_default_base_branch() {
+    // The empty base branch is the default and is valid: it is the `HEAD` of the repository. The
+    // check of the dependencies also runs with it (P-70).
+    let dir = temp("next-merge-head");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = format!("path:{}", repo.display());
+    s.link_repo("api", &id, Some(&repo)).unwrap();
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Worktree, max_parallel: 1, ..all_on() })
+        .unwrap();
+    let a = add(&mut s, "a");
+    let b = NewTask { title: "b".into(), waits_on: vec![a.reference.clone()], ..Default::default() };
+    let b = s.create_task(&Actor::Human, "api", b).unwrap();
+    let c = add(&mut s, "c");
+
+    // The code of the done card a is not in `HEAD`, the base of the worktrees.
+    let (folder, _) = worktree::ensure(&repo, &dir.join("trees"), "api", a.number, "").unwrap();
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    mv(&mut s, &Actor::Human, &a.reference, Status::Done);
+
+    // All the slots in use, so no card can start: `waits for a free slot` hides
+    // `merge kartaro/api-1 first`, but the next card is still the card behind b.
+    let z = add(&mut s, "z");
+    claim_ref(&mut s, &z.reference);
+    assert_eq!(first(&s).unwrap().2.as_deref(), Some("waits for a free slot"));
+    assert_eq!(next(&s), Some(c.id));
+
+    // The merge into `main` clears the obstacle of b, and the earlier card is next again.
+    git(&repo, &["merge", "-q", "kartaro/api-1"]);
+    assert_eq!(next(&s), Some(b.id));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_next_card_skips_a_card_in_the_merge_queue() {
+    let dir = temp("next-queue");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = format!("path:{}", repo.display());
+    s.link_repo("api", &id, Some(&repo)).unwrap();
+    s.set_workflow(&Actor::Human, "api", all_on()).unwrap();
+    let a = add(&mut s, "a");
+    let b = add(&mut s, "b");
+    git(&repo, &["branch", "kartaro/api-1"]);
+    mv(&mut s, &Actor::Human, &a.reference, Status::Review);
+    s.queue_merge(&Actor::Human, &a.reference, &order(&repo, a.number)).unwrap();
+
+    // The merge queue holds the review card, also when the pause hides the reason.
+    s.set_paused(&Actor::Human, "api", true).unwrap();
+    assert_eq!(first(&s).unwrap().2.as_deref(), Some("the project is paused"));
+    assert_eq!(next(&s), Some(b.id));
+    s.set_paused(&Actor::Human, "api", false).unwrap();
+    assert_eq!(first(&s).unwrap().2.as_deref(), Some("the card is in the merge queue"));
+    assert_eq!(next(&s), Some(b.id));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The merge order for one card, like in the test of the merge queue.
+fn order(repo: &Path, card: i64) -> MergeOrder {
+    MergeOrder {
+        target: "main".into(),
+        kind: merge::MergeKind::Merge,
+        message: format!("card {card}"),
+        delete_branch: true,
+        branch_commit: merge::branch_commit(repo, &format!("kartaro/api-{card}")).unwrap(),
+    }
+}
+
+#[test]
 fn the_next_card_is_none_with_no_start() {
     // All the rules of the workflow are off.
     let mut s = setup(Workflow::default());
