@@ -6,6 +6,8 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) mod tray;
 #[cfg(target_os = "windows")]
 mod windows;
 

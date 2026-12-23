@@ -47,11 +47,26 @@ objc2-app-kit = { version = "0.3.2", features = [
 ] }
 objc2-foundation = { version = "0.3.2", features = ["NSString", "NSGeometry", "NSData"] }
 
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+# Decodes the PNG of the tray icon.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# The tray icon, the notifications and the sounds.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# The handle of the board window.
+raw-window-handle = "0.6"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # The tray icon (StatusNotifierItem over D-Bus). GPUI uses `zbus` with async-io too.
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
-# Decodes the PNG of the tray icon.
-image = { version = "0.25", default-features = false, features = ["png"] }
 # Read the window for a screenshot (T-18). GPUI uses the same crates.
 x11rb = { version = "0.13", optional = true }
 raw-window-handle = { version = "0.6", optional = true }

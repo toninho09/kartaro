@@ -8,7 +8,7 @@ Code:
 - `crates/gui/src/app/actions.rs` (writes), `reload.rs` (watcher and reads), `undo.rs`, `prefs.rs` (changes of `config.toml`), `filter_box.rs`, `header.rs` (header, toast, celebration), `bench.rs` (G-107).
 - `crates/gui/src/app/`: views. `sidebar.rs`, `projects.rs` (pins, groups, project search and delete, G-93), `board.rs` (columns and cards), `inbox.rs` (the "Waiting for me" feed), `detail.rs` (task dialog and New card dialog), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`, `answer_window.rs` (the small answer window of the menu bar item), `quick_add.rs` (the small Quick add window).
 - `crates/gui/src/theme.rs`: themes, status and priority colors, extra icons. Colors: `crates/gui/themes/kartaro.json`.
-- `crates/gui/src/platform/`: the code and the constants for one system (A-27). `macos/menubar.rs`: the menu bar item and the Dock badge. `linux/menubar.rs`: the tray icon (G-101). `notify.rs` and `sound.rs` of each system post a notification and play a sound.
+- `crates/gui/src/platform/`: the code and the constants for one system (A-27). `macos/menubar.rs`: the menu bar item and the Dock badge. `tray.rs`: the content and the commands of the tray icon of Linux and Windows. `tray_icon.rs` of each of the two: the icon and its menu (G-101, G-127). `notify.rs` and `sound.rs` of each system post a notification and play a sound.
 - `crates/gui/src/notify.rs`, `sound.rs`: when to send a notification or play a sound, the same on all systems.
 - `crates/gui/src/terminal.rs`: the terminal view (PTY, grid drawing, keys, paste, selection, scroll). `crates/gui/src/app/terminals.rs`: the terminals in the sidebar, the main area and the dialogs (G-87).
 
@@ -413,7 +413,10 @@ When the window is less than 1200 px wide at 100% zoom, the header shows less: "
 The support is experimental (A-28). The differences from macOS:
 
 - `ctrl` replaces `cmd` in the shortcuts, as on Linux. The terminal has the same rules for `ctrl`.
-- There is no tray icon, no notification, no sound and no global shortcut yet. Settings does not show their options.
+- The tray icon (G-127) has a red dot when a card or a terminal waits for you. The tooltip gives the counts. A left click shows the board. A right click opens a menu with the same lines as on Linux. Windows can put a new icon behind the arrow of the task bar: drag it to the task bar to see it always.
+- The tray icon posts the notifications. A click on a notification shows the board in front, but Windows does not give it the keyboard before you click it. "Do not disturb" of Windows hides them.
+- The sounds are events of the sound settings of Windows: `Notification.IM` for a question, `Notification.Default` for a review, and `SystemExclamation` for a lease that expired.
+- There is no global shortcut yet. Settings does not show its option.
 - The close button quits the app. With running terminals, Kartaro asks first (G-87).
 - Settings → Agents → **Shell** selects Git Bash or PowerShell 7 for the agents and the check commands. "New terminal" opens Windows PowerShell.
 - "Run agent" in a terminal window opens Windows Terminal, or a console window without it.

@@ -799,3 +799,10 @@
   - `start_agent_output` starts also in a screenshot, before the guard that starts the dispatcher. It reads files only. It starts no agent.
   - `scripts/docs-team-seed.py` makes the data of a team in the project `checkout` for `scripts/docs-shots.sh`.
 - **Reason**: The README shows the flows of a team of agents: the plan, the workflow, the review, the costs and the schedules. The screenshots need a board with many agents at work.
+
+## G-127 — Tray icon, notifications and sounds on Windows
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: On Windows, Kartaro has a tray icon with the same dot, menu and commands as on Linux (G-101). `platform/tray.rs` has the common part. `platform/windows/tray_icon.rs` draws the icon with `Shell_NotifyIconW`, on its own thread. The same icon posts the notifications, without a sound. `PlaySoundW` plays the system sounds. The close button still quits the app.
+- **Reason**: The human asked for it (2026-12-22). A notification of the tray icon needs no installer and no app ID. The Windows API needs no new crate: `windows-sys` is in Kartaro already.
+- **Consequence**: After a click on a notification, Windows does not let Kartaro become the active app. The board opens in front of the other windows, but it does not have the keyboard until a click. Tested on a Windows 11 virtual machine (2026-12-22): the icon, the dot, the menu, the notifications and the three sounds.

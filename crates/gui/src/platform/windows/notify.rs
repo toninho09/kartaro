@@ -1,6 +1,6 @@
-//! Notifications. There are none on Windows yet, and Settings does not show them.
+//! Notifications of Windows. The tray icon posts them, so the program needs no installer and no app ID.
 
-/// Posts no notification.
-pub fn post(_: &str, _: &str) -> Result<(), String> {
-    Err("Kartaro has no notifications on Windows yet".into())
+/// Posts a notification. A click on it shows the board window.
+pub fn post(title: &str, message: &str) -> Result<(), String> {
+    super::tray_icon::notify(title, message)
 }

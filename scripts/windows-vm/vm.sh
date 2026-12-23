@@ -53,8 +53,9 @@ create() {
     cp "$ovmf/OVMF_VARS.4m.fd" "$vm/vars.fd"
     qemu-img create -q -f qcow2 "$vm/win.qcow2" 64G
     start
-    # The DVD starts only after a key: "Press any key to boot from CD or DVD".
-    for _ in $(seq 14); do qmp key ret; sleep 1; done
+    # The DVD starts only after a key: "Press any key to boot from CD or DVD". The key must not be Enter: when
+    # the setup opens fast, Enter selects its button "Cancel".
+    for _ in $(seq 14); do qmp key a; sleep 1; done
     wait_ready
 }
 

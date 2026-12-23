@@ -1,10 +1,12 @@
 //! Linux.
 
-pub(crate) mod menubar;
 pub(crate) mod notify;
 pub(crate) mod sound;
+pub(crate) mod tray_icon;
 
 use gpui::OperatingSystem;
+
+pub(crate) use super::tray as menubar;
 
 /// The system whose key names the help shows.
 pub(crate) const OS: OperatingSystem = OperatingSystem::Linux;
@@ -37,8 +39,6 @@ pub(crate) const HAS_DOCK_BADGE: bool = false;
 pub(crate) const HAS_QUICK_ADD_SHORTCUT: bool = false;
 /// `true` when Kartaro can have to draw the buttons of the window (G-115).
 pub(crate) const DRAWS_WINDOW_BUTTONS: bool = true;
-/// `true` when the system shows notifications and plays sounds.
-pub(crate) const HAS_ALERTS: bool = true;
 /// `true` when the user selects the shell of the agents (A-28).
 pub(crate) const HAS_SHELL_CHOICE: bool = false;
 
@@ -51,3 +51,6 @@ pub(crate) fn pty_base() -> alacritty_terminal::tty::Options {
 pub(crate) fn pty_program(program: String) -> String {
     program
 }
+
+/// The window manager puts an active window in front.
+pub(crate) fn raise(_: &gpui::Window) {}
