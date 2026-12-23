@@ -252,7 +252,7 @@ fn the_board_shows_the_approval_of_the_reviewer() {
         choice: AgentChoice { agent: "codex".into(), ..Default::default() },
         ..Default::default()
     };
-    let mut s = setup(Workflow { review, review_rounds: 1, max_runs: 4, ..all_on() });
+    let mut s = setup(Workflow { review, review_rounds: 1, max_runs: 8, ..all_on() });
     let task = add(&mut s, "a");
     let r = task.reference.clone();
     let (author, reviewer) = (agent("claude"), agent("codex"));
@@ -273,13 +273,8 @@ fn the_board_shows_the_approval_of_the_reviewer() {
     s.end_run(review.id, "exit 0").unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
 
-    // New code in the same stay: the reviewer did not read it. The rule compares seconds, so the
-    // round comes in a later second than the start of the run.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    s.update_task(&author, &r, TaskUpdate { code: Some(round()), ..Default::default() }).unwrap();
-    assert_eq!(approval(&s, task.id), None);
-
-    // The card leaves `review` and comes back: the approval of the last stay does not count.
+    // The card leaves `review`: no approval, and the old one does not come back with the card.
+    // No new code round is here, so only the status and the stay (`entry`) can hide the mark.
     mv(&mut s, &Actor::Human, &r, Status::Todo);
     assert_eq!(approval(&s, task.id), None);
     mv(&mut s, &Actor::Human, &r, Status::Review);
@@ -288,11 +283,33 @@ fn the_board_shows_the_approval_of_the_reviewer() {
     // A new verdict in the new stay counts again.
     let again = claim(&mut s);
     assert_eq!(again.rule, RuleKind::Review);
-    assert_eq!(approval(&s, task.id), None);
     s.review_task(&reviewer, &r, Verdict::Approve, "ok now").unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
     s.end_run(again.id, "exit 0").unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
+
+    // New code in the same stay: the reviewer did not read it. The rule compares seconds, so the
+    // round must come in a later second than the start of the run.
+    while now() <= again.started_at {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    s.update_task(&author, &r, TaskUpdate { code: Some(round()), ..Default::default() }).unwrap();
+    assert_eq!(approval(&s, task.id), None);
+
+    // The card starts a new stay: the round is older than the run of the new stay, so it does not
+    // hide the mark. Only a new code round can do that.
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+    mv(&mut s, &Actor::Human, &r, Status::Review);
+    let last = claim(&mut s);
+    s.review_task(&reviewer, &r, Verdict::Approve, "third").unwrap();
+    assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
+    s.end_run(last.id, "exit 0").unwrap();
+
+    // A newer review run in the same stay with no verdict: its run is the latest, so the old
+    // approval does not count.
+    assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Review));
+    s.send_to_agent(&Actor::Human, &r, RuleKind::Review, &config::Config::default()).unwrap();
+    assert_eq!(approval(&s, task.id), None);
 }
 
 #[test]

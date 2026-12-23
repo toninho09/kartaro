@@ -289,7 +289,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-134 | 2026-12-23 | Accepted | Backlog collapses to a strip and the choice is saved. Columns are at least 235 px wide. |
 | G-135 | 2026-12-23 | Accepted | A sidebar item with the cards in Review of all the projects, and shortcuts to approve and to request changes. |
 | G-136 | 2026-12-23 | Accepted | More space for the code, properties in one line, tabs in a small window, "Save" only with a change, "Delete…" in the menu. |
-| G-137 | 2026-12-23 | Accepted | A card in Review that the reviewer agent approved shows a green BadgeCheck mark with the agent name in its tooltip. |
+| G-138 | 2026-12-23 | Accepted | A card in Review that the reviewer agent approved shows a green BadgeCheck mark with the agent name in its tooltip. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

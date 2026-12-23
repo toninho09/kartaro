@@ -322,7 +322,7 @@ for task, agent, hours in [(1, "claude", 26), (2, "codex", 24), (3, "claude", 20
     RUNS[task] = run(task, "work", agent, "done", ago(hours=hours), ended=ago(hours=hours, minutes=-40), branch=f"kartaro/checkout-{task}", log=LOGS["done-webhooks"] if task == 4 else None)
     run(task, "review", "codex", "done", ago(hours=hours, minutes=-35), ended=ago(hours=hours, minutes=-30), verdict="approve", entry=2)
 # The seed fills no task_changes, so the last status change of a card is 0. Entry 0 makes the
-# approval of the reviewer count on the board (G-137).
+# approval of the reviewer count on the board (G-138).
 RUNS[13] = run(13, "review", "codex", "done", ago(minutes=38), ended=ago(minutes=31), log="● Review checkout#13\n  ⎿  Read src/cart/merge.rs\n  ⎿  2 notes. The fix is correct, the lock needs a test.\n✓ Done.", entry=0, verdict="approve")
 
 # Code rounds of the cards in review: a branch with commits after `main`.

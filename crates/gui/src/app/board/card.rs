@@ -98,7 +98,7 @@ pub(super) struct CardMarks {
     pub(super) since: i64,
     /// The card has a branch to merge (P-34).
     pub(super) branch: bool,
-    /// The reviewer agent approved the card in `review` (G-137).
+    /// The reviewer agent approved the card in `review` (G-138).
     pub(super) approval: Option<gpui::AnyElement>,
     /// The cost of its agents (P-52).
     pub(super) cost: Option<gpui::AnyElement>,
