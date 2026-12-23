@@ -80,9 +80,11 @@ impl PromptKind {
                  latest code round and the code around them. Check that the code does all that the task asks and \
                  nothing else, has no bugs, has tests, follows the rules of the repository, and solves each \
                  point of the reviews before. Run the tests if you can, but do not change files. Report only \
-                 problems that you confirmed in the code. Then call review_task: changes only when something \
-                 must change before the merge, else approve. In the comment, give the file, the line, the \
-                 problem and the fix of each point, the most important first, and mark the optional ones."
+                 problems that you confirmed in the code. Then call review_task. Use changes only when \
+                 something must change before the merge: it moves the task back to todo for the author when \
+                 the project permits it, else the task stays in review for the human. If nothing must change, \
+                 use approve. Do not move the task with update_task. In the comment, give the file, the line, \
+                 the problem and the fix of each point, the most important first, and mark the optional ones."
             }
             Self::Resume => {
                 "You worked on this task before, but you do not have that conversation. Read the latest \
@@ -137,4 +139,11 @@ impl PromptKind {
             _ => &["{ref}"],
         }
     }
+}
+
+#[test]
+fn review_prompt_names_review_task_and_todo() {
+    let text = PromptKind::Review.builtin();
+    assert!(text.contains("review_task"), "the review prompt names review_task");
+    assert!(text.contains("todo"), "the review prompt names todo");
 }

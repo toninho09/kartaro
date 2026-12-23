@@ -120,6 +120,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-30 | 2026-12-22 | Accepted | 16 tools (no `heartbeat`, comment or attachment edits) and small tool schemas. |
 | M-31 | 2026-12-22 | Accepted | Shorter default prompts with the same rules. |
 | M-32 | 2026-12-23 | Accepted | `get_task` gives the reviewer the review notes of the other cards. |
+| M-33 | 2026-12-23 | Accepted | The default review prompt says what `changes` does (exception to M-31). |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

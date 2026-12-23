@@ -205,3 +205,9 @@
 - **Decision**: `get_task` of a card with a `review` run that works ends with the review notes of the other cards: the last 30 days, at most 20 notes, 200 characters for each note, 4 KiB together. It also lists the suggestions for the memory that wait or that the human discarded. The instruction is in the reply, not in the default prompt.
 - **Reason**: P-65. A user who changed the prompt of the reviewer gets the function too. The other agents pay no tokens for it.
 - **Consequence**: Kartaro does not know which agent calls (M-23), so another agent that reads the card during the review sees the notes too.
+
+## M-33 — The review prompt says what `changes` does
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The default review prompt says that the verdict `changes` sends the card back to `todo` for the author when the project permits it, else the card stays in `review` for the human. It also says that `review_task` does the move and that the reviewer does not move the card with `update_task`. The rule in `Service::review_task` does not change. This is a request of the human and an exception to M-31: the prompt repeats what the tool description of `review_task` says.
+- **Reason**: The human wants the reviewer to see the effect of `changes` in its prompt. A prompt that the user changed does not change (M-31).
