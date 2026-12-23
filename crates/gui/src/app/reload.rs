@@ -449,6 +449,7 @@ impl KartaroApp {
                 // A failed read keeps the open task.
                 Err(e) => self.error(e.to_string(), cx),
             }
+            self.read_revertable();
             self.sync_code(cx);
         }
         if let Some((_, view)) = &self.floating {
@@ -516,6 +517,7 @@ impl KartaroApp {
         let id = d.task.id;
         self.detail = Some(Rc::new(d));
         self.detail_baseline = Some(baseline);
+        self.read_revertable();
         self.sync_code(cx);
         if let Err(e) = self.svc.mark_seen(&reference) {
             self.error(e.to_string(), cx);

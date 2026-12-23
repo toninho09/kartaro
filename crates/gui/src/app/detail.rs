@@ -505,6 +505,16 @@ impl KartaroApp {
                     .small()
                     .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
             );
+        if self.revertable && t.status == Status::Done {
+            let reference = t.reference.clone();
+            actions = actions.child(
+                Button::new("revert-task")
+                    .label("Revert…")
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(move |this, _, window, cx| this.revert_card(&reference, window, cx))),
+            );
+        }
         if review {
             let approve_ref = t.reference.clone();
             let changes_ref = t.reference.clone();

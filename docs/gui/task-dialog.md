@@ -17,6 +17,7 @@ Open it with `Enter` or a click on a card.
 - **Conversation** (P-45): the last conversation of "Run agent", with the agent, the state and the age. While the agent runs in Kartaro, "Show terminal" goes to its terminal: a closed task dialog does not stop the agent. After the end, "Continue" opens the conversation again in a terminal tab of the dialog, and you write the next message.
 - **Question** (G-121): when an agent waits for an answer, the answer form is the first thing in the dialog, above the title field. Activity shows the open question as "Answer it at the top".
 - The actions are at the bottom, under the reply box, and do not scroll (G-121): "Save" on the left, "Comment" on the right.
+- A card in `done` that can be reverted has "Revert…" after "Comment" (P-77). It opens the [revert dialog](#revert-dialog-p-77). The dialog reads this when it loads or reloads its card.
 - "Save" saves title, tags, waits on, parent, description and steps. It shows only when one of these fields has a change, with the text "Unsaved changes" (G-136). `Enter` in a one-line field also saves.
 - "Delete…" is the last item of the "…" menu (G-136). The bottom of the dialog then asks `Delete api#3?` with "Cancel" and "Delete". For a parent, the question has the number of its subtasks: the subtasks go too. After "Delete", the dialog closes.
 - A task in `review` has "Request changes" and "Approve" after "Comment" (G-31). `Shift+R` and `Shift+A` do the same when the focus is not in a field (G-136). "Approve" is the one button with the accent color; "Save" has only a border (G-121). "Approve" moves the task to `done` and closes the dialog. "Request changes" requires a comment, or a line note of the human added since the task entered `review` (G-81). It saves the comment and moves the task to `todo` in one transaction. The move clears the owner; the agent reads the reason in `get_task`. Without a comment and a line note, the toast is `Enter a comment or add a line note, then select Request changes.` Both use `Service::update_task` with `Actor::Human`.
@@ -75,3 +76,16 @@ Git runs on a background thread. The base branch is in Settings of the project �
 - A card in the queue has a merge icon. Its tooltip has the place in the queue, "Merging into…", or why the card did not merge (red).
 - The task dialog shows the same text with "Remove from queue".
 - A notification tells when a card did not merge.
+
+## Revert dialog (P-77)
+
+`crates/gui/src/app/revert.rs`. "Revert…" of a card in `done` opens a dialog. Edited fields of the task dialog ask "Discard changes?" first.
+
+- The title "Revert api#12", the short merge commit, the target, and the counts of files and lines.
+- The commit message, with the suggested text of `revert::message`, and an optional "Reason", which becomes a comment on the card.
+- The card goes to Backlog. Kartaro does not push. When the project has a check command, the dialog tells that the check does not run.
+- A warning with the cards that wait on this card: they can need the code, and they do not change. Another warning when older merges of the card are not reverted: only the last one is.
+- With a conflict: at most 8 files and the count of the others, and "Revert" is disabled.
+- When the target does not have the code any more, there is no new commit and the card only moves.
+
+Git runs on a background thread. The revert continues and saves when the user closes the dialog. While a folder has the branch of the card open, the dialog shows `the worktree of <id> is still open; try again after it closes` and changes nothing. After success, the notice is `Reverted api#12 in main`. After an error, the card stays in `done` and the user can try again.

@@ -163,6 +163,8 @@ pub(super) enum PendingDiscard {
     OpenTask(String),
     /// Open the merge dialog of the reference (P-34).
     Merge(String),
+    /// Open the revert dialog of the reference (P-77).
+    Revert(String),
     /// Move the card of the reference to Done and close the dialog (G-31).
     Approve(String),
     OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
@@ -250,6 +252,7 @@ impl KartaroApp {
         self.confirm_delete = false;
         self.group_edit = None;
         self.merge_form = None;
+        self.revert_form = None;
         self.queue_form = None;
         self.goal_form = None;
         self.schedule_form = None;
@@ -341,6 +344,10 @@ impl KartaroApp {
             PendingDiscard::Merge(reference) => {
                 self.clear_dialog_state();
                 self.open_merge(&reference, window, cx);
+            }
+            PendingDiscard::Revert(reference) => {
+                self.clear_dialog_state();
+                self.open_revert(&reference, window, cx);
             }
             PendingDiscard::Approve(reference) => self.approve_task(&reference, window, cx),
             PendingDiscard::OpenDialog(open) => {

@@ -29,6 +29,7 @@ mod projects;
 pub(crate) mod question;
 pub(crate) mod quick_add;
 mod reload;
+mod revert;
 mod review;
 mod schedules;
 mod selection;
@@ -268,6 +269,11 @@ pub struct KartaroApp {
     /// The cards in review that the reviewer agent approved, with the agent name (G-138).
     agent_approvals: HashMap<i64, String>,
     merge_form: Option<merge::MergeForm>,
+    revert_form: Option<revert::RevertForm>,
+    /// The cards with a revert in progress. A dialog that closed does not stop the revert.
+    reverting: HashSet<String>,
+    /// The card of the task dialog can be reverted. A load or a reload of the card reads it.
+    revertable: bool,
     queue_form: Option<merge_queue::QueueForm>,
     away: away::Away,
     /// The cards in the merge queues (P-67).

@@ -106,6 +106,15 @@ pub fn message(title: &str, reference: &str, commit: &str) -> String {
     format!("Revert \"{title} ({reference})\"\n\nThis reverts commit {commit}.")
 }
 
+/// An error while a folder has the branch of a card open: the dispatcher can still use its worktree
+/// for some seconds after the merge.
+pub fn check_closed(repo: &Path, branch: &str, reference: &str) -> Result<(), Error> {
+    match merge::open_in(repo, branch) {
+        Some(_) => Err(Error::Invalid(format!("the worktree of {reference} is still open; try again after it closes"))),
+        None => Ok(()),
+    }
+}
+
 /// Renames the local branch of a card to `<branch>-reverted-<first 7 characters of commit>`, so the
 /// next work of the card starts on a new branch and git does not see it as merged.
 pub fn set_aside(repo: &Path, branch: &str, commit: &str) -> Result<(), Error> {

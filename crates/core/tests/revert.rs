@@ -152,7 +152,10 @@ fn the_rename_of_the_old_branch() {
     assert!(revert::set_aside(&repo, "work", &m).is_err());
     git(&repo, &["branch", "-D", &new]);
     // A folder has the branch open: no rename, an error.
+    revert::check_closed(&repo, "work", "api#1").unwrap();
     git(&repo, &["checkout", "-q", "work"]);
+    let e = revert::check_closed(&repo, "work", "api#1").unwrap_err().to_string();
+    assert_eq!(e, "the worktree of api#1 is still open; try again after it closes");
     assert!(revert::set_aside(&repo, "work", &m).is_err());
     assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "work");
     git(&repo, &["checkout", "-q", "main"]);

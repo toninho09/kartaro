@@ -944,3 +944,10 @@
 - **Decision**: When a program sets the same title again and the screen does not change, the terminal does not count it as output.
 - **Reason**: Report of the human (2026-12-23). An idle Command Code sets its title each 5 s. "Idle after" is also 5 s by default, so its terminal always showed as working, and the board did not close it after the run (G-140).
 - **Consequence**: The first title after a change of the screen still counts, so the terminal becomes idle some seconds later.
+
+## G-147 — "Revert…" in the task dialog
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A card in `done` that can be reverted (P-77) has "Revert…" in the footer of the task dialog. It opens a small dialog with the preview, the commit message and an optional reason. There is no shortcut, palette command, button on the board card or batch revert.
+- **Reason**: Task kartaro#20. A revert changes code, so it starts only from the open card and shows its effect first.
+- **Consequence**: The revert runs in the background and saves when the dialog is closed. A drag out of Done, "Move to…" and `cmd-z` still change only the status.

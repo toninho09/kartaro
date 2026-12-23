@@ -257,7 +257,8 @@ What an agent cannot do:
 | Organize many projects | Right-click a project → "Pin", or "Move to group" → "New group…". Drag a project onto a group header. Type in "Find a project" above the projects and press `Enter`. |
 | Delete a project and its tasks | Right-click the project → "Delete project…", type the key of the project, then "Delete project". This cannot be undone. |
 | Move, tag or delete many cards | Cmd-click or Shift-click the cards, or press `x`. The selection bar of the header has the actions. |
-| Undo | `cmd-z` undoes the last change of a card. |
+| Undo | `cmd-z` undoes the last change of a card. It does not revert code. |
+| Revert the code of a finished card | Open a card in Done that Kartaro merged → "Revert…". Kartaro adds a revert commit and moves the card to Backlog. It does not push. |
 | Run a command | `cmd-k` opens the palette: move, release, pause, theme, Settings, and more. |
 | Keep a task visible | "…" → "Open in floating window": a small window that stays above the other apps. |
 | Open a task from a terminal or an agent | `kartaro open <id>`. The command starts the GUI when it is not running. |
