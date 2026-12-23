@@ -118,3 +118,10 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: On Linux, the `screenshot` feature reads the pixels of the window from the X server with `x11rb`. The Makefile removes `WAYLAND_DISPLAY`, so the board uses X11 or XWayland.
 - **Reason**: The human asked to repair `make shot` on Linux. GPUI 0.3 has no `render_to_image` there, and a Wayland compositor does not give the pixels of a window to a program. GPUI already uses `x11rb`, so the release has no new dependency.
+
+## T-19 — Small docs and a context budget for the agents
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `docs/gui.md` and `docs/business-rules.md` are indexes. Their text is in `docs/gui/` and `docs/business-rules/`, one file for each area. The finished work is in `docs/pending-done.md`. `AGENTS.md` has a "Context budget" section.
+- **Reason**: The human asked for agents that use only the necessary tokens. In 40 conversations, about 87% of the tool output came from commands and tools that read files, and 310 of 354 `Read` calls had no line limit.
+- **Consequence**: A new section goes in the file of its area, and the index gets its name. The numbers of the business rules do not change.

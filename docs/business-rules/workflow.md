@@ -1,0 +1,168 @@
+# Business rules: Workflow
+
+Index: [business-rules.md](../business-rules.md).
+
+## 19. Workflow
+
+A workflow starts agents when cards move (P-32). The rules are in `crates/core/src/service_workflow.rs`. `crates/core/src/dispatch.rs` starts the processes.
+
+**Rules of a project.** Each rule is on or off and has an agent, a mode (terminal in Kartaro or headless) and a prompt. All rules are off by default. A rule with no prompt uses the default prompt of `config.toml` at the time the agent starts (G-112).
+
+| Rule | It starts an agent for a card that is |
+|---|---|
+| `work` | in `todo`, and did not come from `review`. A card that waits starts when its last dependency finishes. |
+| `changes` | in `todo`, and came from `review`. |
+| `review` | in `review`, and came there after the human turned the rule on. |
+
+- The state of the card decides, not the event. Thus a card that moved while Kartaro was closed starts later.
+- A card gets one run for each entry in a column. A move by an agent also counts as an entry.
+- The order is: priority, then `review`, `changes`, `work`, then the board order.
+- `claim_run` checks the card and saves the run in one transaction. The board and `kartaro work` cannot start the same card. A card has one active run at most. `next_task` skips a card with an active run.
+- A human-only card does not start. For `work` and `changes`, a card with an owner does not start.
+
+**A card stays in the queue**, with the reason, when:
+
+| Cause | Reason text |
+|---|---|
+| The project is paused | `the project is paused` |
+| The project has no folder | `link the repository folder first` |
+| The card waits on other cards | The list of the cards |
+| The card used all its runs since the last move by a human | `run limit (<n>/<max>); move the card to start again` |
+| The card is at its budget (P-55) | `card budget ($5.10/$5.00); move the card to start again` |
+| The project is at its budget of the day (P-55) | `day budget (2.2M/2.0M tokens)` |
+| The agent is at its usage limit (P-56) | `claude: usage limit until 17:40` |
+| All the slots are in use | `waits for a free slot` |
+| The project is at its WIP limit (`work` and `changes`) | `WIP limit (<doing>/<limit>)` |
+| Worktrees: the code of a dependency is not in the base branch | `merge <branch> first` |
+| Worktrees: the base branch was deleted | `the base branch <name> does not exist` |
+| The conversation to continue is open (P-61) | `waits for the terminal of claude to close` |
+
+**States of a run**
+
+| State | Meaning |
+|---|---|
+| `starting` | The run has a slot. The process has 30 s to start. |
+| `running` | The process runs. A headless agent that continues after the process of its run was killed also counts. |
+| `waiting` | The process ended and the card is in `awaiting_human`. The run keeps its slot, because the folder can have unfinished changes. |
+| `queued` | The human answered, or clicked "Continue", "Start over" or "Try again", or the run waits for a usage limit (P-56). The same run starts again when a slot is free. |
+| `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. For a headless run, the process ended too: until then the run stays `running` and keeps its slot (P-51). For a terminal run, the slot is free, also when the CLI stays open. |
+| `failed` | The process ended before that. The run does not start again alone. Only a human starts it again. |
+| `cancelled` | The human stopped the run or moved the card out of its column. A headless process gets `SIGTERM`. When a process of its group still works after `stop_grace_s` (1 to 300 seconds, default 10), Kartaro sends `SIGKILL` (P-50). The slot is free at the cancel. A terminal stays open. |
+
+**Budget** (P-55). `card_cost_cents`, `card_tokens`, `day_cost_cents` and `day_tokens` of the workflow; 0 = no limit. The tokens are the input and the output, without the cache.
+
+- At a limit, the agents at work continue and no new one starts. So the use can go above the limit.
+- The budget of a card counts its runs and "Run agent" after the last move by a human. The budget of a day counts all the conversations of the project that started today, in the local time.
+- Only the workflow and the schedules stop. "Run agent" and the plans continue, because the human starts them. A run that the human started again also continues.
+- The use is known only when the process ends. Codex, Antigravity CLI and Gemini CLI give no cost, so they need the limit in tokens. Cursor CLI and a custom agent give nothing: use `max_runs` and the time limit.
+
+**Usage limit of a CLI** (P-56, P-60). `crates/core/src/quota.rs`. When a headless agent ends at a usage limit, Kartaro reads the time of the reset:
+
+| CLI | Source | The limit is for |
+|---|---|---|
+| Claude Code | The last answer of the conversation | The account |
+| Codex | The end of the last turn and the full window (`rate_limits`) in the conversation | The account |
+| Pi | The last answer of the conversation, only with a ChatGPT account | The model |
+| OpenCode 2 | The end of the last turn in its database. OpenCode 1 has no such record | The model |
+| Antigravity CLI, Gemini CLI | The output: `Resets in 3h32m38s`, `quota will reset after 16h03m18s` | The model |
+| Cursor CLI | The output. It has only a date, so the run waits until the next day | The model |
+
+- Kartaro reads the output only when the agent failed, and only the text of the last start.
+- With no known time, the run fails as before. A custom agent always does.
+
+- The run goes to `queued` and starts again 1 minute after the reset, in the same conversation. No other agent with the same limit starts before, in all the projects. A limit for a model stops only the agents of this CLI with the same model.
+- In a shared folder, the run keeps its slot: the folder can have unfinished changes. In a worktree, the slot is free.
+- "Start now" on the run, or "Continue" on another run with the same limit, removes the limit.
+- An agent of a schedule fails with the same text and does not start again (rule 23).
+
+**Quiet agents and the time limit** (P-57).
+
+- A headless run of the workflow is quiet when its log, its conversation and its card have no write for `quiet_minutes` (`config.toml`, default 15, 0 = never). The board shows a mark and sends one notification. The run continues: a long build also looks quiet.
+- `max_minutes` of the workflow (default 120, 0 = no limit, at most 1440) stops a headless agent of the workflow or of a schedule. The run fails with `stopped after <n> min (time limit)` and its slot is free.
+- A workflow that was saved before the default (P-62) and has no limit keeps no limit. A project that never saved its workflow gets the default, also for its schedules.
+- The time while the card is in `awaiting_human` does not count.
+
+**Conflicts between cards** (P-59). `crates/core/src/conflicts.rs`. In a project with worktrees, Kartaro compares the branches of the cards in `doing`, `awaiting_human` and `review`, at most each 30 s. A strong warning: git cannot merge the two branches. A weak warning: the cards change the same file, also with no commit. Nothing is blocked.
+
+**Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs, the plans and "Run agent".
+
+- A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`.
+- Claude Code, Pi, Gemini CLI and Cursor CLI: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI and Codex: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
+- A custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
+- When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.
+- A failed plan continues in the same way, with the prompt `plan_continue`. "Ask for changes" with a closed terminal also continues the conversation.
+- **Changes in the same conversation** (P-61). `keep_conversation` of the workflow, on by default, also in the projects from before this option. A new run of the rule `changes` continues the last conversation of the author of the card: a run of `work` or `changes`, or "Run agent". It never continues the conversation of the reviewer.
+  - The agent gets the prompt of the rule `changes`, in the mode of the rule.
+  - The run gets a new conversation when the ID is not known, the folder is different, or the command cannot continue. With worktrees, a conversation of "Run agent" does not fit.
+  - While the process of the conversation is open, the card waits: `waits for the terminal of claude to close`. This is the last check. When no other cause holds the card, the board closes the terminal in Kartaro. Kartaro does not stop a "Run agent" that is headless or in another terminal app: the card waits for its end.
+  - The old run or "Run agent" cannot continue the conversation anymore. The use of the new run is only its own part.
+- "Run agent" on a task saves its conversation too (P-45), in all the modes. When the agent ends, the task shows "Continue". It opens the conversation in a terminal in Kartaro with no prompt, in the folder of the first start and with the current defaults of the CLI. A task keeps only its last conversation of "Run agent". The script of the run calls `kartaro session-end <id>` at the end. A closed terminal stops the script and the agent before this call. Then the GUI saves the end, or the dispatcher does it when the process in `runs/session-<id>.pid` does not run. "Run agent" of a project saves nothing.
+
+**Agent of a card** (P-41). `Workflow::agent_for` selects the agent and its options (profile, model, effort) of a new run:
+
+1. The agent that the human selected on the card.
+2. The first row of "Agents by card" whose tag and priority match. A card with no priority is P2.
+3. The agent of the rule. For `changes` with `keep_conversation` on, the agent of the rule `work` (P-63). The saved agent of `changes` stays and applies again when the option is off.
+
+- The rule `review` always uses its own agent and options.
+- A `changes` run that continues a conversation (P-61) keeps the agent and the options of the author. When the human selected the same CLI on the card, the options of the card apply. When the human selected another CLI, the run uses it with a new conversation.
+- Only a human changes these values. An existing run keeps its agent, also after "Start over".
+- A project has at most 20 rows. A row needs a tag or a priority. A model, an effort and a profile are one word each.
+
+**Defaults of the agents** (P-44). `config.toml` has the default agent and, for each CLI, a profile, a model and an effort. `Config::resolve` fills the empty parts at the start of a run, a plan or "Run agent":
+
+1. An empty agent becomes the default agent. A hidden or missing default agent becomes the first visible agent.
+2. A choice with a profile gets no default, because the profile can have its own model.
+3. In a choice without a profile, an empty model and an empty effort get the defaults of the CLI. The default profile applies only when the profile, the model and the effort are all empty.
+4. A value that stays empty gives no argument: the CLI decides.
+
+- A run and a plan save the result. A later change of the defaults does not change them, also after "Continue" and "Start over".
+- A **profile** is an agent that the user made in the CLI, for example the agent `review` of OpenCode. Claude Code, Antigravity CLI and OpenCode have profiles. The profile needs permission for the tools of Kartaro, else a reviewer cannot send its verdict.
+- OpenCode 1 starts a different agent when it does not know the profile or when it is a subagent. A workflow run then fails with the reason. OpenCode 2 gives its own error.
+
+`with_choice` in `crates/core/src/session.rs` puts the options in the command. An option replaces the same option of the command.
+
+| CLI | Profile | Model | Effort |
+|---|---|---|---|
+| Claude Code, Antigravity CLI | `--agent` | `--model` | `--effort` |
+| Codex | No | `--model` | `-c model_reasoning_effort=` |
+| Gemini CLI | No | `--model` | No |
+| Pi | No | `--model` | `--thinking` |
+| Cursor CLI | No | `--model` | `--model '<model>[effort=<effort>]'`; it needs a model |
+| OpenCode 1 | `--agent` | `--model` | `--variant`, only headless |
+| OpenCode 2 | `--agent` | `--model` | `--model <model>#<effort>`, only headless; it needs a model |
+
+- OpenCode updates itself, so Kartaro asks its version at each start. In a terminal, OpenCode 2 takes a profile or a model only with `opencode mini`, so Kartaro uses it then.
+- When the CLI cannot take an effort in the mode of the run, the run starts without it.
+- A command can have the fields `{agent}`, `{model}` and `{effort}`. A custom agent needs them. A field without a value, or a value that the command cannot take, stops the run with the reason.
+
+**Use** (P-40). `crates/core/src/usage.rs` reads the tokens and the cost of a conversation when its process ends, or when the card is done and the CLI stays open.
+
+| CLI | Tokens | Cost |
+|---|---|---|
+| Claude Code | Yes, with subagents | Yes. A process that was killed gives no cost |
+| Pi | Yes | Yes |
+| OpenCode | Yes, with subagents | When the model has a price |
+| Codex, Gemini CLI | Yes (not tested) | No |
+| Antigravity CLI | Yes, with subagents | No |
+| Cursor CLI, custom | No | No |
+
+- The numbers of a continued conversation replace the old ones. "Start over" makes a new conversation, which adds to the run.
+- The work time goes from the start of the process to the end of the run. When the process died and nobody saw it, that part of the time is not known. A plan has no work time of its planner.
+- "Back from review" counts each move of a card from `review` to `todo` for the agent of its last run that is not a review.
+- "Run agent" and the agents of the schedules count too (P-52). The terminals of the user do not count.
+- **Costs of a project** (P-52): the sum of all its conversations. The use stays when the card, the plan, the schedule or an old start of a schedule is deleted. It goes away with the project.
+- The use of a card is its runs and "Run agent". The use of a plan is its planner and the use of its cards.
+- A conversation counts on the day of its start, also when it continues later. `+` after a number: some conversations do not have it.
+
+**Review.** `review_task(actor, reference, verdict, comment)` needs an active `review` run on the card: `<id> has no active review run`. The reviewer does not own the card.
+
+- `approve`: the comment is saved and the card stays in `review`. A human approves.
+- `changes`: the comment is saved. The card goes to `todo` when the `changes` rule is on and the project has review rounds left. Else it stays in `review`.
+- The rounds count from the last move by a human. The default is 0: the reviewer only comments.
+
+**Concurrency** (one choice for each project): one agent at a time (default), or many agents in the same folder, or one git worktree for each card. `max_parallel` (1 to 16, default 2) is the limit for the last two. The agents of the schedules (rule 23) use the same slots. `max_runs` is 1 to 100 (default 5). `review_rounds` is 0 to 20.
+
+**Worktrees** (P-33): the folder is `worktrees/<key>-<number>` in the data folder, and the branch is `kartaro/<key>-<number>`. A new branch starts at the base branch of the workflow (`base_branch`; empty = the `HEAD` of the repository). When the card is in `done` or `archived` and the process ended, Kartaro removes the folder. The branch stays, unless a merge asked for its deletion (rule 20). A folder with changes that have no commit stays, and the work log gets one line. The files that git ignores (for example `.env`) go away with the folder.
+
+Only a human changes the workflow, or starts and stops a run: `agents cannot change the workflow`, `agents cannot start or stop a run`.

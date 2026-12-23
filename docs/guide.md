@@ -259,7 +259,7 @@ What an agent cannot do:
 | Follow the board in a script | `kartaro watch --json` prints one event per line. |
 | Bring back an old state of the board | Kartaro copies the database one time each day and keeps 7 copies. `kartaro restore` lists them. `kartaro restore <name>` puts one back. The attached files are not in the copies. |
 | Export | `kartaro export --md` prints all the tasks as Markdown. |
-| See the keys | Press `?`. The list is in [gui.md, Keyboard](gui.md#keyboard). |
+| See the keys | Press `?`. The list is in [gui.md, Keyboard](gui/input.md#keyboard). |
 
 ## 10. Troubleshoot
 

@@ -23,6 +23,18 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 
 `make test-core` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
 
+## Context budget
+
+All the text that you read stays in your context. Find the place first, then read only that part.
+
+- For code, call `codegraph_explore` first, with the exact names of the symbols and `maxFiles` from 3 to 5. Do not read again the source that it shows.
+- Do not read a full file of more than 300 lines. Find the line with `grep -n`, then read that range. This applies to `cat` and `sed` too.
+- Do not print many large files in one command.
+- In `docs/`, read the index, then only the file of your area.
+- In `docs/decisions/`, find the ID with `grep`. To add a decision, read only the end of the file.
+- For a diff, start with `git diff --stat`, then read one file at a time. A review still reads the full diff.
+- These limits are for text that you do not need. Read more when the change needs it.
+
 ## Map
 
 | Path | Content |
@@ -54,10 +66,10 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
 | `crates/core/src/gui_client.rs` | One request to the GUI socket. |
 | `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. |
-| `docs/` | Documentation. `docs/pending.md` lists open work. |
+| `docs/` | Documentation. `gui.md` and `business-rules.md` are indexes of the files in `docs/gui/` and `docs/business-rules/`. `docs/pending.md` lists open work. |
 | `docs/decisions/` | Decisions with dates, by group. |
 
-Read the doc for the area before you change it: `docs/business-rules.md`, `docs/mcp.md`, `docs/gui.md`, `docs/data-model.md`.
+Read the doc for the area before you change it. Start at `docs/business-rules.md` or `docs/gui.md` (indexes), `docs/mcp.md` or `docs/data-model.md`, and read only the part for your area.
 
 ## Rules
 
@@ -68,7 +80,7 @@ Read the doc for the area before you change it: `docs/business-rules.md`, `docs/
 5. Do not decide a business rule yourself. If a task needs a rule that `docs/` does not give, ask the human.
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
-8. When you make a decision, add it to `docs/decisions/` with the date. When you finish or add open work, update `docs/pending.md`.
+8. When you make a decision, add it to `docs/decisions/` with the date. When you add open work, update `docs/pending.md`. When you finish it, move it to `docs/pending-done.md`.
 9. When you change behaviour, update the doc for that area in `docs/` in the same change.
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.

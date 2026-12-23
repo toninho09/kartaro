@@ -1,0 +1,85 @@
+# Business rules: Code, merge and plans
+
+Index: [business-rules.md](../business-rules.md).
+
+## 16. Code review
+
+- `update_task` with `code` adds a code round to the task (M-21): the round number, the author, the branch and base or the commit list, the files with their counts, and the patches. A round is an edit: the owner rule applies. The history line is `code round <n>`, in the event of the update (`task.updated`, or `task.moved` when the status changes in the same call).
+- In a project with at least one linked repo, an agent move to `review` needs a round sent after the last time the task left `review`. Else the error is: `<id> needs code: send code with commits, or branch and base, or none: true`. `code` with `none: true` skips the rule. A human move is free.
+- A line note is a `note` comment with the round, the file, the line, the side (`old` or `new`) and the quoted line. A note can be on many lines (G-82): it has the first line and its side too, and quotes all the lines, at most 50 (`a line note quotes at most 50 lines`). The notes of one update save in the same transaction, at most 200 (`too many line notes; the limit is 200`). A note body has the comment limit.
+- In the GUI, a line note saves at "Add note" (G-81). "Request changes" needs a comment, or a line note of the human with `created_at >= status_at` of the task (added since the task entered `review`).
+- In a project with a check command, an agent move to `review` also needs a passed check (rule 17).
+- **Changes since the last round** (P-58): Kartaro calculates them when the round comes, because the old commits can go away after a rebase. After a rebase, git makes the last round again on the new base, so the changes of other cards do not show. There are none when this gives a conflict, when the commits are not one chain, when an old commit is not there, with git older than 2.40, or when the last round is from before P-58.
+- **State of a line note** (P-58): open or resolved. The human resolves a note and opens it again. An agent resolves the notes of the card that it owns, also in the call that takes the card. Else the error is `only the owner of <id> can resolve its notes`, or `only the human can open a note again`. An open note does not stop the approval.
+- `code_patches(round_id)` gives the combined patch and the patch of each commit, for the diff view.
+- A round also keeps a copy of each image of the commits (M-22): the new version only (the version in the last commit; a deleted image gives the version before). An image is a file with an `image/*` MIME type from its extension. The copy goes to `files/` with the attachments. Limits: 5 MB for one image, 20 MB for all the images of one round. An image past a limit keeps only its counts ("not shown"). Rounds sent before M-22 have no copy. `delete_task` and `delete_project` also remove these files.
+
+## 17. Check command
+
+- A project has `check_command` (empty = no check) and `check_timeout_s` (default 300) (P-29).
+- Only a human sets them with `set_check(actor, key, command, timeout_s)`. An agent gives `agents cannot change the check command`. A time limit out of 1 to 3600 gives `the check time limit must be 1 to 3600 seconds`. The write is one `IMMEDIATE` transaction with the event `project.check`.
+- `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`. The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`). The server does not hold the database lock while the check runs.
+- Fail (exit code not 0, or the time limit): the card does not move. The work log gets one line from the agent: `check failed (exit <code>, <n> s)` or `check timed out after <n> s`, and the last 40 lines of the output. The reply to the agent is `error: ` and the same text.
+- Pass: the update continues. The latest code round of the task keeps the run time (`check_secs`). `get_task` shows `check passed (<n> s)` on the round line. The card in Review shows a check mark next to the line counts.
+- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. Only the MCP server runs the check. The check does not run when the task belongs to a different agent, or when the move needs code (rule 16). A human move skips the check.
+
+## 20. Merge of a card
+
+A card in `review` with a branch of the workflow can merge when a human approves it (P-34). `crates/core/src/merge.rs` runs git. `crates/core/src/service_merge.rs` has the rules.
+
+- The human selects the target branch and the type: a merge commit or a squash. The project keeps the last choice.
+- `git merge-tree` calculates the result with no change to a folder. It needs git 2.38 or newer. With a conflict, nothing changes.
+- When a folder has the target branch open, `git merge --ff-only` updates it there. Git refuses when it would replace a local change. Else only the branch moves. A target that moved at the same time gives an error, and the human tries again.
+- Kartaro does not push. The merge runs no commit hooks and does not sign the commit. When a folder has the target branch open, git runs the `post-merge` hook of the repository there.
+- `finish_merge` saves the merge and moves the card to `done` in one transaction. When the code is already in the target, there is no new commit, and the card only goes to `done`. Thus the human can approve again after a crash.
+- **Check** (P-42): when the project has a check command, it runs on the merged code before the target moves. `crates/core/src/merge_check.rs` has the steps:
+  1. Git makes the merge commit in no branch.
+  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. Changes in the folder that git does not ignore go to `git stash`: they can be from the check, or from a user or an agent that worked there at the same time. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`. Kartaro removes this folder and its changes after the check.
+  3. When the check passes, the target moves. When the target got a new commit during the check, the merge starts again, three times at most.
+  4. When the check fails, nothing changes. The human can send the card to `todo` with the output in a comment, or merge anyway. The history of the card shows `check passed` or `check failed`.
+  - The check does not run again when the code of the merge is the code that passed on the way to `review`, or when the target already has the code.
+  - The human can stop the check. While it works, no agent starts for the card and the worktree stays.
+  - `merges/<key>-<number>.lock` has the folder to restore. After a crash, the next step of the dispatcher restores it. Changes in the folder go to `git stash`.
+  - The dispatcher deletes these entries of `git stash` after `merge_stash_days` (default 7; 0 = never), at its start and each hour (P-50). It knows them by their message, `kartaro: changes during the check of a merge`. The other entries stay.
+- After a conflict, the human can send the card to `todo` with a comment that lists the files. The `changes` rule then starts the agent.
+- The deletion of the branch occurs after the worktree goes away, and only when the branch has no newer commit.
+- When a card has more than one merge of the same branch, only the last merge decides the deletion of the branch. The older merges do not delete it.
+- A dependency is merged when its branch, or its saved merge commit, is in the base branch.
+- Undo does not revert a merge. A move to `done` in another way does not merge.
+
+| Cause | Error text |
+|---|---|
+| The card is not in `review` | `<id> is not in review` |
+| The card has an active run | `an agent still works on <id>` |
+| The worktree has changes with no commit | The dialog says so and does not merge. |
+| An agent merges | `agents cannot merge a card` |
+| A merge of the card works already | `a merge of <id> works already` |
+| The target moved three times during the check | `<target> changed during the check; try again` |
+
+## 21. Plan with an agent
+
+A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/core/src/service_plan.rs` has the rules.
+
+- Only the human starts, changes, approves, discards or starts again a plan. The states are `planning`, `ready`, `approved`, `discarded` and `failed`.
+- The agent sends the full draft with `propose_plan`. Each new draft replaces the last draft of the agent, while the plan is `planning` or `ready`.
+- A draft has 1 to 50 cards. `waits_on` has positions in the list, from 1. The texts, the tags and the priorities follow the rules of a new card.
+- The draft is not on the board. The approval creates all the cards and their dependencies in one transaction, in `todo` or `backlog`. Thus no agent claims a card before its dependencies exist.
+- The human can add, change, remove, reorder and leave out cards before the approval. When a card goes away or is left out, the other cards do not wait for it.
+- The database keeps the changes of the human apart from the draft of the agent (P-36). A card can have no title while the human writes. The approval checks all the rules.
+- The human asks for changes: the draft with the changes and the comments goes to the agent, which reads it with `get_plan`. The comments then leave the draft of the human. A second request before the answer also has the comments of the first one. The next draft of the agent replaces the changes of the human. The cards that the human left out stay out. When the human changed something after the request, those changes stay until the human takes the new draft.
+- `was` gives the old position of a card in the draft that the agent got. A card without `was` is the old card with the same title, or a new card.
+- The progress of a plan comes from its cards and is not saved (P-38). A plan is finished when all its cards are in `done` or `archived`. A deleted card does not count. A plan that was approved before 0.5.0 has no link to its cards, so it is not in the list of plans.
+- A plan has a summary: the decisions for all the cards, at most 4 KiB (P-37). The agent writes it and the human can change it. A new draft without a summary keeps the last text.
+- The approval keeps the final cards and the summary in the plan, and each card keeps its plan and its position. `get_task` shows the goal (1000 characters), the summary and the position. Cards of plans from before 0.5.0 have no plan.
+- A card with no description gives a warning on the page. The human can still create it.
+- When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
+
+| Cause | Error text |
+|---|---|
+| The plan is in a different state | `plan <n> is <state>` |
+| The draft has no card or too many | `a plan has 1 to 50 tasks` |
+| A position does not exist | `task <n>: waits_on <x> is not a position in the plan` |
+| The cards wait for each other | `these tasks wait in a cycle: <positions>` |
+| The decisions are too long | `summary is larger than 4 KiB` |
+| `was` does not exist in the last draft | `task <n>: was <x> is not a position in the last draft` |
+| An agent starts, changes, approves or discards a plan | `only the human can start, change, approve or discard a plan` |

@@ -190,7 +190,7 @@
 ## P-32 — Workflow: a card that moves starts an agent
 
 - **Date**: 2026-12-21 · **Status**: Accepted
-- **Decision**: Each project has three rules: `work`, `changes` and `review` ([rule 19](../business-rules.md#19-workflow)). Each rule selects the agent, the mode and the prompt. The board and `kartaro work` start the agents. The state of the card decides, not the event. A failed run does not start again alone. The moves of agents also start runs, with a limit for each card that starts again at a move by a human. A reviewer can send a card back for the number of rounds of the project (default 0). A human gives the final approval.
+- **Decision**: Each project has three rules: `work`, `changes` and `review` ([rule 19](../business-rules/workflow.md#19-workflow)). Each rule selects the agent, the mode and the prompt. The board and `kartaro work` start the agents. The state of the card decides, not the event. A failed run does not start again alone. The moves of agents also start runs, with a limit for each card that starts again at a move by a human. A reviewer can send a card back for the number of rounds of the project (default 0). A human gives the final approval.
 - **Reason**: Decision of the human (2026-12-21). The human moves cards and does not start each agent. The decision by state also covers the moves while Kartaro was closed, and the event feed is pruned.
 
 ## P-33 — A git worktree for each card
@@ -284,7 +284,7 @@
 ## P-47 — Schedules of a project
 
 - **Date**: 2026-12-22 · **Status**: Accepted
-- **Decision**: A schedule creates a card or runs a headless agent with no card ([rule 23](../business-rules.md#23-schedules-of-a-project)). The time is one time, days of the week, an interval or a cron expression. A late start and an overlap are options of each schedule. An agent of a schedule uses a slot of the workflow. A paused project gets cards, but no agents. Only humans change the schedules.
+- **Decision**: A schedule creates a card or runs a headless agent with no card ([rule 23](../business-rules/projects.md#23-schedules-of-a-project)). The time is one time, days of the week, an interval or a cron expression. A late start and an overlap are options of each schedule. An agent of a schedule uses a slot of the workflow. A paused project gets cards, but no agents. Only humans change the schedules.
 - **Reason**: Request of the human (2026-12-22), who selected these rules. The dispatcher of the workflow already looks at the board at short intervals, so no new process is necessary.
 - **Consequence**: Nothing starts when the board and `kartaro work` are closed. The time and the cost of these agents are not in "Usage".
 - **Change** (2026-12-22): The use of the agents of a schedule counts (P-52), for the starts after this change.

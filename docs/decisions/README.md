@@ -286,3 +286,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-16 | 2026-12-21 | Accepted | Homebrew formula in `toninho09/homebrew-tap`. |
 | T-17 | 2026-12-22 | Accepted | More Clippy rules and `cargo-deny`. |
 | T-18 | 2026-12-22 | Accepted | Screenshots on Linux with the pixels of the X server. |
+| T-19 | 2026-12-22 | Accepted | Small docs by area and a context budget for the agents. |
