@@ -285,6 +285,25 @@ impl KartaroApp {
         }
     }
 
+    /// Closes the terminals of the workflow runs that are done (G-140). A terminal that shows,
+    /// works or waits for an answer stays. The bell does not keep it: some CLIs ring at each end of a turn.
+    pub(super) fn close_finished_terminals(&mut self, cx: &mut Context<Self>) {
+        if !self.config.gui.close_finished_terminals {
+            return;
+        }
+        let quiet =
+            self.terminals.iter().map(|t| t.read(cx)).filter(|t| {
+                !t.visible() && !matches!(self.terminal_state(t, cx), TerminalState::Asks) && !t.working(cx)
+            });
+        let runs: Vec<(u64, i64)> = quiet.filter_map(|t| Some((t.id, t.run?))).collect();
+        for (id, run) in runs {
+            let run = journal::found("read.run", self.svc.run(run));
+            if run.is_some_and(|run| run.terminal_finished(kartaro_core::now())) {
+                self.stop_terminal(id, cx);
+            }
+        }
+    }
+
     /// `remove_terminal` without the focus.
     fn stop_terminal(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };

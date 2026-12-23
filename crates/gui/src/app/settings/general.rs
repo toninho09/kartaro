@@ -379,6 +379,13 @@ impl KartaroApp {
                     idle,
                     cx,
                 ),
+                self.switch_row(
+                    "close-finished-terminals",
+                    "Close finished terminals",
+                    "Close the terminal of a workflow agent when its work is done.",
+                    |g| &mut g.close_finished_terminals,
+                    cx,
+                ),
             ],
             cx,
         );

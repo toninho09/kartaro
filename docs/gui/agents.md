@@ -27,6 +27,7 @@ The sidebar section TERMINALS has one item for each open terminal and "New termi
 - The terminal gets all keys except the cmd shortcuts of the app. Enter, escape, tab and shift-tab go to the program (completion in the shell), not to the dialog or the focus of the window. cmd-c copies the selection and cmd-v pastes.
 - Shift+Enter and Ctrl+Enter break the line in an agent CLI (`\n`, G-139). In a shell they run the command, as Enter.
 - When the process ends, the item shows `exited` and the terminal stays open with its text. "Close" removes it.
+- The board closes the terminal of a workflow run by itself (G-140) when the run is `done` for 30 s and the terminal is idle or exited. A terminal that shows stays open until you leave it. A terminal whose task waits for an answer stays open. The bell does not keep it open. The terminals of failed and cancelled runs, of "Run agent", of plans and of the user stay open. The switch is "Close finished terminals" in Settings → Terminals.
 - Each item shows the state of its terminal (G-88). The first state that applies is used:
   1. **Exited**: a muted terminal icon and `exited`.
   2. **Waits for your answer**: the task of a "Run agent" in Kartaro is in `awaiting_human`. A bell icon in the question color that pulses. The moving icons have 8 steps, because each step draws the window again.

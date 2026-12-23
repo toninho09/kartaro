@@ -388,7 +388,16 @@ pub struct Run {
     pub can_continue: bool,
 }
 
+/// The seconds from the end of a run to the close of its terminal (G-140). The agent can still
+/// write its last message after it moves the card.
+const TERMINAL_GRACE_S: i64 = 30;
+
 impl Run {
+    /// `true` when the board can close the terminal of the run (G-140): its work is done.
+    pub fn terminal_finished(&self, now: i64) -> bool {
+        self.state == RunState::Done && self.ended_at.is_some_and(|at| now - at >= TERMINAL_GRACE_S)
+    }
+
     /// `true` when a waiting run keeps its slot: the shared folder can have unfinished changes.
     pub(crate) fn holds_folder(&self) -> bool {
         self.resume_at.is_some() && self.branch.is_none()
@@ -431,4 +440,41 @@ impl Candidate {
 
 pub(crate) fn open_text(agent: &str) -> String {
     format!("waits for the terminal of {agent} to close")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_terminal_of_a_done_run_closes() {
+        let run = |state, ended_at| Run {
+            id: 1,
+            task_id: 1,
+            reference: "api#1".into(),
+            project: "api".into(),
+            rule: RuleKind::Work,
+            entry: 0,
+            choice: AgentChoice::default(),
+            headless: false,
+            prompt: String::new(),
+            state,
+            reason: String::new(),
+            folder: None,
+            branch: None,
+            verdict: None,
+            created_at: 0,
+            started_at: 0,
+            ended_at,
+            resume_at: None,
+            can_continue: false,
+        };
+        let done = run(RunState::Done, Some(100));
+        assert!(!done.terminal_finished(100 + TERMINAL_GRACE_S - 1));
+        assert!(done.terminal_finished(100 + TERMINAL_GRACE_S));
+        for state in [RunState::Failed, RunState::Cancelled] {
+            assert!(!run(state, Some(100)).terminal_finished(1000));
+        }
+        assert!(!run(RunState::Running, None).terminal_finished(1000));
+    }
 }

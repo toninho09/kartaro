@@ -240,6 +240,11 @@ impl TerminalSession {
         self.running() && self.last_output.is_some_and(|t| t.elapsed() < idle)
     }
 
+    /// `true` when the main area or the task dialog shows the terminal.
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+
     /// `true` when the terminal has output that the user did not see.
     pub fn unseen(&self) -> bool {
         self.last_output > self.seen_output

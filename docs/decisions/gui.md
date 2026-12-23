@@ -895,3 +895,10 @@
 - **Decision**: Shift+Enter, Ctrl+Enter and Ctrl+Shift+Enter send `\n` (Ctrl+J) to the program of a terminal. Enter alone keeps `\r`, and Alt+Enter (also with Shift or Ctrl) keeps `ESC CR`. F1 to F4 with Shift, Alt or Ctrl send the xterm form `ESC [ 1 ; <param> P` to `S`; F1 to F4 alone keep `ESC O P` to `S` in both cursor modes. Ctrl+/ sends `0x1f` (undo in the shells and in Claude Code).
 - **Reason**: Task kartaro#23. `key_bytes` dropped the modifiers of these keys: Shift+Enter sent `\r`, the same byte as Enter, so the agent CLI sent the message instead of a new line. A test in a PTY on 2026-12-23 showed that `\n` breaks the line in Claude Code, Codex, OpenCode, Pi and Antigravity CLI, and that bash, zsh and fish run the command, as with Enter.
 - **Consequence**: Rejected `ESC CR` for Shift+Enter: ESC leaves the insert mode of vim. Rejected the kitty keyboard protocol: a larger change to all the keys, which this bug does not need.
+
+## G-140 — Close the terminals of finished runs
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The board closes the terminal of a workflow run when the run is `done` for 30 s, the terminal is idle or exited, no view shows it, and its task does not wait for an answer. The bell does not keep the terminal open. The terminals of failed and cancelled runs, of "Run agent", of plans and of the user stay open. `[gui] close_finished_terminals` (Settings → Terminals, on by default) turns it off.
+- **Reason**: Decision of the human (2026-12-23). A run that is done gives its slot back, but its CLI stayed open. Each new card opened one more terminal, and the slots did not limit them. Some CLIs ring the bell at each end of a turn, so the bell is not a sign of open work. The 30 s let the agent write its last message after it moves the card.
+- **Consequence**: The text of the terminal, and a text that the human did not send, are lost. The conversation stays saved, so "Changes" can continue it (P-61). To talk with the author in review, keep its terminal on the screen or turn the switch off.

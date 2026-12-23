@@ -151,43 +151,47 @@ impl KartaroApp {
                     })
                     .await;
                 worker = back;
-                let updated = this.update(cx, |this, cx| match result {
-                    Ok(Some(StepResult { started, waiting, close, quiet, conflicts, errors })) => {
-                        let quiet = quiet.unwrap_or_else(|| this.quiet_runs.clone());
-                        let conflicts = conflicts.unwrap_or_else(|| this.conflicts.clone());
-                        for conversation in &close {
-                            this.close_conversation(conversation, cx);
-                        }
-                        for start in started.into_iter().filter(|(run, _)| !run.headless) {
-                            this.open_run_terminal(start, cx);
-                        }
-                        this.warn_quiet(&quiet);
-                        if this.quiet_runs != quiet || this.conflicts != conflicts {
-                            this.quiet_runs = quiet;
-                            this.conflicts = conflicts;
-                            cx.notify();
-                        }
-                        if this.run_waiting != waiting {
-                            this.run_waiting = waiting;
-                            this.reload_agents();
-                            cx.notify();
-                        }
-                        // The same errors show one time.
-                        let text = errors.join("; ");
-                        if !text.is_empty() && text != last_error {
-                            this.error(format!("workflow: {text}"), cx);
-                        }
-                        last_error = text;
-                    }
-                    Ok(None) => {}
-                    // The loop tries again. The same error shows one time.
-                    Err(e) => {
-                        let text = format!("workflow: {e}");
-                        if text != last_error {
-                            this.error(text.clone(), cx);
+                let updated = this.update(cx, |this, cx| {
+                    match result {
+                        Ok(Some(StepResult { started, waiting, close, quiet, conflicts, errors })) => {
+                            let quiet = quiet.unwrap_or_else(|| this.quiet_runs.clone());
+                            let conflicts = conflicts.unwrap_or_else(|| this.conflicts.clone());
+                            for conversation in &close {
+                                this.close_conversation(conversation, cx);
+                            }
+                            for start in started.into_iter().filter(|(run, _)| !run.headless) {
+                                this.open_run_terminal(start, cx);
+                            }
+                            this.warn_quiet(&quiet);
+                            if this.quiet_runs != quiet || this.conflicts != conflicts {
+                                this.quiet_runs = quiet;
+                                this.conflicts = conflicts;
+                                cx.notify();
+                            }
+                            if this.run_waiting != waiting {
+                                this.run_waiting = waiting;
+                                this.reload_agents();
+                                cx.notify();
+                            }
+                            // The same errors show one time.
+                            let text = errors.join("; ");
+                            if !text.is_empty() && text != last_error {
+                                this.error(format!("workflow: {text}"), cx);
+                            }
                             last_error = text;
                         }
+                        Ok(None) => {}
+                        // The loop tries again. The same error shows one time.
+                        Err(e) => {
+                            let text = format!("workflow: {e}");
+                            if text != last_error {
+                                this.error(text.clone(), cx);
+                                last_error = text;
+                            }
+                        }
                     }
+                    // Also with no step: a terminal becomes idle with no change of the database.
+                    this.close_finished_terminals(cx);
                 });
                 if updated.is_err() || changes.recv().await.is_err() {
                     break;

@@ -237,6 +237,7 @@ fn notification_and_terminal_settings() {
     let cfg: Config = toml::from_str("[gui]\ntheme = \"dark\"\n").unwrap();
     assert!(!cfg.gui.backlog_collapsed);
     assert!(cfg.gui.notifications && cfg.gui.dock_badge && cfg.gui.menubar_counters);
+    assert!(cfg.gui.close_finished_terminals);
     assert_eq!(cfg.gui.zoom(), 100);
     assert_eq!(cfg.gui.terminal_font_size(), 13.);
     assert_eq!(cfg.gui.code_font_size(), 13.);

@@ -200,6 +200,9 @@ pub struct GuiConfig {
     /// The seconds with no output until a terminal is idle (G-94). `terminal_idle()` clamps it.
     #[serde(default = "default_terminal_idle_s")]
     pub terminal_idle_s: u64,
+    /// Close the terminal of a workflow run when its work is done (G-140).
+    #[serde(default = "default_true")]
+    pub close_finished_terminals: bool,
 }
 
 /// The limits and the step of the interface zoom, in percent (G-98).
@@ -262,6 +265,7 @@ impl Default for GuiConfig {
             terminal_font_size: default_terminal_font_size(),
             code_font_size: default_code_font_size(),
             terminal_idle_s: default_terminal_idle_s(),
+            close_finished_terminals: true,
         }
     }
 }
