@@ -63,12 +63,18 @@ pub struct ConnectTarget {
 /// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi needs a version
 /// with `pi mcp` (G-99).
 pub fn targets(exe: &str) -> Vec<ConnectTarget> {
-    let specs: [(&'static str, &'static str, &'static str, &[&str]); 5] = [
+    let specs: [(&'static str, &'static str, &'static str, &[&str]); 6] = [
         ("claude", "Claude Code", ".claude.json", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
         ("codex", "Codex", ".codex/config.toml", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
         ("agy", "Antigravity CLI", ".gemini/config/mcp_config.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
         ("gemini", "Gemini CLI", ".gemini/settings.json", &["mcp", "add", "--scope", "user", "kartaro", exe, "mcp"]),
         ("pi", "Pi", ".pi/agent/mcp.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
+        (
+            "commandcode",
+            "Command Code",
+            ".commandcode/mcp.json",
+            &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"],
+        ),
     ];
     specs
         .into_iter()

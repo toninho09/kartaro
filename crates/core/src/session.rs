@@ -54,6 +54,7 @@ fn selects_session(agent: &str, words: &[&str]) -> bool {
         "codex" => &["resume", "fork"],
         "cursor-agent" => &["--new-session-id", "--resume", "--continue"],
         "gemini" => &["--session-id", "--session-file", "--resume", "-r"],
+        "commandcode" => &["--session", "--resume", "-r", "--continue", "-c", "--no-session", "--fork-session"],
         _ => return true,
     };
     words.iter().any(|w| flags.contains(&w.split('=').next().unwrap_or(w)))
@@ -63,11 +64,12 @@ fn selects_session(agent: &str, words: &[&str]) -> bool {
 pub(crate) fn argument(agent: &str, command: &str, option: AgentOption) -> Option<&'static str> {
     let runs = command.split(' ').any(|w| w == "run");
     match (option, agent) {
-        (AgentOption::Model, "claude" | "codex" | "agy" | "gemini" | "opencode" | "pi" | "cursor-agent") => {
-            Some("--model")
-        }
+        (
+            AgentOption::Model,
+            "claude" | "codex" | "agy" | "gemini" | "opencode" | "pi" | "cursor-agent" | "commandcode",
+        ) => Some("--model"),
         // Cursor CLI has no such argument: `cursor_effort` moves the value into the model.
-        (AgentOption::Effort, "claude" | "agy" | "cursor-agent") => Some("--effort"),
+        (AgentOption::Effort, "claude" | "agy" | "cursor-agent" | "commandcode") => Some("--effort"),
         (AgentOption::Effort, "pi") => Some("--thinking"),
         // The terminal of OpenCode has no option for the effort.
         (AgentOption::Effort, "opencode") if runs => Some("--variant"),
@@ -89,6 +91,8 @@ pub fn efforts(agent: &str) -> &'static [&'static str] {
         "pi" => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         "codex" => &["low", "medium", "high", "xhigh", "max"],
         "opencode" => &["minimal", "low", "medium", "high", "xhigh", "max"],
+        // Each model of Command Code accepts some of them.
+        "commandcode" => &["off", "low", "medium", "high", "xhigh", "max"],
         "gemini" => &[],
         _ => &["low", "medium", "high"],
     }
@@ -227,7 +231,7 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
     let mut words = plain_words(agent, template)?;
     let prompt = words.iter().position(|w| *w == "{prompt}")?;
     match agent {
-        "claude" | "cursor-agent" | "gemini" => drop(words.splice(1..1, ["--resume", id])),
+        "claude" | "cursor-agent" | "gemini" | "commandcode" => drop(words.splice(1..1, ["--resume", id])),
         "pi" => drop(words.splice(1..1, ["--session-id", id])),
         "agy" => drop(words.splice(1..1, ["--conversation", id])),
         // Not tested with a real Codex: `codex resume <id> <prompt>` and `codex exec resume <id> <prompt>`.
@@ -382,6 +386,7 @@ pub struct Stores {
     pub agy: PathBuf,
     pub cursor: PathBuf,
     pub gemini: PathBuf,
+    pub commandcode: PathBuf,
 }
 
 impl Stores {
@@ -403,6 +408,7 @@ impl Stores {
                 .unwrap_or_else(|| home.join(".cursor"))
                 .join("chats"),
             gemini: var("GEMINI_CLI_HOME").unwrap_or_else(|| home.clone()).join(".gemini/tmp"),
+            commandcode: home.join(".commandcode/projects"),
         }
     }
 
@@ -410,6 +416,7 @@ impl Stores {
     pub(crate) fn file(&self, agent: &str, id: &str) -> Option<PathBuf> {
         let (root, end) = match agent {
             "claude" => (&self.claude, format!("{id}.jsonl")),
+            "commandcode" => (&self.commandcode, format!("{id}.jsonl")),
             "pi" => (&self.pi, format!("_{id}.jsonl")),
             "codex" => {
                 let end = format!("-{id}.jsonl");
@@ -432,7 +439,7 @@ impl Stores {
         // One folder for each project.
         entries(root).into_iter().flat_map(|dir| entries(&dir)).find(|f| {
             let name = f.file_name().unwrap_or_default().to_string_lossy();
-            if agent == "claude" { name == end } else { name.ends_with(&end) }
+            if agent == "pi" { name.ends_with(&end) } else { name == end }
         })
     }
 
@@ -472,6 +479,7 @@ impl Stores {
             "opencode" => self.find_opencode(folder, &time).or_log("conversation.find")?,
             "agy" => self.find_agy(folder, &time).or_log("conversation.find")?,
             "codex" => self.find_codex(folder, &time),
+            "commandcode" => self.find_commandcode(folder, &time),
             _ => return None,
         };
         ids.retain(|id| !known.contains(id));
@@ -528,6 +536,21 @@ impl Stores {
         let id = |file: PathBuf| {
             let meta = &first_line(&file)?["payload"];
             (meta["cwd"].as_str() == folder.to_str()).then(|| meta["id"].as_str().map(str::to_string))?
+        };
+        files.filter_map(id).collect()
+    }
+
+    /// The first line of a conversation of Command Code has its ID, its folder and its start time.
+    /// The other files of the folder have no such line.
+    fn find_commandcode(&self, folder: &Path, time: &std::ops::RangeInclusive<i64>) -> Vec<String> {
+        let files = entries(&self.commandcode).into_iter().flat_map(|dir| entries(&dir));
+        // A conversation that changed before `time` cannot start in it.
+        let files = files.filter(|f| modified(f).is_some_and(|t| t >= *time.start()));
+        let id = |file: PathBuf| {
+            let meta = first_line(&file).filter(|m| m["type"] == "session")?;
+            let start = meta["timestamp"].as_str()?.parse::<jiff::Timestamp>().ok()?.as_second();
+            let here = meta["cwd"].as_str() == folder.to_str() && time.contains(&start);
+            here.then(|| meta["id"].as_str().map(str::to_string))?
         };
         files.filter_map(id).collect()
     }

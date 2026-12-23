@@ -496,3 +496,10 @@
 - **Decision**: A human can revert the last merge of a card in `done`. Kartaro adds one revert commit to the target branch, renames the old branch `kartaro/<key>-<n>` to `kartaro/<key>-<n>-reverted-<first 7 characters of the merge commit>`, and moves the card to `backlog` with an optional reason as a comment. Only cards that Kartaro merged with a new commit can revert. Merges saved before migration 48 cannot revert. The project check command does not run on a revert. Only the last merge is reverted. The dialog warns about older merges and lists the cards that wait on the card; those cards do not change. The revert never rewrites history and never pushes. Only the GUI does a revert; there is no MCP tool, CLI command or batch revert. The order is the git revert commit, the rename of the old branch, then the database. Each step can run again after a crash.
 - **Reason**: Decision of the human (2026-12-23). A card moved out of Done kept its code in the target branch. The old branch must get another name because git sees it as merged, and a new merge of it brings no code.
 - **Consequence**: The target branch gets one more commit. A dependent card waits again after the revert. Undo, drag and "Move to…" still change only the status. The card goes to Backlog, so no agent starts.
+
+## P-78 — Command Code
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Command Code is an agent of Kartaro, with the binary `commandcode`. Its short name `cmd` is the shell of Windows. The CLI selects the ID of a conversation, so Kartaro looks for it in `~/.commandcode/projects`, and continues it with `--resume`. The headless command is `commandcode -p {prompt}`, without `--yolo`. A usage limit is for the model, because the CLI also has daily limits for one model.
+- **Reason**: Request of the human (2026-12-23). `--yolo` permits all the commands: only the user can decide that, in Settings → Agents (P-46, P-75).
+- **Consequence**: With the default command, a headless run can use the tools of Kartaro, but it cannot change files or run shell commands. The guide shows the command that permits them.

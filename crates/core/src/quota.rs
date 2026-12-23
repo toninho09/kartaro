@@ -23,6 +23,7 @@ pub(crate) fn limit_until(stores: &Stores, agent: &str, session: &str, output: &
         "pi" => pi_limit(saved()?),
         "opencode" => opencode_limit(&last_idle(stores, session)?),
         "agy" | "gemini" => Some(crate::now() + quota_wait(output)?),
+        "commandcode" => Some(crate::now() + commandcode_wait(output)?),
         "cursor-agent" => cursor_limit(output, &schedule::local_zone()),
         _ => None,
     };
@@ -109,6 +110,12 @@ fn quota_wait(output: &str) -> Option<i64> {
         .map(str::to_ascii_lowercase)
         .filter(|l| l.contains("quota"))
         .find_map(|line| ["resets in ", "will reset after "].iter().find_map(|mark| seconds(line.split_once(mark)?.1)))
+}
+
+/// Command Code: `You've reached your 5-hour usage limit. Resets in 3h 5m (9:40 PM).`
+fn commandcode_wait(output: &str) -> Option<i64> {
+    let line = output.lines().rev().find(|l| l.contains("You've reached "))?;
+    seconds(&line.split_once("Resets in ")?.1.replace(' ', ""))
 }
 
 /// The seconds in a text that starts with a duration, for example `46h34m4s`.
@@ -271,9 +278,16 @@ mod tests {
         assert_eq!(cursor_limit("usage limit: cycle ends on 14/40/2025", &TimeZone::UTC), None);
         assert_eq!(cursor_limit("the cycle ends on 8/14/2025", &TimeZone::UTC), None);
 
+        let commandcode = "Error: You've reached your weekly usage limit. Resets in 2d 3h (Fri 9:40 PM).\nUpgrade.";
+        assert_eq!(commandcode_wait(commandcode), Some(183_600));
+        assert_eq!(commandcode_wait("You've reached today's limit on x. Resets in 1h 5m (9:40 PM)."), Some(3_900));
+        assert_eq!(commandcode_wait("You've reached your 5-hour usage limit."), None);
+        assert_eq!(commandcode_wait("Resets in 5m"), None);
+
         let stores = Stores::with(|_| None);
         let now = crate::now();
         assert!(limit_until(&stores, "agy", "", agy).is_some_and(|at| at >= now + 3695 + MARGIN_SECS));
+        assert!(limit_until(&stores, "commandcode", "", commandcode).is_some());
         assert_eq!(limit_until(&stores, "gemini", "", ""), None);
         assert_eq!(limit_until(&stores, "cursor-agent", "", cursor), None, "in the past");
         assert_eq!(limit_until(&stores, "aider", "", agy), None);

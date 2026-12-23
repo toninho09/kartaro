@@ -270,6 +270,7 @@ pub(crate) fn read(stores: &Stores, agent: &str, id: &str) -> Option<Usage> {
         "claude" => read_claude(&stores.file(agent, id)?),
         "pi" => read_pi(&stores.file(agent, id)?),
         "codex" => read_codex(&stores.file(agent, id)?),
+        "commandcode" => read_commandcode(&stores.file(agent, id)?),
         "opencode" => read_opencode(&stores.opencode, id).or_log("usage.read")?,
         "gemini" => read_gemini(stores, id),
         "agy" => read_agy(&stores.agy, id).or_log("usage.read")?,
@@ -357,6 +358,22 @@ fn read_pi(file: &Path) -> Option<Usage> {
             cache_read: number(usage, "cacheRead"),
             cache_write: number(usage, "cacheWrite"),
             cost: usage["cost"]["total"].as_f64(),
+        }
+    };
+    sum(lines(file).map(one)).known()
+}
+
+/// The input of Command Code includes the tokens of the cache.
+fn read_commandcode(file: &Path) -> Option<Usage> {
+    let one = |line: Value| {
+        let usage = &line["usage"];
+        let (cache_read, cache_write) = (number(usage, "cacheReadTokens"), number(usage, "cacheWriteTokens"));
+        Usage {
+            input: (number(usage, "inputTokens") - cache_read - cache_write).max(0),
+            output: number(usage, "outputTokens"),
+            cache_read,
+            cache_write,
+            cost: usage["costUsd"].as_f64(),
         }
     };
     sum(lines(file).map(one)).known()
@@ -505,8 +522,9 @@ mod tests {
             agy: dir.join("agy"),
             cursor: dir.join("cursor"),
             gemini: dir.join("gemini"),
+            commandcode: dir.join("commandcode"),
         };
-        for agent in ["claude", "pi", "codex", "opencode", "agy", "gemini"] {
+        for agent in ["claude", "pi", "codex", "opencode", "agy", "gemini", "commandcode"] {
             assert_eq!(read(&stores, agent, "x"), None);
             assert_eq!(read(&stores, agent, ""), None);
         }
@@ -542,6 +560,10 @@ mod tests {
         let empty = r#"{"payload":{"type":"token_count","info":null}}"#;
         write("codex/2026/01/02/rollout-1-d.jsonl", &[codex(6), codex(10), empty.into()].join("\n"));
         assert_eq!(read(&stores, "codex", "d"), usage(6, 5, 4, 0, None));
+
+        let turn = r#"{"type":"message","usage":{"inputTokens":100,"outputTokens":5,"cacheReadTokens":60,"cacheWriteTokens":10,"costUsd":0.25}}"#;
+        write("commandcode/repo/e.jsonl", &[r#"{"type":"session","id":"e"}"#, turn, turn].join("\n"));
+        assert_eq!(read(&stores, "commandcode", "e"), usage(60, 10, 120, 20, Some(0.5)));
 
         let db = rusqlite::Connection::open(&stores.opencode).unwrap();
         db.execute_batch(

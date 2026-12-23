@@ -74,6 +74,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | Pi | The last answer of the conversation, only with a ChatGPT account | The model |
 | OpenCode 2 | The end of the last turn in its database. OpenCode 1 has no such record | The model |
 | Antigravity CLI, Gemini CLI | The output: `Resets in 3h32m38s`, `quota will reset after 16h03m18s` | The model |
+| Command Code | The output: `You've reached your 5-hour usage limit. Resets in 3h 5m` | The model |
 | Cursor CLI | The output. It has only a date, so the run waits until the next day | The model |
 
 - Kartaro reads the output only when the agent failed, and only the text of the last start.
@@ -96,7 +97,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 **Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs, the plans and "Run agent".
 
 - A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`. A new conversation has the note "You worked on this task before" when the run had a start before, or when the card is in `doing`: the human sent it to the agent again (P-71). A new run of a card in `todo` or `review` starts clean.
-- Claude Code, Pi, Gemini CLI and Cursor CLI: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI and Codex: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
+- Claude Code, Pi, Gemini CLI and Cursor CLI: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI, Codex and Command Code: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
 - A custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
 - When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.
 - A failed plan continues in the same way, with the prompt `plan_continue`. "Ask for changes" with a closed terminal also continues the conversation.
@@ -143,6 +144,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | Codex | No | `--model` | `-c model_reasoning_effort=` |
 | Gemini CLI | No | `--model` | No |
 | Pi | No | `--model` | `--thinking` |
+| Command Code | No | `--model` | `--effort` |
 | Cursor CLI | No | `--model` | `--model '<model>[effort=<effort>]'`; it needs a model |
 | OpenCode 1 | `--agent` | `--model` | `--variant`, only headless |
 | OpenCode 2 | `--agent` | `--model` | `--model <model>#<effort>`, only headless; it needs a model |
@@ -157,6 +159,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 |---|---|---|
 | Claude Code | Yes, with subagents | Yes. A process that was killed gives no cost |
 | Pi | Yes | Yes |
+| Command Code | Yes | When the model has a price |
 | OpenCode | Yes, with subagents | When the model has a price |
 | Codex, Gemini CLI | Yes (not tested) | No |
 | Antigravity CLI | Yes, with subagents | No |

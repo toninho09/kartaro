@@ -219,7 +219,7 @@ impl RunMode {
 }
 
 /// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
-pub const RUN_AGENTS: [(&str, &str); 7] = [
+pub const RUN_AGENTS: [(&str, &str); 8] = [
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("agy", "Antigravity CLI"),
@@ -227,6 +227,8 @@ pub const RUN_AGENTS: [(&str, &str); 7] = [
     ("opencode", "OpenCode"),
     ("pi", "Pi"),
     ("cursor-agent", "Cursor CLI"),
+    // The short name `cmd` is the shell of Windows (P-78).
+    ("commandcode", "Command Code"),
 ];
 
 /// Claude Code with the permissions for the files, git and the tools of Kartaro (P-75).
@@ -246,6 +248,7 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
         ("pi", RunMode::Headless) => "pi -p {prompt}",
         // Without `--trust`, a headless run stops in each new folder, for example a worktree (P-46).
         ("cursor-agent", RunMode::Headless) => "cursor-agent -p --trust {prompt}",
+        ("commandcode", RunMode::Headless) => "commandcode -p {prompt}",
         _ => return format!("{bin} {{prompt}}"),
     };
     text.to_string()

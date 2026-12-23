@@ -27,7 +27,7 @@ const CYAN: u32 = 0x0891b2;
 
 /// Base color, its text color in the light theme and in the dark theme (G-129). Each text color has
 /// a contrast of 4.5:1 or more on a tint of 20% of the base color, on a card and on a column.
-const TEXT_COLORS: [(u32, u32, u32); 20] = [
+const TEXT_COLORS: [(u32, u32, u32); 21] = [
     (0x3b82f6, 0x094fc2, 0x6ca1f8),
     (VIOLET, 0x5c1af2, 0xad8cf9),
     (0xec4899, 0xa6115b, 0xf176b3),
@@ -39,6 +39,7 @@ const TEXT_COLORS: [(u32, u32, u32); 20] = [
     (0x65a30d, 0x3d6308, 0x71b60f),
     (0xc026d3, 0x8b1b98, 0xd870e5),
     (0xa16207, 0x7a4a05, 0xde870a),
+    (0x64748b, 0x475569, 0x94a3b8),
     (ACCENT, 0x3746c6, 0x8f98e0),
     (ORANGE, 0x924a0b, 0xf2994a),
     (AMBER, 0x795e09, 0xf2c94c),
@@ -221,13 +222,14 @@ fn name_hash(name: &str) -> usize {
 
 /// The mark of each agent CLI: the start of its name, two letters and a color (G-130). `claude` and
 /// `claude-code` are the same CLI. No color is red, and no color is the color of a status.
-const AGENT_MARKS: [(&str, &str, u32); 7] = [
+const AGENT_MARKS: [(&str, &str, u32); 8] = [
     ("claude", "CC", 0xec4899),
     ("codex", "CX", 0x14b8a6),
     ("gemini", "GE", 0x3b82f6),
     ("opencode", "OC", 0x65a30d),
     ("agy", "AG", 0xc026d3),
     ("cursor", "CU", 0xa16207),
+    ("commandcode", "CM", 0x64748b),
     ("pi", "PI", VIOLET),
 ];
 
@@ -386,7 +388,7 @@ mod tests {
 
     #[test]
     fn agent_marks_are_distinct_and_never_red() {
-        let names = ["pi", "codex", "claude", "gemini", "opencode", "agy", "cursor-agent"];
+        let names = ["pi", "codex", "claude", "gemini", "opencode", "agy", "cursor-agent", "commandcode"];
         for (i, a) in names.iter().enumerate() {
             for b in &names[i + 1..] {
                 assert_ne!(agent_mark(a).0, agent_mark(b).0, "{a} and {b} have the same letters");
@@ -398,7 +400,7 @@ mod tests {
         assert_eq!(agent_mark("pilot").0, "PI");
         assert_eq!(agent_mark("aider").0, "AI");
         assert_eq!(agent_mark("aider"), agent_mark("aider"));
-        for name in ["aider", "commandcode", "x", "", "docs", "ux"] {
+        for name in ["aider", "goose", "x", "", "docs", "ux"] {
             let (_, color) = agent_mark(name);
             assert!(![RED, NAME_RED, ORANGE, AMBER, GREEN, CYAN, ACCENT].map(hex).contains(&color), "{name}");
         }

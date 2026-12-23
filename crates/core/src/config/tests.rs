@@ -98,6 +98,8 @@ fn commands_use_the_default_when_empty() {
     assert_eq!(cfg.command_for("gemini", RunMode::Kartaro), "gemini -i {prompt}");
     assert_eq!(cfg.command_for("opencode", RunMode::Terminal), "opencode --prompt {prompt}");
     assert_eq!(cfg.command_for("opencode", RunMode::Headless), "opencode run {prompt}");
+    assert_eq!(cfg.command_for("commandcode", RunMode::Kartaro), "commandcode {prompt}");
+    assert_eq!(cfg.command_for("commandcode", RunMode::Headless), "commandcode -p {prompt}");
     assert_eq!(cfg.command_for("pi", RunMode::Terminal), "pi {prompt}");
     assert_eq!(cfg.command_for("pi", RunMode::Headless), "pi -p {prompt}");
     assert_eq!(cfg.command_for("aider", RunMode::Headless), "aider {prompt}");

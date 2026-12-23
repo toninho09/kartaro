@@ -95,6 +95,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-75 | 2026-12-23 | Accepted | One click for the recommended workflow, and one for the headless permissions of Claude Code. |
 | P-76 | 2026-12-23 | Accepted | The approval of a plan closes its terminals, and the use of the planner enters the cost of the plan. |
 | P-77 | 2026-12-23 | Accepted | A human can revert the last merge of a card in `done`; Kartaro adds a revert commit, renames the old branch and moves the card to `backlog`. |
+| P-78 | 2026-12-23 | Accepted | Command Code (`commandcode`) in "Run agent", "Connect", the workflow and the plans. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

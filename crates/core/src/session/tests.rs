@@ -20,6 +20,9 @@ fn the_commands_start_and_continue_a_conversation() {
     assert_eq!(resume("cursor-agent", Kartaro).unwrap(), "cursor-agent --resume ID {prompt}");
     assert_eq!(start("gemini", Headless).unwrap(), "gemini --session-id ID -p {prompt}");
     assert_eq!(resume("gemini", Headless).unwrap(), "gemini --resume ID -p {prompt}");
+    assert_eq!(start("commandcode", Kartaro), None);
+    assert_eq!(resume("commandcode", Headless).unwrap(), "commandcode --resume ID -p {prompt}");
+    assert_eq!(resume_command("commandcode", "commandcode -c {prompt}", Kartaro, "ID"), None);
     assert_eq!(resume("aider", Kartaro), None);
     let old = "opencode run -i --session ID --agent r {prompt}";
     assert_eq!(opencode_2_resume(old), "opencode mini --session ID --agent r --prompt {prompt}");
@@ -84,6 +87,7 @@ fn the_effort_and_the_profile_go_into_the_command() {
         ),
         (choice("agy", "", "", "none"), Kartaro, "agy --effort none -i {prompt}"),
         (choice("pi", "", "", "off"), Kartaro, "pi --thinking off {prompt}"),
+        (choice("commandcode", "", "a/b", "low"), Headless, "commandcode --model a/b --effort low -p {prompt}"),
         (choice("codex", "", "", "high"), Headless, "codex exec -c model_reasoning_effort=high {prompt}"),
         (choice("opencode", "review", "", ""), Kartaro, "opencode --agent review --prompt {prompt}"),
         (choice("opencode", "review", "", "max"), Headless, "opencode run --agent review --variant max {prompt}"),
@@ -184,7 +188,7 @@ fn find_gives_an_id_only_when_it_is_sure() {
     let now = crate::now();
     let repo = Path::new("/repo");
     // No files at all.
-    for agent in ["opencode", "agy", "codex", "claude", "gemini"] {
+    for agent in ["opencode", "agy", "codex", "claude", "gemini", "commandcode"] {
         assert_eq!(stores.find(agent, repo, now, &[]), None);
     }
 
@@ -231,6 +235,22 @@ fn find_gives_an_id_only_when_it_is_sure() {
     write(stores.codex.join("2026/01/02/rollout-1.jsonl"), "{\"payload\":{\"id\":\"c\",\"cwd\":\"/repo\"}}\n{}\n");
     write(stores.codex.join("2026/01/02/rollout-2.jsonl"), "not json\n");
     assert_eq!(stores.find("codex", repo, now, &[]).as_deref(), Some("c"));
+
+    let chat = |id: &str, cwd: &str, at: i64| {
+        let at = jiff::Timestamp::from_second(at).unwrap();
+        let text = format!(r#"{{"type":"session","id":"{id}","timestamp":"{at}","cwd":"{cwd}"}}"#);
+        write(stores.commandcode.join(format!("x/{id}.jsonl")), &text);
+    };
+    chat("cc-old", "/repo", now - 5);
+    chat("cc-other", "/else", now + 1);
+    chat("cc", "/repo", now + 1);
+    write(stores.commandcode.join("x/cc.checkpoints.jsonl"), r#"{"type":"checkpoint","id":"no","cwd":"/repo"}"#);
+    write(stores.commandcode.join("x/cc.meta.json"), "{}");
+    assert_eq!(stores.find("commandcode", repo, now, &[]).as_deref(), Some("cc"));
+    assert_eq!(stores.file("commandcode", "cc"), Some(stores.commandcode.join("x/cc.jsonl")));
+    chat("cc-2", "/repo", now + 2);
+    assert_eq!(stores.find("commandcode", repo, now, &[]), None);
+    assert_eq!(stores.find("commandcode", repo, now, &["cc".into()]).as_deref(), Some("cc-2"));
 
     write(stores.claude.join("-repo/k.jsonl"), "");
     write(stores.pi.join("--repo--/2026_p.jsonl"), "");

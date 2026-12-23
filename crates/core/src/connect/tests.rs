@@ -34,12 +34,12 @@ fn an_appimage_gives_its_own_file() {
 #[test]
 fn commands_for_the_clis() {
     let all = targets("/Applications/Kartaro App/kartaro");
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 8);
+    assert!(all[7].args.is_empty());
+    assert_eq!(all[7].command, r#""kartaro": {"command":"/Applications/Kartaro App/kartaro","args":["mcp"]}"#);
     assert!(all[6].args.is_empty());
-    assert_eq!(all[6].command, r#""kartaro": {"command":"/Applications/Kartaro App/kartaro","args":["mcp"]}"#);
-    assert!(all[5].args.is_empty());
     assert_eq!(
-        all[5].command,
+        all[6].command,
         r#""kartaro": {"type":"local","command":["/Applications/Kartaro App/kartaro","mcp"],"enabled":true}"#
     );
     assert_eq!(all[0].bin, "claude");
@@ -48,6 +48,7 @@ fn commands_for_the_clis() {
     assert_eq!(all[2].command, "agy mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
     assert_eq!(all[3].command, "gemini mcp add --scope user kartaro '/Applications/Kartaro App/kartaro' mcp");
     assert_eq!(all[4].command, "pi mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
+    assert_eq!(all[5].command, "commandcode mcp add --scope user kartaro -- '/Applications/Kartaro App/kartaro' mcp");
 }
 
 #[test]

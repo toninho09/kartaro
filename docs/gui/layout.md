@@ -64,7 +64,7 @@ A lane that has no card does not show. The lane header has the name and the coun
 
 - A color on a tint of the same color, or on a card, uses `theme::text_color(base, cx)` for its text. The table `TEXT_COLORS` has a text color for each base color and theme, with a contrast of 4.5:1 or more. A test checks each pair. Icons, bars and tints keep the base color.
 - The accent color is only for the interaction: the selection, the focus, the unread dot, links and the main button. Review is cyan, the work of an agent is amber (as Doing) and the human is gray.
-- `theme::agent_mark(name)` gives the two letters and the color of an agent: Claude Code `CC`, Codex `CX`, Gemini CLI `GE`, OpenCode `OC`, Pi `PI`, Antigravity CLI `AG`, Cursor CLI `CU`. `claude` and `claude-code` have the same mark. Another agent has the first two letters of its name and a fixed color from its name. No mark is red or has the color of a status.
+- `theme::agent_mark(name)` gives the two letters and the color of an agent: Claude Code `CC`, Codex `CX`, Gemini CLI `GE`, OpenCode `OC`, Pi `PI`, Antigravity CLI `AG`, Cursor CLI `CU`, Command Code `CM`. `claude` and `claude-code` have the same mark. Another agent has the first two letters of its name and a fixed color from its name. No mark is red or has the color of a status.
 
 ## Tooltips
 

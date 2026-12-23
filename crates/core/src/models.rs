@@ -28,6 +28,7 @@ fn model_command(bin: &str) -> Option<(&'static [&'static str], Parse)> {
         "pi" => Some((&["--list-models"], pi_models)),
         "codex" => Some((&["debug", "models"], codex_models)),
         "cursor-agent" => Some((&["models"], cursor_models)),
+        "commandcode" => Some((&["--list-models"], commandcode_models)),
         _ => None,
     }
 }
@@ -128,6 +129,15 @@ fn cursor_models(text: &str) -> Vec<String> {
     first_words(&rows.take_while(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"))
 }
 
+/// Lines such as `gpt-5.5    latest model`, in groups with a title. Text about the CLI comes after them.
+fn commandcode_models(text: &str) -> Vec<String> {
+    let rows = text.lines().skip_while(|l| !l.starts_with("Available models")).skip(1);
+    let rows = rows.take_while(|l| !l.starts_with("Pass the full id"));
+    // A title has no description after two spaces.
+    let names = rows.filter_map(|l| l.split_once("  ")).map(|(name, _)| name);
+    names.filter(|n| !n.is_empty() && !n.contains(' ')).map(String::from).collect()
+}
+
 /// JSON: `{"models": [{"slug": "…", "visibility": "list"}]}`.
 fn codex_models(text: &str) -> Vec<String> {
     let json: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
@@ -178,6 +188,9 @@ mod tests {
         let cursor = "Available models\n\nauto - Auto (current, default)\ngpt-5 - GPT-5\nx\n\nTip: use --model <id>\n";
         assert_eq!(cursor_models(cursor), ["auto", "gpt-5", "x"]);
         assert!(cursor_models("No models available for this account.\n").is_empty());
+        let commandcode = "\nAvailable models  ·  2 models\n\nOpen Source\n\nz-ai/glm-5  a  b\n\nOpenAI\n\ngpt-5.5   new\n\n\
+                           Pass the full id, or the short name:\ncmd --model x\n\ntypesafe/jev  typed questions\n";
+        assert_eq!(commandcode_models(commandcode), ["z-ai/glm-5", "gpt-5.5"]);
         let codex = r#"{"models": [{"slug": "a", "visibility": "list"}, {"slug": "b", "visibility": "hide"}]}"#;
         assert_eq!(codex_models(codex), ["a"]);
         assert!(codex_models("x").is_empty());
