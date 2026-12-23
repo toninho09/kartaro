@@ -183,6 +183,9 @@ pub fn bindings() -> Vec<KeyBinding> {
     bindings
 }
 
+/// Below this width at 100% zoom, the header hides its less important parts.
+const NARROW_W: f32 = 1200.;
+
 /// The height of a title bar. It grows with the zoom, but the window buttons need the normal height.
 fn title_bar_height() -> gpui::Pixels {
     px(34.).max(gpui::px(34.))
@@ -389,6 +392,8 @@ pub struct KartaroApp {
     /// The number of the next batch operation.
     next_batch: u64,
     /// The IDs of the cards in the batch selection. Empty = no batch selection.
+    /// The window is narrow for the zoom, so the header shows less (G-98).
+    narrow: bool,
     selection: Vec<i64>,
     /// The first click on the batch "Delete" button. The second click deletes the cards.
     confirm_delete_selection: bool,
@@ -679,6 +684,7 @@ impl KartaroApp {
             archived_projects: Vec::new(),
             settings_open: false,
             scope: None,
+            narrow: false,
             group_by: GroupBy::None,
             columns: vec![Vec::new(); Status::ALL.len()],
             cursor: (1, 0),
@@ -1290,6 +1296,7 @@ impl KartaroApp {
 
 impl Render for KartaroApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.narrow = f32::from(window.viewport_size().width) / theme::zoom() < NARROW_W;
         let render_started = Instant::now();
         if let Some(started) = self.started.take() {
             eprintln!("kartaro: first frame after {:?}", started.elapsed());

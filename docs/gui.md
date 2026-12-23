@@ -404,6 +404,10 @@ The GUI runs on Wayland and X11 (G-95). The differences from macOS:
 - "Run agent" in a terminal window opens `$TERMINAL`, or the first known terminal app that is installed.
 - GPUI 0.3 cannot save a window image on Linux, so the X server gives the pixels (T-18). `make shot` and `make docs-shots` use X11, also in a Wayland session (XWayland). The screenshot shortcut works only when the board uses X11.
 
+## Narrow window
+
+When the window is less than 1200 px wide at 100% zoom, the header shows less: "New card" has only its icon, the group button has a short text and the `Ctrl+K` button is hidden. The controls of the header never cover the window buttons.
+
 ## Windows
 
 The support is experimental (A-28). The differences from macOS:

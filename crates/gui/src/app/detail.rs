@@ -1216,7 +1216,15 @@ impl KartaroApp {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(Input::new(&self.title_input).appearance(false).large().text_xl().px_0()),
+                    // The default line has the height of the text, so the font of Windows loses the end of a "g".
+                    .child(
+                        Input::new(&self.title_input)
+                            .appearance(false)
+                            .large()
+                            .text_xl()
+                            .line_height(gpui::relative(1.4))
+                            .px_0(),
+                    ),
             )
             .child(
                 h_flex().child(

@@ -180,13 +180,16 @@ impl KartaroApp {
         let row = h_flex()
             .absolute()
             .inset_0()
+            // The controls never cover the window buttons.
+            .overflow_hidden()
             .gap_2()
             .child(mark)
             .child(
                 div()
                     .min_w_0()
                     // The filter gets smaller before the name of a project does.
-                    .when(tabs.is_some(), |d| d.flex_none().max_w(px(160.)))
+                    .when(tabs.is_some() && !self.narrow, |d| d.flex_none())
+                    .when(tabs.is_some(), |d| d.max_w(px(160.)))
                     .truncate()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -246,7 +249,7 @@ impl KartaroApp {
                     d.child(
                         Button::new("new-card")
                             .icon(IconName::Plus)
-                            .label("New card")
+                            .when(!self.narrow, |b| b.label("New card"))
                             .primary()
                             .small()
                             .tooltip("New card")
@@ -270,14 +273,16 @@ impl KartaroApp {
                         this.write(cx, |svc| svc.set_paused(&Actor::Human, &key, !paused));
                     }))
             }))
-            .child(
-                Button::new("commands")
-                    .ghost()
-                    .small()
-                    .child(Kbd::label(crate::platform::PALETTE_KEY))
-                    .tooltip("Command palette")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
-            )
+            .when(!self.narrow, |d| {
+                d.child(
+                    Button::new("commands")
+                        .ghost()
+                        .small()
+                        .child(Kbd::label(crate::platform::PALETTE_KEY))
+                        .tooltip("Command palette")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
+                )
+            })
             .child({
                 // The bell has a bubble with the count of unread activity (G-78).
                 let unread = self.unread_activity();

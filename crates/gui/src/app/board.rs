@@ -368,7 +368,12 @@ impl KartaroApp {
     /// The "Group" menu of the header: None, Priority, Owner or Tag (G-29).
     pub(super) fn render_group_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let weak = cx.entity().downgrade();
-        let label = format!("Group: {}", self.group_by.label());
+        let value = self.group_by.label();
+        let label = match (self.narrow, self.group_by) {
+            (true, GroupBy::None) => "Group".to_string(),
+            (true, _) => value.to_string(),
+            _ => format!("Group: {value}"),
+        };
         Button::new("group-by").label(label).outline().small().tooltip("Group the cards of each column").dropdown_menu(
             move |mut menu, _, _| {
                 for value in [GroupBy::None, GroupBy::Priority, GroupBy::Owner, GroupBy::Tag] {
