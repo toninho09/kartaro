@@ -55,7 +55,7 @@ The binary needs a Vulkan driver and the libraries `libxkbcommon-x11`, `libxcb`,
 
 ### Windows (experimental)
 
-There is no release for Windows yet. Build Kartaro from source.
+The next release has a `.zip` file for Windows x86_64. Extract it and run `kartaro.exe`. The file has no signature, so Windows can show a warning at the first start. You can also build Kartaro from source.
 
 - Install [Git for Windows](https://git-scm.com/download/win). Kartaro runs the agents and the check commands in its Git Bash.
 - To use PowerShell, install PowerShell 7.3 or later and select it in Settings → Agents → **Shell**. Windows PowerShell 5.1 is not sufficient. The check command of each project must then work in PowerShell.
