@@ -43,15 +43,16 @@ pub struct Started {
 
 /// The command line: the template with the quoted prompt in place of `{prompt}`. An empty
 /// prompt (the agent of a project, G-91) removes `{prompt}` and the flag in front of it, for
-/// example `gemini -i {prompt}` becomes `gemini`.
+/// example `gemini -i {prompt}` becomes `gemini`. The option that skips the permissions stays (P-79).
 pub fn command_line(template: &str, prompt: &str) -> String {
     if !prompt.is_empty() {
         return template.replace("{prompt}", &quote(prompt));
     }
     let mut words: Vec<&str> = Vec::new();
+    let bin = template.split_whitespace().next().and_then(|w| Path::new(w).file_name()?.to_str()).unwrap_or_default();
     for word in template.split_whitespace() {
         if word == "{prompt}" {
-            if words.last().is_some_and(|w| w.starts_with('-')) {
+            if words.last().is_some_and(|w| w.starts_with('-') && !crate::session::skips(bin, w)) {
                 words.pop();
             }
         } else {
@@ -216,6 +217,9 @@ mod tests {
     fn an_empty_prompt_removes_the_prompt_and_its_flag() {
         assert_eq!(command_line("claude {prompt}", ""), "claude");
         assert_eq!(command_line("gemini -i {prompt}", ""), "gemini");
+        assert_eq!(command_line("gemini --yolo -i {prompt}", ""), "gemini --yolo");
+        let skip = "/opt/claude --dangerously-skip-permissions";
+        assert_eq!(command_line(&format!("{skip} {{prompt}}"), ""), skip);
         assert_eq!(command_line("opencode --prompt {prompt}", ""), "opencode");
         assert_eq!(command_line("claude --model opus {prompt}", ""), "claude --model opus");
         assert_eq!(command_line("claude {prompt}", "fix it"), "claude 'fix it'");

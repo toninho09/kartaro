@@ -25,6 +25,26 @@ impl Config {
         }
     }
 
+    /// Sets if `bin` runs without permission questions (P-79). The saved commands do not change.
+    pub fn set_skip_permissions(&mut self, bin: &str, skip: bool) {
+        self.skip_permissions.retain(|b| b != bin);
+        if skip {
+            self.skip_permissions.push(bin.to_string());
+        }
+    }
+
+    /// `true` when a command of `bin` can take the option that skips the permissions (P-79).
+    pub fn can_skip_permissions(&self, bin: &str) -> bool {
+        [RunMode::Kartaro, RunMode::Headless]
+            .into_iter()
+            .any(|mode| session::with_skip(bin, &self.template(bin, mode)).is_some())
+    }
+
+    /// `true` when the command of `bin` in `mode` has the option that skips the permissions.
+    pub fn skips_permissions(&self, bin: &str, mode: RunMode) -> bool {
+        self.command_for(bin, mode).split(' ').any(|w| session::skips(bin, w))
+    }
+
     /// Looks for the known CLIs in the folders of `path` (P-74).
     pub fn find_agents(&mut self, path: &str) {
         let missing = RUN_AGENTS.iter().filter(|(bin, _)| connect::find_on_path(bin, path).is_none());
@@ -143,8 +163,18 @@ impl Config {
         }
     }
 
-    /// The command template of `bin` in `mode`: the saved text, or the default (G-86).
+    /// The command template of `bin` in `mode` (G-86), with the option that skips the permissions
+    /// when the human selected it (P-79).
     pub fn command_for(&self, bin: &str, mode: RunMode) -> String {
+        let template = self.template(bin, mode);
+        if !self.skip_permissions.iter().any(|b| b == bin) {
+            return template;
+        }
+        session::with_skip(bin, &template).unwrap_or(template)
+    }
+
+    /// The saved text of the command, or the default.
+    fn template(&self, bin: &str, mode: RunMode) -> String {
         let saved = self.agent_commands.get(bin).map(|c| match mode {
             RunMode::Terminal | RunMode::Kartaro => c.terminal.trim(),
             RunMode::Headless => c.headless.trim(),

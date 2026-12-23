@@ -261,3 +261,29 @@ fn find_gives_an_id_only_when_it_is_sure() {
     drop((db, summaries));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_skip_option_stays_with_the_other_arguments() {
+    use RunMode::{Headless, Kartaro};
+    let skip = |agent, mode| with_skip(agent, &default_command(agent, mode)).unwrap();
+    let resume = |agent, mode| resume_command(agent, &skip(agent, mode), mode, "ID").unwrap();
+    assert_eq!(resume("claude", Headless), "claude --resume ID --dangerously-skip-permissions -p {prompt}");
+    assert_eq!(resume("commandcode", Headless), "commandcode --resume ID --yolo -p {prompt}");
+    let codex = "codex exec --dangerously-bypass-approvals-and-sandbox resume ID {prompt}";
+    assert_eq!(resume("codex", Headless), codex);
+    assert_eq!(resume("opencode", Headless), "opencode run --session ID --auto {prompt}");
+
+    let choice = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
+    let command = with_options(&skip("claude", Headless), &choice).unwrap();
+    assert_eq!(command, "claude --model opus --dangerously-skip-permissions -p {prompt}");
+
+    // The small terminal of OpenCode 2 does not have the option.
+    assert_eq!(opencode_2_resume(&resume("opencode", Kartaro)), "opencode mini --session ID --prompt {prompt}");
+    let mini = opencode_2("opencode --model a/b --auto --prompt {prompt}").unwrap();
+    assert_eq!(mini, "opencode mini --model a/b --prompt {prompt}");
+    assert_eq!(with_skip("opencode", &mini), None);
+    assert_eq!(
+        opencode_2("opencode run --model a/b --auto {prompt}").unwrap(),
+        "opencode run --model a/b --auto {prompt}"
+    );
+}

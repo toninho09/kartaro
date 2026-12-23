@@ -503,3 +503,10 @@
 - **Decision**: Command Code is an agent of Kartaro, with the binary `commandcode`. Its short name `cmd` is the shell of Windows. The CLI selects the ID of a conversation, so Kartaro looks for it in `~/.commandcode/projects`, and continues it with `--resume`. The headless command is `commandcode -p {prompt}`, without `--yolo`. A usage limit is for the model, because the CLI also has daily limits for one model.
 - **Reason**: Request of the human (2026-12-23). `--yolo` permits all the commands: only the user can decide that, in Settings → Agents (P-46, P-75).
 - **Consequence**: With the default command, a headless run can use the tools of Kartaro, but it cannot change files or run shell commands. The guide shows the command that permits them.
+
+## P-79 — "Skip permissions" for an agent
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Settings → Agents has the checkbox "Skip permissions" for each CLI with such an option. It is off by default and applies to the terminal and headless commands, in all the projects. Kartaro adds the option when it makes the command, and the saved text does not change. Pi has no permissions, and Kartaro does not know the option of the custom agent, so they have no checkbox.
+- **Reason**: Request of the human (2026-12-23), who selected one checkbox for each agent and both modes. A user who trusts an agent does not have to know the option of its CLI. The decision stays with the human (P-46, P-75).
+- **Consequence**: The agent can run all commands with no question. `opencode mini` does not have the option: in a terminal, OpenCode 2 still asks when it has a model or a profile, or when it continues a conversation. A saved command with an option that conflicts, for example `codex -a`, does not change.

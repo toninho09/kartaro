@@ -96,7 +96,7 @@ Later, `kartaro project rename <key> <name>` changes the name (the key does not 
 
    Cursor CLI asks before it uses a tool. A headless run cannot ask, so add `"Mcp(kartaro:*)"` to `permissions.allow` in `~/.cursor/cli-config.json`, and the shell commands and folders that the agent needs.
 
-   A headless run of Command Code can use the tools of Kartaro, but it cannot change files or run shell commands. To permit them, write `commandcode -p {prompt} --yolo` in Settings → Agents → "Headless". This option permits all the commands.
+   A headless run of Command Code can use the tools of Kartaro, but it cannot change files or run shell commands. To permit them, select "Skip permissions" for `commandcode` in Settings → Agents. This option permits all the commands.
 
 3. Or use the GUI: Settings → Agents shows each CLI, its path and its state (`Connected`, `Not connected` or `Unknown`). "Connect" runs the same command. When the CLI is not on the `PATH`, "Copy command" copies the command.
 4. Start the agent in the folder of the repository. The agent starts `kartaro mcp` on stdio.
@@ -217,7 +217,7 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 
 To change the text that the agents get, for all the projects, open Settings → Prompts.
 
-A headless agent cannot ask you for permissions. For Claude Code, click "Permit" in the note of the headless stage. For another agent, set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". The command for Claude Code is `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
+A headless agent cannot ask you for permissions. For Claude Code, click "Permit" in the note of the headless stage. For another agent, set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". If you trust an agent, select "Skip permissions" in its row: it then changes files and runs all commands without a question, in all the projects. The command for Claude Code is `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
 
 After "Run agent", the task shows "Conversation". "Show terminal" goes to the agent that still runs. After its end, "Continue" opens the same conversation in a terminal in Kartaro. When an agent of the workflow stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Continue": the agent keeps its conversation. "Start over" gives it a new conversation. Some agents have only "Try again". To start an agent again for a card without a move, for example after an error or for a new review, right click the card and click "Send to author" or "Send to reviewer". This starts a new conversation. The card and the view "Agents" show the time, the tokens and the cost. The tab "Costs" of a project shows the total of all its agents, by day, agent, plan and card. Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
 

@@ -20,7 +20,9 @@ use crate::theme::px;
 /// The result text of a registration command that runs.
 const RUNNING: &str = "Running…";
 /// The width of the agent name at the start of a row.
-const NAME_W: f32 = 96.;
+const NAME_W: f32 = 124.;
+/// The width of the column "Skip permissions".
+const SKIP_W: f32 = 108.;
 
 /// One row of Settings → Agents (G-40).
 pub(in crate::app) struct AgentRow {
@@ -137,6 +139,7 @@ impl KartaroApp {
                 .child(div().w(px(NAME_W)).flex_none())
                 .child(column("In a terminal and in Kartaro"))
                 .child(column("Headless"))
+                .child(div().w(px(SKIP_W)).flex_none().text_xs().text_color(muted).child("Skip permissions"))
                 .child(div().w(buttons_w).flex_none()),
         );
         for (i, (bin, terminal, headless)) in self.command_inputs.iter().enumerate() {
@@ -150,6 +153,16 @@ impl KartaroApp {
                     this.save_config(cx);
                     cx.notify();
                 }));
+            let skip_bin = bin.clone();
+            let skip = self.config.can_skip_permissions(&bin).then(|| {
+                Checkbox::new(("skip-permissions", i)).checked(self.config.skip_permissions.contains(&bin)).on_click(
+                    cx.listener(move |this, checked: &bool, _, cx| {
+                        this.config.set_skip_permissions(&skip_bin, *checked);
+                        this.save_config(cx);
+                        cx.notify();
+                    }),
+                )
+            });
             commands =
                 commands.child(
                     h_flex()
@@ -158,6 +171,7 @@ impl KartaroApp {
                         .child(div().w(px(NAME_W)).flex_none().child(show))
                         .child(div().flex_1().min_w_0().child(Input::new(terminal)))
                         .child(div().flex_1().min_w_0().child(Input::new(headless)))
+                        .child(div().w(px(SKIP_W)).flex_none().children(skip))
                         .child(
                             h_flex()
                                 .w(buttons_w)
@@ -192,6 +206,10 @@ impl KartaroApp {
                 Some(v_flex()
                     .child(hint(
                         "The commands of \"Run agent\". {prompt} becomes the prompt of the agent. {agent}, {model} and {effort} become the selected options. An empty field uses the default. Clear a checkbox to hide the agent in the menus and the commands.",
+                        cx,
+                    ))
+                    .child(hint(
+                        "\"Skip permissions\": the agent changes files and runs all commands without a question, in all the projects. Select it only for an agent that you trust.",
                         cx,
                     ))
                     .child(commands)

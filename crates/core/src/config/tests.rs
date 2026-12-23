@@ -388,3 +388,56 @@ fn load_save_and_bad_file() {
 fn unique() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
 }
+
+#[test]
+fn a_trusted_agent_runs_without_permission_questions() {
+    use RunMode::{Headless, Kartaro, Terminal};
+    let mut cfg = Config::default();
+    for (bin, _) in RUN_AGENTS {
+        assert_eq!(cfg.command_for(bin, Headless), default_command(bin, Headless));
+        assert_eq!(cfg.can_skip_permissions(bin), bin != "pi");
+        cfg.set_skip_permissions(bin, true);
+    }
+    for (bin, terminal, headless) in [
+        (
+            "claude",
+            "claude --dangerously-skip-permissions {prompt}",
+            "claude --dangerously-skip-permissions -p {prompt}",
+        ),
+        (
+            "codex",
+            "codex --dangerously-bypass-approvals-and-sandbox {prompt}",
+            "codex exec --dangerously-bypass-approvals-and-sandbox {prompt}",
+        ),
+        ("agy", "agy --dangerously-skip-permissions -i {prompt}", "agy --dangerously-skip-permissions -p {prompt}"),
+        ("gemini", "gemini --yolo -i {prompt}", "gemini --yolo -p {prompt}"),
+        ("opencode", "opencode --auto --prompt {prompt}", "opencode run --auto {prompt}"),
+        ("pi", "pi {prompt}", "pi -p {prompt}"),
+        ("cursor-agent", "cursor-agent --force {prompt}", "cursor-agent --force -p --trust {prompt}"),
+        ("commandcode", "commandcode --yolo {prompt}", "commandcode --yolo -p {prompt}"),
+    ] {
+        assert_eq!(cfg.command_for(bin, Terminal), terminal);
+        assert_eq!(cfg.command_for(bin, Kartaro), terminal);
+        assert_eq!(cfg.command_for(bin, Headless), headless);
+        assert_eq!(cfg.skips_permissions(bin, Headless), bin != "pi");
+    }
+    assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+
+    // The saved text stays, so the command comes back without the check.
+    cfg.permit_headless("claude");
+    let saved = cfg.agent_commands["claude"].headless.clone();
+    assert!(
+        cfg.command_for("claude", Headless).starts_with("claude --dangerously-skip-permissions -p {prompt} --allowed")
+    );
+    cfg.set_skip_permissions("claude", false);
+    assert_eq!(cfg.command_for("claude", Headless), saved);
+
+    // An option of the user with the same result stays alone. A conflict or another program gets no option.
+    for text in ["codex exec --yolo {prompt}", "codex -a never exec {prompt}", "env A=1 codex exec {prompt}"] {
+        cfg.agent_commands.insert("codex".into(), AgentCommands { headless: text.into(), ..Default::default() });
+        assert_eq!(cfg.command_for("codex", Headless), text);
+        assert_eq!(cfg.skips_permissions("codex", Headless), text.contains("--yolo"));
+    }
+    assert!(!cfg.can_skip_permissions("aider"));
+    assert!(!toml::to_string(&Config::default()).unwrap().contains("skip_permissions"));
+}

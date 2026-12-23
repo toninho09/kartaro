@@ -250,11 +250,18 @@ impl KartaroApp {
         Some(banner(Icon::new(Lucide::Rocket), text, button, accent))
     }
 
-    /// The note of a headless stage. Kartaro can propose a command for some CLIs (P-75).
-    fn permissions_banner(&self, kind: RuleKind, cx: &mut Context<Self>) -> AnyElement {
+    /// The note of a headless stage. Kartaro can propose a command for some CLIs (P-75). An agent that
+    /// skips the permissions needs no note (P-79).
+    fn permissions_banner(&self, kind: RuleKind, cx: &mut Context<Self>) -> Option<AnyElement> {
         let wf = &self.workflow_form.saved;
         let agent = self.config.resolve(wf.rule(wf.agent_rule(kind)).choice.clone(), RunMode::Headless).agent;
+        if self.config.skips_permissions(&agent, RunMode::Headless) {
+            return None;
+        }
         let mut text = "A headless agent cannot ask for permissions. Its command must permit file changes.".to_string();
+        if self.config.can_skip_permissions(&agent) {
+            text += " If you trust it, select \"Skip permissions\" in Agents settings.";
+        }
         let mut buttons = h_flex().gap_2();
         if self.config.proposed_headless(&agent).is_some() {
             text += &format!(
@@ -272,7 +279,7 @@ impl KartaroApp {
         }
         let open = Button::new("open-agents").label("Open Agents settings").ghost().small();
         let open = open.on_click(cx.listener(|this, _, window, cx| this.open_settings_agents(window, cx)));
-        banner(IconName::TriangleAlert.into(), text, buttons.child(open), theme::question_color())
+        Some(banner(IconName::TriangleAlert.into(), text, buttons.child(open), theme::question_color()))
     }
 
     /// Empties the fields of a new route.
@@ -550,7 +557,7 @@ impl KartaroApp {
                 )));
             banner(Icon::new(stage_icon(kind)), ready_text(count), buttons, accent)
         });
-        let permissions = rule.headless.then(|| self.permissions_banner(kind, cx));
+        let permissions = rule.headless.then(|| self.permissions_banner(kind, cx)).flatten();
 
         let t = cx.theme();
         v_flex()

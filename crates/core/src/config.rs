@@ -57,6 +57,7 @@ impl Default for Config {
             custom_agent: String::new(),
             default_agent: String::new(),
             hidden_agents: Vec::new(),
+            skip_permissions: Vec::new(),
             missing_agents: Vec::new(),
             stop_grace_s: default_stop_grace_s(),
             quiet_minutes: default_quiet_minutes(),
@@ -86,6 +87,9 @@ pub struct Config {
     /// The binaries of the agents that the lists and the commands of the board do not show (G-104).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_agents: Vec<String>,
+    /// The binaries of the agents that run without permission questions (P-79). Only the human adds one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip_permissions: Vec<String>,
     /// The known CLIs that are not on the `PATH` (P-74). `find_agents` fills it. The file does not have it.
     #[serde(skip)]
     pub missing_agents: Vec<String>,

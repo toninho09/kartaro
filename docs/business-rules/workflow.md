@@ -153,6 +153,22 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - When the CLI cannot take an effort in the mode of the run, the run starts without it.
 - A command can have the fields `{agent}`, `{model}` and `{effort}`. A custom agent needs them. A field without a value, or a value that the command cannot take, stops the run with the reason.
 
+<a id="skip-the-permissions"></a>
+**Skip the permissions** (P-79). `skip_permissions` in `config.toml` has the CLIs that the human trusts. `Config::command_for` adds the option of the CLI to its terminal and headless commands, in all the projects: "Run agent", the workflow, the plans, the schedules and "Continue". The list is empty by default, and only a human changes it.
+
+| CLI | Option |
+|---|---|
+| Claude Code, Antigravity CLI | `--dangerously-skip-permissions` |
+| Codex | `--dangerously-bypass-approvals-and-sandbox` |
+| OpenCode | `--auto` (the denied permissions of its config stay denied) |
+| Gemini CLI, Command Code | `--yolo` |
+| Cursor CLI | `--force` |
+| Pi, custom agent | No |
+
+- A saved command gets the option too, when it starts with the CLI. A command that has the option does not get it again.
+- A saved command with an option that conflicts does not change: `-a`, `--ask-for-approval` and `--approve-for-me` of Codex, `--approval-mode` of Gemini CLI.
+- `opencode mini` does not have the option. OpenCode 2 thus asks for permissions in a terminal when the command has a profile or a model, and when it continues a conversation.
+
 **Use** (P-40). `crates/core/src/usage.rs` reads the tokens and the cost of a conversation when its process ends, or when the card is done and the CLI stays open. The use of a planner is read after the end of all the processes of its terminal.
 
 | CLI | Tokens | Cost |

@@ -159,6 +159,8 @@ pub(crate) fn opencode_2(command: &str) -> Result<String, Error> {
         && words.iter().any(|w| matches!(w.as_str(), "--agent" | "--model" | "-m") || w.starts_with("--model="))
     {
         words.insert(1, "mini".into());
+        // `opencode mini` does not have this option, so it asks for permissions (P-79).
+        words.retain(|w| !skips("opencode", w));
     }
     Ok(words.join(" "))
 }
@@ -185,6 +187,55 @@ fn cursor_effort(command: &str) -> Result<String, Error> {
     Ok(words.join(" "))
 }
 
+/// The options that skip the permissions of the CLI (P-79). Kartaro adds the first one. The others
+/// have the same result. Pi has no permissions.
+fn skip_arguments(agent: &str) -> &'static [&'static str] {
+    match agent {
+        "claude" | "agy" => &["--dangerously-skip-permissions"],
+        "codex" => &["--dangerously-bypass-approvals-and-sandbox", "--yolo"],
+        "opencode" => &["--auto"],
+        "gemini" => &["--yolo", "-y"],
+        "cursor-agent" => &["--force", "-f", "--yolo"],
+        "commandcode" => &["--yolo", "--dangerously-skip-permissions"],
+        _ => &[],
+    }
+}
+
+/// `true` when `word` is an option that skips the permissions of the CLI.
+pub(crate) fn skips(agent: &str, word: &str) -> bool {
+    skip_arguments(agent).contains(&word)
+}
+
+/// The command with the option that skips the permissions (P-79). `None`: the command cannot take it.
+pub(crate) fn with_skip(agent: &str, command: &str) -> Option<String> {
+    let argument = skip_arguments(agent).first()?;
+    let mut words: Vec<&str> = command.trim().split(' ').collect();
+    if Path::new(words[0]).file_name()? != agent {
+        return None;
+    }
+    if words.iter().any(|w| skips(agent, w)) {
+        return Some(words.join(" "));
+    }
+    // The CLI stops when the command has one of these options too.
+    let conflicts: &[&str] = match agent {
+        "codex" => &["-a", "--ask-for-approval", "--approve-for-me"],
+        "gemini" => &["--approval-mode"],
+        // The small terminal of OpenCode does not have the option.
+        "opencode" => &["mini"],
+        _ => &[],
+    };
+    if words.iter().any(|w| conflicts.contains(&w.split('=').next().unwrap_or(w))) {
+        return None;
+    }
+    words.insert(options_start(&words), argument);
+    Some(words.join(" "))
+}
+
+/// The index of the first option. A subcommand has its own options.
+fn options_start(words: &[&str]) -> usize {
+    if words.get(1).is_some_and(|w| matches!(*w, "run" | "exec")) { 2 } else { 1 }
+}
+
 /// The command with `argument` and its quoted value.
 fn with_argument(command: &str, argument: &str, value: &str) -> String {
     let mut words: Vec<&str> = command.split(' ').collect();
@@ -195,8 +246,7 @@ fn with_argument(command: &str, argument: &str, value: &str) -> String {
     } else if let Some(i) = words.iter().position(|w| *w == argument || argument == "--model" && *w == "-m") {
         words.splice(i + 1..words.len().min(i + 2), [value]);
     } else {
-        // The subcommand has its own options.
-        let at = if words.get(1).is_some_and(|w| matches!(*w, "run" | "exec")) { 2 } else { 1 };
+        let at = options_start(&words);
         let new = if argument == CODEX_EFFORT { ["-c", &joined] } else { [argument, value] };
         words.splice(at..at, new);
     }
@@ -257,7 +307,12 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
 /// OpenCode 2 has no `run -i`. Its small terminal continues a conversation and sends the prompt.
 fn opencode_2_resume(command: &str) -> String {
     let mini = command.replacen(" run -i --session ", " mini --session ", 1);
-    if mini == command { mini } else { mini.replacen("{prompt}", "--prompt {prompt}", 1) }
+    if mini == command {
+        return mini;
+    }
+    // `opencode mini` does not have the option that skips the permissions (P-79).
+    let words: Vec<&str> = mini.split(' ').filter(|w| !skips("opencode", w)).collect();
+    words.join(" ").replacen("{prompt}", "--prompt {prompt}", 1)
 }
 
 /// A random UUID (version 4).
