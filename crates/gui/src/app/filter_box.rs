@@ -5,6 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Focusable, Keystroke, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::journal::OrLog;
 use kartaro_core::{RunState, Status};
 
 use crate::theme;
@@ -69,9 +70,11 @@ impl KartaroApp {
     /// The values for a suggestion prefix. `None` = no suggestions for the prefix.
     pub(super) fn suggestion_values(&self, prefix: &str) -> Option<Vec<String>> {
         match prefix {
-            "tag" => self.svc.tags(self.suggestion_project_id()).ok(),
-            "owner" => self.svc.owners(self.suggestion_project_id()).ok(),
-            "project" => self.svc.list_projects().ok().map(|ps| ps.into_iter().map(|p| p.key).collect()),
+            "tag" => self.svc.tags(self.suggestion_project_id()).or_log("read.tags"),
+            "owner" => self.svc.owners(self.suggestion_project_id()).or_log("read.owners"),
+            "project" => {
+                self.svc.list_projects().or_log("read.list_projects").map(|ps| ps.into_iter().map(|p| p.key).collect())
+            }
             "status" => Some(Status::ALL.iter().map(|s| s.as_str().to_string()).collect()),
             "priority" => Some(vec!["P0".into(), "P1".into(), "P2".into(), "P3".into()]),
             "is" => Some(vec!["waiting".into(), "human".into(), "open".into(), "finished".into()]),

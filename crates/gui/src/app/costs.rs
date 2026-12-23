@@ -5,8 +5,9 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div, relative};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::journal::OrLog;
 use kartaro_core::schedule::{Date, add_days, add_months, local_date, local_zone};
-use kartaro_core::{PlanState, ProjectCosts, Spent, now, usage};
+use kartaro_core::{AgentQuality, PlanState, ProjectCosts, Spent, now, usage};
 
 use super::plan::PlanTab;
 use super::{KartaroApp, Scope, tooltip_text};
@@ -22,15 +23,31 @@ pub(super) struct CostsView {
     /// The index in `RANGES`.
     range: usize,
     costs: ProjectCosts,
+    quality: Vec<AgentQuality>,
+    /// The quality of the cards with this tag only. Empty = all the cards.
+    tag: String,
+    /// The tags of the project.
+    tags: Vec<String>,
     /// The columns of the chart: the day or the month, and its use.
     bars: Vec<(String, Spent)>,
 }
 
 impl Default for CostsView {
     fn default() -> Self {
-        Self { open: None, range: 1, costs: ProjectCosts::default(), bars: Vec::new() }
+        Self {
+            open: None,
+            range: 1,
+            costs: ProjectCosts::default(),
+            quality: Vec::new(),
+            tag: String::new(),
+            tags: Vec::new(),
+            bars: Vec::new(),
+        }
     }
 }
+
+/// The height of the cost chart.
+const CHART_H: f32 = 110.;
 
 /// One column for each day of the last `days` days, or for each month from the first use.
 fn bars(used: &[(Date, Spent)], days: Option<i64>, today: Date) -> Vec<(String, Spent)> {
@@ -67,6 +84,7 @@ impl KartaroApp {
         self.plans_view = None;
         self.leave_schedules();
         self.costs.open = Some(project);
+        self.costs.tag.clear();
         // The board and its selection are not on the screen.
         self.selection.clear();
         self.reload_costs();
@@ -85,7 +103,11 @@ impl KartaroApp {
         let Some(key) = self.project().map(|p| p.key.clone()) else { return };
         let (tz, now, days) = (local_zone(), now(), RANGES[self.costs.range].1);
         let since = days.map(|days| usage::since_days(days, now, &tz));
-        self.costs.costs = self.svc.project_costs(&key, since, &tz).unwrap_or_default();
+        self.costs.costs = self.svc.project_costs(&key, since, &tz).or_log("read.project_costs").unwrap_or_default();
+        let tag = Some(self.costs.tag.as_str()).filter(|t| !t.is_empty());
+        self.costs.quality = self.svc.project_quality(&key, since, tag).or_log("read.quality").unwrap_or_default();
+        let project = self.project().map(|p| p.id);
+        self.costs.tags = self.svc.tags(project).or_log("read.tags").unwrap_or_default();
         self.costs.bars = bars(&self.costs.costs.days, days, local_date(now, &tz));
     }
 
@@ -209,9 +231,76 @@ impl KartaroApp {
             let title = div().px_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(name);
             list.push(v_flex().flex_none().gap_2().child(title).child(group(rows, cx)).into_any_element());
         }
+        // After the total, the sources and the agents.
+        let place = list.len().min(3);
+        list.splice(place..place, self.quality_section(cx));
         let note = "The cost is what the CLI reports; with a subscription it is not a bill. + means that some numbers are missing. A plan includes its cards, so do not add the two lists. A conversation counts on the day of its start.";
         list.push(div().px_1().text_xs().text_color(muted).child(note).into_any_element());
         list
+    }
+
+    /// The quality of each agent and model (P-66). `None`: no approved card in this time.
+    fn quality_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = &self.costs;
+        if view.quality.is_empty() && view.tag.is_empty() {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
+        let mut rows: Vec<_> = view
+            .quality
+            .iter()
+            .map(|q| {
+                let model = if q.model.is_empty() { "default model".to_string() } else { q.model.clone() };
+                h_flex()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().truncate().child(format!("{} · {model}", q.agent)))
+                            .child(div().text_xs().text_color(muted).truncate().child(q.text())),
+                    )
+                    .child(div().flex_none().text_sm().children(q.card_cost()))
+                    .into_any_element()
+            })
+            .collect();
+        if rows.is_empty() {
+            let text = "No approved card with this tag in this time";
+            rows.push(div().px_3().py_2().text_sm().text_color(muted).child(text).into_any_element());
+        }
+        let all = "All tags".to_string();
+        let label = if view.tag.is_empty() { all.clone() } else { view.tag.clone() };
+        let options = std::iter::once((all, String::new())).chain(view.tags.iter().map(|t| (t.clone(), t.clone())));
+        let menu = super::merge::option_menu(
+            "quality-tag",
+            Lucide::Tag,
+            label,
+            options.collect(),
+            view.tag.clone(),
+            |this, tag, _, cx| {
+                this.costs.tag = tag;
+                this.reload_costs();
+                cx.notify();
+            },
+            cx,
+        );
+        let title = h_flex()
+            .px_1()
+            .justify_between()
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Quality"))
+            .child(menu);
+        let note = "The cards that went from Review to Done. A card belongs to its last author. The cost has all its agents, with the reviewer. Deleted cards do not count.";
+        Some(
+            v_flex()
+                .flex_none()
+                .gap_2()
+                .child(title)
+                .child(group(rows, cx))
+                .child(div().px_1().text_xs().text_color(muted).child(note))
+                .into_any_element(),
+        )
     }
 
     /// The cost of each day or month.
@@ -250,19 +339,52 @@ impl KartaroApp {
         });
         let ends = [bars.first(), bars.last().filter(|_| bars.len() > 1)];
         let labels = ends.into_iter().flatten().map(|(label, _)| div().child(label.clone()));
-        v_flex()
+        // The largest cost and its half, with a line across the chart (G-133).
+        let border = cx.theme().border;
+        let line = |part: f32| div().absolute().left_0().right_0().top(relative(part)).h(px(1.)).bg(border);
+        let scale = |part: f32, cost: f64| {
+            div()
+                .absolute()
+                .right_0()
+                .top(px(CHART_H * part - 8.))
+                .text_xs()
+                .text_color(muted)
+                .child(format!("${cost:.2}"))
+        };
+        let known = max > f64::MIN_POSITIVE;
+        h_flex()
             .pt_3()
-            .gap_1()
+            .items_start()
+            .gap_2()
+            .when(known, |d| {
+                d.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(px(52.))
+                        .h(px(CHART_H))
+                        .child(scale(0., max))
+                        .child(scale(0.5, max / 2.)),
+                )
+            })
             .child(
-                h_flex()
-                    .h(px(110.))
-                    .items_end()
-                    .gap(px(2.))
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .children(columns),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .relative()
+                            .h(px(CHART_H))
+                            .items_end()
+                            .gap(px(2.))
+                            .border_b_1()
+                            .border_color(border)
+                            .when(known, |d| d.child(line(0.)).child(line(0.5)))
+                            .children(columns),
+                    )
+                    .child(h_flex().justify_between().text_xs().text_color(muted).children(labels)),
             )
-            .child(h_flex().justify_between().text_xs().text_color(muted).children(labels))
             .into_any_element()
     }
 

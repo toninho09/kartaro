@@ -1,0 +1,223 @@
+//! The agent CLIs: their commands, prompts and defaults.
+
+use super::*;
+
+impl Config {
+    /// Removes the custom agent and its commands (G-97). The commands of a known agent stay.
+    pub fn remove_custom_agent(&mut self) {
+        let custom = std::mem::take(&mut self.custom_agent);
+        let custom = custom.trim();
+        if !RUN_AGENTS.iter().any(|(bin, _)| *bin == custom) {
+            self.agent_commands.remove(custom);
+            self.agent_defaults.remove(custom);
+            if self.default_agent == custom {
+                self.default_agent.clear();
+            }
+            self.show_agent(custom, true);
+        }
+    }
+
+    /// Shows or hides an agent in the lists and the commands (G-104).
+    pub fn show_agent(&mut self, bin: &str, show: bool) {
+        self.hidden_agents.retain(|b| b != bin);
+        if !show {
+            self.hidden_agents.push(bin.to_string());
+        }
+    }
+
+    /// The agents that the lists and the commands show: `all_agents` without the hidden ones (G-104).
+    pub fn run_agents(&self) -> Vec<(String, String)> {
+        self.all_agents().into_iter().filter(|(bin, _)| !self.hidden_agents.contains(bin)).collect()
+    }
+
+    /// The agents of "Run agent": `RUN_AGENTS`, then the custom agent when it is set (G-89).
+    /// The custom agent has its binary as its name.
+    pub fn all_agents(&self) -> Vec<(String, String)> {
+        let mut agents: Vec<(String, String)> =
+            RUN_AGENTS.iter().map(|(bin, name)| (bin.to_string(), name.to_string())).collect();
+        let custom = self.custom_agent.trim();
+        if !custom.is_empty() && !agents.iter().any(|(bin, _)| bin == custom) {
+            agents.push((custom.to_string(), custom.to_string()));
+        }
+        agents
+    }
+
+    /// The default prompt `kind`: the text of the user, or the text of Kartaro (G-112).
+    pub fn prompt(&self, kind: PromptKind) -> &str {
+        self.prompts.get(kind.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or(kind.builtin())
+    }
+
+    /// Changes the default prompt `kind`. An empty text, or the text of Kartaro, removes the change.
+    pub fn set_prompt(&mut self, kind: PromptKind, text: &str) -> Result<(), Error> {
+        let text = text.trim();
+        if text.is_empty() || text == kind.builtin() {
+            self.prompts.remove(kind.as_str());
+            return Ok(());
+        }
+        if let Some(field) = kind.required().iter().find(|f| !text.contains(**f)) {
+            return Err(Error::Invalid(format!("the prompt needs {field}")));
+        }
+        self.prompts.insert(kind.as_str().into(), text.into());
+        Ok(())
+    }
+
+    /// The prompt template for `agent`: the saved text, or the default when it is missing or empty.
+    pub fn prompt_for(&self, agent: &str) -> String {
+        self.agent_prompts
+            .get(agent)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(self.prompt(PromptKind::Task))
+            .to_string()
+    }
+
+    /// The CLI that works when the user selects no other one (P-44). A hidden agent does not count.
+    pub fn default_agent(&self) -> String {
+        let agents = self.run_agents();
+        let saved = agents.iter().find(|(bin, _)| *bin == self.default_agent);
+        saved.or(agents.first()).map_or_else(|| RUN_AGENTS[0].0.to_string(), |(bin, _)| bin.clone())
+    }
+
+    /// Fills the empty parts of `choice` with the defaults (P-44). An agent profile can have its own
+    /// model, so a selected profile gets no default. The default profile is only for a choice with no
+    /// options. An effort that the CLI cannot take in `mode` goes away.
+    pub fn resolve(&self, mut choice: AgentChoice, mode: RunMode) -> AgentChoice {
+        if choice.agent.is_empty() {
+            choice.agent = self.default_agent();
+        }
+        if let Some(d) = self.agent_defaults.get(&choice.agent).filter(|_| choice.profile.is_empty()) {
+            if choice.model.is_empty() && choice.effort.is_empty() {
+                choice.profile = d.profile.clone();
+            }
+            for (value, default) in [(&mut choice.model, &d.model), (&mut choice.effort, &d.effort)] {
+                if value.is_empty() {
+                    *value = default.clone();
+                }
+            }
+        }
+        let known = RUN_AGENTS.iter().any(|(bin, _)| *bin == choice.agent);
+        if known && !self.takes(&choice.agent, AgentOption::Effort, Some(mode)) {
+            choice.effort.clear();
+        }
+        choice
+    }
+
+    /// `true` when `bin` can take the option: Kartaro knows its argument, or the command of the user
+    /// has the field of the option. `None` = in one of the modes.
+    pub fn takes(&self, bin: &str, option: AgentOption, mode: Option<RunMode>) -> bool {
+        let modes = mode.map_or(vec![RunMode::Kartaro, RunMode::Headless], |m| vec![m]);
+        modes.into_iter().any(|mode| {
+            let command = self.command_for(bin, mode);
+            command.contains(option.field()) || session::argument(bin, &command, option).is_some()
+        })
+    }
+
+    /// The command template of `bin` in `mode`: the saved text, or the default (G-86).
+    pub fn command_for(&self, bin: &str, mode: RunMode) -> String {
+        let saved = self.agent_commands.get(bin).map(|c| match mode {
+            RunMode::Terminal | RunMode::Kartaro => c.terminal.trim(),
+            RunMode::Headless => c.headless.trim(),
+        });
+        match saved {
+            Some(text) if !text.is_empty() => text.to_string(),
+            _ => default_command(bin, mode),
+        }
+    }
+}
+
+/// The options of one agent CLI when the user selects nothing else (P-44). An empty text: the CLI decides.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentDefaults {
+    pub profile: String,
+    pub model: String,
+    pub effort: String,
+    /// The models that the lists show for the custom agent. Kartaro cannot ask its CLI.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+}
+
+/// An option of an agent CLI (P-44).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentOption {
+    Profile,
+    Model,
+    Effort,
+}
+
+impl AgentOption {
+    /// The field of a command template. Kartaro puts the value there.
+    pub fn field(self) -> &'static str {
+        match self {
+            AgentOption::Profile => "{agent}",
+            AgentOption::Model => "{model}",
+            AgentOption::Effort => "{effort}",
+        }
+    }
+}
+
+/// The command templates of one agent CLI (G-86). `{prompt}` becomes the quoted prompt.
+/// An empty text gives the default command.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentCommands {
+    #[serde(default)]
+    pub terminal: String,
+    #[serde(default)]
+    pub headless: String,
+}
+
+/// The mode of "Run agent" (G-86).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunMode {
+    /// The agent runs in a terminal window, and the user can talk to it.
+    Terminal,
+    /// The agent runs with no window. Its output goes to a log file.
+    Headless,
+    /// The agent runs in a terminal in the Kartaro window (G-87). It uses the terminal command.
+    Kartaro,
+}
+
+impl RunMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunMode::Terminal => "terminal",
+            RunMode::Headless => "headless",
+            RunMode::Kartaro => "kartaro",
+        }
+    }
+}
+
+/// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
+pub const RUN_AGENTS: [(&str, &str); 7] = [
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("agy", "Antigravity CLI"),
+    ("gemini", "Gemini CLI"),
+    ("opencode", "OpenCode"),
+    ("pi", "Pi"),
+    ("cursor-agent", "Cursor CLI"),
+];
+
+/// The default command of `bin` in `mode` (G-86). An unknown CLI gets `<bin> {prompt}`.
+pub fn default_command(bin: &str, mode: RunMode) -> String {
+    let text = match (bin, mode) {
+        ("claude", RunMode::Headless) => "claude -p {prompt}",
+        ("codex", RunMode::Headless) => "codex exec {prompt}",
+        ("agy", RunMode::Terminal | RunMode::Kartaro) => "agy -i {prompt}",
+        ("agy", RunMode::Headless) => "agy -p {prompt}",
+        ("gemini", RunMode::Terminal | RunMode::Kartaro) => "gemini -i {prompt}",
+        ("gemini", RunMode::Headless) => "gemini -p {prompt}",
+        ("opencode", RunMode::Terminal | RunMode::Kartaro) => "opencode --prompt {prompt}",
+        ("opencode", RunMode::Headless) => "opencode run {prompt}",
+        ("pi", RunMode::Headless) => "pi -p {prompt}",
+        // Without `--trust`, a headless run stops in each new folder, for example a worktree (P-46).
+        ("cursor-agent", RunMode::Headless) => "cursor-agent -p --trust {prompt}",
+        _ => return format!("{bin} {{prompt}}"),
+    };
+    text.to_string()
+}
+
+/// Replaces `{ref}` with the task reference in a prompt (G-46).
+pub fn fill_prompt(template: &str, reference: &str) -> String {
+    template.replace("{ref}", reference)
+}

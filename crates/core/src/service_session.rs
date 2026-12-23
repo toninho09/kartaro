@@ -3,7 +3,9 @@
 use super::*;
 use crate::schedule::{hour_start, local_date, local_zone};
 use crate::session::{AgentSession, SessionOwner};
-use crate::usage::{AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent, TOP_CARDS, Usage, by_cost};
+use crate::usage::{
+    AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent, TOP_CARDS, Usage, by_cost,
+};
 use crate::workflow::Workflow;
 use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
@@ -78,6 +80,16 @@ pub(super) fn close_sessions(tx: &Transaction, owner: SessionOwner) -> Result<()
 pub(super) fn save_limit(tx: &Transaction, agent: &str, until: i64) -> Result<(), Error> {
     tx.execute("INSERT OR REPLACE INTO agent_limits (agent, until) VALUES (?1, ?2)", params![agent, until])?;
     Ok(())
+}
+
+/// The last conversation of an author of the card: a run that is not a review, or "Run agent".
+pub(super) fn author_session(conn: &Connection, task_id: i64) -> Result<Option<AgentSession>, Error> {
+    let sql = format!(
+        "SELECT {SESSION_COLUMNS} LEFT JOIN runs r ON r.id = s.run_id \
+         WHERE (s.task_id = ?1 OR (r.task_id = ?1 AND r.rule <> 'review')) AND s.closed = 0 \
+         ORDER BY s.started_at DESC, s.id DESC LIMIT 1"
+    );
+    Ok(conn.query_row(&sql, [task_id], session_row).optional()?)
 }
 
 /// Why a card is over its budget (P-55). The count starts again at the last move by the human
@@ -170,8 +182,24 @@ impl Service {
         Ok(())
     }
 
+    /// The run `run` continues the conversation `old` of another owner (P-61). `old` keeps its use and
+    /// does not continue anymore.
+    pub(crate) fn adopt_session(&mut self, old: i64, run: i64) -> Result<(), Error> {
+        let tx = self.write()?;
+        tx.execute("UPDATE agent_sessions SET closed = 1 WHERE id = ?1", [old])?;
+        tx.execute(
+            "INSERT INTO agent_sessions (project_id, kind, run_id, agent, session, folder, created_at, started_at) \
+             SELECT project_id, ?1, ?2, agent, session, folder, ?3, ?3 FROM agent_sessions WHERE id = ?4",
+            params![CostKind::Workflow.key(), run, now(), old],
+        )?;
+        record_session(&tx, tx.last_insert_rowid())?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Saves the ID and the use of a conversation. The use replaces the old one, because it counts
-    /// from the start of the conversation. The time from the last start to `end` adds to the work
+    /// from the start of the conversation. The use of the runs before in the same conversation is not
+    /// a part of it (P-61). The time from the last start to `end` adds to the work
     /// time. A second save with the same `end` adds nothing.
     pub(crate) fn save_session(
         &mut self,
@@ -191,9 +219,15 @@ impl Service {
         }
         if let Some(u) = usage {
             tx.execute(
-                "UPDATE agent_sessions SET input = ?1, output = ?2, cache_read = ?3, cache_write = ?4, cost = ?5 \
-                 WHERE id = ?6",
-                params![u.input, u.output, u.cache_read, u.cache_write, u.cost, id],
+                "UPDATE agent_sessions SET input = MAX(0, ?1 - o.input), output = MAX(0, ?2 - o.output), \
+                 cache_read = MAX(0, ?3 - o.cache_read), cache_write = MAX(0, ?4 - o.cache_write), \
+                 cost = MAX(0, ?5 - o.cost) FROM (SELECT COALESCE(SUM(input), 0) AS input, \
+                 COALESCE(SUM(output), 0) AS output, COALESCE(SUM(cache_read), 0) AS cache_read, \
+                 COALESCE(SUM(cache_write), 0) AS cache_write, COALESCE(SUM(cost), 0) AS cost \
+                 FROM agent_sessions WHERE session = ?7 AND session <> '' AND id < ?6 \
+                 AND agent = (SELECT agent FROM agent_sessions WHERE id = ?6)) AS o \
+                 WHERE agent_sessions.id = ?6",
+                params![u.input, u.output, u.cache_read, u.cache_write, u.cost, id, session],
             )?;
         }
         if let Some(end) = end {
@@ -321,6 +355,59 @@ impl Service {
             Ok(AgentUsage { agent: r.get(9)?, cards: r.get(10)?, returned: r.get(11)?, spent: spent_row(r)? })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The conversations that started from `since` to `until`, in the projects that are not archived.
+    pub(super) fn spent_between(&self, since: i64, until: i64) -> Result<Spent, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS} FROM agent_sessions s JOIN projects p ON p.id = s.project_id \
+             WHERE p.archived = 0 AND s.created_at >= ?1 AND s.created_at < ?2"
+        ))?;
+        Ok(stmt.query_row([since, until], spent_row)?)
+    }
+
+    /// The quality of each agent and model in the cards that were approved at `since` or later (P-66). A card
+    /// belongs to the agent of its last run that is not a review. `tag`: only the cards with this tag.
+    pub fn project_quality(
+        &self,
+        key: &str,
+        since: Option<i64>,
+        tag: Option<&str>,
+    ) -> Result<Vec<AgentQuality>, Error> {
+        let project = find_project(&self.conn, key)?;
+        let costs = self.card_costs()?;
+        // `a.id` is the last approval of the card.
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id, w.agent, w.model, \
+               (SELECT COUNT(*) FROM task_changes c WHERE c.task_id = t.id AND c.field = 'status' \
+                AND c.old_value = 'review' AND c.new_value = 'todo' AND c.id < a.id), \
+               (SELECT COUNT(*) FROM work_log l WHERE l.task_id = t.id AND l.created_at <= a.created_at \
+                AND (l.body LIKE 'check failed (%' OR l.body LIKE 'check timed out after %')) \
+             FROM tasks t JOIN task_changes a ON a.id = (SELECT MAX(id) FROM task_changes WHERE task_id = t.id \
+               AND field = 'status' AND old_value = 'review' AND new_value = 'done') \
+             JOIN runs w ON w.id = (SELECT MAX(id) FROM runs WHERE task_id = t.id AND rule <> 'review' \
+               AND created_at <= a.created_at) \
+             WHERE t.project_id = ?1 AND a.created_at >= ?2 AND t.status IN ('done', 'archived') \
+               AND (?3 IS NULL OR EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = ?3))",
+        )?;
+        let mut rows = stmt.query(params![project.id, since.unwrap_or(0), tag])?;
+        let mut all: BTreeMap<(String, String), AgentQuality> = BTreeMap::new();
+        while let Some(r) = rows.next()? {
+            let (agent, model): (String, String) = (r.get(1)?, r.get(2)?);
+            let new = || AgentQuality { agent: agent.clone(), model: model.clone(), ..Default::default() };
+            let q = all.entry((agent.clone(), model.clone())).or_insert_with(new);
+            let returned: i64 = r.get(3)?;
+            q.approved += 1;
+            q.first_try += i64::from(returned == 0);
+            q.returned += returned;
+            q.failed_checks += r.get::<_, i64>(4)?;
+            if let Some(spent) = costs.get(&r.get(0)?) {
+                q.spent.add(spent);
+            }
+        }
+        let mut list: Vec<_> = all.into_values().collect();
+        list.sort_by_key(|q| std::cmp::Reverse(q.approved));
+        Ok(list)
     }
 
     /// The IDs of the conversations of `agent` that have an owner already.

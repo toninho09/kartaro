@@ -32,6 +32,9 @@ impl KartaroApp {
 
     /// Shows a toast. `error` is `true` for an error and `false` for information.
     pub(super) fn toast(&mut self, text: SharedString, error: bool, cx: &mut Context<Self>) {
+        if error {
+            kartaro_core::journal::error("board", "", &text);
+        }
         self.message_id += 1;
         let id = self.message_id;
         self.message = Some((text, error));
@@ -130,6 +133,9 @@ impl KartaroApp {
             (Some(Scope::Inbox), _) => {
                 (view_mark(IconName::Inbox.into(), theme::question_color()), "Waiting for me".into(), None)
             }
+            (Some(Scope::Review), _) => {
+                (view_mark(IconName::Eye.into(), theme::status_color(Status::Review, cx)), "To review".into(), None)
+            }
             (Some(Scope::MyTasks), _) => {
                 (view_mark(IconName::User.into(), theme::hex(theme::ACCENT)), "My tasks".into(), None)
             }
@@ -180,25 +186,35 @@ impl KartaroApp {
         let row = h_flex()
             .absolute()
             .inset_0()
+            // The controls never cover the window buttons.
+            .overflow_hidden()
             .gap_2()
             .child(mark)
             .child(
                 div()
                     .min_w_0()
                     // The filter gets smaller before the name of a project does.
-                    .when(tabs.is_some(), |d| d.flex_none().max_w(px(160.)))
+                    .when(tabs.is_some() && !self.narrow, |d| d.flex_none())
+                    .when(tabs.is_some(), |d| d.max_w(px(160.)))
                     .truncate()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
             .children(open.map(|n| {
-                div()
-                    .id("open-count")
-                    .tooltip(tooltip_text("Open cards"))
-                    .child(count_pill(n.max(0) as usize, theme.muted_foreground))
+                div().id("open-count").tooltip(tooltip_text("Open cards")).child(count_pill(
+                    n.max(0) as usize,
+                    theme.muted_foreground,
+                    cx,
+                ))
             }))
-            .children(tabs)
+            .children(tabs.map(|tabs| {
+                // A press on a tab is not a press on the title bar (see `title_bar`).
+                div()
+                    .flex_none()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
+                    .child(tabs)
+            }))
             .child(div().flex_1())
             .when(plans, |d| {
                 d.child(
@@ -235,12 +251,14 @@ impl KartaroApp {
                 .children(filter_count)
                 .child(self.render_views_menu(cx))
                 // The feed has no columns, so it has no lanes.
-                .when(!matches!(self.scope, Some(Scope::Inbox)), |d| d.child(self.render_group_menu(cx)))
+                .when(!matches!(self.scope, Some(Scope::Inbox | Scope::Review)), |d| {
+                    d.child(self.render_group_menu(cx))
+                })
                 .when(can_add, |d| {
                     d.child(
                         Button::new("new-card")
                             .icon(IconName::Plus)
-                            .label("New card")
+                            .when(!self.narrow, |b| b.label("New card"))
                             .primary()
                             .small()
                             .tooltip("New card")
@@ -264,14 +282,16 @@ impl KartaroApp {
                         this.write(cx, |svc| svc.set_paused(&Actor::Human, &key, !paused));
                     }))
             }))
-            .child(
-                Button::new("commands")
-                    .ghost()
-                    .small()
-                    .child(Kbd::label(if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl+K" }))
-                    .tooltip("Command palette")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
-            )
+            .when(!self.narrow, |d| {
+                d.child(
+                    Button::new("commands")
+                        .ghost()
+                        .small()
+                        .child(Kbd::label(crate::platform::PALETTE_KEY))
+                        .tooltip("Command palette")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_palette("", window, cx))),
+                )
+            })
             .child({
                 // The bell has a bubble with the count of unread activity (G-78).
                 let unread = self.unread_activity();

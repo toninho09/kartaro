@@ -212,6 +212,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `theme::agent_color(name)` picks one of 8 fixed colors with a hash of the name. The same name always gives the same color in all views. There is no setting. In the card, in the "Owner" field and as the author of a comment, an agent (a name different from `human`) shows as a chip with its name and its color. The owner `human` keeps the `User` icon in the accent color. `kartaro#27` (swimlanes) and `kartaro#39` (activity center) will use the same function.
 - **Reason**: With more than one agent, the color shows who has the card at a glance. A hash needs no configuration and is stable between sessions.
+- **Changed by**: G-130 (a mark with two letters for each CLI, and the name in gray).
 
 ## G-33 — Click a tag or a priority to filter the board
 
@@ -309,6 +310,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: Done and Closed show as a 48 px strip in all projects and views: status dot, count (the filtered count when a filter is active) and the name in a vertical stack of letters. A click opens the column at the normal width; a click on the column header collapses it again. The cursor keys open the column when the selection goes into it, thus the selected card is always visible. The open state is kept only in memory (`KartaroApp::open_collapsed`), not in `config.toml`. During a drag, the strip expands to 250 px while a card is over it and receives the drop, as an empty column (G-34). A column hidden by G-30 stays hidden.
 - **Reason**: With many finished cards, the Done and Closed columns take screen space without daily use. The collapsed strip keeps their count visible.
+- **Changed by**: G-134 (a button in the header closes the column; Backlog has the strip too, and its choice is saved).
 
 ## G-51 — Review fixes in the GUI
 
@@ -496,6 +498,7 @@
   - **Waiting for me**: the feed is centered (max 760 px). The options of a question are tiles. A question has an orange `?` badge.
 - **Reason**: The user asked for a much more beautiful GUI. The old surfaces had little contrast, the status was a 9 px dot, the priority was text, and all tags were gray.
 - **Performance**: shadows and gradients are GPU quads. The render still reads no SQL (G-67) and the card height stays fixed (G-70).
+- **Changed by**: G-129 (text colors), G-130 (agent marks), G-131 (Review is cyan, the human is gray).
 
 ## G-79 — An empty column is as wide as its header
 
@@ -758,12 +761,14 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The form of the open question is above the title field, not in Activity. "Save", "Delete", "Comment", "Request changes" and "Approve" are under the reply box and do not scroll. "Save" is disabled when no field has a change. In review, only "Approve" has the accent color. The title row shows the name of the project, not its key.
 - **Reason**: The question was below all the properties, so the user did not see that an agent waited. The actions went out of view in a long card. Two buttons with the accent color did not show which one is the main action.
+- **Changed by**: G-136 ("Save" shows only with a change; "Delete…" is in the "…" menu).
 
 ## G-122 — Small windows, and no red tags
 
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: A button at the start of the code panel header hides and shows the file list (session only). When the columns do not fit, the board shows a scroll bar at the bottom, and a selection scrolls to its column. The minimum width of a column stays 250 px. A tag whose color was red is now cyan. The other tags and the agents keep their colors.
 - **Reason**: Decision of the human. In a small window the file list used all the code panel, and nothing showed that the board had more columns. A red tag looked like P0.
+- **Changed by**: G-134 (the minimum width of a column is 235 px).
 
 ## G-123 — Tab "Costs"
 
@@ -799,3 +804,73 @@
   - `start_agent_output` starts also in a screenshot, before the guard that starts the dispatcher. It reads files only. It starts no agent.
   - `scripts/docs-team-seed.py` makes the data of a team in the project `checkout` for `scripts/docs-shots.sh`.
 - **Reason**: The README shows the flows of a team of agents: the plan, the workflow, the review, the costs and the schedules. The screenshots need a board with many agents at work.
+
+## G-127 — Tray icon, notifications and sounds on Windows
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: On Windows, Kartaro has a tray icon with the same dot, menu and commands as on Linux (G-101). `platform/tray.rs` has the common part. `platform/windows/tray_icon.rs` draws the icon with `Shell_NotifyIconW`, on its own thread. The same icon posts the notifications, without a sound. `PlaySoundW` plays the system sounds. The close button still quits the app.
+- **Reason**: The human asked for it (2026-12-22). A notification of the tray icon needs no installer and no app ID. The Windows API needs no new crate: `windows-sys` is in Kartaro already.
+- **Consequence**: After a click on a notification, Windows does not let Kartaro become the active app. The board opens in front of the other windows, but it does not have the keyboard until a click. Tested on a Windows 11 virtual machine (2026-12-22): the icon, the dot, the menu, the notifications and the three sounds.
+
+## G-128 — Page Log of Settings
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: Settings has the page "Log" after "Storage". It shows the last 1,000 lines of the service log (A-29) with a filter by level and by text. It opens with the level "Info". The recorded level is on the same page.
+- **Reason**: The human asked to see the log in Settings, with levels to find a line (2026-12-22).
+- **Consequence**: The filter reads the full files, at most about 10 MB, on a background thread, and only when the file changed.
+
+## G-129 — Text colors with enough contrast
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: `theme::text_color(base, cx)` gives the text color for a base color from the table `TEXT_COLORS`, one for each theme. Tags, count pills, status pills, agent marks, question headers, priorities and error texts use it. Icons, bars and tints keep the base color. A card that waits has the background of the column, a dashed border and a gray title, not an opacity of 55 %.
+- **Reason**: In the light theme, the tags had a contrast of 2.0:1 to 3.6:1 and a blocked card 2.2:1. The minimum of WCAG AA for small text is 4.5:1.
+- **Consequence**: A new base color for a text needs a line in the table. A test checks each pair.
+
+## G-130 — Agent marks with two letters
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: `theme::agent_mark(name)` gives the letters and the color (`CC`, `CX`, `GE`, `OC`, `PI`, `AG`, `CU`). `claude` and `claude-code` have the same mark. Another agent has its first two letters and a color from its name. The mark is a rounded rectangle; the human has a round gray mark. A card shows only the mark, with the name in the tooltip; the other views show the name in gray.
+- **Reason**: Decision of the human (2026-12-23). The hash gave near colors to different agents and different colors to the same CLI, and `codex` and `claude` had the same letter. The mark alone leaves space for the tags.
+- **Consequence**: Only the look changes. The stored names and the groups of "Costs" stay.
+
+## G-131 — One role for each color
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The accent color shows the selection, the focus, the unread dot, links and the main button. `status_color(Review)` is cyan. The icon of an active run and the counts of the agents at work have the color of Doing. The human has a gray mark.
+- **Reason**: The accent color had six meanings: Review, human, selection, unread, running and main button.
+- **Consequence**: A new element that is not for the interaction does not use the accent color.
+
+## G-132 — Palette with groups, scroll and cards
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The palette shows all the commands in a list that scrolls, with the groups: selected card, "Go to", "Create", "Project" and "App". From 2 characters it also shows up to 8 cards of all the projects. The search runs when the text changes, not in the render.
+- **Reason**: The list stopped at 14 commands and did not say so. The field said "search" but did not find a card.
+- **Consequence**: `Service::list_tasks` finds the cards, with the search syntax.
+
+## G-133 — Small layout fixes
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A card shows two tags, or one when it has code, steps or subtasks, then `+N`. A card in Doing with no report says "No progress reported yet". Titles show without the backticks of Markdown; the field keeps them. The orange bar of a question is inside the card. The rows of Agents have columns with a fixed width. Settings has the titles "App" and "Project: <name>". The chart of Costs has lines for the highest cost and its half.
+- **Reason**: The design review of 2026-12-23 found tags cut in the middle of a word, an empty line, columns that were not in line and a chart with no scale.
+- **Consequence**: None for the data.
+
+## G-134 — Backlog as a strip
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The header of Backlog has a "Collapse column" button, as Done and Archived. `[gui] backlog_collapsed` keeps the choice for all the boards; the default is open. The cursor keys open the column only for the session. The minimum width of a column is 235 px, not 250 px.
+- **Reason**: Decision of the human (2026-12-23). In the default window (1400 px) the Review column was cut. With Backlog as a strip, all the columns fit.
+- **Consequence**: One function, `is_collapsed`, decides for the three columns.
+
+## G-135 — View "To review"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: `Scope::Review` shows the cards in Review of all the projects, the oldest first, with the size of the code, the check, "Request changes" and "Approve" in each row. `r` opens the view. `Shift+A` approves and `Shift+R` requests changes, there, on a board and in the task dialog. They change only a card in Review.
+- **Reason**: Decision of the human (2026-12-23): an own item, so "Waiting for me" stays a feed of questions (G-64). The review is the main work of the human, and there was no list of it for all the projects.
+- **Consequence**: The reload puts the cards in the Review column, so the cursor, the selection and the filter need no new code.
+
+## G-136 — Task dialog for reviews
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: With the right panel open, the task side starts at 35 % of the dialog (at least 360 px). In Review, one line shows the main properties, with "Show properties". Below 1200 px the dialog has the tabs "Task" and "Code". The first row of the code header wraps. "Save" shows only with a change, next to "Unsaved changes". "Delete…" is in the "…" menu, and the bottom of the dialog asks for the confirmation.
+- **Reason**: Decision of the human (2026-12-23) for "Save" and "Delete". The diff had less than half of the dialog and was not readable at 1000 px, and "Delete" was next to "Save".
+- **Consequence**: The right click menu of a card has no "Delete…".

@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{Context, Window};
+use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{Status, Task, TaskDetail, TaskState, now};
 
 use crate::{notify, sound};
@@ -13,7 +14,7 @@ use super::{ARCHIVED_SHOWN, KartaroApp, Scope};
 
 impl KartaroApp {
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
-        let Ok(dv) = self.svc.data_version() else { return };
+        let Some(dv) = self.svc.data_version().or_log("read.data_version") else { return };
         if dv == self.data_version {
             self.poll_lease_sound();
             return;
@@ -28,6 +29,12 @@ impl KartaroApp {
             Ok(Some(events)) => {
                 for ev in &events {
                     self.cursor_seq = self.cursor_seq.max(ev.seq);
+                    if ev.kind == "merge.failed" && self.config.gui.notifications {
+                        if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) {
+                            notify::send(format!("{} did not merge", t.reference), t.title);
+                        }
+                        continue;
+                    }
                     if ev.kind != "task.moved" {
                         continue;
                     }
@@ -47,7 +54,7 @@ impl KartaroApp {
                     notify::send(self.waiting_text(&t), body);
                 }
             }
-            Ok(None) => self.cursor_seq = self.svc.last_seq().unwrap_or(self.cursor_seq),
+            Ok(None) => self.cursor_seq = self.svc.last_seq().or_log("read.last_seq").unwrap_or(self.cursor_seq),
             Err(e) => self.error(e.to_string(), cx),
         }
         let reload = Instant::now();
@@ -62,7 +69,7 @@ impl KartaroApp {
     /// `None` on a read error: the callers then keep the old snapshot. An empty snapshot
     /// makes every expired lease sound again.
     pub(super) fn sound_snapshot(&self) -> Option<Vec<TaskState>> {
-        self.svc.open_task_states().ok()
+        self.svc.open_task_states().or_log("read.open_task_states")
     }
 
     /// Sets the sound snapshot without a sound. Human writes call this, so they never sound.
@@ -112,18 +119,19 @@ impl KartaroApp {
     /// a card that the search box hides is still in Review.
     pub(super) fn review_count(&self) -> Option<usize> {
         match self.scope {
-            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "status:review").ok(),
+            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "status:review").or_log("read.count_tasks"),
             Some(Scope::MyTasks | Scope::View(_)) => {
                 let query = self.cross_query().map(|q| format!("{q} status:review"))?;
-                self.svc.count_tasks(None, &query).ok()
+                self.svc.count_tasks(None, &query).or_log("read.count_tasks")
             }
+            Some(Scope::Review) => self.svc.count_tasks(None, "status:review").or_log("read.count_tasks"),
             None | Some(Scope::Inbox | Scope::Agents) => None,
         }
     }
 
     /// The header and text of the first open question of a task, or `fallback`.
     pub(super) fn first_question(&mut self, reference: &str, fallback: String) -> String {
-        let Ok(d) = self.svc.task_detail(reference) else { return fallback };
+        let Some(d) = journal::found("read.task_detail", self.svc.task_detail(reference)) else { return fallback };
         let q = d.comment_list.iter().rev().find(|c| c.kind == kartaro_core::CommentKind::Question);
         match q.and_then(|c| c.questions.first()) {
             Some(q) if q.header.is_empty() => q.question.clone(),
@@ -166,7 +174,7 @@ impl KartaroApp {
         if !matches!(self.scope, Some(Scope::Project(_))) || !self.search.read(cx).value().is_empty() {
             return None;
         }
-        let events = self.svc.events_since(seq).ok()??;
+        let events = self.svc.events_since(seq).or_log("read.events_since")??;
         let mut ids = Vec::with_capacity(events.len());
         for ev in &events {
             ids.push(ev.task_id?);
@@ -188,7 +196,7 @@ impl KartaroApp {
             Ok(p) => self.projects = p,
             Err(e) => self.error(e.to_string(), cx),
         }
-        self.agent_names = self.svc.agents().unwrap_or_default();
+        self.agent_names = self.svc.agents().or_log("read.agents").unwrap_or_default();
         self.reload_runs();
         self.reload_merge(cx);
         // The Settings dialog reads no SQL at each render: a reload reads its lists while it is open.
@@ -199,6 +207,7 @@ impl KartaroApp {
         let scope = match self.scope {
             Some(Scope::Project(id)) if self.projects.iter().any(|p| p.id == id) => Some(Scope::Project(id)),
             Some(Scope::Inbox) => Some(Scope::Inbox),
+            Some(Scope::Review) => Some(Scope::Review),
             Some(Scope::MyTasks) => Some(Scope::MyTasks),
             Some(Scope::Agents) => Some(Scope::Agents),
             Some(Scope::View(i)) if i < self.config.gui.views.len() => Some(Scope::View(i)),
@@ -209,22 +218,39 @@ impl KartaroApp {
         self.reload_plans();
         self.reload_schedules();
         self.reload_costs();
+        self.reload_away();
         self.reload_pending_notes();
         // The menu needs only the first cards. A counter needs no row.
         let waiting_query = self.config.gui.waiting_query();
         let waiting = waiting_query
             .as_deref()
-            .and_then(|q| self.svc.list_tasks(None, q, Some(crate::menubar::MAX_CARDS)).ok())
+            .and_then(|q| self.svc.list_tasks(None, q, Some(crate::menubar::MAX_CARDS)).or_log("read.list_tasks"))
             .unwrap_or_default();
         self.waiting_counts = Status::ALL
             .into_iter()
             .filter(|s| self.config.gui.waiting_statuses.contains(s))
-            .map(|s| (s, self.svc.count_tasks(None, &format!("status:{}", s.as_str())).unwrap_or_default()))
+            .map(|s| {
+                (
+                    s,
+                    self.svc
+                        .count_tasks(None, &format!("status:{}", s.as_str()))
+                        .or_log("read.count_tasks")
+                        .unwrap_or_default(),
+                )
+            })
             .collect();
         let my_query = self.config.gui.my_tasks_query();
-        self.my_tasks_count = my_query.as_deref().and_then(|q| self.svc.count_tasks(None, q).ok()).unwrap_or_default();
-        self.view_counts =
-            self.config.gui.views.iter().map(|v| self.svc.count_tasks(None, &v.query).unwrap_or_default()).collect();
+        self.my_tasks_count = my_query
+            .as_deref()
+            .and_then(|q| self.svc.count_tasks(None, q).or_log("read.count_tasks"))
+            .unwrap_or_default();
+        self.view_counts = self
+            .config
+            .gui
+            .views
+            .iter()
+            .map(|v| self.svc.count_tasks(None, &v.query).or_log("read.count_tasks").unwrap_or_default())
+            .collect();
         self.inbox = Vec::new();
         // The search box filters the feed too.
         let query = self.search.read(cx).value().to_string();
@@ -238,26 +264,34 @@ impl KartaroApp {
         self.inbox_count = if matches!(scope, Some(Scope::Inbox)) && query.is_empty() {
             self.inbox.len()
         } else {
-            self.svc.inbox_count().unwrap_or(0)
+            self.svc.inbox_count().or_log("read.inbox_count").unwrap_or(0)
         };
+        self.review_total = self.svc.count_tasks(None, "status:review").or_log("read.count_tasks").unwrap_or_default();
         self.filter_total = match scope {
             None | Some(Scope::Agents) => 0,
-            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").unwrap_or(0),
+            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").or_log("read.count_tasks").unwrap_or(0),
             Some(Scope::Inbox) => self.inbox_count,
+            Some(Scope::Review) => self.review_total,
             Some(Scope::MyTasks) => self.my_tasks_count,
             Some(Scope::View(i)) => self.view_counts.get(i).copied().unwrap_or(0),
         };
         self.doing_count = match scope {
-            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "status:doing").unwrap_or(0),
+            Some(Scope::Project(id)) => {
+                self.svc.count_tasks(Some(id), "status:doing").or_log("read.count_tasks").unwrap_or(0)
+            }
             _ => 0,
         };
         self.unread = match scope {
-            Some(Scope::Project(id)) => self.svc.unread(id).unwrap_or_default(),
-            _ => self.projects.iter().flat_map(|p| self.svc.unread(p.id).unwrap_or_default()).collect(),
+            Some(Scope::Project(id)) => self.svc.unread(id).or_log("read.unread").unwrap_or_default(),
+            _ => self
+                .projects
+                .iter()
+                .flat_map(|p| self.svc.unread(p.id).or_log("read.unread").unwrap_or_default())
+                .collect(),
         };
-        if let Ok(seq) = self.svc.last_seq()
+        if let Some(seq) = self.svc.last_seq().or_log("read.last_seq")
             && self.activity_seq != Some(seq)
-            && let Ok(activity) = self.svc.activity(100)
+            && let Some(activity) = self.svc.activity(100).or_log("read.activity")
         {
             self.activity = activity;
             self.activity_seq = Some(seq);
@@ -280,13 +314,14 @@ impl KartaroApp {
         let on = self.bench_poll;
         let mut t = Instant::now();
         // Read the sequence before the tasks. The events after it come in the next sync.
-        self.board_seq = self.svc.last_seq().ok();
+        self.board_seq = self.svc.last_seq().or_log("read.last_seq");
         // The search box filters the board.
         let query = self.search.read(cx).value().to_string();
         let tasks = match self.scope {
             // The feed is not a board. It has no columns.
             None | Some(Scope::Inbox | Scope::Agents) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
+            Some(Scope::Review) => self.svc.list_tasks(None, &format!("status:review {query}"), None),
             Some(Scope::MyTasks | Scope::View(_)) => match self.cross_query() {
                 Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
                 None => Ok(Vec::new()),
@@ -309,6 +344,12 @@ impl KartaroApp {
                 }
             }
             Err(e) => self.error(e.to_string(), cx),
+        }
+        // "To review" has one list: the card that waits for the longest time is the first (G-135).
+        if self.scope == Some(Scope::Review) {
+            let review = Status::Review.index();
+            self.columns[review].sort_by_key(|t| (t.status_at, t.id));
+            self.cursor.0 = review;
         }
         self.trim_archived(cx);
         let present: Vec<i64> = self.columns.iter().flatten().map(|t| t.id).collect();
@@ -342,7 +383,8 @@ impl KartaroApp {
         let Some(Scope::Project(project_id)) = self.scope else { return };
         // A change in Archived can change the last 10. Read the full board then (G-92).
         let archived = Status::Archived.index();
-        let tasks: Vec<Option<Task>> = ids.iter().map(|id| self.svc.task_by_id(*id).ok().flatten()).collect();
+        let tasks: Vec<Option<Task>> =
+            ids.iter().map(|id| self.svc.task_by_id(*id).or_log("read.task_by_id").flatten()).collect();
         let in_archive = |id: &i64| self.columns[archived].iter().any(|t| t.id == *id);
         if ids.iter().any(in_archive) || tasks.iter().flatten().any(|t| t.status == Status::Archived) {
             return self.reload_board(cx);
@@ -378,7 +420,7 @@ impl KartaroApp {
 
     /// The end of a sync of the board: the cursor, the open dialog and the floating window.
     pub(super) fn finish_board(&mut self, cx: &mut Context<Self>) {
-        self.card_costs = self.svc.card_costs().unwrap_or_default();
+        self.card_costs = self.svc.card_costs().or_log("read.card_costs").unwrap_or_default();
         self.rebuild_lanes();
         let (c, r) = self.cursor;
         self.cursor = (c, r.min(self.columns[c].len().saturating_sub(1)));
@@ -434,7 +476,8 @@ impl KartaroApp {
         let waits = d.task.waits_on.join(", ");
         let parent = d.task.parent.clone().unwrap_or_default();
         // The agent of a card has no use without a workflow.
-        self.detail_agent = d.task.agent.is_some() || self.svc.workflow(&d.task.project).is_ok_and(|wf| wf.enabled());
+        self.detail_agent = d.task.agent.is_some()
+            || self.svc.workflow(&d.task.project).or_log("read.workflow").is_some_and(|wf| wf.enabled());
         let baseline = super::detail::DetailBaseline {
             parent: parent.clone(),
             title: d.task.title.clone(),

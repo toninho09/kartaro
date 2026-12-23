@@ -6,8 +6,8 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
 use crate::repo::{git, run};
+use crate::{CardBranch, Error};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -189,6 +189,26 @@ pub fn preview(repo: &Path, branch: &str, target: &str) -> Result<Preview, Error
         p.removed += counts.next().unwrap_or(0);
     }
     Ok(p)
+}
+
+/// The preview for a card. The worktree must have no changes, because they would not be in the merge.
+pub fn preview_card(repo: &Path, card: &CardBranch, target: &str) -> Result<Preview, Error> {
+    if card.folder.as_ref().is_some_and(|f| f.is_dir() && has_changes(f)) {
+        let text = "The worktree has changes with no commit. Commit or delete them first.";
+        return Err(Error::Invalid(text.into()));
+    }
+    preview(repo, &card.branch, target)
+}
+
+/// The target that a merge dialog selects first: the last one, else the open branch, else the first.
+pub fn default_target(targets: &[String], last: &str, current: Option<String>) -> String {
+    let known = |t: &String| targets.contains(t);
+    Some(last.to_string()).filter(known).or(current.filter(known)).or(targets.first().cloned()).unwrap_or_default()
+}
+
+/// The commit message that Kartaro suggests for the merge of a card.
+pub fn message(title: &str, reference: &str) -> String {
+    format!("{title} ({reference})")
 }
 
 /// Merges `branch` into `target`. An error leaves the target as it was.

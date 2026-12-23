@@ -1,13 +1,13 @@
 //! kartaro-gui: the native board window (GPUI).
 
 mod app;
-#[cfg_attr(not(target_os = "macos"), path = "menubar_linux.rs")]
-mod menubar;
 mod notify;
+mod platform;
 mod socket;
 mod sound;
 mod terminal;
 mod theme;
+// platform-check: allow. Screenshots are for development only.
 #[cfg(all(feature = "screenshot", target_os = "linux"))]
 mod x11_shot;
 
@@ -20,6 +20,8 @@ use gpui_component::{Root, TitleBar};
 use kartaro_core::Service;
 use kartaro_core::config::{self, Config, GuiConfig, ThemeChoice};
 use kartaro_core::db;
+
+use platform::menubar;
 
 /// Options for `run`.
 #[derive(Default)]
@@ -93,14 +95,17 @@ pub fn run(svc: Service, opts: RunOptions) {
             ..TitleBar::window_options()
         };
         let screenshot = opts.screenshot.is_some();
-        cx.open_window(options, move |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
             let view = cx.new(|cx| app::KartaroApp::new(svc, loaded.map_err(|e| e.to_string()), opts, window, cx));
+            // The task bar and the window switcher show the title.
+            window.set_window_title("Kartaro");
             // Save the window bounds and the last view at quit (G-39).
             let handle = window.window_handle();
             let weak = view.downgrade();
             cx.on_app_quit(move |cx| {
                 if !screenshot {
-                    let bounds = handle.update(cx, |_, window, _| window.bounds()).ok();
+                    // `window.bounds()` is not the inverse of the open on Windows: the window moved up each time.
+                    let bounds = handle.update(cx, |_, window, _| window.window_bounds().get_bounds()).ok();
                     let _ = weak.update(cx, |app, _| app.save_window_state(bounds));
                 }
                 // Stop the processes of the terminals (G-87).
@@ -116,6 +121,14 @@ pub fn run(svc: Service, opts: RunOptions) {
                 false
             });
             cx.new(|cx| Root::new(view, window, cx))
+        });
+        // Without the board window there is nothing to show, and the process must not stay.
+        cx.spawn(async move |_| {
+            if let Err(e) = opened.await {
+                kartaro_core::journal::error("window.open", "", format!("{e:#}"));
+                eprintln!("kartaro: cannot open the window: {e:#}");
+                std::process::exit(1);
+            }
         })
         .detach();
         mark("open_window");

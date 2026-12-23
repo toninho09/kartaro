@@ -9,6 +9,7 @@ use crate::Error;
 use crate::Task;
 use crate::config::RunMode;
 use crate::prompts::PromptKind;
+use crate::session::AgentSession;
 
 /// The event that starts an agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -194,7 +195,7 @@ pub struct Workflow {
     /// The budget of the project for one day.
     pub day_cost_cents: i64,
     pub day_tokens: i64,
-    /// The time that a headless agent can work (P-57). 0 = no limit.
+    /// The time that a headless agent can work (P-57, P-62). 0 = no limit.
     pub max_minutes: i64,
     /// The time the review rule was turned on. Cards that were in review before do not start.
     pub review_since: i64,
@@ -202,6 +203,8 @@ pub struct Workflow {
     pub base_branch: String,
     /// The agents for some cards. The first one that matches wins (P-41).
     pub routes: Vec<Route>,
+    /// The `changes` rule continues the conversation of the agent that did the work (P-61).
+    pub keep_conversation: bool,
 }
 
 impl Default for Workflow {
@@ -218,10 +221,11 @@ impl Default for Workflow {
             card_tokens: 0,
             day_cost_cents: 0,
             day_tokens: 0,
-            max_minutes: 0,
+            max_minutes: 120,
             review_since: 0,
             base_branch: String::new(),
             routes: Vec::new(),
+            keep_conversation: true,
         }
     }
 }
@@ -243,10 +247,16 @@ impl Workflow {
         }
     }
 
-    /// The agent for a card: its own agent, then the first route, then the agent of the rule. The
+    /// The rule that gives the agent of `kind`. With `keep_conversation`, the agent of `work` also
+    /// does the changes (P-63).
+    pub fn agent_rule(&self, kind: RuleKind) -> RuleKind {
+        if kind == RuleKind::Changes && self.keep_conversation { RuleKind::Work } else { kind }
+    }
+
+    /// The agent for a card: its own agent, then the first route, then the agent of `agent_rule`. The
     /// reviewer is always the agent of the rule (P-41).
     pub fn agent_for(&self, task: &Task, kind: RuleKind) -> AgentChoice {
-        let own = self.rule(kind).choice.clone();
+        let own = self.rule(self.agent_rule(kind)).choice.clone();
         if kind == RuleKind::Review {
             return own;
         }
@@ -399,6 +409,19 @@ pub struct Candidate {
     pub concurrency: Concurrency,
     /// The run to start again. `None` = a new run.
     pub resume: Option<i64>,
+    /// The conversation of the author that a new `changes` run continues (P-61).
+    pub from: Option<AgentSession>,
     /// Why the card does not start now.
     pub blocked: Option<String>,
+}
+
+impl Candidate {
+    /// The conversation whose process must end before the card starts. Nothing else blocks the card.
+    pub fn open_conversation(&self) -> Option<&AgentSession> {
+        self.from.as_ref().filter(|s| s.running && self.blocked.as_deref() == Some(&open_text(&s.agent)))
+    }
+}
+
+pub(crate) fn open_text(agent: &str) -> String {
+    format!("waits for the terminal of {agent} to close")
 }

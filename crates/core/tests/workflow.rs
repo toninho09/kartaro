@@ -17,7 +17,7 @@ fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("kartaro-workflow-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    platform::real_path(&dir).unwrap()
 }
 
 fn all_on() -> Workflow {
@@ -325,13 +325,18 @@ fn a_card_has_its_own_worktree() {
     s.create_task(&Actor::Human, "api", b).unwrap();
 
     // `true` is the process: this test starts no agent.
-    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, Some("api".into()));
-    let started = d.tick(&mut s, &config::Config::default()).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, Some("api".into()));
+    let started = d.tick(&mut s, &config::Config::default()).started;
     assert_eq!(started.len(), 1);
     let run = s.run(started[0].0.id).unwrap();
     assert_eq!(run.branch.as_deref(), Some("kartaro/api-1"));
     let folder = PathBuf::from(run.folder.unwrap());
-    assert!(std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap().contains("worktrees/api-1"));
+    assert!(
+        std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id)))
+            .unwrap()
+            .replace('\\', "/")
+            .contains("worktrees/api-1")
+    );
     // The worktree has no remote, and it is still the folder of the project.
     assert_eq!(s.resolve_project(&folder).unwrap().unwrap().key, "api");
 
@@ -339,20 +344,20 @@ fn a_card_has_its_own_worktree() {
     git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
     std::fs::write(folder.join("left"), "x").unwrap();
     mv(&mut s, &Actor::Human, &a, Status::Done);
-    assert!(d.tick(&mut s, &config::Config::default()).unwrap().is_empty());
+    assert!(d.tick(&mut s, &config::Config::default()).started.is_empty());
     assert_eq!(
         dispatch::queue(&s, "api", &config::Config::default()).unwrap()[0].blocked.as_deref(),
         Some("merge kartaro/api-1 first")
     );
     // The folder has a file with no commit, so it stays and the log says so one time.
     assert!(folder.exists());
-    d.tick(&mut s, &config::Config::default()).unwrap();
+    assert!(d.tick(&mut s, &config::Config::default()).errors.is_empty());
     assert_eq!(s.task_detail(&a).unwrap().logs.len(), 1);
 
     std::fs::remove_file(folder.join("left")).unwrap();
     git(&repo, &["merge", "-q", "kartaro/api-1"]);
-    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
-    assert_eq!(d.tick(&mut s, &config::Config::default()).unwrap().len(), 1);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    assert_eq!(d.tick(&mut s, &config::Config::default()).started.len(), 1);
     assert!(!folder.exists(), "the folder goes, the branch stays");
     git(&repo, &["rev-parse", "--verify", "kartaro/api-1"]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -363,7 +368,7 @@ fn with_agent(name: &str, body: &str, headless: bool) -> (PathBuf, Service, conf
     let dir = temp(name);
     let fake = dir.join("fake.sh");
     std::fs::write(&fake, body).unwrap();
-    let command = format!("/bin/sh {} {{prompt}}", fake.display());
+    let command = format!("/bin/sh {} {{prompt}}", fake.display()).replace('\\', "/");
     let toml = format!("[agent_commands.fake]\nheadless = \"{command}\"\nterminal = \"{command}\"\n");
     std::fs::write(dir.join("config.toml"), toml).unwrap();
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
@@ -386,30 +391,34 @@ fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     config.set_prompt(PromptKind::Work, "Do {ref} my way").unwrap();
     // Another project, or a caller with no terminals, starts nothing.
     s.create_project("web", "Web").unwrap();
-    let mut other = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, Some("web".into()));
-    assert!(other.tick(&mut s, &config).unwrap().is_empty());
-    assert!(dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().is_empty());
+    let mut other = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, Some("web".into()));
+    assert!(other.tick(&mut s, &config).started.is_empty());
+    assert!(dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.is_empty());
 
-    let mut d = dispatcher(&dir, "/usr/bin/true", true);
-    let (run, program) = d.tick(&mut s, &config).unwrap().remove(0);
-    assert_eq!(program, ("/usr/bin/true".to_string(), vec!["run-exec".to_string(), run.id.to_string()]));
+    let mut d = dispatcher(&dir, &nothing(), true);
+    let (run, program) = d.tick(&mut s, &config).started.remove(0);
+    assert_eq!(program, (nothing(), vec!["run-exec".to_string(), run.id.to_string()]));
     dispatch::exec(&mut s, &dir, run.id).unwrap();
     let ended = s.run(run.id).unwrap();
     assert_eq!(ended.state, RunState::Failed);
     assert!(ended.reason.contains("exit 3"), "{}", ended.reason);
 
     s.retry_run(&Actor::Human, run.id, false).unwrap();
-    let (again, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let (again, _) = d.tick(&mut s, &config).started.remove(0);
     assert_eq!((again.id, again.folder), (run.id, ended.folder));
     let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
     assert!(script.contains("Do api#1 my way You worked on this task before"), "{script}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An agent with a child. Git Bash has its own process IDs, and `winpid` has the ID of Windows.
+const CHILD: &str =
+    "sleep 60 &\nid=$(cat /proc/$!/winpid 2> /dev/null || echo $!)\necho $id > \"$(dirname \"$0\")/pid\"\nwait\n";
+
 #[test]
 fn a_cancel_stops_a_headless_agent_and_its_children() {
-    let (dir, mut s, config) = with_agent("cancel", "sleep 60 &\necho $! > \"$(dirname \"$0\")/pid\"\nwait\n", true);
-    let (run, _) = dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().remove(0);
+    let (dir, mut s, config) = with_agent("cancel", CHILD, true);
+    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
     let home = dir.clone();
     let id = run.id;
     let process = std::thread::spawn(move || {
@@ -431,7 +440,7 @@ fn a_cancel_stops_a_headless_agent_and_its_children() {
     let pid: u32 = pid.parse().unwrap();
     let gone = (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        !kartaro_core::check::process_running(pid)
+        !kartaro_core::platform::process_running(pid)
     });
     assert!(gone, "the child of the agent still runs");
     let _ = std::fs::remove_dir_all(&dir);
@@ -475,7 +484,7 @@ fn a_headless_run_keeps_its_slot_until_the_process_ends() {
 #[test]
 fn a_card_that_moves_before_the_start_does_not_start_the_agent() {
     let (dir, mut s, config) = with_agent("moved", "touch \"$(dirname \"$0\")/started\"\n", true);
-    let (run, _) = dispatcher(&dir, "/usr/bin/true", false).tick(&mut s, &config).unwrap().remove(0);
+    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
     mv(&mut s, &Actor::Human, "api#1", Status::Done);
     s.settle_runs(|_| true).unwrap();
     assert_eq!(state(&s, &run), RunState::Done);
@@ -487,7 +496,7 @@ fn a_card_that_moves_before_the_start_does_not_start_the_agent() {
 #[test]
 fn a_start_error_is_a_failed_run() {
     let (dir, mut s, config) = with_agent("error", "", true);
-    assert!(dispatcher(&dir, "/no/such/kartaro", false).tick(&mut s, &config).unwrap().is_empty());
+    assert!(dispatcher(&dir, "/no/such/kartaro", false).tick(&mut s, &config).started.is_empty());
     let run = s.board_runs().unwrap().remove(0);
     assert_eq!(run.state, RunState::Failed);
     assert!(run.reason.starts_with("cannot start the agent"), "{}", run.reason);
@@ -550,8 +559,8 @@ fn an_agent_continues_its_conversation() {
     config.agent_commands.insert("claude".into(), command);
     let mut stores = session::Stores::from_env();
     stores.claude = dir.join("projects");
-    let mut d = dispatcher(&dir, "/usr/bin/true", true);
-    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let mut d = dispatcher(&dir, &nothing(), true);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
     let owner = SessionOwner::Run(run.id);
     let script = || std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
     let first = s.last_session(owner).unwrap().unwrap();
@@ -568,7 +577,7 @@ fn an_agent_continues_its_conversation() {
 
     // "Continue" keeps the conversation and sends the short prompt.
     s.retry_run(&Actor::Human, run.id, false).unwrap();
-    d.tick(&mut s, &config).unwrap();
+    assert!(d.tick(&mut s, &config).errors.is_empty());
     assert!(script().contains(&format!("/no/claude --resume {} 'Continue your work on api#1", first.session)));
     assert!(!script().contains("do not have that conversation"));
     session::finish(&mut s, &stores, &first, None).unwrap();
@@ -578,13 +587,13 @@ fn an_agent_continues_its_conversation() {
     s.retry_run(&Actor::Human, run.id, false).unwrap();
     let old = config.clone();
     config.agent_commands.get_mut("claude").unwrap().terminal = "/no/claude -c {prompt}".into();
-    assert!(d.tick(&mut s, &config).unwrap().is_empty());
+    assert!(d.tick(&mut s, &config).started.is_empty());
     let failed = s.run(run.id).unwrap();
     assert!(failed.state == RunState::Failed && failed.reason.contains("start over"), "{}", failed.reason);
 
     // "Start over" makes a new conversation. One without a file cannot continue.
     s.retry_run(&Actor::Human, run.id, true).unwrap();
-    d.tick(&mut s, &old).unwrap();
+    assert!(d.tick(&mut s, &old).errors.is_empty());
     let second = s.last_session(owner).unwrap().unwrap();
     assert_ne!(second.session, first.session);
     assert!(script().contains(&format!("--session-id {}", second.session)));
@@ -598,11 +607,11 @@ fn an_agent_continues_its_conversation() {
 #[test]
 fn a_dead_process_does_not_lose_its_conversation() {
     let (dir, mut s, config) = with_agent("dead", "", false);
-    let mut d = dispatcher(&dir, "/usr/bin/true", true);
-    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let mut d = dispatcher(&dir, &nothing(), true);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
     s.cancel_run(&Actor::Human, run.id).unwrap();
     assert_eq!(s.unfinished_sessions().unwrap().len(), 1);
-    d.tick(&mut s, &config).unwrap();
+    assert!(d.tick(&mut s, &config).errors.is_empty());
     assert!(s.unfinished_sessions().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -610,8 +619,8 @@ fn a_dead_process_does_not_lose_its_conversation() {
 #[test]
 fn the_time_of_a_run_counts_one_time() {
     let (dir, mut s, config) = with_agent("spent", "exit 0\n", false);
-    let mut d = dispatcher(&dir, "/usr/bin/true", true);
-    let (run, _) = d.tick(&mut s, &config).unwrap().remove(0);
+    let mut d = dispatcher(&dir, &nothing(), true);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
     let owner = SessionOwner::Run(run.id);
     let stores = session::Stores::from_env();
     let open = s.last_session(owner).unwrap().unwrap();
@@ -629,7 +638,7 @@ fn the_time_of_a_run_counts_one_time() {
 
     // A second conversation of the same run adds to the use of the run. Its end is not known.
     s.retry_run(&Actor::Human, run.id, true).unwrap();
-    d.tick(&mut s, &config).unwrap();
+    assert!(d.tick(&mut s, &config).errors.is_empty());
     let again = s.last_session(owner).unwrap().unwrap();
     session::finish(&mut s, &stores, &again, None).unwrap();
     let spent = s.task_detail("api#1").unwrap().spent[&run.id];
@@ -860,5 +869,373 @@ fn a_budget_stops_the_new_runs() {
     assert_eq!(s.schedule_blocked("api").unwrap().unwrap(), "day budget (2.2k/201 tokens)");
     let bad = Workflow { day_cost_cents: -1, ..wf };
     assert!(s.set_workflow(&Actor::Human, "api", bad).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A program that does nothing.
+fn nothing() -> String {
+    platform::posix_program("true").display().to_string()
+}
+
+/// A project whose author is the CLI `claude`, and whose `changes` rule has the agent `pi` (P-61).
+struct Kept {
+    dir: PathBuf,
+    s: Service,
+    config: config::Config,
+    stores: session::Stores,
+    d: dispatch::Dispatcher,
+}
+
+impl Kept {
+    fn new(name: &str, keep: bool) -> Self {
+        let (dir, mut s, mut config) = with_agent(name, "exit 0\n", false);
+        let rule = |agent: &str| Rule { enabled: true, choice: AgentChoice::of(agent), ..Default::default() };
+        let (work, changes) = (rule("claude"), rule("pi"));
+        let wf = Workflow { work, changes, keep_conversation: keep, max_runs: 20, ..Default::default() };
+        s.set_workflow(&Actor::Human, "api", wf).unwrap();
+        for agent in ["claude", "pi"] {
+            let terminal = format!("/no/{agent} {{prompt}}");
+            let command = config::AgentCommands { terminal, ..Default::default() };
+            config.agent_commands.insert(agent.into(), command);
+        }
+        std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
+        let mut stores = session::Stores::from_env();
+        stores.claude = dir.join("projects");
+        let d = dispatcher(&dir, &nothing(), true);
+        Self { dir, s, config, stores, d }
+    }
+
+    fn tick(&mut self) -> Option<Run> {
+        self.d.tick(&mut self.s, &self.config).started.pop().map(|(run, _)| run)
+    }
+
+    fn script(&self, run: &Run) -> String {
+        std::fs::read_to_string(self.dir.join(format!("runs/run-{}.sh", run.id))).unwrap()
+    }
+
+    fn session(&self, owner: SessionOwner) -> AgentSession {
+        self.s.last_session(owner).unwrap().unwrap()
+    }
+
+    /// The process ends, and its conversation has `tokens` of output from its start.
+    fn finish(&mut self, s: &AgentSession, tokens: i64) {
+        let line = format!(
+            r#"{{"type":"assistant","requestId":"r","message":{{"id":"m","model":"x","usage":{{"input_tokens":1,"output_tokens":{tokens}}}}}}}"#
+        );
+        std::fs::write(self.dir.join(format!("projects/-api/{}.jsonl", s.session)), line + "\n").unwrap();
+        session::finish(&mut self.s, &self.stores, s, None).unwrap();
+    }
+
+    fn back(&mut self) {
+        mv(&mut self.s, &Actor::Human, "api#1", Status::Review);
+        self.s.settle_runs(|_| true).unwrap();
+        mv(&mut self.s, &Actor::Human, "api#1", Status::Todo);
+    }
+
+    fn blocked(&self) -> Option<String> {
+        dispatch::queue(&self.s, "api", &self.config).unwrap().remove(0).blocked
+    }
+}
+
+#[test]
+fn the_changes_go_to_the_conversation_of_the_author() {
+    let mut k = Kept::new("kept", true);
+    let first = k.tick().unwrap();
+    let talk = k.session(SessionOwner::Run(first.id));
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Review);
+    // The CLI stays open in its terminal. The other reasons come first.
+    k.s.settle_runs(|_| true).unwrap();
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Todo);
+    k.s.set_paused(&Actor::Human, "api", true).unwrap();
+    let c = dispatch::queue(&k.s, "api", &k.config).unwrap().remove(0);
+    assert!(c.blocked.as_deref() == Some("the project is paused") && c.open_conversation().is_none());
+    k.s.set_paused(&Actor::Human, "api", false).unwrap();
+    let c = dispatch::queue(&k.s, "api", &k.config).unwrap().remove(0);
+    assert_eq!(c.blocked.as_deref(), Some("waits for the terminal of claude to close"));
+    assert_eq!(c.open_conversation().unwrap().id, talk.id);
+
+    k.finish(&talk, 100);
+    let second = k.tick().unwrap();
+    assert_eq!((second.rule, second.choice.agent.as_str()), (RuleKind::Changes, "claude"));
+    assert_ne!(second.id, first.id);
+    let script = k.script(&second);
+    assert!(script.contains(&format!("/no/claude --resume {} 'The review of api#1", talk.session)), "{script}");
+    let again = k.session(SessionOwner::Run(second.id));
+    assert_eq!((again.session.as_str(), again.running), (talk.session.as_str(), true));
+    // The old run cannot continue it too, and the use counts one time.
+    assert!(k.s.last_session(SessionOwner::Run(first.id)).unwrap().is_none());
+    k.finish(&again, 150);
+    let spent = k.s.task_detail("api#1").unwrap().spent;
+    assert_eq!((spent[&first.id].output, spent[&second.id].output), (100, 50));
+    assert_eq!((spent[&first.id].input, spent[&second.id].input), (1, 0));
+
+    // "Continue" and "Start over" work for the new run.
+    k.s.end_run(second.id, "stopped").unwrap();
+    assert!(k.s.run(second.id).unwrap().can_continue);
+    k.s.retry_run(&Actor::Human, second.id, false).unwrap();
+    k.tick().unwrap();
+    assert!(k.script(&second).contains(&format!("--resume {} 'Continue", talk.session)));
+    k.finish(&again, 150);
+    k.s.end_run(second.id, "stopped").unwrap();
+    k.s.retry_run(&Actor::Human, second.id, true).unwrap();
+    k.tick().unwrap();
+    assert!(k.script(&second).contains("--session-id"));
+    let _ = std::fs::remove_dir_all(&k.dir);
+}
+
+#[test]
+fn the_changes_get_a_new_conversation_when_the_old_one_does_not_fit() {
+    // The option is on by default, also for a saved workflow without the field. Here it is off.
+    assert!(serde_json::from_str::<Workflow>("{}").unwrap().keep_conversation);
+    let mut k = Kept::new("kept-off", false);
+    let run = k.tick().unwrap();
+    k.back();
+    assert_eq!(k.blocked(), None);
+    let next = k.tick().unwrap();
+    assert_eq!((next.rule, next.choice.agent.as_str()), (RuleKind::Changes, "pi"));
+    assert_ne!(next.id, run.id);
+    let _ = std::fs::remove_dir_all(&k.dir);
+
+    // Each case ends the work of the first run, and changes one thing.
+    let start = |name: &str| {
+        let mut k = Kept::new(name, true);
+        let run = k.tick().unwrap();
+        let talk = k.session(SessionOwner::Run(run.id));
+        (k, talk)
+    };
+    let new = |k: &mut Kept, agent: &str| {
+        let run = k.tick().unwrap();
+        assert_eq!((run.rule, run.choice.agent.as_str()), (RuleKind::Changes, agent));
+        assert!(k.script(&run).contains(&format!("/no/{agent} --session-id ")), "{}", k.script(&run));
+        let _ = std::fs::remove_dir_all(&k.dir);
+    };
+
+    // The CLI has no file of the conversation. The agent of `work` does the changes (P-63).
+    let (mut k, talk) = start("kept-lost");
+    session::finish(&mut k.s, &k.stores, &talk, None).unwrap();
+    k.back();
+    new(&mut k, "claude");
+
+    // The human selected another CLI on the card.
+    let (mut k, talk) = start("kept-card");
+    k.finish(&talk, 1);
+    k.back();
+    let up = TaskUpdate { agent: Some(Some(AgentChoice::of("pi"))), ..Default::default() };
+    k.s.update_task(&Actor::Human, "api#1", up).unwrap();
+    new(&mut k, "pi");
+
+    // The repository has another folder now. The author stays.
+    let (mut k, talk) = start("kept-folder");
+    k.finish(&talk, 1);
+    k.back();
+    let other = k.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    k.s.link_repo("api", "path:/nowhere", Some(&other)).unwrap();
+    new(&mut k, "claude");
+
+    // The command of the human selects a conversation itself, so the open terminal does not matter.
+    let (mut k, talk) = start("kept-command");
+    k.back();
+    k.config.agent_commands.get_mut("claude").unwrap().terminal = "/no/claude -c {prompt}".into();
+    assert_eq!(k.blocked(), None);
+    k.finish(&talk, 1);
+    let run = k.tick().unwrap();
+    assert!(k.script(&run).contains("/no/claude -c 'The review of"), "{}", k.script(&run));
+    let _ = std::fs::remove_dir_all(&k.dir);
+}
+
+#[test]
+fn the_changes_skip_the_reviewer_and_accept_run_agent() {
+    let mut k = Kept::new("kept-author", true);
+    let mut wf = k.s.workflow("api").unwrap();
+    wf.review = wf.changes.clone();
+    k.s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    let author = k.tick().unwrap();
+    let talk = k.session(SessionOwner::Run(author.id));
+    k.finish(&talk, 1);
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Review);
+    assert_eq!(k.tick().unwrap().rule, RuleKind::Review);
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Todo);
+    let model = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
+    let up = TaskUpdate { agent: Some(Some(model)), ..Default::default() };
+    k.s.update_task(&Actor::Human, "api#1", up).unwrap();
+    // The options of the card apply to the same conversation.
+    let run = k.tick().unwrap();
+    let script = k.script(&run);
+    assert!(script.contains(&format!("--resume {}", talk.session)) && script.contains("--model opus"), "{script}");
+    let again = k.session(SessionOwner::Run(run.id));
+    k.finish(&again, 1);
+
+    // The human worked with "Run agent" after that.
+    let owner = SessionOwner::Task(run.task_id);
+    let (mode, dir) = (config::RunMode::Kartaro, k.dir.clone());
+    session::prepare(&mut k.s, owner, "claude", "/no/claude {prompt}", mode, &dir, false).unwrap();
+    let own = k.session(owner);
+    k.finish(&own, 1);
+    k.back();
+    // With worktrees, "Run agent" worked in another folder.
+    let tree = Workflow { concurrency: Concurrency::Worktree, ..wf.clone() };
+    k.s.set_workflow(&Actor::Human, "api", tree).unwrap();
+    assert!(k.s.run_candidates("api").unwrap().remove(0).from.is_none());
+    k.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let run = k.tick().unwrap();
+    assert!(k.script(&run).contains(&format!("--resume {}", own.session)), "{}", k.script(&run));
+    assert!(k.s.task_conversation(run.task_id).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&k.dir);
+}
+
+/// An error of one project stops neither the other projects nor the list of the runs that started (A-30).
+#[test]
+fn an_error_of_a_project_does_not_stop_the_others() {
+    let dir = temp("isolated");
+    let path = dir.join("kartaro.db");
+    let mut s = Service::open(&path).unwrap();
+    for key in ["a", "bad", "c"] {
+        s.create_project(key, key).unwrap();
+        s.link_repo(key, &format!("path:/{key}"), Some(&dir)).unwrap();
+        s.set_workflow(&Actor::Human, key, all_on()).unwrap();
+        s.create_task(&Actor::Human, key, NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    }
+    let conn = kartaro_core::db::open(&path).unwrap();
+    conn.execute("UPDATE projects SET workflow = 'bad' WHERE key = 'bad'", []).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    let step = d.tick(&mut s, &config::Config::default());
+    let started: Vec<_> = step.started.iter().map(|(run, _)| run.reference.as_str()).collect();
+    assert_eq!(started, ["a#1", "c#1"]);
+    assert_eq!(step.errors.len(), 1, "{:?}", step.errors);
+    assert!(step.errors[0].starts_with("project bad: the saved workflow is not valid"), "{:?}", step.errors);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The setup command prepares a worktree one time, before the agent (P-64).
+#[cfg(unix)]
+#[test]
+fn the_setup_runs_before_the_agent_in_a_new_worktree() {
+    let (dir, mut s, config) = with_agent("setup", "echo agent >> agent.txt\n", true);
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["config", "user.email", "a@b.c"]);
+    git(&dir, &["config", "user.name", "a"]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let wf = s.workflow("api").unwrap();
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Worktree, ..wf }).unwrap();
+    assert!(s.set_setup(&agent("x"), "api", "true", 60).is_err());
+    assert!(s.set_setup(&Actor::Human, "api", "true", 3601).is_err());
+    assert_eq!(s.setup_for("api").unwrap(), None);
+
+    // The process of the run is this test, not the program of the dispatcher.
+    let mut d = dispatcher(&dir, "true", false);
+    let start = |s: &mut Service, d: &mut dispatch::Dispatcher| {
+        assert_eq!(d.tick(s, &config).errors, Vec::<String>::new());
+        let run = s.runs(s.task("api#1").unwrap().id).unwrap().remove(0);
+        dispatch::exec(s, &dir, run.id).unwrap();
+        s.run(run.id).unwrap()
+    };
+    let lines = |run: &Run, name: &str| {
+        let file = Path::new(run.folder.as_ref().unwrap()).join(name);
+        std::fs::read_to_string(file).unwrap_or_default().lines().count()
+    };
+    s.set_setup(&Actor::Human, "api", "echo broken; exit 3", 60).unwrap();
+    let run = start(&mut s, &mut d);
+    assert_eq!(run.state, RunState::Failed);
+    assert!(run.reason.starts_with("setup failed (exit 3"), "{}", run.reason);
+    assert_eq!(lines(&run, "agent.txt"), 0);
+    let logs = s.task_detail("api#1").unwrap().logs;
+    assert!(logs.iter().any(|l| l.body.starts_with("setup failed") && l.body.ends_with("broken")), "{logs:?}");
+
+    // "Try again" runs the setup again. After it passed, it does not run again.
+    s.set_setup(&Actor::Human, "api", "echo \"$KARTARO_REPO\" >> ready.txt", 60).unwrap();
+    for agents in 1..=2 {
+        s.retry_run(&Actor::Human, run.id, false).unwrap();
+        let run = start(&mut s, &mut d);
+        assert!(run.reason.starts_with("the agent ended"), "{}", run.reason);
+        assert_eq!((lines(&run, "ready.txt"), lines(&run, "agent.txt")), (1, agents));
+    }
+    let text = std::fs::read_to_string(Path::new(run.folder.as_ref().unwrap()).join("ready.txt")).unwrap();
+    assert_eq!(text.trim(), dir.to_string_lossy());
+    // Another command runs in the same worktree.
+    s.set_setup(&Actor::Human, "api", "echo b >> ready.txt", 60).unwrap();
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert_eq!(lines(&start(&mut s, &mut d), "ready.txt"), 2);
+
+    // A stop of the run ends the setup, and the agent does not start.
+    s.set_setup(&Actor::Human, "api", "touch began; sleep 60", 60).unwrap();
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    d.tick(&mut s, &config);
+    let began = Path::new(run.folder.as_ref().unwrap()).join("began");
+    let time = std::time::Instant::now();
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            while !began.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Service::open(&dir.join("kartaro.db")).unwrap().cancel_run(&Actor::Human, run.id).unwrap();
+        });
+        dispatch::exec(&mut s, &dir, run.id).unwrap();
+    });
+    assert!(time.elapsed() < std::time::Duration::from_secs(30));
+    assert_eq!((state(&s, &run), lines(&run, "agent.txt")), (RunState::Cancelled, 3));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The approved cards show how good each agent and model is (P-66).
+#[test]
+fn the_quality_of_an_agent_comes_from_its_approved_cards() {
+    let dir = temp("quality");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let choice = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
+    let work = Rule { enabled: true, headless: true, choice, ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    // One run of the author, then the review and the approval.
+    let author = |s: &mut Service, r: &str| {
+        let run = claim(s);
+        assert_eq!(run.reference, r);
+        s.end_run(run.id, "x").unwrap();
+        mv(s, &Actor::Human, r, Status::Review);
+    };
+    let good = add(&mut s, "good");
+    author(&mut s, "api#1");
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+    spend(&dir, &good, now(), 1., 10);
+
+    let back = add(&mut s, "back");
+    let up = TaskUpdate { tags: Some(vec!["ui".into()]), ..Default::default() };
+    s.update_task(&Actor::Human, "api#2", up).unwrap();
+    author(&mut s, "api#2");
+    s.add_log(&agent("claude"), "api#2", "check failed (exit 1, 3 s):\nx").ok();
+    s.add_log(&Actor::Human, "api#2", "check timed out after 9 s").unwrap();
+    s.add_log(&Actor::Human, "api#2", "setup failed (exit 1, 3 s)").unwrap();
+    mv(&mut s, &Actor::Human, "api#2", Status::Todo);
+    mv(&mut s, &Actor::Human, "api#2", Status::Review);
+    assert_eq!(s.project_quality("api", None, None).unwrap()[0].approved, 1, "a card in review does not count");
+    mv(&mut s, &Actor::Human, "api#2", Status::Done);
+    spend(&dir, &back, now(), 2., 10);
+
+    // The last author gets the card. A card with no run does not count.
+    let pi = TaskUpdate { agent: Some(Some(AgentChoice::of("pi"))), ..Default::default() };
+    add(&mut s, "pi");
+    s.update_task(&Actor::Human, "api#3", pi).unwrap();
+    author(&mut s, "api#3");
+    mv(&mut s, &Actor::Human, "api#3", Status::Done);
+    s.set_workflow(&Actor::Human, "api", Workflow::default()).unwrap();
+    add(&mut s, "by hand");
+    mv(&mut s, &Actor::Human, "api#4", Status::Review);
+    mv(&mut s, &Actor::Human, "api#4", Status::Done);
+
+    let q = s.project_quality("api", None, None).unwrap();
+    let names: Vec<_> = q.iter().map(AgentQuality::label).collect();
+    assert_eq!(names, ["claude opus", "pi"]);
+    assert_eq!((q[0].approved, q[0].first_try, q[0].returned), (2, 1, 1));
+    assert!(q[0].text().starts_with("1 of 2 approved the first time · 1 back from review · "), "{}", q[0].text());
+    assert!((1..=2).contains(&q[0].failed_checks), "{}", q[0].failed_checks);
+    assert_eq!(q[0].card_cost().unwrap(), "$1.50 per card");
+    assert_eq!((q[1].card_cost(), q[1].text().as_str()), (None, "1 of 1 approved the first time"));
+    let ui = s.project_quality("api", None, Some("ui")).unwrap();
+    assert_eq!((ui.len(), ui[0].approved, ui[0].first_try), (1, 1, 0));
+    assert!(s.project_quality("api", Some(now() + 60), None).unwrap().is_empty());
+    // A card that the human opened again is not approved.
+    mv(&mut s, &Actor::Human, "api#3", Status::Todo);
+    assert_eq!(s.project_quality("api", None, None).unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

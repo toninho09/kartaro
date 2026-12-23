@@ -27,7 +27,8 @@ fn missing(layout: Option<&WindowButtonLayout>, can: &WindowControls) -> Vec<Win
 impl RenderOnce for MissingButtons {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // With a frame of the desktop, the frame has the buttons.
-        let own_frame = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. });
+        let own_frame =
+            crate::platform::DRAWS_WINDOW_BUTTONS && matches!(window.window_decorations(), Decorations::Client { .. });
         let layout = cx.button_layout();
         let buttons = if own_frame { missing(layout.as_ref(), &window.window_controls()) } else { Vec::new() };
         let (hover, active) = (cx.theme().secondary_hover, cx.theme().secondary_active);

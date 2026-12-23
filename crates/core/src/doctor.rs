@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::config::{self, Config, RUN_AGENTS, RunMode};
 use crate::connect::{self, ConnectState};
-use crate::{RuleKind, StorageUse, Workflow, backup, db, session, worktree};
+use crate::{RuleKind, StorageUse, Workflow, backup, db, platform, session, worktree};
 
 /// The oldest git that can merge a card, and the oldest one for the changes since the last round
 /// after a rebase.
@@ -69,15 +69,14 @@ pub fn run(home: &Path, path: &str) -> Vec<Finding> {
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).into())));
-    if cfg!(target_os = "linux") {
-        for (bin, what) in [("notify-send", "notifications"), ("canberra-gtk-play", "sounds")] {
-            list.push(match connect::find_on_path(bin, path) {
-                Some(_) => found(Level::Ok, bin, "installed", ""),
-                None => {
-                    found(Level::Warn, bin, format!("not installed; there are no {what}"), &format!("install {bin}"))
-                }
-            });
-        }
+    if let Err(e) = platform::shell_ready() {
+        list.push(found(Level::Error, "shell", e, "the agents and the checks need it"));
+    }
+    for (bin, what) in platform::OPTIONAL_PROGRAMS {
+        list.push(match connect::find_on_path(bin, path) {
+            Some(_) => found(Level::Ok, bin, "installed", ""),
+            None => found(Level::Warn, bin, format!("not installed; there are no {what}"), &format!("install {bin}")),
+        });
     }
     agents(path, &mut list);
     if let Some(conn) = conn
@@ -224,11 +223,14 @@ fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Findi
                 continue;
             }
             let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
-            let agent = config.resolve(rule.choice.clone(), mode).agent;
+            let agent = config.resolve(wf.rule(wf.agent_rule(kind)).choice.clone(), mode).agent;
             let command = config.command_for(&agent, mode);
             let bin = command.split(' ').next().unwrap_or_default();
-            let exists =
-                if bin.contains('/') { Path::new(bin).is_file() } else { connect::find_on_path(bin, path).is_some() };
+            let exists = if bin.contains(std::path::is_separator) {
+                Path::new(bin).is_file()
+            } else {
+                connect::find_on_path(bin, path).is_some()
+            };
             if !exists {
                 let detail = format!("the rule {} needs {bin}, which is not installed", kind.as_str());
                 list.push(found(Level::Error, &name, detail, "install it, or select a different agent"));
@@ -244,7 +246,7 @@ fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Findi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Actor, Rule, Service};
+    use crate::{Actor, AgentChoice, Rule, Service};
 
     fn home(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("kartaro-doctor-{name}-{}", std::process::id()));
@@ -314,14 +316,14 @@ mod tests {
 
     #[test]
     fn it_looks_at_the_agents_the_backups_and_the_repositories() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = home("setup");
         let (bin, repo) = (dir.join("bin"), dir.join("repo"));
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(&repo).unwrap();
         for name in ["claude", "codex"] {
-            std::fs::write(bin.join(name), "").unwrap();
-            std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+            let program = bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            std::fs::write(&program, "").unwrap();
+            platform::make_executable(&program).unwrap();
         }
         assert!(Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().unwrap().success());
         let file = dir.join("kartaro.db");
@@ -329,7 +331,9 @@ mod tests {
         let work = Rule { enabled: true, headless: true, ..Default::default() };
         for (key, base) in [("good", ""), ("base", "gone"), ("empty", "")] {
             s.create_project(key, key).unwrap();
-            let wf = Workflow { work: work.clone(), base_branch: base.into(), ..Default::default() };
+            // The agent of `work` does the changes, so the agent that is not installed does not matter (P-63).
+            let changes = Rule { choice: AgentChoice::of("pi"), ..work.clone() };
+            let wf = Workflow { work: work.clone(), changes, base_branch: base.into(), ..Default::default() };
             s.set_workflow(&Actor::Human, key, wf).unwrap();
         }
         s.link_repo("good", "path:/good", Some(&repo)).unwrap();

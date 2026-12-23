@@ -4,7 +4,7 @@
 //! remote (`github.com/acme/api`) or, without a remote, `path:/abs/dir`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{MAIN_SEPARATOR, Path};
 use std::process::Command;
 
 use crate::Error;
@@ -12,6 +12,7 @@ use crate::diff;
 use crate::model::{
     CodeCommit, CodeFile, CodeImage, CodeSnapshot, CodeSpec, MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES,
 };
+use crate::platform;
 use crate::service::guess_mime;
 
 /// The limit of the patch of one code round: 2 MB (M-21).
@@ -40,18 +41,23 @@ pub fn identities(dir: &Path) -> Vec<String> {
     }
     let root = git(dir, &["rev-parse", "--show-toplevel"])
         .map(|s| s.trim().to_string())
-        .or_else(|| dir.canonicalize().ok().map(|p| p.display().to_string()));
+        .or_else(|| platform::real_path(dir).ok().map(|p| p.display().to_string()));
     if let Some(root) = root {
-        out.push(format!("path:{root}"));
+        out.push(path_identity(&root));
     }
     // A linked worktree also has the identity of its main repository.
     if let Some(main) = main_root(dir) {
-        let id = format!("path:{}", main.display());
+        let id = path_identity(&main.display().to_string());
         if !out.contains(&id) {
             out.push(id);
         }
     }
     out
+}
+
+/// The identity of the folder `path`. It has `/` on each system, as git prints it.
+fn path_identity(path: &str) -> String {
+    format!("path:{}", path.replace(MAIN_SEPARATOR, "/"))
 }
 
 /// The folder of the main repository of `dir`. `None` for a bare repository or no repository.
@@ -411,14 +417,14 @@ fn is_lock_file(path: &str) -> bool {
 /// `ssh://git@github.com/Acme/api.git` all become `github.com/acme/api`.
 pub fn normalize_remote(url: &str) -> String {
     let mut s = url.trim().trim_end_matches('/').to_string();
-    if s.starts_with("path:") {
-        return s;
+    if let Some(path) = s.strip_prefix("path:") {
+        return path_identity(path);
     }
     if let Some(i) = s.find("://") {
         s = s[i + 3..].to_string();
     } else if let Some((host, path)) = s.split_once(':') {
-        // scp-like syntax: user@host:path
-        if !host.contains('/') {
+        // scp-like syntax: user@host:path. One letter is a drive of Windows, for example `C:/repo`.
+        if !host.contains('/') && host.len() > 1 {
             s = format!("{host}/{path}");
         }
     }

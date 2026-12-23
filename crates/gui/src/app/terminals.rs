@@ -1,7 +1,7 @@
 //! The terminals of the Kartaro window (G-87): start, show, rename and close a terminal, the
 //! sidebar items with the state of each terminal (G-88), the header and the confirmation at quit.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -18,6 +18,9 @@ use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
+use kartaro_core::journal::{self, OrLog};
+use kartaro_core::platform;
+use kartaro_core::{AgentSession, SessionOwner};
 
 use super::detail::RunTarget;
 use super::dialogs::DialogSpec;
@@ -52,8 +55,8 @@ impl KartaroApp {
     /// Opens a terminal with the login shell. It starts in the repo folder of the current
     /// project, else in the home folder.
     pub(super) fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let repo = self.project().and_then(|p| self.svc.repo_path(&p.key).ok().flatten());
-        let cwd = repo.unwrap_or_else(|| std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into()));
+        let repo = self.project().and_then(|p| self.svc.repo_path(&p.key).or_log("read.repo_path").flatten());
+        let cwd = repo.unwrap_or_else(|| platform::user_home().unwrap_or_else(platform::root_dir));
         let title = cwd.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Terminal".into());
         if let Some(id) = self.start_terminal(title, &cwd, None, None, cx) {
             self.show_terminal(id, window, cx);
@@ -108,7 +111,7 @@ impl KartaroApp {
         let refs: Vec<String> = self.terminals.iter().filter_map(|t| t.read(cx).reference.clone()).collect();
         self.terminal_tasks.clear();
         for reference in refs {
-            if let Ok(t) = self.svc.task(&reference) {
+            if let Some(t) = journal::found("read.task", self.svc.task(&reference)) {
                 let expired = t.lease_at.is_some_and(|l| kartaro_core::lease_expired(l, now));
                 self.terminal_tasks.insert(reference, (t.status, expired, t.title));
             }
@@ -262,6 +265,26 @@ impl KartaroApp {
     /// Stops the process of the terminal `id` and removes the terminal. The board shows again
     /// when the terminal was open.
     fn remove_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.terminal_open == Some(id);
+        self.stop_terminal(id, cx);
+        if shown && !window.has_active_dialog(cx) {
+            self.focus_main(window, cx);
+        }
+    }
+
+    /// Closes the terminal of an open conversation, so that a new run can continue it (P-61).
+    pub(super) fn close_conversation(&mut self, s: &AgentSession, cx: &mut Context<Self>) {
+        let found = self.terminals.iter().map(|t| t.read(cx)).find(|t| match s.owner {
+            SessionOwner::Run(run) => t.run == Some(run),
+            _ => t.conversation == Some(s.id),
+        });
+        if let Some(id) = found.map(|t| t.id) {
+            self.stop_terminal(id, cx);
+        }
+    }
+
+    /// `remove_terminal` without the focus.
+    fn stop_terminal(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };
         let session = self.terminals.remove(pos);
         let (ended, conversation) = session.update(cx, |s, _| (s.shutdown(), s.conversation));
@@ -281,9 +304,6 @@ impl KartaroApp {
         self.fail_stopped_plans(cx);
         if self.terminal_open == Some(id) {
             self.hide_terminal(cx);
-            if !window.has_active_dialog(cx) {
-                self.focus_main(window, cx);
-            }
         }
         self.sync_terminal_visible(cx);
         cx.notify();

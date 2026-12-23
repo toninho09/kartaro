@@ -1,0 +1,292 @@
+//! The process of one run: `kartaro run-exec`.
+
+use super::*;
+
+/// The work time of an agent (P-57). The time while the card waits for the human does not count.
+pub(super) struct WorkTimer {
+    limit: Duration,
+    worked: Cell<Duration>,
+    last: Cell<Instant>,
+}
+
+impl WorkTimer {
+    /// A limit of 0 is no limit.
+    pub(super) fn new(limit: Duration) -> Self {
+        Self { limit, worked: Cell::default(), last: Cell::new(Instant::now()) }
+    }
+
+    /// Adds the time from the last call. `true` when the agent worked for the whole limit.
+    pub(super) fn tick(&self, waits: impl Fn() -> bool) -> bool {
+        if self.limit.is_zero() {
+            return false;
+        }
+        let now = Instant::now();
+        let step = now - self.last.replace(now);
+        if !waits() {
+            self.worked.set(self.worked.get() + step);
+        }
+        self.over()
+    }
+
+    pub(super) fn over(&self) -> bool {
+        !self.limit.is_zero() && self.worked.get() >= self.limit
+    }
+
+    fn reason(&self) -> String {
+        format!("stopped after {} min (time limit)", self.limit.as_secs() / 60)
+    }
+}
+
+/// The time limit of the agents of a project.
+fn work_limit(svc: &Service, key: &str) -> Result<Duration, Error> {
+    Ok(Duration::from_secs(svc.workflow(key)?.max_minutes.max(0) as u64 * 60))
+}
+
+/// The process of a run (`kartaro run-exec <id>`): runs the script, waits for its end and saves
+/// the result. A headless agent stops when the run is cancelled or at the time limit.
+pub fn exec(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
+    let limit = work_limit(svc, &svc.run(id)?.project)?;
+    exec_run(svc, home, id, limit)
+}
+
+pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration) -> Result<(), Error> {
+    let io = |e: std::io::Error| Error::Invalid(format!("cannot run the agent: {e}"));
+    let runs = runs_dir(home);
+    let lock = lock_file(&runs, &run_stem(id)).map_err(io)?;
+    // A dispatcher can hold the shared lock for a moment (`alive`), so wait for it.
+    lock.lock().map_err(io)?;
+    if !svc.begin_run(id)? {
+        return Err(Error::Invalid(format!("the run {id} does not wait for a start")));
+    }
+    let run = svc.run(id)?;
+    let log = run.headless.then(|| log_path(home, id));
+    // A new start of the run can come before this process sees the stop. The run of a headless agent
+    // ends before its process only when the human or a move of the card stops it (P-51).
+    let stopped = |svc: &Service| {
+        svc.run(id).is_ok_and(|r| !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at)
+    };
+    let setup = set_up(svc, &run, || stopped(svc));
+    let setup = save_setup(svc, &run.reference, setup);
+    // The setup does not use the time of the agent.
+    let timer = WorkTimer::new(limit);
+    let cancelled = || timer.tick(|| matches!(svc.card_activity(run.task_id), Ok(None))) || stopped(svc);
+    journal::info("agent.start", &run.reference, format!("{} ({}, run {id})", run.choice.text(), run.rule.as_str()));
+    let before = log.as_deref().map_or(0, size);
+    let ready = setup.is_ok();
+    let result = setup.map_err(std::io::Error::other).and_then(|()| {
+        run_script(
+            &platform::script_path(&runs, &run_stem(id)),
+            log.as_deref(),
+            &run.choice,
+            run.folder.as_deref(),
+            cancelled,
+            || stop_grace(home),
+        )
+    });
+    let output = log.as_deref().map(|log| failed_output(log, before, &result)).unwrap_or_default();
+    let ended = end_text(&result);
+    let reason = match result {
+        Ok(_) if timer.over() => timer.reason(),
+        Ok(status) => match status.code() {
+            Some(code) => format!("the agent ended (exit {code}) and did not finish the card"),
+            None => "the agent was stopped".into(),
+        },
+        Err(e) if !ready => e.to_string(),
+        Err(e) => format!("cannot run the agent: {e}"),
+    };
+    journal::info("agent.end", &run.reference, format!("run {id}: {ended}"));
+    // Before the end of the run, so that "Continue" shows with the failure.
+    if let Some(s) = svc.last_session(SessionOwner::Run(id))? {
+        let end = svc.run(id)?.ended_at.filter(|end| *end >= s.started_at).unwrap_or_else(crate::now);
+        let stores = Stores::from_env();
+        session::finish(svc, &stores, &s, Some(end))?;
+        // In a terminal, the CLI stays open and shows the limit to the human.
+        if run.headless
+            && ready
+            && !timer.over()
+            && let Some(until) = quota::limit_until(&stores, &s.agent, &session_id(svc, s.owner)?, &output)
+            && svc.wait_for_limit(id, run.started_at, until)?
+        {
+            return Ok(());
+        }
+    }
+    svc.end_run_from(id, Some(run.started_at), &reason)
+}
+
+/// Runs the setup command of the project in the worktree of the run (P-64). A run in the folder of the
+/// repository has no setup.
+fn set_up(svc: &Service, run: &Run, stop: impl Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
+    let done = Ok(Some(CheckOutcome { passed: true, ..Default::default() }));
+    let (Some(folder), Some(_)) = (&run.folder, &run.branch) else { return done };
+    let Some(command) = svc.setup_for(&run.project)? else { return done };
+    let repo =
+        svc.repo_path(&run.project)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+    if !run.headless {
+        println!("kartaro: setup of the worktree: {}", command.0);
+    }
+    worktree::set_up(&repo, Path::new(folder), &command, stop)
+}
+
+/// Saves the output of a failed setup in the work log of the card. The error is the reason of the run.
+fn save_setup(svc: &mut Service, reference: &str, setup: Result<Option<CheckOutcome>, Error>) -> Result<(), String> {
+    match setup {
+        Ok(Some(o)) if o.passed => Ok(()),
+        Ok(Some(o)) => {
+            svc.record_check_failure(&Actor::Human, reference, &o).or_log("setup.log");
+            Err(o.summary())
+        }
+        Ok(None) => Err("the setup was stopped".into()),
+        Err(e) => Err(format!("setup failed: {e}")),
+    }
+}
+
+/// How the process of an agent ended, for the service log.
+fn end_text(result: &std::io::Result<ExitStatus>) -> String {
+    result.as_ref().map_or_else(|e| format!("cannot run: {e}"), ToString::to_string)
+}
+
+/// The ID of the last conversation. Some CLIs have it only after `session::finish`.
+pub(super) fn session_id(svc: &Service, owner: SessionOwner) -> Result<String, Error> {
+    Ok(svc.last_session(owner)?.map(|s| s.session).unwrap_or_default())
+}
+
+pub(super) fn size(file: &Path) -> u64 {
+    std::fs::metadata(file).map_or(0, |m| m.len())
+}
+
+/// The bytes that `failed_output` reads at the end of a log. An error can have a long stack trace.
+const ERROR_BYTES: u64 = 64 * 1024;
+
+/// The end of the text that a failed agent wrote after the first `before` bytes of its log. An older
+/// start of the run can have an old error. Empty when the agent ended well: its answer can also have such a text.
+fn failed_output(log: &Path, before: u64, result: &std::io::Result<ExitStatus>) -> String {
+    if !matches!(result, Ok(status) if !status.success()) {
+        return String::new();
+    }
+    let from = before.max(size(log).saturating_sub(ERROR_BYTES));
+    let mut bytes = Vec::new();
+    let read = File::open(log).and_then(|mut f| {
+        f.seek(SeekFrom::Start(from))?;
+        f.read_to_end(&mut bytes)
+    });
+    read.map_or(String::new(), |_| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Runs the script of an agent and waits for its end. With a `log`, the agent has no terminal and
+/// stops when `cancelled` gives `true`. `grace` is the time that it then has to end.
+fn run_script(
+    script: &Path,
+    log: Option<&Path>,
+    choice: &AgentChoice,
+    folder: Option<&str>,
+    cancelled: impl Fn() -> bool,
+    grace: impl Fn() -> Duration,
+) -> std::io::Result<ExitStatus> {
+    let (program, args) = platform::script_program(script);
+    let mut command = Command::new(program);
+    command.args(args);
+    if let Some(log) = log {
+        let log = platform::open_log(log)?;
+        let errors = log.try_clone()?;
+        command.stdin(Stdio::null()).stdout(log).stderr(errors);
+    }
+    models::check_profile(choice, Path::new(folder.unwrap_or_default())).map_err(std::io::Error::other)?;
+    if log.is_none() {
+        return command.spawn()?.wait();
+    }
+    // The agent has its own process tree, so a cancel stops its children too.
+    let mut child = platform::spawn_tree(&mut command)?;
+    // Without the file, only the lock tells that the agent works.
+    std::fs::write(pid_file(script), child.id().to_string()).or_log("agent.pid");
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(e) => break Err(e),
+        }
+        if cancelled() {
+            break stop(child, grace());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    journal::remove_file(&pid_file(script));
+    result
+}
+
+/// The time that a cancelled agent has to end. The read is at the cancel, so a new value works at once.
+pub fn stop_grace(home: &Path) -> Duration {
+    config::load(home).or_log("config.load").unwrap_or_default().stop_grace()
+}
+
+/// Asks the process group of an agent to end, and kills it after `grace` (P-50). The shell of the
+/// script can end before the agent, so this waits for the group.
+pub(super) fn stop(mut child: Child, grace: Duration) -> std::io::Result<ExitStatus> {
+    let (group, end) = (child.id(), Instant::now() + grace);
+    platform::ask_tree_to_stop(group);
+    loop {
+        // Collects the exit status. A process that ended stays in the group until then.
+        child.try_wait()?;
+        if !platform::tree_alive(group) {
+            break;
+        }
+        if Instant::now() >= end {
+            platform::kill_tree(group);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    child.wait()
+}
+
+/// The process of an agent of a schedule (`kartaro schedule-exec <id>`): runs the script, waits for
+/// its end and saves the result.
+pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
+    let io = |e: std::io::Error| Error::Invalid(format!("cannot run the agent: {e}"));
+    let runs = runs_dir(home);
+    let stem = schedule_stem(id);
+    let lock = lock_file(&runs, &stem).map_err(io)?;
+    // A dispatcher can hold the shared lock for a moment (`alive`), so wait for it.
+    lock.lock().map_err(io)?;
+    if !svc.begin_schedule_run(id)? {
+        return Err(Error::Invalid(format!("the run {id} of a schedule does not wait for a start")));
+    }
+    let run = svc.schedule_run(id)?;
+    let log = schedule_log_path(home, id);
+    let timer = WorkTimer::new(work_limit(svc, &run.project)?);
+    let cancelled = || timer.tick(|| false) || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
+    journal::info("agent.start", &run.project, format!("{} (schedule run {id})", run.choice.text()));
+    let before = size(&log);
+    let result = run_script(
+        &platform::script_path(&runs, &stem),
+        Some(&log),
+        &run.choice,
+        run.folder.as_deref(),
+        cancelled,
+        || stop_grace(home),
+    );
+    let output = failed_output(&log, before, &result);
+    journal::info("agent.end", &run.project, format!("schedule run {id}: {}", end_text(&result)));
+    let mut error = match result {
+        Ok(_) if timer.over() => Some(timer.reason()),
+        Ok(status) if status.success() => None,
+        Ok(status) => Some(match status.code() {
+            Some(code) => format!("the agent ended (exit {code})"),
+            None => "the agent was stopped".into(),
+        }),
+        Err(e) => Some(format!("cannot run the agent: {e}")),
+    };
+    if let Some(s) = svc.last_session(SessionOwner::Schedule(id))? {
+        let stores = Stores::from_env();
+        session::finish(svc, &stores, &s, Some(crate::now()))?;
+        // The run does not start again (rule 23), but the other agents of this CLI wait.
+        if error.is_some()
+            && !timer.over()
+            && let Some(until) = quota::limit_until(&stores, &s.agent, &session_id(svc, s.owner)?, &output)
+        {
+            let key = run.choice.limit_key();
+            svc.set_agent_limit(&key, until)?;
+            error = Some(limit_text(&key, until));
+        }
+    }
+    svc.end_schedule_run(id, error.as_deref())
+}

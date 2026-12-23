@@ -46,7 +46,7 @@ impl KartaroApp {
                                 .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
                         )
                         .child(div().flex_1().min_w_0().text_sm().child(p.plan.goal.clone()))
-                        .when(p.finished(), |d| d.child(badge("Finished", theme::hex(theme::GREEN)))),
+                        .when(p.finished(), |d| d.child(badge("Finished", theme::hex(theme::GREEN), cx))),
                 )
                 .child(progress_bar(p, cx))
                 .child(
@@ -109,7 +109,12 @@ impl KartaroApp {
                         .border_color(border)
                         .text_sm()
                         .text_color(muted)
-                        .child(div().line_through().line_clamp(2).child(p.plan.items[*i].title.clone()))
+                        .child(
+                            div()
+                                .line_through()
+                                .line_clamp(2)
+                                .child(crate::app::widgets::plain_title(&p.plan.items[*i].title)),
+                        )
                         .child(div().text_xs().child("Deleted"))
                         .into_any_element(),
                 })
@@ -128,7 +133,7 @@ impl KartaroApp {
                             .px_3()
                             .py_2()
                             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("Stage {stage}")))
-                            .child(count_pill(rows.len(), muted))
+                            .child(count_pill(rows.len(), muted, cx))
                             .child(div().flex_1())
                             .child(div().text_xs().text_color(muted).child(format!("{done} of {all} done"))),
                     )
@@ -197,18 +202,25 @@ impl KartaroApp {
                     .child(div().flex_1())
                     .children(self.run_mark(t.id, cx)),
             )
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).line_clamp(2).text_ellipsis().child(t.title.clone()))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(crate::app::widgets::plain_title(&t.title)),
+            )
             .child(
                 h_flex()
                     .gap_1p5()
                     .text_xs()
                     .text_color(muted)
-                    .children(agent.map(|a| h_flex().gap_1().child(avatar(&a, 14.)).child(a)))
+                    .children(agent.map(|a| h_flex().gap_1().child(avatar(&a, 14., cx)).child(a)))
                     .child(format!("{} for {}", t.status.label(), age(t.status_at, now())))
                     .child(div().flex_1())
                     .children(self.card_cost(t.id, format!("plan-cost-{}", t.id), cx)),
             )
-            .children(need.map(|why| h_flex().child(badge(why, theme::question_color()))))
+            .children(need.map(|why| h_flex().child(badge(why, theme::question_color(), cx))))
             .children(blocked.map(|text| div().text_xs().text_color(muted).line_clamp(2).text_ellipsis().child(text)))
             .into_any_element()
     }

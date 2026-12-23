@@ -15,12 +15,12 @@ CARGO_SHORT := --quiet --message-format short
 # macOS (3.81) ignores `.SHELLFLAGS`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
-.PHONY: help check fmt fmt-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots coverage clean
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots coverage clean
 
 help: ## Show the targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-check: fmt-check lint test ## Run all checks (format, clippy, tests). Run before you finish.
+check: fmt-check platform-check lint test ## Run all checks (format, platform code, clippy, tests). Run before you finish.
 	@echo "check: ok"
 
 fmt: ## Format the code
@@ -28,6 +28,9 @@ fmt: ## Format the code
 
 fmt-check: ## Fail if the code is not formatted (prints the file names)
 	@cargo fmt --all --check -- -l >/dev/null 2>&1 && echo "fmt-check: ok" || { cargo fmt --all --check -- -l; echo "fmt-check: run 'make fmt'"; exit 1; }
+
+platform-check: ## Fail if code for one system is outside the `platform` folders
+	@scripts/platform-check.sh
 
 lint: ## Clippy, warnings are errors
 	@cargo clippy $(CARGO_SHORT) --workspace --all-targets -- -D warnings && echo "lint: ok"

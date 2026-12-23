@@ -8,6 +8,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::journal;
 use kartaro_core::{Status, TaskUpdate};
 
 use super::KartaroApp;
@@ -107,7 +108,8 @@ impl KartaroApp {
         let first = moving[0].clone();
         self.batch(cx, |this, cx| {
             for reference in &moving {
-                let target = this.svc.task(reference).ok().and_then(|task| anchors.get(&task.project_id));
+                let target = journal::found("read.task", this.svc.task(reference))
+                    .and_then(|task| anchors.get(&task.project_id));
                 this.move_task_record(reference, status, cx, |svc| {
                     svc.place_task(reference, status, target.map(String::as_str))
                 });
@@ -246,6 +248,16 @@ impl KartaroApp {
                     .on_click(cx.listener(|this, _, window, cx| this.open_tag_dialog(window, cx))),
             )
             .child(priority_menu(cx))
+            .when(self.can_queue_selection(), |d| {
+                d.child(
+                    Button::new("selection-merge")
+                        .icon(gpui_kit_assets::IconName::GitMerge)
+                        .label("Merge")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.open_queue_dialog(window, cx))),
+                )
+            })
             .child(
                 Button::new("selection-delete")
                     .label(delete_label)

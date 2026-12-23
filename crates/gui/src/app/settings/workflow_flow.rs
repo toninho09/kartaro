@@ -99,12 +99,14 @@ impl KartaroApp {
         // The author works in Doing. That column shows its number.
         let running = if kind == RuleKind::Review { self.stage_runs(key, kind) } else { 0 };
         let mode = if rule.headless { "Headless" } else { "Terminal" };
+        let own_agent = self.workflow_form.saved.agent_rule(kind) == kind;
+        let agent = if own_agent { self.choice_label(&rule.choice) } else { "Same as Author".into() };
         let toggle = Switch::new(("stage-on", i))
             .xsmall()
             .checked(on)
             .on_click(cx.listener(move |this, on: &bool, _, cx| this.toggle_rule(kind, *on, cx)));
         let state = if running > 0 {
-            running_mark(running)
+            running_mark(running, cx)
         } else {
             h_flex().text_color(muted_fg).child(if on { mode } else { "Off" })
         };
@@ -146,7 +148,7 @@ impl KartaroApp {
                     .min_w_0()
                     .text_xs()
                     .when(!on, |d| d.text_color(muted_fg))
-                    .child(div().min_w_0().truncate().child(self.choice_label(&rule.choice)))
+                    .child(div().min_w_0().truncate().child(agent))
                     .child(state.flex_none()),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select_stage(kind, cx)))
@@ -229,7 +231,7 @@ impl KartaroApp {
             .child(
                 column(Status::Doing, doing, DOING_W, cx)
                     .child(small("The author works here."))
-                    .when(working > 0, |d| d.child(running_mark(working).pt_1().text_xs())),
+                    .when(working > 0, |d| d.child(running_mark(working, cx).pt_1().text_xs())),
             )
             .child(arrow(doing + DOING_W, line(author)))
             .child(
@@ -263,10 +265,10 @@ impl KartaroApp {
 }
 
 /// The number of the agents that work now.
-fn running_mark(count: usize) -> gpui::Div {
+fn running_mark(count: usize, cx: &gpui::App) -> gpui::Div {
     h_flex()
         .gap_1()
-        .text_color(theme::hex(theme::ACCENT))
+        .text_color(theme::text_color(theme::hex(theme::ACCENT), cx))
         .child(Icon::new(Lucide::LoaderCircle).size(px(11.)))
         .child(format!("{count} running"))
 }

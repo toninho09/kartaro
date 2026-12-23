@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::Error;
 use crate::config::Config;
 use crate::connect;
+use crate::platform;
 use crate::workflow::AgentChoice;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -42,7 +43,7 @@ pub fn models(config: &Config, bin: &str) -> Result<Vec<String>, Error> {
         return Ok(CLAUDE_MODELS.map(String::from).to_vec());
     }
     match model_command(bin) {
-        Some((args, parse)) => Ok(parse(&ask(bin, args, Path::new("/"))?)),
+        Some((args, parse)) => Ok(parse(&ask(bin, args, &platform::root_dir())?)),
         None => Ok(config.agent_defaults.get(bin).map(|d| d.models.clone()).unwrap_or_default()),
     }
 }
@@ -56,8 +57,8 @@ pub fn profiles(bin: &str, folder: &Path) -> Result<Vec<String>, Error> {
         }
         "agy" => Ok(first_words(&ask(bin, &["agents"], folder)?)),
         "claude" => {
-            let home = std::env::var_os("HOME").unwrap_or_default();
-            let mut names = claude_profiles(&Path::new(&home).join(".claude/agents"));
+            let home = platform::user_home().unwrap_or_default();
+            let mut names = claude_profiles(&home.join(".claude/agents"));
             names.extend(claude_profiles(&folder.join(".claude/agents")));
             names.sort();
             names.dedup();
@@ -69,7 +70,7 @@ pub fn profiles(bin: &str, folder: &Path) -> Result<Vec<String>, Error> {
 
 /// The major version of OpenCode. It updates itself, so each call asks (0.05 s). 0 = not known.
 pub(crate) fn opencode_major() -> u32 {
-    ask("opencode", &["--version"], Path::new("/")).map_or(0, |text| major(&text))
+    ask("opencode", &["--version"], &platform::root_dir()).map_or(0, |text| major(&text))
 }
 
 /// The first number of a text such as `opencode v2.6.6` or `1.19.5`.
@@ -97,7 +98,7 @@ fn known_profile(profile: &str, names: &[String]) -> Result<(), String> {
 }
 
 fn ask(bin: &str, args: &[&str], folder: &Path) -> Result<String, Error> {
-    let path = connect::login_shell_path();
+    let path = platform::login_shell_path();
     let program =
         connect::find_on_path(bin, path).ok_or_else(|| Error::Invalid(format!("{bin} is not on the PATH")))?;
     let mut command = Command::new(program);
@@ -195,8 +196,9 @@ mod tests {
         assert_eq!(model_command("pi").unwrap().0, ["--list-models"]);
         assert!(model_command("agy").is_some() && model_command("gemini").is_none());
         assert_eq!((opencode_agents(1).0, opencode_agents(2).0), (&["agent", "list"][..], &["debug", "agents"][..]));
-        assert_eq!(ask("echo", &["a", "b"], Path::new("/")).unwrap(), "a b\n");
-        assert_eq!(ask("false", &["x"], Path::new("/")).unwrap_err().to_string(), "false x gave no list");
+        let [echo, no] = ["echo", "false"].map(|n| platform::posix_program(n).display().to_string());
+        assert_eq!(ask(&echo, &["a", "b"], Path::new("/")).unwrap(), "a b\n");
+        assert_eq!(ask(&no, &["x"], Path::new("/")).unwrap_err().to_string(), format!("{no} x gave no list"));
     }
 
     #[test]

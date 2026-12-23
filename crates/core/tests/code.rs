@@ -366,7 +366,12 @@ fn delete_task_and_delete_project_remove_the_copies_of_the_images() {
 #[test]
 fn snapshot_keeps_the_patch_of_files_with_special_names() {
     let dir = repo("names");
-    let names = ["my notes.txt", "q\"uo te.txt", "back\\slash.txt", "tab\there.txt", "bell\u{1}.txt", "é ã.txt"];
+    // Windows does not permit the other names.
+    let names: &[&str] = if cfg!(windows) {
+        &["my notes.txt", "é ã.txt"]
+    } else {
+        &["my notes.txt", "é ã.txt", "q\"uo te.txt", "back\\slash.txt", "tab\there.txt", "bell\u{1}.txt"]
+    };
     for name in names {
         write(&dir, name, "text\n");
     }
@@ -378,7 +383,7 @@ fn snapshot_keeps_the_patch_of_files_with_special_names() {
     assert_eq!(snap.commits[0].1.matches("diff --git ").count(), names.len());
 
     // A change of the mode has no `+++` line: the path comes from the header.
-    for name in ["my notes.txt", "q\"uo te.txt"] {
+    for name in &names[..2] {
         git(&dir, &["update-index", "--chmod=+x", name]);
     }
     git(&dir, &["commit", "-q", "-m", "Mode"]);
@@ -442,7 +447,7 @@ fn agent_move_to_review_needs_a_passed_check() {
 
 #[test]
 fn repo_path_is_saved_at_link() {
-    let dir = repo("path").canonicalize().unwrap();
+    let dir = platform::real_path(&repo("path")).unwrap();
     let mut s = Service::open_in_memory().unwrap();
     s.create_project("api", "API").unwrap();
     let id = format!("path:{}", dir.display());

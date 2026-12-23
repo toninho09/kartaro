@@ -28,6 +28,13 @@ use gpui::{
 };
 use gpui_component::ActiveTheme;
 
+mod keys;
+mod paint;
+
+pub(crate) use keys::key_bytes;
+use keys::{paste_bytes, wheel_bytes};
+use paint::{Palette, paint_grid};
+
 /// The line height, as a factor of the font size.
 const LINE_FACTOR: f32 = 1.35;
 /// The space between the grid and the edge of the view.
@@ -72,7 +79,7 @@ struct Layout {
     font_size: Pixels,
 }
 
-/// The thread of the PTY. Its end drops the PTY, which sends SIGHUP to the process.
+/// The thread of the PTY. Its end drops the PTY, which sends SIGHUP to the process, or closes its console on Windows.
 type LoopThread = JoinHandle<(EventLoop<Pty, Listener>, State)>;
 
 /// The settings of the terminals (G-94): the font size and the time without output after which
@@ -114,6 +121,8 @@ pub struct TerminalSession {
     pub plan: Option<i64>,
     /// The saved conversation of "Run agent" that runs here (P-45).
     pub conversation: Option<i64>,
+    /// The run of the workflow in this terminal.
+    pub run: Option<i64>,
     /// The title that the program sets (OSC 0 or 2).
     pub program_title: Option<String>,
     /// The program rang the bell. Input of the user or a click on the item clears it (G-88).
@@ -156,13 +165,13 @@ pub struct Started {
 /// Starts `program` (or the login shell of the user when `None`) in `cwd`.
 pub fn start(id: u64, title: String, cwd: &Path, program: Option<(String, Vec<String>)>) -> std::io::Result<Started> {
     let options = tty::Options {
-        shell: program.map(|(p, args)| Shell::new(p, args)),
+        shell: program.map(|(p, args)| Shell::new(crate::platform::pty_program(p), args)),
         working_directory: Some(cwd.to_path_buf()),
-        drain_on_exit: true,
         env: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]
             .into_iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
+        ..crate::platform::pty_base()
     };
     let pty = tty::new(&options, window_size(START_SIZE, Layout::default()), id)?;
     let (tx, events) = async_channel::unbounded();
@@ -193,6 +202,7 @@ impl TerminalSession {
             project: None,
             plan: None,
             conversation: None,
+            run: None,
             program_title: None,
             bell: false,
             visible: false,
@@ -344,8 +354,7 @@ impl TerminalSession {
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         // Linux uses ctrl-shift-c and ctrl-shift-v, because ctrl-c is a key of the shell (G-95).
-        #[cfg(not(target_os = "macos"))]
-        if ks.modifiers.control && ks.modifiers.shift {
+        if crate::platform::CTRL_SHIFT_CLIPBOARD && ks.modifiers.control && ks.modifiers.shift {
             match ks.key.to_ascii_lowercase().as_str() {
                 "v" => {
                     self.paste(cx);
@@ -620,402 +629,10 @@ fn window_size(size: GridSize, layout: Layout) -> WindowSize {
     }
 }
 
-/// The colors of the terminal for the current theme.
-struct Palette {
-    ansi: [Hsla; 16],
-    foreground: Hsla,
-    background: Hsla,
-    selection: Hsla,
-    cursor: Hsla,
-}
-
-impl Palette {
-    fn new(cx: &App) -> Self {
-        let t = cx.theme();
-        let (black, white, bright_black, bright_white) = if t.is_dark() {
-            (rgb(0x3a3d45), rgb(0xd0d1d6), rgb(0x6b6f76), rgb(0xffffff))
-        } else {
-            (rgb(0x1f2023), rgb(0xc8c8d0), rgb(0x6b6f76), rgb(0xf4f4f6))
-        };
-        let base = [black, t.red, t.green, t.yellow, t.blue, t.magenta, t.cyan, white];
-        let mut ansi = [black; 16];
-        ansi[..8].copy_from_slice(&base);
-        ansi[8..].copy_from_slice(&base);
-        ansi[8] = bright_black;
-        ansi[15] = bright_white;
-        Self { ansi, foreground: t.foreground, background: t.background, selection: t.selection, cursor: t.caret }
-    }
-
-    fn color(&self, color: Color, colors: &Colors) -> Hsla {
-        match color {
-            Color::Spec(c) => rgb_of(c),
-            Color::Indexed(i) => colors[i as usize].map(rgb_of).unwrap_or_else(|| self.indexed(i)),
-            Color::Named(n) => {
-                if let Some(c) = colors[n as usize] {
-                    return rgb_of(c);
-                }
-                match n {
-                    NamedColor::Foreground | NamedColor::BrightForeground | NamedColor::Cursor => self.foreground,
-                    NamedColor::Background => self.background,
-                    NamedColor::DimForeground => self.foreground.opacity(0.7),
-                    n if (n as usize) < 16 => self.ansi[n as usize],
-                    // The dim colors follow `DimBlack` in the same order as the base colors.
-                    n => self.ansi[(n as usize - NamedColor::DimBlack as usize) % 8].opacity(0.7),
-                }
-            }
-        }
-    }
-
-    /// The 256-color palette: 16 theme colors, a 6×6×6 cube and 24 grays.
-    fn indexed(&self, i: u8) -> Hsla {
-        match i {
-            0..=15 => self.ansi[i as usize],
-            16..=231 => {
-                let i = i - 16;
-                let level = |v: u8| if v == 0 { 0 } else { 55 + v as u32 * 40 };
-                rgb(level(i / 36) << 16 | level((i / 6) % 6) << 8 | level(i % 6))
-            }
-            _ => {
-                let v = 8 + (i as u32 - 232) * 10;
-                rgb(v << 16 | v << 8 | v)
-            }
-        }
-    }
-}
-
-fn rgb(hex: u32) -> Hsla {
-    gpui::rgb(hex).into()
-}
-
-fn rgb_of(c: Rgb) -> Hsla {
-    rgb((c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32)
-}
-
-/// Draws the visible grid: the cell backgrounds, the selection, the text and the cursor.
-#[allow(clippy::too_many_arguments)]
-fn paint_grid(
-    term: &Term<Listener>,
-    layout: Layout,
-    palette: &Palette,
-    font: &Font,
-    focused: bool,
-    marked: Option<&str>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let content = term.renderable_content();
-    let offset = content.display_offset as i32;
-    let lines = term.screen_lines();
-    let cols = term.columns();
-    let cell = layout.cell;
-    let mut rows: Vec<(String, Vec<TextRun>)> = vec![(String::new(), Vec::new()); lines];
-    for indexed in content.display_iter {
-        let row = (indexed.point.line.0 + offset) as usize;
-        let col = indexed.point.column.0;
-        let Some((text, runs)) = rows.get_mut(row) else { continue };
-        let flags = indexed.cell.flags;
-        let mut fg = palette.color(indexed.cell.fg, content.colors);
-        let mut bg = palette.color(indexed.cell.bg, content.colors);
-        let mut has_bg = indexed.cell.bg != Color::Named(NamedColor::Background);
-        if flags.contains(Flags::INVERSE) {
-            std::mem::swap(&mut fg, &mut bg);
-            has_bg = true;
-        }
-        if flags.contains(Flags::DIM) {
-            fg = fg.opacity(0.7);
-        }
-        if flags.contains(Flags::HIDDEN) {
-            fg = bg;
-        }
-        let selected = content.selection.is_some_and(|s| s.contains(indexed.point));
-        if selected {
-            bg = palette.selection;
-            has_bg = true;
-        }
-        if has_bg {
-            let origin = layout.origin + point(cell.width * col as f32, cell.height * row as f32);
-            window.paint_quad(fill(Bounds::new(origin, cell), bg));
-        }
-        // A wide char uses two cells. The spacer cell gets a space, so the next chars stay
-        // in their columns.
-        let c = if flags.contains(Flags::WIDE_CHAR_SPACER) || indexed.cell.c == '\0' { ' ' } else { indexed.cell.c };
-        let start = text.len();
-        text.push(c);
-        let font = Font {
-            weight: if flags.contains(Flags::BOLD) { FontWeight::BOLD } else { FontWeight::NORMAL },
-            style: if flags.contains(Flags::ITALIC) { FontStyle::Italic } else { FontStyle::Normal },
-            ..font.clone()
-        };
-        let underline = flags.intersects(Flags::ALL_UNDERLINES).then(|| gpui::UnderlineStyle {
-            thickness: px(1.),
-            color: Some(fg),
-            wavy: flags.contains(Flags::UNDERCURL),
-        });
-        let strikethrough =
-            flags.contains(Flags::STRIKEOUT).then(|| gpui::StrikethroughStyle { thickness: px(1.), color: Some(fg) });
-        match runs.last_mut() {
-            Some(last)
-                if last.color == fg
-                    && last.font == font
-                    && last.underline == underline
-                    && last.strikethrough == strikethrough =>
-            {
-                last.len += c.len_utf8()
-            }
-            _ => runs.push(TextRun {
-                len: text.len() - start,
-                font,
-                color: fg,
-                background_color: None,
-                underline,
-                strikethrough,
-            }),
-        }
-    }
-    let font_size = layout.font_size;
-    for (row, (text, runs)) in rows.into_iter().enumerate() {
-        let trimmed = text.trim_end_matches(' ').len();
-        if trimmed == 0 {
-            continue;
-        }
-        let runs = trim_runs(runs, trimmed);
-        let line =
-            window.text_system().shape_line(text[..trimmed].to_string().into(), font_size, &runs, Some(cell.width));
-        let origin = layout.origin + point(px(0.), cell.height * row as f32);
-        let _ = line.paint(origin, cell.height, TextAlign::Left, None, window, cx);
-    }
-    // The cursor: a block when the view has the focus, else an outline.
-    let cursor = content.cursor;
-    let row = cursor.point.line.0 + offset;
-    if cursor.shape != CursorShape::Hidden && row >= 0 && (row as usize) < lines && cursor.point.column.0 < cols {
-        let origin = layout.origin + point(cell.width * cursor.point.column.0 as f32, cell.height * row as f32);
-        let bounds = Bounds::new(origin, cell);
-        if let Some(text) = marked {
-            let run = TextRun {
-                len: text.len(),
-                font: font.clone(),
-                color: palette.foreground,
-                background_color: None,
-                underline: Some(gpui::UnderlineStyle { thickness: px(1.), color: Some(palette.cursor), wavy: false }),
-                strikethrough: None,
-            };
-            let line = window.text_system().shape_line(text.to_string().into(), font_size, &[run], Some(cell.width));
-            window.paint_quad(fill(bounds, palette.background));
-            let _ = line.paint(origin, cell.height, TextAlign::Left, None, window, cx);
-        } else if focused && cursor.shape == CursorShape::Block {
-            window.paint_quad(fill(bounds, palette.cursor.opacity(0.6)));
-        } else if focused && cursor.shape == CursorShape::Beam {
-            window.paint_quad(fill(Bounds::new(origin, size(px(2.), cell.height)), palette.cursor));
-        } else if focused && cursor.shape == CursorShape::Underline {
-            let y = origin + point(px(0.), cell.height - px(2.));
-            window.paint_quad(fill(Bounds::new(y, size(cell.width, px(2.))), palette.cursor));
-        } else {
-            window.paint_quad(gpui::outline(bounds, palette.cursor, gpui::BorderStyle::Solid));
-        }
-    }
-}
-
-/// Cuts the runs at `len` bytes.
-fn trim_runs(runs: Vec<TextRun>, len: usize) -> Vec<TextRun> {
-    let mut out = Vec::new();
-    let mut used = 0;
-    for mut run in runs {
-        if used >= len {
-            break;
-        }
-        run.len = run.len.min(len - used);
-        used += run.len;
-        out.push(run);
-    }
-    out
-}
-
-/// The bytes of a paste. With bracketed paste mode the program gets the text between markers.
-fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
-    if bracketed {
-        // The text must not end the paste early. One removal can join the parts of a new marker,
-        // so no ESC stays in the text.
-        let clean = text.replace('\x1b', "");
-        format!("\x1b[200~{clean}\x1b[201~").into_bytes()
-    } else {
-        text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
-    }
-}
-
-/// The bytes that a wheel move sends to the program, or `None` when the view scrolls its history.
-/// `lines` is positive for a move up. `col` and `row` are the cell under the mouse, from 0.
-fn wheel_bytes(mode: TermMode, lines: i32, col: usize, row: usize) -> Option<Vec<u8>> {
-    let up = lines > 0;
-    let one = if mode.intersects(TermMode::MOUSE_MODE) {
-        // The program asks for the mouse (Claude Code in full screen, tmux, htop): button 64 or 65.
-        let button = if up { 64 } else { 65 };
-        if mode.contains(TermMode::SGR_MOUSE) {
-            format!("\x1b[<{button};{};{}M", col + 1, row + 1).into_bytes()
-        } else {
-            // The old format has one byte for each value, thus at most 223.
-            let byte = |n: usize| (n.min(222) + 33) as u8;
-            vec![0x1b, b'[', b'M', button + 32, byte(col), byte(row)]
-        }
-    } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
-        // A full screen program with no mouse (less, vim) gets arrow keys.
-        let start = if mode.contains(TermMode::APP_CURSOR) { b'O' } else { b'[' };
-        vec![0x1b, start, if up { b'A' } else { b'B' }]
-    } else {
-        return None;
-    };
-    Some(one.repeat(lines.unsigned_abs() as usize))
-}
-
-/// The bytes that a key sends, or `None` for plain text (the input handler sends it) and for
-/// keys that the terminal does not use.
-pub(crate) fn key_bytes(ks: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
-    let m = &ks.modifiers;
-    // The xterm modifier parameter: 1 + shift + 2·alt + 4·ctrl.
-    let param = 1 + m.shift as u8 + 2 * m.alt as u8 + 4 * m.control as u8;
-    let csi = |end: char| -> Vec<u8> {
-        if param > 1 {
-            format!("\x1b[1;{param}{end}").into_bytes()
-        } else if app_cursor {
-            format!("\x1bO{end}").into_bytes()
-        } else {
-            format!("\x1b[{end}").into_bytes()
-        }
-    };
-    let tilde = |n: u8| -> Vec<u8> {
-        if param > 1 { format!("\x1b[{n};{param}~").into_bytes() } else { format!("\x1b[{n}~").into_bytes() }
-    };
-    let esc = |bytes: &[u8]| -> Vec<u8> { if m.alt { [b"\x1b", bytes].concat() } else { bytes.to_vec() } };
-    let bytes = match ks.key.as_str() {
-        "enter" => esc(b"\r"),
-        "backspace" if m.control => esc(b"\x08"),
-        "backspace" => esc(b"\x7f"),
-        "tab" if m.shift => b"\x1b[Z".to_vec(),
-        "tab" => esc(b"\t"),
-        "escape" => esc(b"\x1b"),
-        "space" if m.control => b"\x00".to_vec(),
-        "space" if m.alt => b"\x1b ".to_vec(),
-        "up" => csi('A'),
-        "down" => csi('B'),
-        "right" => csi('C'),
-        "left" => csi('D'),
-        "home" => csi('H'),
-        "end" => csi('F'),
-        "insert" => tilde(2),
-        "delete" => tilde(3),
-        "pageup" => tilde(5),
-        "pagedown" => tilde(6),
-        "f1" => b"\x1bOP".to_vec(),
-        "f2" => b"\x1bOQ".to_vec(),
-        "f3" => b"\x1bOR".to_vec(),
-        "f4" => b"\x1bOS".to_vec(),
-        "f5" => tilde(15),
-        "f6" => tilde(17),
-        "f7" => tilde(18),
-        "f8" => tilde(19),
-        "f9" => tilde(20),
-        "f10" => tilde(21),
-        "f11" => tilde(23),
-        "f12" => tilde(24),
-        key if m.control && key.chars().count() == 1 => {
-            let c = key.chars().next()?.to_ascii_lowercase();
-            let code = match c {
-                'a'..='z' => c as u8 - b'a' + 1,
-                '@' | '2' => 0,
-                '[' | '3' => 0x1b,
-                '\\' | '4' => 0x1c,
-                ']' | '5' => 0x1d,
-                '^' | '6' => 0x1e,
-                '_' | '-' | '7' => 0x1f,
-                _ => return None,
-            };
-            esc(&[code])
-        }
-        // Option is Meta: ESC and the key, not the special char of macOS (option-b gives "∫").
-        key if m.alt && key.chars().count() == 1 => {
-            let key = if m.shift { key.to_uppercase() } else { key.to_string() };
-            esc(key.as_bytes())
-        }
-        _ => return None,
-    };
-    Some(bytes)
-}
-
 /// Stops all terminals at quit and waits for their ends, for at most one second.
 pub fn shutdown_all(sessions: Vec<JoinHandle<()>>) {
     let end = Instant::now() + Duration::from_secs(1);
     while Instant::now() < end && !sessions.iter().all(|t| t.is_finished()) {
         std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn bytes(key: &'static str, app_cursor: bool) -> Option<Vec<u8>> {
-        key_bytes(&Keystroke::parse(key).unwrap(), app_cursor)
-    }
-
-    #[test]
-    fn named_keys() {
-        assert_eq!(bytes("enter", false).unwrap(), b"\r");
-        assert_eq!(bytes("backspace", false).unwrap(), b"\x7f");
-        assert_eq!(bytes("escape", false).unwrap(), b"\x1b");
-        assert_eq!(bytes("shift-tab", false).unwrap(), b"\x1b[Z");
-        assert_eq!(bytes("pageup", false).unwrap(), b"\x1b[5~");
-        assert_eq!(bytes("f5", false).unwrap(), b"\x1b[15~");
-    }
-
-    #[test]
-    fn arrows_follow_the_cursor_mode_and_the_modifiers() {
-        assert_eq!(bytes("up", false).unwrap(), b"\x1b[A");
-        assert_eq!(bytes("up", true).unwrap(), b"\x1bOA");
-        assert_eq!(bytes("shift-right", false).unwrap(), b"\x1b[1;2C");
-        assert_eq!(bytes("ctrl-left", true).unwrap(), b"\x1b[1;5D");
-    }
-
-    #[test]
-    fn control_and_meta_keys() {
-        assert_eq!(bytes("ctrl-c", false).unwrap(), [3]);
-        assert_eq!(bytes("ctrl-d", false).unwrap(), [4]);
-        assert_eq!(bytes("ctrl-[", false).unwrap(), [0x1b]);
-        assert_eq!(bytes("alt-b", false).unwrap(), b"\x1bb");
-        assert_eq!(bytes("alt-enter", false).unwrap(), b"\x1b\r");
-    }
-
-    #[test]
-    fn plain_text_goes_to_the_input_handler() {
-        assert_eq!(bytes("a", false), None);
-        assert_eq!(bytes("shift-a", false), None);
-        assert_eq!(bytes("cmd-v", false), None);
-    }
-
-    #[test]
-    fn the_wheel_goes_to_the_program_that_asks_for_it() {
-        let alt = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL;
-        let mouse = alt | TermMode::MOUSE_REPORT_CLICK;
-        assert_eq!(wheel_bytes(TermMode::ALTERNATE_SCROLL, 2, 0, 0), None);
-        assert_eq!(wheel_bytes(alt, 2, 0, 0).unwrap(), b"\x1b[A\x1b[A");
-        assert_eq!(wheel_bytes(alt | TermMode::APP_CURSOR, -1, 0, 0).unwrap(), b"\x1bOB");
-        assert_eq!(wheel_bytes(mouse | TermMode::SGR_MOUSE, 1, 4, 9).unwrap(), b"\x1b[<64;5;10M");
-        assert_eq!(wheel_bytes(mouse | TermMode::SGR_MOUSE, -2, 0, 0).unwrap(), b"\x1b[<65;1;1M\x1b[<65;1;1M");
-        assert_eq!(wheel_bytes(mouse, 1, 0, 500).unwrap(), [0x1b, b'[', b'M', 96, 33, 255]);
-    }
-
-    #[test]
-    fn paste_modes() {
-        assert_eq!(paste_bytes("a\nb", false), b"a\rb");
-        assert_eq!(paste_bytes("x\x1b[201~y", true), b"\x1b[200~x[201~y\x1b[201~");
-        assert_eq!(paste_bytes("\x1b[201\x1b[201~~\r", true), b"\x1b[200~[201[201~~\r\x1b[201~");
-    }
-
-    #[test]
-    fn cube_and_gray_colors() {
-        let p =
-            Palette { ansi: [rgb(0); 16], foreground: rgb(0), background: rgb(0), selection: rgb(0), cursor: rgb(0) };
-        assert_eq!(p.indexed(16), rgb(0x000000));
-        assert_eq!(p.indexed(231), rgb(0xffffff));
-        assert_eq!(p.indexed(196), rgb(0xff0000));
-        assert_eq!(p.indexed(232), rgb(0x080808));
     }
 }

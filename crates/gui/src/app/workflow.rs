@@ -2,7 +2,6 @@
 //! the task dialog.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
@@ -12,8 +11,9 @@ use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::Config;
 use kartaro_core::conflicts::{Conflicts, Detector};
-use kartaro_core::dispatch::{self, Dispatcher, TerminalStart};
-use kartaro_core::{Actor, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
+use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
+use kartaro_core::journal::{self, OrLog};
+use kartaro_core::{Actor, AgentSession, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
 
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::{notify, theme};
@@ -38,9 +38,15 @@ struct StepResult {
     started: Vec<TerminalStart>,
     /// Why the other cards wait.
     waiting: HashMap<i64, String>,
+    /// The open conversations that a new run continues (P-61).
+    close: Vec<AgentSession>,
     /// The runs with no sign of work, and the time of the last sign (P-57).
-    quiet: HashMap<i64, i64>,
-    conflicts: Conflicts,
+    /// `None` when the look failed.
+    quiet: Option<HashMap<i64, i64>>,
+    /// `None` when the look failed.
+    conflicts: Option<Conflicts>,
+    /// What failed. The other parts of the result are correct.
+    errors: Vec<String>,
 }
 
 impl Worker {
@@ -64,17 +70,32 @@ impl Worker {
         }
         // After an error, the next call tries again.
         (self.version, self.next) = (version, None);
-        let started = self.dispatcher.tick(&mut self.svc, config)?;
-        let mut waiting = HashMap::new();
-        for p in self.svc.list_projects()? {
-            for c in dispatch::queue(&self.svc, &p.key, config)? {
-                waiting.extend(c.blocked.map(|reason| (c.task_id, reason)));
+        let Tick { started, mut errors } = self.dispatcher.tick(&mut self.svc, config);
+        let mut check = |op: &str, e: Error| {
+            journal::error("dispatcher", op, &e);
+            errors.push(format!("{op}: {e}"));
+        };
+        let (mut waiting, mut close) = (HashMap::new(), Vec::new());
+        // An error here must not drop `started`: these runs wait for their terminals.
+        for p in self.svc.list_projects().map_err(|e| check("projects", e)).unwrap_or_default() {
+            match dispatch::queue(&self.svc, &p.key, config) {
+                Ok(queue) => {
+                    for c in queue {
+                        close.extend(c.open_conversation().cloned());
+                        waiting.extend(c.blocked.map(|reason| (c.task_id, reason)));
+                    }
+                }
+                Err(e) => check(&p.key, e),
             }
         }
-        self.next = Some(Instant::now() + self.dispatcher.pause(&self.svc)?);
-        let quiet = dispatch::quiet_runs(&self.svc, &db::home_dir(), config.quiet_minutes)?;
-        let conflicts = self.detector.look(&self.svc)?.clone();
-        Ok(Some(StepResult { started, waiting, quiet, conflicts }))
+        let quiet = dispatch::quiet_runs(&self.svc, &db::home_dir(), config.quiet_minutes);
+        let quiet = quiet.map_err(|e| check("quiet runs", e)).ok();
+        let conflicts = self.detector.look(&self.svc).cloned().map_err(|e| check("conflicts", e)).ok();
+        let pause = self.dispatcher.pause(&self.svc).map_err(|e| check("pause", e)).ok();
+        if errors.is_empty() {
+            self.next = pause.map(|pause| Instant::now() + pause);
+        }
+        Ok(Some(StepResult { started, waiting, close, quiet, conflicts, errors }))
     }
 }
 
@@ -94,7 +115,9 @@ pub(super) fn run_text(run: &Run) -> String {
 pub(super) fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
     let (icon, color) = match state {
         RunState::Queued => (Lucide::Clock, cx.theme().muted_foreground),
-        RunState::Starting | RunState::Running => (Lucide::LoaderCircle, theme::hex(theme::ACCENT)),
+        RunState::Starting | RunState::Running => {
+            (Lucide::LoaderCircle, theme::status_color(kartaro_core::Status::Doing, cx))
+        }
         RunState::Waiting => (Lucide::Clock, theme::question_color()),
         RunState::Done => (Lucide::CircleCheck, theme::hex(theme::GREEN)),
         RunState::Failed => (Lucide::TriangleAlert, cx.theme().danger),
@@ -129,8 +152,12 @@ impl KartaroApp {
                     .await;
                 worker = back;
                 let updated = this.update(cx, |this, cx| match result {
-                    Ok(Some(StepResult { started, waiting, quiet, conflicts })) => {
-                        last_error.clear();
+                    Ok(Some(StepResult { started, waiting, close, quiet, conflicts, errors })) => {
+                        let quiet = quiet.unwrap_or_else(|| this.quiet_runs.clone());
+                        let conflicts = conflicts.unwrap_or_else(|| this.conflicts.clone());
+                        for conversation in &close {
+                            this.close_conversation(conversation, cx);
+                        }
                         for start in started.into_iter().filter(|(run, _)| !run.headless) {
                             this.open_run_terminal(start, cx);
                         }
@@ -145,6 +172,12 @@ impl KartaroApp {
                             this.reload_agents();
                             cx.notify();
                         }
+                        // The same errors show one time.
+                        let text = errors.join("; ");
+                        if !text.is_empty() && text != last_error {
+                            this.error(format!("workflow: {text}"), cx);
+                        }
+                        last_error = text;
                     }
                     Ok(None) => {}
                     // The loop tries again. The same error shows one time.
@@ -167,20 +200,28 @@ impl KartaroApp {
     /// Opens the terminal of a run. It does not open a dialog and does not take the focus.
     fn open_run_terminal(&mut self, (run, program): TerminalStart, cx: &mut Context<Self>) {
         let title = format!("{} {}", run.choice.agent, run.reference);
-        let folder = run.folder.clone().unwrap_or_else(|| "/".into());
+        let folder = run.folder.clone().map_or_else(kartaro_core::platform::root_dir, Into::into);
         let agent = (run.project.clone(), Some(run.reference.clone()));
-        if self.start_terminal(title, Path::new(&folder), Some(program), Some(agent), cx).is_none()
-            && let Err(e) = self.svc.end_run(run.id, "cannot start the terminal")
-        {
-            self.error(e.to_string(), cx);
+        match self.start_terminal(title, &folder, Some(program), Some(agent), cx) {
+            Some(id) => {
+                if let Some(t) = self.terminal(id, cx) {
+                    t.update(cx, |t, _| t.run = Some(run.id));
+                }
+            }
+            None => {
+                if let Err(e) = self.svc.end_run(run.id, "cannot start the terminal") {
+                    self.error(e.to_string(), cx);
+                }
+            }
         }
         cx.notify();
     }
 
     /// Reads the runs that the board shows. A new failure sends a notification.
     pub(super) fn reload_runs(&mut self) {
-        self.review_branches = self.svc.review_branches().unwrap_or_default();
-        let Ok(runs) = self.svc.board_runs() else { return };
+        self.review_branches = self.svc.review_branches().or_log("read.review_branches").unwrap_or_default();
+        self.merge_queue = self.svc.merge_queue().or_log("read.merge_queue").unwrap_or_default();
+        let Some(runs) = self.svc.board_runs().or_log("read.board_runs") else { return };
         let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
         if let Some(old) = self.failed_runs.replace(failed)
             && self.config.gui.notifications

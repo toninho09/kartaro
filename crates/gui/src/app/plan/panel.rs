@@ -179,11 +179,9 @@ impl KartaroApp {
                 v_flex()
                     .gap_2()
                     .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(empty, |d| d.text_color(muted))
-                            .child(if empty { "No title".to_string() } else { item.title.clone() }),
+                        div().text_lg().font_weight(FontWeight::SEMIBOLD).when(empty, |d| d.text_color(muted)).child(
+                            if empty { "No title".to_string() } else { crate::app::widgets::plain_title(&item.title) },
+                        ),
                     )
                     .when(item.priority.is_some() || !item.tags.is_empty(), |d| {
                         d.child(
@@ -191,7 +189,7 @@ impl KartaroApp {
                                 .gap_1p5()
                                 .flex_wrap()
                                 .children(item.priority.map(|p| priority_bars(p, cx)))
-                                .children(item.tags.iter().map(|t| pill(t.clone().into(), theme::tag_color(t)))),
+                                .children(item.tags.iter().map(|t| pill(t.clone().into(), theme::tag_color(t), cx))),
                         )
                     }),
             )

@@ -190,7 +190,7 @@
 ## P-32 — Workflow: a card that moves starts an agent
 
 - **Date**: 2026-12-21 · **Status**: Accepted
-- **Decision**: Each project has three rules: `work`, `changes` and `review` ([rule 19](../business-rules.md#19-workflow)). Each rule selects the agent, the mode and the prompt. The board and `kartaro work` start the agents. The state of the card decides, not the event. A failed run does not start again alone. The moves of agents also start runs, with a limit for each card that starts again at a move by a human. A reviewer can send a card back for the number of rounds of the project (default 0). A human gives the final approval.
+- **Decision**: Each project has three rules: `work`, `changes` and `review` ([rule 19](../business-rules/workflow.md#19-workflow)). Each rule selects the agent, the mode and the prompt. The board and `kartaro work` start the agents. The state of the card decides, not the event. A failed run does not start again alone. The moves of agents also start runs, with a limit for each card that starts again at a move by a human. A reviewer can send a card back for the number of rounds of the project (default 0). A human gives the final approval.
 - **Reason**: Decision of the human (2026-12-21). The human moves cards and does not start each agent. The decision by state also covers the moves while Kartaro was closed, and the event feed is pruned.
 
 ## P-33 — A git worktree for each card
@@ -284,7 +284,7 @@
 ## P-47 — Schedules of a project
 
 - **Date**: 2026-12-22 · **Status**: Accepted
-- **Decision**: A schedule creates a card or runs a headless agent with no card ([rule 23](../business-rules.md#23-schedules-of-a-project)). The time is one time, days of the week, an interval or a cron expression. A late start and an overlap are options of each schedule. An agent of a schedule uses a slot of the workflow. A paused project gets cards, but no agents. Only humans change the schedules.
+- **Decision**: A schedule creates a card or runs a headless agent with no card ([rule 23](../business-rules/projects.md#23-schedules-of-a-project)). The time is one time, days of the week, an interval or a cron expression. A late start and an overlap are options of each schedule. An agent of a schedule uses a slot of the workflow. A paused project gets cards, but no agents. Only humans change the schedules.
 - **Reason**: Request of the human (2026-12-22), who selected these rules. The dispatcher of the workflow already looks at the board at short intervals, so no new process is necessary.
 - **Consequence**: Nothing starts when the board and `kartaro work` are closed. The time and the cost of these agents are not in "Usage".
 - **Change** (2026-12-22): The use of the agents of a schedule counts (P-52), for the starts after this change.
@@ -377,3 +377,59 @@
 - **Decision**: P-56 applies to all the CLIs of the list when they give the time of the reset. Claude Code and Codex have one limit for the account; the others have one for each model. Kartaro also reads the tokens of Antigravity CLI and Gemini CLI, and the conversations of OpenCode 2 and Gemini CLI.
 - **Reason**: The human wants the same functions for all the official CLIs, when possible (2026-12-22). OpenCode and Pi use many providers, so a limit of one model must not stop the others.
 - **Consequence**: Antigravity CLI, Gemini CLI and Cursor CLI only print the limit, so a new text of the CLI can hide it: then the run fails as before. Cursor CLI and custom agents still give no tokens.
+
+## P-61 — The changes go to the conversation of the author
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: An option of the workflow, on by default, also in the projects from before. When a card comes back from review, the new run continues the last conversation of the author: a run of the workflow that is not a review, or "Run agent". The agent of the author stays, unless the human selected another CLI on the card. Kartaro closes the open terminal of the author first. When the conversation does not fit, the run starts a new one.
+- **Reason**: Decision of the human (2026-12-22). A new agent does not know why the code is as it is.
+- **Consequence**: A text that the human did not send in the closed terminal is lost. A long conversation costs more tokens. Kartaro cannot close a terminal of another app, so the card waits.
+
+## P-62 — A time limit by default
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The time limit of a headless agent is 120 minutes by default. This changes P-57, where it was off. The budgets stay without a limit. A workflow that was saved without a limit keeps no limit (migration 42).
+- **Reason**: Decision of the human (2026-12-22). An agent that hangs must not work without an end in a project where the user did not think of a limit.
+- **Consequence**: A project that never saved its workflow gets the limit, also for its schedules. A longer task needs a higher value, or 0, in "Budget".
+
+## P-63 — No own agent for the changes that continue the conversation
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: When "Continue the conversation" (P-61) is on, Settings hides the agent of "Changes". When there is no conversation to continue, the run uses the agent of the rule `work`. The agent of the card and "Agents by card" still come first. When the option is off, the agent of "Changes" applies.
+- **Reason**: Decision of the human (2026-12-22). The agent of "Changes" had an effect only in rare cases, and the page did not show this.
+- **Consequence**: A different agent for the changes needs the option off. The saved agent of "Changes" stays.
+
+## P-64 — Setup command of a worktree
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A project has an optional setup command and a time limit (default 600 seconds). Kartaro runs it one time in each worktree, before the agent starts. When it fails, the run fails and the agent does not start. The process of the run executes it, not the dispatcher, and its time does not count for the time limit of the agent. The temporary folder of a merge check has the setup too.
+- **Reason**: Decision of the human (2026-12-23). A new worktree does not have the files that git ignores, such as `.env` and the dependencies. Each agent paid tokens to make them again.
+- **Consequence**: The command must not change files that git tracks: a merge needs a worktree with no changes. A new command runs again in the worktrees that exist.
+
+## P-65 — The memory learns from the reviews
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The reviewer agent gets the last review notes of the other cards of the project (M-32). When the same problem comes again, it suggests a note with `remember`. The human accepts it, as before. The human can also save a line note in the memory with one click. Kartaro keeps the suggestions that the human discarded (migration 44), and an agent cannot suggest the same text again.
+- **Reason**: Decision of the human (2026-12-23). Reviews found the same problems again and again. Only an agent can compare the meaning of two notes, and the reviewer reads the card already, so no more runs are necessary.
+- **Consequence**: Each review costs at most about 1,000 tokens more.
+
+## P-66 — The quality of the agents
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The tab "Costs" and `kartaro costs` show the quality of each agent and model: the approved cards, how many were approved the first time, the returns from the review, the failed checks and the mean cost of a card. A card belongs to the agent of its last run that is not a review. The GUI can show only the cards with one tag.
+- **Reason**: The human approved the plan (2026-12-23). The cost alone does not tell which agent to select in "Agents by card".
+- **Consequence**: The numbers come from the cards, so a deleted card does not count. The text always has the number of cards, because a rate of few cards tells little.
+
+## P-67 — Merge queue
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The human can approve some cards and add them to a merge queue. Kartaro merges them one after the other in each project, with the check of each one. A card with a conflict or a failed check goes back to `todo` with a comment, and the queue continues. With another error, the card stays in `review` with the reason, and Kartaro does not try it again. The process `kartaro merge-exec` does the merges.
+- **Reason**: Decision of the human (2026-12-23). The approval of many cards needed one dialog and one check at a time. A check can take an hour, so it cannot run in a step of the dispatcher.
+- **Consequence**: An approval is for one commit of the branch and one stay in `review`. New code needs a new approval. A pause of the project does not stop the queue, because the queue starts no agent. When the workflow has a `changes` rule, a card that goes back starts its agent.
+
+## P-68 — "While you were away"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: After 30 minutes with no key and no mouse in the main window, or with the app closed, the board shows what the agents and the merge queue did: the finished cards, the failures, the cost and the cards to review. It is at the top of "Waiting for me", and a line above the board opens it. It stays until "Dismiss".
+- **Reason**: Decision of the human (2026-12-23). The activity has all the events, so the important ones are hard to find after some hours. A window can have the focus all night, thus the focus does not show an absence.
+- **Consequence**: `away.json` in the data folder has the last use. The moves of the human are not in the digest.

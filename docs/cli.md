@@ -1,6 +1,6 @@
 # CLI
 
-Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
+Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is `kartaro`.
 
 | Command | Action |
 |---|---|
@@ -15,7 +15,8 @@ Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
 | `kartaro project add <key> [--name <name>] [--no-link]` | Create a project and link the current repo in one transaction. `--no-link` does not link the repo. |
 | `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. Without `remote`, the link also saves the folder of the repo for "Run agent" (A-21). |
 | `kartaro project check <key> <command> [--timeout <s>]` | Set the check command of a project (P-29). An agent move to `review` must pass it. An empty command removes the check. `--timeout`: 1 to 3600 seconds, default 300. |
-| `kartaro project list` | List projects, open counts, the check command and repos. |
+| `kartaro project setup <key> <command> [--timeout <s>]` | Set the command that prepares each new worktree (P-64). An empty command removes it. `--timeout`: 1 to 3600 seconds, default 600. |
+| `kartaro project list` | List projects, open counts, the check command, the setup command and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`archived`. |
 | `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |
 | `kartaro project archive <key> on\|off` | Archive or unarchive a project. The tasks stay. |
@@ -136,6 +137,8 @@ top cards
   checkout#4  Sign and verify Stripe webhooks  2h 11m · 255k in · 72k out · 2.4M cache · $1.94
   checkout#23  Changelog draft for week 49  2h 13m · 249k in · 88k out · 2.0M cache · $1.82+
 ```
+
+The last section, `quality`, has one line for each agent and model with approved cards (P-66), for example `claude opus  7 of 9 approved the first time · 3 back from review · 1 failed check · $1.20 per card`.
 
 A `+` after a number shows that some conversations have no value (an agent CLI that gives no tokens).
 

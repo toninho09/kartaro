@@ -1,7 +1,7 @@
 //! The command palette (cmd-k) and the commands it runs.
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Context, Entity, Subscription, Window, div};
+use gpui::{App, ClickEvent, Context, Entity, FontWeight, ScrollHandle, SharedString, Subscription, Window, div};
 use gpui_component::WindowExt;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
@@ -9,15 +9,20 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::{Actor, Status, TaskUpdate};
 
+use super::widgets::plain_title;
 use super::{KartaroApp, Scope};
 use crate::theme;
 use crate::theme::px;
 
 #[derive(Clone)]
 pub(crate) enum Cmd {
+    /// Open the card with this reference (G-132).
+    Card(String),
     Move(Status),
     Project(i64),
     Inbox,
+    /// The "To review" view (G-135).
+    Review,
     MyTasks,
     /// The "Agents" view (G-110).
     Agents,
@@ -57,9 +62,11 @@ pub(crate) enum Cmd {
 impl Cmd {
     fn icon(&self) -> Icon {
         match self {
+            Cmd::Card(_) => gpui_kit_assets::IconName::Kanban.into(),
             Cmd::Move(_) => gpui_kit_assets::IconName::CircleDot.into(),
             Cmd::Project(_) => IconName::Folder.into(),
             Cmd::Inbox => IconName::Inbox.into(),
+            Cmd::Review => IconName::Eye.into(),
             Cmd::MyTasks => IconName::User.into(),
             Cmd::Agents => IconName::Bot.into(),
             Cmd::View(_) | Cmd::ApplyFilter(_) => gpui_kit_assets::IconName::Bookmark.into(),
@@ -93,10 +100,11 @@ impl Cmd {
         match self {
             Cmd::NewCard => Some("N"),
             Cmd::Inbox => Some("I"),
+            Cmd::Review => Some("R"),
             Cmd::MyTasks => Some("U"),
             Cmd::Agents => Some("A"),
             Cmd::Help => Some("?"),
-            Cmd::Undo => Some(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }),
+            Cmd::Undo => Some(crate::platform::UNDO_KEY),
             _ => None,
         }
     }
@@ -105,13 +113,30 @@ impl Cmd {
 pub(super) struct PaletteState {
     pub input: Entity<InputState>,
     pub selected: usize,
+    /// The reference and the title of the cards that match the text.
+    cards: Vec<(String, String)>,
+    scroll: ScrollHandle,
     _sub: Subscription,
 }
 
-/// The number of rows of the palette. The list does not scroll, so the selection stops at the last row.
-pub(super) const PALETTE_ROWS: usize = 14;
+/// One row of the palette. The rows of one group are together, below the title of the group.
+pub(super) struct PaletteItem {
+    group: SharedString,
+    label: String,
+    cmd: Cmd,
+}
+
+/// `true` when the row `ix` is the first row of its group.
+fn starts_group(items: &[PaletteItem], ix: usize) -> bool {
+    items.get(ix).is_some_and(|item| ix == 0 || items[ix - 1].group != item.group)
+}
+
+/// The largest height of the palette list. More rows scroll.
+const LIST_H: f32 = 480.;
 /// The height of one row of the palette list.
 const ROW_H: f32 = 34.;
+/// The largest number of cards that the palette shows.
+const PALETTE_CARDS: usize = 8;
 
 impl KartaroApp {
     pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
@@ -119,6 +144,9 @@ impl KartaroApp {
         self.focus_main(window, cx);
         let selected = self.selected().map(|t| (t.reference.clone(), t.human));
         match cmd {
+            Cmd::Card(reference) => {
+                let _ = self.open_reference(&reference, window, cx);
+            }
             Cmd::Move(status) => {
                 if let Some((r, _)) = selected {
                     self.move_task(&r, status, None, cx);
@@ -132,6 +160,11 @@ impl KartaroApp {
             Cmd::Inbox => {
                 self.hide_terminal(cx);
                 self.scope = Some(Scope::Inbox);
+                self.reload(cx);
+            }
+            Cmd::Review => {
+                self.hide_terminal(cx);
+                self.scope = Some(Scope::Review);
                 self.reload(cx);
             }
             Cmd::MyTasks => {
@@ -243,79 +276,127 @@ impl KartaroApp {
         self.write(cx, |svc| svc.reorder_project(&cur.1, before.as_deref()));
     }
 
-    pub(super) fn palette_items(&self, cx: &App) -> Vec<(String, Cmd)> {
-        let mut items: Vec<(String, Cmd)> = Vec::new();
+    /// The commands that match the text, in groups, then the cards that match it (G-132).
+    pub(super) fn palette_items(&self, cx: &App) -> Vec<PaletteItem> {
+        let mut card: Vec<(String, Cmd)> = Vec::new();
+        let (mut go, mut create) = (Vec::new(), Vec::new());
+        let (mut project, mut app) = (Vec::new(), Vec::new());
         if self.selected().is_some() {
             for s in Status::ALL {
-                items.push((format!("Move to {}", s.label()), Cmd::Move(s)));
+                card.push((format!("Move to {}", s.label()), Cmd::Move(s)));
             }
-            items.push(("Release task (back to Todo)".into(), Cmd::Release));
-            items.push(("Toggle human-only".into(), Cmd::ToggleHuman));
+            card.push(("Release task (back to Todo)".into(), Cmd::Release));
+            card.push(("Toggle human-only".into(), Cmd::ToggleHuman));
             for p in 0..4u8 {
-                items.push((format!("Priority P{p}"), Cmd::Priority(Some(p))));
+                card.push((format!("Priority P{p}"), Cmd::Priority(Some(p))));
             }
-            items.push(("Priority none".into(), Cmd::Priority(None)));
-            items.push(("Open in floating window".into(), Cmd::Floating));
+            card.push(("Priority none".into(), Cmd::Priority(None)));
+            card.push(("Open in floating window".into(), Cmd::Floating));
         }
         if self.selected().is_some_and(super::detail::can_run) {
             for (bin, name) in self.config.run_agents() {
                 for mode in super::detail::RUN_MODES {
                     let label = format!("Run agent: {}", super::detail::run_label(&name, mode));
-                    items.push((label, Cmd::RunAgent(bin.clone(), mode)));
+                    card.push((label, Cmd::RunAgent(bin.clone(), mode)));
                 }
             }
         }
-        items.push(("New card".into(), Cmd::NewCard));
-        items.push(("Undo last change".into(), Cmd::Undo));
-        items.push(("Go to Waiting for me".into(), Cmd::Inbox));
-        items.push(("Go to My tasks".into(), Cmd::MyTasks));
-        items.push(("Go to Agents".into(), Cmd::Agents));
-        items.push(("New terminal".into(), Cmd::NewTerminal));
+        create.push(("New card".into(), Cmd::NewCard));
+        app.push(("Undo last change".into(), Cmd::Undo));
+        go.push(("Go to Waiting for me".into(), Cmd::Inbox));
+        go.push(("Go to To review".into(), Cmd::Review));
+        go.push(("Go to My tasks".into(), Cmd::MyTasks));
+        go.push(("Go to Agents".into(), Cmd::Agents));
+        create.push(("New terminal".into(), Cmd::NewTerminal));
         for t in &self.terminals {
             let t = t.read(cx);
-            items.push((format!("Go to terminal {}", t.title), Cmd::Terminal(t.id)));
+            go.push((format!("Go to terminal {}", t.title), Cmd::Terminal(t.id)));
         }
         for (i, v) in self.config.gui.views.iter().enumerate() {
-            items.push((format!("Open view {}", v.name), Cmd::View(i)));
-            items.push((format!("Apply filter {}", v.name), Cmd::ApplyFilter(i)));
+            go.push((format!("Open view {}", v.name), Cmd::View(i)));
+            go.push((format!("Apply filter {}", v.name), Cmd::ApplyFilter(i)));
         }
         for p in &self.projects {
-            items.push((format!("Go to project {} ({})", p.name, p.key), Cmd::Project(p.id)));
+            go.push((format!("Go to project {} ({})", p.name, p.key), Cmd::Project(p.id)));
         }
         if let Some(p) = self.project() {
-            items.push((format!("Plans of {}", p.name), Cmd::Plans));
-            items.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
-            items.push((format!("Schedules of {}", p.name), Cmd::Schedules));
-            items.push((format!("Costs of {}", p.name), Cmd::Costs));
-            items.push((format!("New schedule in {}", p.name), Cmd::NewSchedule));
+            project.push((format!("Plans of {}", p.name), Cmd::Plans));
+            project.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
+            project.push((format!("Schedules of {}", p.name), Cmd::Schedules));
+            project.push((format!("Costs of {}", p.name), Cmd::Costs));
+            project.push((format!("New schedule in {}", p.name), Cmd::NewSchedule));
             let state = if p.agents_can_finish { "on" } else { "off" };
-            items.push((format!("Toggle agents can finish (now {state})"), Cmd::ToggleAgentsFinish));
+            project.push((format!("Toggle agents can finish (now {state})"), Cmd::ToggleAgentsFinish));
             let pause = if p.paused {
                 (format!("Resume agents in {}", p.name), Cmd::SetPaused(false))
             } else {
                 (format!("Pause agents in {}", p.name), Cmd::SetPaused(true))
             };
-            items.push(pause);
+            project.push(pause);
             if let Some(pos) = self.projects.iter().position(|x| x.id == p.id) {
                 if self.section_neighbour(pos, -1).is_some() {
-                    items.push(("Move project up".into(), Cmd::ProjectUp));
+                    project.push(("Move project up".into(), Cmd::ProjectUp));
                 }
                 if self.section_neighbour(pos, 1).is_some() {
-                    items.push(("Move project down".into(), Cmd::ProjectDown));
+                    project.push(("Move project down".into(), Cmd::ProjectDown));
                 }
             }
         }
         for choice in ThemeChoice::ALL {
-            items.push((format!("Theme: {}", theme::label(choice)), Cmd::Theme(choice)));
+            app.push((format!("Theme: {}", theme::label(choice)), Cmd::Theme(choice)));
         }
-        items.push(("Settings".into(), Cmd::Settings));
-        items.push(("Keyboard shortcuts".into(), Cmd::Help));
+        app.push(("Settings".into(), Cmd::Settings));
+        app.push(("Keyboard shortcuts".into(), Cmd::Help));
         let query = self.palette.as_ref().map(|p| p.input.read(cx).value().to_lowercase()).unwrap_or_default();
-        items.retain(|(label, _)| {
-            let label = label.to_lowercase();
-            query.split_whitespace().all(|w| label.contains(w))
-        });
+        let selected = self.selected().map(|t| t.reference.clone()).unwrap_or_default();
+        let groups = [
+            (selected.into(), card),
+            ("Go to".into(), go),
+            ("Create".into(), create),
+            ("Project".into(), project),
+            ("App".into(), app),
+        ];
+        let mut items: Vec<PaletteItem> = groups
+            .into_iter()
+            .flat_map(|(group, commands): (SharedString, _)| {
+                commands.into_iter().map(move |(label, cmd)| PaletteItem { group: group.clone(), label, cmd })
+            })
+            .filter(|item| {
+                let label = item.label.to_lowercase();
+                query.split_whitespace().all(|w| label.contains(w))
+            })
+            .collect();
+        items.extend(self.palette.iter().flat_map(|p| &p.cards).map(|(reference, title)| PaletteItem {
+            group: "Cards".into(),
+            label: format!("{reference}  {title}"),
+            cmd: Cmd::Card(reference.clone()),
+        }));
         items
+    }
+
+    /// The cards that match the text of the palette: `api#12`, or words as in the filter box.
+    fn palette_cards(&self, text: &str) -> Vec<(String, String)> {
+        let text = text.trim();
+        if text.chars().count() < 2 {
+            return Vec::new();
+        }
+        let query = if text.contains('#') { format!("id:{text}") } else { text.to_string() };
+        // A text that is not a correct filter finds no card. This is not an error here.
+        let cards = self.svc.list_tasks(None, &query, Some(PALETTE_CARDS)).unwrap_or_default();
+        cards.into_iter().map(|t| (t.reference, plain_title(&t.title))).collect()
+    }
+
+    /// Selects the row `ix` of the palette and scrolls to it.
+    pub(super) fn select_palette_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let items = self.palette_items(cx);
+        let ix = ix.min(items.len().saturating_sub(1));
+        // Each group has a title, and the title is a child of the list too.
+        let titles = (0..=ix).filter(|i| starts_group(&items, *i)).count();
+        if let Some(p) = &mut self.palette {
+            p.selected = ix;
+            p.scroll.scroll_to_item(if ix == 0 { 0 } else { ix + titles });
+        }
+        cx.notify();
     }
 
     pub(super) fn open_palette(&mut self, filter: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -331,38 +412,55 @@ impl KartaroApp {
         let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => {
                 let selected = this.palette.as_ref().map_or(0, |p| p.selected);
-                if let Some((_, cmd)) = this.palette_items(cx).into_iter().nth(selected) {
-                    this.run_cmd(cmd, window, cx);
+                if let Some(item) = this.palette_items(cx).into_iter().nth(selected) {
+                    this.run_cmd(item.cmd, window, cx);
                 }
             }
             InputEvent::Change => {
+                let text = this.palette.as_ref().map(|p| p.input.read(cx).value()).unwrap_or_default();
+                let cards = this.palette_cards(&text);
                 if let Some(p) = &mut this.palette {
-                    p.selected = 0;
+                    p.cards = cards;
                 }
-                cx.notify();
+                this.select_palette_row(0, cx);
             }
             _ => {}
         });
-        self.palette = Some(PaletteState { input, selected: 0, _sub: sub });
+        self.palette =
+            Some(PaletteState { input, selected: 0, cards: Vec::new(), scroll: ScrollHandle::new(), _sub: sub });
         cx.notify();
     }
 
     pub(super) fn render_palette(&self, p: &PaletteState, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let accent = theme::hex(theme::ACCENT);
-        // The list is high enough for all `PALETTE_ROWS` rows (and the padding), so the selected row is visible.
-        let mut list = v_flex().max_h(px(ROW_H * PALETTE_ROWS as f32 + 8.)).p_1().overflow_hidden();
+        let mut list = v_flex().id("palette-list").max_h(px(LIST_H)).p_1().overflow_y_scroll().track_scroll(&p.scroll);
         let items = self.palette_items(cx);
         if items.is_empty() {
-            list = list.child(div().p_3().text_sm().text_color(theme.muted_foreground).child("No commands"));
+            list = list.child(div().p_3().text_sm().text_color(theme.muted_foreground).child("No command or card"));
         }
-        for (i, (label, cmd)) in items.into_iter().enumerate().take(PALETTE_ROWS) {
+        let starts: Vec<bool> = (0..items.len()).map(|i| starts_group(&items, i)).collect();
+        for (i, PaletteItem { group, label, cmd }) in items.into_iter().enumerate() {
             let active = i == p.selected;
+            if starts[i] {
+                list = list.child(
+                    div()
+                        .flex_none()
+                        .px_2()
+                        .pt_2()
+                        .pb_1()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
+                        .child(group),
+                );
+            }
             list = list.child(
                 // The selected row has a tint of the accent color and a bar on the left (G-78).
                 h_flex()
                     .id(("cmd", i))
                     .relative()
+                    .flex_none()
                     .h(px(ROW_H))
                     .px_2()
                     .gap_2()
@@ -388,6 +486,8 @@ impl KartaroApp {
             .inset_0()
             .flex()
             .justify_center()
+            // The palette is only as high as its rows.
+            .items_start()
             .pt(px(96.))
             .bg(theme.overlay)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {

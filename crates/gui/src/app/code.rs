@@ -277,7 +277,12 @@ impl KartaroApp {
             });
         }
         let body = match (error, image) {
-            (Some(e), _) => div().p_4().text_sm().text_color(cx.theme().danger).child(e).into_any_element(),
+            (Some(e), _) => div()
+                .p_4()
+                .text_sm()
+                .text_color(crate::theme::text_color(cx.theme().danger, cx))
+                .child(e)
+                .into_any_element(),
             (None, Some((path, file))) => self.code_image_view(&path, &file, cx),
             (None, None) if part == Part::Since && code.paths.is_empty() => {
                 let text = "No changes since the last round.";
@@ -493,6 +498,8 @@ impl KartaroApp {
             .child(
                 h_flex()
                     .gap_2()
+                    // A narrow panel puts the last controls on a second line.
+                    .flex_wrap()
                     // It is at the start of the row, so a narrow panel does not cut it (G-122).
                     .child(files_button)
                     .child(round_menu)
@@ -502,7 +509,7 @@ impl KartaroApp {
                         h_flex()
                             .gap_1()
                             .text_xs()
-                            .text_color(crate::theme::hex(crate::theme::GREEN))
+                            .text_color(crate::theme::text_color(crate::theme::hex(crate::theme::GREEN), cx))
                             .child(Icon::new(gpui_kit_assets::IconName::CircleCheck).xsmall())
                             .child(format!("check passed ({secs} s)"))
                     }))
@@ -558,6 +565,15 @@ impl KartaroApp {
     fn resolve_note(&mut self, id: i64, resolved: bool, cx: &mut Context<Self>) {
         let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
         self.write(cx, |svc| svc.resolve_note(&Actor::Human, &reference, id, resolved));
+    }
+
+    /// Saves a line note in the memory of the project (P-65).
+    fn remember_note(&mut self, body: &str, cx: &mut Context<Self>) {
+        let Some(key) = self.detail.as_ref().map(|d| d.task.project.clone()) else { return };
+        let text = kartaro_core::review_note(body);
+        if self.write(cx, |svc| svc.add_note(&Actor::Human, &key, &text)) {
+            self.notice("Saved to the memory of the project", cx);
+        }
     }
 
     /// The file list: each file with its counts and its "viewed" mark. A click scrolls to it.
@@ -811,6 +827,12 @@ fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx:
     let theme = cx.theme();
     let name = if author_kind == HUMAN { HUMAN } else { author };
     let label = if author_kind == HUMAN { "You".to_string() } else { author.to_string() };
+    let (remember, text) = (app.clone(), body.to_string());
+    let remember = Button::new(("remember-note", comment as u64)).label("Save to memory").ghost().xsmall().on_click(
+        move |_, _, cx| {
+            let _ = remember.update(cx, |this, cx| this.remember_note(&text, cx));
+        },
+    );
     let button = Button::new(("resolve-note", comment as u64))
         .label(if open { "Resolve" } else { "Reopen" })
         .ghost()
@@ -831,7 +853,7 @@ fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx:
         .bg(theme.popover)
         .shadow(theme::card_shadow(cx))
         .font_family(theme.font_family.clone())
-        .child(avatar(name, 20.))
+        .child(avatar(name, 20., cx))
         .child(
             v_flex()
                 .flex_1()
@@ -855,6 +877,7 @@ fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx:
                             d.child(div().text_color(theme.green).child(format!("· resolved by {by}")))
                         })
                         .child(div().flex_1())
+                        .child(remember)
                         .child(button),
                 )
                 .child(div().text_sm().whitespace_normal().child(body.to_string())),

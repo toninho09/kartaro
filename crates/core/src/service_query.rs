@@ -1,0 +1,293 @@
+//! The reads of the board: the lists, the inbox and the activity.
+
+use super::*;
+
+impl Service {
+    /// The tags in use in the project `project_id`, or in all visible projects when `None`.
+    pub fn tags(&self, project_id: Option<i64>) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT g.tag FROM task_tags g
+             JOIN tasks t ON t.id = g.task_id
+             JOIN projects p ON p.id = t.project_id
+             WHERE (?1 IS NULL OR t.project_id = ?1) AND (?1 IS NOT NULL OR p.archived = 0)
+             ORDER BY g.tag",
+        )?;
+        let rows = stmt.query_map([project_id], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<String>, _>>()?)
+    }
+
+    /// The owners in use in the project `project_id`, or in all visible projects when `None`.
+    pub fn owners(&self, project_id: Option<i64>) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT t.owner FROM tasks t
+             JOIN projects p ON p.id = t.project_id
+             WHERE t.owner IS NOT NULL
+               AND (?1 IS NULL OR t.project_id = ?1)
+               AND (?1 IS NOT NULL OR p.archived = 0)
+             ORDER BY t.owner",
+        )?;
+        let rows = stmt.query_map([project_id], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// The agent names of the board: owners and authors with kind `agent`, without repetition
+    /// and without the human (G-46).
+    pub fn agents(&self) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT name FROM (
+               SELECT DISTINCT owner AS name FROM tasks WHERE owner IS NOT NULL AND owner <> 'human'
+               UNION
+               SELECT DISTINCT author AS name FROM comments WHERE author_kind = 'agent' AND author <> 'human'
+               UNION
+               SELECT DISTINCT actor_name AS name FROM task_changes WHERE actor_kind = 'agent' AND actor_name <> 'human'
+               UNION
+               SELECT DISTINCT author AS name FROM work_log WHERE author_kind = 'agent' AND author <> 'human'
+             ) ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn task(&self, reference: &str) -> Result<Task, Error> {
+        find_task(&self.conn, reference)
+    }
+
+    /// Loads a task by its row ID, for example from an event.
+    pub fn task_by_id(&self, id: i64) -> Result<Option<Task>, Error> {
+        match load_task(&self.conn, id) {
+            Ok(t) => Ok(Some(t)),
+            Err(Error::Db(rusqlite::Error::QueryReturnedNoRows)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn task_detail(&self, reference: &str) -> Result<TaskDetail, Error> {
+        let task = self.task(reference)?;
+        let comment_list = load_comments(&self.conn, task.id)?;
+        let blocks = load_blocks(&self.conn, task.id)?;
+        let changes = load_changes(&self.conn, task.id)?;
+        let logs = load_logs(&self.conn, task.id)?;
+        let attachments = load_attachments(&self.conn, task.id, &self.files)?;
+        let rounds = load_rounds(&self.conn, task.id, &self.files)?;
+        let subtasks = if task.children.1 > 0 {
+            self.list_tasks(Some(task.project_id), &format!("parent:{}", task.reference), None)?
+        } else {
+            Vec::new()
+        };
+        let runs = self.runs(task.id)?;
+        let plan = service_plan::load_plan_context(&self.conn, task.id)?;
+        let spent = self.run_spent(task.id)?;
+        let total_spent = self.card_spent(task.id)?;
+        let conversation = self.last_session(crate::SessionOwner::Task(task.id))?;
+        Ok(TaskDetail {
+            task,
+            comment_list,
+            blocks,
+            changes,
+            logs,
+            attachments,
+            rounds,
+            subtasks,
+            runs,
+            plan,
+            spent,
+            total_spent,
+            conversation,
+        })
+    }
+
+    /// The open questions of the agents in all projects, newest question first (G-64).
+    /// A task is in the list only when it waits for a decision and its question has no answer.
+    /// `query` is the search syntax, for example a word of the title.
+    pub fn inbox(&self, query: &str) -> Result<Vec<InboxItem>, Error> {
+        // Alone, a query with `OR` at its start or its end is an error. With the status term, it is not.
+        Filter::parse(query)?;
+        let tasks = self.list_tasks(None, &format!("status:awaiting_human {query}"), None)?;
+        let mut items = Vec::new();
+        if tasks.is_empty() {
+            return Ok(items);
+        }
+        // One query loads the questions and the answers of all the tasks.
+        let marks = vec!["?"; tasks.len()].join(",");
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {COMMENT_COLUMNS} WHERE c.task_id IN ({marks}) AND c.kind IN ('question', 'answer') ORDER BY c.id"
+        ))?;
+        let ids = tasks.iter().map(|t| t.id);
+        let rows = stmt.query_map(params_from_iter(ids), |r| Ok((comment_row(r)?, r.get::<_, i64>(14)?)))?;
+        let mut by_task: HashMap<i64, Vec<Comment>> = HashMap::new();
+        for row in rows {
+            let (comment, task_id) = row?;
+            by_task.entry(task_id).or_default().push(comment);
+        }
+        for task in tasks {
+            let comments = by_task.remove(&task.id).unwrap_or_default();
+            if let Some(question) = open_question(task.status, &comments) {
+                items.push(InboxItem { task, question: question.clone() });
+            }
+        }
+        items.sort_by_key(|i| std::cmp::Reverse(i.question.id));
+        Ok(items)
+    }
+
+    /// The number of open questions of the agents in all projects (G-64).
+    /// It uses one query and loads no task or comment.
+    pub fn inbox_count(&self) -> Result<usize, Error> {
+        let count: i64 = self.conn.query_row(
+            "SELECT count(*) FROM tasks t JOIN projects p ON p.id = t.project_id
+             WHERE p.archived = 0 AND t.status = 'awaiting_human'
+               AND EXISTS (
+                 SELECT 1 FROM comments q
+                 WHERE q.task_id = t.id AND q.kind = 'question'
+                   AND q.id = (SELECT MAX(id) FROM comments WHERE task_id = t.id AND kind = 'question')
+                   AND q.data IS NOT NULL AND q.data != '[]'
+                   AND NOT EXISTS (
+                     SELECT 1 FROM comments a WHERE a.task_id = t.id AND a.kind = 'answer' AND a.id > q.id
+                   )
+               )",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(count as usize)
+    }
+
+    /// Marks the task as seen by the human. The unread dot goes out (G-43).
+    pub fn mark_seen(&mut self, reference: &str) -> Result<(), Error> {
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        tx.execute("UPDATE tasks SET seen_at = ?1 WHERE id = ?2", params![now(), task.id])?;
+        record(&tx, "seen", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The IDs of the tasks with unseen agent changes, comments, or work log lines (G-43).
+    pub fn unread(&self, project_id: i64) -> Result<HashSet<i64>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id FROM tasks t
+             WHERE t.project_id = ?1 AND (
+               EXISTS (SELECT 1 FROM task_changes c
+                       WHERE c.task_id = t.id AND c.actor_kind = 'agent'
+                         AND (t.seen_at IS NULL OR c.created_at > t.seen_at))
+               OR EXISTS (SELECT 1 FROM comments m
+                          WHERE m.task_id = t.id AND m.author_kind = 'agent'
+                            AND (t.seen_at IS NULL OR m.created_at > t.seen_at))
+               OR EXISTS (SELECT 1 FROM work_log l
+                          WHERE l.task_id = t.id AND l.author_kind = 'agent'
+                            AND (t.seen_at IS NULL OR l.created_at > t.seen_at))
+             )",
+        )?;
+        let rows = stmt.query_map([project_id], |r| r.get::<_, i64>(0))?;
+        Ok(rows.collect::<Result<HashSet<_>, _>>()?)
+    }
+
+    /// The recent activity of the agents: changes and comments, newest first (G-44).
+    pub fn activity(&self, limit: usize) -> Result<Vec<ActivityItem>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT kind, reference, project, title, author, field, old_value, new_value, status, created_at
+             FROM (
+               SELECT CASE WHEN c.field = 'status' THEN 'moved' ELSE 'changed' END AS kind,
+                      p.key || '#' || t.number AS reference, p.key AS project, t.title,
+                      c.actor_name AS author, c.field AS field, c.old_value, c.new_value,
+                      t.status AS status, c.created_at, c.id AS source_id
+               FROM task_changes c JOIN tasks t ON t.id = c.task_id JOIN projects p ON p.id = t.project_id
+               WHERE c.actor_kind = 'agent'
+               UNION ALL
+               SELECT CASE m.kind WHEN 'question' THEN 'question' WHEN 'answer' THEN 'answer' ELSE 'comment' END,
+                      p.key || '#' || t.number, p.key, t.title,
+                      m.author, '' AS field, '' AS old_value, '' AS new_value,
+                      t.status, m.created_at, m.id
+               FROM comments m JOIN tasks t ON t.id = m.task_id JOIN projects p ON p.id = t.project_id
+               WHERE m.author_kind = 'agent'
+             )
+             ORDER BY created_at DESC, source_id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit as i64], |r| {
+            let status: String = r.get(8)?;
+            Ok(ActivityItem {
+                kind: r.get(0)?,
+                reference: r.get(1)?,
+                project: r.get(2)?,
+                title: r.get(3)?,
+                author: r.get(4)?,
+                field: r.get(5)?,
+                old_value: r.get(6)?,
+                new_value: r.get(7)?,
+                status: Status::parse(&status).unwrap_or(Status::Todo),
+                created_at: r.get(9)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Lists tasks that match `query`. `project_id = None` means all projects.
+    /// The order is board order (status, then position), or the `sort:` order of the query.
+    /// `limit` is the maximum number of tasks.
+    pub fn list_tasks(&self, project_id: Option<i64>, query: &str, limit: Option<usize>) -> Result<Vec<Task>, Error> {
+        if limit == Some(0) {
+            return Err(Error::Invalid("limit must be 1 or more".into()));
+        }
+        let filter = self.task_filter(project_id, query)?;
+        // SQLite sorts only when it must cut the list. Its sort buffer costs more than a sort here.
+        let sql_order = if limit.is_some() {
+            match &filter.order {
+                Some(order) => order_sql(order),
+                None => BOARD_ORDER.to_string(),
+            }
+        } else {
+            String::new()
+        };
+        // SQLite takes a signed 64-bit limit.
+        let limit = limit.map(|n| format!(" LIMIT {}", n.min(i64::MAX as usize))).unwrap_or_default();
+        let mut stmt = self.conn.prepare(&format!("{}{limit}", select_tasks(&filter.sql, &sql_order)))?;
+        let rows = stmt.query_map(params_from_iter(filter.params.iter()), task_row)?;
+        let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
+        if sql_order.is_empty() {
+            match &filter.order {
+                Some(order) => sort_tasks(&mut tasks, order),
+                // The board order ends with the id, as `BOARD_ORDER`.
+                None => tasks.sort_by(|a, b| {
+                    a.status
+                        .index()
+                        .cmp(&b.status.index())
+                        .then(a.position.total_cmp(&b.position))
+                        .then(a.id.cmp(&b.id))
+                }),
+            }
+        }
+        Ok(tasks)
+    }
+
+    /// Returns the number of tasks that match `query`. `project_id = None` means all projects.
+    pub fn count_tasks(&self, project_id: Option<i64>, query: &str) -> Result<usize, Error> {
+        let filter = self.task_filter(project_id, query)?;
+        let sql = format!("SELECT count(*) FROM tasks t JOIN projects p ON p.id = t.project_id WHERE {}", filter.sql);
+        let count: i64 = self.conn.query_row(&sql, params_from_iter(filter.params.iter()), |r| r.get(0))?;
+        Ok(count as usize)
+    }
+
+    /// The filter of a task list: the tasks that match `query`, in one project when `project_id` is set.
+    /// Without a project, the tasks of archived projects are left out.
+    pub(super) fn task_filter(&self, project_id: Option<i64>, query: &str) -> Result<Filter, Error> {
+        let mut filter = Filter::parse(query)?;
+        if let Some(pid) = project_id {
+            filter.params.push(pid.into());
+            filter.sql = format!("t.project_id = ?{} AND ({})", filter.params.len(), filter.sql);
+        } else {
+            filter.sql = format!("p.archived = 0 AND ({})", filter.sql);
+        }
+        Ok(filter)
+    }
+
+    /// The state of each open task in a project that is not archived, for the sounds of the
+    /// GUI (G-42). It reads no title, description or tag, so it costs less than `list_tasks`.
+    pub fn open_task_states(&self) -> Result<Vec<TaskState>, Error> {
+        let filter = self.task_filter(None, "is:open")?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT p.key || '#' || t.number, t.status, t.owner, t.lease_at \
+             FROM tasks t JOIN projects p ON p.id = t.project_id WHERE {}",
+            filter.sql
+        ))?;
+        let rows = stmt.query_map(params_from_iter(filter.params.iter()), state_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}

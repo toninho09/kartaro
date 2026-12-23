@@ -74,10 +74,18 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-54 | 2026-12-22 | Accepted | Search: `OR` between two terms, ages, `cost:` and `run:`. |
 | P-55 | 2026-12-22 | Accepted | Budget of a card and of a day; no new agent starts at the limit. |
 | P-56 | 2026-12-22 | Accepted | A run waits for the usage limit of its CLI and continues after the reset. |
-| P-57 | 2026-12-22 | Accepted | Warning for a quiet agent, and a time limit that is off by default. |
+| P-57 | 2026-12-22 | Accepted | Warning for a quiet agent, and a time limit that is off by default. The default changed in P-62. |
 | P-58 | 2026-12-22 | Accepted | Changes since the last code round, and line notes that can be resolved. |
 | P-59 | 2026-12-22 | Accepted | Warning of conflicts between the cards with worktrees. |
 | P-60 | 2026-12-22 | Accepted | Usage limits, tokens and "Continue" for the other CLIs. |
+| P-61 | 2026-12-22 | Accepted | Option: the changes after a review go to the conversation of the author. |
+| P-62 | 2026-12-22 | Accepted | The time limit of a headless agent is 120 minutes by default. Changes P-57. |
+| P-63 | 2026-12-22 | Accepted | The changes have no agent of their own when they continue the conversation. |
+| P-64 | 2026-12-23 | Accepted | A setup command prepares each new worktree. A failure stops the run. |
+| P-65 | 2026-12-23 | Accepted | The reviewer sees the notes of other reviews and suggests notes for the memory. A line note can go to the memory. |
+| P-66 | 2026-12-23 | Accepted | The quality of each agent and model, from the approved cards. |
+| P-67 | 2026-12-23 | Accepted | Merge queue: the approved cards merge one after the other. |
+| P-68 | 2026-12-23 | Accepted | "While you were away": a digest after 30 minutes with no use. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -109,6 +117,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-29 | 2026-12-22 | Accepted | Structured content with an output schema, together with the compact text. |
 | M-30 | 2026-12-22 | Accepted | 16 tools (no `heartbeat`, comment or attachment edits) and small tool schemas. |
 | M-31 | 2026-12-22 | Accepted | Shorter default prompts with the same rules. |
+| M-32 | 2026-12-23 | Accepted | `get_task` gives the reviewer the review notes of the other cards. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -135,6 +144,11 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-24 | 2026-12-22 | Accepted | Wait for a change with inotify, no timer while idle. |
 | A-25 | 2026-12-22 | Accepted | `kartaro doctor` checks the setup and changes nothing. |
 | A-26 | 2026-12-22 | Accepted | Review fixes in core: restore with the last IDs, safe write of the agent configs, the last merge decides the branch, cleanup with an open parent. |
+| A-27 | 2026-12-22 | Accepted | The code for one operating system is only in the `platform` modules of core and GUI; `make platform-check` checks it. |
+| A-28 | 2026-12-22 | Accepted | Windows: the user selects Git Bash or PowerShell 7, a stop is immediate, the GUI socket stays a Unix socket. |
+| A-29 | 2026-12-22 | Accepted | The service log is a text file with levels, without the text of the cards. |
+| A-30 | 2026-12-22 | Accepted | An error of one part of the dispatcher does not stop the other parts. |
+| A-31 | 2026-12-22 | Accepted | The large source files are in smaller modules. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -259,6 +273,16 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-124 | 2026-12-22 | Accepted | Page "Budget" in the project settings, with typed values. |
 | G-125 | 2026-12-22 | Accepted | Review fixes in the GUI: web links only in the Markdown, column confirmations on the confirmed cards, merge dialog with git reads in the background, project move in its section. |
 | G-126 | 2026-12-22 | Accepted | `--open` targets `agents`, `plan-page` and `plan-progress` for the screenshots of the team in the README. |
+| G-127 | 2026-12-22 | Accepted | Windows has the tray icon of Linux. The icon posts the notifications, and the system plays the sounds. |
+| G-128 | 2026-12-22 | Accepted | Page Log of Settings. |
+| G-129 | 2026-12-23 | Accepted | Text on a tint uses `theme::text_color`, with a contrast of 4.5:1 or more in the two themes. A blocked card is flat with a dashed border. |
+| G-130 | 2026-12-23 | Accepted | Each agent CLI has two letters and a fixed color; the name is gray. A card shows only the mark. |
+| G-131 | 2026-12-23 | Accepted | The accent is only for the interaction. Review is cyan, agent work is amber, the human is gray. |
+| G-132 | 2026-12-23 | Accepted | The palette scrolls, has group titles and finds cards. |
+| G-133 | 2026-12-23 | Accepted | Limited tags, titles without backticks, fixed columns in Agents, groups in Settings, a scale in Costs. |
+| G-134 | 2026-12-23 | Accepted | Backlog collapses to a strip and the choice is saved. Columns are at least 235 px wide. |
+| G-135 | 2026-12-23 | Accepted | A sidebar item with the cards in Review of all the projects, and shortcuts to approve and to request changes. |
+| G-136 | 2026-12-23 | Accepted | More space for the code, properties in one line, tabs in a small window, "Save" only with a change, "Delete…" in the menu. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -277,3 +301,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-16 | 2026-12-21 | Accepted | Homebrew formula in `toninho09/homebrew-tap`. |
 | T-17 | 2026-12-22 | Accepted | More Clippy rules and `cargo-deny`. |
 | T-18 | 2026-12-22 | Accepted | Screenshots on Linux with the pixels of the X server. |
+| T-19 | 2026-12-22 | Accepted | Small docs by area and a context budget for the agents. |

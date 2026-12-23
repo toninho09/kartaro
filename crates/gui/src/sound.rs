@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use kartaro_core::{HUMAN, Status, TaskState, lease_expired};
 
+pub use crate::platform::sound::play;
+
 /// A sound that the board plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoundEvent {
@@ -13,18 +15,6 @@ pub enum SoundEvent {
     Review,
     /// The lease of a task expired (2 h without a signal from the owner agent).
     Lease,
-}
-
-impl SoundEvent {
-    /// The name of the macOS system sound.
-    #[cfg(target_os = "macos")]
-    pub fn sound_name(self) -> &'static str {
-        match self {
-            SoundEvent::Question => "Pop",
-            SoundEvent::Review => "Glass",
-            SoundEvent::Lease => "Blow",
-        }
-    }
 }
 
 fn is_agent(owner: &str) -> bool {
@@ -67,29 +57,6 @@ pub fn sound_events(
         }
     }
     events
-}
-
-/// Plays a system sound. Linux uses `canberra-gtk-play`; without it there is no sound (G-95).
-pub fn play(event: SoundEvent) {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2_app_kit::NSSound;
-        use objc2_foundation::NSString;
-        let name = NSString::from_str(event.sound_name());
-        if let Some(sound) = NSSound::soundNamed(&name) {
-            sound.play();
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let id = match event {
-            SoundEvent::Question => "message",
-            SoundEvent::Review => "complete",
-            SoundEvent::Lease => "dialog-warning",
-        };
-        // The thread waits for the end, so the process does not stay as a zombie.
-        std::thread::spawn(move || std::process::Command::new("canberra-gtk-play").args(["-i", id]).output());
-    }
 }
 
 #[cfg(test)]
@@ -139,13 +106,5 @@ mod tests {
         // A task in review does not sound when its lease expires.
         let review = vec![state("api#1", Status::Review, Some("claude"), Some(lease))];
         assert!(sound_events(&review, &review, lease + 100, lease + LEASE_SECS + 1, &[]).is_empty());
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn each_event_has_a_system_sound() {
-        assert_eq!(SoundEvent::Question.sound_name(), "Pop");
-        assert_eq!(SoundEvent::Review.sound_name(), "Glass");
-        assert_eq!(SoundEvent::Lease.sound_name(), "Blow");
     }
 }

@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::check::{self, CheckOutcome};
 use crate::merge::{branch_commit, is_ancestor};
 use crate::repo::{git, run};
-use crate::{CardMerge, Error};
+use crate::{CardMerge, CheckCommand, Error};
 
 /// The branch of a card, for example `kartaro/api-12`.
 pub fn branch(key: &str, number: i64) -> String {
@@ -44,6 +45,31 @@ pub fn ensure(repo: &Path, root: &Path, key: &str, number: i64, base: &str) -> R
         run(repo, &["worktree", "add", "-b", &branch, &path, &base_ref(base)])?;
     }
     Ok((folder, branch))
+}
+
+/// The file in the git folder of a worktree that has the setup command that passed. It goes away with
+/// the worktree.
+const SETUP_MARK: &str = "kartaro-setup";
+
+/// Runs the setup command in the worktree (P-64). It does not run again when the same command passed
+/// there. `None`: `stop` ended the command.
+pub(crate) fn set_up(
+    repo: &Path,
+    folder: &Path,
+    (command, limit): &CheckCommand,
+    stop: impl Fn() -> bool,
+) -> Result<Option<CheckOutcome>, Error> {
+    let mark = run(folder, &["rev-parse", "--path-format=absolute", "--git-path", SETUP_MARK])?;
+    let mark = Path::new(mark.trim());
+    if std::fs::read_to_string(mark).is_ok_and(|done| done == *command) {
+        return Ok(Some(CheckOutcome { name: "setup", passed: true, exit: Some(0), ..Default::default() }));
+    }
+    let outcome = check::run_with(folder, command, &[("KARTARO_REPO", repo)], *limit, stop);
+    let outcome = outcome.map(|o| CheckOutcome { name: "setup", ..o });
+    if outcome.as_ref().is_some_and(|o| o.passed) {
+        std::fs::write(mark, command).map_err(|e| Error::Invalid(format!("cannot save the setup: {e}")))?;
+    }
+    Ok(outcome)
 }
 
 /// The branch that must go into `base` before the code of a finished card is there. `None` when it

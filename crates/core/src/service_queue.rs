@@ -1,0 +1,170 @@
+//! The merge queue (P-67): the cards that the human approved, which merge one after the other.
+
+use super::*;
+use crate::merge::MergeKind;
+
+/// What the human approved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeOrder {
+    pub target: String,
+    pub kind: MergeKind,
+    pub message: String,
+    pub delete_branch: bool,
+    /// The commit of the branch that the human saw. The queue merges only this code.
+    pub branch_commit: String,
+}
+
+/// A card in the merge queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueuedMerge {
+    pub id: i64,
+    pub task_id: i64,
+    pub reference: String,
+    pub project: String,
+    pub order: MergeOrder,
+    /// The merge of this card works now.
+    pub working: bool,
+    /// Why the card did not merge. The queue does not try it again. Empty = it waits.
+    pub reason: String,
+}
+
+/// The status change that brought the card into its column. An approval is for one stay in `review`.
+const ENTRY_SQL: &str =
+    "COALESCE((SELECT MAX(c.id) FROM task_changes c WHERE c.task_id = t.id AND c.field = 'status'), 0)";
+
+/// The cards in the queue. The approval of a card that left `review` is not valid anymore.
+pub(super) fn load_queue(conn: &Connection, tail: &str, id: i64) -> Result<Vec<QueuedMerge>, Error> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT q.id, t.id, p.key || '#' || t.number, p.key, q.target, q.kind, q.message, q.delete_branch, \
+         q.branch_commit, q.working, q.reason FROM merge_queue q JOIN tasks t ON t.id = q.task_id \
+         JOIN projects p ON p.id = t.project_id \
+         WHERE t.status = 'review' AND q.entry = {ENTRY_SQL} AND {tail} ORDER BY q.id"
+    ))?;
+    let rows = stmt.query_map([id], |r| {
+        let kind: String = r.get(5)?;
+        Ok(QueuedMerge {
+            id: r.get(0)?,
+            task_id: r.get(1)?,
+            reference: r.get(2)?,
+            project: r.get(3)?,
+            order: MergeOrder {
+                target: r.get(4)?,
+                kind: if kind == MergeKind::Squash.as_str() { MergeKind::Squash } else { MergeKind::Merge },
+                message: r.get(6)?,
+                delete_branch: r.get(7)?,
+                branch_commit: r.get(8)?,
+            },
+            working: r.get(9)?,
+            reason: r.get(10)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn need_human(actor: &Actor) -> Result<(), Error> {
+    match actor {
+        Actor::Human => Ok(()),
+        Actor::Agent(_) => Err(Error::Forbidden("agents cannot merge a card".into())),
+    }
+}
+
+impl Service {
+    /// The cards in the queues of all the projects, the next one first.
+    pub fn merge_queue(&self) -> Result<Vec<QueuedMerge>, Error> {
+        load_queue(&self.conn, "q.id > ?1", 0)
+    }
+
+    /// Adds a card to the end of the queue of its project, or replaces its old approval.
+    pub fn queue_merge(&mut self, actor: &Actor, reference: &str, order: &MergeOrder) -> Result<(), Error> {
+        need_human(actor)?;
+        if order.message.trim().is_empty() {
+            return Err(Error::Invalid("the commit message is empty".into()));
+        }
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        service_merge::check_merge(&tx, &task)?;
+        if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
+            return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));
+        }
+        tx.execute("DELETE FROM merge_queue WHERE task_id = ?1", [task.id])?;
+        tx.execute(
+            &format!(
+                "INSERT INTO merge_queue (task_id, target, kind, message, delete_branch, branch_commit, entry, created_at) \
+                 SELECT t.id, ?2, ?3, ?4, ?5, ?6, {ENTRY_SQL}, ?7 FROM tasks t WHERE t.id = ?1"
+            ),
+            params![
+                task.id,
+                order.target,
+                order.kind.as_str(),
+                order.message.trim(),
+                order.delete_branch,
+                order.branch_commit,
+                now()
+            ],
+        )?;
+        record(&tx, "merge.queued", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Removes a card from the queue. This also stops the check of its merge.
+    pub fn unqueue_merge(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        tx.execute("DELETE FROM merge_queue WHERE task_id = ?1", [task.id])?;
+        record(&tx, "merge.queued", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// `true` while the approval `id` is valid.
+    pub(crate) fn still_queued(&self, id: i64) -> Result<bool, Error> {
+        Ok(!load_queue(&self.conn, "q.id = ?1", id)?.is_empty())
+    }
+
+    /// The merge of the card starts now. `false` when the approval is not valid anymore.
+    pub(crate) fn begin_merge(&mut self, id: i64) -> Result<bool, Error> {
+        let tx = self.write()?;
+        let Some(q) = load_queue(&tx, "q.id = ?1", id)?.pop() else { return Ok(false) };
+        let project = find_project(&tx, &q.project)?.id;
+        // After a crash, another card can still have the mark.
+        tx.execute(
+            "UPDATE merge_queue SET working = (id = ?1) WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?2)",
+            [id, project],
+        )?;
+        record(&tx, "merge.queued", project, Some(q.task_id))?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The card did not merge and stays in `review` with the reason. An empty reason: it waits again.
+    pub(crate) fn hold_merge(&mut self, id: i64, reason: &str) -> Result<(), Error> {
+        let tx = self.write()?;
+        let Some(q) = load_queue(&tx, "q.id = ?1", id)?.pop() else { return Ok(()) };
+        let project = find_project(&tx, &q.project)?.id;
+        tx.execute("UPDATE merge_queue SET working = 0, reason = ?1 WHERE id = ?2", params![reason, id])?;
+        record(&tx, if reason.is_empty() { "merge.queued" } else { "merge.failed" }, project, Some(q.task_id))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sends the card back to `todo`, because its code does not fit the target. `why` is for the history and
+    /// `comment` for the agent. Nothing changes when the approval is not valid anymore.
+    pub(crate) fn return_merge(&mut self, id: i64, why: &str, comment: &str) -> Result<(), Error> {
+        let tx = self.write()?;
+        let Some(q) = load_queue(&tx, "q.id = ?1", id)?.pop() else { return Ok(()) };
+        let branch = service_merge::card_branches(&tx, &format!("t.id = {}", q.task_id))?;
+        let branch = branch.get(&q.task_id).map(|b| b.branch.as_str()).unwrap_or_default();
+        record_change(&tx, q.task_id, "merge", branch, &format!("{MERGE_FAILED}{why}"), &Actor::Human, now())?;
+        let up = TaskUpdate { status: Some(Status::Todo), comment: Some(comment.into()), ..Default::default() };
+        let task = update_task_tx(&tx, &Actor::Human, &q.reference, up)?;
+        tx.execute("DELETE FROM merge_queue WHERE id = ?1", [id])?;
+        record(&tx, "merge.failed", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// The start of the history value of a card that the queue sent back.
+pub(super) const MERGE_FAILED: &str = "not merged: ";

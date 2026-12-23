@@ -18,8 +18,8 @@ This folder has the reference of Kartaro: the rules, the tools, the GUI, the dat
 |---|---|
 | [architecture.md](architecture.md) | Crates, processes, IPC socket, write path, event feed, change detection, config file. |
 | [data-model.md](data-model.md) | SQLite schema, migrations, statuses, IDs, positions, events. |
-| [business-rules.md](business-rules.md) | The claim, the questions, the answers, the finish, the dependencies, the lease, the WIP limit, the attachments, the code review. Each rule with its error text. |
-| [gui.md](gui.md) | Board layout, themes, swimlanes, dialogs, Settings, task dialog, code panel, floating window, keyboard, palette, drag and drop, undo, Quick add, activity, notifications, sounds, menu bar and Dock. |
+| [business-rules.md](business-rules.md) | Index of the files in `business-rules/`: the claim, the questions, the answers, the finish, the dependencies, the lease, the WIP limit, the attachments, the code review. Each rule with its error text. |
+| [gui.md](gui.md) | Index of the files in `gui/`: board layout, themes, swimlanes, dialogs, Settings, task dialog, code panel, floating window, keyboard, palette, drag and drop, undo, Quick add, activity, notifications, sounds, menu bar and Dock. |
 | [mcp.md](mcp.md) | The MCP server: the tools, the arguments, the replies, the errors. |
 | [search.md](search.md) | Search syntax, autocomplete, examples. |
 | [cli.md](cli.md) | Commands of the `kartaro` binary, the options of `add`, the registration of the agents. |
@@ -29,11 +29,13 @@ This folder has the reference of Kartaro: the rules, the tools, the GUI, the dat
 | Document | Content |
 |---|---|
 | [development.md](development.md) | Toolchain, build profiles, checks, CI, tests, screenshots, performance runs. How to add a migration or an MCP tool. |
+| [windows-vm.md](windows-vm.md) | How to make a Windows 11 VM on Linux from zero, and how to test Kartaro in it. |
 | [architecture.md](architecture.md) | The crates, the modules and the rules of the write path. |
 | [data-model.md](data-model.md) | The schema and the migrations. |
 | [business-rules.md](business-rules.md) | The rules that only `Service` applies. |
 | [decisions/](decisions/README.md) | The decisions with their date, by group. Each decision has an ID. |
 | [pending.md](pending.md) | The open work and the work that is not verified. |
+| [pending-done.md](pending-done.md) | The finished work, for reference. |
 
 ## Rules of the documentation
 

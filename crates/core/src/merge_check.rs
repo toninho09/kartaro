@@ -8,13 +8,13 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crate::check::{self, CheckOutcome};
+use crate::journal::OrLog;
 use crate::merge::{self, MergeCheck, MergeKind, Merged};
 use crate::repo::run as git;
-use crate::{CardBranch, CheckCommand, Error};
+use crate::{CardBranch, CheckCommand, Error, worktree};
 
 /// How many times a target that moves during the check starts the check again.
 const TRIES: usize = 3;
@@ -34,6 +34,8 @@ pub struct Request {
     pub message: String,
     /// The check command and its time limit. `None` = no check.
     pub check: Option<CheckCommand>,
+    /// The setup command (P-64). It runs only in a temporary folder.
+    pub setup: Option<CheckCommand>,
     /// The check passed for this commit when the card went to review.
     pub passed: Option<String>,
     /// "Merge anyway": the check failed and the human merges all the same.
@@ -51,7 +53,7 @@ pub enum Outcome {
 
 /// Merges the branch of a card when the check passes. `allowed` runs after the check: the card can
 /// move while the check works.
-pub fn run(r: &Request, stop: &AtomicBool, allowed: impl Fn() -> Result<(), Error>) -> Result<Outcome, Error> {
+pub fn run(r: &Request, stop: &dyn Fn() -> bool, allowed: impl Fn() -> Result<(), Error>) -> Result<Outcome, Error> {
     let mut lock = Lock::take(&r.home, &r.reference)?;
     for _ in 0..TRIES {
         let mut p = merge::prepare(&r.repo, &r.card.branch, &r.target, r.kind, &r.message)?;
@@ -149,7 +151,7 @@ impl Lock {
         commit: &str,
         command: &str,
         limit: Duration,
-        stop: &AtomicBool,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Option<CheckOutcome>, Error> {
         let own = usable(&r.card).map(Path::to_path_buf);
         let (dir, branch) = match own {
@@ -164,7 +166,18 @@ impl Lock {
         } else {
             git(&dir, &["checkout", "-q", "--detach", commit])
         };
-        let outcome = ready.map(|_| check::run_until(&dir, command, limit, stop));
+        let outcome = ready.and_then(|_| {
+            if branch.is_empty()
+                && let Some(setup) = &r.setup
+            {
+                match worktree::set_up(&r.repo, &dir, setup, stop)? {
+                    None => return Ok(None),
+                    Some(o) if !o.passed => return Err(Error::Invalid(o.report())),
+                    Some(_) => {}
+                }
+            }
+            Ok(check::run_until(&dir, command, limit, stop))
+        });
         let restored = restore(&r.repo, &dir, branch);
         if restored.is_ok() {
             self.write("")?;
@@ -215,9 +228,11 @@ pub(crate) fn recover(home: &Path) {
         if path.extension().is_none_or(|e| e != "lock") || entry.metadata().is_ok_and(|m| m.len() == 0) {
             continue;
         }
-        let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else { continue };
+        let Some(file) = OpenOptions::new().read(true).write(true).open(&path).or_log("merge.recover") else {
+            continue;
+        };
         if file.try_lock().is_ok() {
-            let _ = Lock { file, home: home.into(), name: String::new() }.recover();
+            Lock { file, home: home.into(), name: String::new() }.recover().or_log("merge.recover");
         }
     }
 }
@@ -225,7 +240,7 @@ pub(crate) fn recover(home: &Path) {
 /// Deletes the entries of `restore` in `git stash` that are older than `before`. The other entries
 /// are from the user and stay.
 pub(crate) fn drop_stashes(repo: &Path, before: i64) {
-    let list = git(repo, &["stash", "list", "--format=%H %ct %gs"]).unwrap_or_default();
+    let list = git(repo, &["stash", "list", "--format=%H %ct %gs"]).or_log("stash.list").unwrap_or_default();
     // The last entry first, so the numbers of the others do not change.
     for (i, line) in list.lines().enumerate().collect::<Vec<_>>().into_iter().rev() {
         let mut words = line.splitn(3, ' ');
@@ -236,7 +251,7 @@ pub(crate) fn drop_stashes(repo: &Path, before: i64) {
         // A new entry of the user moves the numbers.
         let entry = format!("stash@{{{i}}}");
         if git(repo, &["rev-parse", &entry]).is_ok_and(|now| now.trim() == sha) {
-            let _ = git(repo, &["stash", "drop", "-q", &entry]);
+            git(repo, &["stash", "drop", "-q", &entry]).or_log("stash.drop");
         }
     }
 }

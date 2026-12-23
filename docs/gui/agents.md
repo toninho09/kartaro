@@ -1,0 +1,117 @@
+# GUI: Agents
+
+Index: [gui.md](../gui.md).
+
+## Workflow
+
+The page Workflow of the settings has these parts (G-105, `settings/workflow.rs` and `settings/workflow_flow.rs`):
+
+- **Diagram** (G-106): the columns Todo, Doing, Review and Done. Each agent is in the column that starts it: "Author" (new card) and "Changes" (back from Review) in Todo, "Reviewer" in Review. Doing shows the number of authors that work, "Reviewer" shows its own number. The arrows are the moves of a card: an accent arrow needs no human. The way back tells who can ask for changes: you, or also the reviewer when "Review rounds" is 1 or more and "Reviewer" and "Changes" are on. A stage that is on has the accent color. A stage that is off is dashed. A click selects a stage.
+- **Options of the selected stage**: the switch, the agent fields (P-44, with "Default agent"), "Opens in" (terminal or headless) and the prompt, a field with more than one line. "Changes" also has the switch "Continue the conversation" at the top (P-61, on by default). When it is on, the agent fields of "Changes" do not show, and the diagram shows "Same as Author" (P-63). When cards are ready, the switch asks before it starts agents. A headless stage shows a note about permissions with a link to the Agents page.
+- **Agents by card** (P-41): the rows that select an agent and its options by tag and priority, with the number of cards in Todo. The arrows change the order. "Add" or `Enter` saves the new row.
+- **Limits**: the concurrency as three cards, and the numbers with "−" and "+". Each click saves.
+- A project with no linked folder shows "Link repository folder…" at the top.
+
+The board starts the agents of the workflow while it is open (`crates/gui/src/app/workflow.rs`). The work is in a background thread with its own database connection. It looks for changes each second, and does a full step at least each 5 seconds. A terminal rule opens a terminal under TERMINALS. It does not open a dialog and does not take the focus.
+
+A card shows a mark next to its age: an agent runs, the card waits in the queue, or the run failed. The tooltip gives the reason.
+
+A card has a comparison icon when its branch changes the same files as another card (P-59): red for a conflict, gray for the same files. The tooltip has the cards and the files. An orange triangle in place of the run icon is a quiet agent (P-57).
+
+## Terminals
+
+The sidebar section TERMINALS has one item for each open terminal and "New terminal" (G-87).
+
+- "New terminal" starts the login shell of the user. The folder is the linked repo folder of the current project, else the home folder. The name is the name of the folder.
+- A click on an item shows the terminal in the main area, in the place of the board. The header shows the state icon, the name, the state (see below) and "Close". A click on a project or a view shows the board again. The process continues when the terminal is not visible.
+- The terminal gets all keys except the cmd shortcuts of the app. Enter, escape, tab and shift-tab go to the program (completion in the shell), not to the dialog or the focus of the window. cmd-c copies the selection and cmd-v pastes.
+- When the process ends, the item shows `exited` and the terminal stays open with its text. "Close" removes it.
+- Each item shows the state of its terminal (G-88). The first state that applies is used:
+  1. **Exited**: a muted terminal icon and `exited`.
+  2. **Waits for your answer**: the task of a "Run agent" in Kartaro is in `awaiting_human`. A bell icon in the question color that pulses. The moving icons have 8 steps, because each step draws the window again.
+  3. **Needs you**: the program rang the bell (`BEL`). A bell icon in the question color. The bell pulses. Input in the terminal or a click on the item clears it.
+  4. **Working**: output in the last 5 s. A green loader icon that turns.
+  5. **Idle**: no output for 5 s. A muted terminal icon that does not move.
+- An accent dot shows when a terminal that is not visible has new output.
+- The item of a "Run agent" in Kartaro also shows the mark of its project (G-91), tooltip the project name. A free shell from "New terminal" shows no project mark.
+- The item of a "Run agent" in Kartaro for a task also shows the status icon of its task. A `doing` task with an expired lease (P-15) shows a warning clock. Kartaro reads the status at each reload of the board.
+- The tooltip of the item and the header of the terminal show the state, the task status and the title that the program sets (OSC 0 or 2).
+- A terminal that rang the bell counts in "Waiting for me" and in the Dock badge. "Waiting for me" shows it at the top of the feed with "Open terminal". The menu bar item has `<name> · needs you`, and a click shows the terminal. A terminal whose task waits for an answer counts only one time, as the question.
+- Claude Code rings the bell when it waits for you only with the setting `preferredNotifChannel` set to `terminal_bell` (`claude config set --global preferredNotifChannel terminal_bell`).
+- A right click on an item has "Rename…" and "Close". "Close" on a running terminal asks first, then sends SIGHUP to the process.
+- The terminal has the keyboard: the shortcuts of the board do not work in it. `cmd-c` copies the selection, `cmd-v` pastes (bracketed paste when the program asks for it). The other `cmd` shortcuts (`cmd-k`, `cmd-q`) stay with the app. Option is Meta (`option-b` sends `ESC b`).
+- Mouse: drag selects, a double click selects a word, a triple click selects a line. The wheel scrolls the history (10,000 lines). A program that asks for the mouse (Claude Code in full screen, `tmux`, `htop`) gets the wheel events. Another full screen program (`less`, `vim`) gets arrow keys.
+- Colors: the 16 ANSI colors come from the theme; 256 colors and true color work. The font is the mono font of the theme, 13 px.
+- `cmd-q` or "Quit Kartaro" with running terminals shows "Quit Kartaro?" with the count. "Quit" stops the processes (SIGHUP) and waits for at most 1 s. The terminals do not open again after a restart.
+- `--screenshot --open terminal` opens a new terminal before the capture (`make shot OPEN=terminal`).
+
+## Sync with agents
+
+See [architecture.md](../architecture.md#change-detection). The GUI waits for a change of the database (A-24) and reloads the projects, the menu bar item, the counts, the activity, and the open task. After a write, the GUI changes only the cards of the tasks in the events of the write when the view is one project with no filter (G-66). A filter, the views "My tasks" and "Waiting for me", an event of a project, and a cursor that is too old read the full board. The result is the same. The full read costs more time.
+
+A render runs no SQL (G-67). The reload reads the agent names for the "Copy prompt for" prompts. Settings reads its lists of projects when it opens and at each reload while it is open. The menu bar item changes only when its cards, its counters or its format change.
+
+## Agents view (G-110)
+
+`crates/gui/src/app/agents.rs`. The view has no filter box and no columns. An empty section does not show:
+
+| Section | Rows | Buttons |
+|---|---|---|
+| Needs attention | Runs that failed or wait for an answer; terminals that ask or rang the bell | "Continue", "Start over", "Try again", "Answer", "Terminal" |
+| Working | Active runs (a quiet run shows `no activity for 20m`, P-57), the terminals and the headless agents of "Run agent" (G-120), and the cards in Doing of other agents ("external", at most 50) | "Stop", "Log", "Terminal" |
+| Queue | The cards that the workflow does not start yet, with the reason | None |
+| Recent | The last 20 ended runs | "Log" |
+| Usage (P-40) | For each agent CLI: the cards, how many came back from review, the time, the tokens and the cost | "7 days", "30 days" |
+
+A row has the card (a click opens it), the last output line, the rule, the agent and the time. The rule, the agent, the time and the buttons are in columns with a fixed width (G-133). A headless run reads the end of its log. A terminal reads its screen. An external agent shows the progress text of its card (G-109), or for how long it gave no signal. The view reads the output each second on a background thread, only while it is open. "Stop" sends `SIGTERM` to the agent and its children, then `SIGKILL` after `stop_grace_s` (P-50). A run shows "finishing" when its card is complete and its process still works (P-51). An external agent has no "Stop": Kartaro does not control its process.
+
+## Plan with an agent (P-35, G-113)
+
+`crates/gui/src/app/plan/`. "Plan with agent…" is in the menu of a project, in the palette and in the Todo column of a project with no cards. The project needs a linked folder. The dialog (`goal.rs`) asks for the goal and the agent.
+
+The page of the plan (`page.rs`) takes the place of the board. It opens when the plan starts, from "Waiting for me", and from the terminal of the agent in the sidebar. The plan is in the count of "Waiting for me" until you create the cards or discard the plan.
+
+- **While the agent makes the plan**: the goal and the terminal. The agent can ask you questions there.
+- **Stages** (`stages.rs`): one column for each stage. A card is one stage after the last card that it waits for. The cards of a stage *can* run at the same time; the workflow of the project has the real limit. A card shows its number, title, priority, tags and number of steps. The badges are "New" and "Changed" (by the agent, in the last draft), "Edited" and "Yours" (by you). The selected card shows its neighbors with a border and "Needed first" or "Waits for it".
+- **Checkbox of a card**: a card with no check is not created. A note tells which cards do not wait for it any more.
+- **Panel** (`panel.rs`): "Card" shows the card as text, "Edit" opens the fields, and "…" moves or removes the card. It also has the comment for the agent and what the agent changed. "Plan" has the whole goal, the decisions for all the cards (P-37), the comment on the whole plan and the cards that the last draft removed. "Agent" has the terminal.
+- **Save**: each change saves itself after 500 ms, and when the page closes or Kartaro quits. An error keeps the text on the screen.
+- **Ask for changes**: sends one line to the terminal of the agent (the prompt "Changes to a plan", G-112). The agent reads your changes and comments with `get_plan`. The comment fields become empty, and the panel shows the text below "Sent to the agent" until the new draft. The button is off until you write or change something more. When the agent stopped, the button is "Ask again": Kartaro starts the agent again with the same request.
+- **A new draft**: a note counts the new, changed and removed cards until "Got it". When you changed the draft after the request, your changes stay and "Use the new draft" replaces them.
+- **Create**: "Create in" selects Todo or Backlog. A note shows when the workflow can start agents for the cards of stage 1.
+- **Tab "Plans"** (`list.rs`, P-38): the header of a project has "Board", "Plans" and "Schedules". The list has the drafts, the plans in progress and the finished plans. The count is the number of plans that are not finished. `Esc` goes back one level.
+- **Progress** (`progress.rs`, P-38): a plan with cards shows its progress, its decisions, the cards that need you and the stages with the real cards: status, agent, time in the status and why a card does not move. A click opens the card. The page opens after "Create cards" too.
+- **A plan that failed** shows its reason with "Discard" and "Continue" and "Start over", or "Try again" when the agent cannot continue (P-39).
+
+Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the fields, `Esc` closes the fields, then the page.
+
+## Memory of a project (P-43)
+
+`crates/gui/src/app/memory.rs`. "Waiting for me" shows each suggestion of an agent after the questions, and the counter of the sidebar includes it. "Edit" opens the text in its row, and "Save" accepts it. An answered question in the task dialog has "Save to memory".
+
+## Costs of a project (P-52, G-123)
+
+`crates/gui/src/app/costs.rs`. The tab "Costs" is beside "Schedules". `Esc` goes back to the board. The palette has "Costs of `<project>`", and `--open costs` shows the tab in a screenshot.
+
+- **Range**: "7 days", "30 days" (at the start) or "All". It changes all the page.
+- **Total**: the cost, the time, the tokens and the number of conversations. There is one bar for each day, or for each month with "All". The tooltip of a bar has its cost. Two lines show the highest cost and its half (G-133).
+- **Lists**: by source (workflow, plans, "Run agent", schedules), by agent, by plan, and the 10 cards with the highest cost. A click opens the plan or the card.
+- **Quality** (P-66): for each agent and model, the cards approved the first time, the returns, the failed checks and the cost of a card. The menu shows only the cards with one tag.
+- The list of the plans and the cards in a plan show their cost too.
+
+## Schedules of a project (P-47, G-118, G-119)
+
+`crates/gui/src/app/schedules/` has the views: `mod.rs` (the tab, the list and the rows of the view "Agents"), `form.rs` (the dialog) and `calendar.rs` (the month and the week).
+
+- **Tab "Schedules"**: beside "Board", "Plans" and "Costs". The count is the number of schedules that are on. A row has the time, the next start, the action, the last start, "Run now", "Edit" and a switch. "History" shows the last 10 starts, with "Open" for a card and "Log" for an agent. `Esc` goes back to the board.
+- **Dialog**: the name (empty = the title of the card), the action, the time and the two options of rule 23. "One time" and the start of "Interval" have a field that opens a calendar with a time (`date_field.rs`). The `DatePicker` of the library is not used: its calendar has a fixed width, and the days go out of it when the zoom is not 100%. "One time" does not permit the days before today. "Days" has a time field. The next 3 starts show below the time. An error shows above the buttons. "Delete" asks one time more. A dialog with changes asks before it closes.
+- **View "Agents"**: the agents of the schedules are in "Working", "Queue" and "Needs attention", with "Log", "Stop" and "Run again". A failed agent stays in "Needs attention" until the next start of its schedule.
+- **Notification**: an agent of a schedule that fails.
+- **Palette**: "Schedules of `<project>`" and "New schedule in `<project>`".
+- **Calendar (G-119)**: the control "List", "Month", "Week" above the tab. The tab opens with the list, and keeps the selected view until the app closes. The arrows and "Today" change the period. The week starts on Monday.
+  - A start that occurred has a filled background and the icon of its result, at the time when it occurred. A next start has only a border. The color comes from the name of the schedule.
+  - The starts of one schedule in one day (month) or one hour (week) are one entry, for example `288× Logs`. The icon shows the worst result: failed, then skipped. The past shows only the last 50 starts of each schedule, and each start whose card is open. A schedule that is off has no next starts.
+  - A click on an entry opens its schedule. A click on a day opens a new schedule for one time, at 09:00, or at the next hour if 09:00 is in the past. A click on an hour uses that hour. A click on the past does nothing.
+  - `+N` opens the dialog with all the starts of the day, by hour.
+  - The render does not calculate the entries. They change with the data, with the period and each minute.
+- `--open schedules`, `schedules-month`, `schedules-week` and `schedule` show the views and the dialog in a screenshot.

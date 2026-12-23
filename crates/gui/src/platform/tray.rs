@@ -1,22 +1,20 @@
-//! The Linux side of `menubar.rs` (G-95): the tray icon (G-101). It uses StatusNotifierItem over
-//! D-Bus. Linux has no Dock badge and no global shortcut. This module also keeps the board window
-//! and the small window, and gives the same functions as `menubar.rs`.
-
-use std::sync::mpsc;
+//! The tray icon of Linux (G-101) and Windows (G-127): the content, the commands and the windows of the app.
+//! It is the other side of `macos/menubar.rs` and gives the same functions. These systems have no Dock badge
+//! and no global shortcut in Kartaro. `tray_icon` of each system draws the icon and its menu.
 
 use gpui::{AnyWindowHandle, App, Bounds, DisplayId, Global, Pixels, Size, WeakEntity};
 use kartaro_core::Status;
 use kartaro_core::config::MenuBarFormat;
-use ksni::blocking::TrayMethods;
-use ksni::menu::StandardItem;
 
 use crate::app::KartaroApp;
 use crate::app::palette::Cmd;
+use crate::platform;
+use crate::platform::tray_icon::TrayIcon;
 
 /// The maximum number of cards in the menu.
 pub(crate) const MAX_CARDS: usize = 20;
-/// The color of the dot on the icon when something waits for the user (ARGB).
-const DOT: [u8; 4] = [255, 239, 68, 68];
+/// The color of the dot on the icon when something waits for the user (RGBA).
+const DOT: [u8; 4] = [239, 68, 68, 255];
 
 /// A card that waits for the user.
 #[derive(Clone, PartialEq, Eq)]
@@ -37,7 +35,7 @@ pub struct Look {
 
 /// What the tray icon shows.
 #[derive(Clone, Default, PartialEq, Eq)]
-struct Shown {
+pub(super) struct Shown {
     cards: Vec<WaitingCard>,
     /// One counter for each status that waits for the user, in board order.
     counts: Vec<(Status, usize)>,
@@ -50,18 +48,18 @@ impl Shown {
         self.counts.iter().map(|(_, count)| count).sum()
     }
 
-    fn waits(&self) -> bool {
+    pub(super) fn waits(&self) -> bool {
         self.cards_total() + self.bells.len() > 0
     }
 
     /// The names and the counts of the statuses with cards, for example `Review: 2`.
-    fn tooltip(&self) -> String {
+    pub(super) fn tooltip(&self) -> String {
         let visible = self.counts.iter().filter(|(_, count)| *count > 0);
         visible.map(|(s, count)| format!("{}: {count}", s.label())).collect::<Vec<_>>().join(", ")
     }
 
     /// The text and the command of each line of the menu, above "Show Kartaro".
-    fn lines(&self) -> Vec<(String, Option<MenuCmd>)> {
+    pub(super) fn lines(&self) -> Vec<(String, Option<MenuCmd>)> {
         let mut lines: Vec<_> =
             self.bells.iter().map(|(id, name)| (format!("{name} · needs you"), Some(MenuCmd::Terminal(*id)))).collect();
         for card in self.cards.iter().take(MAX_CARDS) {
@@ -79,105 +77,26 @@ impl Shown {
 
 /// A command of the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum MenuCmd {
+pub(super) enum MenuCmd {
     Card(String),
     Terminal(u64),
     Show,
     Quit,
 }
 
-/// The tray icon. `ksni` calls it on its own thread, so a click goes to GPUI on a channel.
-struct Tray {
-    shown: Shown,
-    /// The icon without and with the dot.
-    icons: [Vec<ksni::Icon>; 2],
-    commands: async_channel::Sender<MenuCmd>,
-}
-
-impl Tray {
-    fn item(&self, label: &str, cmd: Option<MenuCmd>) -> ksni::MenuItem<Self> {
-        StandardItem {
-            // One underscore marks an access key. Two show one underscore.
-            label: label.replace('_', "__"),
-            enabled: cmd.is_some(),
-            activate: Box::new(move |tray: &mut Self| {
-                if let Some(cmd) = &cmd {
-                    let _ = tray.commands.try_send(cmd.clone());
-                }
-            }),
-            ..Default::default()
-        }
-        .into()
-    }
-}
-
-impl ksni::Tray for Tray {
-    fn id(&self) -> String {
-        "kartaro".into()
-    }
-
-    fn title(&self) -> String {
-        "Kartaro".into()
-    }
-
-    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        self.icons[usize::from(self.shown.waits())].clone()
-    }
-
-    fn tool_tip(&self) -> ksni::ToolTip {
-        ksni::ToolTip { title: "Kartaro".into(), description: self.shown.tooltip(), ..Default::default() }
-    }
-
-    /// A left click shows the board window.
-    fn activate(&mut self, _: i32, _: i32) {
-        let _ = self.commands.try_send(MenuCmd::Show);
-    }
-
-    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        let mut menu: Vec<_> = self.shown.lines().into_iter().map(|(text, cmd)| self.item(&text, cmd)).collect();
-        menu.push(ksni::MenuItem::Separator);
-        menu.push(self.item("Show Kartaro", Some(MenuCmd::Show)));
-        menu.push(self.item("Quit Kartaro", Some(MenuCmd::Quit)));
-        menu
-    }
-}
-
-/// The icon without and with the dot, from the PNG in the binary.
-fn icons() -> [Vec<ksni::Icon>; 2] {
-    let Ok(image) = image::load_from_memory(include_bytes!("../assets/tray.png")) else {
-        return Default::default();
-    };
-    let image = image.to_rgba8();
-    let (width, height) = image.dimensions();
-    let plain: Vec<u8> = image.pixels().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+/// The icon without and with the dot (RGBA), from the PNG in the binary.
+pub(super) fn icons() -> Option<[image::RgbaImage; 2]> {
+    let plain = image::load_from_memory(include_bytes!("../../assets/tray.png")).ok()?.to_rgba8();
+    let width = plain.width() as f32;
     let mut dotted = plain.clone();
     // The dot is in the top right corner. Its diameter is a third of the icon.
-    let radius = width as f32 / 6.;
-    for (i, pixel) in dotted.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = ((i as u32 % width) as f32 + 0.5, (i as u32 / width) as f32 + 0.5);
-        if (x - (width as f32 - radius)).hypot(y - radius) <= radius {
-            *pixel = DOT;
+    let radius = width / 6.;
+    for (x, y, pixel) in dotted.enumerate_pixels_mut() {
+        if (x as f32 + 0.5 - (width - radius)).hypot(y as f32 + 0.5 - radius) <= radius {
+            pixel.0 = DOT;
         }
     }
-    [plain, dotted].map(|data| vec![ksni::Icon { width: width as i32, height: height as i32, data }])
-}
-
-/// Shows the tray icon on its own thread, because D-Bus calls can block. The thread ends when the
-/// app drops the sender. Without D-Bus there is no icon.
-fn start_tray(commands: async_channel::Sender<MenuCmd>) -> mpsc::Sender<Shown> {
-    let (tx, rx) = mpsc::channel::<Shown>();
-    std::thread::spawn(move || {
-        let tray = Tray { shown: Shown::default(), icons: icons(), commands };
-        // The icon shows also when the tray of the desktop starts after Kartaro.
-        let handle = match tray.assume_sni_available(true).spawn() {
-            Ok(handle) => handle,
-            Err(e) => return eprintln!("kartaro: no tray icon: {e}"),
-        };
-        while let Ok(shown) = rx.recv() {
-            handle.update(|tray| tray.shown = shown);
-        }
-    });
-    tx
+    Some([plain, dotted])
 }
 
 /// The tray icon and the windows of the app.
@@ -187,7 +106,7 @@ pub struct MenuBar {
     pub main: AnyWindowHandle,
     /// The small Quick add window, when it is open.
     pub popup: Option<AnyWindowHandle>,
-    tray: mpsc::Sender<Shown>,
+    icon: TrayIcon,
     /// The values of the last `update`. A new call with the same values changes nothing.
     shown: Option<Shown>,
 }
@@ -195,8 +114,7 @@ pub struct MenuBar {
 impl Global for MenuBar {}
 
 impl MenuBar {
-    /// The desktop does not give the position of the icon, so a small window opens at the center
-    /// of the display.
+    /// Linux does not give the position of the icon, so a small window opens at the center of the display.
     pub fn popup_bounds(&self, _: Size<Pixels>, _: &App) -> Option<(Option<DisplayId>, Bounds<Pixels>)> {
         None
     }
@@ -208,7 +126,12 @@ pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
         return;
     }
     let (commands, clicks) = async_channel::unbounded();
-    cx.set_global(MenuBar { app, main, popup: None, tray: start_tray(commands), shown: None });
+    cx.set_global(MenuBar { app, main, popup: None, icon: TrayIcon::start(commands), shown: None });
+    cx.on_app_quit(|cx| {
+        cx.global::<MenuBar>().icon.remove();
+        async {}
+    })
+    .detach();
     cx.spawn(async move |cx| {
         while let Ok(cmd) = clicks.recv().await {
             cx.update(|cx| dispatch(cmd, cx));
@@ -240,8 +163,8 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
     });
 }
 
-/// The close button quits the app, also with the tray icon: many desktops show no tray, and
-/// GPUI cannot hide a window on Linux. With running terminals, the board window asks first (G-87).
+/// The close button quits the app, also with the tray icon: many Linux desktops show no tray, and
+/// GPUI cannot hide a window there. With running terminals, the board window asks first (G-87).
 pub fn close_main(cx: &mut App) {
     let Some(bar) = cx.try_global::<MenuBar>() else {
         return cx.quit();
@@ -258,7 +181,7 @@ pub fn update(cards: &[WaitingCard], counts: &[(Status, usize)], bells: &[(u64, 
     let shown = Shown { cards: cards.to_vec(), counts: counts.to_vec(), bells: bells.to_vec() };
     let bar = cx.global_mut::<MenuBar>();
     if bar.shown.as_ref() != Some(&shown) {
-        let _ = bar.tray.send(shown.clone());
+        bar.icon.set(shown.clone());
         bar.shown = Some(shown);
     }
 }
@@ -277,11 +200,14 @@ pub fn close_popup(cx: &mut App) {
 pub fn show(cx: &mut App) {
     cx.activate(true);
     if let Some(main) = cx.try_global::<MenuBar>().map(|bar| bar.main) {
-        let _ = main.update(cx, |_, window, _| window.activate_window());
+        let _ = main.update(cx, |_, window, _| {
+            window.activate_window();
+            platform::raise(window);
+        });
     }
 }
 
-/// `false`: Wayland gives no direct API for a global shortcut.
+/// `false`: there is no global shortcut. Wayland gives no direct API for one.
 pub(crate) fn is_valid_shortcut(_: &str) -> bool {
     false
 }
@@ -331,11 +257,10 @@ mod tests {
 
     #[test]
     fn the_dot_is_only_on_the_second_icon() {
-        let [plain, dotted] = icons();
-        assert_eq!(plain[0].data.len(), (plain[0].width * plain[0].height * 4) as usize);
-        let top_right = (plain[0].width as usize * 16 + 48) * 4;
-        assert_ne!(plain[0].data[top_right..top_right + 4], DOT);
-        assert_eq!(dotted[0].data[top_right..top_right + 4], DOT);
-        assert_eq!(plain[0].data[..4], dotted[0].data[..4]);
+        let [plain, dotted] = icons().unwrap();
+        assert_eq!(plain.dimensions(), (64, 64));
+        assert_ne!(plain.get_pixel(48, 16).0, DOT);
+        assert_eq!(dotted.get_pixel(48, 16).0, DOT);
+        assert_eq!(plain.get_pixel(0, 0), dotted.get_pixel(0, 0));
     }
 }

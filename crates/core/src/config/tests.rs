@@ -1,0 +1,291 @@
+use super::*;
+
+#[test]
+fn the_windows_shell_is_optional() {
+    let cfg: Config = toml::from_str("").unwrap();
+    assert_eq!(cfg.windows.shell, WindowsShell::GitBash);
+    assert!(!toml::to_string(&cfg).unwrap().contains("windows"));
+    let cfg: Config = toml::from_str("[windows]\nshell = \"powershell\"\n").unwrap();
+    assert_eq!(cfg.windows.shell, WindowsShell::Powershell);
+    assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+    assert_eq!(WindowsShell::ALL.map(WindowsShell::label), ["Git Bash", "PowerShell 7"]);
+}
+
+#[test]
+fn agent_prompts_with_and_without_section() {
+    let cfg: Config = toml::from_str("").unwrap();
+    assert!(cfg.agent_prompts.is_empty());
+    let cfg: Config = toml::from_str("[gui]\ntheme = \"dark\"\n").unwrap();
+    assert!(cfg.agent_prompts.is_empty());
+    let cfg: Config = toml::from_str("[agent_prompts]\npi = \"Start {ref}\"\n").unwrap();
+    assert_eq!(cfg.agent_prompts.get("pi").map(String::as_str), Some("Start {ref}"));
+}
+
+#[test]
+fn the_user_changes_a_default_prompt() {
+    let mut cfg = Config::default();
+    for kind in PromptKind::ALL {
+        assert_eq!(cfg.prompt(kind), kind.builtin());
+        assert!(kind.required().iter().all(|f| kind.builtin().contains(f)));
+    }
+    cfg.set_prompt(PromptKind::Task, " Do {ref} ").unwrap();
+    assert_eq!(cfg.prompt_for("pi"), "Do {ref}");
+    cfg.agent_prompts.insert("pi".into(), "Pi {ref}".into());
+    assert_eq!(cfg.prompt_for("pi"), "Pi {ref}");
+    let e = cfg.set_prompt(PromptKind::Plan, "Plan {goal}").unwrap_err();
+    assert_eq!(e.to_string(), "the prompt needs {plan}");
+    let saved: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(saved, cfg);
+    cfg.set_prompt(PromptKind::Task, PromptKind::Task.builtin()).unwrap();
+    assert!(cfg.prompts.is_empty());
+}
+
+#[test]
+fn prompt_uses_the_default_when_empty() {
+    let mut cfg = Config::default();
+    assert_eq!(cfg.prompt_for("pi"), PromptKind::Task.builtin());
+    cfg.agent_prompts.insert("pi".into(), "  ".into());
+    assert_eq!(cfg.prompt_for("pi"), PromptKind::Task.builtin());
+    cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
+    assert_eq!(cfg.prompt_for("pi"), "Do {ref}");
+    assert_eq!(fill_prompt("Do {ref} now", "api#1"), "Do api#1 now");
+}
+
+#[test]
+fn commands_use_the_default_when_empty() {
+    let mut cfg = Config::default();
+    assert_eq!(cfg.command_for("claude", RunMode::Terminal), "claude {prompt}");
+    assert_eq!(cfg.command_for("claude", RunMode::Headless), "claude -p {prompt}");
+    assert_eq!(cfg.command_for("codex", RunMode::Headless), "codex exec {prompt}");
+    assert_eq!(cfg.command_for("agy", RunMode::Terminal), "agy -i {prompt}");
+    assert_eq!(cfg.command_for("agy", RunMode::Headless), "agy -p {prompt}");
+    assert_eq!(cfg.command_for("gemini", RunMode::Terminal), "gemini -i {prompt}");
+    assert_eq!(cfg.command_for("gemini", RunMode::Kartaro), "gemini -i {prompt}");
+    assert_eq!(cfg.command_for("opencode", RunMode::Terminal), "opencode --prompt {prompt}");
+    assert_eq!(cfg.command_for("opencode", RunMode::Headless), "opencode run {prompt}");
+    assert_eq!(cfg.command_for("pi", RunMode::Terminal), "pi {prompt}");
+    assert_eq!(cfg.command_for("pi", RunMode::Headless), "pi -p {prompt}");
+    assert_eq!(cfg.command_for("aider", RunMode::Headless), "aider {prompt}");
+    cfg.agent_commands.insert(
+        "claude".into(),
+        AgentCommands { terminal: " ".into(), headless: "claude -p --verbose {prompt}".into() },
+    );
+    assert_eq!(cfg.command_for("claude", RunMode::Terminal), "claude {prompt}");
+    assert_eq!(cfg.command_for("claude", RunMode::Headless), "claude -p --verbose {prompt}");
+    let text = toml::to_string(&cfg).unwrap();
+    let back: Config = toml::from_str(&text).unwrap();
+    assert_eq!(back, cfg);
+}
+
+#[test]
+fn an_empty_choice_gets_the_defaults() {
+    use RunMode::{Headless, Kartaro};
+    let choice = |agent: &str, profile: &str, model: &str, effort: &str| AgentChoice {
+        agent: agent.into(),
+        model: model.into(),
+        effort: effort.into(),
+        profile: profile.into(),
+    };
+    let mut cfg = Config::default();
+    assert_eq!(cfg.resolve(AgentChoice::default(), Headless), AgentChoice::of("claude"));
+    cfg.default_agent = "opencode".into();
+    let text = "[agent_defaults.opencode]\nprofile = \"build\"\nmodel = \"m\"\neffort = \"high\"\n";
+    cfg.agent_defaults = toml::from_str::<Config>(text).unwrap().agent_defaults;
+    for (given, mode, result) in [
+        (choice("", "", "", ""), Headless, choice("opencode", "build", "m", "high")),
+        // The terminal of OpenCode takes no effort.
+        (choice("", "", "", ""), Kartaro, choice("opencode", "build", "m", "")),
+        (choice("", "", "x", ""), Headless, choice("opencode", "", "x", "high")),
+        (choice("", "review", "", ""), Headless, choice("opencode", "review", "", "")),
+        (choice("claude", "", "", "max"), Kartaro, choice("claude", "", "", "max")),
+        (choice("aider", "", "", "max"), Kartaro, choice("aider", "", "", "max")),
+    ] {
+        assert_eq!(cfg.resolve(given, mode), result);
+    }
+    assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+    cfg.show_agent("opencode", false);
+    assert_eq!(cfg.default_agent(), "claude");
+    for (bin, _) in RUN_AGENTS {
+        cfg.show_agent(bin, false);
+    }
+    assert_eq!(cfg.default_agent(), "claude");
+
+    cfg.custom_agent = "aider".into();
+    assert_eq!(cfg.default_agent(), "aider");
+    assert!(!cfg.takes("aider", AgentOption::Model, None));
+    let commands = AgentCommands { headless: "aider -m {model} {prompt}".into(), ..Default::default() };
+    cfg.agent_commands.insert("aider".into(), commands);
+    assert!(cfg.takes("aider", AgentOption::Model, None));
+    assert!(!cfg.takes("aider", AgentOption::Model, Some(Kartaro)));
+    cfg.default_agent = "aider".into();
+    cfg.agent_defaults.insert("aider".into(), AgentDefaults::default());
+    cfg.remove_custom_agent();
+    assert!(cfg.default_agent.is_empty() && !cfg.agent_defaults.contains_key("aider"));
+}
+
+#[test]
+fn remove_custom_agent_removes_its_commands() {
+    let commands = AgentCommands { terminal: "x {prompt}".into(), headless: String::new() };
+    let mut cfg = Config::default();
+    for name in ["aider", "claude"] {
+        cfg.agent_commands.insert(name.into(), commands.clone());
+    }
+    cfg.custom_agent = "aider".into();
+    cfg.remove_custom_agent();
+    assert_eq!(cfg.run_agents().len(), RUN_AGENTS.len());
+    assert!(!cfg.agent_commands.contains_key("aider"));
+    cfg.custom_agent = "claude".into();
+    cfg.remove_custom_agent();
+    assert!(cfg.custom_agent.is_empty() && cfg.agent_commands.contains_key("claude"));
+}
+
+#[test]
+fn a_hidden_agent_is_not_in_the_lists() {
+    let mut cfg = Config { custom_agent: "aider".into(), ..Default::default() };
+    cfg.show_agent("codex", false);
+    cfg.show_agent("aider", false);
+    cfg.show_agent("aider", false);
+    assert!(!cfg.run_agents().iter().any(|(bin, _)| bin == "codex" || bin == "aider"));
+    assert_eq!(cfg.all_agents().len(), RUN_AGENTS.len() + 1);
+    assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+    // A custom agent that comes back shows again.
+    cfg.remove_custom_agent();
+    assert_eq!(cfg.hidden_agents, ["codex"]);
+    cfg.show_agent("codex", true);
+    assert_eq!(cfg.run_agents(), cfg.all_agents());
+}
+
+#[test]
+fn custom_agent_comes_after_the_known_agents() {
+    let mut cfg = Config::default();
+    assert_eq!(cfg.run_agents().len(), RUN_AGENTS.len());
+    cfg.custom_agent = " claude ".into();
+    assert_eq!(cfg.run_agents().len(), RUN_AGENTS.len(), "a known CLI is not added again");
+    cfg.custom_agent = "aider".into();
+    assert_eq!(cfg.run_agents().last(), Some(&("aider".to_string(), "aider".to_string())));
+    let text = toml::to_string(&cfg).unwrap();
+    assert!(text.starts_with("custom_agent = \"aider\""));
+    assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
+}
+
+#[test]
+fn saved_views_have_unique_names() {
+    let mut gui = GuiConfig::default();
+    gui.save_view(None, " Bugs ", "tag:bug").unwrap();
+    assert!(gui.save_view(None, "Bugs", "x").is_err());
+    assert!(gui.save_view(None, "  ", "x").is_err());
+    gui.save_view(Some("Bugs"), "Bugs", "tag:bug is:open").unwrap();
+    gui.save_view(Some("Bugs"), "All bugs", "tag:bug").unwrap();
+    assert_eq!(gui.views, vec![SavedView { name: "All bugs".into(), query: "tag:bug".into() }]);
+    let cfg: Config = toml::from_str(
+        "[gui]
+terminal_app = \"ghostty\"\n[[gui.views]]\nname = \"A\"\nquery = \"is:open\"\n",
+    )
+    .unwrap();
+    assert_eq!(cfg.gui.terminal_app, TerminalApp::Ghostty);
+    assert_eq!(cfg.gui.views.len(), 1);
+}
+
+#[test]
+fn celebration_is_off_by_default() {
+    let cfg: Config = toml::from_str("").unwrap();
+    assert!(!cfg.gui.celebrations);
+    let cfg: Config = toml::from_str("[gui]\nsounds = true\n").unwrap();
+    assert!(!cfg.gui.celebrations);
+    let cfg: Config = toml::from_str("[gui]\ncelebrations = true\n").unwrap();
+    assert!(cfg.gui.celebrations);
+}
+
+#[test]
+fn saved_views_rename_closed() {
+    assert_eq!(rename_closed("tag:a -status:done,closed status:closed"), "tag:a -status:done,archived status:archived");
+    assert_eq!(rename_closed("closed status:todo"), "closed status:todo");
+}
+
+#[test]
+fn project_groups_and_pins() {
+    let mut gui = GuiConfig::default();
+    gui.save_group(None, " Work ").unwrap();
+    gui.save_group(None, "Home").unwrap();
+    assert!(gui.save_group(None, "Work").unwrap_err().to_string().contains("exists"));
+    assert!(gui.save_group(None, " ").is_err());
+    gui.set_group("api", Some("Work"));
+    gui.set_group("api", Some("Home"));
+    assert_eq!(gui.group_of("api"), Some("Home"));
+    assert!(gui.groups[0].projects.is_empty());
+    gui.save_group(Some("Home"), "Personal").unwrap();
+    assert!(gui.save_group(Some("Home"), "Other").unwrap_err().to_string().contains("does not exist"));
+    assert_eq!(gui.group_of("api"), Some("Personal"));
+    gui.move_group("Personal", -1);
+    assert_eq!(gui.groups[0].name, "Personal");
+    gui.move_group("Personal", -1);
+    assert_eq!(gui.groups[0].name, "Personal");
+    gui.toggle_pin("api");
+    assert!(gui.is_pinned("api"));
+    gui.columns.insert("api".into(), vec![Status::Todo]);
+    gui.forget_project("api");
+    assert!(!gui.is_pinned("api") && gui.group_of("api").is_none() && gui.columns.is_empty());
+    gui.set_group("web", Some("Work"));
+    gui.remove_group("Work");
+    assert_eq!(gui.group_of("web"), None);
+    assert_eq!(gui.groups.len(), 1);
+}
+
+#[test]
+fn notification_and_terminal_settings() {
+    // An old file has none of the keys: the defaults apply.
+    let cfg: Config = toml::from_str("[gui]\ntheme = \"dark\"\n").unwrap();
+    assert!(!cfg.gui.backlog_collapsed);
+    assert!(cfg.gui.notifications && cfg.gui.dock_badge && cfg.gui.menubar_counters);
+    assert_eq!(cfg.gui.zoom(), 100);
+    assert_eq!(cfg.gui.terminal_font_size(), 13.);
+    assert_eq!(cfg.gui.terminal_idle().as_secs(), 5);
+    assert_eq!(cfg.gui, GuiConfig { theme: ThemeChoice::Dark, ..GuiConfig::default() });
+    // A bad hand edit is clamped.
+    let mut gui = GuiConfig { zoom: 999, terminal_font_size: 99., terminal_idle_s: 0, ..GuiConfig::default() };
+    assert_eq!(gui.zoom(), 200);
+    assert_eq!(gui.terminal_font_size(), 20.);
+    assert_eq!(gui.terminal_idle().as_secs(), 2);
+    gui.terminal_font_size = f32::NAN;
+    assert_eq!(gui.terminal_font_size(), 13.);
+}
+
+#[test]
+fn load_groups_and_pins() {
+    let text = "[gui]\npinned = [\"api\"]\n\n[[gui.groups]]\nname = \"Work\"\nprojects = [\"web\"]\ncollapsed = true\n";
+    let cfg: Config = toml::from_str(text).unwrap();
+    assert_eq!(cfg.gui.pinned, vec!["api".to_string()]);
+    assert_eq!(
+        cfg.gui.groups,
+        vec![ProjectGroup { name: "Work".into(), projects: vec!["web".into()], collapsed: true }]
+    );
+}
+
+#[test]
+fn load_save_and_bad_file() {
+    let dir = std::env::temp_dir().join(format!("kartaro-config-{}-{}", std::process::id(), unique()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // A missing file gives the default config.
+    let cfg = load(&dir).unwrap();
+    assert_eq!(cfg.gui.theme, ThemeChoice::default());
+    // Save, then load.
+    let mut cfg = Config::default();
+    cfg.gui.theme = ThemeChoice::Dark;
+    cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
+    save(&dir, &cfg).unwrap();
+    assert_eq!(load(&dir).unwrap().gui.theme, ThemeChoice::Dark);
+    assert!(!dir.join("config.toml.tmp").exists());
+    // A bad file gives an error and moves to `config.toml.bad`. The next load gives the default.
+    std::fs::write(dir.join(FILE), "[gui]\ntheme = \\").unwrap();
+    let err = load(&dir).unwrap_err().to_string();
+    assert!(err.contains("config.toml.bad"), "{err}");
+    assert!(dir.join("config.toml.bad").exists());
+    assert!(!dir.join(FILE).exists());
+    assert_eq!(load(&dir).unwrap().gui.theme, ThemeChoice::default());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A different text for each test run.
+fn unique() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+}

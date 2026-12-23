@@ -39,8 +39,9 @@ impl KartaroApp {
         let bells = self.render_bell_items(cx);
         let plans = self.render_plan_items(cx);
         let notes = self.render_note_items(cx);
+        let away = self.render_away(cx);
         let theme = cx.theme();
-        if self.inbox.is_empty() && bells.is_empty() && plans.is_empty() && notes.is_empty() {
+        if away.is_none() && self.inbox.is_empty() && bells.is_empty() && plans.is_empty() && notes.is_empty() {
             let green = theme::hex(theme::GREEN);
             return v_flex()
                 .flex_1()
@@ -83,6 +84,7 @@ impl KartaroApp {
                     .px_1()
                     .py_1()
                     .overflow_y_scroll()
+                    .children(away)
                     .children(bells)
                     .children(plans)
                     .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx)))
@@ -123,7 +125,7 @@ impl KartaroApp {
             .child(status_icon)
             .child(div().font_weight(FontWeight::MEDIUM).font_family(mono).child(task.reference.clone()))
             .child(div().child(task.project.clone()))
-            .child(owner_chip(&question.author, format!("{id}-owner")))
+            .child(owner_chip(&question.author, format!("{id}-owner"), cx))
             .child(div().flex_1())
             .child(
                 div()
@@ -141,7 +143,7 @@ impl KartaroApp {
             .on_click(cx.listener(move |this, _, window, cx| {
                 let _ = this.open_reference(&reference, window, cx);
             }))
-            .child(task.title.clone());
+            .child(crate::app::widgets::plain_title(&task.title));
         h_flex()
             .flex_none()
             .w_full()
@@ -155,8 +157,9 @@ impl KartaroApp {
             ))
             .shadow(theme::card_shadow(cx))
             .overflow_hidden()
+            .relative()
             // The strip of the cards in `awaiting_human`.
-            .child(div().w(px(3.)).h_full().flex_none().bg(question_color))
+            .child(super::board::attention_bar(question_color))
             .child(
                 v_flex()
                     .flex_1()

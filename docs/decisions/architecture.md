@@ -167,3 +167,44 @@
   - OpenCode 2 accepts `--model=a/b` with `--variant`.
   - `save_group` gives an error when the old group does not exist.
 - **Reason**: Review of the code before the commit of 0.3.0 (2026-12-22).
+
+## A-27 — The code for one operating system is in `platform`
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `crates/core/src/platform/` and `crates/gui/src/platform/` have all the code that depends on the system. They are modules with free functions and constants that `cfg` selects, not traits: one binary has only one system. macOS and Linux share `unix/` in the core. The names tell the purpose (`spawn_tree`, `kill_tree`), so a system without process groups or signals can have them too. `make platform-check` is part of `make check`.
+- **Reason**: The human approved the plan (2026-12-22). A later Windows version must be a new module, not a search in the full project.
+- **Consequence**: There is no Windows code yet. The scripts of the agents stay `sh` scripts. The CLI, the MCP server and a second GUI use one client of the GUI socket (`gui_client.rs`). The screenshots and the answer window of macOS keep a `cfg` outside `platform`, with the comment `platform-check: allow`.
+
+## A-28 — Windows: shell, processes and socket
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**:
+  - The user selects the shell in `[windows] shell`: `git-bash` (default) or `powershell`. The agents and the check commands use it. `cmd.exe` is not an option, because a prompt with more than one line does not pass.
+  - PowerShell must be 7.3 or later. The older versions change the quotes in the arguments of a program.
+  - When the selected shell does not exist, the start gives an error. Kartaro does not use the other shell.
+  - "Stop" ends all the processes of an agent at once. Windows cannot ask a process without a window to end.
+  - The GUI socket stays a Unix socket (`gui.sock`). Windows 10 1803 and later have them.
+  - A double click starts Kartaro again without a console window. The hidden console stays, so `git` opens no window.
+- **Reason**: The human approved the plan and asked for the choice of the shell (2026-12-22). A silent change of the shell can run a check command that is for the other one.
+- **Consequence**: A project has one check command, so it must work in the selected shell. An agent has no time to save its work at a stop. New dependencies, only for Windows: `dunce`, `sysinfo`, `uds_windows` and `windows-sys`.
+
+## A-29 — Service log
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: All the processes write one text file, `logs/kartaro.log`, with the levels `error`, `warn`, `info` and `debug`. `log_level` in `config.toml` selects the least important one; the default is `debug`, so the log also has the reads of the agents. An error that does not stop the caller goes in the log. The log does not have the text of the cards.
+- **Reason**: The human asked for it (2026-12-22): many errors had no trace. A table in the database cannot have the errors of the database, and each line would wake all the processes that wait for a change.
+- **Consequence**: The text of an error can have a path or a part of a search. The two files use about 10 MB at most. A process that runs already uses a new level only after its next start, except the board.
+
+## A-30 — The errors of the dispatcher are separate
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: `Dispatcher::tick` gives the runs that started and a list of errors. An error of a project, a conversation or a worktree does not stop the others.
+- **Reason**: One error stopped the workflows of all the projects. It also dropped the runs that started before it in the same step, so their terminals did not open.
+- **Consequence**: The board shows the errors of a step in one message, one time. The next step tries again.
+
+## A-31 — The large source files are in smaller modules
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The ten source files with more than 1,000 lines have child modules, one for each subject. A child starts with `use super::*`. The parent exports again the names that other modules use, so their paths do not change. The unit tests of a file go to `<file>/tests.rs` when they have more than about 200 lines; smaller tests stay in the file. The integration tests in `crates/*/tests/` stay as they are.
+- **Reason**: The human asked for it. The agents read full files, and a small file uses fewer tokens (T-19).
+- **Consequence**: The code only moved. `git blame` shows the move; `git blame -C` finds the older commits.

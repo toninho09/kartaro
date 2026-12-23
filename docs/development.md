@@ -50,6 +50,10 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 
+## Tests on Windows
+
+The job `windows` of the CI runs `make check` and gives a debug `kartaro.exe` as an artifact (A-28). To test the GUI from Linux, use the VM in [windows-vm.md](windows-vm.md).
+
 ## Linux packages
 
 `scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.
@@ -62,6 +66,7 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 | `crates/core/tests/merge.rs` | Rule 20: merge, squash, conflict, base branch, deletion of the branch. |
 | `crates/core/tests/workflow.rs` | Rule 19: starts, limits, reviews, cancel, worktrees. |
 | `crates/core/tests/backup.rs` | Daily copies, restore with an open connection, damaged database. |
+| `crates/core/tests/journal.rs`, `crates/mcp/tests/journal.rs` | The service log of a process: writes, errors, panics, tool calls, no text of a card. |
 | `crates/core/src/filter.rs` (unit) | Search parser. |
 | `crates/core/src/repo.rs` (unit) | Remote normalization. |
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |
@@ -127,7 +132,7 @@ See [pending.md](pending.md) for the current numbers.
 
 ## Add an MCP tool
 
-1. Add the method to `Service` in `crates/core/src/service.rs`, with the rules and an event.
+1. Add the method to `Service` in `crates/core/src/service.rs` or the `service_*.rs` of its area, with the rules and an event.
 2. Add a test in `crates/core/tests/service.rs`.
-3. Add the tool in `crates/mcp/src/lib.rs` with `#[tool(description = "...")]`. Give it an `output_schema`. Return a `Reply` with a short text (`format.rs`) and the same data (`output.rs`).
+3. Add the arguments in `crates/mcp/src/args.rs` and the tool in `crates/mcp/src/lib.rs` with `#[tool(description = "...")]`. Give it an `output_schema`. Return a `Reply` with a short text (`format.rs`) and the same data (`output.rs`).
 4. Add the tool to [mcp.md](mcp.md).

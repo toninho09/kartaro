@@ -1,12 +1,12 @@
 //! The check of a project (P-29): a shell command that an agent move to review must pass.
 
 use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
+
+use crate::platform;
 
 /// The number of output lines that a failure keeps.
 pub const TAIL_LINES: usize = 40;
@@ -56,8 +56,10 @@ impl PipeReader {
 }
 
 /// The result of one run of the check command.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckOutcome {
+    /// What ran, for the texts: `check` or `setup`.
+    pub name: &'static str,
     /// `true` when the command ends with exit code 0 in the time limit.
     pub passed: bool,
     /// The exit code. `None` when the time limit stopped the command or a signal ended it.
@@ -74,13 +76,13 @@ impl CheckOutcome {
     /// The first line of a failure, for example `check failed (exit 2, 30 s)`.
     pub fn summary(&self) -> String {
         if self.timed_out {
-            format!("check timed out after {} s", self.secs)
+            format!("{} timed out after {} s", self.name, self.secs)
         } else if self.passed {
-            format!("check passed ({} s)", self.secs)
+            format!("{} passed ({} s)", self.name, self.secs)
         } else {
             match self.exit {
-                Some(code) => format!("check failed (exit {code}, {} s)", self.secs),
-                None => format!("check failed (stopped by a signal, {} s)", self.secs),
+                Some(code) => format!("{} failed (exit {code}, {} s)", self.name, self.secs),
+                None => format!("{} failed (stopped by a signal, {} s)", self.name, self.secs),
             }
         }
     }
@@ -91,29 +93,38 @@ impl CheckOutcome {
     }
 }
 
-/// Runs `sh -c <command>` in `dir`. The command runs in its own process group. At the time limit,
-/// the function kills the whole group. Stdout and stderr go to one pipe.
+/// Runs `command` with the shell in `dir`. The command has its own process tree. At the time limit,
+/// the function kills the whole tree. Stdout and stderr go to one pipe.
 pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
-    run_until(dir, command, timeout, &AtomicBool::new(false)).unwrap_or_else(|| error_outcome("stopped".into()))
+    run_until(dir, command, timeout, || false).unwrap_or_else(|| error_outcome("stopped".into()))
 }
 
-/// The same as `run`, but `stop` ends the command. Then the result is `None`.
-pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool) -> Option<CheckOutcome> {
+/// The same as `run`, but the command ends when `stop` gives `true`. Then the result is `None`.
+pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: impl Fn() -> bool) -> Option<CheckOutcome> {
+    run_with(dir, command, &[], timeout, stop)
+}
+
+/// The same as `run_until`, with more environment variables.
+pub(crate) fn run_with(
+    dir: &Path,
+    command: &str,
+    env: &[(&str, &Path)],
+    timeout: Duration,
+    stop: impl Fn() -> bool,
+) -> Option<CheckOutcome> {
     let start = Instant::now();
+    if let Err(e) = platform::shell_ready() {
+        return Some(error_outcome(format!("cannot start the check: {e}")));
+    }
     let (reader, writer) = match std::io::pipe() {
         Ok(pipe) => pipe,
         Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
     };
     let spawned = writer.try_clone().and_then(|stderr| {
-        Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(dir)
-            .stdin(Stdio::null())
-            .stdout(writer)
-            .stderr(stderr)
-            .process_group(0)
-            .spawn()
+        let mut shell = platform::shell_command(command);
+        platform::spawn_tree(
+            shell.envs(env.iter().copied()).current_dir(dir).stdin(Stdio::null()).stdout(writer).stderr(stderr),
+        )
     });
     let mut child = match spawned {
         Ok(child) => child,
@@ -126,28 +137,29 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if stop.load(Ordering::Relaxed) => {
+            Ok(None) if stop() => {
                 stopped = true;
-                signal_group(child.id(), "KILL");
+                platform::kill_tree(child.id());
                 break child.wait().ok();
             }
             Ok(None) if start.elapsed() >= timeout => {
                 timed_out = true;
-                signal_group(child.id(), "KILL");
+                platform::kill_tree(child.id());
                 break child.wait().ok();
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(_) => break None,
         }
     };
-    // A process of the group can keep the pipe open after the shell ends. Kill the group so the read ends.
-    signal_group(child.id(), "KILL");
+    // A process of the tree can keep the pipe open after the shell ends. Kill the tree so the read ends.
+    platform::kill_tree(child.id());
     let bytes = output.finish(PIPE_GRACE);
     if stopped {
         return None;
     }
     let exit = if timed_out { None } else { status.and_then(|s| s.code()) };
     Some(CheckOutcome {
+        name: "check",
         passed: exit == Some(0),
         exit,
         timed_out,
@@ -156,48 +168,8 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
     })
 }
 
-/// Sends `signal` to the process group `pgid`. An empty group gives an error that the function ignores.
-///
-/// It uses the `kill` of the shell with `--`. `/bin/kill -KILL -<pgid>` of procps 4.0.4 (Ubuntu 24.04)
-/// reads the group incorrectly and can send the signal to all the processes of the user.
-pub(crate) fn signal_group(pgid: u32, signal: &str) {
-    let script = format!("kill -s {signal} -- -{pgid}");
-    let _ = Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status();
-}
-
-/// `true` when a process with the state `stat` of `ps` works. A zombie (`Z`) already ended,
-/// but it stays in the process table until its parent collects it, and `kill -0` still succeeds.
-fn working(stat: &str) -> bool {
-    !stat.starts_with('Z')
-}
-
-/// `true` while the process `pid` exists and is not a zombie.
-pub fn process_running(pid: u32) -> bool {
-    let Ok(out) = Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output() else { return true };
-    out.status.success() && String::from_utf8_lossy(&out.stdout).lines().any(|line| working(line.trim()))
-}
-
-/// `true` while the process group `pgid` has a process that is not a zombie.
-pub(crate) fn group_alive(pgid: u32) -> bool {
-    // Not `kill -0 --`: the dash shell (Ubuntu) reads the `--` as a process and fails.
-    let script = format!("kill -s 0 -- -{pgid}");
-    let exists = Command::new("sh").args(["-c", &script]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-    if !exists {
-        return false;
-    }
-    let Ok(out) = Command::new("ps").args(["-eo", "pgid=,stat="]).output() else { return true };
-    if !out.status.success() {
-        return true;
-    }
-    String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-        let mut cols = line.split_whitespace();
-        let (Some(g), Some(stat)) = (cols.next(), cols.next()) else { return false };
-        g.parse::<u32>().ok() == Some(pgid) && working(stat)
-    })
-}
-
 fn error_outcome(text: String) -> CheckOutcome {
-    CheckOutcome { passed: false, exit: None, timed_out: false, secs: 0, tail: text }
+    CheckOutcome { name: "check", passed: false, exit: None, timed_out: false, secs: 0, tail: text }
 }
 
 /// The last `n` lines of `text`, without the empty lines at the end.
@@ -208,6 +180,8 @@ fn tail(text: &str, n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
 
     fn dir() -> std::path::PathBuf {
@@ -228,6 +202,14 @@ mod tests {
     }
 
     #[test]
+    fn a_signal_or_a_missing_folder_is_a_failure() {
+        let killed = run(&dir(), "kill -9 $$", Duration::from_secs(10));
+        assert!(!killed.passed && killed.summary().starts_with("check failed ("), "{killed:?}");
+        let missing = run(&dir().join("kartaro-no-folder"), "true", Duration::from_secs(10));
+        assert!(!missing.passed && !missing.tail.is_empty(), "{missing:?}");
+    }
+
+    #[test]
     fn keeps_the_last_lines() {
         let out = run(&dir(), "seq 1 100", Duration::from_secs(10));
         let lines: Vec<&str> = out.tail.lines().collect();
@@ -244,7 +226,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(200));
                 stop.store(true, Ordering::Relaxed);
             });
-            assert_eq!(run_until(&dir(), "sleep 30 & sleep 30", Duration::from_secs(20), &stop), None);
+            assert_eq!(
+                run_until(&dir(), "sleep 30 & sleep 30", Duration::from_secs(20), || stop.load(Ordering::Relaxed)),
+                None
+            );
         });
         assert!(start.elapsed() < Duration::from_secs(5));
     }

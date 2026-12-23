@@ -1,0 +1,140 @@
+//! The columns of a task and the reads of its rows.
+
+use super::*;
+
+pub(super) const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.description, t.status, t.position, \
+     t.priority, t.human_only, t.owner, t.created_by, t.created_at, t.updated_at, \
+     (SELECT group_concat(tag, ' ') FROM (SELECT tag FROM task_tags WHERE task_id = t.id ORDER BY tag)), \
+     (SELECT group_concat(ref, ' ') FROM (SELECT wp.key || '#' || w.number AS ref FROM task_deps d \
+        JOIN tasks w ON w.id = d.waits_on_id JOIN projects wp ON wp.id = w.project_id \
+        WHERE d.task_id = t.id ORDER BY wp.key, w.number)), \
+     (SELECT count(*) FROM comments c WHERE c.task_id = t.id), \
+     t.status_at, t.steps, t.lease_at, \
+     (SELECT added || ' ' || removed || ' ' || (check_secs IS NOT NULL) FROM code_rounds WHERE task_id = t.id ORDER BY round DESC LIMIT 1), \
+     (SELECT pp.key || '#' || pt.number FROM tasks pt JOIN projects pp ON pp.id = pt.project_id WHERE pt.id = t.parent_id), \
+     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id), \
+     (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'archived')), \
+     CASE WHEN t.status = 'doing' THEN (SELECT substr(l.body, 1, 200) FROM work_log l WHERE l.task_id = t.id ORDER BY l.id DESC LIMIT 1) END, \
+     t.agent, t.model, t.effort, t.profile";
+
+/// The SQL that gives the board order: status, then position.
+pub(super) const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
+     WHEN 'awaiting_human' THEN 3 WHEN 'review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END, t.position, t.id";
+
+/// The SQL that gives the order of `sort:`.
+pub(super) fn order_sql(order: &Order) -> String {
+    let dir = if order.desc { "DESC" } else { "ASC" };
+    match order.key {
+        SortKey::Updated => format!("ORDER BY t.updated_at {dir}, t.id"),
+        SortKey::Created => format!("ORDER BY t.created_at {dir}, t.id"),
+        SortKey::Priority => format!("ORDER BY COALESCE(t.priority, 2) {dir}, t.id"),
+        SortKey::Id => format!("ORDER BY t.id {dir}"),
+    }
+}
+
+/// Sorts tasks in Rust with the order of `sort:`.
+pub(super) fn sort_tasks(tasks: &mut [Task], order: &Order) {
+    tasks.sort_by(|a, b| {
+        let mut cmp = match order.key {
+            SortKey::Updated => a.updated_at.cmp(&b.updated_at),
+            SortKey::Created => a.created_at.cmp(&b.created_at),
+            SortKey::Priority => a.effective_priority().cmp(&b.effective_priority()),
+            SortKey::Id => a.id.cmp(&b.id),
+        };
+        if order.desc {
+            cmp = cmp.reverse();
+        }
+        cmp.then(a.id.cmp(&b.id))
+    });
+}
+
+fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
+    let key: String = r.get(1)?;
+    let number: i64 = r.get(3)?;
+    // The latest code round: `added removed checked`, for example `12 3 1`.
+    let code: Option<String> = r.get(20)?;
+    let status = r.get_ref(6)?.as_str()?;
+    let split = |v: Option<String>| -> Vec<String> {
+        v.map(|s| s.split(' ').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default()
+    };
+    Ok(Task {
+        id: r.get(0)?,
+        reference: format!("{key}#{number}"),
+        project: key,
+        project_id: r.get(2)?,
+        number,
+        title: r.get(4)?,
+        description: r.get(5)?,
+        status: Status::parse(status).unwrap_or(Status::Todo),
+        position: r.get(7)?,
+        priority: r.get::<_, Option<i64>>(8)?.map(|p| p as u8),
+        human: r.get(9)?,
+        owner: r.get(10)?,
+        created_by: r.get(11)?,
+        created_at: r.get(12)?,
+        updated_at: r.get(13)?,
+        tags: split(r.get(14)?),
+        waits_on: split(r.get(15)?),
+        steps: r.get::<_, String>(18).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+        waiting: false,
+        comments: r.get(16)?,
+        status_at: r.get(17)?,
+        lease_at: r.get(19)?,
+        code_stat: code.as_deref().and_then(|s| {
+            let mut parts = s.split(' ');
+            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+        }),
+        checked: code.as_deref().is_some_and(|s| s.ends_with(" 1")),
+        parent: r.get(21)?,
+        children: (r.get(23)?, r.get(22)?),
+        last_log: r.get(24)?,
+        agent: match r.get(25)? {
+            Some(agent) => Some(AgentChoice { agent, model: r.get(26)?, effort: r.get(27)?, profile: r.get(28)? }),
+            None => None,
+        },
+    })
+}
+
+/// The waiting flag uses one extra column so the main column list stays simple.
+pub(super) fn select_tasks(where_sql: &str, order: &str) -> String {
+    format!(
+        "SELECT {TASK_COLUMNS}, {WAITING_SQL} FROM tasks t JOIN projects p ON p.id = t.project_id \
+         WHERE {where_sql} {order}"
+    )
+}
+
+pub(super) fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
+    let status = r.get_ref(1)?.as_str()?;
+    Ok(TaskState {
+        reference: r.get(0)?,
+        status: Status::parse(status)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e)))?,
+        owner: r.get(2)?,
+        lease_at: r.get(3)?,
+    })
+}
+
+pub(super) fn task_row(r: &Row) -> rusqlite::Result<Task> {
+    let mut t = task_from_row(r)?;
+    t.waiting = r.get(29)?;
+    Ok(t)
+}
+
+/// The values of the first column that `sql` selects. `sql` has one `i64` parameter.
+pub(super) fn column<T: rusqlite::types::FromSql>(conn: &Connection, sql: &str, id: i64) -> Result<Vec<T>, Error> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([id], |r| r.get::<_, T>(0))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub(super) fn priority_text(priority: Option<u8>) -> String {
+    priority.map_or_else(|| "none".to_string(), |p| format!("P{p}"))
+}
+
+pub(super) fn owner_text(owner: Option<&str>) -> String {
+    owner.unwrap_or("none").to_string()
+}
+
+pub(super) fn tags_text(tags: &[String]) -> String {
+    if tags.is_empty() { "none".to_string() } else { tags.join(", ") }
+}

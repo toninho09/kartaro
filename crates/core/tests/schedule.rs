@@ -288,7 +288,7 @@ fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("kartaro-schedule-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    platform::real_path(&dir).unwrap()
 }
 
 #[test]
@@ -324,7 +324,8 @@ fn with_agent(name: &str, body: &str) -> (PathBuf, Service, config::Config, i64)
 
 /// One step with an executable that does nothing. Returns the run that started.
 fn tick(dir: &Path, exe: &str, s: &mut Service, config: &config::Config, id: i64) -> ScheduleRun {
-    Dispatcher::new(dir.to_path_buf(), exe.into(), false, None).tick(s, config).unwrap();
+    let step = Dispatcher::new(dir.to_path_buf(), exe.into(), false, None).tick(s, config);
+    assert!(step.errors.is_empty(), "{:?}", step.errors);
     s.schedule_runs(id).unwrap().remove(0)
 }
 
@@ -335,8 +336,12 @@ fn the_end_of_the_process_is_the_result() {
         ("bad", "exit 3", ScheduleState::Failed, "the agent ended (exit 3)"),
         ("killed", "kill -9 $$", ScheduleState::Failed, "the agent was stopped"),
     ] {
+        // Windows has no signals.
+        if cfg!(windows) && name == "killed" {
+            continue;
+        }
         let (dir, mut s, config, id) = with_agent(name, body);
-        let run = tick(&dir, "/usr/bin/true", &mut s, &config, id);
+        let run = tick(&dir, &nothing(), &mut s, &config, id);
         assert_eq!((run.state, run.folder.as_deref()), (ScheduleState::Starting, dir.to_str()), "{name}");
         dispatch::exec_schedule(&mut s, &dir, run.id).unwrap();
         let run = s.schedule_run(run.id).unwrap();
@@ -366,13 +371,13 @@ fn a_process_that_does_not_start_is_a_failure() {
 #[test]
 fn a_dead_process_is_a_failure() {
     let (dir, mut s, config, id) = with_agent("dead", "exit 0");
-    let run = tick(&dir, "/usr/bin/true", &mut s, &config, id);
+    let run = tick(&dir, &nothing(), &mut s, &config, id);
     s.settle_schedule_runs(|_| false).unwrap();
     assert_eq!(s.schedule_run(run.id).unwrap().state, ScheduleState::Starting, "the process has some time to start");
     assert!(s.begin_schedule_run(run.id).unwrap());
     s.settle_schedule_runs(|_| true).unwrap();
     assert_eq!(s.schedule_run(run.id).unwrap().state, ScheduleState::Running);
-    let run = tick(&dir, "/usr/bin/true", &mut s, &config, id);
+    let run = tick(&dir, &nothing(), &mut s, &config, id);
     assert_eq!((run.state, run.reason.as_str()), (ScheduleState::Failed, "the agent process stopped"));
     assert!(s.unfinished_sessions().unwrap().is_empty());
 }
@@ -380,12 +385,13 @@ fn a_dead_process_is_a_failure() {
 #[test]
 fn a_cancel_stops_the_agent() {
     let (dir, mut s, config, id) = with_agent("cancel", "sleep 60");
-    let run = tick(&dir, "/usr/bin/true", &mut s, &config, id);
+    let run = tick(&dir, &nothing(), &mut s, &config, id);
     let (home, start) = (dir.clone(), Instant::now());
     let thread = std::thread::spawn(move || {
         dispatch::exec_schedule(&mut Service::open(&home.join("kartaro.db")).unwrap(), &home, run.id).unwrap();
     });
     while s.schedule_run(run.id).unwrap().state != ScheduleState::Running {
+        assert!(start.elapsed() < Duration::from_secs(20), "the agent did not start");
         std::thread::sleep(Duration::from_millis(5));
     }
     s.cancel_schedule_run(&HUMAN, run.id).unwrap();
@@ -397,11 +403,11 @@ fn a_cancel_stops_the_agent() {
 #[test]
 fn a_cancel_kills_an_agent_that_does_not_end() {
     // The shell of the script ends at SIGTERM, but this agent does not.
-    let agent = "sh -c 'trap \"\" TERM; echo $$ > agent.pid; sleep 60; sleep 60'";
+    let agent = "sh -c 'trap \"\" TERM; (cat /proc/$$/winpid 2> /dev/null || echo $$) > agent.pid; sleep 60; sleep 60'";
     let (dir, mut s, mut config, id) = with_agent("kill", agent);
     config.stop_grace_s = 1;
     config::save(&dir, &config).unwrap();
-    let run = tick(&dir, "/usr/bin/true", &mut s, &config, id);
+    let run = tick(&dir, &nothing(), &mut s, &config, id);
     let (home, start) = (dir.clone(), Instant::now());
     let thread = std::thread::spawn(move || {
         dispatch::exec_schedule(&mut Service::open(&home.join("kartaro.db")).unwrap(), &home, run.id).unwrap();
@@ -416,11 +422,12 @@ fn a_cancel_kills_an_agent_that_does_not_end() {
     let cancel = Instant::now();
     s.cancel_schedule_run(&HUMAN, run.id).unwrap();
     thread.join().unwrap();
-    assert!(cancel.elapsed() >= Duration::from_secs(1), "the agent has time to end");
+    // Windows ends the agent at once (A-28).
+    assert!(cfg!(windows) || cancel.elapsed() >= Duration::from_secs(1), "the agent has time to end");
     assert!(cancel.elapsed() < Duration::from_secs(20));
     // The system can collect the process a moment later. A zombie is already stopped.
     let pid: u32 = pid.parse().unwrap();
-    while kartaro_core::check::process_running(pid) {
+    while kartaro_core::platform::process_running(pid) {
         assert!(cancel.elapsed() < Duration::from_secs(20), "the agent still works");
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -432,7 +439,7 @@ fn the_dispatcher_sleeps_until_there_is_work() {
     let _ = std::fs::remove_dir_all(&dir);
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
-    let d = kartaro_core::dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    let d = kartaro_core::dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
     let pause = |s: &Service| d.pause(s).unwrap().as_secs();
     assert_eq!(pause(&s), 60);
 
@@ -453,4 +460,9 @@ fn the_dispatcher_sleeps_until_there_is_work() {
     fire(&mut s, id, 0);
     assert_eq!(pause(&s), 5);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A program that does nothing.
+fn nothing() -> String {
+    platform::posix_program("true").display().to_string()
 }

@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    CodeRound, Comment, CommentKind, Draft, Note, Plan, Run, RunState, Status, Task, TaskDetail, age, lease_expired,
-    now, size_text,
+    CodeRound, Comment, CommentKind, Draft, Note, Plan, ReviewHistory, Run, RunState, Status, Task, TaskDetail, age,
+    lease_expired, now, size_text,
 };
 use std::fmt::Write;
 
@@ -42,6 +42,26 @@ pub fn memory(key: &str, notes: &[Note]) -> String {
     let mut s = format!("memory of {key} ({MEMORY_RULE}):");
     for note in notes {
         let _ = write!(s, "\n- {}", note.body.replace('\n', "\n  "));
+    }
+    s
+}
+
+/// What the reviewer does with the notes of the earlier reviews (P-65).
+pub const REPEAT_RULE: &str = "if this card has the same problem as another card, also call remember with one short rule \
+     for the project; do not repeat a suggestion of the list";
+
+/// The review notes of the other cards, for the reviewer (P-65).
+pub fn review_history(key: &str, history: &ReviewHistory) -> String {
+    let mut s = format!("review notes of other cards of {key} ({REPEAT_RULE}):");
+    for n in &history.notes {
+        let path = n.path.as_ref().map(|p| format!(" {p}")).unwrap_or_default();
+        let _ = write!(s, "\n- {}{path}: {}", n.reference, n.body);
+    }
+    if !history.suggestions.is_empty() {
+        s += "\nsuggested before:";
+        for text in &history.suggestions {
+            let _ = write!(s, "\n- {text}");
+        }
     }
     s
 }

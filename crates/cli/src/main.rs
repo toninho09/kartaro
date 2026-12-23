@@ -1,274 +1,19 @@
 //! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
 
 use std::io::Read;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
+use kartaro_core::gui_client::{Reply, request};
+use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service, Spent, Status, TaskUpdate, backup,
     civil_time, config, connect, db, dispatch, doctor, parse_priority, repo, schedule, usage,
 };
-
-#[derive(Parser)]
-#[command(name = "kartaro", version, about = "Kanban board for humans and AI agents. No command opens the board.")]
-struct Cli {
-    /// Print the time to the first frame of the board.
-    #[arg(long)]
-    timing: bool,
-    /// Save a PNG of the board window to this path, then quit.
-    #[cfg(feature = "screenshot")]
-    #[arg(long, value_name = "PATH")]
-    screenshot: Option<std::path::PathBuf>,
-    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `palette`, `terminal` (a new terminal), or `<task>@<path>` to show the image `path` of the code round large.
-    #[cfg(feature = "screenshot")]
-    #[arg(long, value_name = "ID")]
-    open: Option<String>,
-    /// With --screenshot: select these tasks first, for example api#1,api#2.
-    #[cfg(feature = "screenshot")]
-    #[arg(long, value_delimiter = ',', value_name = "IDS")]
-    select: Vec<String>,
-    /// With --screenshot: group the board by `priority`, `owner` or `tag` (G-29).
-    #[cfg(feature = "screenshot")]
-    #[arg(long, value_name = "GROUP")]
-    group: Option<String>,
-    /// With --screenshot: put this text in the filter box first.
-    #[cfg(feature = "screenshot")]
-    #[arg(long, value_name = "TEXT")]
-    filter: Option<String>,
-    /// With --screenshot: open the activity panel first.
-    #[cfg(feature = "screenshot")]
-    #[arg(long)]
-    activity: bool,
-    /// Show the board of this project key.
-    #[arg(long, value_name = "KEY")]
-    project: Option<String>,
-    /// Use this theme for this run only: light, dark or system. The saved choice does not change.
-    #[arg(long, value_name = "THEME", value_parser = parse_theme)]
-    theme: Option<ThemeChoice>,
-    /// Scroll the first column for 3 s after the first frame, then print the frame intervals (performance tests).
-    #[arg(long, hide = true)]
-    bench_scroll: bool,
-    /// Print the time of each change of the database and of the reload that follows (performance tests).
-    #[arg(long, hide = true)]
-    bench_poll: bool,
-    #[command(subcommand)]
-    command: Option<Cmd>,
-}
-
-#[derive(Subcommand)]
-enum Cmd {
-    /// Check the data, git, the agent CLIs and the projects. It changes nothing.
-    Doctor,
-    /// Run the MCP server on stdio (agents start this).
-    Mcp,
-    /// Add a task.
-    Add {
-        title: String,
-        /// Project key. Default: the project of the current repo.
-        #[arg(short, long)]
-        project: Option<String>,
-        /// Comma-separated tags.
-        #[arg(long, value_delimiter = ',')]
-        tags: Vec<String>,
-        /// P0 (highest) to P3.
-        #[arg(long)]
-        priority: Option<String>,
-        /// backlog, todo (default), review, done, archived.
-        #[arg(long)]
-        status: Option<String>,
-        /// Comma-separated task IDs this task waits on.
-        #[arg(long, value_delimiter = ',')]
-        waits_on: Vec<String>,
-        /// Only a human can take this task.
-        #[arg(long)]
-        human: bool,
-        /// The parent task, for example api#3. The new task is a subtask of it.
-        #[arg(long)]
-        parent: Option<String>,
-        /// Description (markdown).
-        #[arg(short, long, default_value = "")]
-        description: String,
-    },
-    /// Manage projects.
-    Project {
-        #[command(subcommand)]
-        command: ProjectCmd,
-    },
-    /// List tasks, one line each.
-    List {
-        /// Search query. Default: is:open.
-        query: Option<String>,
-        /// Project key. Default: the project of the current repo.
-        #[arg(short, long, conflicts_with = "all")]
-        project: Option<String>,
-        /// List tasks from all active projects.
-        #[arg(long)]
-        all: bool,
-    },
-    /// Print the time, the tokens and the cost of the agents of a project.
-    Costs {
-        /// Project key. Default: the project of the current repo.
-        #[arg(short, long)]
-        project: Option<String>,
-        /// Only the last N days, with today. Default: all the time.
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..=36500))]
-        days: Option<i64>,
-    },
-    /// Move a task to another status.
-    Move {
-        /// Task ID, for example api#12.
-        id: String,
-        /// backlog, todo, doing, awaiting_human, review, done, archived.
-        status: String,
-        /// Comment added in the same change.
-        #[arg(short, long)]
-        comment: Option<String>,
-    },
-    /// Send the code of a task for the review, from the repository in the current folder.
-    Code {
-        /// Task ID, for example api#12.
-        id: String,
-        /// Only these commits (SHAs), also on a branch with other work.
-        #[arg(long, num_args = 1.., conflicts_with = "branch", required_unless_present = "branch")]
-        commits: Vec<String>,
-        /// A branch whose commits after --base are the work of the task.
-        #[arg(long, requires = "base")]
-        branch: Option<String>,
-        /// The base of --branch, for example main.
-        #[arg(long, requires = "branch")]
-        base: Option<String>,
-    },
-    /// Add a comment to a task.
-    Comment {
-        /// Task ID, for example api#12.
-        id: String,
-        /// Comment text. Use `-` to read the text from stdin.
-        text: String,
-    },
-    /// Add a line to the work log of a task.
-    Log {
-        /// Task ID, for example api#12.
-        id: String,
-        /// Log text. Use `-` to read the text from stdin.
-        text: String,
-    },
-    /// Move a task to done.
-    Done {
-        /// Task ID, for example api#12.
-        id: String,
-    },
-    /// Print one event per line as the board changes.
-    Watch {
-        /// Project key. Default: all projects.
-        #[arg(short, long)]
-        project: Option<String>,
-        /// Print one JSON object per line.
-        #[arg(long)]
-        json: bool,
-        /// Add the task line after each task event.
-        #[arg(long)]
-        task: bool,
-        /// Only print events of this kind, for example task.moved.
-        #[arg(long)]
-        kind: Option<String>,
-    },
-    /// Open the dialog of a task in the board GUI. Starts the GUI when it is not running.
-    Open {
-        /// Task ID, for example api#12.
-        id: String,
-    },
-    /// Register the kartaro MCP server in the agent CLIs found on this machine.
-    Connect,
-    /// Print all tasks as JSON (default) or markdown.
-    Export {
-        #[arg(long, conflicts_with = "json")]
-        md: bool,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Put a backup in the database. Without a name, list the backups.
-    Restore {
-        /// The name of a backup, for example kartaro-2026-12-21.
-        name: Option<String>,
-    },
-    /// Start the headless agents of the workflows and the schedules. Runs until Ctrl+C.
-    Work {
-        /// Project key. Default: all projects.
-        #[arg(short, long)]
-        project: Option<String>,
-    },
-    /// The process of one run of the workflow. Kartaro starts it.
-    #[command(hide = true)]
-    RunExec { id: i64 },
-    /// The process of one agent of a schedule. Kartaro starts it.
-    #[command(hide = true)]
-    ScheduleExec { id: i64 },
-    /// Saves the end of a conversation of "Run agent". The script of the run calls it.
-    #[command(hide = true)]
-    SessionEnd { id: i64 },
-    /// Developer tools.
-    #[command(hide = true)]
-    Dev {
-        #[command(subcommand)]
-        command: DevCmd,
-    },
-}
-
-#[derive(Subcommand)]
-enum ProjectCmd {
-    /// Create a project and link the current repo to it.
-    Add {
-        key: String,
-        #[arg(long, default_value = "")]
-        name: String,
-        /// Do not link the current directory.
-        #[arg(long)]
-        no_link: bool,
-    },
-    /// Link the current repo (or a remote URL) to a project.
-    Link { key: String, remote: Option<String> },
-    /// List projects.
-    List,
-    /// Let agents move tasks to done/archived in a project (on/off).
-    AgentsCanFinish { key: String, value: OnOff },
-    /// Change the name of a project. The key does not change.
-    Rename { key: String, name: String },
-    /// Set the check that an agent move to review must pass. An empty command removes it.
-    Check {
-        key: String,
-        /// The shell command, for example "make check". It runs in the folder of the agent.
-        command: String,
-        /// The time limit, in seconds.
-        #[arg(long, default_value_t = 300)]
-        timeout: i64,
-    },
-    /// Archive or unarchive a project (on/off). The tasks stay.
-    Archive { key: String, value: OnOff },
-    /// Delete a project. It needs no tasks, unless --force is given.
-    Delete {
-        key: String,
-        /// Delete the tasks of the project too.
-        #[arg(long)]
-        force: bool,
-    },
-}
-
-#[derive(Clone, Copy, clap::ValueEnum)]
-enum OnOff {
-    On,
-    Off,
-}
-
-#[derive(Subcommand)]
-enum DevCmd {
-    /// Create a `seed` project with N tasks, for performance tests.
-    Seed { count: usize },
-}
 
 /// Prints one line to stdout. A closed pipe (for example `kartaro watch | head -1`) ends the
 /// process with exit code 0. `println!` panics in that case.
@@ -284,12 +29,42 @@ macro_rules! out {
     }};
 }
 
+mod args;
+mod watch;
+
+use args::{Cli, Cmd, DevCmd, OnOff, ProjectCmd};
+use watch::watch;
+
 fn main() -> Result<()> {
     let started = Instant::now();
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let home = db::home_dir();
+    // The board shows an error of the config.
+    let config = config::read(&home).unwrap_or_default();
+    kartaro_core::platform::use_shell(config.windows.shell);
+    // The doctor changes nothing, so it writes no log.
+    if !matches!(cli.command, Some(Cmd::Doctor)) {
+        let source = match cli.command {
+            None => "gui",
+            Some(Cmd::Mcp) => "mcp",
+            Some(_) => "cli",
+        };
+        journal::init(&home, source, config.log_level);
+        journal::log_panics();
+        journal::info("start", "", matches.subcommand_name().unwrap_or("board"));
+    }
+    start(cli, started).inspect_err(|e| journal::error("exit", "", format!("{e:#}")))
+}
+
+/// Runs the command. No command opens the board.
+fn start(cli: Cli, started: Instant) -> Result<()> {
     let path = db::default_db_path();
     match cli.command {
         None => {
+            if kartaro_core::platform::leave_console() {
+                return Ok(());
+            }
             #[allow(unused_mut)]
             let mut opts = kartaro_gui::RunOptions {
                 started: cli.timing.then_some(started),
@@ -318,7 +93,7 @@ fn main() -> Result<()> {
         Some(Cmd::Mcp) => {
             // The event table stays small also when only agents use the database (rule 7).
             let mut svc = Service::open(&path)?;
-            let _ = svc.prune_events();
+            svc.prune_events().or_log("events.prune");
             start_backups(path.clone());
             kartaro_mcp::serve_stdio(path)?
         }
@@ -333,7 +108,7 @@ fn main() -> Result<()> {
 
 /// Prints what can stop Kartaro from working. The exit code is 1 when there is an error.
 fn doctor() -> Result<()> {
-    let list = doctor::run(&db::home_dir(), connect::login_shell_path());
+    let list = doctor::run(&db::home_dir(), kartaro_core::platform::login_shell_path());
     for f in &list {
         out!("{:<5} {}: {}", f.level.as_str(), f.name, f.detail);
         if !f.fix.is_empty() {
@@ -354,6 +129,7 @@ fn start_backups(path: PathBuf) {
     std::thread::spawn(move || {
         loop {
             if let Err(e) = backup::daily(&path) {
+                journal::error("backup.daily", "", &e);
                 eprintln!("kartaro: the daily backup failed: {e}");
             }
             std::thread::sleep(Duration::from_secs(3600));
@@ -393,7 +169,9 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
     let mut enabled = false;
     for p in svc.list_projects()? {
         if project.as_ref().is_none_or(|key| *key == p.key) {
-            enabled |= svc.workflow(&p.key)?.enabled() || svc.schedules(&p.key)?.iter().any(|s| s.enabled);
+            // An error of one project does not stop the others (A-30). The step shows it.
+            enabled |= svc.workflow(&p.key).or_log("read.workflow").is_some_and(|wf| wf.enabled())
+                || svc.schedules(&p.key).or_log("read.schedules").is_some_and(|list| list.iter().any(|s| s.enabled));
         }
     }
     if !enabled {
@@ -403,18 +181,26 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
     loop {
         let version = svc.data_version()?;
         // An error of one step (for example a busy database) does not stop the command.
-        match config::load(&home).and_then(|config| dispatcher.tick(svc, &config)) {
-            Ok(started) => {
-                for (run, _) in started {
+        match config::load(&home) {
+            Ok(config) => {
+                let step = dispatcher.tick(svc, &config);
+                for e in step.errors {
+                    eprintln!("kartaro: {e}");
+                }
+                for (run, _) in step.started {
                     out!("{} {} started ({})", run.reference, run.choice.agent, run.rule.as_str());
                 }
             }
-            Err(e) => eprintln!("kartaro: {e}"),
+            Err(e) => {
+                journal::error("config.load", "", &e);
+                eprintln!("kartaro: {e}");
+            }
         }
         // One second collects the writes that come together.
         std::thread::sleep(Duration::from_secs(1));
-        let pause = dispatcher.pause(svc).unwrap_or(Duration::from_secs(5));
+        let pause = dispatcher.pause(svc).or_log("dispatcher.pause").unwrap_or(Duration::from_secs(5));
         if let Err(e) = svc.wait_change(&mut watch, version, Some(pause)) {
+            journal::error("watch.wait", "", &e);
             eprintln!("kartaro: {e}");
         }
     }
@@ -457,6 +243,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         }
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
+        Cmd::MergeExec { key } => dispatch::exec_merges(svc, &db::home_dir(), &key)?,
         Cmd::ScheduleExec { id } => dispatch::exec_schedule(svc, &db::home_dir(), id)?,
         Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
         Cmd::Project { command } => project(command, svc)?,
@@ -478,8 +265,16 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::Costs { project, days } => {
             let tz = schedule::local_zone();
             let since = days.map(|days| usage::since_days(days, kartaro_core::now(), &tz));
-            let costs = svc.project_costs(&current_project(svc, project.as_deref())?.key, since, &tz)?;
-            print_costs(&costs)?;
+            let key = current_project(svc, project.as_deref())?.key;
+            print_costs(&svc.project_costs(&key, since, &tz)?)?;
+            let quality = svc.project_quality(&key, since, None)?;
+            if !quality.is_empty() {
+                out!("\nquality");
+            }
+            for q in quality {
+                let cost = q.card_cost().map(|c| format!(" · {c}")).unwrap_or_default();
+                out!("  {}  {}{cost}", q.label(), q.text());
+            }
         }
         Cmd::Move { id, status, comment } => {
             let up = TaskUpdate { status: Some(Status::parse(&status)?), comment, ..Default::default() };
@@ -534,55 +329,23 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
 /// Sends `open <id>` to the GUI socket. Starts the GUI and waits up to 5 s when it is closed.
 fn open_task(id: &str) -> Result<()> {
     let path = db::gui_socket_path();
-    let line = format!("open {id}\n");
-    let mut reply = send_open(&path, &line);
-    if reply == Sent::NoGui {
+    let line = format!("open {id}");
+    let mut reply = request(&path, &line);
+    if reply == Reply::NoGui {
         Command::new(kartaro_core::connect::kartaro_exe()?).spawn().context("cannot start the kartaro gui")?;
         let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(5) && reply == Sent::NoGui {
-            reply = send_open(&path, &line);
+        while started.elapsed() < Duration::from_secs(5) && reply == Reply::NoGui {
+            reply = request(&path, &line);
             std::thread::sleep(Duration::from_millis(100));
         }
     }
     match reply {
         // The reply of the GUI is `ok` or an error text.
-        Sent::Reply(reply) if reply == "ok" => Ok(()),
-        Sent::Reply(reply) if reply.is_empty() => bail!("the gui did not reply"),
-        Sent::Reply(error) => bail!("{error}"),
-        Sent::NoGui => bail!("cannot reach the kartaro gui"),
-        Sent::NoReply => bail!("the gui did not reply"),
-    }
-}
-
-/// The result of one request to the GUI socket.
-#[derive(PartialEq)]
-enum Sent {
-    /// The reply line of the GUI.
-    Reply(String),
-    /// No GUI listens on the socket.
-    NoGui,
-    /// A GUI listens on the socket, but it sends no line in 2 s.
-    NoReply,
-}
-
-/// Sends the request `line` to the GUI socket and reads the reply line.
-fn send_open(path: &Path, line: &str) -> Sent {
-    use std::io::{BufRead, BufReader, Write};
-    let mut stream = match UnixStream::connect(path) {
-        Ok(stream) => stream,
-        Err(_) => return Sent::NoGui,
-    };
-    if stream.set_read_timeout(Some(Duration::from_secs(2))).is_err() {
-        return Sent::NoGui;
-    }
-    if stream.write_all(line.as_bytes()).is_err() {
-        return Sent::NoReply;
-    }
-    let mut reply = String::new();
-    // A timeout is an error. The end of the stream (0 bytes) is also no reply.
-    match BufReader::new(stream).read_line(&mut reply) {
-        Ok(n) if n > 0 => Sent::Reply(reply.trim().to_string()),
-        _ => Sent::NoReply,
+        Reply::Line(reply) if reply == "ok" => Ok(()),
+        Reply::Line(reply) if reply.is_empty() => bail!("the gui did not reply"),
+        Reply::Line(error) => bail!("{error}"),
+        Reply::NoGui => bail!("cannot reach the kartaro gui"),
+        Reply::NoReply => bail!("the gui did not reply"),
     }
 }
 
@@ -615,7 +378,12 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
                 } else {
                     format!("  check:\"{}\" ({} s)", p.check_command, p.check_timeout_s)
                 };
-                out!("{}  \"{}\"  open:{}{finish}{check}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
+                let setup = if p.setup_command.is_empty() {
+                    String::new()
+                } else {
+                    format!("  setup:\"{}\" ({} s)", p.setup_command, p.setup_timeout_s)
+                };
+                out!("{}  \"{}\"  open:{}{finish}{check}{setup}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
             }
         }
         ProjectCmd::AgentsCanFinish { key, value } => {
@@ -624,6 +392,10 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
         }
         ProjectCmd::Check { key, command, timeout } => {
             svc.set_check(&Actor::Human, &key, &command, timeout)?;
+            out!("ok");
+        }
+        ProjectCmd::Setup { key, command, timeout } => {
+            svc.set_setup(&Actor::Human, &key, &command, timeout)?;
             out!("ok");
         }
         ProjectCmd::Rename { key, name } => {
@@ -678,7 +450,7 @@ fn connect() -> Result<()> {
     let exe = kartaro_core::connect::kartaro_exe()?;
     let exe = exe.to_str().context("the binary path is not UTF-8")?;
     // A CLI that a GUI started does not have the PATH of the login shell.
-    let (lines, failed) = connect_on(exe, kartaro_core::connect::login_shell_path())?;
+    let (lines, failed) = connect_on(exe, kartaro_core::platform::login_shell_path())?;
     for line in lines {
         out!("{line}");
     }
@@ -757,110 +529,9 @@ fn parse_theme(s: &str) -> Result<ThemeChoice, String> {
     ThemeChoice::parse(s).ok_or_else(|| format!("unknown theme {s:?}; use light, dark or system"))
 }
 
-/// The filters and the format of `kartaro watch`.
-struct WatchSpec<'a> {
-    project_id: Option<i64>,
-    kind: Option<&'a str>,
-    json: bool,
-    with_task: bool,
-}
-
-/// Prints one event per line until the process stops (Ctrl-C).
-fn watch(svc: &mut Service, project: Option<&str>, json: bool, with_task: bool, kind: Option<&str>) -> Result<()> {
-    let project_id = project.map(|key| svc.project(key).map(|p| p.id)).transpose()?;
-    let spec = WatchSpec { project_id, kind, json, with_task };
-    let mut watch = svc.watch();
-    let mut version = svc.data_version()?;
-    let mut cursor = svc.last_seq()?;
-    loop {
-        version = svc.wait_change(&mut watch, version, None)?;
-        for line in event_lines(svc, &mut cursor, &spec)? {
-            out!("{line}");
-        }
-    }
-}
-
-/// The lines of the events after `cursor` that match `spec`. Moves `cursor` to the last event.
-fn event_lines(svc: &Service, cursor: &mut i64, spec: &WatchSpec) -> Result<Vec<String>> {
-    let Some(events) = svc.events_since(*cursor)? else {
-        eprintln!("the event cursor is too old; some events were lost");
-        *cursor = svc.last_seq()?;
-        return Ok(Vec::new());
-    };
-    let mut lines = Vec::new();
-    for e in &events {
-        if spec.project_id.is_some_and(|pid| e.project_id != Some(pid)) || spec.kind.is_some_and(|k| e.kind != k) {
-            continue;
-        }
-        lines.push(event_line(svc, e, spec.json, spec.with_task)?);
-    }
-    if let Some(last) = events.last() {
-        *cursor = last.seq;
-    }
-    Ok(lines)
-}
-
-/// One line of `kartaro watch`: text, or a JSON object.
-fn event_line(svc: &Service, e: &Event, json: bool, with_task: bool) -> Result<String> {
-    let task = match e.task_id {
-        Some(id) => svc.task_by_id(id)?,
-        None => None,
-    };
-    let project = match &task {
-        Some(t) => Some(t.project.clone()),
-        None => match e.project_key.clone() {
-            Some(key) => Some(key),
-            None => match e.project_id {
-                Some(pid) => svc
-                    .list_projects()?
-                    .into_iter()
-                    .chain(svc.list_archived_projects()?)
-                    .find(|p| p.id == pid)
-                    .map(|p| p.key),
-                None => None,
-            },
-        },
-    };
-    if json {
-        let task_value = match (&task, e.task_id) {
-            (Some(t), _) => serde_json::Value::String(t.reference.clone()),
-            (None, Some(id)) => serde_json::json!(id),
-            (None, None) => serde_json::Value::Null,
-        };
-        let obj = serde_json::json!({
-            "seq": e.seq,
-            "kind": e.kind,
-            "project": project,
-            "task": task_value,
-            "created_at": e.created_at,
-        });
-        return Ok(obj.to_string());
-    }
-    let mut line = format!("{} {}", iso_time(e.created_at), e.kind);
-    let subject = match (&task, e.task_id) {
-        (Some(t), _) => Some(t.reference.clone()),
-        (None, Some(id)) => Some(id.to_string()),
-        (None, None) => project,
-    };
-    if let Some(subject) = subject {
-        line.push(' ');
-        line.push_str(&subject);
-    }
-    if with_task && let Some(t) = &task {
-        line.push(' ');
-        line.push_str(&kartaro_mcp::task_line(t));
-    }
-    Ok(line)
-}
-
-/// Unix time to UTC ISO 8601, for example `2026-12-19T12:34:56Z`.
-fn iso_time(ts: i64) -> String {
-    let (y, m, d, hh, mm, ss) = civil_time(ts);
-    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
-}
-
 #[cfg(test)]
 mod tests {
+    use super::watch::{WatchSpec, event_line, event_lines};
     use super::*;
     use std::io::BufRead;
     use std::sync::Mutex;
@@ -874,7 +545,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kartaro-cli-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let listener = std::os::unix::net::UnixListener::bind(dir.join("gui.sock")).unwrap();
+        let listener = kartaro_core::platform::ipc::bind(&dir.join("gui.sock")).unwrap();
         // SAFETY: the caller holds `HOME`, so no other test runs. The variable is set before the
         // thread starts.
         unsafe { std::env::set_var("KARTARO_HOME", &dir) };
@@ -1023,6 +694,11 @@ mod tests {
                 .contains("no agent CLI found")
         );
         for (bin, body) in [("claude", "exit 0"), ("codex", "echo 'already there' >&2; exit 1")] {
+            if cfg!(windows) {
+                let body = body.replace("echo 'already there' >&2; exit", "echo already there>&2\r\n@exit /b");
+                std::fs::write(dir.join(format!("{bin}.cmd")), format!("@{body}\r\n")).unwrap();
+                continue;
+            }
             let file = dir.join(bin);
             // A shell writes the script, so no process of another test keeps it open (`Text file busy`).
             let write = "printf '#!/bin/sh\\n%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"";

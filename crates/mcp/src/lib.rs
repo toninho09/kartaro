@@ -10,23 +10,36 @@ mod schema;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
     MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
     Verdict, WaitEnd, check, parse_priority, plan::MAX_SUMMARY_BYTES, repo,
 };
+use kartaro_core::{gui_client, journal};
 use output::{
     DecisionOut, DetailOut, FocusOut, MemoryOut, NoteSent, PlanOut, PlanSent, ProjectOut, ProjectsOut, Reply, TaskDone,
     TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
 };
 use rmcp::handler::server::common::schema_for_output;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolRequestParams, CallToolResponse, JsonObject};
+use rmcp::service::RequestContext;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
 pub use format::{task_detail, task_line};
+
+mod args;
+
+use args::plan_item;
+pub use args::{
+    AskArgs, CodeArg, CreateArgs, CreateStatusArg, GetPlanArgs, IdArg, ListArgs, LogArgs, MemoryArgs, NextArgs,
+    OptionArg, PlanArgs, PlanTaskArg, QuestionArg, RememberArgs, ReviewArgs, StepArg, UpdateArgs, UpdateStatusArg,
+    VerdictArg, WaitArgs, WaitTasksArgs,
+};
 
 /// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
 const MAX_WAIT_S: u64 = 300;
@@ -54,363 +67,8 @@ pub struct KartaroMcp {
     remembered: Arc<Mutex<HashSet<i64>>>,
 }
 
-/// Status accepted when creating a task.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CreateStatusArg {
-    Backlog,
-    Todo,
-}
-
-impl From<CreateStatusArg> for Status {
-    fn from(s: CreateStatusArg) -> Self {
-        match s {
-            CreateStatusArg::Backlog => Status::Backlog,
-            CreateStatusArg::Todo => Status::Todo,
-        }
-    }
-}
-
-/// Status accepted when updating a task (`awaiting_human` requires `ask_human`).
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum UpdateStatusArg {
-    Backlog,
-    Todo,
-    Doing,
-    Review,
-    Done,
-    Archived,
-}
-
-impl From<UpdateStatusArg> for Status {
-    fn from(s: UpdateStatusArg) -> Self {
-        match s {
-            UpdateStatusArg::Backlog => Status::Backlog,
-            UpdateStatusArg::Todo => Status::Todo,
-            UpdateStatusArg::Doing => Status::Doing,
-            UpdateStatusArg::Review => Status::Review,
-            UpdateStatusArg::Done => Status::Done,
-            UpdateStatusArg::Archived => Status::Archived,
-        }
-    }
-}
-
-/// Verdict accepted by `review_task`.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum VerdictArg {
-    Approve,
-    Changes,
-}
-
-impl From<VerdictArg> for Verdict {
-    fn from(v: VerdictArg) -> Self {
-        match v {
-            VerdictArg::Approve => Verdict::Approve,
-            VerdictArg::Changes => Verdict::Changes,
-        }
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RememberArgs {
-    /// One decision or rule. Say when it applies.
-    #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
-    pub note: String,
-    /// Default: the current repo.
-    pub project: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MemoryArgs {
-    /// Default: the current repo.
-    pub project: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NextArgs {
-    /// Limits the claim, with the search of list_tasks.
-    pub query: Option<String>,
-    /// Default: the current repo.
-    pub project: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ListArgs {
-    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `is:mine`, `owner:claude`, `tag:a OR tag:b`, `updated:<7d`, free text. Default: open tasks.
-    pub query: Option<String>,
-    /// Default: the current repo. `*`: all projects.
-    pub project: Option<String>,
-    /// Default 200.
-    #[schemars(range(min = 1))]
-    pub limit: Option<usize>,
-}
-
 /// The default maximum number of tasks of `list_tasks`.
 const LIST_LIMIT: usize = 200;
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct IdArg {
-    /// For example `api#12`.
-    pub id: String,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LogArgs {
-    pub id: String,
-    /// One short line of work, for example `make check: ok`.
-    #[schemars(length(min = 1))]
-    pub text: String,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CreateArgs {
-    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
-    pub title: String,
-    #[schemars(length(max = MAX_TEXT_BYTES))]
-    pub description: Option<String>,
-    pub tags: Option<Vec<String>>,
-    /// P0 (highest) to P3. Default P2.
-    pub priority: Option<String>,
-    /// Default `todo`.
-    pub status: Option<CreateStatusArg>,
-    /// The task IDs that must finish first.
-    pub waits_on: Option<Vec<String>>,
-    #[schemars(length(max = MAX_STEPS))]
-    pub steps: Option<Vec<StepArg>>,
-    /// The ID of the parent task.
-    pub parent: Option<String>,
-    /// Default: the current repo.
-    pub project: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PlanArgs {
-    /// The number of the plan from your prompt.
-    pub plan: i64,
-    /// The decisions and the limits that all the tasks must follow, at most 4 KiB. Default: the last text.
-    #[schemars(length(max = MAX_SUMMARY_BYTES))]
-    pub summary: Option<String>,
-    /// The whole plan, in the order of the work.
-    #[schemars(length(min = 1, max = MAX_PLAN_ITEMS))]
-    pub tasks: Vec<PlanTaskArg>,
-}
-
-/// One task of a plan.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PlanTaskArg {
-    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
-    pub title: String,
-    /// Markdown: what to do and how to check it.
-    #[schemars(length(max = MAX_TEXT_BYTES))]
-    pub description: Option<String>,
-    pub tags: Option<Vec<String>>,
-    /// P0 (highest) to P3. Default P2.
-    pub priority: Option<String>,
-    #[schemars(length(max = MAX_STEPS))]
-    pub steps: Option<Vec<String>>,
-    /// The positions in this list, from 1, of the tasks that must finish first.
-    pub waits_on: Option<Vec<usize>>,
-    /// The position of this task in the last draft or in get_plan. Absent for a new task.
-    pub was: Option<usize>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GetPlanArgs {
-    /// The number of the plan from your prompt.
-    pub plan: i64,
-}
-
-/// One step of the checklist of a task.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StepArg {
-    pub text: String,
-    #[serde(default)]
-    pub done: bool,
-}
-
-fn plan_item(arg: PlanTaskArg) -> Result<PlanItem, String> {
-    let priority = match arg.priority.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(p) => Some(parse_priority(p).map_err(err)?),
-    };
-    Ok(PlanItem {
-        title: arg.title,
-        description: arg.description.unwrap_or_default(),
-        tags: arg.tags.unwrap_or_default(),
-        priority,
-        steps: arg.steps.unwrap_or_default(),
-        waits_on: arg.waits_on.unwrap_or_default(),
-        was: arg.was,
-    })
-}
-
-impl From<StepArg> for Step {
-    fn from(s: StepArg) -> Self {
-        Step { text: s.text, done: s.done }
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateArgs {
-    /// For example `api#12`.
-    pub id: String,
-    pub status: Option<UpdateStatusArg>,
-    /// Max 16 KiB.
-    #[schemars(length(max = MAX_TEXT_BYTES))]
-    pub comment: Option<String>,
-    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
-    pub title: Option<String>,
-    #[schemars(length(max = MAX_TEXT_BYTES))]
-    pub description: Option<String>,
-    /// Replaces all tags.
-    pub tags: Option<Vec<String>>,
-    /// P0..P3, or `none`.
-    pub priority: Option<String>,
-    /// Replaces all dependencies.
-    pub waits_on: Option<Vec<String>>,
-    /// Replaces the whole checklist.
-    #[schemars(length(max = MAX_STEPS))]
-    pub steps: Option<Vec<StepArg>>,
-    /// An empty text removes the parent.
-    pub parent: Option<String>,
-    /// Local file paths to add, max 10 MB each.
-    pub attachments: Option<Vec<String>>,
-    /// The code for the review: `commits`, or `branch` with `base`, or `none: true`.
-    pub code: Option<CodeArg>,
-    /// The comment IDs of the line notes that you solved.
-    pub resolve_notes: Option<Vec<i64>>,
-}
-
-/// The code of a task: give `commits`, or `branch` with `base`, or `none: true`.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CodeArg {
-    /// The SHAs of this task only. Use it when the branch has other work.
-    #[schemars(length(min = 1))]
-    pub commits: Option<Vec<String>>,
-    /// A branch with only the work of this task after `base`.
-    #[schemars(length(min = 1))]
-    pub branch: Option<String>,
-    /// For example `main`.
-    #[schemars(length(min = 1))]
-    pub base: Option<String>,
-    /// The task has no code (docs, research).
-    pub none: Option<bool>,
-}
-
-impl CodeArg {
-    /// The spec to read, or `None` for `none: true`. Exactly one form is allowed.
-    fn spec(self) -> Result<Option<CodeSpec>, Error> {
-        let none = self.none == Some(true);
-        match (self.commits, self.branch, none) {
-            (Some(commits), None, false) if self.base.is_none() => Ok(Some(CodeSpec::Commits(commits))),
-            (None, Some(branch), false) => match self.base {
-                Some(base) => Ok(Some(CodeSpec::Branch { branch, base })),
-                None => Err(Error::Invalid("code with a branch needs base, for example main".into())),
-            },
-            (None, None, true) if self.base.is_none() => Ok(None),
-            _ => Err(Error::Invalid("give code as commits, or branch and base, or none: true".into())),
-        }
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewArgs {
-    pub id: String,
-    pub verdict: VerdictArg,
-    /// The result of the review. For each problem, give the file, the line and what to change.
-    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
-    pub comment: String,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AskArgs {
-    pub id: String,
-    #[schemars(length(min = 1, max = MAX_QUESTIONS))]
-    pub questions: Vec<QuestionArg>,
-    /// Seconds. 0 waits with no limit. Default 120.
-    #[schemars(range(min = 0, max = MAX_WAIT_S))]
-    pub timeout_s: Option<u64>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct QuestionArg {
-    /// A short label, for example "Auth".
-    #[schemars(length(max = MAX_HEADER_CHARS))]
-    pub header: Option<String>,
-    /// The complete question, with the context needed to decide.
-    #[schemars(length(min = 1))]
-    pub question: String,
-    /// The clear choices, your recommended one first. The human can always type another answer.
-    #[schemars(length(max = MAX_OPTIONS))]
-    pub options: Option<Vec<OptionArg>>,
-    pub multi_select: Option<bool>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct OptionArg {
-    /// 1 to 5 words.
-    #[schemars(length(min = 1))]
-    pub label: String,
-    /// What this choice means, or its trade-offs.
-    pub description: Option<String>,
-}
-
-impl From<QuestionArg> for Question {
-    fn from(q: QuestionArg) -> Question {
-        Question {
-            header: q.header.unwrap_or_default().trim().to_string(),
-            question: q.question,
-            options: q
-                .options
-                .unwrap_or_default()
-                .into_iter()
-                .map(|o| QuestionOption {
-                    label: o.label.trim().to_string(),
-                    description: o.description.unwrap_or_default(),
-                })
-                .collect(),
-            multi_select: q.multi_select.unwrap_or(false),
-        }
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct WaitArgs {
-    pub id: String,
-    /// Seconds. 0 waits with no limit. Default 120.
-    #[schemars(range(min = 0, max = MAX_WAIT_S))]
-    pub timeout_s: Option<u64>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct WaitTasksArgs {
-    #[schemars(length(min = 1))]
-    pub ids: Vec<String>,
-    /// Seconds. 0 waits with no limit. Default 120.
-    #[schemars(range(min = 0, max = MAX_WAIT_S))]
-    pub timeout_s: Option<u64>,
-}
 
 fn err(e: Error) -> String {
     format!("error: {e}")
@@ -489,7 +147,12 @@ impl KartaroMcp {
             }
             seen.insert(d.task.project_id);
         }
-        Ok(Reply::new(text, DetailOut { task: Some(TaskFull::from(&d)), memory, message: None }))
+        let history = svc.review_history(reference)?;
+        if let Some(history) = &history {
+            text += &format!("\n\n{}", format::review_history(&d.task.project, history));
+        }
+        let review_history = history.map(Into::into);
+        Ok(Reply::new(text, DetailOut { task: Some(TaskFull::from(&d)), memory, review_history, message: None }))
     }
 
     /// Waits for the human answer on a separate connection, so the wait does not block other tools.
@@ -673,7 +336,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Suggest one short note for the project memory: a decision of the human, or a rule that later tasks need and the repository does not say. The human accepts it. No passwords, task state or facts from the code.",
+        description = "Suggest one short note for the project memory: a decision of the human, a problem that reviews find again, or a rule that later tasks need and the repository does not say. The human accepts it. No passwords, task state or facts from the code.",
         output_schema = schema_for_output::<NoteSent>()
     )]
     async fn remember(
@@ -908,15 +571,10 @@ impl KartaroMcp {
 /// Sends `focus` on the GUI socket `path` and reads the reply line (G-47).
 /// `None` when the GUI is closed, the socket is absent or no card dialog is open.
 fn gui_focus_at(path: &std::path::Path) -> Option<String> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
-    let mut stream = UnixStream::connect(path).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-    stream.write_all(b"focus\n").ok()?;
-    let mut line = String::new();
-    BufReader::new(&stream).read_line(&mut line).ok()?;
-    let reference = line.trim();
-    (!reference.is_empty()).then(|| reference.to_string())
+    match gui_client::request(path, "focus") {
+        gui_client::Reply::Line(reference) if !reference.is_empty() => Some(reference),
+        _ => None,
+    }
 }
 
 #[tool_handler(
@@ -924,7 +582,45 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
     name = "kartaro",
     instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
 )]
-impl rmcp::ServerHandler for KartaroMcp {}
+impl rmcp::ServerHandler for KartaroMcp {
+    /// Runs a tool and writes the call in the service log (A-29).
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let (tool, target) = (format!("mcp.{}", request.name), call_target(request.arguments.as_ref()));
+        let agent = agent_name(&context.peer).unwrap_or_else(|_| "agent".into());
+        let start = Instant::now();
+        let result = schema::ROUTER.call(ToolCallContext::new(self, request, context)).await;
+        let failure = match &result {
+            Ok(CallToolResponse::Complete(r)) if r.is_error == Some(true) => Some(
+                r.content.iter().filter_map(|c| c.as_text()).map(|t| t.text.as_str()).collect::<Vec<_>>().join(" "),
+            ),
+            Ok(_) => None,
+            Err(e) => Some(e.to_string()),
+        };
+        match failure {
+            Some(e) => journal::warn(&tool, &target.0, format!("{agent}{}: {e}", target.1)),
+            None => {
+                journal::debug(&tool, &target.0, format!("{agent}{} ({} ms)", target.1, start.elapsed().as_millis()))
+            }
+        }
+        result
+    }
+}
+
+/// The card or the project of a call, and its search. The other arguments can have the text of a card,
+/// so they are not in the log.
+fn call_target(args: Option<&JsonObject>) -> (String, String) {
+    let text = |key: &str| args.and_then(|a| a.get(key)).and_then(|v| v.as_str()).unwrap_or_default();
+    let ids = args.and_then(|a| a.get("ids")).and_then(|v| v.as_array());
+    let ids = ids.map(|ids| ids.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(","));
+    let reference = [text("id").to_string(), ids.unwrap_or_default(), text("project").to_string()];
+    let query = text("query");
+    let query = if query.is_empty() { String::new() } else { format!(" query={query}") };
+    (reference.into_iter().find(|r| !r.is_empty()).unwrap_or_default(), query)
+}
 
 /// Runs the MCP server on stdin/stdout until the client closes it.
 pub fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {
@@ -956,10 +652,8 @@ mod tests {
     #[test]
     fn focus_reads_the_reply_line() {
         use std::io::{BufRead, BufReader, Write};
-        use std::os::unix::net::UnixListener;
         let path = std::env::temp_dir().join(format!("kartaro-test-focus-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).unwrap();
+        let listener = kartaro_core::platform::ipc::bind(&path).unwrap();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut line = String::new();

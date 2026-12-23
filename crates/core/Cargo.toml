@@ -16,5 +16,22 @@ jiff.workspace = true
 # Waits for a write to the database without a timer (A-24). GPUI uses the same crate.
 rustix = { version = "1.1", features = ["event", "fs"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# Paths without the prefix `\\?\`.
+dunce = "1"
+# The command lines and the parents of the processes.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+# The socket of the GUI.
+uds_windows = "1.2"
+# Job objects: a process with all its children.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 [lints]
 workspace = true

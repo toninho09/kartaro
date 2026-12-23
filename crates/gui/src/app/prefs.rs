@@ -2,6 +2,7 @@
 
 use gpui::{Context, Keystroke, Window};
 use kartaro_core::config::{self, MenuBarFormat, ThemeChoice};
+use kartaro_core::journal;
 use kartaro_core::{Status, db};
 
 use crate::theme;
@@ -140,7 +141,9 @@ impl KartaroApp {
         let old = self.config.gui.quick_add_shortcut();
         let new = shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if !crate::menubar::set_quick_add(new) {
-            let _ = crate::menubar::set_quick_add(old.as_deref());
+            if !crate::menubar::set_quick_add(old.as_deref()) {
+                journal::warn("shortcut", "", "cannot set the old shortcut again");
+            }
             let text = new.unwrap_or_default();
             self.error(format!("cannot use {text}: another app uses it, or the key is not on the keyboard"), cx);
             return;

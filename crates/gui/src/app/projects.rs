@@ -7,6 +7,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 
+use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, Project};
 
 use super::KartaroApp;
@@ -186,7 +187,7 @@ impl KartaroApp {
     /// Opens the dialog that deletes the project `key` with its tasks (G-93).
     pub(super) fn open_delete_project(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.projects.iter().chain(&self.archived_projects).find(|p| p.key == key) else { return };
-        let tasks = self.svc.count_tasks(Some(p.id), "").unwrap_or_default();
+        let tasks = self.svc.count_tasks(Some(p.id), "").or_log("read.count_tasks").unwrap_or_default();
         self.delete_project = Some(DeleteProject { key: p.key.clone(), name: p.name.clone(), tasks });
         self.delete_key_input.update(cx, |s, cx| s.set_value("", window, cx));
         let spec = DialogSpec {

@@ -9,6 +9,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::journal::OrLog;
 use kartaro_core::run::HeadlessAgent;
 use kartaro_core::{
     AgentUsage, RuleKind, Run, RunState, ScheduleRun, ScheduleState, Status, Task, age, db, dispatch, lease_expired,
@@ -66,20 +67,20 @@ enum Source {
 }
 
 /// One row of the view.
-struct Row {
-    id: SharedString,
-    icon: AnyElement,
-    agent: String,
-    reference: Option<String>,
-    title: String,
-    project: String,
+pub(super) struct Row {
+    pub(super) id: SharedString,
+    pub(super) icon: AnyElement,
+    pub(super) agent: String,
+    pub(super) reference: Option<String>,
+    pub(super) title: String,
+    pub(super) project: String,
     /// What the agent does, for example `review`.
-    label: String,
-    time: String,
+    pub(super) label: String,
+    pub(super) time: String,
     /// The last output line, or the reason of a failure.
-    detail: Option<String>,
-    danger: bool,
-    actions: Vec<AnyElement>,
+    pub(super) detail: Option<String>,
+    pub(super) danger: bool,
+    pub(super) actions: Vec<AnyElement>,
 }
 
 /// The cards, the time, the tokens and the cost of each agent CLI.
@@ -95,7 +96,7 @@ pub(super) fn usage_rows(usage: &[AgentUsage], cx: &gpui::App) -> Vec<AnyElement
             .gap_3()
             .px_3()
             .py_2()
-            .child(div().flex_none().w(px(120.)).child(owner_chip(&u.agent, ("usage-agent", i))))
+            .child(div().flex_none().w(px(120.)).child(owner_chip(&u.agent, ("usage-agent", i), cx)))
             .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(facts.join(" · "))).child(tokens))
             .child(div().flex_none().text_sm().children(u.spent.cost_text()))
             .into_any_element()
@@ -169,7 +170,7 @@ impl KartaroApp {
 
     /// Reads the data of the view. `reload_counts` calls it after the runs.
     pub(super) fn reload_agents(&mut self) {
-        self.agents_view.at_work = self.svc.agents_at_work().unwrap_or_default();
+        self.agents_view.at_work = self.svc.agents_at_work().or_log("read.agents_at_work").unwrap_or_default();
         if self.scope != Some(Scope::Agents) {
             return;
         }
@@ -177,10 +178,11 @@ impl KartaroApp {
             let _ = wake.try_send(());
         }
         let own: HashSet<i64> = self.board_runs.keys().copied().collect();
-        self.agents_view.recent = self.svc.recent_runs(RECENT + own.len()).unwrap_or_default();
+        self.agents_view.recent =
+            self.svc.recent_runs(RECENT + own.len()).or_log("read.recent_runs").unwrap_or_default();
         self.agents_view.recent.retain(|r| self.board_runs.get(&r.task_id).is_none_or(|b| b.id != r.id));
         self.agents_view.recent.truncate(RECENT);
-        let task = |id: i64| self.svc.task_by_id(id).ok().flatten();
+        let task = |id: i64| self.svc.task_by_id(id).or_log("read.task_by_id").flatten();
         let external = self.agents_view.at_work.iter().filter(|(id, _)| !own.contains(id));
         self.agents_view.external = external.take(EXTERNAL).filter_map(|(id, _)| task(*id)).collect();
         let mut queue: Vec<_> =
@@ -189,7 +191,9 @@ impl KartaroApp {
             (&a.project, a.effective_priority(), a.number).cmp(&(&b.project, b.effective_priority(), b.number))
         });
         self.agents_view.queue = queue;
-        let usage = |days: i64| self.svc.agent_usage(None, now() - days * 86_400).unwrap_or_default();
+        let usage = |days: i64| {
+            self.svc.agent_usage(None, now() - days * 86_400).or_log("read.agent_usage").unwrap_or_default()
+        };
         let (days, longest) = (USAGE_DAYS[self.agents_view.usage_range], USAGE_DAYS[1]);
         self.agents_view.usage = usage(days);
         self.agents_view.has_usage =
@@ -354,7 +358,7 @@ impl KartaroApp {
         }
         let sections = [
             ("Needs attention", attention, cx.theme().danger),
-            ("Working", working, theme::hex(theme::ACCENT)),
+            ("Working", working, theme::status_color(Status::Doing, cx)),
             ("Queue", queue, muted),
             ("Recent", recent, muted),
         ];
@@ -379,11 +383,12 @@ impl KartaroApp {
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name)
-                .child(count_pill(count, color));
+                .child(count_pill(count, color, cx));
             list = list.child(v_flex().flex_none().gap_2().child(header).child(group));
         }
         list = list.children(usage);
-        h_flex().flex_1().h_full().min_h_0().justify_center().child(list).into_any_element()
+        // `min_w_0` keeps the buttons of the rows inside a small window.
+        h_flex().flex_1().min_w_0().h_full().min_h_0().justify_center().child(list).into_any_element()
     }
 
     /// The time, the tokens and the cost of each agent CLI (P-40). `None`: no agent ran in the longest range.
@@ -530,10 +535,10 @@ impl KartaroApp {
     }
 }
 
-fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) -> impl IntoElement + use<> {
+pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let (muted, mono) = (theme.muted_foreground, theme.mono_font_family.clone());
-    let name = if row.title.is_empty() { row.project.clone() } else { row.title };
+    let name = if row.title.is_empty() { row.project.clone() } else { crate::app::widgets::plain_title(&row.title) };
     let mut title = div()
         .id(SharedString::from(format!("{}-title", row.id)))
         .min_w_0()
@@ -550,7 +555,7 @@ fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) -> impl IntoE
                 let _ = this.open_reference(&reference, window, cx);
             }));
     }
-    let detail_color = if row.danger { theme.danger } else { muted };
+    let detail_color = if row.danger { theme::text_color(theme.danger, cx) } else { muted };
     h_flex()
         .id(row.id.clone())
         .gap_3()
@@ -583,12 +588,11 @@ fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) -> impl IntoE
                         .child(text)
                 })),
         )
-        .when(!row.label.is_empty(), |d| d.child(div().flex_none().text_xs().text_color(muted).child(row.label)))
-        .when(!row.agent.is_empty(), |d| {
-            d.child(div().flex_none().child(owner_chip(&row.agent, SharedString::from(format!("{}-agent", row.id)))))
-        })
-        .when(!row.time.is_empty(), |d| {
-            d.child(div().flex_none().w(px(56.)).text_right().text_xs().text_color(muted).child(row.time))
-        })
-        .child(h_flex().flex_none().gap_1().children(row.actions))
+        // Each cell has a fixed width, so the cells of all the rows are in line (G-133).
+        .child(div().flex_none().w(px(96.)).truncate().text_right().text_xs().text_color(muted).child(row.label))
+        .child(h_flex().flex_none().w(px(104.)).when(!row.agent.is_empty(), |d| {
+            d.child(owner_chip(&row.agent, SharedString::from(format!("{}-agent", row.id)), cx))
+        }))
+        .child(div().flex_none().w(px(56.)).text_right().text_xs().text_color(muted).child(row.time))
+        .child(h_flex().flex_none().min_w(px(112.)).justify_end().gap_1().children(row.actions))
 }

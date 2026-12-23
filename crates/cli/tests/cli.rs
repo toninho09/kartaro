@@ -128,6 +128,11 @@ fn project_link_list_rename_archive_and_delete() {
     assert!(home.ok(&["project", "list"]).contains("  check:\"make check\" (60 s)  "));
     assert!(home.error(&["project", "check", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
     home.ok(&["project", "check", "api", ""]);
+    // The setup of the worktrees (P-64).
+    home.ok(&["project", "setup", "api", "npm ci", "--timeout", "90"]);
+    assert!(home.ok(&["project", "list"]).contains("  setup:\"npm ci\" (90 s)  "));
+    assert!(home.error(&["project", "setup", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
+    home.ok(&["project", "setup", "api", ""]);
     assert!(!home.ok(&["project", "list"]).contains("check:"));
 
     // A subtask (P-30).
@@ -361,7 +366,7 @@ call() {
     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; sleep 1; } | "$KARTARO_BIN" mcp
 }
 case "$1" in
-  Hang*) echo $$ > "$KARTARO_HOME/pid"; sleep 60 ;;
+  Hang*) cat /proc/$$/winpid > "$KARTARO_HOME/pid" 2> /dev/null || echo $$ > "$KARTARO_HOME/pid"; sleep 60 ;;
   Review*)
     if [ -f "$KARTARO_HOME/reviewed" ]; then verdict=approve; else verdict=changes; touch "$KARTARO_HOME/reviewed"; fi
     call review_task "{\"id\":\"api#1\",\"verdict\":\"$verdict\",\"comment\":\"see a.rs:1\"}" ;;
@@ -374,16 +379,18 @@ esac
 #[test]
 fn work_runs_the_author_and_the_reviewer() {
     use kartaro_core::{Actor, AgentChoice, Rule, RunState, Service, Status, Workflow};
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     let home = Home::new("work");
     let agent = home.dir.join("fake.sh");
     std::fs::write(&agent, FAKE_AGENT).unwrap();
-    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    kartaro_core::platform::make_executable(&agent).unwrap();
     std::fs::write(
         home.dir.join("config.toml"),
-        format!("[agent_commands.fake]\nheadless = \"{} {{prompt}}\"\n", agent.display()),
+        format!(
+            "[agent_commands.fake]\nheadless = \"{} {{prompt}}\"\n",
+            agent.display().to_string().replace('\\', "/")
+        ),
     )
     .unwrap();
     let repo = home.dir.join("repo");
@@ -432,7 +439,8 @@ fn work_runs_the_author_and_the_reviewer() {
     let pid = home.dir.join("pid");
     let started = wait("the second agent", &|| std::fs::read_to_string(&pid).is_ok_and(|p| p.ends_with('\n')));
     if let Ok(pid) = std::fs::read_to_string(&pid) {
-        let _ = Command::new("kill").args(["-KILL", pid.trim()]).status();
+        let kill = if cfg!(windows) { ["taskkill", "/F", "/PID"].as_slice() } else { &["kill", "-KILL"] };
+        let _ = Command::new(kill[0]).args(&kill[1..]).arg(pid.trim()).status();
     }
     let failed = wait("the failed run", &|| runs("api#2").first().is_some_and(|r| r.state == RunState::Failed));
     let _ = work.kill();
@@ -445,6 +453,11 @@ fn work_runs_the_author_and_the_reviewer() {
     assert_eq!(task.comment_list.len(), 2);
     let error = home.error(&["run-exec", "1"]);
     assert!(error.contains("does not wait for a start"), "{error}");
+    // The approved card shows the quality of its author (P-66). An empty merge queue ends at once (P-67).
+    home.ok(&["move", "api#1", "done"]);
+    let costs = home.ok(&["costs", "-p", "api"]);
+    assert!(costs.contains("\nquality\n  ") && costs.contains(" of 1 approved the first time"), "{costs}");
+    home.ok(&["merge-exec", "api"]);
 }
 
 #[test]
@@ -498,9 +511,172 @@ fn work_runs_the_agent_of_a_schedule() {
 #[test]
 fn doctor_changes_no_file_and_fails_on_an_error() {
     let home = Home::new("doctor");
+    // A new home has no error.
+    assert!(home.ok(&["doctor"]).contains("0 errors"));
     std::fs::write(home.dir.join("config.toml"), "not toml").unwrap();
     let out = home.run(&["doctor"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stdout).contains("error config.toml:"), "{}", text(&out.stdout));
     assert_eq!(std::fs::read_dir(&home.dir).unwrap().count(), 1);
+}
+
+#[test]
+fn the_log_has_the_commands_and_the_errors() {
+    let home = Home::new("journal");
+    home.ok_in(&home.dir, &["project", "add", "api"]);
+    home.ok(&["add", "Secret", "-p", "api"]);
+    home.error(&["move", "api#9", "done"]);
+    let log = home.dir.join("logs/kartaro.log");
+    let lines = std::fs::read_to_string(&log).unwrap();
+    for part in ["\tinfo\tcli\t", "\tstart\t\tadd\n", "\ttask.created\tapi#1\t", "\terror\tcli\t", "\texit\t\t"] {
+        assert!(lines.contains(part), "{part:?} is not in {lines}");
+    }
+    assert!(!lines.contains("Secret"), "{lines}");
+    // The level of `config.toml` limits the lines.
+    std::fs::write(home.dir.join("config.toml"), "log_level = \"error\"\n[gui]\n").unwrap();
+    home.ok(&["list", "-p", "api"]);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), lines);
+}
+
+/// `work` and `watch` run until their output closes. The errors of the config and of one project do not stop `work`.
+#[test]
+fn work_and_watch_continue_after_an_error() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let home = Home::new("continue");
+    for key in ["api", "bad"] {
+        let repo = home.dir.join(key);
+        std::fs::create_dir_all(&repo).unwrap();
+        home.ok_in(&repo, &["project", "add", key]);
+    }
+    let conn = kartaro_core::db::open(&home.dir.join("kartaro.db")).unwrap();
+    conn.execute("UPDATE projects SET workflow = 'bad' WHERE key = 'bad'", []).unwrap();
+    let rule = kartaro_core::Rule {
+        enabled: true,
+        headless: true,
+        // Never the default agent: it can be a real CLI on this computer.
+        choice: kartaro_core::AgentChoice::of("fake"),
+        ..Default::default()
+    };
+    let wf = kartaro_core::Workflow { work: rule, ..Default::default() };
+    let mut svc = kartaro_core::Service::open(&home.dir.join("kartaro.db")).unwrap();
+    svc.set_workflow(&kartaro_core::Actor::Human, "api", wf).unwrap();
+    std::fs::write(home.dir.join("config.toml"), "not toml").unwrap();
+
+    let start = |command: &str| {
+        Command::new(env!("CARGO_BIN_EXE_kartaro"))
+            .arg(command)
+            .env("KARTARO_HOME", &home.dir)
+            .env("KARTARO_BIN", env!("CARGO_BIN_EXE_kartaro"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let (mut work, mut watch) = (start("work"), start("watch"));
+    let mut errors = BufReader::new(work.stderr.take().unwrap()).lines().map(Result::unwrap);
+    assert!(errors.any(|l| l.contains("config.toml")));
+    let config = "[agent_commands.fake]\nheadless = \"true {prompt}\"\n";
+    std::fs::write(home.dir.join("config.toml"), config).unwrap();
+    // The output has no reader now, so each command ends at its next line.
+    drop((work.stdout.take(), watch.stdout.take()));
+    let limit = Instant::now() + Duration::from_secs(40);
+    let mut ended = (None, None);
+    while (ended.0.is_none() || ended.1.is_none()) && Instant::now() < limit {
+        home.ok(&["add", "Card", "-p", "api"]);
+        std::thread::sleep(Duration::from_millis(300));
+        ended = (work.try_wait().unwrap(), watch.try_wait().unwrap());
+    }
+    let _ = (work.kill(), watch.kill());
+    assert!(ended.0.is_some_and(|s| s.success()) && ended.1.is_some_and(|s| s.success()), "{ended:?}");
+    // The agents end before the test deletes the folder.
+    while !svc.active_runs().unwrap().is_empty() && Instant::now() < limit {
+        svc.settle_runs(|_| false).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(errors.any(|l| l.contains("project bad: the saved workflow is not valid")));
+}
+
+#[test]
+fn a_failed_backup_is_in_the_log() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let home = Home::new("backup-error");
+    // A file in the place of the folder.
+    std::fs::write(home.dir.join("backups"), "").unwrap();
+    let mut mcp = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .arg("mcp")
+        .env("KARTARO_HOME", &home.dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut errors = BufReader::new(mcp.stderr.take().unwrap()).lines().map(Result::unwrap);
+    assert!(errors.any(|l| l.contains("the daily backup failed")));
+    drop(mcp.stdin.take());
+    mcp.wait().unwrap();
+    let log = std::fs::read_to_string(home.dir.join("logs/kartaro.log")).unwrap();
+    assert!(log.contains("\terror\tmcp\t") && log.contains("\tbackup.daily\t"), "{log}");
+}
+
+#[test]
+fn open_sends_the_card_to_the_board() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let home = Home::new("open");
+    let listener = kartaro_core::platform::ipc::bind(&home.dir.join("gui.sock")).unwrap();
+    let board = std::thread::spawn(move || {
+        let mut stream = listener.incoming().next().unwrap().unwrap();
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+        writeln!(stream, "ok").unwrap();
+        line
+    });
+    home.ok(&["open", "api#1"]);
+    assert_eq!(board.join().unwrap(), "open api#1\n");
+}
+
+#[test]
+fn an_empty_kartaro_home_gives_the_folder_in_the_user_home() {
+    let home = Home::new("user-home");
+    let out = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["project", "add", "api", "--no-link"])
+        .env("KARTARO_HOME", "")
+        .env("HOME", &home.dir)
+        .env("USERPROFILE", &home.dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(home.dir.join(".kartaro/kartaro.db").exists());
+}
+
+#[test]
+fn open_gives_an_error_when_the_board_does_not_start() {
+    let home = Home::new("open-no-gui");
+    // Kartaro starts the AppImage as the board. Here it is `git`, which ends immediately and opens no window.
+    let exe = kartaro_core::platform::real_path(Path::new(env!("CARGO_BIN_EXE_kartaro"))).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["open", "api#1"])
+        .env("KARTARO_HOME", &home.dir)
+        .env("APPDIR", exe.parent().unwrap())
+        .env("APPIMAGE", "git")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out.stderr).contains("cannot reach the kartaro gui"), "{}", text(&out.stderr));
+}
+
+#[test]
+fn project_link_uses_the_current_folder() {
+    let home = Home::new("link");
+    let folder = home.dir.join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    home.ok_in(&home.dir, &["project", "add", "api"]);
+    home.ok_in(&folder, &["project", "link", "api"]);
+    home.ok_in(&folder, &["add", "Card"]);
+    assert!(home.ok_in(&folder, &["list"]).contains("api#1"));
 }

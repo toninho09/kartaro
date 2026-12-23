@@ -127,7 +127,10 @@ fn deletes_free_files_and_the_files_of_ended_agents() {
     std::fs::write(&running, "sleep 30\n:\n").unwrap();
     let old = SystemTime::now() - Duration::from_secs(7200);
     std::fs::File::options().write(true).open(&running).unwrap().set_modified(old).unwrap();
-    let mut child = std::process::Command::new("/bin/sh").arg(&running).spawn().unwrap();
+    let mut child = std::process::Command::new(kartaro_core::platform::posix_program("sh"))
+        .arg(running.components().collect::<PathBuf>())
+        .spawn()
+        .unwrap();
 
     let result = svc.clean_up(&Actor::Human, 30);
     let still_there = running.exists();

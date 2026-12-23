@@ -67,7 +67,7 @@ impl KartaroApp {
                             .child(
                                 div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("Stage {}", stage + 1)),
                             )
-                            .child(count_pill(rows.len(), muted))
+                            .child(count_pill(rows.len(), muted, cx))
                             .child(div().flex_1())
                             .child(div().text_xs().text_color(muted).child(when)),
                     )
@@ -121,24 +121,28 @@ impl KartaroApp {
         });
         let mut badges = Vec::new();
         if let Some(text) = relation {
-            badges.push(badge(text, accent));
+            badges.push(badge(text, accent, cx));
         }
         match page.change_of(plan, i) {
-            Some(Change::New) => badges.push(badge("New", green)),
-            Some(Change::Changed(_)) => badges.push(badge("Changed", question)),
+            Some(Change::New) => badges.push(badge("New", green, cx)),
+            Some(Change::Changed(_)) => badges.push(badge("Changed", question, cx)),
             _ => {}
         }
         if d.origin.is_none() {
-            badges.push(badge("Yours", muted));
+            badges.push(badge("Yours", muted, cx));
         } else if page.draft.edited(plan, i) {
-            badges.push(badge("Edited", muted));
+            badges.push(badge("Edited", muted, cx));
         }
         if d.item.description.trim().is_empty() {
-            badges.push(badge("No description", muted));
+            badges.push(badge("No description", muted, cx));
         }
-        let title = if d.item.title.trim().is_empty() { "No title".to_string() } else { d.item.title.clone() };
+        let title = if d.item.title.trim().is_empty() {
+            "No title".to_string()
+        } else {
+            crate::app::widgets::plain_title(&d.item.title)
+        };
         let steps = d.item.steps.len();
-        let tags = d.item.tags.iter().take(TAGS).map(|t| pill(t.clone().into(), theme::tag_color(t)));
+        let tags = d.item.tags.iter().take(TAGS).map(|t| pill(t.clone().into(), theme::tag_color(t), cx));
         v_flex()
             .id(("plan-card", i))
             .flex_none()

@@ -1,11 +1,12 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `budget`, `prompts`, `storage`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
+//! `agents`, `budget`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
 mod budget;
 mod general;
 mod lists;
+mod log;
 mod memory;
 mod project;
 mod prompts;
@@ -17,8 +18,10 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, SharedString, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
+use kartaro_core::journal::OrLog;
 
 pub(in crate::app) use agents::AgentRow;
+pub(in crate::app) use log::LogView;
 pub(in crate::app) use storage::StorageView;
 pub(in crate::app) use workflow::WorkflowForm;
 
@@ -41,6 +44,7 @@ pub(in crate::app) enum SettingsPage {
     Prompts,
     Terminals,
     Storage,
+    Log,
     Sidebar,
     Project,
     Workflow,
@@ -60,6 +64,7 @@ impl SettingsPage {
             Self::Prompts => "Prompts",
             Self::Terminals => "Terminals",
             Self::Storage => "Storage",
+            Self::Log => "Log",
             Self::Sidebar => "Sidebar",
             Self::Project => "Project",
             Self::Workflow => "Workflow",
@@ -79,6 +84,7 @@ impl SettingsPage {
             Self::Prompts => gpui_kit_assets::IconName::MessageSquare.into(),
             Self::Terminals => Icon::new(gpui_kit_assets::IconName::SquareTerminal),
             Self::Storage => Icon::new(gpui_kit_assets::IconName::Database),
+            Self::Log => Icon::new(gpui_kit_assets::IconName::ScrollText),
             Self::Sidebar => IconName::PanelLeft.into(),
             Self::Project => IconName::Folder.into(),
             Self::Workflow => Icon::new(gpui_kit_assets::IconName::Workflow),
@@ -98,12 +104,12 @@ impl KartaroApp {
         if self.project_edit_key.is_some() {
             return vec![Project, Workflow, Budget, Memory, Columns];
         }
-        let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Sidebar];
-        if self.project().is_some() {
-            pages.extend([Project, Workflow, Budget, Memory, Columns]);
-        }
+        let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Log, Sidebar];
         if !self.archived_projects.is_empty() {
             pages.push(Archived);
+        }
+        if self.project().is_some() {
+            pages.extend([Project, Workflow, Budget, Memory, Columns]);
         }
         pages
     }
@@ -119,6 +125,7 @@ impl KartaroApp {
             SettingsPage::Prompts => self.render_prompts_page(cx),
             SettingsPage::Terminals => self.render_terminals_page(cx),
             SettingsPage::Storage => self.render_storage_page(cx),
+            SettingsPage::Log => self.render_log_page(cx),
             SettingsPage::Sidebar => self.render_sidebar_page(cx),
             SettingsPage::Project => self.render_project_page(cx),
             SettingsPage::Workflow => self.render_workflow_page(cx),
@@ -132,15 +139,44 @@ impl KartaroApp {
             (t.border, t.muted, t.muted_foreground, t.radius)
         };
         let accent = theme::hex(theme::ACCENT);
-        let mut nav = v_flex().w(px(NAV_W)).flex_none().h_full().gap_0p5().pr_3().border_r_1().border_color(border);
+        let mut nav = v_flex()
+            .id("settings-nav")
+            .w(px(NAV_W))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .gap_0p5()
+            .pr_3()
+            .border_r_1()
+            .border_color(border);
+        // The dialog of one project has only the pages of that project, so it has no titles (G-133).
+        let project = self.project().filter(|_| self.project_edit_key.is_none()).map(|p| p.name.clone());
         for (i, p) in pages.into_iter().enumerate() {
             let active = p == page;
+            let title = match (&project, p) {
+                (Some(_), SettingsPage::General) => Some("App".to_string()),
+                (Some(name), SettingsPage::Project) => Some(format!("Project: {name}")),
+                _ => None,
+            };
+            nav = nav.children(title.map(|title| {
+                div()
+                    .flex_none()
+                    .px_2()
+                    .when(i > 0, |d| d.pt_3())
+                    .pb_1()
+                    .truncate()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(muted_fg)
+                    .child(title)
+            }));
             nav = nav.child(
                 h_flex()
                     .id(("settings-page", i))
+                    .flex_none()
                     .gap_2()
                     .px_2()
-                    .py_1p5()
+                    .py_1()
                     .rounded(radius)
                     .text_sm()
                     .cursor_pointer()
@@ -155,6 +191,9 @@ impl KartaroApp {
                         this.settings_page = p;
                         if p == SettingsPage::Storage {
                             this.refresh_storage(cx);
+                        }
+                        if p == SettingsPage::Log {
+                            this.watch_log(cx);
                         }
                         cx.notify();
                     })),
@@ -184,7 +223,8 @@ impl KartaroApp {
     /// Reads the list of archived projects of the Settings dialog. `open_settings_dialog` and the
     /// reload (while the dialog is open) call it. Thus a render of the dialog reads no SQL.
     pub(in crate::app) fn reload_settings_lists(&mut self) {
-        self.archived_projects = self.svc.list_archived_projects().unwrap_or_default();
+        self.archived_projects =
+            self.svc.list_archived_projects().or_log("read.list_archived_projects").unwrap_or_default();
         self.reload_workflow();
         self.reload_memory();
     }

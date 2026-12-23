@@ -17,6 +17,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
+use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
 use kartaro_core::{Actor, Plan, PlanState, SessionOwner, connect, db, plan, run};
@@ -89,7 +90,7 @@ impl KartaroApp {
             session: None,
         };
         let started = run::start(&request).map_err(|e| e.to_string())?;
-        let program = ("/bin/sh".to_string(), vec![started.script.to_string_lossy().to_string()]);
+        let program = kartaro_core::platform::script_program(&started.script);
         let title = format!("{agent} plan {}", plan.project);
         let id = self.start_terminal(title, &repo, Some(program), Some((plan.project.clone(), None)), cx);
         if let Some(session) = self.terminals.iter().find(|t| Some(t.read(cx).id) == id) {
@@ -135,7 +136,7 @@ impl KartaroApp {
         let running: Vec<i64> =
             self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()).filter_map(|t| t.plan).collect();
         // Before the plans fail, so that "Continue" shows with the failure.
-        for s in self.svc.unfinished_sessions().unwrap_or_default() {
+        for s in self.svc.unfinished_sessions().or_log("read.unfinished_sessions").unwrap_or_default() {
             if matches!(s.owner, SessionOwner::Plan(id) if !running.contains(&id)) {
                 self.write(cx, |svc| session::finish(svc, &Stores::from_env(), &s, None));
             }
@@ -153,7 +154,7 @@ impl KartaroApp {
 
     /// Reads the open plans. A new draft sends a notification.
     pub(in crate::app) fn reload_plans(&mut self) {
-        let Ok(plans) = self.svc.open_plans() else { return };
+        let Some(plans) = self.svc.open_plans().or_log("read.open_plans") else { return };
         let revisions: HashMap<i64, i64> = plans.iter().map(|p| (p.id, p.revision)).collect();
         if let Some(old) = self.plan_revisions.replace(revisions)
             && self.config.gui.notifications
@@ -167,7 +168,9 @@ impl KartaroApp {
         }
         self.plans = plans;
         self.project_plans = match self.scope {
-            Some(super::Scope::Project(id)) => self.svc.project_plans(id).unwrap_or_default(),
+            Some(super::Scope::Project(id)) => {
+                self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default()
+            }
             _ => Vec::new(),
         };
     }

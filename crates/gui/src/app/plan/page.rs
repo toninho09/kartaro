@@ -9,6 +9,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::journal::OrLog;
 use kartaro_core::plan::{Change, stages};
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::{Actor, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status, plan};
@@ -137,7 +138,11 @@ impl KartaroApp {
             card_subs: Vec::new(),
             _plan_subs: [notes_sub, summary_sub],
             status: Status::Todo,
-            starts_agents: self.svc.workflow(&plan.project).is_ok_and(|wf| wf.rule(RuleKind::Work).enabled),
+            starts_agents: self
+                .svc
+                .workflow(&plan.project)
+                .or_log("read.workflow")
+                .is_some_and(|wf| wf.rule(RuleKind::Work).enabled),
             seen: 0,
             confirm_discard: false,
             focus: cx.focus_handle(),
@@ -576,7 +581,7 @@ impl KartaroApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("Plan for {}", plan.project)),
             )
-            .child(badge(state, color))
+            .child(badge(state, color, cx))
             .child(div().flex_1())
             .child(
                 Button::new("plan-page-discard")
@@ -746,7 +751,7 @@ impl KartaroApp {
                     .min_w_0()
                     .line_clamp(2)
                     .text_xs()
-                    .text_color(theme::question_color())
+                    .text_color(theme::text_color(theme::question_color(), cx))
                     .child(hints.join(" ")),
             )
             .child(
@@ -808,7 +813,7 @@ fn text_area(
 }
 
 /// A small rounded text on a tint of its color.
-pub(super) fn badge(text: impl Into<gpui::SharedString>, color: Hsla) -> gpui::Div {
+pub(super) fn badge(text: impl Into<gpui::SharedString>, color: Hsla, cx: &gpui::App) -> gpui::Div {
     div()
         .flex_none()
         .px_1p5()
@@ -816,7 +821,7 @@ pub(super) fn badge(text: impl Into<gpui::SharedString>, color: Hsla) -> gpui::D
         .bg(color.opacity(0.14))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(color)
+        .text_color(theme::text_color(color, cx))
         .child(text.into())
 }
 

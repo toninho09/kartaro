@@ -11,13 +11,14 @@ use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
+use kartaro_core::journal::OrLog;
 use kartaro_core::{
     Actor, AgentChoice, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow, merge,
 };
 
 use super::budget::Limit;
 use super::workflow_flow::{stage_icon, stage_name};
-use super::{choice, hint, page, rows, setting_block, settings_group};
+use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::merge::option_menu;
 use crate::app::{AgentMenu, AgentPicked, AgentPicker, KartaroApp};
 use crate::theme;
@@ -90,9 +91,9 @@ impl KartaroApp {
     /// Reads the workflow of the edited project.
     pub(in crate::app) fn reload_workflow(&mut self) {
         let key = self.edited_project().map(|p| p.key.clone());
-        let saved = key.as_ref().and_then(|key| self.svc.workflow(key).ok()).unwrap_or_default();
+        let saved = key.as_ref().and_then(|key| self.svc.workflow(key).or_log("read.workflow")).unwrap_or_default();
         self.workflow_form.saved = saved;
-        let cards = key.and_then(|key| self.svc.count_route_cards(&key).ok());
+        let cards = key.and_then(|key| self.svc.count_route_cards(&key).or_log("read.count_route_cards"));
         self.workflow_form.route_cards = cards.unwrap_or_default();
     }
 
@@ -100,7 +101,7 @@ impl KartaroApp {
     pub(in crate::app) fn refresh_workflow_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reload_workflow();
         let key = self.edited_project().map(|p| p.key.clone());
-        let repo = key.and_then(|key| self.svc.repo_path(&key).ok().flatten());
+        let repo = key.and_then(|key| self.svc.repo_path(&key).or_log("read.repo_path").flatten());
         let form = &mut self.workflow_form;
         form.branches = repo.map(|repo| merge::targets(&repo)).unwrap_or_default();
         form.confirm = None;
@@ -337,13 +338,28 @@ impl KartaroApp {
         };
         let mut items = Vec::new();
 
-        let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
-        let project = self.edited_project().map(|p| p.key.clone());
-        let picker = &self.workflow_form.stage_picker;
-        picker.update(cx, |p, cx| p.sync(&rule.choice, Some(mode), project.as_deref(), cx));
-        let agent_text =
-            "The profile is an agent that you made in the CLI. It keeps its own model, unless you select one.";
-        items.push(setting_block("Agent", Some(agent_text), picker.clone(), cx));
+        if kind == RuleKind::Changes {
+            let switch = Switch::new("keep-conversation").checked(self.workflow_form.saved.keep_conversation).on_click(
+                cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.change_workflow(|wf| wf.keep_conversation = on, cx);
+                }),
+            );
+            let text = "The agent that did the work gets the changes. Kartaro closes its terminal first. \
+                        Without a conversation to continue, the agent of Author starts a new one.";
+            items.push(setting_row("Continue the conversation", Some(text), switch, cx));
+        }
+
+        // The changes have no agent of their own when they continue the conversation (P-63).
+        if self.workflow_form.saved.agent_rule(kind) == kind {
+            let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
+            let project = self.edited_project().map(|p| p.key.clone());
+            let picker = &self.workflow_form.stage_picker;
+            picker.update(cx, |p, cx| p.sync(&rule.choice, Some(mode), project.as_deref(), cx));
+            let agent_text =
+                "The profile is an agent that you made in the CLI. It keeps its own model, unless you select one.";
+            items.push(setting_block("Agent", Some(agent_text), picker.clone(), cx));
+        }
 
         let modes = [("Terminal", Lucide::SquareTerminal, false), ("Headless", Lucide::FileText, true)];
         let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (label, icon, headless))| {

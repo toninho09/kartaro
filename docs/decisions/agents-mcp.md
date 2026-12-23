@@ -198,3 +198,10 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: The nine default prompts keep each rule of M-26 with fewer words: 5,177 characters before, 4,682 now. A prompt does not explain what the tool descriptions say, for example what a note of `remember` is. A prompt that the user changed does not change.
 - **Reason**: Request of the human (2026-12-22). Each run of an agent pays for its prompt.
+
+## M-32 — The reviewer gets the notes of the other reviews
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: `get_task` of a card with a `review` run that works ends with the review notes of the other cards: the last 30 days, at most 20 notes, 200 characters for each note, 4 KiB together. It also lists the suggestions for the memory that wait or that the human discarded. The instruction is in the reply, not in the default prompt.
+- **Reason**: P-65. A user who changed the prompt of the reviewer gets the function too. The other agents pay no tokens for it.
+- **Consequence**: Kartaro does not know which agent calls (M-23), so another agent that reads the card during the review sees the notes too.

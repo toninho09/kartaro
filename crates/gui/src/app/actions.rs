@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, PathPromptOptions, Window};
 use gpui_component::WindowExt;
+use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{Actor, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
 
 use super::undo::UndoEntry;
@@ -107,7 +108,7 @@ impl KartaroApp {
 
     /// Applies a human field change to a task and records it for Undo.
     pub(super) fn update_human(&mut self, reference: &str, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
-        let before = self.svc.task(reference).ok();
+        let before = journal::found("read.task", self.svc.task(reference));
         let retry = up.clone();
         let result = self.try_write(cx, |svc| svc.update_task(&Actor::Human, reference, retry));
         self.record_human(before, result, up, cx)
@@ -116,7 +117,7 @@ impl KartaroApp {
     /// Adds or removes one tag on a card in one transaction. An edit of the tags of an agent that
     /// starts at the same time is not lost. Undo reverts the tags.
     pub(super) fn toggle_tag_human(&mut self, reference: &str, tag: &str, on: bool, cx: &mut Context<Self>) -> bool {
-        let before = self.svc.task(reference).ok();
+        let before = journal::found("read.task", self.svc.task(reference));
         let result = self.try_write(cx, |svc| svc.toggle_tag(&Actor::Human, reference, tag, on));
         let up = result
             .as_ref()
@@ -152,11 +153,8 @@ impl KartaroApp {
         true
     }
 
+    /// Deletes the open task. The footer asked first (`render_delete_confirm`).
     pub(super) fn delete_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.confirm_delete {
-            self.confirm_delete = true;
-            return cx.notify();
-        }
         self.confirm_delete = false;
         let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
         if self.write(cx, |svc| svc.delete_task(&Actor::Human, &reference)) {
@@ -168,7 +166,9 @@ impl KartaroApp {
     /// project, in other views the cards of the Done column.
     pub(super) fn done_references(&self) -> Vec<String> {
         match self.scope {
-            Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), "status:done", None).unwrap_or_default(),
+            Some(Scope::Project(id)) => {
+                self.svc.list_tasks(Some(id), "status:done", None).or_log("read.list_tasks").unwrap_or_default()
+            }
             _ => self.columns[Status::Done.index()].clone(),
         }
         .into_iter()
@@ -178,7 +178,10 @@ impl KartaroApp {
 
     /// The cards of `references` that still have `status`.
     fn still_in(&self, references: Vec<String>, status: Status) -> Vec<String> {
-        references.into_iter().filter(|r| self.svc.task(r).is_ok_and(|t| t.status == status)).collect()
+        references
+            .into_iter()
+            .filter(|r| journal::found("read.task", self.svc.task(r)).is_some_and(|t| t.status == status))
+            .collect()
     }
 
     /// Moves the confirmed cards of Done to Archived (G-58, G-92).
@@ -274,7 +277,7 @@ impl KartaroApp {
     /// Moves a task to `status`. With `before`, the task goes above that row of the column.
     pub(super) fn move_task(&mut self, reference: &str, status: Status, before: Option<usize>, cx: &mut Context<Self>) {
         let anchor = match before {
-            Some(row) => match self.svc.task(reference).ok().map(|t| t.project_id) {
+            Some(row) => match journal::found("read.task", self.svc.task(reference)).map(|t| t.project_id) {
                 Some(project) => match anchor_before(&self.columns[status.index()], reference, project, row) {
                     Ok(anchor) => anchor,
                     Err(()) => return,
@@ -360,7 +363,7 @@ impl KartaroApp {
         write: impl FnOnce(&mut Service) -> Result<Task, kartaro_core::Error>,
     ) -> bool {
         let r = reference.to_string();
-        let previous = self.svc.task(reference).ok();
+        let previous = journal::found("read.task", self.svc.task(reference));
         let from_review = previous.as_ref().is_some_and(|b| b.status == Status::Review);
         let ok = self.write(cx, write);
         if ok

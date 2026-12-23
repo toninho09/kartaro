@@ -1,10 +1,7 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
 
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, OperatingSystem, SharedString, Subscription,
-    Window, div,
-};
+use gpui::{AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -60,8 +57,11 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["/"], desc: "Focus the search box" },
             HelpRow { keys: &["m"], desc: "Palette with \"Move to …\" commands" },
             HelpRow { keys: &["i"], desc: "Show \"Waiting for me\"" },
+            HelpRow { keys: &["r"], desc: "Show \"To review\"" },
             HelpRow { keys: &["u"], desc: "Show \"My tasks\"" },
             HelpRow { keys: &["a"], desc: "Show \"Agents\"" },
+            HelpRow { keys: &["shift-a"], desc: "Approve the card in Review" },
+            HelpRow { keys: &["shift-r"], desc: "Request changes on the card in Review" },
             HelpRow { keys: &["secondary-z"], desc: "Undo the last change" },
             HelpRow { keys: &["x"], desc: "Select or unselect the focused card" },
             HelpRow { keys: &["?"], desc: "Show this help" },
@@ -71,6 +71,7 @@ const HELP: &[HelpSection] = &[
         title: "Task dialog",
         rows: &[
             HelpRow { keys: &["j", "k", "up", "down"], desc: "Next or previous card of the same column" },
+            HelpRow { keys: &["shift-a", "shift-r"], desc: "Approve, or request changes (card in Review)" },
             HelpRow { keys: &["escape"], desc: "Close the dialog" },
         ],
     },
@@ -109,7 +110,7 @@ fn kbd(key: &'static str) -> Kbd {
         Kbd::label(key)
     } else {
         // `secondary` is cmd on macOS and ctrl on Linux.
-        let os = if cfg!(target_os = "macos") { OperatingSystem::Mac } else { OperatingSystem::Linux };
+        let os = crate::platform::OS;
         match Keystroke::parse_with_os(key, os) {
             Ok(stroke) => Kbd::new(stroke),
             Err(_) => Kbd::label(key),
@@ -247,6 +248,7 @@ impl KartaroApp {
         self.confirm_delete = false;
         self.group_edit = None;
         self.merge_form = None;
+        self.queue_form = None;
         self.goal_form = None;
         self.schedule_form = None;
         self.delete_project = None;
@@ -614,6 +616,9 @@ impl KartaroApp {
         if let Some(p) = self.edited_project() {
             let (limit, command, timeout) =
                 (p.wip_limit.to_string(), p.check_command.clone(), p.check_timeout_s.to_string());
+            let (setup, setup_timeout) = (p.setup_command.clone(), p.setup_timeout_s.to_string());
+            self.setup_command_input.update(cx, |s, cx| s.set_value(setup, window, cx));
+            self.setup_timeout_input.update(cx, |s, cx| s.set_value(setup_timeout, window, cx));
             self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
             self.check_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
             self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
@@ -629,6 +634,9 @@ impl KartaroApp {
         }
         if self.settings_page == super::settings::SettingsPage::Storage {
             self.refresh_storage(cx);
+        }
+        if self.settings_page == super::settings::SettingsPage::Log {
+            self.watch_log(cx);
         }
         self.shortcut_recording = false;
         let spec = DialogSpec {
@@ -872,7 +880,11 @@ impl KartaroApp {
                 key,
             ))
             .child(folder)
-            .children(self.project_error.clone().map(|e| div().text_sm().text_color(theme.danger).child(e)))
+            .children(
+                self.project_error
+                    .clone()
+                    .map(|e| div().text_sm().text_color(crate::theme::text_color(theme.danger, cx)).child(e)),
+            )
             .child(
                 h_flex()
                     .gap_2()

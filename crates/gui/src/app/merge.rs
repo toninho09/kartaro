@@ -14,9 +14,12 @@ use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::check::CheckOutcome;
+use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
-use kartaro_core::{Actor, CardBranch, Concurrency, RuleKind, Service, Status, TaskUpdate, db};
+use kartaro_core::{
+    Actor, CardBranch, Concurrency, MergeOrder, RuleKind, Service, Status, TaskUpdate, db, parse_reference,
+};
 
 use super::dialogs::{DialogSpec, PendingDiscard};
 use super::{KartaroApp, section_label};
@@ -99,16 +102,17 @@ pub(super) fn option_menu(
         .into_any_element()
 }
 
-fn count(n: usize, one: &str) -> String {
+pub(super) fn count(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
 
 impl KartaroApp {
     /// "Approve" of a card: a card with a branch opens the merge dialog, another card goes to Done.
     pub(super) fn approve(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(task) = self.svc.task(reference) else { return };
+        let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
         // Read the branch again: the board can be older than the database.
-        let branch = self.svc.review_branches().ok().and_then(|mut list| list.remove(&task.id));
+        let branch =
+            self.svc.review_branches().or_log("read.review_branches").and_then(|mut list| list.remove(&task.id));
         if branch.is_none() {
             // The approval closes the task dialog, so edited fields ask first.
             if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
@@ -122,16 +126,24 @@ impl KartaroApp {
     }
 
     pub(super) fn open_merge(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(task) = self.svc.task(reference) else { return };
-        let Some(card) = self.svc.review_branches().ok().and_then(|mut list| list.remove(&task.id)) else { return };
+        let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
+        let Some(card) =
+            self.svc.review_branches().or_log("read.review_branches").and_then(|mut list| list.remove(&task.id))
+        else {
+            return;
+        };
         let project = task.project.clone();
-        let Ok(Some(repo)) = self.svc.repo_path(&project) else {
+        let Some(Some(repo)) = self.svc.repo_path(&project).or_log("read.repo_path") else {
             return self.error("The repository folder does not exist.", cx);
         };
-        let prefs = self.svc.merge_prefs(&project).unwrap_or_default();
-        let wf = self.svc.workflow(&project).unwrap_or_default();
-        let checks = self.svc.check_for_merge(reference).is_ok_and(|(check, _)| check.is_some());
-        let message = format!("{} ({reference})", task.title);
+        let prefs = self.svc.merge_prefs(&project).or_log("read.merge_prefs").unwrap_or_default();
+        let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
+        let checks = self
+            .svc
+            .check_for_merge(reference)
+            .or_log("read.check_for_merge")
+            .is_some_and(|(check, _)| check.is_some());
+        let message = merge::message(&task.title, reference);
         let message = cx.new(|cx| InputState::new(window, cx).default_value(message));
         let spec = DialogSpec {
             width: MERGE_W,
@@ -175,11 +187,7 @@ impl KartaroApp {
             let (targets, current, new_folder) = work.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(form) = this.merge_form.as_mut().filter(|f| Arc::ptr_eq(&f.stop, &stop)) else { return };
-                form.target = Some(prefs.target)
-                    .filter(|t| targets.contains(t))
-                    .or_else(|| current.clone().filter(|t| targets.contains(t)))
-                    .or_else(|| targets.first().cloned())
-                    .unwrap_or_default();
+                form.target = merge::default_target(&targets, &prefs.target, current.clone());
                 form.targets = targets;
                 form.new_folder = new_folder;
                 let base = if wf.base_branch.is_empty() { current } else { Some(wf.base_branch) };
@@ -224,7 +232,8 @@ impl KartaroApp {
         if let Err(e) = self.svc.can_merge(&reference) {
             return self.error(e.to_string(), cx);
         }
-        let (command, passed) = match self.svc.check_for_merge(&reference) {
+        let setup = parse_reference(&reference).and_then(|(key, _)| self.svc.setup_for(key));
+        let (setup, (command, passed)) = match setup.and_then(|s| Ok((s, self.svc.check_for_merge(&reference)?))) {
             Ok(found) => found,
             Err(e) => return self.error(e.to_string(), cx),
         };
@@ -244,6 +253,7 @@ impl KartaroApp {
             kind: form.kind,
             message: form.message.read(cx).value().to_string(),
             check: command,
+            setup,
             passed,
             force,
         };
@@ -252,7 +262,7 @@ impl KartaroApp {
             check(&request.repo, &request.card, &request.target)?;
             // The card can move while the check works.
             let allowed = || Service::open(&db::default_db_path())?.can_merge(&request.reference);
-            merge_check::run(&request, &stop, allowed).map_err(|e| e.to_string())
+            merge_check::run(&request, &|| stop.load(Ordering::Relaxed), allowed).map_err(|e| e.to_string())
         });
         // Shows the seconds of the check.
         cx.spawn(async move |this, cx| {
@@ -331,6 +341,24 @@ impl KartaroApp {
                 form.busy = false;
             }
             self.preview_merge(cx);
+        }
+    }
+
+    /// Adds the card to the merge queue (P-67) and closes the dialog.
+    fn queue_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = &self.merge_form else { return };
+        let Some(Ok(preview)) = &form.preview else { return };
+        let order = MergeOrder {
+            target: form.target.clone(),
+            kind: form.kind,
+            message: form.message.read(cx).value().to_string(),
+            delete_branch: form.delete_branch,
+            branch_commit: preview.branch_commit.clone(),
+        };
+        let reference = form.reference.clone();
+        if self.write(cx, |svc| svc.queue_merge(&Actor::Human, &reference, &order)) {
+            self.notice(format!("Added {reference} to the merge queue"), cx);
+            window.close_dialog(cx);
         }
     }
 
@@ -524,6 +552,15 @@ impl KartaroApp {
                 .disabled(!ready || busy)
                 .on_click(cx.listener(|this, _, window, cx| this.run_merge(false, window, cx)))
         };
+        let queue = (!conflict && !failed && !busy).then(|| {
+            Button::new("merge-queue")
+                .label("Add to queue")
+                .tooltip("Kartaro merges it after the cards before it")
+                .outline()
+                .small()
+                .disabled(!ready)
+                .on_click(cx.listener(|this, _, window, cx| this.queue_card(window, cx)))
+        });
         let anyway = failed.then(|| {
             Button::new("merge-anyway")
                 .label("Merge anyway")
@@ -572,6 +609,7 @@ impl KartaroApp {
                     .child(cancel)
                     .children(stop)
                     .children(anyway)
+                    .children(queue)
                     .child(main),
             )
             .into_any_element()
@@ -590,8 +628,5 @@ impl KartaroApp {
 
 /// The preview, or why the branch cannot merge now.
 fn check(repo: &std::path::Path, card: &CardBranch, target: &str) -> Result<Preview, String> {
-    if card.folder.as_ref().is_some_and(|f| f.is_dir() && merge::has_changes(f)) {
-        return Err("The worktree has changes with no commit. Commit or delete them first.".into());
-    }
-    merge::preview(repo, &card.branch, target).map_err(|e| e.to_string())
+    merge::preview_card(repo, card, target).map_err(|e| e.to_string())
 }

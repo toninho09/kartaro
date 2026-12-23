@@ -1,6 +1,6 @@
 # MCP server
 
-Code: `crates/mcp/src/lib.rs` (tools), `crates/mcp/src/format.rs` (text replies), `crates/mcp/src/output.rs` (structured content), `crates/mcp/src/schema.rs` (small schemas).
+Code: `crates/mcp/src/lib.rs` (tools), `crates/mcp/src/args.rs` (arguments), `crates/mcp/src/format.rs` (text replies), `crates/mcp/src/output.rs` (structured content), `crates/mcp/src/schema.rs` (small schemas).
 
 ## Start
 
@@ -30,7 +30,7 @@ The handshake sends these instructions to the agent:
 | `focus` | — | `the human is looking at <id>` when the human has a task dialog open in the GUI, or `no card open` (GUI closed, no socket or no card dialog). A selected card on the board does not count. |
 | `next_task` | `project?`, `query?` | Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit. |
 | `list_tasks` | `query?`, `project?`, `limit?` (default 200, minimum 1) | One line per task, up to `limit` lines. `limit: 0` gives `limit must be 1 or more`. When the reply cuts the list, the last line is `... <N> more; add a query`. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
-| `get_task` | `id` | Full task with description, attachments and comments. The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43). A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`. An answer comment shows the value of each question. |
+| `get_task` | `id` | Full task with description, attachments and comments. The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43). During a review, it ends with the review notes of the other cards (M-32). A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`. An answer comment shows the value of each question. |
 | `remember` | `note`, `project?` | `the note waits for the human in <key>`. Suggests a note for the memory of the project (P-43, M-27). |
 | `get_memory` | `project?` | The accepted notes of the project, or `the memory of <key> is empty`. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `parent?`, `project?` | The new task line. `parent` makes the task a subtask, for example `api#3` (P-30). |
@@ -140,7 +140,7 @@ Each tool declares an `outputSchema`. Each reply has two forms of the same data 
 | `list_projects` | `projects`: `key`, `name`, `open`, `repos`, `current?` |
 | `focus` | `id?` |
 | `list_tasks` | `tasks` (task lines), `more?` |
-| `get_task`, `next_task` | `task?` (full task), `memory?`, `message?` (why there is no task) |
+| `get_task`, `next_task` | `task?` (full task), `memory?`, `review_history?` (`notes`, `suggested_before?`, `message`), `message?` (why there is no task) |
 | `create_task`, `update_task`, `review_task` | `task` (task line) |
 | `get_memory` | `project`, `notes`, `message?` |
 | `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `tasks`, `unsent_changes?` |
@@ -172,7 +172,7 @@ Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(rea
 
 `get_task` lists the subtasks of a parent in a `subtasks:` block, one line each: `- api#7 [doing] Write the token table`.
 
-Full task (`get_task`, `next_task`): the task line, the creator and age, a line `in <status> for <age>` for the time in the current column, a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](business-rules.md#12-lease-signal-of-the-agent)), a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`), the description, the steps, then one line per comment. The `changes:` block is absent when the task has no changes. The steps block has the form `steps:` with `- [ ] text` for an open step and `- [x] text` for a done step. It is absent when the task has no steps.
+Full task (`get_task`, `next_task`): the task line, the creator and age, a line `in <status> for <age>` for the time in the current column, a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](business-rules/tasks.md#12-lease-signal-of-the-agent)), a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`), the description, the steps, then one line per comment. The `changes:` block is absent when the task has no changes. The steps block has the form `steps:` with `- [ ] text` for an open step and `- [x] text` for a done step. It is absent when the task has no steps.
 
 Each comment line starts with `#<comment id>`: `- #12 claude 3h ago: note text`. An edited comment shows `(edited)` after the age: `- #12 claude 3h ago (edited): note text`. A question or answer comment has `QUESTION` or `ANSWER` after the age. A question comment lists its questions with `[options: ...]`. An answer comment lists the value of each question, in the format of the reply of `ask_human`:
 

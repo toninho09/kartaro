@@ -53,6 +53,15 @@ On Arch Linux, put the `PKGBUILD` of the release in an empty folder and run `mak
 
 The binary needs a Vulkan driver and the libraries `libxkbcommon-x11`, `libxcb`, `fontconfig` and `libwayland-client`. Most desktops have them.
 
+### Windows (experimental)
+
+The next release has a `.zip` file for Windows x86_64. Extract it and run `kartaro.exe`. The file has no signature, so Windows can show a warning at the first start. You can also build Kartaro from source.
+
+- Install [Git for Windows](https://git-scm.com/download/win). Kartaro runs the agents and the check commands in its Git Bash.
+- To use PowerShell, install PowerShell 7.3 or later and select it in Settings → Agents → **Shell**. Windows PowerShell 5.1 is not sufficient. The check command of each project must then work in PowerShell.
+- `kartaro doctor` tells when the selected shell does not exist.
+- "Stop" ends an agent at once. The agent has no time to save its work.
+
 ### From source
 
 1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`, because GPUI 0.3 needs Rust 1.101; rustup installs it at the first command.
@@ -135,7 +144,7 @@ The agent does this:
 
 You see this on the board:
 
-1. The card in `Doing` with the avatar of the owner and the age in the column, for example `3h`.
+1. The card in `Doing` with the mark of the owner and the age in the column, for example `3h`.
 2. A dot on the card: an agent changed it and you did not see the change.
 3. A clock icon before the age: the lease expired. The owner agent gave no signal for 2 hours. The tooltip is `No signal from <owner> for <age>`. An expired lease is only a warning: the claim does not expire.
 4. The bell in the header: the activity of the agents. The filter "Needs action" shows the cards in `Awaiting human` and `Review`.
@@ -200,7 +209,7 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 6. To use another agent or a cheaper model for some cards, add a row in "Agents by card", for example the tag `docs`. For one card, use "Agent" in the card.
    To send the reviews to an agent that you made in the CLI, for example the agent `review` of OpenCode: click "Reviewer", select "OpenCode", then select `review` in "Profile". This agent needs permission for the tools of Kartaro. In OpenCode, give it the mode `primary` or `all`.
    Settings → Agents → "Defaults" has the agent, the model and the effort for the plans, the workflows and "Run agent" when you select nothing else.
-7. When you approve a card with a branch, select the target and the type of merge. With a conflict, nothing changes, and you can send the card back to the agent.
+7. When you approve a card with a branch, select the target and the type of merge. To merge many cards, select them and click "Merge": Kartaro merges them one after the other. With a conflict, nothing changes, and you can send the card back to the agent.
 
 To change the text that the agents get, for all the projects, open Settings → Prompts.
 
@@ -217,6 +226,7 @@ To do work at set times, open the tab "Schedules" of a project and click "New sc
 | Agents can finish (default off) | Settings → Project, the palette, or `kartaro project agents-can-finish <key> on\|off` | Agents can move a card to `Done` or `Archived`. Off, the agent gets `agents cannot finish tasks in project '<key>'; use status review`. |
 | Pause the agents | The pause button of the header, or the palette | `next_task` gives `project '<key>' is paused by the human; no task`. The changes, the questions and the comments on a card continue. |
 | Check command | Settings → Project, or `kartaro project check <key> "<command>"` | An agent move to `Review` must pass the command. |
+| Setup command | Settings → Project, or `kartaro project setup <key> "<command>"` | Prepares each new worktree before the agent starts, for example `cp "$KARTARO_REPO/.env" . && npm ci`. |
 | WIP limit for `Doing` | Settings → Project | At the limit, the header of `Doing` turns amber and `next_task` gives `project '<key>' is at its WIP limit (<doing>/<limit>)`. |
 | Release a task | "Release" next to the owner, or the palette | The card goes to `Todo` and the owner clears. |
 | Human only | The switch in the task dialog, or the palette | An agent gets `<id> is for humans only`. |
@@ -250,7 +260,7 @@ What an agent cannot do:
 | Follow the board in a script | `kartaro watch --json` prints one event per line. |
 | Bring back an old state of the board | Kartaro copies the database one time each day and keeps 7 copies. `kartaro restore` lists them. `kartaro restore <name>` puts one back. The attached files are not in the copies. |
 | Export | `kartaro export --md` prints all the tasks as Markdown. |
-| See the keys | Press `?`. The list is in [gui.md, Keyboard](gui.md#keyboard). |
+| See the keys | Press `?`. The list is in [gui.md, Keyboard](gui/input.md#keyboard). |
 
 ## 10. Troubleshoot
 

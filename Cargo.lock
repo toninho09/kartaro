@@ -3566,7 +3566,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3578,20 +3578,24 @@ dependencies = [
 
 [[package]]
 name = "kartaro-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "dunce",
  "jiff 1.1.1",
  "rusqlite",
  "rustix",
  "serde",
  "serde_json",
+ "sysinfo 0.40.5",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
+ "uds_windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "kartaro-gui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -3608,12 +3612,15 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 
 [[package]]
 name = "kartaro-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "jiff 1.1.1",
@@ -4550,6 +4557,16 @@ dependencies = [
  "block2 0.6.2",
  "libc",
  "objc2 0.6.5",
+ "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-io-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
+dependencies = [
+ "libc",
  "objc2-core-foundation",
 ]
 
@@ -6664,6 +6681,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sysinfo"
+version = "0.40.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ebe31c61260d7bc4bfc204a2d096c428a4c9ef59ca48bfa693d17fec4f129ad"
+dependencies = [
+ "libc",
+ "memchr",
+ "ntapi",
+ "objc2-core-foundation",
+ "objc2-io-kit",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "system-configuration"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8758,7 +8789,7 @@ dependencies = [
  "anyhow",
  "log",
  "rand 0.8.8",
- "sysinfo",
+ "sysinfo 0.31.4",
  "windows 0.61.3",
  "windows-capture",
  "x11",

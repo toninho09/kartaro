@@ -29,11 +29,12 @@ fn repo(name: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("kartaro-merge-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("repo")).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = platform::real_path(&dir).unwrap();
     let repo = dir.join("repo");
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["config", "user.email", "a@b.c"]);
     git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["config", "core.autocrlf", "false"]);
     commit(&repo, "a", "one\n");
     (dir, repo)
 }
@@ -47,8 +48,8 @@ fn project(dir: &Path, repo: &Path, base: &str) -> (Service, dispatch::Dispatche
     let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: base.into(), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
     s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
-    let mut d = dispatch::Dispatcher::new(dir.to_path_buf(), "/usr/bin/true".into(), true, None);
-    let (run, _) = d.tick(&mut s, &config::Config::default()).unwrap().remove(0);
+    let mut d = dispatch::Dispatcher::new(dir.to_path_buf(), platform::posix_program("true"), true, None);
+    let (run, _) = d.tick(&mut s, &config::Config::default()).started.remove(0);
     let folder = PathBuf::from(run.folder.unwrap());
     let b = NewTask { title: "b".into(), waits_on: vec!["api#1".into()], ..Default::default() };
     s.create_task(&Actor::Human, "api", b).unwrap();
@@ -180,7 +181,7 @@ fn a_squash_finishes_the_card_and_starts_the_next() {
 
     // The branch is not in the history of `main`, but the saved merge is.
     assert_eq!(blocked(&s), None);
-    let started = d.tick(&mut s, &config::Config::default()).unwrap();
+    let started = d.tick(&mut s, &config::Config::default()).started;
     assert_eq!(started[0].0.reference, "api#2");
     assert!(!folder.exists());
     assert!(merge::branch_commit(&repo, "kartaro/api-1").is_none());
@@ -206,7 +207,7 @@ fn the_base_branch_decides_where_the_code_must_be() {
     // A new commit after the merge keeps the branch.
     commit(&folder, "a", "three\n");
     assert_eq!(blocked(&s).as_deref(), Some("merge kartaro/api-1 first"));
-    assert!(d.tick(&mut s, &config::Config::default()).unwrap().is_empty());
+    assert!(d.tick(&mut s, &config::Config::default()).started.is_empty());
     assert!(!folder.exists());
     assert!(merge::branch_commit(&repo, "kartaro/api-1").is_some());
     assert!(s.old_branches().unwrap().is_empty());
@@ -236,6 +237,7 @@ fn request(dir: &Path, repo: &Path, folder: Option<PathBuf>, command: &str) -> m
         kind: MergeKind::Squash,
         message: "m".into(),
         check: Some((command.into(), std::time::Duration::from_secs(20))),
+        setup: None,
         passed: None,
         force: false,
     }
@@ -252,7 +254,7 @@ fn pair(name: &str) -> (PathBuf, PathBuf, PathBuf) {
 }
 
 fn run_merge(r: &merge_check::Request) -> Result<merge_check::Outcome, Error> {
-    merge_check::run(r, &AtomicBool::new(false), || Ok(()))
+    merge_check::run(r, &|| false, || Ok(()))
 }
 
 #[test]
@@ -278,7 +280,7 @@ fn the_check_of_the_merged_code_stops_a_merge() {
     // The card moved during the check.
     r.check = Some(("true".into(), std::time::Duration::from_secs(20)));
     let moved = || Err(Error::Invalid("moved".into()));
-    assert!(merge_check::run(&r, &AtomicBool::new(false), moved).is_err());
+    assert!(merge_check::run(&r, &|| false, moved).is_err());
     assert_eq!(git(&repo, &["rev-parse", "main"]), before);
 
     r.check = Some((CHECK.into(), std::time::Duration::from_secs(20)));
@@ -296,7 +298,8 @@ fn a_target_that_moves_during_the_check_is_checked_again() {
         "echo x >> {0}/count; [ -f {0}/moved ] || {{ touch {0}/moved; cd {1} && git commit -q --allow-empty -m new; }}",
         dir.display(),
         repo.display()
-    );
+    )
+    .replace('\\', "/");
     let r = request(&dir, &repo, Some(tree.clone()), &command);
     let Outcome::Merged(m) = run_merge(&r).unwrap() else { panic!("the second check passes") };
     assert_eq!(m.check, MergeCheck::Passed);
@@ -307,7 +310,7 @@ fn a_target_that_moves_during_the_check_is_checked_again() {
     assert_eq!(std::fs::read_to_string(dir.join("count")).unwrap(), "x\nx\n");
     // A target that always moves gives an error.
     commit(&tree, "more", "1");
-    let command = format!("cd {} && git commit -q --allow-empty -m new", repo.display());
+    let command = format!("cd {} && git commit -q --allow-empty -m new", repo.display()).replace('\\', "/");
     let e = run_merge(&request(&dir, &repo, Some(tree), &command)).unwrap_err().to_string();
     assert!(e.contains("changed during the check"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -320,7 +323,7 @@ fn a_stop_and_a_crash_restore_the_worktree() {
     let r = request(&dir, &repo, Some(tree.clone()), "touch built; sleep 30");
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
-        let work = s.spawn(|| merge_check::run(&r, &stop, || Ok(())));
+        let work = s.spawn(|| merge_check::run(&r, &|| stop.load(std::sync::atomic::Ordering::Relaxed), || Ok(())));
         while !tree.join("built").exists() {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -339,8 +342,8 @@ fn a_stop_and_a_crash_restore_the_worktree() {
     let state = format!("{}\n{}\nwork", repo.display(), tree.display());
     std::fs::write(dir.join("merges/api-1.lock"), state).unwrap();
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
-    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
-    d.tick(&mut s, &config::Config::default()).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    assert!(d.tick(&mut s, &config::Config::default()).errors.is_empty());
     assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
     assert!(git(&repo, &["stash", "list"]).contains("changes during the check of a merge"));
     assert_eq!(std::fs::read_to_string(dir.join("merges/api-1.lock")).unwrap(), "");
@@ -392,7 +395,7 @@ fn the_old_changes_of_a_check_go_away() {
     s.link_repo("api", "path:/nowhere", Some(&repo)).unwrap();
     let mut tick = |days| {
         let config = config::Config { merge_stash_days: days, ..Default::default() };
-        dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None).tick(&mut s, &config).unwrap();
+        dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None).tick(&mut s, &config);
         git(&repo, &["stash", "list", "--format=%gs"]).lines().count()
     };
     assert_eq!(tick(0), 4, "0 keeps all the entries");
@@ -411,9 +414,9 @@ fn cards_that_change_the_same_files_have_a_conflict() {
     let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
     let c = s.create_task(&Actor::Human, "api", NewTask { title: "c".into(), ..Default::default() }).unwrap();
-    let mut d = dispatch::Dispatcher::new(dir.clone(), "/usr/bin/true".into(), true, None);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
     let config = config::Config::default();
-    let run = d.tick(&mut s, &config).unwrap().into_iter().find(|(r, _)| r.task_id == c.id).unwrap().0;
+    let run = d.tick(&mut s, &config).started.into_iter().find(|(r, _)| r.task_id == c.id).unwrap().0;
     let second = PathBuf::from(run.folder.unwrap());
     for r in ["api#1", "api#3"] {
         let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
@@ -448,5 +451,200 @@ fn cards_that_change_the_same_files_have_a_conflict() {
     assert!(look(&s).is_empty());
     let many = conflicts::Conflict { reference: "api#9".into(), files: vec!["f".into(); 5], real: true };
     assert_eq!(many.text(), "Conflicts with api#9: f, f, f and 2 more");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The temporary folder of a check has no build files, so the setup runs there too (P-64).
+#[test]
+fn the_setup_runs_in_the_temporary_folder_of_a_check() {
+    let (dir, repo, _) = pair("merge-setup");
+    let limit = std::time::Duration::from_secs(20);
+    let mut r = request(&dir, &repo, None, "test -f ready");
+    r.setup = Some(("exit 4".into(), limit));
+    let before = git(&repo, &["rev-parse", "main"]);
+    assert!(run_merge(&r).unwrap_err().to_string().starts_with("setup failed (exit 4"));
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+    r.setup = Some(("touch ready".into(), limit));
+    assert!(matches!(run_merge(&r).unwrap(), Outcome::Merged(_)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn order(repo: &Path, card: i64) -> MergeOrder {
+    MergeOrder {
+        target: "main".into(),
+        kind: MergeKind::Merge,
+        message: format!("card {card}"),
+        delete_branch: true,
+        branch_commit: merge::branch_commit(repo, &format!("kartaro/api-{card}")).unwrap(),
+    }
+}
+
+/// A project with `n` cards in review. The branch of card `i` adds the file `f<i>`.
+fn queue_of(name: &str, n: i64) -> (PathBuf, PathBuf, Service, dispatch::Dispatcher) {
+    let (dir, repo) = repo(name);
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let wf = Workflow { work, concurrency: Concurrency::Worktree, max_parallel: 9, ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    for i in 1..=n {
+        s.create_task(&Actor::Human, "api", NewTask { title: format!("t{i}"), ..Default::default() }).unwrap();
+    }
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    d.tick(&mut s, &config::Config::default());
+    for i in 1..=n {
+        commit(&dir.join(format!("worktrees/api-{i}")), &format!("f{i}"), "x\n");
+        let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+        s.update_task(&Actor::Human, &format!("api#{i}"), up).unwrap();
+    }
+    s.settle_runs(|_| false).unwrap();
+    (dir, repo, s, d)
+}
+
+fn status(s: &Service, card: i64) -> Status {
+    s.task(&format!("api#{card}")).unwrap().status
+}
+
+/// The queue merges one card after the other. A card that does not fit goes back to `todo` (P-67).
+#[test]
+fn the_queue_merges_the_cards_in_order() {
+    let (dir, repo, mut s, _d) = queue_of("queue", 4);
+    // Card 2 changes the same file as card 1. The cards 1 and 3 pass alone and fail together.
+    commit(&dir.join("worktrees/api-2"), "f1", "other\n");
+    s.set_check(&Actor::Human, "api", "if [ -f f1 ] && [ -f f3 ]; then echo both; exit 7; fi", 20).unwrap();
+    let agent = Actor::Agent("claude".into());
+    assert!(s.queue_merge(&agent, "api#1", &order(&repo, 1)).is_err());
+    assert!(s.unqueue_merge(&agent, "api#1").is_err());
+    let empty = MergeOrder { message: " ".into(), ..order(&repo, 1) };
+    assert!(s.queue_merge(&Actor::Human, "api#1", &empty).is_err());
+    for i in 1..=4 {
+        s.queue_merge(&Actor::Human, &format!("api#{i}"), &order(&repo, i)).unwrap();
+    }
+    let names: Vec<_> = s.merge_queue().unwrap().into_iter().map(|q| q.reference).collect();
+    assert_eq!(names, ["api#1", "api#2", "api#3", "api#4"]);
+    let from = s.last_seq().unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!([1, 2, 3, 4].map(|i| status(&s, i)), [Status::Done, Status::Todo, Status::Todo, Status::Done]);
+    assert!(s.merge_queue().unwrap().is_empty());
+    assert!(repo.join("f1").exists() && repo.join("f4").exists() && !repo.join("f3").exists());
+    let comments = |r: &str| s.task_detail(r).unwrap().comment_list.pop().unwrap().body;
+    assert!(comments("api#2").contains("has a conflict with `main`"));
+    assert!(comments("api#3").contains("both"));
+    let changes = s.task_detail("api#2").unwrap().changes;
+    assert!(changes.iter().any(|c| c.field == "merge" && c.new_value == "not merged: conflict with main"));
+    let events = s.events_since(from).unwrap().unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "merge.failed").count(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An approval is for one code and one stay in `review` (P-67).
+#[test]
+fn the_queue_does_not_merge_code_that_nobody_approved() {
+    let (dir, repo, mut s, mut d) = queue_of("queue-old", 3);
+    for i in 1..=3 {
+        s.queue_merge(&Actor::Human, &format!("api#{i}"), &order(&repo, i)).unwrap();
+    }
+    commit(&dir.join("worktrees/api-1"), "late", "x");
+    std::fs::write(dir.join("worktrees/api-2/dirty"), "x").unwrap();
+    let to = |status| TaskUpdate { status: Some(status), ..Default::default() };
+    s.update_task(&Actor::Human, "api#3", to(Status::Todo)).unwrap();
+    s.update_task(&Actor::Human, "api#3", to(Status::Review)).unwrap();
+    assert_eq!(s.merge_queue().unwrap().len(), 2, "the old approval of api#3 is not valid");
+    let before = git(&repo, &["rev-parse", "main"]);
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+    let reasons: Vec<_> = s.merge_queue().unwrap().into_iter().map(|q| q.reason).collect();
+    assert!(reasons[0].contains("changed after the approval"), "{reasons:?}");
+    assert!(reasons[1].contains("changes with no commit"), "{reasons:?}");
+    assert_eq!([1, 2, 3].map(|i| status(&s, i)), [Status::Review; 3]);
+    // The queue does not try these cards again, so the dispatcher has no work for them.
+    assert_eq!(d.tick(&mut s, &config::Config::default()).errors, Vec::<String>::new());
+    // A new approval replaces the old one.
+    s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!(status(&s, 1), Status::Done);
+    s.unqueue_merge(&Actor::Human, "api#2").unwrap();
+    assert!(s.merge_queue().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// "Remove from queue" stops the check. A second process does nothing. A crash after the merge loses nothing.
+#[test]
+fn a_removal_a_second_process_and_a_crash_of_the_queue() {
+    let (dir, repo, mut s, _d) = queue_of("queue-stop", 2);
+    let began = dir.join("began");
+    s.set_check(&Actor::Human, "api", &format!("touch '{}'; sleep 30", began.display()), 60).unwrap();
+    s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).unwrap();
+    let start = std::time::Instant::now();
+    std::thread::scope(|t| {
+        let work = t.spawn(|| {
+            let mut own = Service::open(&dir.join("kartaro.db")).unwrap();
+            dispatch::exec_merges(&mut own, &dir, "api").unwrap();
+        });
+        while !began.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(s.merge_queue().unwrap()[0].working);
+        assert!(s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).is_err());
+        s.queue_merge(&Actor::Human, "api#2", &order(&repo, 2)).unwrap();
+        dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+        assert_eq!(status(&s, 2), Status::Review, "the first process has the queue");
+        s.unqueue_merge(&Actor::Human, "api#2").unwrap();
+        s.unqueue_merge(&Actor::Human, "api#1").unwrap();
+        work.join().unwrap();
+    });
+    assert!(start.elapsed() < std::time::Duration::from_secs(25));
+    assert_eq!(status(&s, 1), Status::Review);
+
+    // The state of a crash between the merge and its save: the code is in `main`, the card is in the queue.
+    s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).unwrap();
+    merge::merge(&repo, "kartaro/api-1", "main", MergeKind::Merge, "m").unwrap();
+    let merged = git(&repo, &["rev-parse", "main"]);
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!((status(&s, 1), git(&repo, &["rev-parse", "main"])), (Status::Done, merged));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The digest has the work of the agents and of the queue, not the moves of the human (P-68).
+#[test]
+fn the_digest_shows_what_happened_in_a_time() {
+    let (dir, repo, mut s, _d) = queue_of("digest", 5);
+    let start = now() - 60;
+    let end = now() + 60;
+    assert!(s.digest(start - 100, start).unwrap().is_empty());
+    let to = |status| TaskUpdate { status: Some(status), ..Default::default() };
+    let agent = Actor::Agent("claude".into());
+    // Card 1 merges in the queue, card 2 has a conflict, the human moves card 3, an agent sends card 4 to review.
+    commit(&dir.join("worktrees/api-2"), "f1", "other\n");
+    for i in 1..=2 {
+        s.queue_merge(&Actor::Human, &format!("api#{i}"), &order(&repo, i)).unwrap();
+    }
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    s.update_task(&Actor::Human, "api#3", to(Status::Done)).unwrap();
+    s.update_task(&Actor::Human, "api#4", to(Status::Todo)).unwrap();
+    s.update_task(&agent, "api#4", to(Status::Doing)).unwrap();
+    let sent = TaskUpdate { code: Some(CodeChange::None), ..to(Status::Review) };
+    s.update_task(&agent, "api#4", sent).unwrap();
+    // The run of card 6 fails.
+    s.create_task(&Actor::Human, "api", NewTask { title: "t6".into(), ..Default::default() }).unwrap();
+    let c = s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == "api#6").unwrap();
+    let run = s.claim_run(&c, &config::Config::default()).unwrap().unwrap();
+    s.end_run(run.id, "exit 1").unwrap();
+    s.settle_runs(|_| false).unwrap();
+
+    let d = s.digest(start, end).unwrap();
+    let refs = |l: &[DigestItem]| l.iter().map(|i| i.reference.clone().unwrap()).collect::<Vec<_>>();
+    assert_eq!(refs(&d.finished), ["api#1"]);
+    assert_eq!(refs(&d.failed), ["api#6", "api#2"]);
+    assert_eq!(d.failed[1].detail, "not merged: conflict with main");
+    assert_eq!(refs(&d.review), ["api#4"]);
+    assert!(d.text().starts_with("1 finished · 2 failed · 1 to review"), "{}", d.text());
+    assert!(s.digest(end, end + 60).unwrap().is_empty());
+    // A solved failure goes away. An archived project is not in the digest.
+    s.update_task(&Actor::Human, "api#2", to(Status::Review)).unwrap();
+    assert_eq!(refs(&s.digest(start, end).unwrap().failed), ["api#6"]);
+    s.archive_project("api", true).unwrap();
+    assert!(s.digest(start, end).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

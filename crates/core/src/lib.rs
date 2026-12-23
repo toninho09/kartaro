@@ -11,11 +11,14 @@ pub mod diff;
 pub mod dispatch;
 pub mod doctor;
 pub mod filter;
+pub mod gui_client;
+pub mod journal;
 pub mod merge;
 pub mod merge_check;
 pub mod model;
 pub mod models;
 pub mod plan;
+pub mod platform;
 pub mod prompts;
 mod quota;
 pub mod repo;
@@ -32,11 +35,12 @@ pub use model::*;
 pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState};
 pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
 pub use service::{
-    CardBranch, CardMerge, CheckCommand, Cleanup, LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES,
-    Note, OldBranch, Service, StorageUse, answer_note,
+    CardBranch, CardMerge, CheckCommand, Cleanup, Digest, DigestItem, LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS,
+    MAX_PENDING_NOTES, MergeOrder, Note, OldBranch, QueuedMerge, ReviewHistory, ReviewNote, Service, StorageUse,
+    answer_note, review_note,
 };
 pub use session::{AgentSession, SessionOwner};
-pub use usage::{AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};
+pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};
 pub use workflow::{
     AgentChoice, COST_RANGE, Candidate, Concurrency, MINUTES_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route,
     Rule, RuleKind, Run, RunState, TOKENS_RANGE, Verdict, Workflow,

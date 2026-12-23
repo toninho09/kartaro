@@ -129,6 +129,7 @@ impl KartaroApp {
         let finish_key = key.clone();
         let wip_key = key.clone();
         let check_key = key.clone();
+        let setup_key = key.clone();
         let agents = rows(
             [
                 setting_row(
@@ -180,6 +181,24 @@ impl KartaroApp {
                             move |this, _, _, cx| {
                                 let key = check_key.clone();
                                 this.save_check(&key, cx);
+                            },
+                        ))),
+                    cx,
+                ),
+                setting_block(
+                    "Setup command",
+                    Some(
+                        "Runs one time in each new worktree, before the agent starts. $KARTARO_REPO is the folder of the repository. A failure stops the run. Empty = no setup. The number is the time limit in seconds.",
+                    ),
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().child(Input::new(&self.setup_command_input)))
+                        .child(div().w(px(64.)).child(Input::new(&self.setup_timeout_input)))
+                        .child(div().text_xs().text_color(muted).child("s"))
+                        .child(Button::new("save-setup").label("Save").outline().small().on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                let key = setup_key.clone();
+                                this.save_setup(&key, cx);
                             },
                         ))),
                     cx,
@@ -354,6 +373,17 @@ impl KartaroApp {
         };
         if self.write(cx, |svc| svc.set_check(&Actor::Human, key, &command, timeout)) {
             self.notice("Saved the check command", cx);
+        }
+    }
+
+    /// Saves the setup command of the worktrees and its time limit (P-64).
+    fn save_setup(&mut self, key: &str, cx: &mut Context<Self>) {
+        let command = self.setup_command_input.read(cx).value().trim().to_string();
+        let Ok(timeout) = self.setup_timeout_input.read(cx).value().trim().parse::<i64>() else {
+            return self.error("the setup time limit must be 1 to 3600 seconds", cx);
+        };
+        if self.write(cx, |svc| svc.set_setup(&Actor::Human, key, &command, timeout)) {
+            self.notice("Saved the setup command", cx);
         }
     }
 

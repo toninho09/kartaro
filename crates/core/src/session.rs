@@ -2,15 +2,16 @@
 //! search for its ID in the files of the CLI. Kartaro only reads these files. They can change with
 //! a new version of the CLI: then the search finds nothing and "Continue" is not available.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags};
 
 use crate::config::{AgentOption, RunMode};
+use crate::journal::OrLog;
 use crate::workflow::AgentChoice;
-use crate::{Error, Service, connect, models};
+use crate::{Error, Service, models, platform};
 
 /// What an agent works on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,14 +121,14 @@ fn with_options(template: &str, choice: &AgentChoice) -> Result<String, Error> {
             if value.is_empty() {
                 return Err(Error::Invalid(format!("the command of {agent} needs a value for {}", option.field())));
             }
-            command = command.replace(option.field(), &connect::quote(value));
+            command = command.replace(option.field(), &platform::quote(value));
         } else if !value.is_empty() {
             let bin = Path::new(command.split(' ').next().unwrap_or_default()).file_name().unwrap_or_default();
             let argument = argument(agent, &command, option).filter(|_| bin == agent.as_str());
             let Some(argument) = argument else {
                 return Err(Error::Invalid(format!("the command of {agent} cannot take the {name} {value}")));
             };
-            command = with_argument(&command, argument, &connect::quote(value));
+            command = with_argument(&command, argument, &platform::quote(value));
         }
     }
     Ok(command)
@@ -147,7 +148,7 @@ pub(crate) fn opencode_2(command: &str) -> Result<String, Error> {
             return Err(Error::Invalid(format!("OpenCode 2 needs a model for the effort {effort}")));
         };
         let model = word[start.len()..].trim_matches('\'');
-        *word = format!("{start}{}", connect::quote(&format!("{model}#{effort}")));
+        *word = format!("{start}{}", platform::quote(&format!("{model}#{effort}")));
     }
     let subcommand = words.get(1).is_some_and(|w| matches!(w.as_str(), "run" | "mini"));
     if !subcommand
@@ -176,7 +177,7 @@ fn cursor_effort(command: &str) -> Result<String, Error> {
     let mut options: Vec<&str> = old.split(',').filter(|o| !o.is_empty() && !o.starts_with("effort=")).collect();
     let new = format!("effort={effort}");
     options.push(&new);
-    *word = format!("{start}{}", connect::quote(&format!("{name}[{}]", options.join(","))));
+    *word = format!("{start}{}", platform::quote(&format!("{name}[{}]", options.join(","))));
     Ok(words.join(" "))
 }
 
@@ -258,13 +259,41 @@ fn opencode_2_resume(command: &str) -> String {
 /// A random UUID (version 4).
 fn new_id() -> Result<String, Error> {
     let mut b = [0u8; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .map_err(|e| Error::Invalid(format!("cannot make a session ID: {e}")))?;
+    crate::platform::random_bytes(&mut b).map_err(|e| Error::Invalid(format!("cannot make a session ID: {e}")))?;
     b[6] = b[6] & 0x0f | 0x40;
     b[8] = b[8] & 0x3f | 0x80;
     let hex: String = b.iter().map(|b| format!("{b:02x}")).collect();
     Ok([&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-"))
+}
+
+/// `resume_command` for the installed version of the CLI.
+fn continue_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Option<String> {
+    let command = resume_command(agent, template, mode, id)?;
+    if agent == "opencode" && mode != RunMode::Headless && models::opencode_major() >= 2 {
+        return Some(opencode_2_resume(&command));
+    }
+    Some(command)
+}
+
+/// `true` when a conversation of the agent can continue with this command.
+pub(crate) fn can_resume(agent: &str, template: &str, mode: RunMode) -> bool {
+    resume_command(agent, template, mode, "id").is_some()
+}
+
+/// The run `run` continues the conversation `s` of the author of the card (P-61). `None`: the
+/// command cannot continue it, and nothing changes.
+pub(crate) fn adopt(
+    svc: &mut Service,
+    s: &AgentSession,
+    run: i64,
+    template: &str,
+    mode: RunMode,
+) -> Result<Option<String>, Error> {
+    let command = continue_command(&s.agent, template, mode, &s.session);
+    if command.is_some() {
+        svc.adopt_session(s.id, run)?;
+    }
+    Ok(command)
 }
 
 /// Saves the start of an agent and gives the command for it. With `resume`, the agent continues
@@ -280,13 +309,10 @@ pub fn prepare(
 ) -> Result<String, Error> {
     if resume {
         let old = svc.last_session(owner)?.filter(|s| !s.session.is_empty());
-        let command = old.as_ref().and_then(|s| resume_command(agent, template, mode, &s.session));
-        let (Some(old), Some(mut command)) = (old, command) else {
+        let command = old.as_ref().and_then(|s| continue_command(agent, template, mode, &s.session));
+        let (Some(old), Some(command)) = (old, command) else {
             return Err(Error::Invalid("the agent cannot continue its conversation; start over".into()));
         };
-        if agent == "opencode" && mode != RunMode::Headless && models::opencode_major() >= 2 {
-            command = opencode_2_resume(&command);
-        }
         svc.resume_session(old.id)?;
         return Ok(command);
     }
@@ -360,7 +386,7 @@ pub struct Stores {
 
 impl Stores {
     pub fn from_env() -> Self {
-        Self::with(|name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from))
+        Self::with(platform::env_path)
     }
 
     pub(crate) fn with(var: impl Fn(&str) -> Option<PathBuf>) -> Self {
@@ -443,8 +469,8 @@ impl Stores {
     fn find(&self, agent: &str, folder: &Path, since: i64, known: &[String]) -> Option<String> {
         let time = since..=since + FIND_SECS;
         let mut ids = match agent {
-            "opencode" => self.find_opencode(folder, &time).ok()?,
-            "agy" => self.find_agy(folder, &time).ok()?,
+            "opencode" => self.find_opencode(folder, &time).or_log("conversation.find")?,
+            "agy" => self.find_agy(folder, &time).or_log("conversation.find")?,
             "codex" => self.find_codex(folder, &time),
             _ => return None,
         };
@@ -544,248 +570,4 @@ fn created(file: &Path) -> Option<i64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::default_command;
-
-    #[test]
-    fn the_commands_start_and_continue_a_conversation() {
-        let start = |agent, mode| start_command(agent, &default_command(agent, mode), "ID");
-        let resume = |agent, mode| resume_command(agent, &default_command(agent, mode), mode, "ID");
-        use RunMode::{Headless, Kartaro};
-        assert_eq!(start("claude", Kartaro).unwrap(), "claude --session-id ID {prompt}");
-        assert_eq!(start("pi", Headless).unwrap(), "pi --session-id ID -p {prompt}");
-        assert_eq!(start("opencode", Headless), None);
-        assert_eq!(resume("claude", Headless).unwrap(), "claude --resume ID -p {prompt}");
-        assert_eq!(resume("pi", Kartaro).unwrap(), "pi --session-id ID {prompt}");
-        assert_eq!(resume("agy", Kartaro).unwrap(), "agy --conversation ID -i {prompt}");
-        assert_eq!(resume("opencode", Headless).unwrap(), "opencode run --session ID {prompt}");
-        assert_eq!(resume("opencode", Kartaro).unwrap(), "opencode run -i --session ID {prompt}");
-        assert_eq!(resume("codex", Kartaro).unwrap(), "codex resume ID {prompt}");
-        assert_eq!(resume("codex", Headless).unwrap(), "codex exec resume ID {prompt}");
-        assert_eq!(start("cursor-agent", Headless).unwrap(), "cursor-agent --new-session-id ID -p --trust {prompt}");
-        assert_eq!(resume("cursor-agent", Kartaro).unwrap(), "cursor-agent --resume ID {prompt}");
-        assert_eq!(start("gemini", Headless).unwrap(), "gemini --session-id ID -p {prompt}");
-        assert_eq!(resume("gemini", Headless).unwrap(), "gemini --resume ID -p {prompt}");
-        assert_eq!(resume("aider", Kartaro), None);
-        let old = "opencode run -i --session ID --agent r {prompt}";
-        assert_eq!(opencode_2_resume(old), "opencode mini --session ID --agent r --prompt {prompt}");
-        let mini = "opencode mini --session ID --prompt {prompt}";
-        assert_eq!(opencode_2_resume(mini), mini);
-    }
-
-    #[test]
-    fn a_command_of_the_user_keeps_its_text() {
-        let start = |text| start_command("claude", text, "ID");
-        assert_eq!(
-            start("/opt/claude --model 'a  b' {prompt}").unwrap(),
-            "/opt/claude --session-id ID --model 'a  b' {prompt}"
-        );
-        for text in ["env A=1 claude {prompt}", "claude --resume=x {prompt}", "claude -c {prompt}", "claude"] {
-            assert_eq!(start(text), None, "{text}");
-        }
-        assert_eq!(resume_command("opencode", "opencode {prompt}", RunMode::Kartaro, "ID"), None);
-    }
-
-    #[test]
-    fn a_model_goes_into_the_command() {
-        use RunMode::{Headless, Kartaro};
-        let with_model = |agent: &str, text: &str, model: &str| {
-            with_options(text, &AgentChoice { model: model.into(), ..AgentChoice::of(agent) })
-        };
-        let with = |agent, mode| with_model(agent, &default_command(agent, mode), "a/b").unwrap();
-        assert_eq!(with("claude", Kartaro), "claude --model a/b {prompt}");
-        assert_eq!(with("codex", Headless), "codex exec --model a/b {prompt}");
-        assert_eq!(with("opencode", Kartaro), "opencode --model a/b --prompt {prompt}");
-        assert_eq!(with("opencode", Headless), "opencode run --model a/b {prompt}");
-        let resume = |agent, mode| resume_command(agent, &with(agent, mode), mode, "ID").unwrap();
-        assert_eq!(resume("opencode", Kartaro), "opencode run -i --session ID --model a/b {prompt}");
-        assert_eq!(resume("codex", Headless), "codex exec --model a/b resume ID {prompt}");
-        // The model of the user's command goes away.
-        for (text, new) in [
-            ("claude --model old -p {prompt}", "claude --model x[1m] -p {prompt}".replace("x[1m]", "'x[1m]'")),
-            ("claude --model=old {prompt}", "claude --model='x[1m]' {prompt}".into()),
-        ] {
-            assert_eq!(with_model("claude", text, "x[1m]").unwrap(), new);
-        }
-        assert_eq!(with_model("fake", "sh fake {prompt}", "").unwrap(), "sh fake {prompt}");
-        assert!(with_model("fake", "fake {prompt}", "x").is_err());
-        assert!(with_model("claude", "env A=1 claude {prompt}", "x").is_err());
-    }
-
-    #[test]
-    fn the_effort_and_the_profile_go_into_the_command() {
-        use RunMode::{Headless, Kartaro};
-        let choice = |agent: &str, profile: &str, model: &str, effort: &str| AgentChoice {
-            agent: agent.into(),
-            model: model.into(),
-            effort: effort.into(),
-            profile: profile.into(),
-        };
-        let with = |c: AgentChoice, mode| with_options(&default_command(&c.agent, mode), &c);
-        for (c, mode, text) in [
-            (
-                choice("claude", "rev", "opus", "high"),
-                Headless,
-                "claude --agent rev --model opus --effort high -p {prompt}",
-            ),
-            (choice("agy", "", "", "none"), Kartaro, "agy --effort none -i {prompt}"),
-            (choice("pi", "", "", "off"), Kartaro, "pi --thinking off {prompt}"),
-            (choice("codex", "", "", "high"), Headless, "codex exec -c model_reasoning_effort=high {prompt}"),
-            (choice("opencode", "review", "", ""), Kartaro, "opencode --agent review --prompt {prompt}"),
-            (choice("opencode", "review", "", "max"), Headless, "opencode run --agent review --variant max {prompt}"),
-        ] {
-            assert_eq!(with(c, mode).unwrap(), text);
-        }
-        let open = with(choice("opencode", "review", "", ""), Kartaro).unwrap();
-        assert_eq!(
-            resume_command("opencode", &open, Kartaro, "ID").unwrap(),
-            "opencode run -i --session ID --agent review {prompt}"
-        );
-        for c in [choice("opencode", "", "", "max"), choice("gemini", "", "", "low"), choice("pi", "x", "", "")] {
-            assert!(with(c.clone(), Kartaro).is_err(), "{c:?}");
-        }
-        // The old value goes away.
-        let old = "codex -c model_reasoning_effort=low {prompt}";
-        assert_eq!(with_options(old, &choice("codex", "", "", "high")).unwrap(), old.replace("low", "high"));
-
-        // The command of a custom agent has fields for the options.
-        let text = "aider --model {model} --think={effort} {prompt}";
-        assert_eq!(
-            with_options(text, &choice("aider", "", "a/b", "high")).unwrap(),
-            "aider --model a/b --think=high {prompt}"
-        );
-        for (old, new) in [
-            (
-                "opencode run --agent r --model a/b --variant high {prompt}",
-                "opencode run --agent r --model 'a/b#high' {prompt}",
-            ),
-            ("opencode --model=a/b --variant high {prompt}", "opencode mini --model='a/b#high' {prompt}"),
-            ("opencode --agent r --prompt {prompt}", "opencode mini --agent r --prompt {prompt}"),
-            ("opencode run --agent r {prompt}", "opencode run --agent r {prompt}"),
-            ("opencode --prompt {prompt}", "opencode --prompt {prompt}"),
-        ] {
-            assert_eq!(opencode_2(old).unwrap(), new);
-        }
-        assert!(opencode_2("opencode run --variant high {prompt}").is_err());
-        let mini = "opencode mini --agent r --prompt {prompt}";
-        assert_eq!(
-            resume_command("opencode", mini, Kartaro, "ID").unwrap(),
-            "opencode mini --session ID --agent r --prompt {prompt}"
-        );
-        let e = with_options(text, &choice("aider", "", "a/b", "")).unwrap_err();
-        assert_eq!(e.to_string(), "the command of aider needs a value for {effort}");
-    }
-
-    #[test]
-    fn cursor_has_the_effort_in_the_model() {
-        let with = |text: &str, model: &str| {
-            let choice = AgentChoice { model: model.into(), effort: "high".into(), ..AgentChoice::of("cursor-agent") };
-            with_choice(text, &choice)
-        };
-        for (text, model, new) in [
-            ("cursor-agent {prompt}", "gpt-5", "cursor-agent --model 'gpt-5[effort=high]' {prompt}"),
-            (
-                "cursor-agent -p {prompt}",
-                "m[fast=false,effort=low]",
-                "cursor-agent --model 'm[fast=false,effort=high]' -p {prompt}",
-            ),
-            ("cursor-agent --model=old {prompt}", "", "cursor-agent --model='old[effort=high]' {prompt}"),
-            ("cursor-agent --model m[effort={effort}] {prompt}", "", "cursor-agent --model m[effort=high] {prompt}"),
-        ] {
-            assert_eq!(with(text, model).unwrap(), new);
-        }
-        let e = with("cursor-agent {prompt}", "").unwrap_err();
-        assert_eq!(e.to_string(), "Cursor CLI needs a model for the effort high");
-    }
-
-    #[test]
-    fn new_ids_are_uuids() {
-        let (a, b) = (new_id().unwrap(), new_id().unwrap());
-        assert_ne!(a, b);
-        assert_eq!((a.len(), &a[14..15]), (36, "4"));
-    }
-
-    #[test]
-    fn the_folders_come_from_the_environment() {
-        let s = Stores::with(|n| (n == "HOME").then(|| "/h".into()));
-        assert_eq!(s.claude, Path::new("/h/.claude/projects"));
-        assert_eq!(s.opencode, Path::new("/h/.local/share/opencode/opencode.db"));
-        let s = Stores::with(|n| (n == "CODEX_HOME").then(|| "/c".into()));
-        assert_eq!(s.codex, Path::new("/c/sessions"));
-        let s = Stores::with(|n| (n == "XDG_CONFIG_HOME").then(|| "/x".into()));
-        assert_eq!(s.cursor, Path::new("/x/cursor/chats"));
-        let s = Stores::with(|n| (n == "GEMINI_CLI_HOME").then(|| "/g".into()));
-        assert_eq!(s.gemini, Path::new("/g/.gemini/tmp"));
-    }
-
-    #[test]
-    fn find_gives_an_id_only_when_it_is_sure() {
-        let dir = std::env::temp_dir().join(format!("kartaro-session-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let stores = Stores::with(|n| (n == "HOME").then(|| dir.clone()));
-        let write = |path: PathBuf, text: &str| {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        };
-        let now = crate::now();
-        let repo = Path::new("/repo");
-        // No files at all.
-        for agent in ["opencode", "agy", "codex", "claude", "gemini"] {
-            assert_eq!(stores.find(agent, repo, now, &[]), None);
-        }
-
-        std::fs::create_dir_all(stores.opencode.parent().unwrap()).unwrap();
-        let db = Connection::open(&stores.opencode).unwrap();
-        db.execute_batch("CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT, time_created INTEGER)")
-            .unwrap();
-        let add = |id: &str, dir: &str, parent: Option<&str>, at: i64| {
-            db.execute("INSERT INTO session VALUES (?1, ?2, ?3, ?4)", (id, dir, parent, at * 1000)).unwrap();
-        };
-        add("old", "/repo", None, now - 5);
-        add("other", "/else", None, now + 1);
-        add("child", "/repo", Some("a"), now + 1);
-        add("late", "/repo", None, now + FIND_SECS + 5);
-        add("a", "/repo", None, now + 1);
-        assert_eq!(stores.find("opencode", repo, now, &[]).as_deref(), Some("a"));
-        add("b", "/repo", None, now + 2);
-        assert_eq!(stores.find("opencode", repo, now, &[]), None);
-        assert_eq!(stores.find("opencode", repo, now, &["a".into()]).as_deref(), Some("b"));
-        // OpenCode 2 has a new table, with a copy of the old conversations.
-        db.execute_batch(
-            "CREATE TABLE session_v2 AS SELECT * FROM session WHERE id = 'b'; DELETE FROM session WHERE id = 'a';
-             CREATE TABLE session_message (session_id TEXT, time_updated INTEGER);
-             CREATE TABLE part (session_id TEXT, time_updated INTEGER);
-             INSERT INTO session_message VALUES ('b', 5000), ('b', 7000); INSERT INTO part VALUES ('old', 3000);",
-        )
-        .unwrap();
-        assert_eq!(stores.find("opencode", repo, now, &[]).as_deref(), Some("b"));
-        assert_eq!([stores.last_write("opencode", "b"), stores.last_write("opencode", "old")], [Some(7), Some(3)]);
-        db.execute_batch("DROP TABLE session").unwrap();
-        assert_eq!(stores.find("opencode", repo, now, &[]).as_deref(), Some("b"));
-
-        write(stores.agy.join("conversations/x.db"), "");
-        let db = Connection::open(stores.agy.join("conversation_summaries.db")).unwrap();
-        db.execute_batch(
-            r#"CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT, parent_conversation_id TEXT);
-               INSERT INTO conversation_summaries VALUES ('x', '["file:///repo"]', ''), ('y', '["file:///repo2"]', '');"#,
-        )
-        .unwrap();
-        assert_eq!(stores.find("agy", repo, now, &[]).as_deref(), Some("x"));
-        assert!(stores.last_write("agy", "x").is_some_and(|at| at >= now - 5));
-        assert_eq!(stores.last_write("agy", "y"), None);
-        assert_eq!(stores.find("agy", repo, now - FIND_SECS - 60, &[]), None);
-
-        write(stores.codex.join("2026/01/02/rollout-1.jsonl"), "{\"payload\":{\"id\":\"c\",\"cwd\":\"/repo\"}}\n{}\n");
-        write(stores.codex.join("2026/01/02/rollout-2.jsonl"), "not json\n");
-        assert_eq!(stores.find("codex", repo, now, &[]).as_deref(), Some("c"));
-
-        write(stores.claude.join("-repo/k.jsonl"), "");
-        write(stores.pi.join("--repo--/2026_p.jsonl"), "");
-        write(stores.cursor.join("hash/c/store.db"), "");
-        assert!(stores.exists("cursor-agent", "c") && !stores.exists("cursor-agent", "k"));
-        assert!(stores.exists("claude", "k") && !stores.exists("claude", "p"));
-        assert!(stores.exists("pi", "p") && !stores.exists("pi", "k"));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
+mod tests;
