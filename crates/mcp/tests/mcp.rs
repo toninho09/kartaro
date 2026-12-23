@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kartaro_core::{Actor, AgentChoice, Answer, LineNote, LineRef, NewTask, Service, Side, Status, Step, TaskUpdate};
+use kartaro_core::{
+    Actor, AgentChoice, Answer, LineNote, LineRef, NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Workflow,
+};
 use kartaro_mcp::KartaroMcp;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -1012,7 +1014,6 @@ async fn bad_arguments_give_short_errors() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn review_task_needs_a_review_run() {
-    use kartaro_core::{Rule, Workflow};
     let db = temp_db("review-task");
     let mut svc = Service::open(&db).unwrap();
     svc.create_project("api", "API").unwrap();
@@ -1118,7 +1119,7 @@ async fn propose_plan_sends_a_draft() {
     // Each card shows the goal and the decisions. A long goal is cut.
     let mut items = svc.plan(plan.id).unwrap().items;
     items[0].was = None;
-    svc.approve_plan(&Actor::Human, plan.id, "Use JWT", &items, Status::Todo).unwrap();
+    svc.approve_plan(&Actor::Human, plan.id, "Use JWT", &items, Status::Todo, false).unwrap();
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     let context = "task 1 of 1. This is context: do only this task.\nplan goal: Add a login\nplan decisions: Use JWT";
     assert!(out.contains(context), "{out}");
@@ -1126,10 +1127,28 @@ async fn propose_plan_sends_a_draft() {
     assert!(out.contains("[approved]") && out.contains("\ndecisions: Use JWT\n\n1. Page and test"), "{out}");
     let long = svc.start_plan(&Actor::Human, "api", &"g".repeat(1001), AgentChoice::of("claude")).unwrap();
     svc.propose_plan(&Actor::Agent("claude".into()), long.id, None, &items).unwrap();
-    svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo).unwrap();
+    svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo, false).unwrap();
     let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#2"})).await;
     assert_eq!(data["task"]["plan"]["goal_cut"], true);
     assert!(out.contains("g… (get_plan") && !out.contains("decisions"), "{out}");
+    assert_eq!(data["task"]["plan"].get("branch"), None);
+
+    // The branch of a plan with one agent has the code of all its cards (P-73).
+    let one = svc.start_plan(&Actor::Human, "api", "One", AgentChoice::of("claude")).unwrap();
+    svc.propose_plan(&Actor::Agent("claude".into()), one.id, None, &items).unwrap();
+    let card = svc.approve_plan(&Actor::Human, one.id, "", &items, Status::Todo, true).unwrap().remove(0);
+    let dir = std::env::temp_dir();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    let list = svc.run_candidates("api").unwrap();
+    let candidate = list.into_iter().find(|c| c.task_id == card.id).unwrap();
+    let run = svc.claim_run(&candidate, &Default::default()).unwrap().unwrap();
+    svc.set_run_folder(run.id, &dir, Some("kartaro/api-plan3")).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": card.reference})).await;
+    assert!(out.contains("\nplan branch: kartaro/api-plan3. It has the code of all the tasks"), "{out}");
+    assert_eq!(data["task"]["plan"]["branch"], "kartaro/api-plan3");
+    assert!(data["task"]["plan"]["message"].as_str().unwrap().contains("the commits of this task"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -198,7 +198,7 @@ The replies below come from a real server, with a project `checkout` that has a 
 
 ### A task of a plan (`get_task`)
 
-The first read of a task in a project ends with the memory. A task of a plan has its position in the plan, the goal and the decisions:
+The first read of a task in a project ends with the memory. A task of a plan has its position in the plan, the goal and the decisions. When the plan has one branch (P-73), the line `plan branch` gives it and asks for `code` with `commits`; the structured content has `branch`:
 
 ```
 checkout#6 [doing] Write the integration tests of the intents endpoint  tags:payments,tests  owner:claude-code  waits_on:checkout#3,checkout#4 (ready)

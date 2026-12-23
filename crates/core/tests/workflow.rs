@@ -635,14 +635,14 @@ fn a_worktree_uses_the_branch_that_exists() {
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     assert!(worktree::remove(&repo).is_err());
-    assert!(worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").is_err());
+    assert!(worktree::ensure(&repo, &dir.join("trees"), "api-1", "").is_err());
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "one"]);
-    let (folder, branch) = worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").unwrap();
-    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").unwrap(), (folder.clone(), branch.clone()));
+    let (folder, branch) = worktree::ensure(&repo, &dir.join("trees"), "api-1", "").unwrap();
+    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api-1", "").unwrap(), (folder.clone(), branch.clone()));
     // The user deletes the folder: the next run gets it again, on the same branch.
     std::fs::remove_dir_all(&folder).unwrap();
-    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api", 1, "").unwrap(), (folder.clone(), branch));
+    assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api-1", "").unwrap(), (folder.clone(), branch));
     assert!(folder.join(".git").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1475,7 +1475,7 @@ fn the_next_card_skips_a_card_whose_dependency_has_no_merge() {
     let c = add(&mut s, "c");
 
     // The code of the done card a is not in the base branch.
-    let (folder, _) = worktree::ensure(&repo, &dir.join("trees"), "api", a.number, "main").unwrap();
+    let (folder, _) = worktree::ensure(&repo, &dir.join("trees"), &format!("api-{}", a.number), "main").unwrap();
     git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
     mv(&mut s, &Actor::Human, &a.reference, Status::Done);
 
@@ -1516,7 +1516,7 @@ fn the_next_card_checks_a_merge_with_the_default_base_branch() {
     let c = add(&mut s, "c");
 
     // The code of the done card a is not in `HEAD`, the base of the worktrees.
-    let (folder, _) = worktree::ensure(&repo, &dir.join("trees"), "api", a.number, "").unwrap();
+    let (folder, _) = worktree::ensure(&repo, &dir.join("trees"), &format!("api-{}", a.number), "").unwrap();
     git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
     mv(&mut s, &Actor::Human, &a.reference, Status::Done);
 
@@ -1823,4 +1823,108 @@ fn the_prompt_of_a_send_matches_the_work_in_the_folder() {
     let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
     assert!(script.contains("Do api#2 my way You worked on this task before"), "{script}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Approves a plan with one agent (P-72) and gives the references of its cards.
+fn one_agent_plan(s: &mut Service, titles: &[&str]) -> Vec<String> {
+    let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("pi")).unwrap().id;
+    let items: Vec<_> = titles.iter().map(|t| PlanItem { title: (*t).into(), ..Default::default() }).collect();
+    s.propose_plan(&agent("pi"), id, None, &items).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    tasks.into_iter().map(|t| t.reference).collect()
+}
+
+fn why(s: &Service, r: &str) -> Option<String> {
+    let list = dispatch::queue(s, "api", &config::Config::default()).unwrap();
+    list.into_iter().find(|c| c.reference == r).expect("the card is a candidate").blocked
+}
+
+#[test]
+fn the_cards_of_a_plan_go_to_one_conversation() {
+    let mut k = Kept::new("plan-one", false);
+    // The first card of the project comes from `Kept`.
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Done);
+    let r = one_agent_plan(&mut k.s, &["a", "b", "c", "d"]);
+    let first = k.tick().unwrap();
+    assert_eq!((first.reference.as_str(), first.choice.agent.as_str()), (r[0].as_str(), "claude"));
+    let talk = k.session(SessionOwner::Run(first.id));
+    mv(&mut k.s, &Actor::Human, &r[0], Status::Review);
+    k.s.settle_runs(|_| true).unwrap();
+    // The terminal of the first card is open.
+    assert_eq!(why(&k.s, &r[1]).unwrap(), "waits for the terminal of claude to close");
+    k.finish(&talk, 10);
+    // "Agents by card" does not change the agent of the plan.
+    let mut wf = k.s.workflow("api").unwrap();
+    wf.work.choice = AgentChoice::of("pi");
+    k.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let second = k.tick().unwrap();
+    assert_eq!((second.reference.as_str(), second.choice.agent.as_str()), (r[1].as_str(), "claude"));
+    assert!(k.script(&second).contains(&format!("--resume {}", talk.session)), "{}", k.script(&second));
+    let next = k.session(SessionOwner::Run(second.id));
+    k.finish(&next, 25);
+
+    // The changes of the first card continue the last conversation, also with `keep_conversation` off.
+    mv(&mut k.s, &Actor::Human, &r[1], Status::Review);
+    mv(&mut k.s, &Actor::Human, &r[0], Status::Todo);
+    k.s.settle_runs(|_| false).unwrap();
+    let changes = k.tick().unwrap();
+    assert_eq!((changes.reference.as_str(), changes.rule), (r[0].as_str(), RuleKind::Changes));
+    assert!(k.script(&changes).contains(&format!("--resume {}", talk.session)));
+    let last = k.session(SessionOwner::Run(changes.id));
+    k.finish(&last, 30);
+    mv(&mut k.s, &Actor::Human, &r[0], Status::Review);
+    k.s.settle_runs(|_| false).unwrap();
+
+    // Another CLI on a card has its own conversation. The plan keeps its conversation.
+    let up = TaskUpdate { agent: Some(Some(AgentChoice::of("pi"))), ..Default::default() };
+    k.s.update_task(&Actor::Human, &r[2], up).unwrap();
+    let other = k.tick().unwrap();
+    assert_eq!((other.reference.as_str(), other.choice.agent.as_str()), (r[2].as_str(), "pi"));
+    let own = k.session(SessionOwner::Run(other.id));
+    session::finish(&mut k.s, &k.stores, &own, None).unwrap();
+    mv(&mut k.s, &Actor::Human, &r[2], Status::Review);
+    k.s.settle_runs(|_| false).unwrap();
+
+    // A send is always a new conversation (P-71), with the agent of the plan.
+    mv(&mut k.s, &Actor::Human, &r[3], Status::Doing);
+    k.s.send_to_agent(&Actor::Human, &r[3], RuleKind::Work, &k.config).unwrap();
+    let sent = k.tick().unwrap();
+    assert_eq!((sent.reference.as_str(), sent.choice.agent.as_str()), (r[3].as_str(), "claude"));
+    assert!(k.script(&sent).contains("/no/claude --session-id "), "{}", k.script(&sent));
+    let _ = std::fs::remove_dir_all(&k.dir);
+}
+
+#[test]
+fn a_card_waits_for_the_agent_of_its_plan() {
+    let mut s = setup(Workflow { concurrency: Concurrency::Parallel, max_parallel: 4, ..all_on() });
+    let r = one_agent_plan(&mut s, &["a", "b"]);
+    let free = add(&mut s, "free");
+    let a = claim_ref(&mut s, &r[0]);
+    let busy = format!("waits for {}: one agent does the plan", r[0]);
+    assert_eq!(why(&s, &r[1]), Some(busy.clone()));
+    // A card out of the plan uses the free slot.
+    assert_eq!(next(&s), Some(free.id));
+    let c = claim(&mut s);
+    assert_eq!(c.reference, free.reference);
+
+    // A run that failed can leave changes in the folder.
+    s.end_run(a.id, "x").unwrap();
+    assert_eq!(why(&s, &r[1]), None, "the card of the failed run is still in todo");
+    mv(&mut s, &Actor::Human, &r[0], Status::Doing);
+    assert_eq!(why(&s, &r[1]), Some(format!("waits for {}: its agent failed", r[0])));
+
+    // Two runs in the queue: the older one starts, and the other one waits.
+    mv(&mut s, &Actor::Human, &r[1], Status::Doing);
+    let config = config::Config::default();
+    s.send_to_agent(&Actor::Human, &r[1], RuleKind::Work, &config).unwrap();
+    s.retry_run(&Actor::Human, a.id, false).unwrap();
+    assert_eq!((why(&s, &r[0]), why(&s, &r[1])), (None, Some(busy.clone())));
+    let again = claim_ref(&mut s, &r[0]);
+    assert_eq!(again.id, a.id);
+    // The process still works after the approval of its card.
+    mv(&mut s, &Actor::Human, &r[0], Status::Done);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(why(&s, &r[1]), Some(busy));
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(why(&s, &r[1]), None);
 }

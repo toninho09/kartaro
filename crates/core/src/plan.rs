@@ -164,6 +164,8 @@ pub struct Plan {
     pub previous: Vec<PlanItem>,
     /// The decisions that apply to all the cards (P-37).
     pub summary: String,
+    /// The authors of the cards work in one conversation (P-72).
+    pub same_agent: bool,
 }
 
 /// What a card shows of its plan (P-37).
@@ -175,6 +177,8 @@ pub struct PlanContext {
     /// The position of the card, from 1.
     pub position: usize,
     pub total: usize,
+    /// The branch that has the code of all the cards of the plan (P-73).
+    pub branch: Option<String>,
 }
 
 /// A plan with the cards that it created (P-38).
@@ -185,6 +189,8 @@ pub struct PlanProgress {
     pub cards: Vec<Option<crate::Task>>,
     /// The use of the planner and of the runs of the cards (P-40).
     pub spent: crate::Spent,
+    /// The branch of the plan, when the human can merge it and did not do it yet (P-73).
+    pub merge: Option<crate::CardBranch>,
 }
 
 impl PlanProgress {

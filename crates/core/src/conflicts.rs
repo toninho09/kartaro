@@ -76,7 +76,8 @@ impl Detector {
                 })
                 .collect();
             for (i, a) in cards.iter().enumerate() {
-                for b in &cards[i + 1..] {
+                // The cards of a plan with one agent have the same branch (P-73).
+                for b in cards[i + 1..].iter().filter(|b| b.1 != a.1) {
                     let mut files = Vec::new();
                     if !a.3.is_disjoint(&b.3) {
                         let pair = (a.2.clone(), b.2.clone());

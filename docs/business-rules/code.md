@@ -47,6 +47,16 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - A dependency is merged when its branch, or its saved merge commit, is in the base branch.
 - Undo does not revert a merge. A move to `done` in another way does not merge.
 
+**Merge of a plan** (P-73). With worktrees, a plan with one agent (P-72) has one worktree and one branch for all its cards: `kartaro/<key>-plan<id>`.
+
+- The approval of a card moves it to `done` with no merge. The card cannot merge alone and cannot go in the merge queue: `the code of <id> merges with its plan`.
+- The plan can merge when all its cards are in `done` or `archived` and no agent works on them. Else the error is `plan <n> has <x> cards that are not finished` or `an agent still works on plan <n>`. Only a human merges it. The merge has the same steps and the same check as the merge of a card.
+- `finish_plan_merge` saves the merge for each card that has code in the branch.
+- After a conflict or a failed check, the human can create a card in the plan with the reason (`add_plan_card`). The agent of the plan fixes the branch. The plan can merge when this card is finished.
+- A card does not wait for the merge of a dependency in the same plan. A card out of the plan waits for the merge of the plan.
+- A code round needs `commits`. A round with `branch` gives `send code with commits: the branch has all the cards of the plan`.
+- The worktree and the branch stay until all the cards of the plan are finished.
+
 **Merge queue** (P-67). `crates/core/src/service_queue.rs` has the rules. `crates/core/src/dispatch/merges.rs` is the process `kartaro merge-exec <key>`.
 
 - Only a human adds and removes a card (`queue_merge`, `unqueue_merge`). The card must be able to merge.

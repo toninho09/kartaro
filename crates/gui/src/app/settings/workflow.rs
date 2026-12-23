@@ -350,6 +350,18 @@ impl KartaroApp {
             items.push(setting_row("Continue the conversation", Some(text), switch, cx));
         }
 
+        if kind == RuleKind::Work {
+            let switch = Switch::new("plan-same-agent").checked(self.workflow_form.saved.plan_same_agent).on_click(
+                cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.change_workflow(|wf| wf.plan_same_agent = on, cx);
+                }),
+            );
+            let text = "The first value for a new plan. You can change it when you create the cards. \
+                        One agent does the cards one at a time, in one conversation.";
+            items.push(setting_row("Same agent for the cards of a plan", Some(text), switch, cx));
+        }
+
         // The changes have no agent of their own when they continue the conversation (P-63).
         if self.workflow_form.saved.agent_rule(kind) == kind {
             let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };

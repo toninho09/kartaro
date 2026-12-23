@@ -47,10 +47,14 @@ pub fn exec_merges(svc: &mut Service, home: &Path, key: &str) -> Result<(), Erro
             }
             End::Conflict(p) => {
                 let why = format!("conflict with {}", q.order.target);
-                svc.return_merge(q.id, &why, &merge::conflict_comment(&q.order.target, &p.conflicts))?;
+                svc.return_merge(q.id, &why, &merge::conflict_comment("this card", &q.order.target, &p.conflicts))?;
             }
             End::Failed(outcome) => {
-                svc.return_merge(q.id, &outcome.summary(), &merge_check::comment(&q.order.target, &outcome))?;
+                svc.return_merge(
+                    q.id,
+                    &outcome.summary(),
+                    &merge_check::comment("this card", &q.order.target, &outcome),
+                )?;
             }
             // The human removed the card or moved it.
             End::Stopped => {}

@@ -390,6 +390,12 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     }
     let mut changes: Vec<(&str, String, String)> = Vec::new();
     if let Some(CodeChange::Round(snap)) = &up.code {
+        if snap.branch.is_some()
+            && let Some(id) = service_workflow::same_agent_plan(tx, task.id)?
+            && service_merge::plan_branch(tx, id)?.is_some()
+        {
+            return Err(Error::Invalid("send code with commits: the branch has all the cards of the plan".into()));
+        }
         let round = insert_round(tx, task.id, actor, snap, ts)?;
         changes.push(("code", String::new(), format!("round {round}")));
     }

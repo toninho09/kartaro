@@ -10,7 +10,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
         "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
                 l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE s.plan_id = l.id AND s.closed = 0 AND s.session <> '' \
-                AND s.ended_at IS NOT NULL) \
+                AND s.ended_at IS NOT NULL), l.same_agent \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -30,6 +30,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
             previous: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
             summary: r.get(12)?,
             can_continue: r.get(16)?,
+            same_agent: r.get(17)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -48,7 +49,8 @@ pub(super) fn load_plan_context(conn: &Connection, task_id: i64) -> Result<Optio
         .optional()?;
     let Some((id, position)) = link else { return Ok(None) };
     let Plan { goal, summary, items, .. } = load_plan(conn, id)?;
-    Ok(Some(PlanContext { id, goal, summary, position: position as usize, total: items.len() }))
+    let branch = service_merge::plan_branch(conn, id)?.map(|b| b.branch);
+    Ok(Some(PlanContext { id, goal, summary, position: position as usize, total: items.len(), branch }))
 }
 
 fn need_human(actor: &Actor) -> Result<(), Error> {
@@ -256,14 +258,16 @@ impl Service {
                     }
                 }
                 let spent = self.plan_spent(plan.id)?;
-                Ok(PlanProgress { plan, cards, spent })
+                let merge = service_merge::open_plan_merge(&self.conn, &plan)?;
+                Ok(PlanProgress { plan, cards, spent, merge })
             })
             .collect()
     }
 
     /// Creates the cards of the draft in one transaction: no agent sees a card before its
     /// dependencies exist. `summary` and `items` are the draft with the changes of the human. The plan
-    /// keeps them, and each card keeps its position in the plan (P-37).
+    /// keeps them, and each card keeps its position in the plan (P-37). With `same_agent`, one
+    /// conversation does the cards (P-72).
     pub fn approve_plan(
         &mut self,
         actor: &Actor,
@@ -271,6 +275,7 @@ impl Service {
         summary: &str,
         items: &[PlanItem],
         status: Status,
+        same_agent: bool,
     ) -> Result<Vec<Task>, Error> {
         need_human(actor)?;
         if !matches!(status, Status::Backlog | Status::Todo) {
@@ -300,12 +305,37 @@ impl Service {
         }
         let tasks = tasks.iter().map(|t| load_task(&tx, t.id)).collect::<Result<Vec<_>, _>>()?;
         tx.execute(
-            "UPDATE plans SET items = ?1, summary = ?2, edits = '', asked = '', previous = '[]' WHERE id = ?3",
-            params![json(&items)?, summary.trim(), id],
+            "UPDATE plans SET items = ?1, summary = ?2, edits = '', asked = '', previous = '[]', \
+             same_agent = ?4 WHERE id = ?3",
+            params![json(&items)?, summary.trim(), id, same_agent],
         )?;
         set_state(&tx, &plan, PlanState::Approved, "")?;
         tx.commit()?;
         Ok(tasks)
+    }
+
+    /// Adds a card to an approved plan, for example to fix its merge (P-73). The agent of the plan does it.
+    pub fn add_plan_card(&mut self, actor: &Actor, id: i64, title: &str, description: &str) -> Result<Task, Error> {
+        need_human(actor)?;
+        let item = PlanItem { title: title.into(), description: description.into(), ..Default::default() };
+        let new = new_tasks(std::slice::from_ref(&item), Status::Todo)?.remove(0);
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if plan.state != PlanState::Approved {
+            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        let task = create_task_tx(&tx, actor, &plan.project, new)?;
+        let mut items = plan.items.clone();
+        items.push(item);
+        tx.execute(
+            "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
+            params![id, items.len() as i64, task.id],
+        )?;
+        tx.execute("UPDATE plans SET items = ?1 WHERE id = ?2", params![json(&items)?, id])?;
+        set_state(&tx, &plan, PlanState::Approved, "")?;
+        let task = load_task(&tx, task.id)?;
+        tx.commit()?;
+        Ok(task)
     }
 
     pub fn discard_plan(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {

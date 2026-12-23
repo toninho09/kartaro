@@ -551,6 +551,10 @@ ALTER TABLE merges ADD COLUMN queued INTEGER NOT NULL DEFAULT 0;
     r#"
 ALTER TABLE projects ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
 "#,
+    // 47: the cards of the plan stay with one agent (P-72).
+    r#"
+ALTER TABLE plans ADD COLUMN same_agent INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The version of the schema that this program writes.

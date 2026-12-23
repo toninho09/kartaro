@@ -298,11 +298,11 @@ pub fn delete_branch(repo: &Path, branch: &str, commit: &str) -> bool {
     open_in(repo, branch).is_none() && git(repo, &["update-ref", "-d", &local(branch), commit]).is_some()
 }
 
-/// The comment for the agent when a branch has a conflict.
-pub fn conflict_comment(target: &str, files: &[String]) -> String {
+/// The comment for the agent when a branch has a conflict. `owner` is `this card` or `the plan`.
+pub fn conflict_comment(owner: &str, target: &str, files: &[String]) -> String {
     let files: Vec<String> = files.iter().map(|f| format!("- `{f}`")).collect();
     format!(
-        "The branch of this card has a conflict with `{target}`. Merge `{target}` into the branch, fix the conflict \
+        "The branch of {owner} has a conflict with `{target}`. Merge `{target}` into the branch, fix the conflict \
          and send the card to review again. The files:\n\n{}",
         files.join("\n")
     )

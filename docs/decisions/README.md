@@ -89,6 +89,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-69 | 2026-12-23 | Accepted | The instructions of the project go in the prompts with the field `{project_instructions}`. Max 8 KiB. |
 | P-70 | 2026-12-23 | Accepted | The board shows the card that the workflow starts next. An obstacle of the card itself holds it; a limit that the project shares does not. |
 | P-71 | 2026-12-23 | Accepted | The human sends a card in `review`, `todo` or `doing` again to an agent: a new run in `queued`, with no change of the status. |
+| P-72 | 2026-12-23 | Accepted | One agent can do all the cards of a plan, one at a time, in one conversation. |
+| P-73 | 2026-12-23 | Accepted | With worktrees, a plan with one agent has one branch and one merge. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

@@ -92,6 +92,16 @@ pub(super) fn author_session(conn: &Connection, task_id: i64) -> Result<Option<A
     Ok(conn.query_row(&sql, [task_id], session_row).optional()?)
 }
 
+/// The last conversation of the authors of a plan with the CLI `agent` (P-72).
+pub(super) fn plan_session(conn: &Connection, plan_id: i64, agent: &str) -> Result<Option<AgentSession>, Error> {
+    let sql = format!(
+        "SELECT {SESSION_COLUMNS} JOIN runs r ON r.id = s.run_id JOIN tasks t ON t.id = r.task_id \
+         WHERE t.plan_id = ?1 AND r.rule <> 'review' AND s.agent = ?2 AND s.closed = 0 \
+         ORDER BY s.started_at DESC, s.id DESC LIMIT 1"
+    );
+    Ok(conn.query_row(&sql, params![plan_id, agent], session_row).optional()?)
+}
+
 /// Why a card is over its budget (P-55). The count starts again at the last move by the human
 /// (`human` = the ID of this change).
 pub(super) fn card_budget(conn: &Connection, task_id: i64, human: i64, wf: &Workflow) -> Result<Option<String>, Error> {

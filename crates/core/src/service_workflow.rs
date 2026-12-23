@@ -125,6 +125,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         let active = runs.iter().find(|r| r.state.active());
         let (entry, from) = last_entry(conn, task.id)?;
         let resume = active.filter(|r| r.state == RunState::Queued);
+        let plan = same_agent_plan(conn, task.id)?;
         let mut kept = None;
         let (kind, entry, headless, choice) = if let Some(run) = resume {
             (run.rule, run.entry, run.headless, run.choice.clone())
@@ -144,7 +145,13 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
                 continue;
             }
             let mut choice = wf.agent_for(&task, kind);
-            if kind == RuleKind::Changes
+            let planned = match plan {
+                Some(id) if kind != RuleKind::Review => plan_agent(conn, &task, id, wf)?,
+                _ => None,
+            };
+            if let Some(found) = planned {
+                (kept, choice) = found;
+            } else if kind == RuleKind::Changes
                 && wf.keep_conversation
                 && let Some((s, author)) = kept_conversation(conn, &task, &runs, wf)?
             {
@@ -161,6 +168,10 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         // of the day does not: it stops all the cards of the project together.
         let card_budget = if own_start { service_session::card_budget(conn, task.id, human, wf)? } else { None };
         let budget = if own_start { card_budget.clone().or_else(|| day.clone()) } else { None };
+        let plan_busy = match plan {
+            Some(id) => plan_busy(conn, id, task.id, resume)?,
+            None => None,
+        };
         let blocked = if project.paused {
             Some("the project is paused".to_string())
         } else if !has_folder {
@@ -171,6 +182,8 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             Some(format!("run limit ({count}/{}); move the card to start again", wf.max_runs))
         } else if kind == RuleKind::Review && queued.contains(&task.id) {
             Some("the card is in the merge queue".into())
+        } else if plan_busy.is_some() {
+            plan_busy.clone()
         } else if budget.is_some() {
             budget
         } else if let Some(at) = resume.and_then(|r| r.resume_at).filter(|at| *at > now()) {
@@ -186,6 +199,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         let held = (author && task.waiting && task.status == Status::Todo)
             || (resume.is_none() && count >= wf.max_runs)
             || (kind == RuleKind::Review && queued.contains(&task.id))
+            || plan_busy.is_some()
             || card_budget.is_some();
         let order = (task.effective_priority(), 2 - RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
         found.push((
@@ -243,6 +257,84 @@ fn kept_conversation(
         None => run.map_or_else(|| AgentChoice::of(&s.agent), |r| r.choice.clone()),
     };
     Ok(Some((s, choice)))
+}
+
+/// `true` when the task `t` is in a plan with one agent that has work: a card that is not finished, or
+/// a run (P-73).
+pub(super) const OPEN_PLAN_SQL: &str = "EXISTS (SELECT 1 FROM plans l JOIN tasks o ON o.plan_id = l.id \
+     WHERE l.id = t.plan_id AND l.same_agent = 1 AND (o.status NOT IN ('done', 'archived') OR EXISTS \
+     (SELECT 1 FROM runs x WHERE x.task_id = o.id AND x.state IN ('queued', 'starting', 'running', 'waiting'))))";
+
+/// A finished dependency of a card, with the name of its worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dependency {
+    pub name: String,
+    pub project: String,
+    pub number: i64,
+}
+
+/// The name of the worktree of a card, for example `api-12`, or of its plan, `api-plan3`. The end of the
+/// name of a card is a number, so the two never have the same name.
+pub(super) fn worktree_name(project: &str, number: i64, plan: Option<i64>) -> String {
+    plan.map_or_else(|| format!("{project}-{number}"), |id| format!("{project}-plan{id}"))
+}
+
+/// The plan of the card, when one agent does all its cards (P-72).
+pub(super) fn same_agent_plan(conn: &Connection, task_id: i64) -> Result<Option<i64>, Error> {
+    let sql = "SELECT l.id FROM tasks t JOIN plans l ON l.id = t.plan_id WHERE t.id = ?1 AND l.same_agent = 1";
+    Ok(conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?)
+}
+
+/// The agent of the plan and the conversation that the card continues (P-72). The first author of the
+/// plan gives the agent. `None`: no card of the plan started, or the human selected another CLI on the
+/// card. No conversation: the run makes a new one with the same agent.
+fn plan_agent(
+    conn: &Connection,
+    task: &Task,
+    plan_id: i64,
+    wf: &Workflow,
+) -> Result<Option<(Option<AgentSession>, AgentChoice)>, Error> {
+    let first = load_runs(conn, "WHERE t.plan_id = ?1 AND r.rule <> 'review' ORDER BY r.id LIMIT 1", plan_id)?.pop();
+    let Some(first) = first else { return Ok(None) };
+    let choice = match &task.agent {
+        Some(own) if own.agent != first.choice.agent => return Ok(None),
+        Some(own) => own.clone(),
+        None => first.choice,
+    };
+    let mut session = service_session::plan_session(conn, plan_id, &choice.agent)?;
+    if let Some(SessionOwner::Run(id)) = session.as_ref().map(|s| s.owner) {
+        let worktree = find_run(conn, id)?.branch.is_some();
+        // The same conditions as in `kept_conversation`.
+        session = session
+            .filter(|s| worktree == (wf.concurrency == Concurrency::Worktree) && (!s.session.is_empty() || s.running));
+    }
+    Ok(Some((session, choice)))
+}
+
+/// Why a card waits for another card of its plan (P-72): the runs of the plan work one at a time in
+/// one folder. A run that failed can leave changes with no commit, so a new start waits for the human.
+/// From two runs in the queue, the older one starts first, so they never wait for each other.
+fn plan_busy(conn: &Connection, plan_id: i64, task_id: i64, resume: Option<&Run>) -> Result<Option<String>, Error> {
+    let runs = load_runs(
+        conn,
+        "WHERE t.plan_id = ?1 AND r.id = (SELECT MAX(id) FROM runs WHERE task_id = t.id) ORDER BY r.id",
+        plan_id,
+    )?;
+    for r in runs.iter().filter(|r| r.task_id != task_id) {
+        let waits = match r.state {
+            RunState::Starting | RunState::Running | RunState::Waiting => true,
+            RunState::Queued => resume.is_none_or(|own| r.id < own.id),
+            RunState::Failed if resume.is_none() => {
+                matches!(load_task(conn, r.task_id)?.status, Status::Doing | Status::AwaitingHuman)
+            }
+            _ => false,
+        };
+        if waits {
+            let why = if r.state == RunState::Failed { "its agent failed" } else { "one agent does the plan" };
+            return Ok(Some(format!("waits for {}: {why}", r.reference)));
+        }
+    }
+    Ok(None)
 }
 
 /// Writes one new run in `starting`. The caller sets the state of the run and commits.
@@ -575,7 +667,12 @@ impl Service {
             tx.execute("UPDATE tasks SET owner = NULL, lease_at = NULL WHERE id = ?1", params![task.id])?;
             record_change(&tx, task.id, "owner", &owner_text(Some(owner)), &owner_text(None), actor, ts)?;
         }
-        let id = queue_run(&tx, &wf, task.id, rule, last_entry(&tx, task.id)?.0, wf.agent_for(&task, rule), config)?;
+        let planned = match same_agent_plan(&tx, task.id)? {
+            Some(id) if rule != RuleKind::Review => plan_agent(&tx, &task, id, &wf)?,
+            _ => None,
+        };
+        let choice = planned.map_or_else(|| wf.agent_for(&task, rule), |(_, choice)| choice);
+        let id = queue_run(&tx, &wf, task.id, rule, last_entry(&tx, task.id)?.0, choice, config)?;
         set_state(&tx, &find_run(&tx, id)?, RunState::Queued, "")?;
         tx.commit()?;
         Ok(())
@@ -822,23 +919,47 @@ impl Service {
     }
 
     /// The dependencies of a task that are finished, for the branch check of the worktrees.
-    pub fn finished_dependencies(&self, task_id: i64) -> Result<Vec<(String, i64)>, Error> {
+    /// A dependency in the same plan with one agent is not in the list: both cards have one branch (P-73).
+    pub fn finished_dependencies(&self, task_id: i64) -> Result<Vec<Dependency>, Error> {
+        let plan = same_agent_plan(&self.conn, task_id)?;
         let mut stmt = self.conn.prepare_cached(
-            "SELECT p.key, t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
+            "SELECT t.id, p.key, t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
              WHERE (t.id IN (SELECT waits_on_id FROM task_deps WHERE task_id = ?1) OR t.parent_id = ?1) \
              AND t.status IN ('done', 'archived') AND t.project_id = (SELECT project_id FROM tasks WHERE id = ?1)",
         )?;
-        Ok(stmt.query_map([task_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+        let rows = stmt.query_map([task_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let mut list = Vec::new();
+        for (id, project, number) in rows.collect::<Result<Vec<(i64, String, i64)>, _>>()? {
+            let other = same_agent_plan(&self.conn, id)?;
+            if other.is_none() || other != plan {
+                list.push(Dependency { name: worktree_name(&project, number, other), project, number });
+            }
+        }
+        Ok(list)
     }
 
-    /// The worktree folders of the finished cards: the run, the task and the folder.
+    /// The name of the worktree of a card. All the cards of a plan with one agent have one (P-73).
+    pub fn card_worktree(&self, reference: &str) -> Result<String, Error> {
+        let task = find_task(&self.conn, reference)?;
+        Ok(worktree_name(&task.project, task.number, same_agent_plan(&self.conn, task.id)?))
+    }
+
+    /// The name of the worktree of the plan of a card. `None`: the card has its own worktree.
+    pub(crate) fn plan_worktree(&self, task_id: i64) -> Result<Option<String>, Error> {
+        let task = load_task(&self.conn, task_id)?;
+        let plan = same_agent_plan(&self.conn, task_id)?;
+        Ok(plan.map(|id| worktree_name(&task.project, task.number, Some(id))))
+    }
+
+    /// The worktree folders of the finished cards: the run, the task and the folder. The folder of a plan
+    /// is in the list when all the cards of the plan are finished (P-73).
     pub fn finished_worktrees(&self) -> Result<Vec<(i64, String, PathBuf)>, Error> {
-        let mut stmt = self.conn.prepare_cached(
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT r.id, p.key || '#' || t.number, r.folder FROM runs r JOIN tasks t ON t.id = r.task_id \
              JOIN projects p ON p.id = t.project_id WHERE r.branch IS NOT NULL AND r.folder IS NOT NULL \
              AND t.status IN ('done', 'archived') AND NOT EXISTS \
-             (SELECT 1 FROM runs a WHERE a.task_id = t.id AND a.state IN ('queued', 'starting', 'running', 'waiting'))",
-        )?;
+             (SELECT 1 FROM runs a WHERE a.task_id = t.id AND a.state IN {ACTIVE_RUNS}) AND NOT {OPEN_PLAN_SQL}"
+        ))?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, PathBuf::from(r.get::<_, String>(2)?))))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

@@ -40,9 +40,9 @@ fn a_draft_becomes_cards_only_after_the_approval() {
     // A new draft replaces the draft.
     assert_eq!(s.propose_plan(&agent(), plan.id, None, &items).unwrap().revision, 2);
 
-    assert!(s.approve_plan(&agent(), plan.id, "", &items, Status::Todo).is_err());
-    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Doing).is_err());
-    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).unwrap();
+    assert!(s.approve_plan(&agent(), plan.id, "", &items, Status::Todo, false).is_err());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Doing, false).is_err());
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
     assert_eq!(tasks.iter().map(|t| t.reference.as_str()).collect::<Vec<_>>(), ["api#1", "api#2", "api#3"]);
     assert_eq!(tasks[1].steps.len(), 1);
     assert_eq!(s.next_task("claude", tasks[0].project_id, "").unwrap().unwrap().reference, "api#2");
@@ -50,7 +50,7 @@ fn a_draft_becomes_cards_only_after_the_approval() {
 
     // The plan is closed.
     assert!(s.open_plans().unwrap().is_empty());
-    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).is_err());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).is_err());
     assert!(s.propose_plan(&agent(), plan.id, None, &items).is_err());
 }
 
@@ -74,7 +74,7 @@ fn a_bad_draft_changes_nothing() {
     assert_eq!(s.plan(plan.id).unwrap().state, PlanState::Planning);
     // A bad change of the human creates no card.
     s.propose_plan(&agent(), plan.id, None, &[item("a", &[])]).unwrap();
-    assert!(s.approve_plan(&Actor::Human, plan.id, "", &[item("a", &[]), item("", &[])], Status::Todo).is_err());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &[item("a", &[]), item("", &[])], Status::Todo, false).is_err());
     assert_eq!(s.project("api").unwrap().open_tasks, 0);
 }
 
@@ -241,11 +241,18 @@ fn a_card_knows_its_plan() {
     let mut mine = s.plan(id).unwrap().draft();
     mine.items[0].skip = true;
     s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
-    s.approve_plan(&Actor::Human, id, "Use tokens", &mine.selected(), Status::Todo).unwrap();
+    s.approve_plan(&Actor::Human, id, "Use tokens", &mine.selected(), Status::Todo, false).unwrap();
     let plan = s.plan(id).unwrap();
     assert_eq!((plan.items, plan.edits, plan.summary.as_str()), (vec![item("b", &[])], None, "Use tokens"));
     let context = s.task_detail("api#1").unwrap().plan.unwrap();
-    let expected = PlanContext { id, goal: "Add a login".into(), summary: "Use tokens".into(), position: 1, total: 1 };
+    let expected = PlanContext {
+        id,
+        goal: "Add a login".into(),
+        summary: "Use tokens".into(),
+        branch: None,
+        position: 1,
+        total: 1,
+    };
     assert_eq!(context, expected);
     s.create_task(&Actor::Human, "api", NewTask { title: "alone".into(), ..Default::default() }).unwrap();
     assert_eq!(s.task_detail("api#2").unwrap().plan, None);
@@ -265,7 +272,7 @@ fn the_progress_comes_from_the_cards() {
 
     let items = [item("a", &[]), item("b", &[1]), item("c", &[])];
     s.propose_plan(&agent(), plan.id, None, &items).unwrap();
-    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
     let done = |s: &mut Service, reference: &str, status| {
         s.update_task(&Actor::Human, reference, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
     };
@@ -372,4 +379,23 @@ fn the_costs_of_a_project() {
     let after = s.project_costs("api", None, &tz).unwrap();
     assert_eq!((after.total, after.cards.len()), (costs.total, 1));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_new_card_goes_in_an_approved_plan() {
+    let mut s = setup();
+    let id = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;
+    let items = [item("a", &[])];
+    s.propose_plan(&agent(), id, None, &items).unwrap();
+    assert_eq!(s.add_plan_card(&Actor::Human, id, "b", "").unwrap_err().to_string(), format!("plan {id} is ready"));
+    s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    assert!(s.plan(id).unwrap().same_agent);
+    assert!(s.add_plan_card(&agent(), id, "b", "").is_err());
+    let task = s.add_plan_card(&Actor::Human, id, "b", "text").unwrap();
+    assert_eq!((task.status, task.description.as_str()), (Status::Todo, "text"));
+    let context = s.task_detail(&task.reference).unwrap().plan.unwrap();
+    assert_eq!((context.position, context.total, context.branch), (2, 2, None));
+    let progress = s.project_plans(task.project_id).unwrap().remove(0);
+    assert_eq!(progress.cards.iter().flatten().count(), 2);
+    assert_eq!(progress.merge, None);
 }

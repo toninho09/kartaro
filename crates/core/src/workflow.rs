@@ -205,6 +205,8 @@ pub struct Workflow {
     pub routes: Vec<Route>,
     /// The `changes` rule continues the conversation of the agent that did the work (P-61).
     pub keep_conversation: bool,
+    /// The first value of the option "same agent" of a new plan (P-72).
+    pub plan_same_agent: bool,
 }
 
 impl Default for Workflow {
@@ -226,6 +228,7 @@ impl Default for Workflow {
             base_branch: String::new(),
             routes: Vec::new(),
             keep_conversation: true,
+            plan_same_agent: false,
         }
     }
 }
@@ -410,7 +413,7 @@ pub struct Candidate {
     pub concurrency: Concurrency,
     /// The run to start again. `None` = a new run.
     pub resume: Option<i64>,
-    /// The conversation of the author that a new `changes` run continues (P-61).
+    /// The conversation that a new run continues: of the author (P-61) or of the plan (P-72).
     pub from: Option<AgentSession>,
     /// Why the card does not start now.
     pub blocked: Option<String>,

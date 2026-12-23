@@ -221,6 +221,10 @@ pub struct PlanContextOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub decisions: Option<String>,
+    /// The branch with the code of all the tasks of the plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub branch: Option<String>,
     pub message: String,
 }
 
@@ -499,7 +503,11 @@ impl From<&TaskDetail> for TaskFull {
                     goal,
                     goal_cut,
                     decisions: filled(&p.summary),
-                    message: format::PLAN_CONTEXT.into(),
+                    branch: p.branch.clone(),
+                    message: match p.branch {
+                        Some(_) => format!("{} {}", format::PLAN_CONTEXT, format::PLAN_BRANCH),
+                        None => format::PLAN_CONTEXT.into(),
+                    },
                 }
             }),
             blocks: blocks

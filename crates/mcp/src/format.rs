@@ -136,6 +136,8 @@ const GOAL_CHARS: usize = 1000;
 pub const MAX_CHANGES: usize = 5;
 /// What an agent does with the plan of a task.
 pub const PLAN_CONTEXT: &str = "This is context: do only this task.";
+/// How an agent sends the code of a card whose branch has all the cards of its plan (P-73).
+pub const PLAN_BRANCH: &str = "It has the code of all the tasks: send code with the commits of this task.";
 
 /// The start of the goal of a plan, and `true` when it is cut.
 pub fn goal_start(goal: &str) -> (String, bool) {
@@ -174,6 +176,9 @@ pub fn task_detail(d: &TaskDetail) -> String {
         let _ = write!(s, "\nplan goal: {goal}");
         if cut {
             let _ = write!(s, "… (get_plan {} has the full text)", p.id);
+        }
+        if let Some(branch) = &p.branch {
+            let _ = write!(s, "\nplan branch: {branch}. {PLAN_BRANCH}");
         }
         if !p.summary.is_empty() {
             let _ = write!(s, "\nplan decisions: {}", p.summary);

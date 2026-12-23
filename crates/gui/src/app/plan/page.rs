@@ -6,16 +6,20 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FocusHandle, FontWeight, Hsla, ScrollHandle, Subscription, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::OrLog;
 use kartaro_core::plan::{Change, stages};
 use kartaro_core::prompts::PromptKind;
-use kartaro_core::{Actor, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status, plan};
+use kartaro_core::{
+    Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status, plan,
+};
 
 use super::super::{Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, section_label, split_list};
 use super::{PlansView, cards};
+use crate::app::widgets::tooltip_text;
 use crate::theme;
 use crate::theme::px;
 
@@ -64,6 +68,10 @@ pub(in crate::app) struct PlanPage {
     status: Status,
     /// `true` when the workflow starts an agent for a card in Todo.
     starts_agents: bool,
+    /// One agent does all the cards (P-72).
+    same_agent: bool,
+    /// Each card has a worktree, so a plan with one agent has one branch (P-73).
+    worktrees: bool,
     /// The revision whose summary of changes the user closed.
     seen: i64,
     confirm_discard: bool,
@@ -124,6 +132,7 @@ impl KartaroApp {
                 this.change_plan(cx, |page| page.draft.summary = text);
             }
         });
+        let wf = self.svc.workflow(&plan.project).or_log("read.workflow").unwrap_or_default();
         self.plan_page = Some(PlanPage {
             id,
             draft,
@@ -138,11 +147,9 @@ impl KartaroApp {
             card_subs: Vec::new(),
             _plan_subs: [notes_sub, summary_sub],
             status: Status::Todo,
-            starts_agents: self
-                .svc
-                .workflow(&plan.project)
-                .or_log("read.workflow")
-                .is_some_and(|wf| wf.rule(RuleKind::Work).enabled),
+            starts_agents: wf.rule(RuleKind::Work).enabled,
+            same_agent: wf.plan_same_agent,
+            worktrees: wf.concurrency == Concurrency::Worktree,
             seen: 0,
             confirm_discard: false,
             focus: cx.focus_handle(),
@@ -430,8 +437,8 @@ impl KartaroApp {
             return self.error(format!("Card {} has no title", i + 1), cx);
         }
         let (id, items, status) = (page.id, page.draft.selected(), page.status);
-        let summary = page.draft.summary.clone();
-        match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &summary, &items, status)) {
+        let (summary, same_agent) = (page.draft.summary.clone(), page.same_agent);
+        match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &summary, &items, status, same_agent)) {
             Ok(tasks) => {
                 self.close_plan_page(cx);
                 if let Some(task) = tasks.first() {
@@ -730,6 +737,21 @@ impl KartaroApp {
                         }
                     }))
             }));
+        let same_text = if page.worktrees {
+            "The cards start one at a time and continue one conversation. They share one branch, which merges when all of them are done"
+        } else {
+            "The cards start one at a time and continue one conversation"
+        };
+        let same_agent = div().id("plan-same-agent-row").flex_none().tooltip(tooltip_text(same_text)).child(
+            Checkbox::new("plan-same-agent").label("Same agent for all the cards").checked(page.same_agent).on_click(
+                cx.listener(|this, on: &bool, _, cx| {
+                    if let Some(page) = &mut this.plan_page {
+                        page.same_agent = *on;
+                        cx.notify();
+                    }
+                }),
+            ),
+        );
         let ask = match comments {
             _ if stopped && !news => "Ask again".to_string(),
             0 => "Ask for changes".to_string(),
@@ -745,6 +767,7 @@ impl KartaroApp {
             .border_color(cx.theme().border)
             .child(div().flex_none().child(section_label("Create in", cx)))
             .child(targets.flex_none())
+            .child(same_agent)
             .child(
                 div()
                     .flex_1()

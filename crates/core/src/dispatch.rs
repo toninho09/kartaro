@@ -189,7 +189,13 @@ impl Dispatcher {
     fn next(&self, svc: &Service, key: &str, config: &Config) -> Result<Option<Candidate>, Error> {
         // The check of a merge uses the worktree of the card (P-42).
         let ready = |c: &Candidate| c.blocked.is_none() && (c.headless || self.terminals);
-        Ok(queue(svc, key, config)?.into_iter().find(|c| ready(c) && !merge_check::working(&self.home, &c.reference)))
+        for c in queue(svc, key, config)?.into_iter().filter(ready) {
+            // The name of the worktree of a card is also the name of the lock of its merge.
+            if !merge_check::working(&self.home, &svc.card_worktree(&c.reference)?) {
+                return Ok(Some(c));
+            }
+        }
+        Ok(None)
     }
 
     /// Prepares the folder and the script. Starts the process of a headless run.
@@ -208,9 +214,9 @@ impl Dispatcher {
         let folder = if let Some(folder) = old {
             folder
         } else if candidate.concurrency == Concurrency::Worktree || run.branch.is_some() {
-            let (key, number) = crate::parse_reference(&run.reference)?;
+            let name = svc.card_worktree(&run.reference)?;
             let base = svc.workflow(&run.project)?.base_branch;
-            let (folder, branch) = worktree::ensure(&repo, &self.home.join("worktrees"), key, number, &base)?;
+            let (folder, branch) = worktree::ensure(&repo, &self.home.join("worktrees"), &name, &base)?;
             svc.set_run_folder(run.id, &folder, Some(&branch))?;
             folder
         } else {
@@ -321,7 +327,8 @@ impl Dispatcher {
         let busy: Vec<_> =
             list.iter().filter(|(id, _, f)| f.is_dir() && alive(&runs, &run_stem(*id))).map(|x| x.2.clone()).collect();
         for (_, reference, folder) in list {
-            let merging = merge_check::working(&self.home, &reference);
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            let merging = merge_check::working(&self.home, &name);
             if !folder.is_dir() || merging || busy.contains(&folder) || self.kept.contains(&folder) {
                 continue;
             }
@@ -469,10 +476,23 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
 /// The first dependency of the card whose code is not in the base branch, for worktrees (P-67).
 /// The caller checks the folder and the base branch first.
 fn unmerged_dependency(svc: &Service, repo: &Path, base: &str, task_id: i64) -> Result<Option<String>, Error> {
-    for (project, number) in svc.finished_dependencies(task_id)? {
-        let merge = svc.last_merge(&project, number)?;
-        if let Some(branch) = worktree::unmerged(repo, &project, number, merge.as_ref(), base) {
+    let dependencies = svc.finished_dependencies(task_id)?;
+    if dependencies.is_empty() {
+        return Ok(None);
+    }
+    // The branch of a plan can be older than the merge of the dependency (P-73).
+    let plan = svc.plan_worktree(task_id)?.map(|name| worktree::branch(&name));
+    let plan = plan.filter(|branch| merge::branch_commit(repo, branch).is_some());
+    for d in dependencies {
+        let merge = svc.last_merge(&d.project, d.number)?;
+        if let Some(branch) = worktree::unmerged(repo, &d.name, merge.as_ref(), base) {
             return Ok(Some(format!("merge {branch} first")));
+        }
+        if let Some(plan) = &plan
+            && worktree::unmerged(repo, &d.name, merge.as_ref(), plan).is_some()
+        {
+            let base = if base.is_empty() { "the base branch" } else { base };
+            return Ok(Some(format!("merge {base} into {plan} first")));
         }
     }
     Ok(None)
