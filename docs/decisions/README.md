@@ -291,6 +291,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-136 | 2026-12-23 | Accepted | More space for the code, properties in one line, tabs in a small window, "Save" only with a change, "Delete…" in the menu. |
 | G-137 | 2026-12-23 | Accepted | Settings -> Appearance has "Code font size" (10 to 20 px, default 13); it sets the mono font of the code texts, multiplied by the zoom. |
 | G-138 | 2026-12-23 | Accepted | A card in Review that the reviewer agent approved shows a green BadgeCheck mark with the agent name in its tooltip. |
+| G-139 | 2026-12-23 | Accepted | In a terminal, Shift+Enter and Ctrl+Enter send `\n`, F1 to F4 keep their modifiers, and Ctrl+/ sends 0x1f. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
