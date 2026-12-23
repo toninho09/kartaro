@@ -52,6 +52,11 @@ pub(crate) fn pty_program(program: String) -> String {
     format!("\"{program}\"")
 }
 
+/// The process ID of the PTY child. `None` when the system gives no ID.
+pub(crate) fn pty_pid(pty: &alacritty_terminal::tty::Pty) -> Option<u32> {
+    pty.child_watcher().pid().map(|pid| pid.get())
+}
+
 /// `text` as UTF-16 with a zero at the end.
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()

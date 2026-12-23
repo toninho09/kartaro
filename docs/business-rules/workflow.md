@@ -140,7 +140,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - When the CLI cannot take an effort in the mode of the run, the run starts without it.
 - A command can have the fields `{agent}`, `{model}` and `{effort}`. A custom agent needs them. A field without a value, or a value that the command cannot take, stops the run with the reason.
 
-**Use** (P-40). `crates/core/src/usage.rs` reads the tokens and the cost of a conversation when its process ends, or when the card is done and the CLI stays open.
+**Use** (P-40). `crates/core/src/usage.rs` reads the tokens and the cost of a conversation when its process ends, or when the card is done and the CLI stays open. The use of a planner is read after the end of all the processes of its terminal.
 
 | CLI | Tokens | Cost |
 |---|---|---|

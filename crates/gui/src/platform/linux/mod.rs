@@ -52,5 +52,11 @@ pub(crate) fn pty_program(program: String) -> String {
     program
 }
 
+/// The process ID of the PTY child. The child makes itself a session leader, so the ID is also
+/// the process group ID that `kartaro_core::platform::tree_alive` reads (P-40).
+pub(crate) fn pty_pid(pty: &alacritty_terminal::tty::Pty) -> Option<u32> {
+    Some(pty.child().id())
+}
+
 /// The window manager puts an active window in front.
 pub(crate) fn raise(_: &gpui::Window) {}

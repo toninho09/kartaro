@@ -252,6 +252,7 @@ impl KartaroApp {
             plan_page: None,
             project_plans: Vec::new(),
             plans_view: None,
+            plan_finishing: Vec::new(),
             schedules: Default::default(),
             schedule_form: None,
             costs: Default::default(),

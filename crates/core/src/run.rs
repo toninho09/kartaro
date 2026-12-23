@@ -103,6 +103,18 @@ pub(crate) fn stop_group(group: u32, grace: Duration) {
     }
 }
 
+/// Waits for the end of the process tree `group`, `limit` at most. It does not stop the tree
+/// (P-40): a CLI can write its cost when it leaves, so the caller waits before it reads the use.
+pub fn wait_tree(group: u32, limit: Duration) {
+    let end = Instant::now() + limit;
+    while platform::tree_alive(group) {
+        if Instant::now() >= end {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// A headless agent of "Run agent" that works now (G-120).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadlessAgent {
@@ -276,6 +288,52 @@ mod tests {
         }
         assert!(!session_alive(&dir, 7, 0) && !file.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tree that still works for an instant and writes `file` at its end.
+    fn a_tree_that_writes(file: &Path) -> std::process::Child {
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/c", &format!("ping -n 2 127.0.0.1 >nul & type nul > {}", file.display())]);
+            command
+        } else {
+            let mut command = Command::new(platform::posix_program("sh"));
+            command.args(["-c", &format!("sleep 1; touch '{}'", file.display())]);
+            command
+        };
+        platform::spawn_tree(&mut command).unwrap()
+    }
+
+    #[test]
+    fn wait_tree_waits_for_the_end() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("done");
+        let _ = std::fs::remove_file(&file);
+        let mut child = a_tree_that_writes(&file);
+        wait_tree(child.id(), Duration::from_secs(10));
+        assert!(file.exists(), "the wait ends after the file exists");
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wait_tree_stops_at_the_limit() {
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/c", "ping -n 30 127.0.0.1 >nul & rem end"]);
+            command
+        } else {
+            let mut command = Command::new(platform::posix_program("sh"));
+            command.args(["-c", "sleep 30; true"]);
+            command
+        };
+        let mut child = platform::spawn_tree(&mut command).unwrap();
+        let start = Instant::now();
+        wait_tree(child.id(), Duration::from_millis(300));
+        assert!(start.elapsed() < Duration::from_secs(5), "the limit ends the wait");
+        platform::kill_tree(child.id());
+        child.wait().unwrap();
     }
 
     #[test]

@@ -119,6 +119,8 @@ pub struct TerminalSession {
     pub project: Option<String>,
     /// The plan that the agent makes in this terminal (P-35).
     pub plan: Option<i64>,
+    /// The process ID of the PTY child (P-40). `None` when the system gives no ID.
+    pub pid: Option<u32>,
     /// The saved conversation of "Run agent" that runs here (P-45).
     pub conversation: Option<i64>,
     /// The run of the workflow in this terminal.
@@ -160,6 +162,7 @@ pub struct Started {
     sender: EventLoopSender,
     thread: LoopThread,
     events: async_channel::Receiver<Event>,
+    pid: Option<u32>,
 }
 
 /// Starts `program` (or the login shell of the user when `None`) in `cwd`.
@@ -174,19 +177,20 @@ pub fn start(id: u64, title: String, cwd: &Path, program: Option<(String, Vec<St
         ..crate::platform::pty_base()
     };
     let pty = tty::new(&options, window_size(START_SIZE, Layout::default()), id)?;
+    let pid = crate::platform::pty_pid(&pty);
     let (tx, events) = async_channel::unbounded();
     let listener = Listener(tx);
     let term = Arc::new(FairMutex::new(Term::new(TermConfig::default(), &START_SIZE, listener.clone())));
     let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
     let sender = event_loop.channel();
     let thread = event_loop.spawn();
-    Ok(Started { id, title, term, sender, thread, events })
+    Ok(Started { id, title, term, sender, thread, events, pid })
 }
 
 impl TerminalSession {
     /// Makes the view of a started PTY.
     pub fn new(started: Started, cx: &mut Context<Self>) -> Self {
-        let Started { id, title, term, sender, thread, events } = started;
+        let Started { id, title, term, sender, thread, events, pid } = started;
         let events = cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
                 if this.update(cx, |this, cx| this.on_event(event, cx)).is_err() {
@@ -201,6 +205,7 @@ impl TerminalSession {
             reference: None,
             project: None,
             plan: None,
+            pid,
             conversation: None,
             run: None,
             program_title: None,

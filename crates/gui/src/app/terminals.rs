@@ -33,6 +33,8 @@ use crate::theme::px;
 
 /// The width of the terminal dialogs.
 const DIALOG_W: f32 = 400.;
+/// The longest wait for the processes of a plan terminal that the app closes (P-40).
+const PLAN_STOP_LIMIT: Duration = Duration::from_secs(10);
 
 /// The tab of the right panel of the task dialog (G-90): the code or a terminal of the task.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -287,7 +289,9 @@ impl KartaroApp {
     fn stop_terminal(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };
         let session = self.terminals.remove(pos);
-        let (ended, conversation) = session.update(cx, |s, _| (s.shutdown(), s.conversation));
+        let (ended, conversation, plan, pid) = session.update(cx, |s, _| (s.shutdown(), s.conversation, s.plan, s.pid));
+        // A plan terminal that still runs saves its use only after the end of all its processes
+        // (P-40). A terminal whose process ended by itself reads the use now, as before.
         if let Some(id) = conversation {
             // The closed script cannot save the end. The dispatcher tries again after an error.
             std::thread::spawn(move || {
@@ -300,6 +304,8 @@ impl KartaroApp {
                     eprintln!("kartaro: cannot save the end of the conversation: {e}");
                 }
             });
+        } else if let (Some(plan), Some(ended)) = (plan, ended) {
+            self.wait_plan_end(plan, ended, pid, cx);
         }
         self.fail_stopped_plans(cx);
         if self.terminal_open == Some(id) {
@@ -307,6 +313,33 @@ impl KartaroApp {
         }
         self.sync_terminal_visible(cx);
         cx.notify();
+    }
+
+    /// Waits in the background for the end of the processes of the terminal of the plan `id`,
+    /// then marks the plan as stopped. The GUI thread never waits (P-40).
+    fn wait_plan_end(&mut self, id: i64, ended: JoinHandle<()>, pid: Option<u32>, cx: &mut Context<Self>) {
+        if !self.plan_finishing.contains(&id) {
+            self.plan_finishing.push(id);
+        }
+        let (tx, done) = async_channel::bounded::<()>(1);
+        std::thread::spawn(move || {
+            let _ = ended.join();
+            if let Some(pid) = pid {
+                kartaro_core::run::wait_tree(pid, PLAN_STOP_LIMIT);
+            }
+            let _ = tx.send_blocking(());
+        });
+        cx.spawn(async move |this, cx| {
+            if done.recv().await.is_err() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.plan_finishing.retain(|plan| *plan != id);
+                this.fail_stopped_plans(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// cmd-q and "Quit Kartaro": with running terminals, ask first (G-87).

@@ -133,8 +133,11 @@ impl KartaroApp {
     /// Marks the plans whose terminal ended. At the start of the app no terminal exists, so the
     /// plans of the last run fail.
     pub(in crate::app) fn fail_stopped_plans(&mut self, cx: &mut Context<Self>) {
-        let running: Vec<i64> =
+        let mut running: Vec<i64> =
             self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()).filter_map(|t| t.plan).collect();
+        // A plan whose terminal is closing keeps its running mark until all its processes end
+        // (P-40). The wait reads the use of the agent before this fails the plan.
+        running.extend(self.plan_finishing.iter().copied());
         // Before the plans fail, so that "Continue" shows with the failure.
         for s in self.svc.unfinished_sessions().or_log("read.unfinished_sessions").unwrap_or_default() {
             if matches!(s.owner, SessionOwner::Plan(id) if !running.contains(&id)) {
