@@ -64,7 +64,7 @@ A render runs no SQL (G-67). The reload reads the agent names for the "Copy prom
 |---|---|---|
 | Needs attention | Runs that failed or wait for an answer; terminals that ask or rang the bell | "Continue", "Start over", "Try again", "Answer", "Terminal" |
 | Working | Active runs (a quiet run shows `no activity for 20m`, P-57), the terminals and the headless agents of "Run agent" (G-120), and the cards in Doing of other agents ("external", at most 50) | "Stop", "Log", "Terminal" |
-| Queue | The cards that the workflow does not start yet, with the reason | None |
+| Queue | The cards that the workflow does not start yet, with the reason. The projects keep their order. In a project, the rows have the start order. The next card of a project has the label `next` | None |
 | Recent | The last 20 ended runs | "Log" |
 | Usage (P-40) | For each agent CLI: the cards, how many came back from review, the time, the tokens and the cost | "7 days", "30 days" |
 

@@ -929,7 +929,7 @@
 - **Date**: 2026-12-23 · **Status**: Accepted
 - **Decision**: The board shows a `Next` pill after the reference of the card that the workflow of the project starts next (`dispatch::next_card`, P-70), in the color of the agent work (G-131). Its tooltip is `Next card for the agents`, with the reason when the card waits. A project has one next card at most, and no next card when its workflow rules are off. The pill follows the workflow, not the filter. The card height does not change. `Worker::step` in `crates/gui/src/app/workflow.rs` computes the task IDs in the background and keeps them in `KartaroApp` (G-67). The clock mark does not change.
 - **Reason**: Task kartaro#29. The human wants to see which card the agents get next. A waiting card showed only a clock and the reason in its tooltip.
-- **Consequence**: The pill is the first candidate that can start now, else the first candidate with no obstacle of its own. The obstacles of the card itself skip it; the limits of the project and of the day keep it, with the reason in the tooltip. `next_task` of the MCP does not change.
+- **Consequence**: The pill is the first candidate that can start now, else the first candidate with no obstacle of its own. The obstacles of the card itself skip it; the limits of the project and of the day keep it, with the reason in the tooltip. `next_task` of the MCP does not change. The section "Queue" of the view "Agents" shows the cards with a reason in the start order, project after project, and the next card has the label `next` (kartaro#30). The next card is not always the first row.
 
 ## G-145 — "Send to author" and "Send to reviewer" in the card menu
 

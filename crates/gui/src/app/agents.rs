@@ -185,12 +185,8 @@ impl KartaroApp {
         let task = |id: i64| self.svc.task_by_id(id).or_log("read.task_by_id").flatten();
         let external = self.agents_view.at_work.iter().filter(|(id, _)| !own.contains(id));
         self.agents_view.external = external.take(EXTERNAL).filter_map(|(id, _)| task(*id)).collect();
-        let mut queue: Vec<_> =
-            self.run_waiting.iter().filter_map(|(id, reason)| Some((task(*id)?, reason.clone()))).collect();
-        queue.sort_by(|(a, _), (b, _)| {
-            (&a.project, a.effective_priority(), a.number).cmp(&(&b.project, b.effective_priority(), b.number))
-        });
-        self.agents_view.queue = queue;
+        let reason = |id: &i64| Some((task(*id)?, self.run_waiting.get(id)?.clone()));
+        self.agents_view.queue = self.queue_order.iter().filter_map(reason).collect();
         let usage = |days: i64| {
             self.svc.agent_usage(None, now() - days * 86_400).or_log("read.agent_usage").unwrap_or_default()
         };
@@ -328,7 +324,7 @@ impl KartaroApp {
             reference: Some(t.reference.clone()),
             title: t.title.clone(),
             project: t.project.clone(),
-            label: String::new(),
+            label: if self.next_cards.contains(&t.id) { "next".into() } else { String::new() },
             time: String::new(),
             detail: Some(reason.clone()),
             danger: false,

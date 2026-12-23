@@ -240,6 +240,7 @@ impl KartaroApp {
             board_runs: HashMap::new(),
             agents_view: Default::default(),
             run_waiting: HashMap::new(),
+            queue_order: Vec::new(),
             next_cards: HashSet::new(),
             quiet_runs: HashMap::new(),
             conflicts: HashMap::new(),
