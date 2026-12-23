@@ -20,6 +20,9 @@ The memory is a list of short notes that each agent of the project reads (P-43).
 - An agent suggests a note with `remember`. The note waits for the human, and no agent sees it. The human accepts it, changes it or discards it.
 - A note of the human is in the memory at once. Only the human changes or deletes a note.
 - The first task of a project that an agent reads in a connection ends with the memory. `get_memory` reads it again.
+- "Save to memory" on a line note of a review makes a note of the human. A long text loses its end (P-65).
+- A discarded suggestion stays in the database (`discarded_at`) and shows nowhere. An agent that suggests the same text gets: `the human discarded this note; do not suggest it again`.
+- `review_history(reference)` gives the reviewer the notes of the other cards of the project: line notes and comments that start with `Review: changes`, from the last 30 days (P-65, M-32). It gives nothing when no `review` run works on the card.
 - "Save to memory" on an answered question makes a note from the question and the answer.
 - The suggestions of an archived project do not show.
 
@@ -70,3 +73,13 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - The costs of a project stay (P-52). The deleted cards stay in the daily backups for up to 7 days. The files of the attachments are in no backup.
 
 **Limit**: `storage_limit_mb` in `config.toml`. When the data folder is larger, the board shows a message at its start and each day. It deletes nothing. The worktrees do not count: the cleanup cannot remove them. The service log counts, and it limits its own size (A-29).
+
+## 25. While you were away
+
+`digest(since, until)` in `crates/core/src/service_digest.rs` gives the work in a time range (P-68), in the projects that are not archived.
+
+- **Finished**: the cards in `done` whose last move is by an agent or by the merge queue.
+- **Failed**: the runs and the agents of the schedules that are still failed, and the cards in `todo` that the merge queue sent back.
+- **To review**: the cards in `review` that an agent moved there.
+- **Cost**: the conversations that started in the range.
+- The moves of the human are not in the digest. The GUI selects the range: an absence is 30 minutes or more.

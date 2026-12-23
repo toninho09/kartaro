@@ -39,8 +39,9 @@ impl KartaroApp {
         let bells = self.render_bell_items(cx);
         let plans = self.render_plan_items(cx);
         let notes = self.render_note_items(cx);
+        let away = self.render_away(cx);
         let theme = cx.theme();
-        if self.inbox.is_empty() && bells.is_empty() && plans.is_empty() && notes.is_empty() {
+        if away.is_none() && self.inbox.is_empty() && bells.is_empty() && plans.is_empty() && notes.is_empty() {
             let green = theme::hex(theme::GREEN);
             return v_flex()
                 .flex_1()
@@ -83,6 +84,7 @@ impl KartaroApp {
                     .px_1()
                     .py_1()
                     .overflow_y_scroll()
+                    .children(away)
                     .children(bells)
                     .children(plans)
                     .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx)))

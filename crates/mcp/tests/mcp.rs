@@ -1015,6 +1015,17 @@ async fn review_task_needs_a_review_run() {
     svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains("workflow: review by claude starting"), "{out}");
+    assert!(!out.contains("review notes of other cards"), "{out}");
+    // The reviewer sees the review notes of the other cards (M-32).
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Old".into(), ..Default::default() }).unwrap();
+    let up = TaskUpdate { comment: Some("Review: changes\n\nClose the file".into()), ..Default::default() };
+    svc.update_task(&Actor::Human, "api#2", up).unwrap();
+    svc.add_note(&Actor::Agent("x".into()), "api", "Use tabs").unwrap();
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e && out.ends_with("\n- api#2: Close the file\nsuggested before:\n- Use tabs"), "{out}");
+    let history = &data["review_history"];
+    assert_eq!(history["notes"], json!([{"id": "api#2", "text": "Close the file"}]));
+    assert_eq!(history["suggested_before"], json!(["Use tabs"]));
     let (e, out) = call(&client, "review_task", args("maybe")).await;
     assert!(e && out.contains("unknown variant"), "{out}");
     // The project has no review rounds: the card stays in review.

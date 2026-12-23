@@ -92,6 +92,8 @@ pub(super) struct CardMarks {
     pub(super) run: Option<gpui::AnyElement>,
     /// Another card changes the same files (P-59).
     pub(super) conflict: Option<gpui::AnyElement>,
+    /// The place in the merge queue (P-67).
+    pub(super) queue: Option<gpui::AnyElement>,
     /// The start of the work: the active run, else the time the card came into its column.
     pub(super) since: i64,
     /// The card has a branch to merge (P-34).
@@ -110,7 +112,7 @@ pub(super) fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let CardMarks { unread, run: run_mark, conflict, since, branch, cost } = marks;
+    let CardMarks { unread, run: run_mark, conflict, queue, since, branch, cost } = marks;
     let muted = cx.theme().muted_foreground;
     let accent_color = cx.theme().accent;
     let theme_radius = cx.theme().radius;
@@ -397,6 +399,7 @@ pub(super) fn card(
                         .children(subtasks)
                         .children(steps)
                         .children(conflict)
+                        .children(queue)
                         .children(run_mark)
                         .children(no_signal)
                         .when(!doing, |d| d.child(in_column))

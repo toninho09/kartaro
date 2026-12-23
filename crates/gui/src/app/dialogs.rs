@@ -244,6 +244,7 @@ impl KartaroApp {
         self.confirm_delete = false;
         self.group_edit = None;
         self.merge_form = None;
+        self.queue_form = None;
         self.goal_form = None;
         self.schedule_form = None;
         self.delete_project = None;
@@ -611,6 +612,9 @@ impl KartaroApp {
         if let Some(p) = self.edited_project() {
             let (limit, command, timeout) =
                 (p.wip_limit.to_string(), p.check_command.clone(), p.check_timeout_s.to_string());
+            let (setup, setup_timeout) = (p.setup_command.clone(), p.setup_timeout_s.to_string());
+            self.setup_command_input.update(cx, |s, cx| s.set_value(setup, window, cx));
+            self.setup_timeout_input.update(cx, |s, cx| s.set_value(setup_timeout, window, cx));
             self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
             self.check_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
             self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));

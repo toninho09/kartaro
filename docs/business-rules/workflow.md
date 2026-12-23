@@ -152,6 +152,10 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - "Back from review" counts each move of a card from `review` to `todo` for the agent of its last run that is not a review.
 - "Run agent" and the agents of the schedules count too (P-52). The terminals of the user do not count.
 - **Costs of a project** (P-52): the sum of all its conversations. The use stays when the card, the plan, the schedule or an old start of a schedule is deleted. It goes away with the project.
+- **Quality** (P-66): `project_quality(key, since, tag)` counts the cards in `done` or `archived` whose last move from `review` to `done` is in the time. A card belongs to the agent and the model of its last `work` or `changes` run before this move. A card with no such run does not count.
+  - "Approved the first time": the card never moved from `review` to `todo` before.
+  - A failed check is a line `check failed` or `check timed out` in the work log.
+  - The cost of a card has all its agents, with the reviewer.
 - The use of a card is its runs and "Run agent". The use of a plan is its planner and the use of its cards.
 - A conversation counts on the day of its start, also when it continues later. `+` after a number: some conversations do not have it.
 
@@ -164,5 +168,15 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 **Concurrency** (one choice for each project): one agent at a time (default), or many agents in the same folder, or one git worktree for each card. `max_parallel` (1 to 16, default 2) is the limit for the last two. The agents of the schedules (rule 23) use the same slots. `max_runs` is 1 to 100 (default 5). `review_rounds` is 0 to 20.
 
 **Worktrees** (P-33): the folder is `worktrees/<key>-<number>` in the data folder, and the branch is `kartaro/<key>-<number>`. A new branch starts at the base branch of the workflow (`base_branch`; empty = the `HEAD` of the repository). When the card is in `done` or `archived` and the process ended, Kartaro removes the folder. The branch stays, unless a merge asked for its deletion (rule 20). A folder with changes that have no commit stays, and the work log gets one line. The files that git ignores (for example `.env`) go away with the folder.
+
+**Setup of a worktree** (P-64). `setup_command` (empty = no setup) and `setup_timeout_s` (1 to 3600, default 600) of the project. `set_setup` changes them.
+
+- The process of the run executes the command in the worktree before the agent starts. `KARTARO_REPO` has the folder of the repository, for example `cp "$KARTARO_REPO/.env" . && npm ci`.
+- It runs one time in each worktree. The file `kartaro-setup` in the git folder of the worktree has the command that passed. Another command runs again.
+- A failure ends the run as `failed`, with the reason `setup failed (exit <code>, <n> s)`. The work log of the card gets the last 40 lines of the output. "Try again" runs the setup again.
+- The setup does not use the time limit of the agent. A stop of the run ends the setup.
+- A run in the folder of the repository has no setup.
+- The temporary folder of a merge check (rule 20) runs the setup first. A failure there is an error of the merge, not a failure of the check.
+- An agent gets: `agents cannot change the setup command`.
 
 Only a human changes the workflow, or starts and stops a run: `agents cannot change the workflow`, `agents cannot start or stop a run`.

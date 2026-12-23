@@ -196,6 +196,9 @@ pub(super) enum Cmd {
     /// The process of one agent of a schedule. Kartaro starts it.
     #[command(hide = true)]
     ScheduleExec { id: i64 },
+    /// The process of the merge queue of a project. Kartaro starts it.
+    #[command(hide = true)]
+    MergeExec { key: String },
     /// Saves the end of a conversation of "Run agent". The script of the run calls it.
     #[command(hide = true)]
     SessionEnd { id: i64 },
@@ -233,6 +236,16 @@ pub(super) enum ProjectCmd {
         command: String,
         /// The time limit, in seconds.
         #[arg(long, default_value_t = 300)]
+        timeout: i64,
+    },
+    /// Set the command that prepares each new worktree. An empty command removes it.
+    Setup {
+        key: String,
+        /// The shell command, for example "npm ci". It runs in the worktree. $KARTARO_REPO is the
+        /// folder of the repository.
+        command: String,
+        /// The time limit, in seconds.
+        #[arg(long, default_value_t = 600)]
         timeout: i64,
     },
     /// Archive or unarchive a project (on/off). The tasks stay.

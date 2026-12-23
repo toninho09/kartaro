@@ -3,7 +3,6 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -57,8 +56,10 @@ impl PipeReader {
 }
 
 /// The result of one run of the check command.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckOutcome {
+    /// What ran, for the texts: `check` or `setup`.
+    pub name: &'static str,
     /// `true` when the command ends with exit code 0 in the time limit.
     pub passed: bool,
     /// The exit code. `None` when the time limit stopped the command or a signal ended it.
@@ -75,13 +76,13 @@ impl CheckOutcome {
     /// The first line of a failure, for example `check failed (exit 2, 30 s)`.
     pub fn summary(&self) -> String {
         if self.timed_out {
-            format!("check timed out after {} s", self.secs)
+            format!("{} timed out after {} s", self.name, self.secs)
         } else if self.passed {
-            format!("check passed ({} s)", self.secs)
+            format!("{} passed ({} s)", self.name, self.secs)
         } else {
             match self.exit {
-                Some(code) => format!("check failed (exit {code}, {} s)", self.secs),
-                None => format!("check failed (stopped by a signal, {} s)", self.secs),
+                Some(code) => format!("{} failed (exit {code}, {} s)", self.name, self.secs),
+                None => format!("{} failed (stopped by a signal, {} s)", self.name, self.secs),
             }
         }
     }
@@ -95,11 +96,22 @@ impl CheckOutcome {
 /// Runs `command` with the shell in `dir`. The command has its own process tree. At the time limit,
 /// the function kills the whole tree. Stdout and stderr go to one pipe.
 pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
-    run_until(dir, command, timeout, &AtomicBool::new(false)).unwrap_or_else(|| error_outcome("stopped".into()))
+    run_until(dir, command, timeout, || false).unwrap_or_else(|| error_outcome("stopped".into()))
 }
 
-/// The same as `run`, but `stop` ends the command. Then the result is `None`.
-pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool) -> Option<CheckOutcome> {
+/// The same as `run`, but the command ends when `stop` gives `true`. Then the result is `None`.
+pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: impl Fn() -> bool) -> Option<CheckOutcome> {
+    run_with(dir, command, &[], timeout, stop)
+}
+
+/// The same as `run_until`, with more environment variables.
+pub(crate) fn run_with(
+    dir: &Path,
+    command: &str,
+    env: &[(&str, &Path)],
+    timeout: Duration,
+    stop: impl Fn() -> bool,
+) -> Option<CheckOutcome> {
     let start = Instant::now();
     if let Err(e) = platform::shell_ready() {
         return Some(error_outcome(format!("cannot start the check: {e}")));
@@ -110,7 +122,9 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
     };
     let spawned = writer.try_clone().and_then(|stderr| {
         let mut shell = platform::shell_command(command);
-        platform::spawn_tree(shell.current_dir(dir).stdin(Stdio::null()).stdout(writer).stderr(stderr))
+        platform::spawn_tree(
+            shell.envs(env.iter().copied()).current_dir(dir).stdin(Stdio::null()).stdout(writer).stderr(stderr),
+        )
     });
     let mut child = match spawned {
         Ok(child) => child,
@@ -123,7 +137,7 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if stop.load(Ordering::Relaxed) => {
+            Ok(None) if stop() => {
                 stopped = true;
                 platform::kill_tree(child.id());
                 break child.wait().ok();
@@ -145,6 +159,7 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
     }
     let exit = if timed_out { None } else { status.and_then(|s| s.code()) };
     Some(CheckOutcome {
+        name: "check",
         passed: exit == Some(0),
         exit,
         timed_out,
@@ -154,7 +169,7 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: &AtomicBool
 }
 
 fn error_outcome(text: String) -> CheckOutcome {
-    CheckOutcome { passed: false, exit: None, timed_out: false, secs: 0, tail: text }
+    CheckOutcome { name: "check", passed: false, exit: None, timed_out: false, secs: 0, tail: text }
 }
 
 /// The last `n` lines of `text`, without the empty lines at the end.
@@ -165,6 +180,8 @@ fn tail(text: &str, n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
 
     fn dir() -> std::path::PathBuf {
@@ -185,6 +202,14 @@ mod tests {
     }
 
     #[test]
+    fn a_signal_or_a_missing_folder_is_a_failure() {
+        let killed = run(&dir(), "kill -9 $$", Duration::from_secs(10));
+        assert!(!killed.passed && killed.summary().starts_with("check failed ("), "{killed:?}");
+        let missing = run(&dir().join("kartaro-no-folder"), "true", Duration::from_secs(10));
+        assert!(!missing.passed && !missing.tail.is_empty(), "{missing:?}");
+    }
+
+    #[test]
     fn keeps_the_last_lines() {
         let out = run(&dir(), "seq 1 100", Duration::from_secs(10));
         let lines: Vec<&str> = out.tail.lines().collect();
@@ -201,7 +226,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(200));
                 stop.store(true, Ordering::Relaxed);
             });
-            assert_eq!(run_until(&dir(), "sleep 30 & sleep 30", Duration::from_secs(20), &stop), None);
+            assert_eq!(
+                run_until(&dir(), "sleep 30 & sleep 30", Duration::from_secs(20), || stop.load(Ordering::Relaxed)),
+                None
+            );
         });
         assert!(start.elapsed() < Duration::from_secs(5));
     }

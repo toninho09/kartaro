@@ -82,3 +82,12 @@ With a filter that matches no card, the board shows "No card matches the filter"
 ## Narrow window
 
 When the window is less than 1200 px wide at 100% zoom, the header shows less: "New card" has only its icon, the group button has a short text and the `Ctrl+K` button is hidden. The controls of the header never cover the window buttons.
+
+## While you were away (P-68)
+
+`crates/gui/src/app/away.rs`. An absence is 30 minutes with no key and no mouse in the main window, or with the app closed.
+
+- The top of "Waiting for me" shows the finished cards, the failures, the cost of the agents and the cards to review. A click opens the card. Each group shows 8 cards at most.
+- A line above a board has the counts, "Show" and "Dismiss".
+- The digest stays until "Dismiss", also after a restart. A new absence before that makes its time longer. With nothing to show, there is no digest.
+- `away.json` in the data folder has the last use and the open period. The app writes it one time each minute at most.

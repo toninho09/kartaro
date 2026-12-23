@@ -36,6 +36,7 @@ The right panel has tabs (G-90): `Code` (when the task has a code round), then o
 - File list: each file with its counts. A click scrolls the diff to the file. An image file shows a 72 px thumbnail with the label "image"; a click shows the image large in the place of the diff: it fits the area, with "Back to the diff", its path and `Esc` to return (G-83). A file that does not show (binary, large, lock file or past 2 MB) is dimmed with "not shown". The "Viewed" check in the file header folds the file and adds a check in the list (session only).
 - Diff: syntax colors for Rust, TypeScript, TSX, JavaScript, Python, Go, TOML and Markdown.
 - Line notes: only in "All". A click on the `+` of a line opens a note box with "Add note" and "Cancel". For a note on many lines, select text over the lines with the mouse, then click the `+` at the end of the selection (G-82). The lines stay selected while the note box is open. A selection of more than 50 lines gives the toast "Select at most 50 lines for one note." The note shows under the last line with `lines 10-14`; Activity shows `on <file>:10-14` and all the quoted lines. "Add note" saves the note as a comment at once (G-81). It shows under its line and in Activity, where "Edit" and "Delete" work as for other comments. A note box with text counts as an unsaved change.
+- "Save to memory" on a line note saves its text in the memory of the project (P-65).
 - "Resolve" on a line note marks it as resolved, and "Reopen" opens it again (P-58). A resolved note is pale and shows who resolved it.
 - In Activity, a line note shows `on <file>:<line> · round <n> · open` and the quoted line with a green (new side) or red (old side) bar.
 - A card shows `+a −r` of the latest round.
@@ -57,6 +58,7 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 
 - The branch, the target (a menu of the local branches), and a summary: commits, files and lines, or the files with a conflict.
 - The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch" (on).
+- "Add to queue" (P-67) approves the card and closes the dialog. The queue merges it after the cards before it.
 - "Approve without merge" only moves the card. A drag to Done does the same.
 - With a conflict, the main button is "Ask the agent to fix".
 - When the project has a check command (P-42), the dialog shows the seconds of the check and "Stop the check". After a failure it shows the end of the output, "Ask the agent to fix" and "Merge anyway". The merge continues when the user closes the dialog.
@@ -64,3 +66,12 @@ Open it with "+" on a column (that status), "New card" in the header, `n`, or th
 - A warning when the target is not the base of the next worktrees.
 
 Git runs on a background thread. The base branch is in Settings of the project → Workflow → Limits, when "Worktrees" is selected.
+
+### Merge queue (P-67)
+
+`crates/gui/src/app/merge_queue.rs`.
+
+- "Merge" in the selection bar shows when a selected card has a branch and is in Review. The dialog has the cards, one target, the type and "Delete the branches". It tells how many selected cards are left out. The cards must be from one project.
+- A card in the queue has a merge icon. Its tooltip has the place in the queue, "Merging into…", or why the card did not merge (red).
+- The task dialog shows the same text with "Remove from queue".
+- A notification tells when a card did not merge.

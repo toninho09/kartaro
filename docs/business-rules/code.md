@@ -47,6 +47,16 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - A dependency is merged when its branch, or its saved merge commit, is in the base branch.
 - Undo does not revert a merge. A move to `done` in another way does not merge.
 
+**Merge queue** (P-67). `crates/core/src/service_queue.rs` has the rules. `crates/core/src/dispatch/merges.rs` is the process `kartaro merge-exec <key>`.
+
+- Only a human adds and removes a card (`queue_merge`, `unqueue_merge`). The card must be able to merge.
+- The approval has the commit of the branch and the stay in `review`. When the card leaves `review`, the approval is not valid. When the branch has a new commit, the card does not merge.
+- One merge works at a time in each project, in the order of the approvals. A card with an agent at work waits, and the next card merges. The pause of the project does not stop the queue.
+- The dispatcher starts the process when a card can merge. After a crash, it starts the process again.
+- A conflict or a failed check moves the card to `todo` with the same comment as the merge dialog. The history gets `not merged: <reason>`.
+- Another error (changes with no commit, a new commit, a failed setup) keeps the card in `review` with the reason. Kartaro does not try it again. A new approval does.
+- The removal of a card stops its check. The workflow starts no reviewer for a card that waits in the queue.
+
 | Cause | Error text |
 |---|---|
 | The card is not in `review` | `<id> is not in review` |

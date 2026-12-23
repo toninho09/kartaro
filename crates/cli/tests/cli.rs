@@ -128,6 +128,11 @@ fn project_link_list_rename_archive_and_delete() {
     assert!(home.ok(&["project", "list"]).contains("  check:\"make check\" (60 s)  "));
     assert!(home.error(&["project", "check", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
     home.ok(&["project", "check", "api", ""]);
+    // The setup of the worktrees (P-64).
+    home.ok(&["project", "setup", "api", "npm ci", "--timeout", "90"]);
+    assert!(home.ok(&["project", "list"]).contains("  setup:\"npm ci\" (90 s)  "));
+    assert!(home.error(&["project", "setup", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
+    home.ok(&["project", "setup", "api", ""]);
     assert!(!home.ok(&["project", "list"]).contains("check:"));
 
     // A subtask (P-30).
@@ -448,6 +453,11 @@ fn work_runs_the_author_and_the_reviewer() {
     assert_eq!(task.comment_list.len(), 2);
     let error = home.error(&["run-exec", "1"]);
     assert!(error.contains("does not wait for a start"), "{error}");
+    // The approved card shows the quality of its author (P-66). An empty merge queue ends at once (P-67).
+    home.ok(&["move", "api#1", "done"]);
+    let costs = home.ok(&["costs", "-p", "api"]);
+    assert!(costs.contains("\nquality\n  ") && costs.contains(" of 1 approved the first time"), "{costs}");
+    home.ok(&["merge-exec", "api"]);
 }
 
 #[test]

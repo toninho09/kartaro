@@ -7,6 +7,7 @@ mod agents;
 // platform-check: allow. Only the menu of the macOS item opens this window.
 #[cfg(target_os = "macos")]
 pub(crate) mod answer_window;
+mod away;
 mod bench;
 mod board;
 mod code;
@@ -20,6 +21,7 @@ mod header;
 mod inbox;
 mod memory;
 mod merge;
+mod merge_queue;
 pub(crate) mod palette;
 mod plan;
 mod prefs;
@@ -219,6 +221,8 @@ pub struct KartaroApp {
     wip_limit_input: Entity<InputState>,
     /// The check command of the project and its time limit in Settings (P-29).
     check_command_input: Entity<InputState>,
+    setup_command_input: Entity<InputState>,
+    setup_timeout_input: Entity<InputState>,
     check_timeout_input: Entity<InputState>,
     /// The page Workflow of the project settings (G-103).
     workflow_form: settings::WorkflowForm,
@@ -235,6 +239,10 @@ pub struct KartaroApp {
     /// The cards in review that have a branch to merge (P-34).
     review_branches: HashMap<i64, CardBranch>,
     merge_form: Option<merge::MergeForm>,
+    queue_form: Option<merge_queue::QueueForm>,
+    away: away::Away,
+    /// The cards in the merge queues (P-67).
+    merge_queue: Vec<kartaro_core::QueuedMerge>,
     /// The memory of the projects (P-43).
     memory_form: memory::MemoryForm,
     /// The open plans (P-35), the goal dialog and the page of a plan.
@@ -478,6 +486,7 @@ impl Render for KartaroApp {
             None => {
                 let header = self.render_header(cx);
                 let chips = self.render_filter_chips(cx);
+                let away = self.render_away_line(cx);
                 let board = self.render_board(window, cx);
                 v_flex()
                     .flex_1()
@@ -485,6 +494,7 @@ impl Render for KartaroApp {
                     .min_w_0()
                     .child(header)
                     .children(chips)
+                    .children(away)
                     .child(h_flex().flex_1().min_h_0().child(board))
                     .into_any_element()
             }
@@ -492,6 +502,7 @@ impl Render for KartaroApp {
         let palette = self.palette.as_ref().map(|p| self.render_palette(p, cx));
         let toast = self.message.clone().map(|m| self.render_toast(m, cx));
         let celebration = self.celebration_start.map(|_| self.render_celebration(cx));
+        let sensor = Self::use_sensor(cx);
         let theme = cx.theme();
 
         let root = h_flex()
@@ -510,6 +521,7 @@ impl Render for KartaroApp {
             .on_action(cx.listener(Self::on_down))
             .child(sidebar)
             .child(main)
+            .child(sensor)
             .children(palette)
             .children(self.activity_open.then(|| {
                 // A click outside the panel closes it (G-54). The panel stops the propagation.

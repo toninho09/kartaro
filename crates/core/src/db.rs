@@ -521,6 +521,32 @@ ALTER TABLE comments ADD COLUMN resolved_by TEXT;
 UPDATE projects SET workflow = json_set(workflow, '$.max_minutes', 0)
 WHERE workflow <> '{}' AND CASE WHEN json_valid(workflow) THEN json_extract(workflow, '$.max_minutes') IS NULL END;
 "#,
+    // 43: the command that prepares a new worktree (P-64).
+    r#"
+ALTER TABLE projects ADD COLUMN setup_command TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN setup_timeout_s INTEGER NOT NULL DEFAULT 600;
+"#,
+    // 44: a suggestion that the human discarded stays, so that no agent suggests it again (P-65).
+    r#"
+ALTER TABLE project_notes ADD COLUMN discarded_at INTEGER;
+"#,
+    // 45: the merge queue (P-67). `entry` is the status change that brought the card to `review`.
+    r#"
+CREATE TABLE merge_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+    target TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    delete_branch INTEGER NOT NULL,
+    branch_commit TEXT NOT NULL,
+    entry INTEGER NOT NULL,
+    working INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+ALTER TABLE merges ADD COLUMN queued INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The version of the schema that this program writes.

@@ -248,6 +248,16 @@ impl KartaroApp {
                     .on_click(cx.listener(|this, _, window, cx| this.open_tag_dialog(window, cx))),
             )
             .child(priority_menu(cx))
+            .when(self.can_queue_selection(), |d| {
+                d.child(
+                    Button::new("selection-merge")
+                        .icon(gpui_kit_assets::IconName::GitMerge)
+                        .label("Merge")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.open_queue_dialog(window, cx))),
+                )
+            })
             .child(
                 Button::new("selection-delete")
                     .label(delete_label)

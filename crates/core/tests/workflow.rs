@@ -1106,3 +1106,136 @@ fn an_error_of_a_project_does_not_stop_the_others() {
     assert!(step.errors[0].starts_with("project bad: the saved workflow is not valid"), "{:?}", step.errors);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The setup command prepares a worktree one time, before the agent (P-64).
+#[cfg(unix)]
+#[test]
+fn the_setup_runs_before_the_agent_in_a_new_worktree() {
+    let (dir, mut s, config) = with_agent("setup", "echo agent >> agent.txt\n", true);
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["config", "user.email", "a@b.c"]);
+    git(&dir, &["config", "user.name", "a"]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let wf = s.workflow("api").unwrap();
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Worktree, ..wf }).unwrap();
+    assert!(s.set_setup(&agent("x"), "api", "true", 60).is_err());
+    assert!(s.set_setup(&Actor::Human, "api", "true", 3601).is_err());
+    assert_eq!(s.setup_for("api").unwrap(), None);
+
+    // The process of the run is this test, not the program of the dispatcher.
+    let mut d = dispatcher(&dir, "true", false);
+    let start = |s: &mut Service, d: &mut dispatch::Dispatcher| {
+        assert_eq!(d.tick(s, &config).errors, Vec::<String>::new());
+        let run = s.runs(s.task("api#1").unwrap().id).unwrap().remove(0);
+        dispatch::exec(s, &dir, run.id).unwrap();
+        s.run(run.id).unwrap()
+    };
+    let lines = |run: &Run, name: &str| {
+        let file = Path::new(run.folder.as_ref().unwrap()).join(name);
+        std::fs::read_to_string(file).unwrap_or_default().lines().count()
+    };
+    s.set_setup(&Actor::Human, "api", "echo broken; exit 3", 60).unwrap();
+    let run = start(&mut s, &mut d);
+    assert_eq!(run.state, RunState::Failed);
+    assert!(run.reason.starts_with("setup failed (exit 3"), "{}", run.reason);
+    assert_eq!(lines(&run, "agent.txt"), 0);
+    let logs = s.task_detail("api#1").unwrap().logs;
+    assert!(logs.iter().any(|l| l.body.starts_with("setup failed") && l.body.ends_with("broken")), "{logs:?}");
+
+    // "Try again" runs the setup again. After it passed, it does not run again.
+    s.set_setup(&Actor::Human, "api", "echo \"$KARTARO_REPO\" >> ready.txt", 60).unwrap();
+    for agents in 1..=2 {
+        s.retry_run(&Actor::Human, run.id, false).unwrap();
+        let run = start(&mut s, &mut d);
+        assert!(run.reason.starts_with("the agent ended"), "{}", run.reason);
+        assert_eq!((lines(&run, "ready.txt"), lines(&run, "agent.txt")), (1, agents));
+    }
+    let text = std::fs::read_to_string(Path::new(run.folder.as_ref().unwrap()).join("ready.txt")).unwrap();
+    assert_eq!(text.trim(), dir.to_string_lossy());
+    // Another command runs in the same worktree.
+    s.set_setup(&Actor::Human, "api", "echo b >> ready.txt", 60).unwrap();
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert_eq!(lines(&start(&mut s, &mut d), "ready.txt"), 2);
+
+    // A stop of the run ends the setup, and the agent does not start.
+    s.set_setup(&Actor::Human, "api", "touch began; sleep 60", 60).unwrap();
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    d.tick(&mut s, &config);
+    let began = Path::new(run.folder.as_ref().unwrap()).join("began");
+    let time = std::time::Instant::now();
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            while !began.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Service::open(&dir.join("kartaro.db")).unwrap().cancel_run(&Actor::Human, run.id).unwrap();
+        });
+        dispatch::exec(&mut s, &dir, run.id).unwrap();
+    });
+    assert!(time.elapsed() < std::time::Duration::from_secs(30));
+    assert_eq!((state(&s, &run), lines(&run, "agent.txt")), (RunState::Cancelled, 3));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The approved cards show how good each agent and model is (P-66).
+#[test]
+fn the_quality_of_an_agent_comes_from_its_approved_cards() {
+    let dir = temp("quality");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let choice = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
+    let work = Rule { enabled: true, headless: true, choice, ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    // One run of the author, then the review and the approval.
+    let author = |s: &mut Service, r: &str| {
+        let run = claim(s);
+        assert_eq!(run.reference, r);
+        s.end_run(run.id, "x").unwrap();
+        mv(s, &Actor::Human, r, Status::Review);
+    };
+    let good = add(&mut s, "good");
+    author(&mut s, "api#1");
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+    spend(&dir, &good, now(), 1., 10);
+
+    let back = add(&mut s, "back");
+    let up = TaskUpdate { tags: Some(vec!["ui".into()]), ..Default::default() };
+    s.update_task(&Actor::Human, "api#2", up).unwrap();
+    author(&mut s, "api#2");
+    s.add_log(&agent("claude"), "api#2", "check failed (exit 1, 3 s):\nx").ok();
+    s.add_log(&Actor::Human, "api#2", "check timed out after 9 s").unwrap();
+    s.add_log(&Actor::Human, "api#2", "setup failed (exit 1, 3 s)").unwrap();
+    mv(&mut s, &Actor::Human, "api#2", Status::Todo);
+    mv(&mut s, &Actor::Human, "api#2", Status::Review);
+    assert_eq!(s.project_quality("api", None, None).unwrap()[0].approved, 1, "a card in review does not count");
+    mv(&mut s, &Actor::Human, "api#2", Status::Done);
+    spend(&dir, &back, now(), 2., 10);
+
+    // The last author gets the card. A card with no run does not count.
+    let pi = TaskUpdate { agent: Some(Some(AgentChoice::of("pi"))), ..Default::default() };
+    add(&mut s, "pi");
+    s.update_task(&Actor::Human, "api#3", pi).unwrap();
+    author(&mut s, "api#3");
+    mv(&mut s, &Actor::Human, "api#3", Status::Done);
+    s.set_workflow(&Actor::Human, "api", Workflow::default()).unwrap();
+    add(&mut s, "by hand");
+    mv(&mut s, &Actor::Human, "api#4", Status::Review);
+    mv(&mut s, &Actor::Human, "api#4", Status::Done);
+
+    let q = s.project_quality("api", None, None).unwrap();
+    let names: Vec<_> = q.iter().map(AgentQuality::label).collect();
+    assert_eq!(names, ["claude opus", "pi"]);
+    assert_eq!((q[0].approved, q[0].first_try, q[0].returned), (2, 1, 1));
+    assert!(q[0].text().starts_with("1 of 2 approved the first time · 1 back from review · "), "{}", q[0].text());
+    assert!((1..=2).contains(&q[0].failed_checks), "{}", q[0].failed_checks);
+    assert_eq!(q[0].card_cost().unwrap(), "$1.50 per card");
+    assert_eq!((q[1].card_cost(), q[1].text().as_str()), (None, "1 of 1 approved the first time"));
+    let ui = s.project_quality("api", None, Some("ui")).unwrap();
+    assert_eq!((ui.len(), ui[0].approved, ui[0].first_try), (1, 1, 0));
+    assert!(s.project_quality("api", Some(now() + 60), None).unwrap().is_empty());
+    // A card that the human opened again is not approved.
+    mv(&mut s, &Actor::Human, "api#3", Status::Todo);
+    assert_eq!(s.project_quality("api", None, None).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

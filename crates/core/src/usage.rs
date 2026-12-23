@@ -129,6 +129,51 @@ pub struct AgentUsage {
     pub spent: Spent,
 }
 
+/// How good the work of one agent with one model is (P-66). Only the cards that the human or an agent
+/// moved from `review` to `done` count.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct AgentQuality {
+    pub agent: String,
+    /// Empty: the CLI selected the model.
+    pub model: String,
+    pub approved: i64,
+    /// The approved cards that never went back from the review.
+    pub first_try: i64,
+    /// How many times these cards went from `review` back to `todo`.
+    pub returned: i64,
+    /// How many times the check command failed for these cards.
+    pub failed_checks: i64,
+    /// All the agents of these cards, with the reviewer.
+    pub spent: Spent,
+}
+
+impl AgentQuality {
+    /// For example `claude opus`.
+    pub fn label(&self) -> String {
+        format!("{} {}", self.agent, self.model).trim_end().into()
+    }
+
+    /// For example `7 of 9 approved the first time · 3 back from review · 1 failed check`.
+    pub fn text(&self) -> String {
+        let mut text = format!("{} of {} approved the first time", self.first_try, self.approved);
+        if self.returned > 0 {
+            text += &format!(" · {} back from review", self.returned);
+        }
+        if self.failed_checks > 0 {
+            text +=
+                &format!(" · {} failed check{}", self.failed_checks, if self.failed_checks == 1 { "" } else { "s" });
+        }
+        text
+    }
+
+    /// The mean cost of a card, for example `$1.20 per card`. `+`: some conversations have no cost.
+    pub fn card_cost(&self) -> Option<String> {
+        let cost = self.spent.cost.filter(|_| self.approved > 0)? / self.approved as f64;
+        let plus = if self.spent.with_cost < self.spent.sessions { "+" } else { "" };
+        Some(format!("${cost:.2}{plus} per card"))
+    }
+}
+
 /// What started a conversation (P-52).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CostKind {

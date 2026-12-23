@@ -398,3 +398,38 @@
 - **Decision**: When "Continue the conversation" (P-61) is on, Settings hides the agent of "Changes". When there is no conversation to continue, the run uses the agent of the rule `work`. The agent of the card and "Agents by card" still come first. When the option is off, the agent of "Changes" applies.
 - **Reason**: Decision of the human (2026-12-22). The agent of "Changes" had an effect only in rare cases, and the page did not show this.
 - **Consequence**: A different agent for the changes needs the option off. The saved agent of "Changes" stays.
+
+## P-64 — Setup command of a worktree
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A project has an optional setup command and a time limit (default 600 seconds). Kartaro runs it one time in each worktree, before the agent starts. When it fails, the run fails and the agent does not start. The process of the run executes it, not the dispatcher, and its time does not count for the time limit of the agent. The temporary folder of a merge check has the setup too.
+- **Reason**: Decision of the human (2026-12-23). A new worktree does not have the files that git ignores, such as `.env` and the dependencies. Each agent paid tokens to make them again.
+- **Consequence**: The command must not change files that git tracks: a merge needs a worktree with no changes. A new command runs again in the worktrees that exist.
+
+## P-65 — The memory learns from the reviews
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The reviewer agent gets the last review notes of the other cards of the project (M-32). When the same problem comes again, it suggests a note with `remember`. The human accepts it, as before. The human can also save a line note in the memory with one click. Kartaro keeps the suggestions that the human discarded (migration 44), and an agent cannot suggest the same text again.
+- **Reason**: Decision of the human (2026-12-23). Reviews found the same problems again and again. Only an agent can compare the meaning of two notes, and the reviewer reads the card already, so no more runs are necessary.
+- **Consequence**: Each review costs at most about 1,000 tokens more.
+
+## P-66 — The quality of the agents
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The tab "Costs" and `kartaro costs` show the quality of each agent and model: the approved cards, how many were approved the first time, the returns from the review, the failed checks and the mean cost of a card. A card belongs to the agent of its last run that is not a review. The GUI can show only the cards with one tag.
+- **Reason**: The human approved the plan (2026-12-23). The cost alone does not tell which agent to select in "Agents by card".
+- **Consequence**: The numbers come from the cards, so a deleted card does not count. The text always has the number of cards, because a rate of few cards tells little.
+
+## P-67 — Merge queue
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The human can approve some cards and add them to a merge queue. Kartaro merges them one after the other in each project, with the check of each one. A card with a conflict or a failed check goes back to `todo` with a comment, and the queue continues. With another error, the card stays in `review` with the reason, and Kartaro does not try it again. The process `kartaro merge-exec` does the merges.
+- **Reason**: Decision of the human (2026-12-23). The approval of many cards needed one dialog and one check at a time. A check can take an hour, so it cannot run in a step of the dispatcher.
+- **Consequence**: An approval is for one commit of the branch and one stay in `review`. New code needs a new approval. A pause of the project does not stop the queue, because the queue starts no agent. When the workflow has a `changes` rule, a card that goes back starts its agent.
+
+## P-68 — "While you were away"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: After 30 minutes with no key and no mouse in the main window, or with the app closed, the board shows what the agents and the merge queue did: the finished cards, the failures, the cost and the cards to review. It is at the top of "Waiting for me", and a line above the board opens it. It stays until "Dismiss".
+- **Reason**: Decision of the human (2026-12-23). The activity has all the events, so the important ones are hard to find after some hours. A window can have the focus all night, thus the focus does not show an absence.
+- **Consequence**: `away.json` in the data folder has the last use. The moves of the human are not in the digest.

@@ -3,7 +3,9 @@
 use super::*;
 use crate::schedule::{hour_start, local_date, local_zone};
 use crate::session::{AgentSession, SessionOwner};
-use crate::usage::{AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent, TOP_CARDS, Usage, by_cost};
+use crate::usage::{
+    AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent, TOP_CARDS, Usage, by_cost,
+};
 use crate::workflow::Workflow;
 use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
@@ -353,6 +355,59 @@ impl Service {
             Ok(AgentUsage { agent: r.get(9)?, cards: r.get(10)?, returned: r.get(11)?, spent: spent_row(r)? })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The conversations that started from `since` to `until`, in the projects that are not archived.
+    pub(super) fn spent_between(&self, since: i64, until: i64) -> Result<Spent, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS} FROM agent_sessions s JOIN projects p ON p.id = s.project_id \
+             WHERE p.archived = 0 AND s.created_at >= ?1 AND s.created_at < ?2"
+        ))?;
+        Ok(stmt.query_row([since, until], spent_row)?)
+    }
+
+    /// The quality of each agent and model in the cards that were approved at `since` or later (P-66). A card
+    /// belongs to the agent of its last run that is not a review. `tag`: only the cards with this tag.
+    pub fn project_quality(
+        &self,
+        key: &str,
+        since: Option<i64>,
+        tag: Option<&str>,
+    ) -> Result<Vec<AgentQuality>, Error> {
+        let project = find_project(&self.conn, key)?;
+        let costs = self.card_costs()?;
+        // `a.id` is the last approval of the card.
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id, w.agent, w.model, \
+               (SELECT COUNT(*) FROM task_changes c WHERE c.task_id = t.id AND c.field = 'status' \
+                AND c.old_value = 'review' AND c.new_value = 'todo' AND c.id < a.id), \
+               (SELECT COUNT(*) FROM work_log l WHERE l.task_id = t.id AND l.created_at <= a.created_at \
+                AND (l.body LIKE 'check failed (%' OR l.body LIKE 'check timed out after %')) \
+             FROM tasks t JOIN task_changes a ON a.id = (SELECT MAX(id) FROM task_changes WHERE task_id = t.id \
+               AND field = 'status' AND old_value = 'review' AND new_value = 'done') \
+             JOIN runs w ON w.id = (SELECT MAX(id) FROM runs WHERE task_id = t.id AND rule <> 'review' \
+               AND created_at <= a.created_at) \
+             WHERE t.project_id = ?1 AND a.created_at >= ?2 AND t.status IN ('done', 'archived') \
+               AND (?3 IS NULL OR EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = ?3))",
+        )?;
+        let mut rows = stmt.query(params![project.id, since.unwrap_or(0), tag])?;
+        let mut all: BTreeMap<(String, String), AgentQuality> = BTreeMap::new();
+        while let Some(r) = rows.next()? {
+            let (agent, model): (String, String) = (r.get(1)?, r.get(2)?);
+            let new = || AgentQuality { agent: agent.clone(), model: model.clone(), ..Default::default() };
+            let q = all.entry((agent.clone(), model.clone())).or_insert_with(new);
+            let returned: i64 = r.get(3)?;
+            q.approved += 1;
+            q.first_try += i64::from(returned == 0);
+            q.returned += returned;
+            q.failed_checks += r.get::<_, i64>(4)?;
+            if let Some(spent) = costs.get(&r.get(0)?) {
+                q.spent.add(spent);
+            }
+        }
+        let mut list: Vec<_> = all.into_values().collect();
+        list.sort_by_key(|q| std::cmp::Reverse(q.approved));
+        Ok(list)
     }
 
     /// The IDs of the conversations of `agent` that have an owner already.

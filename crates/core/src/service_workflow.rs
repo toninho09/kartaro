@@ -106,6 +106,8 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         [project.id],
         |r| r.get(0),
     )?;
+    let queued = service_queue::load_queue(conn, "t.project_id = ?1 AND q.reason = ''", project.id)?;
+    let queued: Vec<i64> = queued.iter().map(|q| q.task_id).collect();
     let has_folder: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM project_repos WHERE project_id = ?1 AND path IS NOT NULL)",
         [project.id],
@@ -168,6 +170,8 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             Some(waiting_text(&task))
         } else if resume.is_none() && count >= wf.max_runs {
             Some(format!("run limit ({count}/{}); move the card to start again", wf.max_runs))
+        } else if kind == RuleKind::Review && queued.contains(&task.id) {
+            Some("the card is in the merge queue".into())
         } else if budget.is_some() {
             budget
         } else if let Some(at) = resume.and_then(|r| r.resume_at).filter(|at| *at > now()) {

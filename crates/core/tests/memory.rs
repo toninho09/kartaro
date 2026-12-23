@@ -35,7 +35,11 @@ fn an_agent_suggests_and_the_human_decides() {
     assert_eq!(bodies(&s.memory("api").unwrap()), ["Use tabs in Go", "No new dependency"]);
     assert!(matches!(s.delete_note(&Actor::Human, pending[1].id), Err(Error::NotFound(_))));
 
-    s.add_note(&agent, "web", "Other").unwrap();
+    // An agent cannot suggest a discarded note again. The human can add it.
+    let again = s.add_note(&agent, "web", "Other").unwrap_err().to_string();
+    assert!(again.contains("discarded"), "{again}");
+    s.add_note(&agent, "web", "Another").unwrap();
+    s.add_note(&Actor::Human, "web", "Other").unwrap();
     s.archive_project("web", true).unwrap();
     assert!(s.pending_notes().unwrap().is_empty());
 }
@@ -78,4 +82,49 @@ fn an_answer_becomes_a_note() {
     assert!(long.ends_with("é…\nA, B, and C") && long.chars().count() == MAX_NOTE_CHARS);
     let other = Answer { selected: vec![], other: Some("x".repeat(3000)) };
     assert_eq!(answer_note(&q("Which one?"), &other).chars().count(), MAX_NOTE_CHARS);
+}
+
+/// The reviewer sees the notes of the other cards, to find a problem that comes again (P-65).
+#[test]
+fn the_reviewer_gets_the_notes_of_the_other_cards() {
+    let (mut s, agent) = setup();
+    s.link_repo("api", "path:/nowhere", Some(&std::env::temp_dir())).unwrap();
+    let review = Rule { enabled: true, headless: true, choice: AgentChoice::of("codex"), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let add = |s: &mut Service, key: &str, text: &str| {
+        let t = s.create_task(&Actor::Human, key, NewTask { title: "t".into(), ..Default::default() }).unwrap();
+        let up = TaskUpdate { comment: Some(text.into()), ..Default::default() };
+        s.update_task(&Actor::Human, &t.reference, up).unwrap();
+        t.reference
+    };
+    let long = format!("Review: changes\n\nClose the\nfile {}", "é".repeat(400));
+    let card = add(&mut s, "api", "Review: changes\n\nmy own card");
+    add(&mut s, "api", &long);
+    add(&mut s, "api", "an ordinary comment");
+    add(&mut s, "api", "Review: approve\n\ngood");
+    add(&mut s, "web", "Review: changes\n\nanother project");
+    s.add_note(&agent, "api", "waits").unwrap();
+    s.add_note(&agent, "api", "bad idea").unwrap();
+    let bad = s.pending_notes().unwrap()[1].id;
+    s.delete_note(&Actor::Human, bad).unwrap();
+    assert_eq!(s.review_history(&card).unwrap(), None, "no review run");
+
+    let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    s.update_task(&Actor::Human, &card, up).unwrap();
+    let candidate = s.run_candidates("api").unwrap().remove(0);
+    s.claim_run(&candidate, &config::Config::default()).unwrap().unwrap();
+    let h = s.review_history(&card).unwrap().unwrap();
+    assert_eq!(h.notes.len(), 1, "{h:?}");
+    assert_eq!((h.notes[0].reference.as_str(), &h.notes[0].path), ("api#2", &None));
+    assert!(h.notes[0].body.starts_with("Close the file é") && h.notes[0].body.ends_with('…'));
+    assert_eq!(h.notes[0].body.chars().count(), 200);
+    assert_eq!(h.suggestions, ["waits", "bad idea"]);
+
+    for _ in 0..30 {
+        add(&mut s, "api", &long);
+    }
+    let h = s.review_history(&card).unwrap().unwrap();
+    let bytes: usize = h.notes.iter().map(|n| n.body.len() + n.reference.len()).sum();
+    assert!(h.notes.len() > 5 && bytes <= 3072, "{} {bytes}", h.notes.len());
+    assert_eq!(review_note(&"a".repeat(3000)).chars().count(), MAX_NOTE_CHARS);
 }

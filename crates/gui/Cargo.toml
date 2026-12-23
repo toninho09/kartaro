@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 kartaro-core.workspace = true
 gpui = "=0.3.0"
 # font-kit: the macOS text system. Without it GPUI uses NoopTextSystem and draws no text.

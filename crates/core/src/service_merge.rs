@@ -30,7 +30,7 @@ pub struct CardMerge {
     pub commit: String,
 }
 
-fn check_merge(conn: &Connection, task: &Task) -> Result<(), Error> {
+pub(super) fn check_merge(conn: &Connection, task: &Task) -> Result<(), Error> {
     if task.status != Status::Review {
         return Err(Error::Invalid(format!("{} is not in review", task.reference)));
     }
@@ -45,10 +45,22 @@ fn check_merge(conn: &Connection, task: &Task) -> Result<(), Error> {
     Ok(())
 }
 
+pub(super) fn card_branches(conn: &Connection, filter: &str) -> Result<HashMap<i64, CardBranch>, Error> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT t.id, r.branch, r.folder FROM tasks t JOIN runs r ON r.id = \
+         (SELECT MAX(id) FROM runs WHERE task_id = t.id AND branch IS NOT NULL) WHERE {filter}"
+    ))?;
+    let rows = stmt.query_map([], |r| {
+        let folder: Option<String> = r.get(2)?;
+        Ok((r.get(0)?, CardBranch { branch: r.get(1)?, folder: folder.map(PathBuf::from) }))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 impl Service {
     /// The cards in review that have a branch of the workflow.
     pub fn review_branches(&self) -> Result<HashMap<i64, CardBranch>, Error> {
-        self.card_branches("t.status = 'review'")
+        card_branches(&self.conn, "t.status = 'review'")
     }
 
     /// The cards of a project that are not finished and have a branch, for the conflicts between them (P-59).
@@ -56,23 +68,11 @@ impl Service {
         let project = find_project(&self.conn, key)?.id;
         let filter = format!("t.status IN ('doing', 'awaiting_human', 'review') AND t.project_id = {project}");
         let mut list = Vec::new();
-        for (id, branch) in self.card_branches(&filter)? {
+        for (id, branch) in card_branches(&self.conn, &filter)? {
             list.push((load_task(&self.conn, id)?, branch));
         }
         list.sort_by_key(|(t, _)| t.number);
         Ok(list)
-    }
-
-    fn card_branches(&self, filter: &str) -> Result<HashMap<i64, CardBranch>, Error> {
-        let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT t.id, r.branch, r.folder FROM tasks t JOIN runs r ON r.id = \
-             (SELECT MAX(id) FROM runs WHERE task_id = t.id AND branch IS NOT NULL) WHERE {filter}"
-        ))?;
-        let rows = stmt.query_map([], |r| {
-            let folder: Option<String> = r.get(2)?;
-            Ok((r.get(0)?, CardBranch { branch: r.get(1)?, folder: folder.map(PathBuf::from) }))
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// An error when the card cannot merge now.
@@ -125,8 +125,9 @@ impl Service {
             params![task.id, merged.branch],
         )?;
         tx.execute(
-            "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at, check_result)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at, check_result, queued)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+               EXISTS (SELECT 1 FROM merge_queue WHERE task_id = ?1 AND working = 1))",
             params![
                 task.id,
                 merged.branch,
@@ -153,6 +154,7 @@ impl Service {
         record_change(&tx, task.id, "merge", &merged.branch, &text, actor, ts)?;
         let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };
         let task = update_task_tx(&tx, actor, reference, up)?;
+        tx.execute("DELETE FROM merge_queue WHERE task_id = ?1", [task.id])?;
         tx.commit()?;
         Ok(task)
     }

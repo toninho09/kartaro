@@ -39,6 +39,8 @@ mod service_attachment;
 mod service_code;
 #[path = "service_comment.rs"]
 mod service_comment;
+#[path = "service_digest.rs"]
+mod service_digest;
 #[path = "service_event.rs"]
 mod service_event;
 #[path = "service_memory.rs"]
@@ -51,6 +53,8 @@ mod service_plan;
 mod service_project;
 #[path = "service_question.rs"]
 mod service_question;
+#[path = "service_queue.rs"]
+mod service_queue;
 #[path = "service_schedule.rs"]
 mod service_schedule;
 #[path = "service_session.rs"]
@@ -63,10 +67,14 @@ pub(crate) use service_attachment::guess_mime;
 use service_attachment::*;
 use service_code::*;
 use service_comment::*;
+pub use service_digest::{Digest, DigestItem};
 use service_event::*;
-pub use service_memory::{MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note, answer_note};
+pub use service_memory::{
+    MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note, ReviewHistory, ReviewNote, answer_note, review_note,
+};
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 use service_project::*;
+pub use service_queue::{MergeOrder, QueuedMerge};
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_workflow::limit_text;
 

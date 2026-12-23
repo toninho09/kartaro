@@ -30,7 +30,7 @@ The handshake sends these instructions to the agent:
 | `focus` | — | `the human is looking at <id>` when the human has a task dialog open in the GUI, or `no card open` (GUI closed, no socket or no card dialog). A selected card on the board does not count. |
 | `next_task` | `project?`, `query?` | Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit. |
 | `list_tasks` | `query?`, `project?`, `limit?` (default 200, minimum 1) | One line per task, up to `limit` lines. `limit: 0` gives `limit must be 1 or more`. When the reply cuts the list, the last line is `... <N> more; add a query`. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
-| `get_task` | `id` | Full task with description, attachments and comments. The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43). A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`. An answer comment shows the value of each question. |
+| `get_task` | `id` | Full task with description, attachments and comments. The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43). During a review, it ends with the review notes of the other cards (M-32). A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`. An answer comment shows the value of each question. |
 | `remember` | `note`, `project?` | `the note waits for the human in <key>`. Suggests a note for the memory of the project (P-43, M-27). |
 | `get_memory` | `project?` | The accepted notes of the project, or `the memory of <key> is empty`. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `parent?`, `project?` | The new task line. `parent` makes the task a subtask, for example `api#3` (P-30). |
@@ -140,7 +140,7 @@ Each tool declares an `outputSchema`. Each reply has two forms of the same data 
 | `list_projects` | `projects`: `key`, `name`, `open`, `repos`, `current?` |
 | `focus` | `id?` |
 | `list_tasks` | `tasks` (task lines), `more?` |
-| `get_task`, `next_task` | `task?` (full task), `memory?`, `message?` (why there is no task) |
+| `get_task`, `next_task` | `task?` (full task), `memory?`, `review_history?` (`notes`, `suggested_before?`, `message`), `message?` (why there is no task) |
 | `create_task`, `update_task`, `review_task` | `task` (task line) |
 | `get_memory` | `project`, `notes`, `message?` |
 | `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `tasks`, `unsent_changes?` |

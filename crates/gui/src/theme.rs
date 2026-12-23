@@ -65,6 +65,7 @@ gpui_kit_assets::icon_assets!(
         FileText,
         ScrollText,
         Wallet,
+        Coins,
         GitCompare
     ]
 );

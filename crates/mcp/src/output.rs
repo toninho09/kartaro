@@ -5,8 +5,8 @@
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
 
 use kartaro_core::{
-    Comment, CommentKind, Note, Plan, Project, Question, Status, Step, Task, TaskChange, TaskDetail, WaitEnd,
-    WorkLogEntry, now,
+    Comment, CommentKind, Note, Plan, Project, Question, ReviewHistory, Status, Step, Task, TaskChange, TaskDetail,
+    WaitEnd, WorkLogEntry, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -562,6 +562,38 @@ impl MemoryOut {
     }
 }
 
+/// One review note of another card.
+#[derive(Serialize, JsonSchema)]
+pub struct ReviewNoteOut {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub path: Option<String>,
+    pub text: String,
+}
+
+/// The review notes of the other cards of the project, for the reviewer.
+#[derive(Serialize, JsonSchema)]
+pub struct ReviewHistoryOut {
+    pub notes: Vec<ReviewNoteOut>,
+    /// The suggestions for the memory that exist already.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggested_before: Vec<String>,
+    /// What to do with the notes.
+    pub message: String,
+}
+
+impl From<ReviewHistory> for ReviewHistoryOut {
+    fn from(h: ReviewHistory) -> Self {
+        let notes = h.notes.into_iter().map(|n| ReviewNoteOut { id: n.reference, path: n.path, text: n.body });
+        ReviewHistoryOut {
+            notes: notes.collect(),
+            suggested_before: h.suggestions,
+            message: format::REPEAT_RULE.into(),
+        }
+    }
+}
+
 #[derive(Default, Serialize, JsonSchema)]
 pub struct DetailOut {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -571,6 +603,10 @@ pub struct DetailOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "MemoryOut")]
     pub memory: Option<MemoryOut>,
+    /// Only for the reviewer that Kartaro started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ReviewHistoryOut")]
+    pub review_history: Option<ReviewHistoryOut>,
     /// Why there is no task.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]

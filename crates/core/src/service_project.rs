@@ -26,7 +26,8 @@ pub(super) fn insert_project(tx: &Transaction, key: &str, name: &str) -> Result<
 pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
      (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
      (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','archived')), \
-     p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s";
+     p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s, \
+     p.setup_command, p.setup_timeout_s";
 
 pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -46,6 +47,8 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
         color: r.get(10)?,
         check_command: r.get(11)?,
         check_timeout_s: r.get(12)?,
+        setup_command: r.get(13)?,
+        setup_timeout_s: r.get(14)?,
     })
 }
 
@@ -218,6 +221,34 @@ impl Service {
         Ok(())
     }
 
+    /// Sets the command that prepares each new worktree, and its time limit in seconds. An empty
+    /// command removes it. Only a human can do it (P-64).
+    pub fn set_setup(&mut self, actor: &Actor, key: &str, command: &str, timeout_s: i64) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot change the setup command".into()));
+        }
+        if !(1..=3600).contains(&timeout_s) {
+            return Err(Error::Invalid("the setup time limit must be 1 to 3600 seconds".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute(
+            "UPDATE projects SET setup_command = ?1, setup_timeout_s = ?2 WHERE id = ?3",
+            params![command.trim(), timeout_s, p.id],
+        )?;
+        record(&tx, "project.setup", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The setup command of the project with its time limit. `None` = no setup (P-64).
+    pub fn setup_for(&self, key: &str) -> Result<Option<crate::CheckCommand>, Error> {
+        let p = find_project(&self.conn, key)?;
+        let limit = Duration::from_secs(p.setup_timeout_s.max(1) as u64);
+        Ok(Some(p.setup_command).filter(|c| !c.is_empty()).map(|c| (c, limit)))
+    }
+
     /// The check that this update must pass before it writes (P-29): the command and the time limit.
     /// `None` when the actor is a human, the update does not move the task into `review`, the
     /// project has no check command, or the update sends `none: true`.
@@ -231,7 +262,7 @@ impl Service {
         needed_check(&self.conn, actor, &task, up)
     }
 
-    /// Adds the report of a failed check to the work log of the task (P-29).
+    /// Adds the report of a failed check or setup to the work log of the task (P-29, P-64).
     pub fn record_check_failure(
         &mut self,
         actor: &Actor,

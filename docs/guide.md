@@ -209,7 +209,7 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 6. To use another agent or a cheaper model for some cards, add a row in "Agents by card", for example the tag `docs`. For one card, use "Agent" in the card.
    To send the reviews to an agent that you made in the CLI, for example the agent `review` of OpenCode: click "Reviewer", select "OpenCode", then select `review` in "Profile". This agent needs permission for the tools of Kartaro. In OpenCode, give it the mode `primary` or `all`.
    Settings → Agents → "Defaults" has the agent, the model and the effort for the plans, the workflows and "Run agent" when you select nothing else.
-7. When you approve a card with a branch, select the target and the type of merge. With a conflict, nothing changes, and you can send the card back to the agent.
+7. When you approve a card with a branch, select the target and the type of merge. To merge many cards, select them and click "Merge": Kartaro merges them one after the other. With a conflict, nothing changes, and you can send the card back to the agent.
 
 To change the text that the agents get, for all the projects, open Settings → Prompts.
 
@@ -226,6 +226,7 @@ To do work at set times, open the tab "Schedules" of a project and click "New sc
 | Agents can finish (default off) | Settings → Project, the palette, or `kartaro project agents-can-finish <key> on\|off` | Agents can move a card to `Done` or `Archived`. Off, the agent gets `agents cannot finish tasks in project '<key>'; use status review`. |
 | Pause the agents | The pause button of the header, or the palette | `next_task` gives `project '<key>' is paused by the human; no task`. The changes, the questions and the comments on a card continue. |
 | Check command | Settings → Project, or `kartaro project check <key> "<command>"` | An agent move to `Review` must pass the command. |
+| Setup command | Settings → Project, or `kartaro project setup <key> "<command>"` | Prepares each new worktree before the agent starts, for example `cp "$KARTARO_REPO/.env" . && npm ci`. |
 | WIP limit for `Doing` | Settings → Project | At the limit, the header of `Doing` turns amber and `next_task` gives `project '<key>' is at its WIP limit (<doing>/<limit>)`. |
 | Release a task | "Release" next to the owner, or the palette | The card goes to `Todo` and the owner clears. |
 | Human only | The switch in the task dialog, or the palette | An agent gets `<id> is for humans only`. |

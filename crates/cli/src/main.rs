@@ -243,6 +243,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         }
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
+        Cmd::MergeExec { key } => dispatch::exec_merges(svc, &db::home_dir(), &key)?,
         Cmd::ScheduleExec { id } => dispatch::exec_schedule(svc, &db::home_dir(), id)?,
         Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
         Cmd::Project { command } => project(command, svc)?,
@@ -264,8 +265,16 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::Costs { project, days } => {
             let tz = schedule::local_zone();
             let since = days.map(|days| usage::since_days(days, kartaro_core::now(), &tz));
-            let costs = svc.project_costs(&current_project(svc, project.as_deref())?.key, since, &tz)?;
-            print_costs(&costs)?;
+            let key = current_project(svc, project.as_deref())?.key;
+            print_costs(&svc.project_costs(&key, since, &tz)?)?;
+            let quality = svc.project_quality(&key, since, None)?;
+            if !quality.is_empty() {
+                out!("\nquality");
+            }
+            for q in quality {
+                let cost = q.card_cost().map(|c| format!(" · {c}")).unwrap_or_default();
+                out!("  {}  {}{cost}", q.label(), q.text());
+            }
         }
         Cmd::Move { id, status, comment } => {
             let up = TaskUpdate { status: Some(Status::parse(&status)?), comment, ..Default::default() };
@@ -369,7 +378,12 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
                 } else {
                     format!("  check:\"{}\" ({} s)", p.check_command, p.check_timeout_s)
                 };
-                out!("{}  \"{}\"  open:{}{finish}{check}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
+                let setup = if p.setup_command.is_empty() {
+                    String::new()
+                } else {
+                    format!("  setup:\"{}\" ({} s)", p.setup_command, p.setup_timeout_s)
+                };
+                out!("{}  \"{}\"  open:{}{finish}{check}{setup}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
             }
         }
         ProjectCmd::AgentsCanFinish { key, value } => {
@@ -378,6 +392,10 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
         }
         ProjectCmd::Check { key, command, timeout } => {
             svc.set_check(&Actor::Human, &key, &command, timeout)?;
+            out!("ok");
+        }
+        ProjectCmd::Setup { key, command, timeout } => {
+            svc.set_setup(&Actor::Human, &key, &command, timeout)?;
             out!("ok");
         }
         ProjectCmd::Rename { key, name } => {

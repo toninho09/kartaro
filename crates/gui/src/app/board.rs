@@ -309,6 +309,7 @@ impl KartaroApp {
             unread: self.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
             conflict: self.conflict_mark(t.id, cx),
+            queue: self.queue_mark(t.id, cx),
             since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
             branch: self.review_branches.contains_key(&t.id),
             cost: self.card_cost(t.id, format!("card-cost-{id}-{}", lane.unwrap_or(usize::MAX)), cx),

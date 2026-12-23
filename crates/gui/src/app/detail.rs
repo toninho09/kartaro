@@ -378,6 +378,7 @@ impl KartaroApp {
             .child(self.task_text(cx))
             .child(self.attachments_section(&d.attachments, cx))
             .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
+            .children(self.queue_section(d.task.id, cx))
             .children(self.runs_section(&d, cx))
             .children(self.conversation_section(&d, cx))
             .child(

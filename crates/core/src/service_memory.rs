@@ -27,7 +27,7 @@ pub struct Note {
 fn load_notes(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Note>, Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT n.id, p.key, n.body, n.author, n.pending, n.created_at \
-         FROM project_notes n JOIN projects p ON p.id = n.project_id WHERE {tail} ORDER BY n.id"
+         FROM project_notes n JOIN projects p ON p.id = n.project_id WHERE n.discarded_at IS NULL AND {tail} ORDER BY n.id"
     ))?;
     let rows = stmt.query_map([id], |r| {
         Ok(Note {
@@ -110,6 +110,9 @@ impl Service {
         let tx = self.write()?;
         let project = find_project(&tx, key)?;
         check_note(&load_notes(&tx, "n.project_id = ?1", project.id)?, None, body, pending)?;
+        if pending && discarded(&tx, project.id)?.iter().any(|old| old == body) {
+            return Err(Error::Invalid("the human discarded this note; do not suggest it again".into()));
+        }
         tx.execute(
             "INSERT INTO project_notes (project_id, body, author, pending, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![project.id, body, author, pending, now()],
@@ -132,20 +135,123 @@ impl Service {
         Ok(())
     }
 
-    /// Deletes a note or a suggestion.
+    /// Deletes a note, or discards a suggestion. Kartaro keeps the text of a discarded suggestion, so that
+    /// the agents do not suggest it again (P-65).
     pub fn delete_note(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         need_human(actor)?;
         let tx = self.write()?;
         let project = note_project(&tx, id)?;
-        tx.execute("DELETE FROM project_notes WHERE id = ?1", [id])?;
+        tx.execute("UPDATE project_notes SET discarded_at = ?1 WHERE id = ?2 AND pending = 1", params![now(), id])?;
+        tx.execute("DELETE FROM project_notes WHERE id = ?1 AND pending = 0", [id])?;
         record(&tx, "project.memory", project, None)?;
         tx.commit()?;
         Ok(())
     }
+
+    /// What the reviewer needs to see that a problem comes again (P-65). `None` when no review run works on
+    /// the card, or when the other cards of the project have no notes.
+    pub fn review_history(&self, reference: &str) -> Result<Option<ReviewHistory>, Error> {
+        let task = find_task(&self.conn, reference)?;
+        let reviews: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND rule = 'review' AND state IN ('starting', 'running'))",
+            [task.id],
+            |r| r.get(0),
+        )?;
+        if !reviews {
+            return Ok(None);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.number, c.path, c.body FROM comments c JOIN tasks t ON t.id = c.task_id \
+             WHERE t.project_id = ?1 AND t.id <> ?2 AND c.created_at >= ?3 AND c.kind = 'note' \
+             AND (c.path IS NOT NULL OR c.body LIKE ?4 || '%') ORDER BY c.id DESC LIMIT ?5",
+        )?;
+        let since = now() - HISTORY_DAYS * 86_400;
+        let rows = stmt.query_map(params![task.project_id, task.id, since, REVIEW_CHANGES, HISTORY_NOTES], |r| {
+            let body: String = r.get(2)?;
+            Ok(ReviewNote {
+                reference: format!("{}#{}", task.project, r.get::<_, i64>(0)?),
+                path: r.get(1)?,
+                body: short_line(body.strip_prefix(REVIEW_CHANGES).unwrap_or(&body)),
+            })
+        })?;
+        let mut notes: Vec<ReviewNote> = rows.collect::<Result<_, _>>()?;
+        keep_bytes(&mut notes, HISTORY_BYTES * 3 / 4, |n| {
+            n.reference.len() + n.path.as_ref().map_or(0, String::len) + n.body.len()
+        });
+        if notes.is_empty() {
+            return Ok(None);
+        }
+        let waiting = load_notes(&self.conn, "n.pending = 1 AND n.project_id = ?1", task.project_id)?;
+        let mut suggestions: Vec<String> = waiting.into_iter().rev().map(|n| n.body).collect();
+        suggestions.extend(discarded(&self.conn, task.project_id)?);
+        let mut suggestions = suggestions.iter().map(|s| short_line(s)).collect();
+        keep_bytes(&mut suggestions, HISTORY_BYTES / 4, String::len);
+        Ok(Some(ReviewHistory { notes, suggestions }))
+    }
+}
+
+/// The first line of the comment of a reviewer that asks for changes.
+const REVIEW_CHANGES: &str = "Review: changes";
+/// The limits of `ReviewHistory`: the age and the number of the notes, the characters of one text, and all the bytes.
+const HISTORY_DAYS: i64 = 30;
+const HISTORY_NOTES: i64 = 20;
+const HISTORY_CHARS: usize = 200;
+const HISTORY_BYTES: usize = 4 * 1024;
+
+/// One point of a review of another card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewNote {
+    pub reference: String,
+    /// The file of a line note.
+    pub path: Option<String>,
+    pub body: String,
+}
+
+/// The last review notes of the other cards of a project, newest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReviewHistory {
+    pub notes: Vec<ReviewNote>,
+    /// The suggestions for the memory that wait for the human or that the human discarded.
+    pub suggestions: Vec<String>,
+}
+
+/// The discarded suggestions of a project, newest first.
+fn discarded(conn: &Connection, project: i64) -> Result<Vec<String>, Error> {
+    let sql = "SELECT body FROM project_notes WHERE project_id = ?1 AND discarded_at IS NOT NULL \
+               ORDER BY discarded_at DESC, id DESC";
+    column(conn, sql, project)
+}
+
+/// The text in one line of at most `HISTORY_CHARS` characters.
+fn short_line(text: &str) -> String {
+    clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), HISTORY_CHARS)
+}
+
+/// Keeps the first `max` characters. A longer text ends with `…`.
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.into();
+    }
+    text.chars().take(max.saturating_sub(1)).chain(['…']).collect()
+}
+
+/// Keeps the first items that have `max` bytes together.
+fn keep_bytes<T>(list: &mut Vec<T>, max: usize, size: impl Fn(&T) -> usize) {
+    let mut sum = 0;
+    let keep = list.iter().take_while(|item| {
+        sum += size(item);
+        sum <= max
+    });
+    list.truncate(keep.count());
+}
+
+/// The memory note of a line note of a review.
+pub fn review_note(body: &str) -> String {
+    clip(body.trim(), MAX_NOTE_CHARS)
 }
 
 fn note_project(conn: &Connection, id: i64) -> Result<i64, Error> {
-    conn.query_row("SELECT project_id FROM project_notes WHERE id = ?1", [id], |r| r.get(0))
+    conn.query_row("SELECT project_id FROM project_notes WHERE id = ?1 AND discarded_at IS NULL", [id], |r| r.get(0))
         .optional()?
         .ok_or_else(|| Error::NotFound("this note does not exist anymore".into()))
 }

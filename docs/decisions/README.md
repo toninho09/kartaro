@@ -81,6 +81,11 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-61 | 2026-12-22 | Accepted | Option: the changes after a review go to the conversation of the author. |
 | P-62 | 2026-12-22 | Accepted | The time limit of a headless agent is 120 minutes by default. Changes P-57. |
 | P-63 | 2026-12-22 | Accepted | The changes have no agent of their own when they continue the conversation. |
+| P-64 | 2026-12-23 | Accepted | A setup command prepares each new worktree. A failure stops the run. |
+| P-65 | 2026-12-23 | Accepted | The reviewer sees the notes of other reviews and suggests notes for the memory. A line note can go to the memory. |
+| P-66 | 2026-12-23 | Accepted | The quality of each agent and model, from the approved cards. |
+| P-67 | 2026-12-23 | Accepted | Merge queue: the approved cards merge one after the other. |
+| P-68 | 2026-12-23 | Accepted | "While you were away": a digest after 30 minutes with no use. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -112,6 +117,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-29 | 2026-12-22 | Accepted | Structured content with an output schema, together with the compact text. |
 | M-30 | 2026-12-22 | Accepted | 16 tools (no `heartbeat`, comment or attachment edits) and small tool schemas. |
 | M-31 | 2026-12-22 | Accepted | Shorter default prompts with the same rules. |
+| M-32 | 2026-12-23 | Accepted | `get_task` gives the reviewer the review notes of the other cards. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

@@ -560,6 +560,15 @@ impl KartaroApp {
         self.write(cx, |svc| svc.resolve_note(&Actor::Human, &reference, id, resolved));
     }
 
+    /// Saves a line note in the memory of the project (P-65).
+    fn remember_note(&mut self, body: &str, cx: &mut Context<Self>) {
+        let Some(key) = self.detail.as_ref().map(|d| d.task.project.clone()) else { return };
+        let text = kartaro_core::review_note(body);
+        if self.write(cx, |svc| svc.add_note(&Actor::Human, &key, &text)) {
+            self.notice("Saved to the memory of the project", cx);
+        }
+    }
+
     /// The file list: each file with its counts and its "viewed" mark. A click scrolls to it.
     fn file_list(&self, round: &CodeRound, cx: &mut Context<Self>) -> AnyElement {
         let Some(code) = &self.code else { return div().into_any_element() };
@@ -811,6 +820,12 @@ fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx:
     let theme = cx.theme();
     let name = if author_kind == HUMAN { HUMAN } else { author };
     let label = if author_kind == HUMAN { "You".to_string() } else { author.to_string() };
+    let (remember, text) = (app.clone(), body.to_string());
+    let remember = Button::new(("remember-note", comment as u64)).label("Save to memory").ghost().xsmall().on_click(
+        move |_, _, cx| {
+            let _ = remember.update(cx, |this, cx| this.remember_note(&text, cx));
+        },
+    );
     let button = Button::new(("resolve-note", comment as u64))
         .label(if open { "Resolve" } else { "Reopen" })
         .ghost()
@@ -855,6 +870,7 @@ fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx:
                             d.child(div().text_color(theme.green).child(format!("· resolved by {by}")))
                         })
                         .child(div().flex_1())
+                        .child(remember)
                         .child(button),
                 )
                 .child(div().text_sm().whitespace_normal().child(body.to_string())),

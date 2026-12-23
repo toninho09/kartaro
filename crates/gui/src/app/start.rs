@@ -37,6 +37,9 @@ impl KartaroApp {
         let terminal_idle_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
         let check_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
+        let setup_command_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("For example cp \"$KARTARO_REPO/.env\" . && npm ci"));
+        let setup_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("600"));
         let workflow_form = settings::WorkflowForm::new(window, cx);
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
@@ -151,6 +154,14 @@ impl KartaroApp {
             }
         }));
 
+        // A key in the main window is a use of the board (P-68).
+        let (weak_away, main) = (cx.weak_entity(), window.window_handle());
+        subs.push(cx.intercept_keystrokes(move |_, window, cx| {
+            if window.window_handle() == main {
+                let _ = weak_away.update(cx, |app, cx| app.board_used(cx));
+            }
+        }));
+
         // Take the next keys while the Quick add shortcut field waits for them (G-57).
         let weak_shortcut = cx.weak_entity();
         subs.push(cx.intercept_keystrokes(move |event, _, cx| {
@@ -213,6 +224,8 @@ impl KartaroApp {
             my_tasks_input,
             wip_limit_input,
             check_command_input,
+            setup_command_input,
+            setup_timeout_input,
             check_timeout_input,
             workflow_form,
             board_runs: HashMap::new(),
@@ -222,6 +235,9 @@ impl KartaroApp {
             conflicts: HashMap::new(),
             review_branches: HashMap::new(),
             merge_form: None,
+            queue_form: None,
+            away: Default::default(),
+            merge_queue: Vec::new(),
             memory_form: memory::MemoryForm::new(window, cx),
             plans: Vec::new(),
             plan_revisions: None,
@@ -362,6 +378,7 @@ impl KartaroApp {
         }
         crate::mark("reload");
         app.reset_sound_state();
+        app.start_away(opts.screenshot.is_none() && !bench_scroll && !bench_poll, cx);
         if opts.activity {
             app.activity_open = true;
         }

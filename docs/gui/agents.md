@@ -96,6 +96,7 @@ Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the 
 - **Range**: "7 days", "30 days" (at the start) or "All". It changes all the page.
 - **Total**: the cost, the time, the tokens and the number of conversations. There is one bar for each day, or for each month with "All". The tooltip of a bar has its cost.
 - **Lists**: by source (workflow, plans, "Run agent", schedules), by agent, by plan, and the 10 cards with the highest cost. A click opens the plan or the card.
+- **Quality** (P-66): for each agent and model, the cards approved the first time, the returns, the failed checks and the cost of a card. The menu shows only the cards with one tag.
 - The list of the plans and the cards in a plan show their cost too.
 
 ## Schedules of a project (P-47, G-118, G-119)

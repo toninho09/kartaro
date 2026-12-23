@@ -62,23 +62,27 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
     let log = run.headless.then(|| log_path(home, id));
     // A new start of the run can come before this process sees the stop. The run of a headless agent
     // ends before its process only when the human or a move of the card stops it (P-51).
-    let timer = WorkTimer::new(limit);
-    let cancelled = || {
-        timer.tick(|| matches!(svc.card_activity(run.task_id), Ok(None)))
-            || svc
-                .run(id)
-                .is_ok_and(|r| !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at)
+    let stopped = |svc: &Service| {
+        svc.run(id).is_ok_and(|r| !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at)
     };
+    let setup = set_up(svc, &run, || stopped(svc));
+    let setup = save_setup(svc, &run.reference, setup);
+    // The setup does not use the time of the agent.
+    let timer = WorkTimer::new(limit);
+    let cancelled = || timer.tick(|| matches!(svc.card_activity(run.task_id), Ok(None))) || stopped(svc);
     journal::info("agent.start", &run.reference, format!("{} ({}, run {id})", run.choice.text(), run.rule.as_str()));
     let before = log.as_deref().map_or(0, size);
-    let result = run_script(
-        &platform::script_path(&runs, &run_stem(id)),
-        log.as_deref(),
-        &run.choice,
-        run.folder.as_deref(),
-        cancelled,
-        || stop_grace(home),
-    );
+    let ready = setup.is_ok();
+    let result = setup.map_err(std::io::Error::other).and_then(|()| {
+        run_script(
+            &platform::script_path(&runs, &run_stem(id)),
+            log.as_deref(),
+            &run.choice,
+            run.folder.as_deref(),
+            cancelled,
+            || stop_grace(home),
+        )
+    });
     let output = log.as_deref().map(|log| failed_output(log, before, &result)).unwrap_or_default();
     let ended = end_text(&result);
     let reason = match result {
@@ -87,6 +91,7 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
             Some(code) => format!("the agent ended (exit {code}) and did not finish the card"),
             None => "the agent was stopped".into(),
         },
+        Err(e) if !ready => e.to_string(),
         Err(e) => format!("cannot run the agent: {e}"),
     };
     journal::info("agent.end", &run.reference, format!("run {id}: {ended}"));
@@ -97,6 +102,7 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
         session::finish(svc, &stores, &s, Some(end))?;
         // In a terminal, the CLI stays open and shows the limit to the human.
         if run.headless
+            && ready
             && !timer.over()
             && let Some(until) = quota::limit_until(&stores, &s.agent, &session_id(svc, s.owner)?, &output)
             && svc.wait_for_limit(id, run.started_at, until)?
@@ -105,6 +111,33 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
         }
     }
     svc.end_run_from(id, Some(run.started_at), &reason)
+}
+
+/// Runs the setup command of the project in the worktree of the run (P-64). A run in the folder of the
+/// repository has no setup.
+fn set_up(svc: &Service, run: &Run, stop: impl Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
+    let done = Ok(Some(CheckOutcome { passed: true, ..Default::default() }));
+    let (Some(folder), Some(_)) = (&run.folder, &run.branch) else { return done };
+    let Some(command) = svc.setup_for(&run.project)? else { return done };
+    let repo =
+        svc.repo_path(&run.project)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+    if !run.headless {
+        println!("kartaro: setup of the worktree: {}", command.0);
+    }
+    worktree::set_up(&repo, Path::new(folder), &command, stop)
+}
+
+/// Saves the output of a failed setup in the work log of the card. The error is the reason of the run.
+fn save_setup(svc: &mut Service, reference: &str, setup: Result<Option<CheckOutcome>, Error>) -> Result<(), String> {
+    match setup {
+        Ok(Some(o)) if o.passed => Ok(()),
+        Ok(Some(o)) => {
+            svc.record_check_failure(&Actor::Human, reference, &o).or_log("setup.log");
+            Err(o.summary())
+        }
+        Ok(None) => Err("the setup was stopped".into()),
+        Err(e) => Err(format!("setup failed: {e}")),
+    }
 }
 
 /// How the process of an agent ended, for the service log.

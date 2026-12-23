@@ -147,7 +147,12 @@ impl KartaroMcp {
             }
             seen.insert(d.task.project_id);
         }
-        Ok(Reply::new(text, DetailOut { task: Some(TaskFull::from(&d)), memory, message: None }))
+        let history = svc.review_history(reference)?;
+        if let Some(history) = &history {
+            text += &format!("\n\n{}", format::review_history(&d.task.project, history));
+        }
+        let review_history = history.map(Into::into);
+        Ok(Reply::new(text, DetailOut { task: Some(TaskFull::from(&d)), memory, review_history, message: None }))
     }
 
     /// Waits for the human answer on a separate connection, so the wait does not block other tools.
@@ -331,7 +336,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Suggest one short note for the project memory: a decision of the human, or a rule that later tasks need and the repository does not say. The human accepts it. No passwords, task state or facts from the code.",
+        description = "Suggest one short note for the project memory: a decision of the human, a problem that reviews find again, or a rule that later tasks need and the repository does not say. The human accepts it. No passwords, task state or facts from the code.",
         output_schema = schema_for_output::<NoteSent>()
     )]
     async fn remember(

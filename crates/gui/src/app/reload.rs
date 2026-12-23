@@ -29,6 +29,12 @@ impl KartaroApp {
             Ok(Some(events)) => {
                 for ev in &events {
                     self.cursor_seq = self.cursor_seq.max(ev.seq);
+                    if ev.kind == "merge.failed" && self.config.gui.notifications {
+                        if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) {
+                            notify::send(format!("{} did not merge", t.reference), t.title);
+                        }
+                        continue;
+                    }
                     if ev.kind != "task.moved" {
                         continue;
                     }
@@ -210,6 +216,7 @@ impl KartaroApp {
         self.reload_plans();
         self.reload_schedules();
         self.reload_costs();
+        self.reload_away();
         self.reload_pending_notes();
         // The menu needs only the first cards. A counter needs no row.
         let waiting_query = self.config.gui.waiting_query();

@@ -197,6 +197,10 @@ pub struct Project {
     pub check_command: String,
     /// The time limit of the check, in seconds (P-29).
     pub check_timeout_s: i64,
+    /// The command that prepares each new worktree (P-64). Empty = no setup.
+    pub setup_command: String,
+    /// The time limit of the setup command, in seconds.
+    pub setup_timeout_s: i64,
 }
 
 /// The icons that a project can use (G-59). The names match the icon assets of the GUI.

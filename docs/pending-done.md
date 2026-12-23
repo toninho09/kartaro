@@ -2,6 +2,7 @@
 
 The open work is in [pending.md](pending.md). Add finished items here.
 
+- Around the workflow (2026-12-23, P-64 to P-68, M-32): the setup command of a worktree, the memory from the reviews, the quality of the agents, the merge queue and "While you were away" (migrations 43 to 45).
 - Service log (2026-12-22, A-29, G-128): `journal.rs`, `settings/log.rs`, `log_level`. Separate errors of the dispatcher (A-30), time limit of 120 minutes (P-62, migration 42), `service.rs` in smaller files.
 - Changes in the conversation of the author (2026-12-22, P-61): `Workflow.keep_conversation`, `Candidate.from`, `session::adopt`. The changes then have no agent of their own (P-63).
 - Shorter default prompts (2026-12-22, M-31).
