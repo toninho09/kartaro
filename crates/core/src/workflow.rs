@@ -278,7 +278,8 @@ impl Workflow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
-    /// The dispatcher starts it again: the human answered a question or selected "Try again".
+    /// The dispatcher starts it again: the human answered a question, selected "Try again", or sent
+    /// the card to an agent again (P-71).
     Queued,
     Starting,
     Running,

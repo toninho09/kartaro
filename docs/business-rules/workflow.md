@@ -39,6 +39,8 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Next card** (P-70). `dispatch::next_card` gives the card that the workflow starts next: the first candidate that can start now, else the first candidate, in the start order, with no obstacle of its own. An obstacle of the card itself: the card waits on other cards, a dependency has no merge in the base branch, the run limit, the budget of the card, or the merge queue. The other causes in the table do not hold the card: no free slot, the WIP limit, the usage limit of the agent, the budget of the day, a paused project, the open terminal of the author. With no linked folder or no base branch, the merge check does not run, and the card stays the next card. All the rules off, or an empty queue: no next card.
 
+**Send again to an agent** (P-71). On a card in `review`, `todo` or `doing`, the human can put a new run in the queue without a change of the status. The send starts the rule of the card now: `review` in `review`; in `todo` and `doing` the send starts `changes` when the card came from a review, else `work`. A rule that is off, a card for a human, or an archived project has no send. The card must have no run at work, and the terminal of the author must be closed. A send of `work` or `changes` clears the owner of the card, so another agent can take it; a send of `review` does not touch the owner. The run starts like a run that the human started again (P-70): no run limit, and no budget of the card or of the day. The other causes still stop the run: a paused project, no free slot, the WIP limit, the usage limit of the CLI. The send does not delete the limit of the CLI, unlike "Try again". Only the human sends: there is no MCP tool, CLI command or GUI shortcut for it (the GUI menu is kartaro#33).
+
 **States of a run**
 
 | State | Meaning |
@@ -46,7 +48,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | `starting` | The run has a slot. The process has 30 s to start. |
 | `running` | The process runs. A headless agent that continues after the process of its run was killed also counts. |
 | `waiting` | The process ended and the card is in `awaiting_human`. The run keeps its slot, because the folder can have unfinished changes. |
-| `queued` | The human answered, or clicked "Continue", "Start over" or "Try again", or the run waits for a usage limit (P-56). The same run starts again when a slot is free. |
+| `queued` | The human answered, or clicked "Continue", "Start over" or "Try again", or sent the card to an agent again (P-71), or the run waits for a usage limit (P-56). The same run starts again when a slot is free. |
 | `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. For a headless run, the process ended too: until then the run stays `running` and keeps its slot (P-51). For a terminal run, the slot is free, also when the CLI stays open. |
 | `failed` | The process ended before that. The run does not start again alone. Only a human starts it again. |
 | `cancelled` | The human stopped the run or moved the card out of its column. A headless process gets `SIGTERM`. When a process of its group still works after `stop_grace_s` (1 to 300 seconds, default 10), Kartaro sends `SIGKILL` (P-50). The slot is free at the cancel. A terminal stays open. |
@@ -88,7 +90,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs, the plans and "Run agent".
 
-- A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`.
+- A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`. A new conversation has the note "You worked on this task before" when the run had a start before, or when the card is in `doing`: the human sent it to the agent again (P-71). A new run of a card in `todo` or `review` starts clean.
 - Claude Code, Pi, Gemini CLI and Cursor CLI: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI and Codex: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
 - A custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
 - When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.

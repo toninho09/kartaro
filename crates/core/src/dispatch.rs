@@ -19,7 +19,7 @@ use crate::session::{self, SessionOwner, Stores};
 use crate::workflow::open_text;
 use crate::{
     Actor, AgentChoice, AgentSession, Candidate, Concurrency, Error, OldBranch, Run, RunState, ScheduleRun,
-    ScheduleState, Service, merge, merge_check, models, platform, quota, schedule, worktree,
+    ScheduleState, Service, Status, merge, merge_check, models, platform, quota, schedule, worktree,
 };
 
 mod exec;
@@ -238,7 +238,13 @@ impl Dispatcher {
         let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
         let text = if resume { config.prompt(PromptKind::Continue) } else { own };
         let mut prompt = config::fill_prompt(text, &run.reference);
-        if candidate.resume.is_some() && !resume {
+        // The agent has work in the folder when the run started before, or when the card is in
+        // `doing`: the human sends the card to the agent again (P-71). A new run of a card in
+        // `todo` or `review` starts clean.
+        if candidate.resume.is_some()
+            && !resume
+            && (run.folder.is_some() || svc.task(&run.reference)?.status == Status::Doing)
+        {
             prompt += " ";
             prompt += &config::fill_prompt(config.prompt(PromptKind::Resume), &run.reference);
         }

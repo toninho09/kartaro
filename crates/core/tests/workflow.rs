@@ -1484,3 +1484,203 @@ fn the_next_card_is_none_with_no_start() {
     // An empty queue.
     assert_eq!(dispatch::next_card(&s, "api", &[]).unwrap(), None);
 }
+
+#[test]
+fn a_send_in_review_starts_a_new_review_run() {
+    let (dir, mut s, config) = with_agent("send-review", "exit 0\n", true);
+    let rule = Rule { enabled: true, headless: true, choice: AgentChoice::of("fake"), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { review: rule, ..s.workflow("api").unwrap() }).unwrap();
+    let r = "api#1";
+    // The reviewer approves, and the card stays in `review`.
+    mv(&mut s, &Actor::Human, r, Status::Review);
+    let review1 = claim_ref(&mut s, r);
+    assert_eq!(review1.rule, RuleKind::Review);
+    let reviewer = agent("codex");
+    s.review_task(&reviewer, r, Verdict::Approve, "ok").unwrap();
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(s.task(r).unwrap().status, Status::Review);
+
+    // The human sends the card to the reviewer again, without a change of the status.
+    assert_eq!(s.send_rule(r).unwrap(), Some(RuleKind::Review));
+    s.send_to_agent(&Actor::Human, r, RuleKind::Review, &config).unwrap();
+    assert_eq!(s.task(r).unwrap().status, Status::Review);
+    let review2 = claim_ref(&mut s, r);
+    assert!(review2.id > review1.id);
+    s.review_task(&reviewer, r, Verdict::Approve, "ok again").unwrap();
+    assert_eq!(s.task(r).unwrap().status, Status::Review);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_send_in_doing_clears_the_owner_and_another_agent_takes_the_card() {
+    let (dir, mut s, mut config) = with_agent("send-owner", "exit 3\n", false);
+    config.set_prompt(PromptKind::Work, "Do {ref} again").unwrap();
+    let r = "api#1";
+    let mut d = dispatcher(&dir, &nothing(), true);
+    let (run1, _) = d.tick(&mut s, &config).started.remove(0);
+    // The author works on the card. The conversation of the run is still open in the terminal: the
+    // send waits.
+    let author = agent("claude");
+    mv(&mut s, &author, r, Status::Doing);
+    assert!(s.send_to_agent(&Actor::Human, r, RuleKind::Work, &config).is_err());
+    dispatch::exec(&mut s, &dir, run1.id).unwrap();
+    s.send_to_agent(&Actor::Human, r, RuleKind::Work, &config).unwrap();
+    let a = s.task(r).unwrap();
+    assert_eq!((a.status, a.owner.as_deref()), (Status::Doing, None));
+    let (run2, _) = d.tick(&mut s, &config).started.remove(0);
+    let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run2.id))).unwrap();
+    assert!(script.contains("Do api#1 again You worked on this task before"), "{script}");
+    dispatch::exec(&mut s, &dir, run2.id).unwrap();
+    // The owner is free: another agent takes the card and moves it to `review`.
+    mv(&mut s, &agent("codex"), r, Status::Doing);
+    assert_eq!(s.task(r).unwrap().owner.as_deref(), Some("codex"));
+    mv(&mut s, &agent("codex"), r, Status::Review);
+    assert_eq!(s.task(r).unwrap().status, Status::Review);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_card_from_review_sends_changes() {
+    let mut s = setup(Workflow { review_rounds: 1, ..all_on() });
+    let r = add(&mut s, "a").reference;
+    // A new card sends `work`, in `todo` and in `doing`.
+    assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Work));
+    mv(&mut s, &Actor::Human, &r, Status::Doing);
+    assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Work));
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+
+    // The reviewer asks changes: the card in `todo` sends `changes`, like `candidates` (P-71).
+    let author = agent("claude");
+    let work = claim(&mut s);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+    s.end_run(work.id, "exit 0").unwrap();
+    let review = claim(&mut s);
+    s.review_task(&agent("codex"), &r, Verdict::Changes, "fix it").unwrap();
+    s.end_run(review.id, "exit 0").unwrap();
+    assert_eq!(s.task(&r).unwrap().status, Status::Todo);
+    assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Changes));
+
+    // In `doing`, and also after the card waited for the human, the send stays `changes`.
+    mv(&mut s, &author, &r, Status::Doing);
+    assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Changes));
+    mv(&mut s, &Actor::Human, &r, Status::AwaitingHuman);
+    mv(&mut s, &Actor::Human, &r, Status::Doing);
+    assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Changes));
+}
+
+#[test]
+fn a_send_needs_a_status_and_an_enabled_rule() {
+    let mut s = setup(all_on());
+    let human = &Actor::Human;
+    let cfg = config::Config::default();
+    let r = add(&mut s, "a").reference;
+    // A card for a human has no send.
+    s.create_task(human, "api", NewTask { title: "h".into(), human: true, ..Default::default() }).unwrap();
+    assert_eq!(s.send_rule("api#2").unwrap(), None);
+    assert!(s.send_to_agent(human, "api#2", RuleKind::Work, &cfg).is_err());
+    // Backlog, awaiting human and done have no send.
+    mv(&mut s, human, &r, Status::Backlog);
+    assert_eq!(s.send_rule(&r).unwrap(), None);
+    mv(&mut s, human, &r, Status::AwaitingHuman);
+    assert_eq!(s.send_rule(&r).unwrap(), None);
+    mv(&mut s, human, &r, Status::Done);
+    assert_eq!(s.send_rule(&r).unwrap(), None);
+    // A rule that is off: no send in `review`.
+    let off = Rule { enabled: false, ..Default::default() };
+    s.set_workflow(human, "api", Workflow { review: off, ..all_on() }).unwrap();
+    mv(&mut s, human, &r, Status::Review);
+    assert_eq!(s.send_rule(&r).unwrap(), None);
+    assert!(s.send_to_agent(human, &r, RuleKind::Review, &cfg).is_err());
+}
+
+#[test]
+fn a_send_passes_the_limits_of_a_start_by_a_rule() {
+    let dir = temp("send-limits");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    s.set_workflow(&Actor::Human, "api", Workflow { card_cost_cents: 500, max_runs: 1, ..all_on() }).unwrap();
+    let a = add(&mut s, "a");
+    let r = a.reference.clone();
+    spend(&dir, &a, now() - 5, 5.01, 100);
+
+    // The budget and the run limit of a start by a rule do not count for a send (P-70).
+    s.send_to_agent(&Actor::Human, &r, RuleKind::Work, &config::Config::default()).unwrap();
+    let c = s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).expect("the card is a candidate");
+    assert_eq!(c.blocked, None);
+
+    // The pause of the project still stops the run.
+    s.set_paused(&Actor::Human, "api", true).unwrap();
+    assert_eq!(first(&s).unwrap().2.as_deref(), Some("the project is paused"));
+    s.set_paused(&Actor::Human, "api", false).unwrap();
+
+    // One slot: the queued run waits for the run of another card.
+    let z = add(&mut s, "z");
+    claim_ref(&mut s, &z.reference);
+    assert_eq!(first(&s).unwrap().2.as_deref(), Some("waits for a free slot"));
+    s.settle_runs(|_| false).unwrap();
+
+    // The usage limit of the CLI stops the run, and the send does not delete it (P-56).
+    let key = match c.choice.agent.as_str() {
+        "claude" | "codex" => c.choice.agent.clone(),
+        _ => format!("{} {}", c.choice.agent, c.choice.model).trim_end().into(),
+    };
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    conn.execute("INSERT INTO agent_limits (agent, until) VALUES (?1, ?2)", (&key, now() + 3600)).unwrap();
+    drop(conn);
+    let mut queue = dispatch::queue(&s, "api", &config::Config::default()).unwrap();
+    let blocked = queue.remove(0).blocked;
+    assert!(blocked.as_deref().unwrap_or_default().starts_with(&format!("{}: usage limit until", key)), "{blocked:?}");
+    assert!(s.agent_limit(&key).unwrap().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_send_checks_the_actor_the_run_and_the_rule() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let cfg = config::Config::default();
+    // Only a human sends.
+    assert!(s.send_to_agent(&agent("claude"), &r, RuleKind::Work, &cfg).is_err());
+    // The rule must be the rule of the card now.
+    assert!(s.send_to_agent(&Actor::Human, &r, RuleKind::Review, &cfg).is_err());
+    assert!(s.send_to_agent(&Actor::Human, &r, RuleKind::Changes, &cfg).is_err());
+    // A run works on the card: no second run.
+    let run = claim(&mut s);
+    assert!(s.send_to_agent(&Actor::Human, &r, RuleKind::Work, &cfg).is_err());
+    s.end_run(run.id, "exit 1").unwrap();
+    // The rule changed since the menu opened: the send with the old rule fails.
+    mv(&mut s, &Actor::Human, &r, Status::Review);
+    assert!(s.send_to_agent(&Actor::Human, &r, RuleKind::Work, &cfg).is_err());
+    assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Review));
+}
+
+#[test]
+fn the_prompt_of_a_send_matches_the_work_in_the_folder() {
+    let (dir, mut s, mut config) = with_agent("send-prompt", "exit 0\n", true);
+    config.set_prompt(PromptKind::Work, "Do {ref} my way").unwrap();
+    let rule = Rule { enabled: true, headless: true, choice: AgentChoice::of("fake"), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { review: rule, ..s.workflow("api").unwrap() }).unwrap();
+    let mut d = dispatcher(&dir, &nothing(), true);
+
+    // A card in `review` starts clean: no note about an earlier work.
+    mv(&mut s, &Actor::Human, "api#1", Status::Review);
+    assert_eq!(s.send_rule("api#1").unwrap(), Some(RuleKind::Review));
+    s.send_to_agent(&Actor::Human, "api#1", RuleKind::Review, &config).unwrap();
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    assert!(script.contains("Review the code of api#1"), "{script}");
+    assert!(!script.contains("worked on this task"), "{script}");
+    dispatch::exec(&mut s, &dir, run.id).unwrap();
+
+    // A card in `doing`: the agent worked in the folder, and the prompt says it.
+    let b = add(&mut s, "b");
+    mv(&mut s, &Actor::Human, &b.reference, Status::Doing);
+    s.send_to_agent(&Actor::Human, &b.reference, RuleKind::Work, &config).unwrap();
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    assert!(script.contains("Do api#2 my way You worked on this task before"), "{script}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -245,6 +245,78 @@ fn kept_conversation(
     Ok(Some((s, choice)))
 }
 
+/// Writes one new run in `starting`. The caller sets the state of the run and commits.
+fn queue_run(
+    conn: &Connection,
+    wf: &Workflow,
+    task_id: i64,
+    rule: RuleKind,
+    entry: i64,
+    agent: AgentChoice,
+    config: &Config,
+) -> Result<i64, Error> {
+    let ts = now();
+    let rule_cfg = wf.rule(rule);
+    let mode = if rule_cfg.headless { RunMode::Headless } else { RunMode::Kartaro };
+    let choice = config.resolve(agent, mode);
+    conn.execute(
+        "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at,
+           effort, profile)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10)",
+        params![
+            task_id,
+            rule.as_str(),
+            entry,
+            choice.agent,
+            choice.model,
+            mode.as_str(),
+            rule_cfg.prompt,
+            ts,
+            choice.effort,
+            choice.profile
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// `send_rule` with the task and the project already loaded, also inside a transaction.
+fn send_rule_in(conn: &Connection, task: &Task, project: &Project) -> Result<Option<RuleKind>, Error> {
+    if project.archived || task.human {
+        return Ok(None);
+    }
+    let kind = match task.status {
+        Status::Review => RuleKind::Review,
+        // The same source as `candidates`: the last change of the status.
+        Status::Todo => {
+            let from = last_entry(conn, task.id)?.1;
+            match from.as_deref() {
+                Some("review") => RuleKind::Changes,
+                _ => RuleKind::Work,
+            }
+        }
+        // In `doing` the last change is the move to `doing`. The send looks at the last change to
+        // `todo` or from `review` (P-71): a card can come from a review before the human moved it.
+        Status::Doing => {
+            let from: Option<String> = conn
+                .query_row(
+                    "SELECT old_value FROM task_changes
+                     WHERE task_id = ?1 AND field = 'status' AND (new_value = 'todo' OR old_value = 'review')
+                     ORDER BY id DESC LIMIT 1",
+                    [task.id],
+                    |r| r.get(0),
+                )
+                .ok();
+            match from.as_deref() {
+                Some("review") => RuleKind::Changes,
+                _ => RuleKind::Work,
+            }
+        }
+        _ => return Ok(None),
+    };
+    let wf = load_workflow(conn, project.id)?;
+    Ok(wf.rule(kind).enabled.then_some(kind))
+}
+
 fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Result<(), Error> {
     let ended = (!state.active()).then(now);
     tx.execute(
@@ -451,6 +523,64 @@ impl Service {
         Ok(counts)
     }
 
+    /// The rule that a new send of the card to an agent starts (P-71). `None` when the card has no
+    /// such option: another status, a rule that is off, a card for a human, an archived project.
+    pub fn send_rule(&self, reference: &str) -> Result<Option<RuleKind>, Error> {
+        let task = find_task(&self.conn, reference)?;
+        let project = find_project(&self.conn, &task.project)?;
+        send_rule_in(&self.conn, &task, &project)
+    }
+
+    /// Puts a new run for `rule` in the queue, without a change of the status of the card (P-71).
+    /// Only a human sends. The rule must still be the rule of `send_rule`: the check is in the
+    /// transaction of the write, so a card that another actor changed cannot start the old rule. A
+    /// run in `queued` without `resume_at` starts without the limits of a start by a rule (P-70),
+    /// because the human asked for this run.
+    pub fn send_to_agent(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        rule: RuleKind,
+        config: &Config,
+    ) -> Result<(), Error> {
+        human_only(actor)?;
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let project = find_project(&tx, &task.project)?;
+        if send_rule_in(&tx, &task, &project)? != Some(rule) {
+            return Err(Error::Invalid(format!(
+                "{reference} has no send for {} anymore; look at the card and try again",
+                rule.as_str()
+            )));
+        }
+        let active: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM runs WHERE task_id = ?1 AND state IN ('starting', 'running', 'queued')",
+            [task.id],
+            |r| r.get(0),
+        )?;
+        if active > 0 {
+            return Err(Error::Invalid(format!("{reference} has a run that works; wait for its end")));
+        }
+        if rule != RuleKind::Review && service_session::author_session(&tx, task.id)?.is_some_and(|s| s.running) {
+            return Err(Error::Invalid(format!(
+                "{} works in its terminal; close the terminal or wait for its end",
+                task.reference
+            )));
+        }
+        let ts = now();
+        let wf = load_workflow(&tx, project.id)?;
+        if rule != RuleKind::Review
+            && let Some(owner) = task.owner.as_deref()
+        {
+            tx.execute("UPDATE tasks SET owner = NULL, lease_at = NULL WHERE id = ?1", params![task.id])?;
+            record_change(&tx, task.id, "owner", &owner_text(Some(owner)), &owner_text(None), actor, ts)?;
+        }
+        let id = queue_run(&tx, &wf, task.id, rule, last_entry(&tx, task.id)?.0, wf.agent_for(&task, rule), config)?;
+        set_state(&tx, &find_run(&tx, id)?, RunState::Queued, "")?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Takes the run of a candidate. The check and the write are in one transaction, so two
     /// dispatchers cannot start the same card. `None` when the card cannot start anymore. A new run
     /// keeps the agent with the defaults of `config` (P-44).
@@ -467,29 +597,15 @@ impl Service {
                 tx.execute("UPDATE runs SET started_at = ?1, resume_at = NULL WHERE id = ?2", params![ts, id])?;
                 id
             }
-            None => {
-                let rule = wf.rule(candidate.rule);
-                let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
-                let choice = config.resolve(candidate.choice.clone(), mode);
-                tx.execute(
-                    "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at,
-                       effort, profile)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10)",
-                    params![
-                        candidate.task_id,
-                        candidate.rule.as_str(),
-                        candidate.entry,
-                        choice.agent,
-                        choice.model,
-                        mode.as_str(),
-                        rule.prompt,
-                        ts,
-                        choice.effort,
-                        choice.profile
-                    ],
-                )?;
-                tx.last_insert_rowid()
-            }
+            None => queue_run(
+                &tx,
+                &wf,
+                candidate.task_id,
+                candidate.rule,
+                candidate.entry,
+                candidate.choice.clone(),
+                config,
+            )?,
         };
         set_state(&tx, &find_run(&tx, id)?, RunState::Starting, "")?;
         let run = find_run(&tx, id)?;
