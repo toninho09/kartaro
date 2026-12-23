@@ -212,6 +212,12 @@
 - **Decision**: The default review prompt says that the verdict `changes` sends the card back to `todo` for the author when the project permits it, else the card stays in `review` for the human. It also says that `review_task` does the move and that the reviewer does not move the card with `update_task`. The rule in `Service::review_task` does not change. This is a request of the human and an exception to M-31: the prompt repeats what the tool description of `review_task` says.
 - **Reason**: The human wants the reviewer to see the effect of `changes` in its prompt. A prompt that the user changed does not change (M-31).
 
+## M-34 — The prompts of the author end with the move to `review`
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The last paragraph of the default prompts `task`, `work` and `changes` says that the agent must move the card to `review` with `update_task`, that the work is not complete while the card is in `doing`, and that the agent tries again when the move fails. `task` also names `ask_human`, the tests and the commit. `continue` ends with the move for the author and `review_task` for the reviewer. `continue` and `plan_continue` name the last message with the full instructions, not the first message of the conversation. This is an exception to M-31: the prompts are longer.
+- **Reason**: Request of the human (2026-12-23). The move was in the middle of the text, and `task` did not have it. A `changes` run can continue the conversation of the author (P-61), so the first message can be the prompt of `work`. A prompt that the user changed does not change (M-31).
+
 ## M-35 — The description of `get_task` names its argument
 
 - **Date**: 2026-12-23 · **Status**: Accepted
