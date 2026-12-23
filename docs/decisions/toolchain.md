@@ -125,3 +125,10 @@
 - **Decision**: `docs/gui.md` and `docs/business-rules.md` are indexes. Their text is in `docs/gui/` and `docs/business-rules/`, one file for each area. The finished work is in `docs/pending-done.md`. `AGENTS.md` has a "Context budget" section.
 - **Reason**: The human asked for agents that use only the necessary tokens. In 40 conversations, about 87% of the tool output came from commands and tools that read files, and 310 of 354 `Read` calls had no line limit.
 - **Consequence**: A new section goes in the file of its area, and the index gets its name. The numbers of the business rules do not change.
+
+## T-20 — `make docs-shots ONLY=` makes only the named screenshots
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: `make docs-shots` takes an optional `ONLY` variable with image names, for example `ONLY="board task-dark"`. A name is `<name>` (the two themes) or `<name>-light` / `<name>-dark` (one theme). With no `ONLY` the run makes all the images, as before. The script checks the names, then captures and resamples only the selected images.
+- **Reason**: A full run opens the app 54 times (27 names in 2 themes). An agent that changes one view waited for all of them, and the windows opened on the screen of the human. The run also changed images that the change did not affect, and the agent had to sort them out before the commit.
+- **Consequence**: An unknown name prints the valid names and fails before a window opens. The script still makes all the sample data, also for one image, because the captures share one board.

@@ -92,10 +92,12 @@ Use screenshots to check the GUI and to update the docs. Agents can read the PNG
 make shot                          # PNG of the GUI with the data in KHOME → screenshots/kartaro.png
 make shot OPEN=api#1 OUT=/tmp/a.png  # open a task dialog first
 make shot ACTIVITY=1 OUT=/tmp/a.png # open the activity panel first
-make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 26 names
+make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 27 names
+make docs-shots ONLY=team-board    # only team-board-light.png and team-board-dark.png
+make docs-shots ONLY="board task-dark"  # board in the two themes, task only in the dark theme
 ```
 
-The names are `board`, `task`, `code`, `settings`, `waiting`, `group` (swimlanes by priority), `filter` (the
+The names are `board`, `task`, `code`, `settings`, `waiting`, `review` (the list To review), `group` (swimlanes by priority), `filter` (the
 filter chips), `select` (the selection bar), `quick-add`, `help` (the shortcuts), `my-tasks`, `palette`, `activity`
 and `code-image` (an image of a code round large).
 

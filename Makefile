@@ -88,8 +88,11 @@ X11 := env -u WAYLAND_DISPLAY
 shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a task dialog, FILTER=tag:api sets the filter, ACTIVITY=1 opens the activity panel)
 	@$(SHOT) && KARTARO_HOME=$(KHOME) $(X11) target/debug/kartaro --screenshot $(OUT) $(if $(OPEN),--open $(OPEN)) $(if $(FILTER),--filter "$(FILTER)") $(if $(ACTIVITY),--activity)
 
-docs-shots: ## Make the screenshots in docs/images from sample data
-	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) $(X11) scripts/docs-shots.sh target/debug/kartaro docs/images
+# Option for `make docs-shots`: names of the images, separated by spaces.
+ONLY ?=
+
+docs-shots: ## Make the screenshots in docs/images from sample data (ONLY="board task-dark" makes only those images)
+	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) $(X11) scripts/docs-shots.sh target/debug/kartaro docs/images $(ONLY)
 
 clean: ## Remove the build folder
 	@cargo clean --quiet && echo "clean: ok"

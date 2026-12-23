@@ -17,7 +17,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Build the binary | `make build` |
 | Open the GUI with test data | `make seed run` |
 | See the GUI (PNG you can read) | `make shot` (`OPEN=api#1` opens a task dialog) |
-| Update the doc screenshots | `make docs-shots` |
+| Update the doc screenshots | `make docs-shots` (`ONLY="board task-dark"` makes only those; name the images that your change affects) |
 | Test on Windows from Linux (VM) | `docs/windows-vm.md` |
 | List all targets | `make` |
 
