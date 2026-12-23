@@ -35,7 +35,7 @@ The sidebar section TERMINALS has one item for each open terminal and "New termi
   1. **Exited**: a muted terminal icon and `exited`.
   2. **Waits for your answer**: the task of a "Run agent" in Kartaro is in `awaiting_human`. A bell icon in the question color that pulses. The moving icons have 8 steps, because each step draws the window again.
   3. **Needs you**: the program rang the bell (`BEL`). A bell icon in the question color. The bell pulses. Input in the terminal or a click on the item clears it.
-  4. **Working**: output in the last 5 s. A green loader icon that turns.
+  4. **Working**: output in the last 5 s. The same title again, with no change of the screen, is not output (G-146): Command Code sends it each 5 s when it is idle. A green loader icon that turns.
   5. **Idle**: no output for 5 s. A muted terminal icon that does not move.
 - An accent dot shows when a terminal that is not visible has new output.
 - The item of a "Run agent" in Kartaro also shows the mark of its project (G-91), tooltip the project name. A free shell from "New terminal" shows no project mark.

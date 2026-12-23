@@ -937,3 +937,10 @@
 - **Decision**: The card menu (right click and "…" of the task dialog, G-63) has "Send to reviewer" or "Send to author" before "Run agent". `Service::send_rule` selects the label and `Service::send_to_agent` puts the run in the queue (P-71). The item does not show when the card has no send. It is disabled while a run of the card is active. There is no confirmation and no toast on success.
 - **Reason**: Task kartaro#33. The human starts the agent of the workflow again, after an error or for a new review, without a move of the card. The run mark of the card shows the queue and the start.
 - **Consequence**: The names "author" and "reviewer" are the names of the diagram in Settings → Workflow. There is no key, no palette item and no action for many cards.
+
+## G-146 — The same title is not output of a terminal
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: When a program sets the same title again and the screen does not change, the terminal does not count it as output.
+- **Reason**: Report of the human (2026-12-23). An idle Command Code sets its title each 5 s. "Idle after" is also 5 s by default, so its terminal always showed as working, and the board did not close it after the run (G-140).
+- **Consequence**: The first title after a change of the screen still counts, so the terminal becomes idle some seconds later.
