@@ -172,6 +172,7 @@ fn save_then_load() {
     cfg.gui.floating_y = Some(40.0);
     cfg.gui.last_view = Some("project:api".into());
     cfg.gui.menubar_format = MenuBarFormat::Name;
+    cfg.gui.code_font_size = 16.0;
     config::save(&d, &cfg).unwrap();
     let text = std::fs::read_to_string(config::path(&d)).unwrap();
     assert!(
@@ -181,6 +182,7 @@ fn save_then_load() {
             && text.contains("menubar_format = \"name\"")
             && text.contains("quick_add_shortcut = \"cmd-shift-k\"")
             && text.contains("window_x = 10.0")
+            && text.contains("code_font_size = 16.0")
             && text.contains("last_view = \"project:api\"")
             && text.contains("[gui.columns]")
             && text.contains("api = [\"todo\", \"doing\"]"),

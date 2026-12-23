@@ -239,6 +239,8 @@ fn notification_and_terminal_settings() {
     assert!(cfg.gui.notifications && cfg.gui.dock_badge && cfg.gui.menubar_counters);
     assert_eq!(cfg.gui.zoom(), 100);
     assert_eq!(cfg.gui.terminal_font_size(), 13.);
+    assert_eq!(cfg.gui.code_font_size(), 13.);
+    assert_eq!(GuiConfig::default().code_font_size(), 13.);
     assert_eq!(cfg.gui.terminal_idle().as_secs(), 5);
     assert_eq!(cfg.gui, GuiConfig { theme: ThemeChoice::Dark, ..GuiConfig::default() });
     // A bad hand edit is clamped.
@@ -248,6 +250,15 @@ fn notification_and_terminal_settings() {
     assert_eq!(gui.terminal_idle().as_secs(), 2);
     gui.terminal_font_size = f32::NAN;
     assert_eq!(gui.terminal_font_size(), 13.);
+    // The code font has the same rule.
+    let cfg: Config = toml::from_str("[gui]\ncode_font_size = 18.0\n").unwrap();
+    assert_eq!(cfg.gui.code_font_size(), 18.);
+    let mut gui = GuiConfig { code_font_size: 99., ..GuiConfig::default() };
+    assert_eq!(gui.code_font_size(), 20.);
+    gui.code_font_size = 1.;
+    assert_eq!(gui.code_font_size(), 10.);
+    gui.code_font_size = f32::NAN;
+    assert_eq!(gui.code_font_size(), 13.);
 }
 
 #[test]

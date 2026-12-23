@@ -194,6 +194,9 @@ pub struct GuiConfig {
     /// The font size of the terminals in points (G-94). `terminal_font_size()` clamps it.
     #[serde(default = "default_terminal_font_size")]
     pub terminal_font_size: f32,
+    /// The font size of the code text in points (G-137). `code_font_size()` clamps it.
+    #[serde(default = "default_code_font_size")]
+    pub code_font_size: f32,
     /// The seconds with no output until a terminal is idle (G-94). `terminal_idle()` clamps it.
     #[serde(default = "default_terminal_idle_s")]
     pub terminal_idle_s: u64,
@@ -211,9 +214,16 @@ fn default_zoom() -> u16 {
 /// The limits of the terminal settings (G-94).
 pub const TERMINAL_FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=20.0;
 
+/// The limits of the code font size (G-137).
+pub const CODE_FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=20.0;
+
 pub const TERMINAL_IDLE_SECONDS: std::ops::RangeInclusive<u64> = 2..=60;
 
 fn default_terminal_font_size() -> f32 {
+    13.
+}
+
+fn default_code_font_size() -> f32 {
     13.
 }
 
@@ -250,6 +260,7 @@ impl Default for GuiConfig {
             menubar_counters: true,
             zoom: default_zoom(),
             terminal_font_size: default_terminal_font_size(),
+            code_font_size: default_code_font_size(),
             terminal_idle_s: default_terminal_idle_s(),
         }
     }
@@ -306,6 +317,16 @@ impl GuiConfig {
             size.clamp(*TERMINAL_FONT_SIZES.start(), *TERMINAL_FONT_SIZES.end())
         } else {
             default_terminal_font_size()
+        }
+    }
+
+    /// The font size of the code text, in `CODE_FONT_SIZES`. A bad value gives the default.
+    pub fn code_font_size(&self) -> f32 {
+        let size = self.code_font_size;
+        if size.is_finite() {
+            size.clamp(*CODE_FONT_SIZES.start(), *CODE_FONT_SIZES.end())
+        } else {
+            default_code_font_size()
         }
     }
 

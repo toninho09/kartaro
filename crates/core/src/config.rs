@@ -15,8 +15,8 @@ mod gui;
 
 pub use agents::{AgentCommands, AgentDefaults, AgentOption, RUN_AGENTS, RunMode, default_command, fill_prompt};
 pub use gui::{
-    GuiConfig, MenuBarFormat, ProjectGroup, SavedView, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS, TerminalApp,
-    ThemeChoice, ZOOM_STEP, ZOOMS,
+    CODE_FONT_SIZES, GuiConfig, MenuBarFormat, ProjectGroup, SavedView, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS,
+    TerminalApp, ThemeChoice, ZOOM_STEP, ZOOMS,
 };
 
 const FILE: &str = "config.toml";
