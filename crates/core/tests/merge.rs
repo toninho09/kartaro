@@ -324,7 +324,7 @@ fn a_stop_and_a_crash_restore_the_worktree() {
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
         let work = s.spawn(|| merge_check::run(&r, &|| stop.load(std::sync::atomic::Ordering::Relaxed), || Ok(())));
-        while !tree.join("built").exists() {
+        while !tree.join("built").exists() && !work.is_finished() {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(merge_check::working(&dir, "api#1"));
@@ -582,7 +582,7 @@ fn a_removal_a_second_process_and_a_crash_of_the_queue() {
             let mut own = Service::open(&dir.join("kartaro.db")).unwrap();
             dispatch::exec_merges(&mut own, &dir, "api").unwrap();
         });
-        while !began.exists() {
+        while !began.exists() && !work.is_finished() {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(s.merge_queue().unwrap()[0].working);
