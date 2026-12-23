@@ -1730,6 +1730,29 @@ fn next_task_skips_a_parent_with_open_subtasks() {
 }
 
 #[test]
+fn a_finished_task_frees_its_linked_tasks() {
+    let mut s = setup();
+    let parent = add(&mut s, "parent", |_| {});
+    let child = add(&mut s, "child", |n| {
+        n.parent = Some(parent.reference.clone());
+        n.status = Some(Status::Review);
+    });
+    let next = add(&mut s, "next", |n| n.waits_on = vec![child.reference.clone()]);
+    add(&mut s, "other", |_| {});
+    let mut linked = s.linked_tasks(child.id).unwrap();
+    linked.sort_unstable();
+    assert_eq!(linked, [parent.id, next.id]);
+    assert!(s.task(&next.reference).unwrap().waiting);
+    assert!(s.next_task("claude", pid(&s), "next").unwrap().is_none());
+    let done = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+    s.update_task(&Actor::Human, &child.reference, done).unwrap();
+    for id in linked {
+        assert!(!s.task_by_id(id).unwrap().unwrap().waiting);
+    }
+    assert_eq!(s.next_task("claude", pid(&s), "next").unwrap().unwrap().id, next.id);
+}
+
+#[test]
 fn delete_archived_removes_only_the_archived_tasks_of_the_project() {
     let mut s = setup();
     let keep = add(&mut s, "keep", |_| {});

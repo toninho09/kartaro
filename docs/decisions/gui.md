@@ -910,6 +910,13 @@
 - **Reason**: Request of the human (2026-12-23). The step "Link a repository" was only a text that sent the user to Settings.
 - **Consequence**: "Connect" is the first step, because the empty board goes away with the first project.
 
+## G-142 — A write also changes the linked cards
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The short path of G-66 also loads the tasks that wait on a task of the events, and its parent (`Service::linked_tasks`). A deleted task and a task with a new parent read the full board. This changes G-66.
+- **Reason**: These cards have no event of their own. After a move from `review` to `done`, the cards that waited on the task stayed dim until the next full read.
+- **Consequence**: The database does not have the old links of a deleted task or the old parent. The full read is the simple solution for these rare changes.
+
 ## G-143 — "Plan with agent…" beside "New card"
 
 - **Date**: 2026-12-23 · **Status**: Accepted

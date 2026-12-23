@@ -52,7 +52,7 @@ The sidebar section TERMINALS has one item for each open terminal and "New termi
 
 ## Sync with agents
 
-See [architecture.md](../architecture.md#change-detection). The GUI waits for a change of the database (A-24) and reloads the projects, the menu bar item, the counts, the activity, and the open task. After a write, the GUI changes only the cards of the tasks in the events of the write when the view is one project with no filter (G-66). A filter, the views "My tasks" and "Waiting for me", an event of a project, and a cursor that is too old read the full board. The result is the same. The full read costs more time.
+See [architecture.md](../architecture.md#change-detection). The GUI waits for a change of the database (A-24) and reloads the projects, the menu bar item, the counts, the activity, and the open task. After a write, the GUI changes only the cards of the tasks in the events of the write, of the tasks that wait on them and of their parents (G-142), when the view is one project with no filter (G-66). A filter, the views "My tasks" and "Waiting for me", an event of a project, a deleted task, a new parent, and a cursor that is too old read the full board. The result is the same. The full read costs more time.
 
 A render runs no SQL (G-67). The reload reads the agent names for the "Copy prompt for" prompts. Settings reads its lists of projects when it opens and at each reload while it is open. The menu bar item changes only when its cards, its counters or its format change.
 

@@ -61,6 +61,14 @@ impl Service {
         }
     }
 
+    /// The tasks whose `waiting` or count of subtasks can change when the task `id` changes:
+    /// the tasks that wait on it, and its parent.
+    pub fn linked_tasks(&self, id: i64) -> Result<Vec<i64>, Error> {
+        let sql = "SELECT task_id FROM task_deps WHERE waits_on_id = ?1
+                   UNION SELECT parent_id FROM tasks WHERE id = ?1 AND parent_id IS NOT NULL";
+        column(&self.conn, sql, id)
+    }
+
     pub fn task_detail(&self, reference: &str) -> Result<TaskDetail, Error> {
         let task = self.task(reference)?;
         let comment_list = load_comments(&self.conn, task.id)?;

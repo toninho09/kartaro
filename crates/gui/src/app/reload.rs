@@ -375,18 +375,33 @@ impl KartaroApp {
         }
     }
 
-    /// Puts the cards of the tasks `ids` in the columns. A card that is not in the project of
-    /// the scope, or that is deleted, leaves the board.
+    /// Puts the cards of the tasks `ids`, and of the tasks linked to them, in the columns. A card
+    /// that is not in the project of the scope leaves the board.
     pub(super) fn reload_cards(&mut self, ids: &[i64], cx: &mut Context<Self>) {
         let on = self.bench_poll;
         let mut t = Instant::now();
         let Some(Scope::Project(project_id)) = self.scope else { return };
+        // A linked card has no event, but its `waiting` and its count of subtasks can change (G-142).
+        let mut ids = ids.to_vec();
+        for i in 0..ids.len() {
+            ids.extend(self.svc.linked_tasks(ids[i]).or_log("read.linked_tasks").unwrap_or_default());
+        }
+        ids.sort_unstable();
+        ids.dedup();
         // A change in Archived can change the last 10. Read the full board then (G-92).
         let archived = Status::Archived.index();
         let tasks: Vec<Option<Task>> =
             ids.iter().map(|id| self.svc.task_by_id(*id).or_log("read.task_by_id").flatten()).collect();
         let in_archive = |id: &i64| self.columns[archived].iter().any(|t| t.id == *id);
         if ids.iter().any(in_archive) || tasks.iter().flatten().any(|t| t.status == Status::Archived) {
+            return self.reload_board(cx);
+        }
+        // The database does not have the old links of a deleted task or of a task with a new parent.
+        let old_link = |(id, task): (&i64, &Option<Task>)| match task {
+            None => true,
+            Some(new) => self.columns.iter().flatten().any(|old| old.id == *id && old.parent != new.parent),
+        };
+        if ids.iter().zip(&tasks).any(old_link) {
             return self.reload_board(cx);
         }
         let mut removed = Vec::new();
