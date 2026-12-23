@@ -478,6 +478,61 @@ fn other_agent_cannot_move_claimed_task() {
 }
 
 #[test]
+fn agent_takes_unowned_task_in_doing() {
+    let mut s = setup();
+    // A human moves the task to `doing`: no owner, no lease.
+    let t = add(&mut s, "x", |_| {});
+    let t = s
+        .update_task(&Actor::Human, &t.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() })
+        .unwrap();
+    assert_eq!(t.owner, None);
+    assert!(t.lease_at.is_none());
+    let (status_at, position) = (t.status_at, t.position);
+
+    // A comment does not take the task.
+    let c = TaskUpdate { comment: Some("note".into()), ..Default::default() };
+    s.update_task(&agent("claude"), &t.reference, c).unwrap();
+    assert_eq!(s.task(&t.reference).unwrap().owner, None);
+
+    // An explicit write of `doing` takes the task and starts the lease. The task does not move:
+    // no change of status, `status_at` or position.
+    let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+    let t = s.update_task(&agent("claude"), &t.reference, up).unwrap();
+    assert_eq!(t.owner.as_deref(), Some("claude"));
+    assert!(t.lease_at.is_some());
+    assert_eq!((t.status, t.status_at, t.position), (Status::Doing, status_at, position));
+
+    // The new change of owner is there, and the last change of status stays the move of the human.
+    let rows: Vec<(String, String, String, String)> = s
+        .task_detail(&t.reference)
+        .unwrap()
+        .changes
+        .iter()
+        .map(|c| (c.field.clone(), c.old_value.clone(), c.new_value.clone(), c.actor_kind.clone()))
+        .collect();
+    assert!(rows.contains(&("owner".into(), "none".into(), "claude".into(), "agent".into())), "{rows:?}");
+    let last = rows.iter().rev().find(|r| r.0 == "status").unwrap();
+    assert_eq!((last.1.as_str(), last.2.as_str(), last.3.as_str()), ("todo", "doing", "human"));
+
+    // After the takeover the agent can ask a human.
+    let qs = [question("Use Postgres?", &["yes", "no"], false)];
+    s.ask_human("claude", &t.reference, &qs).unwrap();
+
+    // The task of another agent keeps the error.
+    let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+    let err = s.update_task(&agent("codex"), &t.reference, up).unwrap_err();
+    assert!(err.to_string().contains("belongs to claude"), "{err}");
+
+    // A human-only task does not get an owner.
+    let h = add(&mut s, "human", |n| n.human = true);
+    s.update_task(&Actor::Human, &h.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() })
+        .unwrap();
+    let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+    let t = s.update_task(&agent("claude"), &h.reference, up).unwrap();
+    assert_eq!(t.owner, None);
+}
+
+#[test]
 fn agent_cannot_clear_human_only() {
     let mut s = setup();
     let t = add(&mut s, "x", |n| n.human = true);

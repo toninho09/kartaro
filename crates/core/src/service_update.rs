@@ -289,6 +289,15 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     {
         // Other agents may comment, but not edit a claimed task.
         return Err(Error::Forbidden(format!("{} belongs to {o}", task.reference)));
+    } else if let Actor::Agent(me) = actor
+        && task.owner.is_none()
+        && task.status == Status::Doing
+        && !task.human
+        && up.status == Some(Status::Doing)
+    {
+        // An agent takes an unowned task in `doing` with an explicit write of `doing`. The task
+        // does not move: no change of status, `status_at` or position.
+        owner = Some(me.clone());
     }
 
     // An agent move to `review` needs new code (M-21) and, in a project with a check command, a

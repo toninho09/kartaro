@@ -145,6 +145,7 @@ An update with attachments commits the task change and attachment rows in one tr
 | An agent cannot take a human-only task. | `<id> is for humans only` |
 | Moving a task to `todo` or `backlog` clears the owner. | — |
 | An agent that moves a task to `doing` becomes the owner. | — |
+| An agent that writes `doing` to a task in `doing` with no owner becomes the owner. The task does not move. | — |
 | Agents cannot delete tasks. | `agents cannot delete tasks; use status archived or review` |
 | Title cannot be empty. | `title cannot be empty` |
 | `update_task` needs at least one change. | `nothing to change` |
