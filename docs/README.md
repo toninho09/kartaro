@@ -29,6 +29,7 @@ This folder has the reference of Kartaro: the rules, the tools, the GUI, the dat
 | Document | Content |
 |---|---|
 | [development.md](development.md) | Toolchain, build profiles, checks, CI, tests, screenshots, performance runs. How to add a migration or an MCP tool. |
+| [windows-vm.md](windows-vm.md) | How to make a Windows 11 VM on Linux from zero, and how to test Kartaro in it. |
 | [architecture.md](architecture.md) | The crates, the modules and the rules of the write path. |
 | [data-model.md](data-model.md) | The schema and the migrations. |
 | [business-rules.md](business-rules.md) | The rules that only `Service` applies. |

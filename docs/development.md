@@ -50,6 +50,10 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 
+## Tests on Windows
+
+The job `windows` of the CI runs `make check` and gives a debug `kartaro.exe` as an artifact (A-28). To test the GUI from Linux, use the VM in [windows-vm.md](windows-vm.md).
+
 ## Linux packages
 
 `scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.

@@ -18,6 +18,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Open the GUI with test data | `make seed run` |
 | See the GUI (PNG you can read) | `make shot` (`OPEN=api#1` opens a task dialog) |
 | Update the doc screenshots | `make docs-shots` |
+| Test on Windows from Linux (VM) | `docs/windows-vm.md` |
 | List all targets | `make` |
 
 `make test-core` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
