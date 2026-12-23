@@ -73,7 +73,7 @@ No missing items.
 
 ## Done (for reference)
 
-- Changes in the conversation of the author (2026-12-22, P-61): `Workflow.keep_conversation`, `Candidate.from`, `session::adopt`.
+- Changes in the conversation of the author (2026-12-22, P-61): `Workflow.keep_conversation`, `Candidate.from`, `session::adopt`. The changes then have no agent of their own (P-63).
 - Shorter default prompts (2026-12-22, M-31).
 - Fewer MCP tools and small schemas (2026-12-22, M-30): 16 tools, `schema.rs`, a test of the size.
 - Structured content in the MCP replies (2026-12-22, M-29): `output.rs`, an output schema for each tool, a test that compares each reply with its schema.

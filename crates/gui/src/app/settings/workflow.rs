@@ -337,13 +337,28 @@ impl KartaroApp {
         };
         let mut items = Vec::new();
 
-        let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
-        let project = self.edited_project().map(|p| p.key.clone());
-        let picker = &self.workflow_form.stage_picker;
-        picker.update(cx, |p, cx| p.sync(&rule.choice, Some(mode), project.as_deref(), cx));
-        let agent_text =
-            "The profile is an agent that you made in the CLI. It keeps its own model, unless you select one.";
-        items.push(setting_block("Agent", Some(agent_text), picker.clone(), cx));
+        if kind == RuleKind::Changes {
+            let switch = Switch::new("keep-conversation").checked(self.workflow_form.saved.keep_conversation).on_click(
+                cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.change_workflow(|wf| wf.keep_conversation = on, cx);
+                }),
+            );
+            let text = "The agent that did the work gets the changes. Kartaro closes its terminal first. \
+                        Without a conversation to continue, the agent of Author starts a new one.";
+            items.push(setting_row("Continue the conversation", Some(text), switch, cx));
+        }
+
+        // The changes have no agent of their own when they continue the conversation (P-63).
+        if self.workflow_form.saved.agent_rule(kind) == kind {
+            let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
+            let project = self.edited_project().map(|p| p.key.clone());
+            let picker = &self.workflow_form.stage_picker;
+            picker.update(cx, |p, cx| p.sync(&rule.choice, Some(mode), project.as_deref(), cx));
+            let agent_text =
+                "The profile is an agent that you made in the CLI. It keeps its own model, unless you select one.";
+            items.push(setting_block("Agent", Some(agent_text), picker.clone(), cx));
+        }
 
         let modes = [("Terminal", Lucide::SquareTerminal, false), ("Headless", Lucide::FileText, true)];
         let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (label, icon, headless))| {
@@ -359,17 +374,6 @@ impl KartaroApp {
             "A terminal in Kartaro. You can talk to the agent."
         };
         items.push(setting_block("Opens in", Some(where_text), mode, cx));
-
-        if kind == RuleKind::Changes {
-            let switch = Switch::new("keep-conversation").checked(self.workflow_form.saved.keep_conversation).on_click(
-                cx.listener(|this, on: &bool, _, cx| {
-                    let on = *on;
-                    this.change_workflow(|wf| wf.keep_conversation = on, cx);
-                }),
-            );
-            let text = "The agent that did the work gets the changes. Kartaro closes its terminal first.";
-            items.push(setting_row("Continue the conversation", Some(text), switch, cx));
-        }
 
         let open = self.workflow_form.prompt_open;
         let mut prompt = v_flex().gap_1p5().py_2().child(

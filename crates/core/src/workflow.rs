@@ -247,10 +247,16 @@ impl Workflow {
         }
     }
 
-    /// The agent for a card: its own agent, then the first route, then the agent of the rule. The
+    /// The rule that gives the agent of `kind`. With `keep_conversation`, the agent of `work` also
+    /// does the changes (P-63).
+    pub fn agent_rule(&self, kind: RuleKind) -> RuleKind {
+        if kind == RuleKind::Changes && self.keep_conversation { RuleKind::Work } else { kind }
+    }
+
+    /// The agent for a card: its own agent, then the first route, then the agent of `agent_rule`. The
     /// reviewer is always the agent of the rule (P-41).
     pub fn agent_for(&self, task: &Task, kind: RuleKind) -> AgentChoice {
-        let own = self.rule(kind).choice.clone();
+        let own = self.rule(self.agent_rule(kind)).choice.clone();
         if kind == RuleKind::Review {
             return own;
         }

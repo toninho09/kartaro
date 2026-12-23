@@ -99,6 +99,8 @@ impl KartaroApp {
         // The author works in Doing. That column shows its number.
         let running = if kind == RuleKind::Review { self.stage_runs(key, kind) } else { 0 };
         let mode = if rule.headless { "Headless" } else { "Terminal" };
+        let own_agent = self.workflow_form.saved.agent_rule(kind) == kind;
+        let agent = if own_agent { self.choice_label(&rule.choice) } else { "Same as Author".into() };
         let toggle = Switch::new(("stage-on", i))
             .xsmall()
             .checked(on)
@@ -146,7 +148,7 @@ impl KartaroApp {
                     .min_w_0()
                     .text_xs()
                     .when(!on, |d| d.text_color(muted_fg))
-                    .child(div().min_w_0().truncate().child(self.choice_label(&rule.choice)))
+                    .child(div().min_w_0().truncate().child(agent))
                     .child(state.flex_none()),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select_stage(kind, cx)))

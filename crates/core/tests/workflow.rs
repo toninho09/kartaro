@@ -1010,11 +1010,11 @@ fn the_changes_get_a_new_conversation_when_the_old_one_does_not_fit() {
         let _ = std::fs::remove_dir_all(&k.dir);
     };
 
-    // The CLI has no file of the conversation.
+    // The CLI has no file of the conversation. The agent of `work` does the changes (P-63).
     let (mut k, talk) = start("kept-lost");
     session::finish(&mut k.s, &k.stores, &talk, None).unwrap();
     k.back();
-    new(&mut k, "pi");
+    new(&mut k, "claude");
 
     // The human selected another CLI on the card.
     let (mut k, talk) = start("kept-card");

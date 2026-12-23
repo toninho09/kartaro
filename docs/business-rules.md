@@ -266,7 +266,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 1. The agent that the human selected on the card.
 2. The first row of "Agents by card" whose tag and priority match. A card with no priority is P2.
-3. The agent of the rule.
+3. The agent of the rule. For `changes` with `keep_conversation` on, the agent of the rule `work` (P-63). The saved agent of `changes` stays and applies again when the option is off.
 
 - The rule `review` always uses its own agent and options.
 - A `changes` run that continues a conversation (P-61) keeps the agent and the options of the author. When the human selected the same CLI on the card, the options of the card apply. When the human selected another CLI, the run uses it with a new conversation.

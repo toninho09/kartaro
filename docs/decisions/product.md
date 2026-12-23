@@ -384,3 +384,10 @@
 - **Decision**: An option of the workflow, on by default, also in the projects from before. When a card comes back from review, the new run continues the last conversation of the author: a run of the workflow that is not a review, or "Run agent". The agent of the author stays, unless the human selected another CLI on the card. Kartaro closes the open terminal of the author first. When the conversation does not fit, the run starts a new one.
 - **Reason**: Decision of the human (2026-12-22). A new agent does not know why the code is as it is.
 - **Consequence**: A text that the human did not send in the closed terminal is lost. A long conversation costs more tokens. Kartaro cannot close a terminal of another app, so the card waits.
+
+## P-63 — No own agent for the changes that continue the conversation
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: When "Continue the conversation" (P-61) is on, Settings hides the agent of "Changes". When there is no conversation to continue, the run uses the agent of the rule `work`. The agent of the card and "Agents by card" still come first. When the option is off, the agent of "Changes" applies.
+- **Reason**: Decision of the human (2026-12-22). The agent of "Changes" had an effect only in rare cases, and the page did not show this.
+- **Consequence**: A different agent for the changes needs the option off. The saved agent of "Changes" stays.

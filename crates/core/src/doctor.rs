@@ -223,7 +223,7 @@ fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Findi
                 continue;
             }
             let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
-            let agent = config.resolve(rule.choice.clone(), mode).agent;
+            let agent = config.resolve(wf.rule(wf.agent_rule(kind)).choice.clone(), mode).agent;
             let command = config.command_for(&agent, mode);
             let bin = command.split(' ').next().unwrap_or_default();
             let exists = if bin.contains(std::path::is_separator) {
@@ -246,7 +246,7 @@ fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Findi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Actor, Rule, Service};
+    use crate::{Actor, AgentChoice, Rule, Service};
 
     fn home(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("kartaro-doctor-{name}-{}", std::process::id()));
@@ -331,7 +331,9 @@ mod tests {
         let work = Rule { enabled: true, headless: true, ..Default::default() };
         for (key, base) in [("good", ""), ("base", "gone"), ("empty", "")] {
             s.create_project(key, key).unwrap();
-            let wf = Workflow { work: work.clone(), base_branch: base.into(), ..Default::default() };
+            // The agent of `work` does the changes, so the agent that is not installed does not matter (P-63).
+            let changes = Rule { choice: AgentChoice::of("pi"), ..work.clone() };
+            let wf = Workflow { work: work.clone(), changes, base_branch: base.into(), ..Default::default() };
             s.set_workflow(&Actor::Human, key, wf).unwrap();
         }
         s.link_repo("good", "path:/good", Some(&repo)).unwrap();

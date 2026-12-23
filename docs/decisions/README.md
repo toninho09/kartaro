@@ -79,6 +79,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-59 | 2026-12-22 | Accepted | Warning of conflicts between the cards with worktrees. |
 | P-60 | 2026-12-22 | Accepted | Usage limits, tokens and "Continue" for the other CLIs. |
 | P-61 | 2026-12-22 | Accepted | Option: the changes after a review go to the conversation of the author. |
+| P-63 | 2026-12-22 | Accepted | The changes have no agent of their own when they continue the conversation. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
