@@ -71,6 +71,7 @@ Read the doc for the area before you change it: `docs/business-rules.md`, `docs/
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.
 12. Put code for one operating system only in a `platform` folder (A-27). `make platform-check` finds the errors.
+13. When you find an improvement that the task does not ask for, do not implement it. Suggest it as a next step in your final message.
 
 ## Traps
 
