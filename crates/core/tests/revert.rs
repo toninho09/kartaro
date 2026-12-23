@@ -163,3 +163,163 @@ fn the_rename_of_the_old_branch() {
     revert::set_aside(&repo, "work", &m).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A service with the project `api`, linked to `repo`, and the worktree workflow on `main`.
+fn service(dir: &Path, repo: &Path) -> Service {
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(repo)).unwrap();
+    let work = Rule { enabled: true, headless: true, ..Default::default() };
+    let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    s
+}
+
+fn to_review(s: &mut Service) {
+    let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", up).unwrap();
+}
+
+#[test]
+fn the_errors_of_a_revert() {
+    let (dir1, repo1) = repo("errors");
+    let mut s = service(&dir1, &repo1);
+    s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let e = s.can_revert("api#1").unwrap_err().to_string();
+    assert_eq!(e, "api#1 is not in done");
+    let done = |s: &mut Service| {
+        s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
+    };
+    done(&mut s);
+    let e = s.can_revert("api#1").unwrap_err().to_string();
+    assert_eq!(e, "Kartaro did not merge api#1");
+
+    // A merge with no new commit cannot be reverted.
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Todo), ..Default::default() }).unwrap();
+    git(&repo1, &["checkout", "-q", "-b", "kartaro/api-1"]);
+    commit(&repo1, "a", "two\n");
+    git(&repo1, &["checkout", "-q", "main"]);
+    let merged = merge::merge(&repo1, "kartaro/api-1", "main", MergeKind::Merge, "a (api#1)").unwrap();
+    to_review(&mut s);
+    s.finish_merge(&Actor::Human, "api#1", &merged, false).unwrap();
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    let again = merge::merge(&repo1, "kartaro/api-1", "main", MergeKind::Merge, "a (api#1)").unwrap();
+    assert!(!again.new_commit);
+    s.finish_merge(&Actor::Human, "api#1", &again, false).unwrap();
+    let e = s.can_revert("api#1").unwrap_err().to_string();
+    assert_eq!(e, "the merge of api#1 has no commit to revert");
+    let _ = std::fs::remove_dir_all(&dir1);
+
+    // An active run blocks the revert.
+    let (dir, repo) = repo("active");
+    let mut s = service(&dir, &repo);
+    s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    d.tick(&mut s, &config::Config::default()).started.remove(0);
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
+    let e = s.can_revert("api#1").unwrap_err().to_string();
+    assert_eq!(e, "an agent still works on api#1");
+    s.settle_runs(|_| false).unwrap();
+    let e = s.can_revert("api#1").unwrap_err().to_string();
+    assert_eq!(e, "Kartaro did not merge api#1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_squash_reverts_the_card_and_the_next_code_merges_again() {
+    let (dir, repo) = repo("card");
+    let mut s = service(&dir, &repo);
+    s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let dep = NewTask { title: "b".into(), waits_on: vec!["api#1".into()], ..Default::default() };
+    s.create_task(&Actor::Human, "api", dep).unwrap();
+    s.update_task(
+        &Actor::Agent("claude".into()),
+        "api#1",
+        TaskUpdate { status: Some(Status::Doing), ..Default::default() },
+    )
+    .unwrap();
+    git(&repo, &["checkout", "-q", "-b", "kartaro/api-1"]);
+    commit(&repo, "a", "two\n");
+    git(&repo, &["checkout", "-q", "main"]);
+    let merged = merge::merge(&repo, "kartaro/api-1", "main", MergeKind::Squash, "a (api#1)").unwrap();
+    assert!(merged.new_commit);
+    to_review(&mut s);
+    s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
+    let blocked = |s: &Service| {
+        dispatch::queue(s, "api", &config::Config::default())
+            .unwrap()
+            .into_iter()
+            .find(|c| c.reference == "api#2")
+            .unwrap()
+            .blocked
+    };
+    assert_eq!(blocked(&s), None);
+
+    let card = s.can_revert("api#1").unwrap();
+    assert_eq!(
+        (card.branch.as_str(), card.target.as_str(), card.commit.as_str()),
+        ("kartaro/api-1", "main", merged.commit.as_str())
+    );
+    assert_eq!((card.older, card.dependents), (0, vec!["api#2".to_string()]));
+    let msg = revert::message("a", "api#1", &card.commit);
+    let done = revert::revert(&repo, &card.commit, "main", &msg).unwrap();
+    let e =
+        s.finish_revert(&Actor::Agent("claude".into()), "api#1", card.merge_id, &done, None).unwrap_err().to_string();
+    assert_eq!(e, "agents cannot revert a card");
+    let e = s.finish_revert(&Actor::Human, "api#1", card.merge_id - 1, &done, None).unwrap_err().to_string();
+    assert_eq!(e, "the last merge of api#1 changed; try again");
+    revert::set_aside(&repo, "kartaro/api-1", &card.commit).unwrap();
+    let task = s.finish_revert(&Actor::Human, "api#1", card.merge_id, &done, Some("the reason".into())).unwrap();
+    assert_eq!((task.status.as_str(), task.owner.as_deref()), ("backlog", None));
+    let detail = s.task_detail("api#1").unwrap();
+    assert_eq!(detail.comment_list.last().unwrap().body, "the reason");
+    assert!(detail.changes.iter().any(|c| {
+        c.field == "revert" && c.old_value == "kartaro/api-1" && c.new_value == format!("main ({})", &done.commit[..7])
+    }));
+    assert_eq!(blocked(&s), Some("api#2 waits on api#1".into()));
+    assert!(s.last_merge("api", 1).unwrap().is_none());
+    // The revert keeps the old branch, even when the card is done again.
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
+    let e = s.can_revert("api#1").unwrap_err().to_string();
+    assert_eq!(e, "api#1 is already reverted");
+    assert!(s.old_branches().unwrap().is_empty());
+    assert!(merge::branch_commit(&repo, &format!("kartaro/api-1-reverted-{}", &card.commit[..7])).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_next_work_start_on_a_new_branch_from_the_base() {
+    for (name, kind) in [("next-merge", MergeKind::Merge), ("next-squash", MergeKind::Squash)] {
+        let (dir, repo) = repo(name);
+        let mut s = service(&dir, &repo);
+        s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+        git(&repo, &["checkout", "-q", "-b", "kartaro/api-1"]);
+        commit(&repo, "a", "two\n");
+        git(&repo, &["checkout", "-q", "main"]);
+        let merged = merge::merge(&repo, "kartaro/api-1", "main", kind, "a (api#1)").unwrap();
+        to_review(&mut s);
+        s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
+        let card = s.can_revert("api#1").unwrap();
+        let done = revert::revert(&repo, &card.commit, "main", "rv").unwrap();
+        // The old branch stays under its new name, and the next work starts at the base.
+        revert::set_aside(&repo, "kartaro/api-1", &card.commit).unwrap();
+        s.finish_revert(&Actor::Human, "api#1", card.merge_id, &done, None).unwrap();
+        assert!(merge::branch_commit(&repo, "kartaro/api-1").is_none());
+        assert!(merge::branch_commit(&repo, &format!("kartaro/api-1-reverted-{}", &card.commit[..7])).is_some());
+        let (folder, branch) = worktree::ensure(&repo, &dir.join("wt"), "api-1", "main").unwrap();
+        assert_eq!(branch, "kartaro/api-1");
+        assert_eq!(git(&folder, &["rev-parse", "HEAD"]), git(&repo, &["rev-parse", "main"]));
+        assert_eq!(std::fs::read_to_string(folder.join("a")).unwrap(), "one\n");
+        // A new commit merges into the target, and the card can then be reverted again.
+        commit(&folder, "a", "three\n");
+        to_review(&mut s);
+        let next = merge::merge(&repo, "kartaro/api-1", "main", kind, "a again (api#1)").unwrap();
+        assert!(next.new_commit);
+        s.finish_merge(&Actor::Human, "api#1", &next, false).unwrap();
+        assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "three\n");
+        let again = s.can_revert("api#1").unwrap();
+        assert_eq!((again.older, again.commit.as_str()), (0, next.commit.as_str()));
+        assert!(again.merge_id > card.merge_id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

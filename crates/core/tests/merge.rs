@@ -753,6 +753,7 @@ fn merged_none(branch: &str) -> merge::Merged {
         branch_commit: "x".into(),
         target: "main".into(),
         commit: "x".into(),
+        new_commit: false,
         kind: MergeKind::Merge,
         check: MergeCheck::None,
     }

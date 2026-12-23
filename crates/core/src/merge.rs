@@ -62,6 +62,8 @@ pub struct Merged {
     pub target: String,
     /// The new commit, or the commit of the target when it already had the code.
     pub commit: String,
+    /// `true` when this merge made a new commit.
+    pub new_commit: bool,
     pub kind: MergeKind,
     pub check: MergeCheck,
 }
@@ -223,12 +225,13 @@ pub(crate) fn prepare(
     message: &str,
 ) -> Result<Prepared, Error> {
     let p = preview(repo, branch, target)?;
-    let done = |commit: String, same_code: bool| Prepared {
+    let done = |commit: String, same_code: bool, new_commit: bool| Prepared {
         merged: Merged {
             branch: branch.into(),
             branch_commit: p.branch_commit.clone(),
             target: target.into(),
             commit,
+            new_commit,
             kind,
             check: MergeCheck::None,
         },
@@ -236,7 +239,7 @@ pub(crate) fn prepare(
         same_code,
     };
     if p.merged {
-        return Ok(done(p.target_commit.clone(), false));
+        return Ok(done(p.target_commit.clone(), false, false));
     }
     if !p.conflicts.is_empty() {
         return Err(Error::Invalid(format!("{branch} has a conflict with {target}")));
@@ -251,7 +254,7 @@ pub(crate) fn prepare(
     args.extend(["-m", message.trim()]);
     let commit = run(repo, &args)?.trim().to_string();
     let branch_tree = run(repo, &["rev-parse", &format!("{}^{{tree}}", p.branch_commit)])?;
-    Ok(done(commit, branch_tree.trim() == p.tree))
+    Ok(done(commit, branch_tree.trim() == p.tree, true))
 }
 
 /// The count of files and of added and removed lines in `git diff --numstat <args>`.

@@ -555,6 +555,11 @@ ALTER TABLE projects ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
     r#"
 ALTER TABLE plans ADD COLUMN same_agent INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 48: the revert of a merge (P-77).
+    r#"
+ALTER TABLE merges ADD COLUMN new_commit INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE merges ADD COLUMN revert_commit TEXT NOT NULL DEFAULT '';
+"#,
 ];
 
 /// The version of the schema that this program writes.

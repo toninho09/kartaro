@@ -55,6 +55,8 @@ mod service_project;
 mod service_question;
 #[path = "service_queue.rs"]
 mod service_queue;
+#[path = "service_revert.rs"]
+mod service_revert;
 #[path = "service_schedule.rs"]
 mod service_schedule;
 #[path = "service_session.rs"]
@@ -75,6 +77,7 @@ pub use service_memory::{
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
+pub use service_revert::CardRevert;
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_workflow::limit_text;
 

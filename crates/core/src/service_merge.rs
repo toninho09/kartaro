@@ -112,9 +112,9 @@ fn insert_merge(
         params![task_id, merged.branch],
     )?;
     tx.execute(
-        "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at, check_result, queued)
+        "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at, check_result, queued, new_commit)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-           EXISTS (SELECT 1 FROM merge_queue WHERE task_id = ?1 AND working = 1))",
+           EXISTS (SELECT 1 FROM merge_queue WHERE task_id = ?1 AND working = 1), ?10)",
         params![
             task_id,
             merged.branch,
@@ -124,7 +124,8 @@ fn insert_merge(
             merged.kind.as_str(),
             delete_branch,
             ts,
-            merged.check.as_str()
+            merged.check.as_str(),
+            merged.new_commit
         ],
     )?;
     let short = merged.commit.get(..7).unwrap_or(&merged.commit);
@@ -287,10 +288,11 @@ impl Service {
         Ok(())
     }
 
-    /// The last merge of a card.
+    /// The last merge of a card that is not reverted.
     pub fn last_merge(&self, key: &str, number: i64) -> Result<Option<CardMerge>, Error> {
         let sql = "SELECT m.branch_commit, m.target, m.merge_commit FROM merges m JOIN tasks t ON t.id = m.task_id \
-                   JOIN projects p ON p.id = t.project_id WHERE p.key = ?1 AND t.number = ?2 ORDER BY m.id DESC LIMIT 1";
+                   JOIN projects p ON p.id = t.project_id WHERE p.key = ?1 AND t.number = ?2 AND m.revert_commit = '' \
+                   ORDER BY m.id DESC LIMIT 1";
         let mut stmt = self.conn.prepare_cached(sql)?;
         let row = |r: &Row| Ok(CardMerge { branch_commit: r.get(0)?, target: r.get(1)?, commit: r.get(2)? });
         Ok(stmt.query_row(params![key, number], row).optional()?)

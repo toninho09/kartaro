@@ -489,3 +489,10 @@
 - **Decision**: When the human approves a plan ("Create cards"), the GUI closes all terminals of the plan and stops their processes with no confirmation. It removes the terminals from the sidebar. A failed approval keeps the terminals open. `Service::approve_plan` does not change, because the terminal exists only in the GUI.
 - **Reason**: Decision of the human (2026-12-23). The cost of a plan omitted the planner, because its CLI writes the cost when it exits, and the terminal stayed open after the approval.
 - **Consequence**: The use enters the cost of the plan after the process tree ends. Text typed in the terminal and not sent is lost, as in P-61. The terminal of a discarded plan stays open.
+
+## P-77 — Revert of a merged card
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A human can revert the last merge of a card in `done`. Kartaro adds one revert commit to the target branch, renames the old branch `kartaro/<key>-<n>` to `kartaro/<key>-<n>-reverted-<first 7 characters of the merge commit>`, and moves the card to `backlog` with an optional reason as a comment. Only cards that Kartaro merged with a new commit can revert. Merges saved before migration 48 cannot revert. The project check command does not run on a revert. Only the last merge is reverted. The dialog warns about older merges and lists the cards that wait on the card; those cards do not change. The revert never rewrites history and never pushes. Only the GUI does a revert; there is no MCP tool, CLI command or batch revert. The order is the git revert commit, the rename of the old branch, then the database. Each step can run again after a crash.
+- **Reason**: Decision of the human (2026-12-23). A card moved out of Done kept its code in the target branch. The old branch must get another name because git sees it as merged, and a new merge of it brings no code.
+- **Consequence**: The target branch gets one more commit. A dependent card waits again after the revert. Undo, drag and "Move to…" still change only the status. The card goes to Backlog, so no agent starts.
