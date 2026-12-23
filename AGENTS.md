@@ -66,7 +66,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/watch.rs` | The wait for a change of the database. |
 | `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
 | `crates/core/src/gui_client.rs` | One request to the GUI socket. |
-| `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
+| `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. `revert.rs` has the git revert of a merge. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
 | `crates/core/src/service_digest.rs`, `crates/gui/src/app/away.rs` | "While you were away". |
 | `<file>/tests.rs`, `crates/*/tests/` | Unit tests of a file with many tests (else they are at its end), integration tests. |
 | `docs/` | Documentation. `gui.md` and `business-rules.md` are indexes of the files in `docs/gui/` and `docs/business-rules/`. `docs/pending.md` lists open work. |

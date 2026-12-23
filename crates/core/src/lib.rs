@@ -22,6 +22,7 @@ pub mod platform;
 pub mod prompts;
 mod quota;
 pub mod repo;
+pub mod revert;
 pub mod run;
 pub mod schedule;
 mod service;

@@ -180,14 +180,10 @@ pub fn preview(repo: &Path, branch: &str, target: &str) -> Result<Preview, Error
     p.merged = p.conflicts.is_empty() && target_tree.trim() == p.tree;
     let count = run(repo, &["rev-list", "--count", &format!("{}..{}", p.target_commit, p.branch_commit)])?;
     p.commits = count.trim().parse().unwrap_or(0);
-    let stat = run(repo, &["diff", "--numstat", &format!("{}...{}", p.target_commit, p.branch_commit)])?;
-    for line in stat.lines() {
-        // A binary file has "-" for its counts.
-        let mut counts = line.split('\t').map(|n| n.parse::<usize>().unwrap_or(0));
-        p.files += 1;
-        p.added += counts.next().unwrap_or(0);
-        p.removed += counts.next().unwrap_or(0);
-    }
+    let (files, added, removed) = diff_counts(repo, &[&format!("{}...{}", p.target_commit, p.branch_commit)])?;
+    p.files = files;
+    p.added = added;
+    p.removed = removed;
     Ok(p)
 }
 
@@ -258,24 +254,43 @@ pub(crate) fn prepare(
     Ok(done(commit, branch_tree.trim() == p.tree))
 }
 
+/// The count of files and of added and removed lines in `git diff --numstat <args>`.
+pub(crate) fn diff_counts(repo: &Path, args: &[&str]) -> Result<(usize, usize, usize), Error> {
+    let stat = run(repo, &[&["diff", "--numstat"], args].concat())?;
+    let mut counts = (0, 0, 0);
+    for line in stat.lines() {
+        // A binary file has "-" for its counts.
+        let mut nums = line.split('\t').map(|n| n.parse::<usize>().unwrap_or(0));
+        counts.0 += 1;
+        counts.1 += nums.next().unwrap_or(0);
+        counts.2 += nums.next().unwrap_or(0);
+    }
+    Ok(counts)
+}
+
+/// Moves a local branch from `old` to `commit`: `git merge --ff-only` in the folder that has it
+/// open, else `update-ref` with the old commit.
+pub(crate) fn move_branch(repo: &Path, branch: &str, old: &str, commit: &str, reflog: &str) -> Result<(), Error> {
+    match open_in(repo, branch) {
+        // Git refuses when the folder has a change in one of the files, or when the branch moved.
+        Some(folder) => {
+            run(&folder, &["merge", "--ff-only", "--quiet", commit])
+                .map_err(|e| Error::Invalid(format!("{branch} is open in {} ({e})", folder.display())))?;
+        }
+        // The old commit makes git refuse when the branch moved.
+        None => {
+            run(repo, &["update-ref", "-m", reflog, &local(branch), commit, old])?;
+        }
+    }
+    Ok(())
+}
+
 /// Moves the target to the merge commit.
 pub(crate) fn apply(repo: &Path, p: &Prepared) -> Result<(), Error> {
     if p.done() {
         return Ok(());
     }
-    let (target, commit) = (&p.merged.target, &p.merged.commit);
-    match open_in(repo, target) {
-        // Git refuses when the folder has a change in one of the files, or when the target moved.
-        Some(folder) => {
-            run(&folder, &["merge", "--ff-only", "--quiet", commit])
-                .map_err(|e| Error::Invalid(format!("{target} is open in {} ({e})", folder.display())))?;
-        }
-        // The old commit makes git refuse when the target moved.
-        None => {
-            run(repo, &["update-ref", "-m", "kartaro: merge", &local(target), commit, &p.target_commit])?;
-        }
-    }
-    Ok(())
+    move_branch(repo, &p.merged.target, &p.target_commit, &p.merged.commit, "kartaro: merge")
 }
 
 /// Deletes a merged branch, only when it is still at `commit` and no folder has it open.

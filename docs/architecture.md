@@ -37,6 +37,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/service_queue.rs`, `dispatch/merges.rs` | The merge queue and its process (P-67). |
 | `crates/core/src/service_digest.rs` | What happened while the human was away (P-68). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
+| `crates/core/src/revert.rs` | The git revert of a merge of a card. |
 | `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow (`dispatch/`: `exec.rs` is the process of one run, `logs.rs`, `process.rs`), git worktrees (P-33). |
 | `crates/core/src/platform/` | All the code that depends on the operating system: processes, shell, scripts, socket, terminal apps, inotify (A-27). |
 | `crates/core/src/gui_client.rs` | One request to the GUI that runs. The CLI, the MCP server and a second GUI use it. |
