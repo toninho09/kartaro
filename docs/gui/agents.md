@@ -25,6 +25,7 @@ The sidebar section TERMINALS has one item for each open terminal and "New termi
 - "New terminal" starts the login shell of the user. The folder is the linked repo folder of the current project, else the home folder. The name is the name of the folder.
 - A click on an item shows the terminal in the main area, in the place of the board. The header shows the state icon, the name, the state (see below) and "Close". A click on a project or a view shows the board again. The process continues when the terminal is not visible.
 - The terminal gets all keys except the cmd shortcuts of the app. Enter, escape, tab and shift-tab go to the program (completion in the shell), not to the dialog or the focus of the window. cmd-c copies the selection and cmd-v pastes.
+- Shift+Enter and Ctrl+Enter break the line in an agent CLI (`\n`, G-139). In a shell they run the command, as Enter.
 - When the process ends, the item shows `exited` and the terminal stays open with its text. "Close" removes it.
 - Each item shows the state of its terminal (G-88). The first state that applies is used:
   1. **Exited**: a muted terminal icon and `exited`.
