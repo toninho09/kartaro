@@ -441,6 +441,17 @@ impl KartaroApp {
         match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &summary, &items, status, same_agent)) {
             Ok(tasks) => {
                 self.close_plan_page(cx);
+                let terminals: Vec<u64> = self
+                    .terminals
+                    .iter()
+                    .filter_map(|t| {
+                        let session = t.read(cx);
+                        (session.plan == Some(id)).then_some(session.id)
+                    })
+                    .collect();
+                for terminal in terminals {
+                    self.stop_terminal(terminal, cx);
+                }
                 if let Some(task) = tasks.first() {
                     self.scope = Some(Scope::Project(task.project_id));
                     self.plans_view = Some(PlansView { project: task.project_id, open: Some(id) });

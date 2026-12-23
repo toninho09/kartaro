@@ -93,6 +93,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-73 | 2026-12-23 | Accepted | With worktrees, a plan with one agent has one branch and one merge. |
 | P-74 | 2026-12-23 | Accepted | The default agent is the first installed CLI, and the menus show only the installed CLIs. |
 | P-75 | 2026-12-23 | Accepted | One click for the recommended workflow, and one for the headless permissions of Claude Code. |
+| P-76 | 2026-12-23 | Accepted | The approval of a plan closes its terminals, and the use of the planner enters the cost of the plan. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

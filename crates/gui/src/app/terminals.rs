@@ -305,7 +305,7 @@ impl KartaroApp {
     }
 
     /// `remove_terminal` without the focus.
-    fn stop_terminal(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub(super) fn stop_terminal(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };
         let session = self.terminals.remove(pos);
         let (ended, conversation, plan, pid) = session.update(cx, |s, _| (s.shutdown(), s.conversation, s.plan, s.pid));

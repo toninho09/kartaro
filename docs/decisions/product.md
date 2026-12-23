@@ -482,3 +482,10 @@
 - **Decision**: The page Workflow has "Use recommended setup": worktrees, the author and the reviewer, with another CLI for the reviewer when one is installed. A headless stage of Claude Code has "Permit": it saves a command that permits file changes, all git commands and the tools of Kartaro. The rules stay off and the default command stays without permissions until the human clicks.
 - **Reason**: Request of the human (2026-12-23): less configuration for a new user. A click is necessary because the agents cost money and the command gives more permissions.
 - **Consequence**: The permissions apply to all the projects, and `git push` is one of the commands. The other CLIs have no proposal: their options permit more than files and git, so the human writes the command.
+
+## P-76 — Close the terminal of a plan at the approval
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: When the human approves a plan ("Create cards"), the GUI closes all terminals of the plan and stops their processes with no confirmation. It removes the terminals from the sidebar. A failed approval keeps the terminals open. `Service::approve_plan` does not change, because the terminal exists only in the GUI.
+- **Reason**: Decision of the human (2026-12-23). The cost of a plan omitted the planner, because its CLI writes the cost when it exits, and the terminal stayed open after the approval.
+- **Consequence**: The use enters the cost of the plan after the process tree ends. Text typed in the terminal and not sent is lost, as in P-61. The terminal of a discarded plan stays open.

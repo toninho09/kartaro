@@ -382,6 +382,21 @@ fn the_costs_of_a_project() {
 }
 
 #[test]
+fn the_cost_of_a_plan_includes_its_planner() {
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-spent-{}", std::process::id()));
+    let mut s = setup();
+    let id = s.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("pi")).unwrap().id;
+    let items = [item("a", &[])];
+    s.propose_plan(&agent(), id, None, &items).unwrap();
+    spend(&mut s, &dir, SessionOwner::Plan(id), 2.);
+    let tasks = s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    spend(&mut s, &dir, SessionOwner::Task(tasks[0].id), 0.5);
+    let progress = s.project_plans(tasks[0].project_id).unwrap().remove(0);
+    assert_eq!((progress.plan.id, progress.spent.cost, progress.spent.sessions), (id, Some(2.5), 2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_new_card_goes_in_an_approved_plan() {
     let mut s = setup();
     let id = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;

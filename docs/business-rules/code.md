@@ -91,6 +91,7 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - The progress of a plan comes from its cards and is not saved (P-38). A plan is finished when all its cards are in `done` or `archived`. A deleted card does not count. A plan that was approved before 0.5.0 has no link to its cards, so it is not in the list of plans.
 - A plan has a summary: the decisions for all the cards, at most 4 KiB (P-37). The agent writes it and the human can change it. A new draft without a summary keeps the last text.
 - The approval keeps the final cards and the summary in the plan, and each card keeps its plan and its position. `get_task` shows the goal (1000 characters), the summary and the position. Cards of plans from before 0.5.0 have no plan.
+- The approval closes all terminals of the plan, and the use of the planner enters the cost of the plan (P-76).
 - A card with no description gives a warning on the page. The human can still create it.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 
