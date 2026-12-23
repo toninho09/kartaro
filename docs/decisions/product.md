@@ -528,6 +528,6 @@
 ## P-82 — Archive of a plan
 
 - **Date**: 2026-12-23 · **Status**: Accepted
-- **Decision**: The human can archive any approved plan, also one with open cards. The archive moves all its cards to `archived`. Unarchive brings back only the plan. Drafts and failed plans have no archive; they keep "Discard". Agents cannot archive plans.
+- **Decision**: The human can archive any approved plan, also one with open cards. The archive moves all its cards to `archived`. Unarchive brings back only the plan. Drafts and failed plans have no archive; they keep "Discard". Agents cannot archive plans. An archived plan gets no new card, and "Merge plan" stays for its branch.
 - **Reason**: Request of the human (2026-12-23). Finished and abandoned plans must not stay in the tab "Plans".
 - **Consequence**: The cards stay in `archived` after unarchive, because Kartaro does not keep their old statuses. A card outside the plan that waits on an archived card can start. A process of an author that already works continues.

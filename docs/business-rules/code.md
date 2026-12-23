@@ -52,7 +52,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - The approval of a card moves it to `done` with no merge. The card cannot merge alone and cannot go in the merge queue: `the code of <id> merges with its plan`.
 - The plan can merge when all its cards are in `done` or `archived` and no agent works on them. Else the error is `plan <n> has <x> cards that are not finished` or `an agent still works on plan <n>`. Only a human merges it. The merge has the same steps and the same check as the merge of a card.
 - `finish_plan_merge` saves the merge for each card that has code in the branch.
-- After a conflict or a failed check, the human can create a card in the plan with the reason (`add_plan_card`). The agent of the plan fixes the branch. The plan can merge when this card is finished.
+- After a conflict or a failed check, the human can create a card in the plan with the reason (`add_plan_card`). The agent of the plan fixes the branch. The plan can merge when this card is finished. An archived plan gets no new card (P-82); the human can still merge its branch.
 - A card does not wait for the merge of a dependency in the same plan. A card out of the plan waits for the merge of the plan.
 - A code round needs `commits`. A round with `branch` gives `send code with commits: the branch has all the cards of the plan`.
 - The worktree and the branch stay until all the cards of the plan are finished.
@@ -130,3 +130,4 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 | Archive a plan that is archived | `plan <n> is already archived` |
 | Archive a plan that is not approved | `plan <n> is <state>; only an approved plan can be archived` |
 | Unarchive a plan that is not archived | `plan <n> is not archived` |
+| Add a card to an archived plan | `plan <n> is archived` |

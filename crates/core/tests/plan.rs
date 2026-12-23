@@ -454,6 +454,8 @@ fn the_human_archives_and_unarchives_an_approved_plan() {
     let list = s.project_plans(project).unwrap();
     assert_eq!((list.len(), list[0].plan.archived, list[0].plan.state), (1, true, PlanState::Approved));
     assert!(matches!(s.archive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
+    let refused = s.add_plan_card(&Actor::Human, plan.id, "new", "").unwrap_err();
+    assert_eq!(refused.to_string(), format!("plan {} is archived", plan.id));
 
     assert!(matches!(s.unarchive_plan(&agent(), plan.id), Err(Error::Forbidden(_))));
     s.unarchive_plan(&Actor::Human, plan.id).unwrap();

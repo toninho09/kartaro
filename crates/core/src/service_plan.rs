@@ -333,6 +333,9 @@ impl Service {
         if plan.state != PlanState::Approved {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
+        if plan.archived {
+            return Err(Error::Invalid(format!("plan {id} is archived")));
+        }
         let task = create_task_tx(&tx, actor, &plan.project, new)?;
         let mut items = plan.items.clone();
         items.push(item);
