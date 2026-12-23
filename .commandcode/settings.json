@@ -5,7 +5,8 @@
       "mcp__kartaro__list_tasks",
       "mcp__kartaro__get_task",
       "mcp__kartaro__wait_for_tasks",
-      "Shell(make:*)"
+      "Shell(make:*)",
+      "mcp__kartaro__update_task"
     ],
     "deny": [],
     "defaultMode": "default"
