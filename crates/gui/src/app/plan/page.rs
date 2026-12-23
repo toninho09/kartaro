@@ -19,6 +19,7 @@ use kartaro_core::{
 };
 
 use super::super::{Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, section_label, split_list};
+use super::list::plan_number;
 use super::{PlansView, cards};
 use crate::app::widgets::tooltip_text;
 use crate::theme;
@@ -655,7 +656,13 @@ impl KartaroApp {
                 d.cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| this.select_plan_tab(PlanTab::Plan, window, cx)))
             })
-            .child(div().text_sm().line_clamp(2).text_ellipsis().child(plan.goal.clone()))
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(plan_number(plan.id, cx))
+                    .child(div().flex_1().min_w_0().text_sm().line_clamp(2).text_ellipsis().child(plan.goal.clone())),
+            )
             .when(!facts.is_empty(), |d| d.child(div().text_xs().text_color(muted).child(facts.join(" · "))))
             .into_any_element()
     }

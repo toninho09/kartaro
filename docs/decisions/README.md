@@ -310,6 +310,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-145 | 2026-12-23 | Accepted | The card menu has "Send to author" or "Send to reviewer": a new run of the workflow without a move of the card. |
 | G-146 | 2026-12-23 | Accepted | The same title again, with no change of the screen, does not make a terminal "Working". |
 | G-147 | 2026-12-23 | Accepted | A card in `done` that Kartaro merged has "Revert…" in the task dialog, with a preview first. |
+| G-148 | 2026-12-23 | Accepted | The GUI shows the number of a plan (`plans.id`) as `#14`. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

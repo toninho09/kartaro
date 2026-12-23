@@ -951,3 +951,10 @@
 - **Decision**: A card in `done` that can be reverted (P-77) has "Revert…" in the footer of the task dialog. It opens a small dialog with the preview, the commit message and an optional reason. There is no shortcut, palette command, button on the board card or batch revert.
 - **Reason**: Task kartaro#20. A revert changes code, so it starts only from the open card and shows its effect first.
 - **Consequence**: The revert runs in the background and saves when the dialog is closed. A drag out of Done, "Move to…" and `cmd-z` still change only the status.
+
+## G-148 — The number of a plan
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The tab "Plans", the progress page and the page of a draft show `#<id>` before the goal. The number is `plans.id`. There is no new counter.
+- **Reason**: Task kartaro#40. The agents and the prompts say "plan 14", so the human must see the same number.
+- **Consequence**: The number is unique across all the projects. Thus the numbers of one project can have gaps.

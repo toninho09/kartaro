@@ -222,6 +222,7 @@ impl KartaroApp {
             .child(
                 h_flex()
                     .gap_2()
+                    .child(plan_number(id, cx))
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(goal))
                     .children(mark.map(|(text, color)| badge(text, color, cx)))
                     .children(p.spent.cost_text().map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
@@ -253,6 +254,13 @@ impl KartaroApp {
         }
         facts.join(" · ")
     }
+}
+
+/// "#14": the number that the agents use for the plan. It does not shrink beside a long goal.
+pub(super) fn plan_number(id: i64, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.theme();
+    let mono = theme.mono_font_family.clone();
+    div().flex_none().text_xs().text_color(theme.muted_foreground).font_family(mono).child(format!("#{id}"))
 }
 
 /// The finished cards in green, then the cards at work in the accent color.

@@ -9,7 +9,7 @@ use kartaro_core::plan::stages;
 use kartaro_core::{PlanProgress, Task, age, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
-use super::list::progress_bar;
+use super::list::{plan_number, progress_bar};
 use super::page::badge;
 use super::stages::STAGE_W;
 use crate::theme;
@@ -44,6 +44,7 @@ impl KartaroApp {
                             .tooltip("All the plans (Esc)")
                             .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
                     )
+                    .child(plan_number(p.plan.id, cx))
                     .child(div().flex_1().min_w_0().text_sm().child(p.plan.goal.clone()))
                     .when(p.finished(), |d| d.child(badge("Finished", theme::hex(theme::GREEN), cx)))
                     .when(p.plan.same_agent, |d| d.child(badge("Same agent", muted, cx)))
