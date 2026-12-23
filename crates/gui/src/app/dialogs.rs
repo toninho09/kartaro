@@ -19,7 +19,7 @@ use crate::theme::px;
 const SETTINGS_W: f32 = 820.;
 const PROJECT_W: f32 = 400.;
 const HELP_W: f32 = 560.;
-const CONFIRM_W: f32 = 400.;
+pub(super) const CONFIRM_W: f32 = 400.;
 pub(super) const TASK_W: f32 = 640.;
 
 /// The action that the menu of the Done and Archived columns starts (G-58, G-92).
@@ -405,7 +405,7 @@ impl KartaroApp {
     }
 
     /// Static dialog title.
-    fn title_part(text: &'static str) -> AnyElement {
+    pub(super) fn title_part(text: &'static str) -> AnyElement {
         div().child(text).into_any_element()
     }
 

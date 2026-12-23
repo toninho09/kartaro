@@ -6,7 +6,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
-use kartaro_core::{PlanProgress, Task, age, now};
+use kartaro_core::{PlanProgress, PlanState, Task, age, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
 use super::list::{plan_number, progress_bar};
@@ -22,6 +22,7 @@ impl KartaroApp {
         let (column_bg, radius) = (theme.muted.opacity(0.5), theme.radius_lg);
         let question = theme::question_color();
         let summary = p.plan.summary.trim().to_string();
+        let archive = (p.plan.state == PlanState::Approved).then(|| self.archive_button(p, true, cx));
         let top = v_flex()
             .id("plan-progress-top")
             .flex_none()
@@ -46,7 +47,10 @@ impl KartaroApp {
                     )
                     .child(plan_number(p.plan.id, cx))
                     .child(div().flex_1().min_w_0().text_sm().child(p.plan.goal.clone()))
-                    .when(p.finished(), |d| d.child(badge("Finished", theme::hex(theme::GREEN), cx)))
+                    .when(p.plan.archived, |d| d.child(badge("Archived", muted, cx)))
+                    .when(!p.plan.archived && p.finished(), |d| {
+                        d.child(badge("Finished", theme::hex(theme::GREEN), cx))
+                    })
                     .when(p.plan.same_agent, |d| d.child(badge("Same agent", muted, cx)))
                     .when(p.merge.is_some(), |d| {
                         let id = p.plan.id;
@@ -59,7 +63,8 @@ impl KartaroApp {
                                 .tooltip("Merge the branch with the code of all the cards")
                                 .on_click(cx.listener(move |this, _, window, cx| this.open_plan_merge(id, window, cx))),
                         )
-                    }),
+                    })
+                    .children(archive),
             )
             .child(progress_bar(p, cx))
             .child(

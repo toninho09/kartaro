@@ -260,6 +260,8 @@ impl KartaroApp {
             plan_page: None,
             project_plans: Vec::new(),
             plans_view: None,
+            archived_plans_open: false,
+            archive_confirm: None,
             plan_finishing: Vec::new(),
             schedules: Default::default(),
             schedule_form: None,
@@ -501,7 +503,7 @@ impl KartaroApp {
                 }
                 "plan-progress" => {
                     let in_progress = |p: &kartaro_core::PlanProgress| {
-                        p.plan.state == kartaro_core::PlanState::Approved && !p.finished()
+                        p.plan.state == kartaro_core::PlanState::Approved && !p.plan.archived && !p.finished()
                     };
                     if let Some(plan) = this.project_plans.iter().find(|p| in_progress(p)) {
                         this.show_plans(Some(plan.plan.id), cx);

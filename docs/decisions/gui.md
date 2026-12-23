@@ -965,3 +965,10 @@
 - **Decision**: A row of "To review" (G-135) shows the seal of the board card (G-138) and "Approved by <agent>" before the size of the code, when the reviewer agent approved the card. Without an approval it shows nothing more.
 - **Reason**: Request of the human (2026-12-23). The human wants to see the approval in the list.
 - **Consequence**: The rule of the approval stays in `Service::agent_approvals`. There are no other review states, and no filter or order by approval.
+
+## G-150 — The archive of a plan in the tab "Plans"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The row and the progress page of an approved plan have "Archive" (P-82). It always opens a dialog with the counts of the cards and a warning when cards are open. "Unarchive" acts at once. The archived plans are in a last section "Archived", closed at the start. They do not count in the number of the tab.
+- **Reason**: Task kartaro#42. The archive moves cards and Kartaro cannot bring back their statuses, so the human must see the effect first.
+- **Consequence**: There is no shortcut, palette command, Undo or archive of many plans. The state of the section is not saved.

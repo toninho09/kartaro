@@ -57,7 +57,7 @@ impl KartaroApp {
         let (open, schedules) = (self.plans_open(), self.schedules_open());
         let costs = self.costs_open();
         let on = self.schedules_on();
-        let count = self.project_plans.iter().filter(|p| !p.finished()).count();
+        let count = self.project_plans.iter().filter(|p| !p.plan.archived && !p.finished()).count();
         h_flex()
             .flex_none()
             .p(px(2.))
@@ -150,6 +150,7 @@ impl KartaroApp {
         let group = |approved: bool, finished: bool| {
             self.project_plans
                 .iter()
+                .filter(move |p| !p.plan.archived)
                 .filter(move |p| (p.plan.state == PlanState::Approved) == approved && p.finished() == finished)
                 .collect::<Vec<_>>()
         };
@@ -167,6 +168,28 @@ impl KartaroApp {
                     cx,
                 ));
             let rows: Vec<AnyElement> = plans.into_iter().map(|p| self.render_plan_row(p, cx)).collect();
+            list = list.child(v_flex().flex_none().gap_2().child(title).children(rows));
+        }
+        let archived: Vec<_> = self.project_plans.iter().filter(|p| p.plan.archived).collect();
+        if !archived.is_empty() {
+            let open = self.archived_plans_open;
+            let chevron = if open { Lucide::ChevronDown } else { Lucide::ChevronRight };
+            let title = h_flex()
+                .id("plans-archived")
+                .gap_2()
+                .px_1()
+                .cursor_pointer()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(Icon::new(chevron).xsmall().text_color(muted))
+                .child("Archived")
+                .child(count_pill(archived.len(), muted, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.archived_plans_open = !this.archived_plans_open;
+                    cx.notify();
+                }));
+            let shown = archived.into_iter().filter(|_| open);
+            let rows: Vec<AnyElement> = shown.map(|p| self.render_plan_row(p, cx)).collect();
             list = list.child(v_flex().flex_none().gap_2().child(title).children(rows));
         }
         div()
@@ -203,6 +226,8 @@ impl KartaroApp {
             ),
         };
         let goal = p.plan.goal.lines().next().unwrap_or_default().to_string();
+        let archive = approved.then(|| self.archive_button(p, false, cx));
+        let theme = cx.theme();
         v_flex()
             .id(("plan-row", id as u64))
             .w_full()
@@ -232,7 +257,8 @@ impl KartaroApp {
                             .text_xs()
                             .text_color(muted)
                             .child(format!("{} ago", age(p.plan.created_at, now()))),
-                    ),
+                    )
+                    .children(archive),
             )
             .when(approved && !p.finished(), |d| d.child(progress_bar(p, cx)))
             .child(div().text_xs().text_color(muted).truncate().child(text))

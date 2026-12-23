@@ -76,6 +76,7 @@ gpui_kit_assets::icon_assets!(
         Hash,
         Keyboard,
         Archive,
+        ArchiveRestore,
         Code,
         GitBranch,
         GitMerge,

@@ -296,6 +296,10 @@ pub struct KartaroApp {
     project_plans: Vec<kartaro_core::PlanProgress>,
     /// The tab "Plans", when it is open.
     plans_view: Option<plan::PlansView>,
+    /// The section "Archived" of the tab "Plans" is open. It is not saved.
+    archived_plans_open: bool,
+    /// The plan of the dialog "Archive plan".
+    archive_confirm: Option<i64>,
     /// The plans whose terminal is closing and whose processes did not end yet (P-40).
     plan_finishing: Vec<i64>,
     /// The schedules (P-47) and their dialog.
