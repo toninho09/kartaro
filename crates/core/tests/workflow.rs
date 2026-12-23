@@ -1618,8 +1618,7 @@ fn a_send_in_doing_clears_the_owner_and_another_agent_takes_the_card() {
     let r = "api#1";
     let mut d = dispatcher(&dir, &nothing(), true);
     let (run1, _) = d.tick(&mut s, &config).started.remove(0);
-    // The author works on the card. The conversation of the run is still open in the terminal: the
-    // send waits.
+    // The author works on the card. The run is still at work: the send waits for its end.
     let author = agent("claude");
     mv(&mut s, &author, r, Status::Doing);
     assert!(s.send_to_agent(&Actor::Human, r, RuleKind::Work, &config).is_err());
@@ -1704,9 +1703,19 @@ fn a_send_passes_the_limits_of_a_start_by_a_rule() {
     s.set_workflow(&Actor::Human, "api", Workflow { card_cost_cents: 500, max_runs: 1, ..all_on() }).unwrap();
     let a = add(&mut s, "a");
     let r = a.reference.clone();
+    // One run of the card is over, and the card is over its budget: a start by a rule waits at
+    // the run limit (P-70). The author gave the card back, so the entry is new and it is a
+    // candidate again.
+    let past = claim(&mut s);
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    s.end_run(past.id, "exit 1").unwrap();
+    mv(&mut s, &agent("claude"), &r, Status::Todo);
     spend(&dir, &a, now() - 5, 5.01, 100);
+    let before =
+        s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).expect("the card is a candidate");
+    assert_eq!(before.blocked.as_deref(), Some("run limit (1/1); move the card to start again"));
 
-    // The budget and the run limit of a start by a rule do not count for a send (P-70).
+    // The run limit and the budget of a start by a rule do not count for a send (P-70).
     s.send_to_agent(&Actor::Human, &r, RuleKind::Work, &config::Config::default()).unwrap();
     let c = s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).expect("the card is a candidate");
     assert_eq!(c.blocked, None);
@@ -1755,6 +1764,37 @@ fn a_send_checks_the_actor_the_run_and_the_rule() {
     mv(&mut s, &Actor::Human, &r, Status::Review);
     assert!(s.send_to_agent(&Actor::Human, &r, RuleKind::Work, &cfg).is_err());
     assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Review));
+    // A run that waits for the human is also a run at work (P-71): no second run.
+    let b = add(&mut s, "b").reference;
+    let wait = claim_ref(&mut s, &b);
+    mv(&mut s, &Actor::Human, &b, Status::AwaitingHuman);
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(state(&s, &wait), RunState::Waiting);
+    mv(&mut s, &Actor::Human, &b, Status::Doing);
+    match s.send_to_agent(&Actor::Human, &b, RuleKind::Work, &cfg) {
+        Err(Error::Invalid(msg)) => assert!(msg.contains("has a run that works"), "{msg}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_send_waits_for_the_open_conversation_of_the_author() {
+    // The run is over, but the CLI of the author is still open in its terminal: the send waits.
+    let (dir, mut s, config) = with_agent("send-terminal", "exit 0\n", false);
+    let mut d = dispatcher(&dir, &nothing(), true);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    // The human stops the run in the board. The terminal of the author stays open.
+    s.end_run(run.id, "exit 0").unwrap();
+    match s.send_to_agent(&Actor::Human, "api#1", RuleKind::Work, &config) {
+        Err(Error::Invalid(msg)) => assert!(msg.contains("works in its terminal"), "{msg}"),
+        other => panic!("{other:?}"),
+    }
+    // With the conversation closed, the send goes through and frees the card.
+    let open = s.last_session(SessionOwner::Run(run.id)).unwrap().expect("the conversation is open");
+    session::end(&mut s, open.id).unwrap();
+    s.send_to_agent(&Actor::Human, "api#1", RuleKind::Work, &config).unwrap();
+    assert_eq!(s.task("api#1").unwrap().owner, None);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

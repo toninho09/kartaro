@@ -305,7 +305,7 @@ fn send_rule_in(conn: &Connection, task: &Task, project: &Project) -> Result<Opt
                     [task.id],
                     |r| r.get(0),
                 )
-                .ok();
+                .optional()?;
             match from.as_deref() {
                 Some("review") => RuleKind::Changes,
                 _ => RuleKind::Work,
@@ -554,7 +554,7 @@ impl Service {
             )));
         }
         let active: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM runs WHERE task_id = ?1 AND state IN ('starting', 'running', 'queued')",
+            "SELECT COUNT(*) FROM runs WHERE task_id = ?1 AND state IN ('starting', 'running', 'queued', 'waiting')",
             [task.id],
             |r| r.get(0),
         )?;
