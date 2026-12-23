@@ -433,3 +433,10 @@
 - **Decision**: After 30 minutes with no key and no mouse in the main window, or with the app closed, the board shows what the agents and the merge queue did: the finished cards, the failures, the cost and the cards to review. It is at the top of "Waiting for me", and a line above the board opens it. It stays until "Dismiss".
 - **Reason**: Decision of the human (2026-12-23). The activity has all the events, so the important ones are hard to find after some hours. A window can have the focus all night, thus the focus does not show an absence.
 - **Consequence**: `away.json` in the data folder has the last use. The moves of the human are not in the digest.
+
+## P-69 — The instructions of the project
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Each project has one text of instructions. The human writes it in the settings of the project. A prompt puts the text where the template has the field `{project_instructions}`. The field becomes the line `Instructions of the project:`, a line break, and the text. When the project has no instructions, the field disappears with the blank line before it, and no title stays. Five default prompts have the field: `Task`, `Work`, `Changes`, `Review` and `Plan`. The field also works in the prompt of a schedule that runs an agent, only when the user writes it. The maximum is 8 KiB (8192 bytes) after the trim. Only the human changes the instructions; an agent gets an error.
+- **Reason**: Decision of the human (2026-12-23). The human wants one text of instructions for each project, to put in the prompts of the agents without writing it in each prompt.
+- **Consequence**: Kartaro reads the instructions when it makes the prompt, thus a change applies to the next agent. The text is literal: `{ref}` and the other fields in it do not change. The instructions are not the memory of the project (P-43).

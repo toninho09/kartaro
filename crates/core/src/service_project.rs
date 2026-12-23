@@ -27,7 +27,7 @@ pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_fini
      (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
      (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','archived')), \
      p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s, \
-     p.setup_command, p.setup_timeout_s";
+     p.setup_command, p.setup_timeout_s, p.instructions";
 
 pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -49,6 +49,7 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
         check_timeout_s: r.get(12)?,
         setup_command: r.get(13)?,
         setup_timeout_s: r.get(14)?,
+        instructions: r.get(15)?,
     })
 }
 
@@ -238,6 +239,25 @@ impl Service {
             params![command.trim(), timeout_s, p.id],
         )?;
         record(&tx, "project.setup", p.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets the instructions of the project that the prompts of the agents get (P-69). An empty
+    /// text removes them. Only a human can change them.
+    pub fn set_project_instructions(&mut self, actor: &Actor, key: &str, text: &str) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot change the project instructions".into()));
+        }
+        let text = text.trim();
+        if text.len() > MAX_PROJECT_INSTRUCTIONS_BYTES {
+            return Err(Error::Invalid("the project instructions are larger than 8 KiB".into()));
+        }
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        tx.execute("UPDATE projects SET instructions = ?1 WHERE id = ?2", params![text, p.id])?;
+        record(&tx, "project.updated", p.id, None)?;
         tx.commit()?;
         Ok(())
     }

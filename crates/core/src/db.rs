@@ -547,6 +547,10 @@ CREATE TABLE merge_queue (
 );
 ALTER TABLE merges ADD COLUMN queued INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 46: the instructions of the project (P-69). Empty = no instructions.
+    r#"
+ALTER TABLE projects ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
+"#,
 ];
 
 /// The version of the schema that this program writes.

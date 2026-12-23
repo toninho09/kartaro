@@ -201,6 +201,9 @@ pub struct Project {
     pub setup_command: String,
     /// The time limit of the setup command, in seconds.
     pub setup_timeout_s: i64,
+    /// The instructions of the project that the prompts of the agents get (P-69). Empty = none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub instructions: String,
 }
 
 /// The icons that a project can use (G-59). The names match the icon assets of the GUI.
@@ -531,6 +534,8 @@ impl TaskUpdate {
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 /// The limit of one tag.
 pub const MAX_TAG_BYTES: usize = 64;
+/// The limit of the project instructions, in bytes (P-69).
+pub const MAX_PROJECT_INSTRUCTIONS_BYTES: usize = 8 * 1024;
 /// The limit of the steps of one task.
 pub const MAX_STEPS: usize = 500;
 

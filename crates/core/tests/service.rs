@@ -1206,6 +1206,38 @@ fn project_color_is_from_the_list() {
 }
 
 #[test]
+fn project_instructions_are_set_and_removed_by_a_human() {
+    let mut s = setup();
+    // A new project has no instructions.
+    assert_eq!(s.project("api").unwrap().instructions, "");
+    // An agent cannot change them.
+    let err = s.set_project_instructions(&agent("claude"), "api", "text").unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)), "{err}");
+    assert_eq!(err.to_string(), "agents cannot change the project instructions");
+    assert_eq!(s.project("api").unwrap().instructions, "");
+    // The human saves and reads them again.
+    let before = s.last_seq().unwrap();
+    s.set_project_instructions(&Actor::Human, "api", "Write tests first").unwrap();
+    assert_eq!(s.project("api").unwrap().instructions, "Write tests first");
+    let events = s.events_since(before).unwrap().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "project.updated");
+    // The text is trimmed, and an empty text removes them.
+    s.set_project_instructions(&Actor::Human, "api", "  be brief  ").unwrap();
+    assert_eq!(s.project("api").unwrap().instructions, "be brief");
+    s.set_project_instructions(&Actor::Human, "api", "   ").unwrap();
+    assert_eq!(s.project("api").unwrap().instructions, "");
+    // A limit of 8 KiB: 8192 bytes are valid, 8193 are not.
+    let full = "x".repeat(MAX_PROJECT_INSTRUCTIONS_BYTES);
+    s.set_project_instructions(&Actor::Human, "api", &full).unwrap();
+    assert_eq!(s.project("api").unwrap().instructions, full);
+    let err = s.set_project_instructions(&Actor::Human, "api", &format!("{full}x")).unwrap_err();
+    assert!(matches!(err, Error::Invalid(_)), "{err}");
+    assert_eq!(err.to_string(), "the project instructions are larger than 8 KiB");
+    assert!(s.set_project_instructions(&Actor::Human, "nope", "text").is_err());
+}
+
+#[test]
 fn next_task_stops_at_the_wip_limit() {
     let mut s = setup();
     let api = s.project("api").unwrap();

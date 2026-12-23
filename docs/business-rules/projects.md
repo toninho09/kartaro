@@ -12,6 +12,7 @@ Index: [business-rules.md](../business-rules.md).
 - A paused project gives no new task to the agents (P-14). Only a human pauses or resumes: an agent gives `agents cannot pause or resume a project`. `set_paused` records the event `project.paused`.
 - `set_project_icon` accepts a name of `PROJECT_ICONS` or an empty string (G-59). Another name gives `unknown project icon '<name>'`. The event is `project.updated`.
 - `set_project_color` accepts a value of `PROJECT_COLORS` or an empty string (G-62). Another value gives `unknown project color '<color>'`. The event is `project.updated`.
+- `set_project_instructions` saves the instructions of the project that the prompts of the agents get (P-69). The text is trimmed; an empty text removes them. Only a human can change them: an agent gives `agents cannot change the project instructions`. A text of more than 8 KiB (8192 bytes) after the trim gives `the project instructions are larger than 8 KiB`. The event is `project.updated`.
 
 ## 22. Memory of a project
 
