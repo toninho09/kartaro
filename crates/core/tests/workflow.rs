@@ -49,7 +49,14 @@ fn first(s: &Service) -> Option<(String, RuleKind, Option<String>)> {
 }
 
 fn claim(s: &mut Service) -> Run {
-    let c = s.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()).expect("a card is ready");
+    let r =
+        s.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()).expect("a card is ready").reference;
+    claim_ref(s, &r)
+}
+
+/// Claims the run of one card by its reference.
+fn claim_ref(s: &mut Service, r: &str) -> Run {
+    let c = s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).expect("the card is a candidate");
     let run = s.claim_run(&c, &config::Config::default()).unwrap().unwrap();
     assert!(s.begin_run(run.id).unwrap());
     run
@@ -57,6 +64,11 @@ fn claim(s: &mut Service) -> Run {
 
 fn state(s: &Service, run: &Run) -> RunState {
     s.run(run.id).unwrap().state
+}
+
+/// The next card of the project, from the full queue of the dispatcher.
+fn next(s: &Service) -> Option<i64> {
+    dispatch::next_card(s, "api", &dispatch::queue(s, "api", &config::Config::default()).unwrap()).unwrap()
 }
 
 #[test]
@@ -1238,4 +1250,140 @@ fn the_quality_of_an_agent_comes_from_its_approved_cards() {
     mv(&mut s, &Actor::Human, "api#3", Status::Todo);
     assert_eq!(s.project_quality("api", None, None).unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_next_card_skips_a_card_that_waits_on_another() {
+    let mut s = setup(all_on());
+    let dep = add(&mut s, "dep");
+    let w =
+        NewTask { title: "w".into(), priority: Some(0), waits_on: vec![dep.reference.clone()], ..Default::default() };
+    let w = s.create_task(&Actor::Human, "api", w).unwrap();
+
+    // The waiting card has the higher priority, but the card that can start now is next.
+    assert_eq!(next(&s), Some(dep.id));
+
+    // All the slots in use: `waits for a free slot` does not move the next card.
+    let z = add(&mut s, "z");
+    claim_ref(&mut s, &z.reference);
+    assert_eq!(next(&s), Some(dep.id));
+
+    // The pause hides the reason of the waiting card in `blocked`, but the card still waits.
+    s.set_paused(&Actor::Human, "api", true).unwrap();
+    assert_eq!(next(&s), Some(dep.id));
+    s.set_paused(&Actor::Human, "api", false).unwrap();
+
+    // The waiting card is next when its dependency ends.
+    mv(&mut s, &Actor::Human, &dep.reference, Status::Done);
+    assert_eq!(next(&s), Some(w.id));
+}
+
+#[test]
+fn the_next_card_skips_a_card_at_its_run_limit_and_budget() {
+    // The run limit holds the card: the card behind it is next.
+    let mut s = setup(Workflow { max_runs: 1, ..all_on() });
+    let a = add(&mut s, "a");
+    let b = add(&mut s, "b");
+    claim_ref(&mut s, &a.reference);
+    mv(&mut s, &agent("claude"), &a.reference, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(first(&s).unwrap().2.unwrap(), "run limit (1/1); move the card to start again");
+    assert_eq!(next(&s), Some(b.id));
+
+    // The budget of the card holds the card.
+    let dir = temp("next-budget");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let wf = Workflow { card_cost_cents: 500, ..all_on() };
+    s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    let a = add(&mut s, "a");
+    let b = add(&mut s, "b");
+    spend(&dir, &a, now() - 5, 5.01, 100);
+    assert!(first(&s).unwrap().2.unwrap().starts_with("card budget"));
+    assert_eq!(next(&s), Some(b.id));
+
+    // The budget of the day does not hold a card: the first card stays next.
+    s.set_workflow(&Actor::Human, "api", Workflow { card_cost_cents: 0, day_tokens: 100, ..wf }).unwrap();
+    spend(&dir, &a, now(), 0., 150);
+    assert!(first(&s).unwrap().2.unwrap().starts_with("day budget"));
+    assert_eq!(next(&s), Some(a.id));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_next_card_keeps_a_card_at_a_limit_of_the_project() {
+    let mut s = setup(all_on());
+    let a = add(&mut s, "a");
+    let z = add(&mut s, "z");
+
+    // All the slots in use: the card waits for a slot, and stays next.
+    claim_ref(&mut s, &z.reference);
+    assert_eq!(first(&s).unwrap().2.as_deref(), Some("waits for a free slot"));
+    assert_eq!(next(&s), Some(a.id));
+
+    // The WIP limit.
+    let wf = Workflow { concurrency: Concurrency::Parallel, max_parallel: 2, ..all_on() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    s.set_wip_limit(&Actor::Human, "api", 1).unwrap();
+    mv(&mut s, &Actor::Human, &z.reference, Status::Doing);
+    assert_eq!(first(&s).unwrap().2.as_deref(), Some("WIP limit (1/1)"));
+    assert_eq!(next(&s), Some(a.id));
+
+    // The pause stops the project, and the first card stays next.
+    s.set_paused(&Actor::Human, "api", true).unwrap();
+    assert_eq!(next(&s), Some(a.id));
+}
+
+#[test]
+fn the_next_card_skips_a_card_whose_dependency_has_no_merge() {
+    let dir = temp("next-merge");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    let id = format!("path:{}", repo.display());
+    s.link_repo("api", &id, Some(&repo)).unwrap();
+    s.set_workflow(
+        &Actor::Human,
+        "api",
+        Workflow { concurrency: Concurrency::Worktree, max_parallel: 1, base_branch: "main".into(), ..all_on() },
+    )
+    .unwrap();
+    let a = add(&mut s, "a");
+    let b = NewTask { title: "b".into(), waits_on: vec![a.reference.clone()], ..Default::default() };
+    let b = s.create_task(&Actor::Human, "api", b).unwrap();
+    let c = add(&mut s, "c");
+
+    // The code of the done card a is not in the base branch.
+    let (folder, _) = worktree::ensure(&repo, &dir.join("trees"), "api", a.number, "main").unwrap();
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    mv(&mut s, &Actor::Human, &a.reference, Status::Done);
+
+    // All the slots in use, so no card can start: `waits for a free slot` hides
+    // `merge kartaro/api-1 first`, but the next card is still the card behind b.
+    let z = add(&mut s, "z");
+    claim_ref(&mut s, &z.reference);
+    assert_eq!(first(&s).unwrap().2.as_deref(), Some("waits for a free slot"));
+    assert_eq!(next(&s), Some(c.id));
+
+    // The merge clears the obstacle of b, and the earlier card is next again.
+    git(&repo, &["merge", "-q", "kartaro/api-1"]);
+    assert_eq!(next(&s), Some(b.id));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_next_card_is_none_with_no_start() {
+    // All the rules of the workflow are off.
+    let mut s = setup(Workflow::default());
+    add(&mut s, "a");
+    assert_eq!(next(&s), None);
+    // An empty queue.
+    assert_eq!(dispatch::next_card(&s, "api", &[]).unwrap(), None);
 }

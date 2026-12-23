@@ -403,6 +403,36 @@ pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>
     Ok(list)
 }
 
+/// The card that the workflow of the project starts next (P-70): the first candidate that can start
+/// now, else the first candidate with no obstacle of its own. `queue` comes from `queue`. A run
+/// also needs a free slot and an agent under its usage limit, so those limits do not move the card.
+pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option<i64>, Error> {
+    if let Some(c) = queue.iter().find(|c| c.blocked.is_none()) {
+        return Ok(Some(c.task_id));
+    }
+    let mut repo = None;
+    let mut base = String::new();
+    for c in queue.iter().filter(|c| !c.held) {
+        // The dependency check runs git, only for worktrees. With no linked folder or no base
+        // branch it cannot run, and the card stays the next card.
+        if c.concurrency == Concurrency::Worktree && repo.is_none() {
+            repo = svc.repo_path(key)?;
+            base = svc.workflow(key)?.base_branch;
+        }
+        let waits_merge = match (&repo, c.concurrency) {
+            (Some(repo), Concurrency::Worktree) if !base.is_empty() => {
+                worktree::base_error(repo, &base).is_none()
+                    && unmerged_dependency(svc, repo, &base, c.task_id)?.is_some()
+            }
+            _ => false,
+        };
+        if !waits_merge {
+            return Ok(Some(c.task_id));
+        }
+    }
+    Ok(None)
+}
+
 /// The candidates with the usage limits of the agents (P-56) and the branch check of the worktrees.
 fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
     let mut list = svc.run_candidates(key)?;
@@ -423,15 +453,23 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
         if error.is_some() {
             continue;
         }
-        for (key, number) in svc.finished_dependencies(c.task_id)? {
-            let merge = svc.last_merge(&key, number)?;
-            if let Some(branch) = worktree::unmerged(&repo, &key, number, merge.as_ref(), &base) {
-                c.blocked = Some(format!("merge {branch} first"));
-                break;
-            }
+        if let Some(text) = unmerged_dependency(svc, &repo, &base, c.task_id)? {
+            c.blocked = Some(text);
         }
     }
     Ok(list)
+}
+
+/// The first dependency of the card whose code is not in the base branch, for worktrees (P-67).
+/// The caller checks the folder and the base branch first.
+fn unmerged_dependency(svc: &Service, repo: &Path, base: &str, task_id: i64) -> Result<Option<String>, Error> {
+    for (project, number) in svc.finished_dependencies(task_id)? {
+        let merge = svc.last_merge(&project, number)?;
+        if let Some(branch) = worktree::unmerged(repo, &project, number, merge.as_ref(), base) {
+            return Ok(Some(format!("merge {branch} first")));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

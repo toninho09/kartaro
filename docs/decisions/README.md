@@ -87,6 +87,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-67 | 2026-12-23 | Accepted | Merge queue: the approved cards merge one after the other. |
 | P-68 | 2026-12-23 | Accepted | "While you were away": a digest after 30 minutes with no use. |
 | P-69 | 2026-12-23 | Accepted | The instructions of the project go in the prompts with the field `{project_instructions}`. Max 8 KiB. |
+| P-70 | 2026-12-23 | Accepted | The board shows the card that the workflow starts next. An obstacle of the card itself holds it; a limit that the project shares does not. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

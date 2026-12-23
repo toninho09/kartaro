@@ -157,11 +157,10 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         let author = kind != RuleKind::Review;
         // The limits do not stop a run that the human started again.
         let own_start = resume.is_none_or(|r| r.resume_at.is_some());
-        let budget = if own_start {
-            service_session::card_budget(conn, task.id, human, wf)?.or_else(|| day.clone())
-        } else {
-            None
-        };
+        // The limit of the card itself holds it in the queue of the next card (P-70). The budget
+        // of the day does not: it stops all the cards of the project together.
+        let card_budget = if own_start { service_session::card_budget(conn, task.id, human, wf)? } else { None };
+        let budget = if own_start { card_budget.clone().or_else(|| day.clone()) } else { None };
         let blocked = if project.paused {
             Some("the project is paused".to_string())
         } else if !has_folder {
@@ -183,6 +182,11 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         } else {
             None
         };
+        // An obstacle of the card itself (P-70), also when an earlier reason hides it in `blocked`.
+        let held = (author && task.waiting && task.status == Status::Todo)
+            || (resume.is_none() && count >= wf.max_runs)
+            || (kind == RuleKind::Review && queued.contains(&task.id))
+            || card_budget.is_some();
         let order = (task.effective_priority(), 2 - RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
         found.push((
             order,
@@ -199,6 +203,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
                 resume: resume.map(|r| r.id),
                 from: kept,
                 blocked,
+                held,
             },
         ));
     }

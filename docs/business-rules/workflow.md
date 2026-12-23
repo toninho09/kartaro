@@ -37,6 +37,8 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | Worktrees: the base branch was deleted | `the base branch <name> does not exist` |
 | The conversation to continue is open (P-61) | `waits for the terminal of claude to close` |
 
+**Next card** (P-70). `dispatch::next_card` gives the card that the workflow starts next: the first candidate that can start now, else the first candidate, in the start order, with no obstacle of its own. An obstacle of the card itself: the card waits on other cards, a dependency has no merge in the base branch, the run limit, the budget of the card, or the merge queue. The other causes in the table do not hold the card: no free slot, the WIP limit, the usage limit of the agent, the budget of the day, a paused project, the open terminal of the author. With no linked folder or no base branch, the merge check does not run, and the card stays the next card. All the rules off, or an empty queue: no next card.
+
 **States of a run**
 
 | State | Meaning |

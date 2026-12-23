@@ -413,6 +413,9 @@ pub struct Candidate {
     pub from: Option<AgentSession>,
     /// Why the card does not start now.
     pub blocked: Option<String>,
+    /// The card has an obstacle of its own (P-70): it keeps its place in the start order. A limit
+    /// that the project shares, as a full slot, does not set it. Only `candidates` sets this field.
+    pub held: bool,
 }
 
 impl Candidate {
