@@ -17,6 +17,8 @@ The board starts the agents of the workflow while it is open (`crates/gui/src/ap
 
 A card shows a mark next to its age: an agent runs, the card waits in the queue, or the run failed. The tooltip gives the reason.
 
+The card that the workflow of the project starts next shows a `Next` pill after its reference, in the color of the agent work (G-144). The pill is the first candidate that can start now, else the first candidate with no obstacle of its own. The obstacles of the card are a wait on another card, a dependency with no merge in the base branch, the run limit, the budget of the card, and the merge queue. The limits of the project and of the day do not move the pill: the tooltip `Next card for the agents` gives the reason. A project whose workflow rules are off shows no pill. A filter does not move the pill to another card.
+
 A card has a comparison icon when its branch changes the same files as another card (P-59): red for a conflict, gray for the same files. The tooltip has the cards and the files. An orange triangle in place of the run icon is a quiet agent (P-57).
 
 ## Terminals

@@ -40,6 +40,8 @@ struct StepResult {
     started: Vec<TerminalStart>,
     /// Why the other cards wait.
     waiting: HashMap<i64, String>,
+    /// The cards that the workflow starts next, by task ID.
+    next_cards: HashSet<i64>,
     /// The open conversations that a new run continues (P-61).
     close: Vec<AgentSession>,
     /// The runs with no sign of work, and the time of the last sign (P-57).
@@ -81,11 +83,18 @@ impl Worker {
             journal::error("dispatcher", op, &e);
             errors.push(format!("{op}: {e}"));
         };
-        let (mut waiting, mut close) = (HashMap::new(), Vec::new());
+        let (mut waiting, mut next_cards, mut close) = (HashMap::new(), HashSet::new(), Vec::new());
         // An error here must not drop `started`: these runs wait for their terminals.
         for p in self.svc.list_projects().map_err(|e| check("projects", e)).unwrap_or_default() {
             match dispatch::queue(&self.svc, &p.key, config) {
                 Ok(queue) => {
+                    match dispatch::next_card(&self.svc, &p.key, &queue) {
+                        Ok(Some(id)) => {
+                            next_cards.insert(id);
+                        }
+                        Ok(None) => {}
+                        Err(e) => check(&p.key, e),
+                    }
                     for c in queue {
                         close.extend(c.open_conversation().cloned());
                         waiting.extend(c.blocked.map(|reason| (c.task_id, reason)));
@@ -101,7 +110,7 @@ impl Worker {
         if errors.is_empty() {
             self.next = pause.map(|pause| Instant::now() + pause);
         }
-        Ok(Some(StepResult { started, waiting, close, quiet, conflicts, errors }))
+        Ok(Some(StepResult { started, waiting, next_cards, close, quiet, conflicts, errors }))
     }
 }
 
@@ -159,7 +168,7 @@ impl KartaroApp {
                 worker = back;
                 let updated = this.update(cx, |this, cx| {
                     match result {
-                        Ok(Some(StepResult { started, waiting, close, quiet, conflicts, errors })) => {
+                        Ok(Some(StepResult { started, waiting, next_cards, close, quiet, conflicts, errors })) => {
                             let quiet = quiet.unwrap_or_else(|| this.quiet_runs.clone());
                             let conflicts = conflicts.unwrap_or_else(|| this.conflicts.clone());
                             for conversation in &close {
@@ -172,6 +181,10 @@ impl KartaroApp {
                             if this.quiet_runs != quiet || this.conflicts != conflicts {
                                 this.quiet_runs = quiet;
                                 this.conflicts = conflicts;
+                                cx.notify();
+                            }
+                            if this.next_cards != next_cards {
+                                this.next_cards = next_cards;
                                 cx.notify();
                             }
                             if this.run_waiting != waiting {

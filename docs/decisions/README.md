@@ -301,6 +301,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-140 | 2026-12-23 | Accepted | The board closes the terminal of a workflow run that is done. A switch in Settings, on by default. |
 | G-141 | 2026-12-23 | Accepted | The empty board connects the agents in place and opens a repository. The folder names the project. |
 | G-143 | 2026-12-23 | Accepted | "New card" in the header has an arrow with "Plan with agent…". |
+| G-144 | 2026-12-23 | Accepted | The next card of the workflow shows a `Next` pill after its reference, in the color of the agent work, with the reason in its tooltip. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

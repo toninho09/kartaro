@@ -90,6 +90,8 @@ pub(super) fn hero_icon(icon: Icon) -> impl IntoElement {
 pub(super) struct CardMarks {
     pub(super) unread: bool,
     pub(super) run: Option<gpui::AnyElement>,
+    /// The tooltip of the mark that the workflow starts this card next.
+    pub(super) next: Option<String>,
     /// Another card changes the same files (P-59).
     pub(super) conflict: Option<gpui::AnyElement>,
     /// The place in the merge queue (P-67).
@@ -114,8 +116,13 @@ pub(super) fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let CardMarks { unread, run: run_mark, conflict, queue, since, branch, approval, cost } = marks;
+    let CardMarks { unread, run: run_mark, next, conflict, queue, since, branch, approval, cost } = marks;
     let muted = cx.theme().muted_foreground;
+    let next_mark = next.map(|tooltip| {
+        let color = theme::status_color(Status::Doing, cx);
+        let id = SharedString::from(format!("card-next-{actions_group}"));
+        pill("Next".into(), color, cx).id(id).tooltip(tooltip_text(tooltip))
+    });
     let accent_color = cx.theme().accent;
     let theme_radius = cx.theme().radius;
     let theme_ring = cx.theme().ring;
@@ -408,6 +415,7 @@ pub(super) fn card(
                             )
                         })
                         .child(div().flex_1().truncate().font_family(mono).child(t.reference.clone()))
+                        .when_some(next_mark, |d, mark| d.child(mark))
                         .children(review)
                         .children(cost)
                         .children(priority),

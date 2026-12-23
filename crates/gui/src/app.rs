@@ -257,6 +257,8 @@ pub struct KartaroApp {
     agents_view: agents::AgentsView,
     /// Why the workflow does not start a card yet, by task ID.
     run_waiting: HashMap<i64, String>,
+    /// The cards that the workflow starts next.
+    next_cards: HashSet<i64>,
     /// The runs with no sign of work, with the time of the last sign (P-57).
     quiet_runs: HashMap<i64, i64>,
     /// The cards that change the same files (P-59).

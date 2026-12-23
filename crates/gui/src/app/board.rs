@@ -318,6 +318,10 @@ impl KartaroApp {
         let marks = CardMarks {
             unread: self.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
+            next: self.next_cards.contains(&t.id).then(|| match self.run_waiting.get(&t.id) {
+                Some(reason) => format!("Next card for the agents: {reason}"),
+                None => "Next card for the agents".to_string(),
+            }),
             conflict: self.conflict_mark(t.id, cx),
             queue: self.queue_mark(t.id, cx),
             since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
