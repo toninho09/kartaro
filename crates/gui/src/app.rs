@@ -418,6 +418,8 @@ pub struct KartaroApp {
     settings_return: bool,
     terminal_font_input: Entity<InputState>,
     terminal_idle_input: Entity<InputState>,
+    /// The code font size field of the Appearance page (G-137).
+    code_font_input: Entity<InputState>,
     /// One prompt field per agent of the board for "Copy prompt for" (G-46).
     prompt_inputs: Vec<(String, Entity<InputState>)>,
     /// The fields of the default prompts, in the order of `PromptKind::ALL` (G-112).

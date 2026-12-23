@@ -35,6 +35,7 @@ impl KartaroApp {
         let log_search = cx.new(|cx| InputState::new(window, cx).placeholder("Card, operation or text"));
         let terminal_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
         let terminal_idle_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
+        let code_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
         let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
         let check_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
         let setup_command_input =
@@ -120,6 +121,11 @@ impl KartaroApp {
                     this.save_terminal_prefs(cx);
                 }
             }),
+            cx.subscribe_in(&code_font_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_code_font_size(cx);
+                }
+            }),
             cx.subscribe_in(&step_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.add_step(window, cx);
@@ -179,7 +185,7 @@ impl KartaroApp {
         my_tasks_input.update(cx, |s, cx| s.set_value(config.gui.my_tasks_query.clone(), window, cx));
         let quick_add_shortcut = config.gui.quick_add_shortcut();
         theme::apply(theme, Some(window), cx);
-        theme::set_zoom(config.gui.zoom(), cx);
+        theme::set_zoom(config.gui.zoom(), config.gui.code_font_size(), cx);
         set_terminal_prefs(&config.gui, cx);
         crate::mark("theme");
 
@@ -311,6 +317,7 @@ impl KartaroApp {
             settings_return: false,
             terminal_font_input,
             terminal_idle_input,
+            code_font_input,
             prompt_inputs: Vec::new(),
             default_prompt_inputs: Vec::new(),
             confirm_restore_prompts: false,

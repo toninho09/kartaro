@@ -875,6 +875,13 @@
 - **Reason**: Decision of the human (2026-12-23) for "Save" and "Delete". The diff had less than half of the dialog and was not readable at 1000 px, and "Delete" was next to "Save".
 - **Consequence**: The right click menu of a card has no "Delete…".
 
+## G-137 — Code font size setting
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Settings -> Appearance has a "Code font size" field. The value is `[gui] code_font_size`, from 10 to 20 px, default 13; a value outside the range shows an error toast and Kartaro saves nothing. The value sets the `mono_font_size` of the theme, multiplied by the zoom, so the code review diff and the other code and mono texts change at once. The normal UI text and the terminals do not change (they keep `terminal_font_size`).
+- **Reason**: Decision of the human (2026-12-23): the code review diff was too large, and there was no way to change its size.
+- **Consequence**: Kartaro uses the existing `mono_font_size` of gpui-component. No change to gpui-component.
+
 ## G-138 — Mark for the approval of the reviewer
 
 - **Date**: 2026-12-23 · **Status**: Accepted

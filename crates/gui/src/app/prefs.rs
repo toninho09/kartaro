@@ -25,7 +25,7 @@ impl KartaroApp {
         }
         self.config.gui.zoom = percent;
         self.save_config(cx);
-        theme::set_zoom(percent, cx);
+        theme::set_zoom(percent, self.config.gui.code_font_size(), cx);
         set_terminal_prefs(&self.config.gui, cx);
         // The lists of the grouped board keep the height of a card.
         self.lane_scrolls = Self::new_lane_scrolls();

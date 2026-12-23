@@ -629,6 +629,8 @@ impl KartaroApp {
             (self.config.gui.terminal_font_size().to_string(), self.config.gui.terminal_idle().as_secs().to_string());
         self.terminal_font_input.update(cx, |s, cx| s.set_value(font, window, cx));
         self.terminal_idle_input.update(cx, |s, cx| s.set_value(idle, window, cx));
+        let code_font = self.config.gui.code_font_size().to_string();
+        self.code_font_input.update(cx, |s, cx| s.set_value(code_font, window, cx));
         if !self.settings_pages().contains(&self.settings_page) {
             self.settings_page = super::settings::SettingsPage::General;
         }

@@ -135,9 +135,8 @@ pub fn init(cx: &mut App) {
     }
 }
 
-/// The font sizes at 100%. `FONT_SIZE` is `font.size` of `kartaro.json`.
+/// The base font size at 100% zoom. `FONT_SIZE` is `font.size` of `kartaro.json`.
 const FONT_SIZE: f32 = 14.;
-const MONO_FONT_SIZE: f32 = 13.;
 
 /// The zoom of the interface in percent (G-98). All windows use the same value.
 static ZOOM: AtomicU16 = AtomicU16::new(100);
@@ -153,15 +152,16 @@ pub fn px(value: f32) -> Pixels {
     gpui::px(value * zoom())
 }
 
-/// Sets the zoom (G-98). The base font size scales the text and the components of gpui-component.
-pub fn set_zoom(percent: u16, cx: &mut App) {
+/// Sets the zoom (G-98) and the mono font of the code texts (G-137). `code_font_size` is the size
+/// of the code texts before the zoom.
+pub fn set_zoom(percent: u16, code_font_size: f32, cx: &mut App) {
     ZOOM.store(percent, Ordering::Relaxed);
     let theme = Theme::global_mut(cx);
     // Each change of the theme reads the sizes from these configs, thus the zoom stays.
     for config in [&mut theme.light_theme, &mut theme.dark_theme] {
         let config = Rc::make_mut(config);
         config.font_size = Some(FONT_SIZE * zoom());
-        config.mono_font_size = Some(MONO_FONT_SIZE * zoom());
+        config.mono_font_size = Some(code_font_size * zoom());
     }
     let mode = theme.mode;
     Theme::change(mode, None, cx);
