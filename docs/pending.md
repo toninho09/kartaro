@@ -70,5 +70,6 @@ No missing items.
 | 39 | Windows, next steps | Global shortcut, installer, signature. | Not started. | — |
 | 36 | Usage limits of the CLIs (P-56, P-60) | A headless run waits for the reset and continues. | Unit tests with the fields of real interactive sessions. `claude -p` saves its conversation, but no headless run reached a limit yet. OpenCode 2: the reader agrees with two real records. Codex, Pi and Gemini CLI: from their source code. Antigravity CLI and Cursor CLI: from reports of users. | At the next usage limit, look at a headless run: it must be in the queue with the time of the reset. |
 | 37 | Warnings of a quiet agent and of conflicts (P-57, P-59) | A mark on the card, one notification. | Core tests. | Run two agents in worktrees that change the same file, and one agent with a long command. |
+| 40 | Wait for the plan processes on Windows (P-40) | The wait for the use of a planner ends when all the processes of its terminal ended. | Found by review (kartaro#21): on Windows the wait can end too early. The PTY child has no job, and when the root already ended, `tree_alive` sees an empty tree while a child still runs. Unix is correct. | Start a plan on Windows, close the terminal before the draft, and check `ended_at` and `cost` in `agent_sessions`. |
 
 The finished work is in [pending-done.md](pending-done.md).

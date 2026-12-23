@@ -318,9 +318,7 @@ impl KartaroApp {
     /// Waits in the background for the end of the processes of the terminal of the plan `id`,
     /// then marks the plan as stopped. The GUI thread never waits (P-40).
     fn wait_plan_end(&mut self, id: i64, ended: JoinHandle<()>, pid: Option<u32>, cx: &mut Context<Self>) {
-        if !self.plan_finishing.contains(&id) {
-            self.plan_finishing.push(id);
-        }
+        plan_wait_starts(&mut self.plan_finishing, id);
         let (tx, done) = async_channel::bounded::<()>(1);
         std::thread::spawn(move || {
             let _ = ended.join();
@@ -334,7 +332,7 @@ impl KartaroApp {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                this.plan_finishing.retain(|plan| *plan != id);
+                plan_wait_ends(&mut this.plan_finishing, id);
                 this.fail_stopped_plans(cx);
                 cx.notify();
             });
@@ -766,5 +764,44 @@ pub(super) fn state_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gp
             .into_any_element(),
         TerminalState::Idle => still(muted),
         TerminalState::Exited(_) => still(muted.opacity(0.5)),
+    }
+}
+
+/// Adds one mark of a wait for the plan `id`. Each wait of a plan has its own mark (P-40).
+fn plan_wait_starts(mark: &mut Vec<i64>, id: i64) {
+    mark.push(id);
+}
+
+/// Removes one mark of the plan `id`. A wait of the same plan that still runs keeps its mark
+/// (P-40).
+fn plan_wait_ends(mark: &mut Vec<i64>, id: i64) {
+    if let Some(pos) = mark.iter().position(|plan| *plan == id) {
+        mark.swap_remove(pos);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_waits_of_one_plan_need_two_ends() {
+        let mut mark = Vec::new();
+        plan_wait_starts(&mut mark, 7);
+        plan_wait_starts(&mut mark, 7);
+        plan_wait_ends(&mut mark, 7);
+        assert_eq!(mark, vec![7], "the wait that still runs keeps the mark");
+        plan_wait_ends(&mut mark, 7);
+        assert!(mark.is_empty());
+        plan_wait_ends(&mut mark, 7);
+    }
+
+    #[test]
+    fn the_end_of_one_wait_keeps_the_mark_of_another_plan() {
+        let mut mark = Vec::new();
+        plan_wait_starts(&mut mark, 1);
+        plan_wait_starts(&mut mark, 2);
+        plan_wait_ends(&mut mark, 1);
+        assert_eq!(mark, vec![2]);
     }
 }
