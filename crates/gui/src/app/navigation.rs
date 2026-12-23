@@ -1,5 +1,7 @@
 //! Navigation: the open project, the selected card, the last view and the keys that move.
 
+use gpui::Focusable;
+
 use super::*;
 
 impl KartaroApp {
@@ -182,6 +184,12 @@ impl KartaroApp {
     pub(super) fn on_close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
         // `Close` comes before the Esc of an open menu. The propagation gives the key to the menu.
         if window.context_stack().iter().any(|c| c.contains("PopupMenu")) {
+            return cx.propagate();
+        }
+        // The first Esc in the search of the plans clears its text (G-151).
+        let list = self.plans_open() && self.plans_view.is_some_and(|v| v.open.is_none());
+        let search = self.plan_search.read(cx);
+        if list && search.focus_handle(cx).is_focused(window) && !search.value().is_empty() {
             return cx.propagate();
         }
         if self.palette.is_some() {
