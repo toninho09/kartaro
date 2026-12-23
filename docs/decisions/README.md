@@ -304,6 +304,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-142 | 2026-12-23 | Accepted | The short path of G-66 also changes the cards that wait on a changed task, and its parent. |
 | G-143 | 2026-12-23 | Accepted | "New card" in the header has an arrow with "Plan with agent…". |
 | G-144 | 2026-12-23 | Accepted | The next card of the workflow shows a `Next` pill after its reference, in the color of the agent work, with the reason in its tooltip. |
+| G-145 | 2026-12-23 | Accepted | The card menu has "Send to author" or "Send to reviewer": a new run of the workflow without a move of the card. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

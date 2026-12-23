@@ -1,6 +1,7 @@
 //! The menus of a card: status, priority and the context menu.
 
 use super::*;
+use kartaro_core::RuleKind;
 
 /// A menu button for the status. `on_pick` runs with the selected status.
 pub(super) fn status_menu(current: Status, on_pick: OnPick<Status>, cx: &mut Context<KartaroApp>) -> AnyElement {
@@ -70,8 +71,9 @@ fn status_menu_icon(status: Status) -> Icon {
     Icon::new(theme::status_icon_name(status))
 }
 
-/// The items of a card menu: "Copy reference", "Copy as Markdown", "Open in floating window"
-/// and "Copy prompt for" (G-38, G-46). The task dialog and the card context menu share it (G-63).
+/// The items of a card menu: "Copy reference", "Copy as Markdown", "Open in floating window",
+/// "Send to author" or "Send to reviewer", "Run agent" and "Copy prompt for" (G-38, G-46, G-145).
+/// The task dialog and the card context menu share it (G-63).
 pub(in crate::app) fn fill_task_menu(
     mut menu: PopupMenu,
     reference: String,
@@ -99,6 +101,23 @@ pub(in crate::app) fn fill_task_menu(
         let float_ref = float_ref.clone();
         let _ = float_app.update(cx, |this, cx| this.open_floating(&float_ref, cx));
     }));
+    // The `Service` gives the rule that the card can go to again, if there is one (G-145).
+    let send = app.upgrade().and_then(|a| {
+        let a = a.read(cx);
+        let rule = a.svc.send_rule(&reference).or_log("read.send_rule").flatten()?;
+        let active = a.board_runs.values().any(|r| r.reference == reference && r.state.active());
+        Some((rule, active))
+    });
+    if let Some((rule, active)) = send {
+        let label = match rule {
+            RuleKind::Review => "Send to reviewer",
+            RuleKind::Work | RuleKind::Changes => "Send to author",
+        };
+        let (send_app, send_ref) = (app.clone(), reference.clone());
+        menu = menu.item(PopupMenuItem::new(label).disabled(active).on_click(move |_, _, cx| {
+            let _ = send_app.update(cx, |this, cx| this.send_to_agent(&send_ref, rule, cx));
+        }));
+    }
     // "Run agent" (G-86, G-89): one submenu for each CLI, with one item for each mode.
     // The items are disabled for human-only and finished tasks.
     let run_app = app.clone();

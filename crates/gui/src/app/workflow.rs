@@ -14,7 +14,7 @@ use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    Actor, AgentSession, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now, platform,
+    Actor, AgentSession, Error, RuleKind, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now, platform,
 };
 
 use super::{KartaroApp, section_label, tooltip_text};
@@ -324,6 +324,14 @@ impl KartaroApp {
                 .child(icon)
                 .into_any_element(),
         )
+    }
+
+    /// "Send to author" and "Send to reviewer" of the card menu (G-145).
+    pub(super) fn send_to_agent(&mut self, reference: &str, rule: RuleKind, cx: &mut Context<Self>) {
+        // The default agent must be an installed one (P-74), as for a start by the dispatcher.
+        let mut config = self.config.clone();
+        config.find_agents(platform::login_shell_path());
+        self.write(cx, |svc| svc.send_to_agent(&Actor::Human, reference, rule, &config));
     }
 
     /// The "Log", "Stop", "Continue" and "Start over" buttons of a run ("Try again" when the agent cannot continue). Only the `latest` run of a card can start again.

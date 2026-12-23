@@ -930,3 +930,10 @@
 - **Decision**: The board shows a `Next` pill after the reference of the card that the workflow of the project starts next (`dispatch::next_card`, P-70), in the color of the agent work (G-131). Its tooltip is `Next card for the agents`, with the reason when the card waits. A project has one next card at most, and no next card when its workflow rules are off. The pill follows the workflow, not the filter. The card height does not change. `Worker::step` in `crates/gui/src/app/workflow.rs` computes the task IDs in the background and keeps them in `KartaroApp` (G-67). The clock mark does not change.
 - **Reason**: Task kartaro#29. The human wants to see which card the agents get next. A waiting card showed only a clock and the reason in its tooltip.
 - **Consequence**: The pill is the first candidate that can start now, else the first candidate with no obstacle of its own. The obstacles of the card itself skip it; the limits of the project and of the day keep it, with the reason in the tooltip. `next_task` of the MCP does not change.
+
+## G-145 — "Send to author" and "Send to reviewer" in the card menu
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The card menu (right click and "…" of the task dialog, G-63) has "Send to reviewer" or "Send to author" before "Run agent". `Service::send_rule` selects the label and `Service::send_to_agent` puts the run in the queue (P-71). The item does not show when the card has no send. It is disabled while a run of the card is active. There is no confirmation and no toast on success.
+- **Reason**: Task kartaro#33. The human starts the agent of the workflow again, after an error or for a new review, without a move of the card. The run mark of the card shows the queue and the start.
+- **Consequence**: The names "author" and "reviewer" are the names of the diagram in Settings → Workflow. There is no key, no palette item and no action for many cards.
