@@ -42,7 +42,7 @@ A schedule creates a card or runs an agent at set times (P-47). `crates/core/src
 
 **Action**
 - Card: a title, a description, tags, a priority, an agent, and `todo` or `backlog`. The workflow then handles the card as any other card.
-- Agent: a prompt and an agent (empty = the default agent). The agent is headless, has no card and works in the folder of the project.
+- Agent: a prompt and an agent (empty = the default agent). The agent is headless, has no card and works in the folder of the project. `{project_instructions}` in the prompt becomes the instructions of the project when the agent starts (P-69). The other fields, for example `{ref}`, stay as text. The database keeps the field. When the prompt is empty after this, the start fails: `the prompt cannot be empty`.
 
 **Time**, in the time zone of the machine:
 - One time. The schedule then goes off. A new time turns it on again.

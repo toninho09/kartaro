@@ -288,8 +288,14 @@ impl Dispatcher {
     }
 
     /// Writes the script of an agent of a schedule (P-47) and starts its process. The agent works
-    /// in the folder of the repository, also in a project with worktrees.
+    /// in the folder of the repository, also in a project with worktrees. `{project_instructions}`
+    /// in the prompt gets the instructions of the project now (P-69).
     fn start_schedule(&self, svc: &mut Service, config: &Config, run: &ScheduleRun) -> Result<(), Error> {
+        let instructions = svc.project(&run.project)?.instructions;
+        let prompt = config::fill_project_instructions(&run.prompt, &instructions, str::to_string);
+        if prompt.is_empty() {
+            return Err(Error::Invalid("the prompt cannot be empty".into()));
+        }
         let repo = svc
             .repo_path(&run.project)?
             .ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
@@ -307,7 +313,7 @@ impl Dispatcher {
             bin: agent,
             mode,
             template: &template,
-            prompt: &run.prompt,
+            prompt: &prompt,
             repo: &repo,
             runs: &runs,
             exe: &self.exe,

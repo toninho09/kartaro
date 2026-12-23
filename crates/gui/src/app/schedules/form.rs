@@ -335,7 +335,8 @@ impl KartaroApp {
             );
         let content = if form.agent {
             let note = "The agent works in the folder of the project with no terminal, and it has no card. \
-                        It uses a slot of the workflow.";
+                        It uses a slot of the workflow. {project_instructions} in the prompt adds the instructions \
+                        of the project.";
             v_flex()
                 .gap_4()
                 .child(field("Prompt", Textarea::new(&form.prompt).into_any_element(), cx))
