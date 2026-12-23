@@ -428,3 +428,46 @@ fn a_new_card_goes_in_an_approved_plan() {
     assert_eq!(progress.cards.iter().flatten().count(), 2);
     assert_eq!(progress.merge, None);
 }
+
+#[test]
+fn the_human_archives_and_unarchives_an_approved_plan() {
+    let mut s = setup();
+    let project = s.project("api").unwrap().id;
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
+    let items = [item("todo", &[]), item("doing", &[]), item("done", &[]), item("archived", &[])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    let cards = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    let other = s.create_task(&Actor::Human, "api", NewTask { title: "other".into(), ..Default::default() }).unwrap();
+    for (card, status) in cards[1..].iter().zip([Status::Doing, Status::Done, Status::Archived]) {
+        let up = TaskUpdate { status: Some(status), ..Default::default() };
+        s.update_task(&Actor::Human, &card.reference, up).unwrap();
+    }
+    let statuses = |s: &Service| -> Vec<Status> {
+        cards.iter().map(|c| s.task_detail(&c.reference).unwrap().task.status).collect()
+    };
+
+    assert!(matches!(s.archive_plan(&agent(), plan.id), Err(Error::Forbidden(_))));
+    assert!(matches!(s.unarchive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
+    s.archive_plan(&Actor::Human, plan.id).unwrap();
+    assert_eq!(statuses(&s), [Status::Archived; 4]);
+    assert_eq!(s.task_detail(&other.reference).unwrap().task.status, other.status);
+    let list = s.project_plans(project).unwrap();
+    assert_eq!((list.len(), list[0].plan.archived, list[0].plan.state), (1, true, PlanState::Approved));
+    assert!(matches!(s.archive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
+
+    assert!(matches!(s.unarchive_plan(&agent(), plan.id), Err(Error::Forbidden(_))));
+    s.unarchive_plan(&Actor::Human, plan.id).unwrap();
+    assert!(!s.plan(plan.id).unwrap().archived);
+    assert_eq!(statuses(&s), [Status::Archived; 4]);
+}
+
+#[test]
+fn a_plan_that_is_not_approved_has_no_archive() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
+    s.propose_plan(&agent(), plan.id, None, &[item("a", &[])]).unwrap();
+    assert!(matches!(s.archive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
+    s.discard_plan(&Actor::Human, plan.id).unwrap();
+    assert!(matches!(s.archive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
+    assert!(!s.plan(plan.id).unwrap().archived);
+}

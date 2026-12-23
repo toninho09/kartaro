@@ -171,6 +171,8 @@ pub struct Plan {
     pub summary: String,
     /// The authors of the cards work in one conversation (P-72).
     pub same_agent: bool,
+    /// The human archived the plan (P-82). Its state stays `approved`.
+    pub archived: bool,
 }
 
 /// What a card shows of its plan (P-37).

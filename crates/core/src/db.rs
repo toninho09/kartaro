@@ -577,6 +577,10 @@ CREATE TABLE acp_requests (
 );
 CREATE INDEX acp_requests_open ON acp_requests(session_id) WHERE state <> 'done';
 "#,
+    // 50: the archive of a plan (P-82). NULL = not archived.
+    r#"
+ALTER TABLE plans ADD COLUMN archived_at INTEGER;
+"#,
 ];
 
 /// The version of the schema that this program writes.

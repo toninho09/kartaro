@@ -10,7 +10,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
         "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
                 l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE s.plan_id = l.id AND s.closed = 0 AND s.session <> '' \
-                AND s.ended_at IS NOT NULL), l.same_agent \
+                AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -31,6 +31,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
             summary: r.get(12)?,
             can_continue: r.get(16)?,
             same_agent: r.get(17)?,
+            archived: r.get(18)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -56,7 +57,9 @@ pub(super) fn load_plan_context(conn: &Connection, task_id: i64) -> Result<Optio
 fn need_human(actor: &Actor) -> Result<(), Error> {
     match actor {
         Actor::Human => Ok(()),
-        Actor::Agent(_) => Err(Error::Forbidden("only the human can start, change, approve or discard a plan".into())),
+        Actor::Agent(_) => {
+            Err(Error::Forbidden("only the human can start, change, approve, discard or archive a plan".into()))
+        }
     }
 }
 
@@ -66,6 +69,12 @@ fn set_state(tx: &Transaction, plan: &Plan, state: PlanState, reason: &str) -> R
         "UPDATE plans SET state = ?1, reason = ?2, updated_at = ?3 WHERE id = ?4",
         params![state.as_str(), reason, now(), plan.id],
     )?;
+    record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)
+}
+
+/// Sets or clears the archive time of a plan and records the event.
+fn set_archived(tx: &Transaction, plan: &Plan, at: Option<i64>) -> Result<(), Error> {
+    tx.execute("UPDATE plans SET archived_at = ?1, updated_at = ?2 WHERE id = ?3", params![at, now(), plan.id])?;
     record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)
 }
 
@@ -341,6 +350,45 @@ impl Service {
     pub fn discard_plan(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         need_human(actor)?;
         self.move_plan(id, &[PlanState::Planning, PlanState::Ready, PlanState::Failed], PlanState::Discarded, "")
+    }
+
+    /// Archives an approved plan and moves all its cards to `archived`, in one transaction (P-82).
+    pub fn archive_plan(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if plan.archived {
+            return Err(Error::Invalid(format!("plan {id} is already archived")));
+        }
+        if plan.state != PlanState::Approved {
+            let state = plan.state.as_str();
+            return Err(Error::Invalid(format!("plan {id} is {state}; only an approved plan can be archived")));
+        }
+        let cards = tx
+            .prepare("SELECT id FROM tasks WHERE plan_id = ?1 AND status <> 'archived' ORDER BY plan_item, id")?
+            .query_map([id], |r| r.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for card in cards {
+            let reference = load_task(&tx, card)?.reference;
+            let up = TaskUpdate { status: Some(Status::Archived), ..Default::default() };
+            update_task_tx(&tx, actor, &reference, up)?;
+        }
+        set_archived(&tx, &plan, Some(now()))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Brings back an archived plan. Its cards stay in `archived` (P-82).
+    pub fn unarchive_plan(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if !plan.archived {
+            return Err(Error::Invalid(format!("plan {id} is not archived")));
+        }
+        set_archived(&tx, &plan, None)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Puts a failed plan back in progress. The caller starts the agent again.

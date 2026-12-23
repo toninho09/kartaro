@@ -99,6 +99,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-79 | 2026-12-23 | Accepted | "Skip permissions": one checkbox for each agent, for the terminal and headless, off by default. |
 | P-80 | 2026-12-23 | Accepted | Conversations with the agents through ACP: a default for each agent, a mode for each stage, the terminal stays the default. |
 | P-81 | 2026-12-23 | Accepted | Settings shows the npm command of a missing ACP adapter, with "Copy command" and "Install". |
+| P-82 | 2026-12-23 | Accepted | The human can archive an approved plan with all its cards. Unarchive brings back only the plan. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

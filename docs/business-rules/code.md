@@ -112,6 +112,10 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - The approval keeps the final cards and the summary in the plan, and each card keeps its plan and its position. `get_task` shows the goal (1000 characters), the summary and the position. Cards of plans from before 0.5.0 have no plan.
 - The approval closes all terminals of the plan, and the use of the planner enters the cost of the plan (P-76).
 - A card with no description gives a warning on the page. The human can still create it.
+- Only the human archives and unarchives a plan (P-82). The human can archive an approved plan, also one with open cards. The archive moves all its cards to `archived` in the same transaction, as a move by hand does. An error leaves everything unchanged. The plan stays `approved` and has `plans.archived_at`.
+- `archived` is a finished status. Thus a card outside the plan that waits on a card of an archived plan can start. The workflow cancels a review run of a moved card. It does not stop the process of an author that already works.
+- Unarchive brings back only the plan. The cards stay in `archived`, because Kartaro does not keep their old statuses.
+- `project_plans` also returns the archived plans.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 
 | Cause | Error text |
@@ -122,4 +126,7 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 | The cards wait for each other | `these tasks wait in a cycle: <positions>` |
 | The decisions are too long | `summary is larger than 4 KiB` |
 | `was` does not exist in the last draft | `task <n>: was <x> is not a position in the last draft` |
-| An agent starts, changes, approves or discards a plan | `only the human can start, change, approve or discard a plan` |
+| An agent starts, changes, approves, discards, archives or unarchives a plan | `only the human can start, change, approve, discard or archive a plan` |
+| Archive a plan that is archived | `plan <n> is already archived` |
+| Archive a plan that is not approved | `plan <n> is <state>; only an approved plan can be archived` |
+| Unarchive a plan that is not archived | `plan <n> is not archived` |

@@ -524,3 +524,10 @@
 - **Decision**: Settings → Agents shows the npm command of a missing ACP adapter, with "Copy command" and "Install". "Install" runs `npm install -g`. When npm cannot write in its global folder, Kartaro installs in `~/.local`, if `~/.local/bin` is on the PATH. It never uses `sudo`. This changes the part of P-80 that says that Kartaro does not install the adapters.
 - **Reason**: Request of the human (2026-12-23). A user must not have to look for the package.
 - **Consequence**: Kartaro installs nothing without a click. A command that the user changed shows no "Install".
+
+## P-82 — Archive of a plan
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The human can archive any approved plan, also one with open cards. The archive moves all its cards to `archived`. Unarchive brings back only the plan. Drafts and failed plans have no archive; they keep "Discard". Agents cannot archive plans.
+- **Reason**: Request of the human (2026-12-23). Finished and abandoned plans must not stay in the tab "Plans".
+- **Consequence**: The cards stay in `archived` after unarchive, because Kartaro does not keep their old statuses. A card outside the plan that waits on an archived card can start. A process of an author that already works continues.
