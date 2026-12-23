@@ -104,7 +104,8 @@ pub fn run(svc: Service, opts: RunOptions) {
             let weak = view.downgrade();
             cx.on_app_quit(move |cx| {
                 if !screenshot {
-                    let bounds = handle.update(cx, |_, window, _| window.bounds()).ok();
+                    // `window.bounds()` is not the inverse of the open on Windows: the window moved up each time.
+                    let bounds = handle.update(cx, |_, window, _| window.window_bounds().get_bounds()).ok();
                     let _ = weak.update(cx, |app, _| app.save_window_state(bounds));
                 }
                 // Stop the processes of the terminals (G-87).
