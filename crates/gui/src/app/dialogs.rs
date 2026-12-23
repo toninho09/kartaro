@@ -626,6 +626,8 @@ impl KartaroApp {
             let (limit, command, timeout) =
                 (p.wip_limit.to_string(), p.check_command.clone(), p.check_timeout_s.to_string());
             let (setup, setup_timeout) = (p.setup_command.clone(), p.setup_timeout_s.to_string());
+            let instructions = p.instructions.clone();
+            self.instructions_input.update(cx, |s, cx| s.set_value(instructions, window, cx));
             self.setup_command_input.update(cx, |s, cx| s.set_value(setup, window, cx));
             self.setup_timeout_input.update(cx, |s, cx| s.set_value(setup_timeout, window, cx));
             self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));

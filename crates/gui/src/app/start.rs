@@ -38,6 +38,11 @@ impl KartaroApp {
         let setup_command_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("For example cp \"$KARTARO_REPO/.env\" . && npm ci"));
         let setup_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("600"));
+        let instructions_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(4, 12)
+                .placeholder("For example: Write the docs in English. Run make check before you finish.")
+        });
         let workflow_form = settings::WorkflowForm::new(window, cx);
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
@@ -230,6 +235,7 @@ impl KartaroApp {
             setup_command_input,
             setup_timeout_input,
             check_timeout_input,
+            instructions_input,
             workflow_form,
             board_runs: HashMap::new(),
             agents_view: Default::default(),

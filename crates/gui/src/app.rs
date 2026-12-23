@@ -250,6 +250,8 @@ pub struct KartaroApp {
     setup_command_input: Entity<InputState>,
     setup_timeout_input: Entity<InputState>,
     check_timeout_input: Entity<InputState>,
+    /// The instructions of the project in Settings (P-69).
+    instructions_input: Entity<TextareaState>,
     /// The page Workflow of the project settings (G-103).
     workflow_form: settings::WorkflowForm,
     /// The run that each card shows, by task ID (P-32).
