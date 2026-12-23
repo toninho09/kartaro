@@ -220,16 +220,17 @@ impl KartaroApp {
     }
 
     /// Opens the folder dialog and links the git remote of that folder to the project.
-    pub(super) fn pick_repo_folder(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pick_repo_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
-        self.pick_folder(cx, move |this, dir, cx| this.link_repo_folder(&key, &dir, cx));
+        self.pick_folder(window, cx, move |this, dir, _, cx| this.link_repo_folder(&key, &dir, cx));
     }
 
     /// Opens the folder dialog of the system and calls `done` with the folder.
     pub(super) fn pick_folder(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
-        done: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static,
+        done: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let options = PathPromptOptions {
             files: false,
@@ -238,12 +239,12 @@ impl KartaroApp {
             prompt: Some("Link repository".into()),
         };
         let rx = cx.prompt_for_paths(options);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(picked) = rx.await else { return };
-            let _ = this.update(cx, |this, cx| match picked {
+            let _ = this.update_in(cx, |this, window, cx| match picked {
                 Ok(paths) => {
                     if let Some(dir) = paths.and_then(|p| p.into_iter().next()) {
-                        done(this, dir, cx);
+                        done(this, dir, window, cx);
                     }
                 }
                 Err(e) => this.error(format!("cannot open the folder dialog: {e}"), cx),

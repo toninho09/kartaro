@@ -468,3 +468,17 @@
 - **Decision**: With worktrees, a plan with one agent (P-72) has one worktree and one branch. The approval of a card does not merge. The human merges the plan when all its cards are finished. After a conflict or a failed check, a new card in the plan has the reason, and the same agent fixes it.
 - **Reason**: Decision of the human (2026-12-23). A CLI keeps a conversation for one folder. The human rejected one branch for each card in the same folder, because a card would still wait for the merge of its dependency.
 - **Consequence**: The code of a card is not in the base branch until the end of the plan. A card out of the plan that depends on it waits longer. The merge of a plan does not use the merge queue. The name `<key>-plan<id>` cannot be the name of the worktree of a card, because that name ends with `-<number>`.
+
+## P-74 — Only the installed agents
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: With no saved choice, the default agent is the first visible CLI on the `PATH` of the login shell. The menus of agents show only the installed CLIs. A CLI with a saved command, the custom agent and the current value of a field always show. Settings → Agents shows all the CLIs. A saved default agent stays, also when it is not installed. The board looks for the CLIs at its start and when Settings opens. This changes P-44 and G-104.
+- **Reason**: Request of the human (2026-12-23): a new user must not configure the board first. The default agent was always Claude Code, also on a computer that has only another CLI.
+- **Consequence**: The default agent can change when the user installs or removes a CLI. To keep one, select it in Settings → Agents.
+
+## P-75 — Recommended setup and headless permissions with one click
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The page Workflow has "Use recommended setup": worktrees, the author and the reviewer, with another CLI for the reviewer when one is installed. A headless stage of Claude Code has "Permit": it saves a command that permits file changes, all git commands and the tools of Kartaro. The rules stay off and the default command stays without permissions until the human clicks.
+- **Reason**: Request of the human (2026-12-23): less configuration for a new user. A click is necessary because the agents cost money and the command gives more permissions.
+- **Consequence**: The permissions apply to all the projects, and `git push` is one of the commands. The other CLIs have no proposal: their options permit more than files and git, so the human writes the command.

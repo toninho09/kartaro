@@ -91,6 +91,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-71 | 2026-12-23 | Accepted | The human sends a card in `review`, `todo` or `doing` again to an agent: a new run in `queued`, with no change of the status. |
 | P-72 | 2026-12-23 | Accepted | One agent can do all the cards of a plan, one at a time, in one conversation. |
 | P-73 | 2026-12-23 | Accepted | With worktrees, a plan with one agent has one branch and one merge. |
+| P-74 | 2026-12-23 | Accepted | The default agent is the first installed CLI, and the menus show only the installed CLIs. |
+| P-75 | 2026-12-23 | Accepted | One click for the recommended workflow, and one for the headless permissions of Claude Code. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -295,6 +297,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-138 | 2026-12-23 | Accepted | A card in Review that the reviewer agent approved shows a green BadgeCheck mark with the agent name in its tooltip. |
 | G-139 | 2026-12-23 | Accepted | In a terminal, Shift+Enter and Ctrl+Enter send `\n`, F1 to F4 keep their modifiers, and Ctrl+/ sends 0x1f. |
 | G-140 | 2026-12-23 | Accepted | The board closes the terminal of a workflow run that is done. A switch in Settings, on by default. |
+| G-141 | 2026-12-23 | Accepted | The empty board connects the agents in place and opens a repository. The folder names the project. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

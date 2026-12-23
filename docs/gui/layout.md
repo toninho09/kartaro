@@ -84,7 +84,10 @@ A hover over some parts of the board and the task dialog shows a short text (G-4
 
 ## Empty state
 
-With no projects, the board shows "No projects yet" and three steps (G-45): (1) "Create a project" with a button that opens the New project dialog; (2) "Link a repository" with the path `Settings → Project → "Link repository folder…"` and no button, because the step needs a project; (3) "Connect an agent" with a button that opens Settings with the "Agents" section first.
+With no projects, the board shows "No projects yet" and two steps (G-45, G-141):
+
+1. "Connect your agents": one line for each agent CLI on the `PATH`, with its state and "Connect", as in Settings → Agents. "All agents…" opens that page. With no CLI, a text tells the user to install one.
+2. "Open a repository": "Open a repository…" opens the New project dialog and the folder dialog. The folder gives the name and the key, and "Create project" links the repository. "Project without a repository" opens only the New project dialog.
 
 A project with no cards shows "Plan with agent…" in the Todo column (G-111).
 

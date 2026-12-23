@@ -14,9 +14,6 @@ impl KartaroApp {
     ) -> Self {
         // The time before this mark is the window and the GPU of GPUI.
         crate::mark("window and GPU");
-        // A GUI app opened from the Dock does not get the PATH of the shell (A-17).
-        // The read takes about one second, so it runs in the background.
-        cx.background_executor().spawn(async { kartaro_core::platform::login_shell_path() }).detach();
         let started = opts.started;
         let bench_scroll = opts.bench_scroll;
         let bench_poll = opts.bench_poll;
@@ -503,6 +500,8 @@ impl KartaroApp {
         let (changes, run_changes) = watch_database();
         // The Agents view reads the output of the agents from files. This starts no agent.
         app.start_agent_output(cx);
+        // The menus and the empty state show the installed CLIs (P-74).
+        app.refresh_agents(cx);
         // A screenshot or a benchmark starts no agent.
         if opts.screenshot.is_none() && !bench_scroll && !bench_poll {
             app.start_dispatcher(run_changes, cx);

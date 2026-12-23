@@ -156,6 +156,56 @@ fn a_hidden_agent_is_not_in_the_lists() {
 }
 
 #[test]
+fn an_agent_that_is_not_installed_is_not_in_the_menus() {
+    let mut cfg = Config::default();
+    cfg.find_agents("");
+    assert_eq!(cfg.missing_agents.len(), RUN_AGENTS.len());
+    assert!(cfg.run_agents().is_empty());
+    assert_eq!(cfg.default_agent(), "claude", "with no CLI, the first visible one");
+
+    cfg.missing_agents.retain(|bin| bin != "codex" && bin != "pi");
+    let bins = |cfg: &Config| cfg.run_agents().into_iter().map(|(bin, _)| bin).collect::<Vec<_>>();
+    assert_eq!(bins(&cfg), ["codex", "pi"]);
+    assert_eq!(cfg.visible_agents().len(), RUN_AGENTS.len());
+    assert_eq!(cfg.default_agent(), "codex");
+    assert_eq!(cfg.resolve(AgentChoice::default(), RunMode::Headless), AgentChoice::of("codex"));
+    cfg.show_agent("codex", false);
+    assert_eq!(cfg.default_agent(), "pi");
+
+    // The choice of the user, a command of the user and the custom agent stay.
+    cfg.default_agent = "gemini".into();
+    assert_eq!(cfg.default_agent(), "gemini");
+    cfg.agent_commands.insert("claude".into(), AgentCommands::default());
+    cfg.custom_agent = "aider".into();
+    assert_eq!(bins(&cfg), ["claude", "pi", "aider"]);
+    assert!(!toml::to_string(&cfg).unwrap().contains("missing_agents"));
+}
+
+#[test]
+fn the_proposed_headless_command_needs_a_click() {
+    let mut cfg = Config::default();
+    assert_eq!(cfg.command_for("claude", RunMode::Headless), "claude -p {prompt}");
+    assert_eq!(cfg.proposed_headless("codex"), None);
+    cfg.permit_headless("codex");
+    assert!(cfg.agent_commands.is_empty());
+
+    cfg.permit_headless("claude");
+    let command = cfg.command_for("claude", RunMode::Headless);
+    assert!(command.starts_with("claude -p {prompt} --allowedTools") && command.contains("\"Bash(git:*)\""));
+    assert_eq!(cfg.command_for("claude", RunMode::Terminal), "claude {prompt}");
+    // The options of a run do not become names of tools.
+    let choice = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
+    let command = session::with_choice(&command, &choice).unwrap();
+    assert!(command.find("--model").unwrap() < command.find("--allowedTools").unwrap(), "{command}");
+
+    // A command of the user does not change.
+    cfg.agent_commands.get_mut("claude").unwrap().headless = "claude -p {prompt} --x".into();
+    assert_eq!(cfg.proposed_headless("claude"), None);
+    cfg.permit_headless("claude");
+    assert_eq!(cfg.command_for("claude", RunMode::Headless), "claude -p {prompt} --x");
+}
+
+#[test]
 fn custom_agent_comes_after_the_known_agents() {
     let mut cfg = Config::default();
     assert_eq!(cfg.run_agents().len(), RUN_AGENTS.len());

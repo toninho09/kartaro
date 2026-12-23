@@ -234,6 +234,22 @@ impl Default for Workflow {
 }
 
 impl Workflow {
+    /// The recommended setup (P-75): worktrees, an author and a reviewer. `author` is the CLI of the
+    /// author. A reviewer with no agent gets another CLI of `installed`, when there is one. The other
+    /// values stay.
+    #[must_use]
+    pub fn recommended(mut self, author: &str, installed: &[String]) -> Self {
+        self.concurrency = Concurrency::Worktree;
+        self.work.enabled = true;
+        self.review.enabled = true;
+        if self.review.choice.agent.is_empty()
+            && let Some(other) = installed.iter().find(|bin| *bin != author)
+        {
+            self.review.choice = AgentChoice::of(other.clone());
+        }
+        self
+    }
+
     pub fn rule(&self, kind: RuleKind) -> &Rule {
         match kind {
             RuleKind::Work => &self.work,
@@ -445,6 +461,21 @@ pub(crate) fn open_text(agent: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_recommended_setup_keeps_the_choices_of_the_user() {
+        let bins = ["claude".to_string(), "codex".to_string()];
+        let wf = Workflow::default().recommended("claude", &bins);
+        assert!(wf.work.enabled && wf.review.enabled && !wf.changes.enabled);
+        assert_eq!((wf.concurrency, wf.work.choice.agent.as_str()), (Concurrency::Worktree, ""));
+        assert_eq!(wf.review.choice.agent, "codex");
+        // One CLI does the two stages.
+        assert_eq!(Workflow::default().recommended("claude", &bins[..1]).review.choice.agent, "");
+        let mut own = Workflow { max_parallel: 4, ..Default::default() };
+        own.review.choice = AgentChoice::of("claude");
+        let own = own.recommended("claude", &bins);
+        assert_eq!((own.review.choice.agent.as_str(), own.max_parallel), ("claude", 4));
+    }
 
     #[test]
     fn only_the_terminal_of_a_done_run_closes() {

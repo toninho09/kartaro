@@ -13,7 +13,9 @@ use kartaro_core::config::Config;
 use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Actor, AgentSession, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
+use kartaro_core::{
+    Actor, AgentSession, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now, platform,
+};
 
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::{notify, theme};
@@ -70,6 +72,10 @@ impl Worker {
         }
         // After an error, the next call tries again.
         (self.version, self.next) = (version, None);
+        // The default agent must be an installed one (P-74). The first read of the PATH can take some seconds.
+        let mut config = config.clone();
+        config.find_agents(platform::login_shell_path());
+        let config = &config;
         let Tick { started, mut errors } = self.dispatcher.tick(&mut self.svc, config);
         let mut check = |op: &str, e: Error| {
             journal::error("dispatcher", op, &e);

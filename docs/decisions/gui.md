@@ -902,3 +902,10 @@
 - **Decision**: The board closes the terminal of a workflow run when the run is `done` for 30 s, the terminal is idle or exited, no view shows it, and its task does not wait for an answer. The bell does not keep the terminal open. The terminals of failed and cancelled runs, of "Run agent", of plans and of the user stay open. `[gui] close_finished_terminals` (Settings → Terminals, on by default) turns it off.
 - **Reason**: Decision of the human (2026-12-23). A run that is done gives its slot back, but its CLI stayed open. Each new card opened one more terminal, and the slots did not limit them. Some CLIs ring the bell at each end of a turn, so the bell is not a sign of open work. The 30 s let the agent write its last message after it moves the card.
 - **Consequence**: The text of the terminal, and a text that the human did not send, are lost. The conversation stays saved, so "Changes" can continue it (P-61). To talk with the author in review, keep its terminal on the screen or turn the switch off.
+
+## G-141 — Start from a repository
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The empty board has two steps: connect the installed agent CLIs in place, then "Open a repository…". The folder gives the name and the key of the new project, also in "Choose folder…" of the New project dialog. This changes the steps of G-45.
+- **Reason**: Request of the human (2026-12-23). The step "Link a repository" was only a text that sent the user to Settings.
+- **Consequence**: "Connect" is the first step, because the empty board goes away with the first project.

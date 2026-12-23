@@ -24,7 +24,7 @@ impl KartaroApp {
     /// "Plan with agent…": asks for the goal and the agent.
     pub(in crate::app) fn open_plan_goal(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.run_agents().is_empty() {
-            return self.error("Show an agent in Settings > Agents first", cx);
+            return self.error("Install an agent CLI, or show one in Settings > Agents", cx);
         }
         if !matches!(self.svc.repo_path(project), Ok(Some(_))) {
             return self.error("Link the repository folder first", cx);

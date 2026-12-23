@@ -50,7 +50,7 @@ fn found(level: Level, name: &str, detail: impl Into<String>, fix: &str) -> Find
 /// Runs all the checks. `home` is the data folder. `path` is the `PATH` with the agent CLIs.
 pub fn run(home: &Path, path: &str) -> Vec<Finding> {
     let mut list = Vec::new();
-    let config = match config::read(home) {
+    let mut config = match config::read(home) {
         Ok(config) => {
             list.push(found(Level::Ok, "config.toml", "valid", ""));
             config
@@ -79,6 +79,7 @@ pub fn run(home: &Path, path: &str) -> Vec<Finding> {
         });
     }
     agents(path, &mut list);
+    config.find_agents(path);
     if let Some(conn) = conn
         && let Err(e) = projects(&conn, &config, path, &mut list)
     {

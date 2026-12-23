@@ -8,6 +8,8 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Rules of a project.** Each rule is on or off and has an agent, a mode (terminal in Kartaro or headless) and a prompt. All rules are off by default. A rule with no prompt uses the default prompt of `config.toml` at the time the agent starts (G-112).
 
+**Recommended setup** (P-75, `Workflow::recommended`). It selects worktrees and turns on `work` and `review`. A reviewer with no agent gets the first installed CLI that is not the author; with one CLI, the default agent does both. All the other values stay. Only a click of the human applies it.
+
 | Rule | It starts an agent for a card that is |
 |---|---|
 | `work` | in `todo`, and did not come from `review`. A card that waits starts when its last dependency finishes. |
@@ -124,7 +126,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Defaults of the agents** (P-44). `config.toml` has the default agent and, for each CLI, a profile, a model and an effort. `Config::resolve` fills the empty parts at the start of a run, a plan or "Run agent":
 
-1. An empty agent becomes the default agent. A hidden or missing default agent becomes the first visible agent.
+1. An empty agent becomes the default agent. With no saved default agent, or a hidden one, it is the first visible CLI on the `PATH`; when none is installed, the first visible one (P-74). A saved default agent stays, also when it is not installed.
 2. A choice with a profile gets no default, because the profile can have its own model.
 3. In a choice without a profile, an empty model and an empty effort get the defaults of the CLI. The default profile applies only when the profile, the model and the effort are all empty.
 4. A value that stays empty gives no argument: the CLI decides.

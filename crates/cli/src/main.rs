@@ -182,7 +182,9 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
         let version = svc.data_version()?;
         // An error of one step (for example a busy database) does not stop the command.
         match config::load(&home) {
-            Ok(config) => {
+            Ok(mut config) => {
+                // The default agent must be an installed one (P-74).
+                config.find_agents(kartaro_core::platform::login_shell_path());
                 let step = dispatcher.tick(svc, &config);
                 for e in step.errors {
                     eprintln!("kartaro: {e}");

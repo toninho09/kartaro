@@ -231,7 +231,7 @@ impl KartaroApp {
                         .label("Link repository folder…")
                         .outline()
                         .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.pick_repo_folder(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.pick_repo_folder(window, cx))),
                 )
                 .into_any_element(),
         );

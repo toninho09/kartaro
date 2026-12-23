@@ -25,9 +25,22 @@ impl Config {
         }
     }
 
-    /// The agents that the lists and the commands show: `all_agents` without the hidden ones (G-104).
-    pub fn run_agents(&self) -> Vec<(String, String)> {
+    /// Looks for the known CLIs in the folders of `path` (P-74).
+    pub fn find_agents(&mut self, path: &str) {
+        let missing = RUN_AGENTS.iter().filter(|(bin, _)| connect::find_on_path(bin, path).is_none());
+        self.missing_agents = missing.map(|(bin, _)| bin.to_string()).collect();
+    }
+
+    /// `all_agents` without the hidden ones (G-104), for Settings.
+    pub fn visible_agents(&self) -> Vec<(String, String)> {
         self.all_agents().into_iter().filter(|(bin, _)| !self.hidden_agents.contains(bin)).collect()
+    }
+
+    /// The agents that the menus and the commands show: `visible_agents` without the CLIs that are
+    /// not installed (P-74). A CLI with a command of the user stays: the command can start another file.
+    pub fn run_agents(&self) -> Vec<(String, String)> {
+        let missing = |bin: &String| self.missing_agents.contains(bin) && !self.agent_commands.contains_key(bin);
+        self.visible_agents().into_iter().filter(|(bin, _)| !missing(bin)).collect()
     }
 
     /// The agents of "Run agent": `RUN_AGENTS`, then the custom agent when it is set (G-89).
@@ -71,11 +84,15 @@ impl Config {
             .to_string()
     }
 
-    /// The CLI that works when the user selects no other one (P-44). A hidden agent does not count.
+    /// The CLI that works when the user selects no other one (P-44): the saved one, else the first
+    /// installed one (P-74), else the first visible one. A hidden agent does not count.
     pub fn default_agent(&self) -> String {
-        let agents = self.run_agents();
-        let saved = agents.iter().find(|(bin, _)| *bin == self.default_agent);
-        saved.or(agents.first()).map_or_else(|| RUN_AGENTS[0].0.to_string(), |(bin, _)| bin.clone())
+        let (visible, installed) = (self.visible_agents(), self.run_agents());
+        let saved = visible.iter().find(|(bin, _)| *bin == self.default_agent);
+        saved
+            .or(installed.first())
+            .or(visible.first())
+            .map_or_else(|| RUN_AGENTS[0].0.to_string(), |(bin, _)| bin.clone())
     }
 
     /// Fills the empty parts of `choice` with the defaults (P-44). An agent profile can have its own
@@ -110,6 +127,20 @@ impl Config {
             let command = self.command_for(bin, mode);
             command.contains(option.field()) || session::argument(bin, &command, option).is_some()
         })
+    }
+
+    /// The headless command that Kartaro can propose for `bin` (P-75). `None`: Kartaro knows none, or
+    /// the user has a headless command.
+    pub fn proposed_headless(&self, bin: &str) -> Option<&'static str> {
+        let saved = self.agent_commands.get(bin).is_some_and(|c| !c.headless.trim().is_empty());
+        (bin == "claude" && !saved).then_some(CLAUDE_PERMITTED)
+    }
+
+    /// Saves the proposed headless command of `bin`. The human decides it: the agent gets more permissions.
+    pub fn permit_headless(&mut self, bin: &str) {
+        if let Some(command) = self.proposed_headless(bin) {
+            self.agent_commands.entry(bin.into()).or_default().headless = command.into();
+        }
     }
 
     /// The command template of `bin` in `mode`: the saved text, or the default (G-86).
@@ -197,6 +228,9 @@ pub const RUN_AGENTS: [(&str, &str); 7] = [
     ("pi", "Pi"),
     ("cursor-agent", "Cursor CLI"),
 ];
+
+/// Claude Code with the permissions for the files, git and the tools of Kartaro (P-75).
+const CLAUDE_PERMITTED: &str = r#"claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)""#;
 
 /// The default command of `bin` in `mode` (G-86). An unknown CLI gets `<bin> {prompt}`.
 pub fn default_command(bin: &str, mode: RunMode) -> String {

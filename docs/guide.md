@@ -72,7 +72,7 @@ The next release has a `.zip` file for Windows x86_64. Extract it and run `karta
 ## 2. Set up a project
 
 1. Open the board: `kartaro`.
-2. Create the project: click "New project" in the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
+2. Create the project: click "Open a repository…" on the empty board (the folder gives the name and the link), click "New project" in the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
 3. Link the repository: click "Choose folder…" in the New project dialog. For a project that exists, use Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
 4. Set the rules of the project in Settings → Project: "Agents can finish" (default off), "WIP limit for doing" (0 = no limit) and the visible columns.
 5. Check: `kartaro project list` shows the project with its open count and its repository.
@@ -202,6 +202,7 @@ Set a check command to stop code that fails your checks: `kartaro project check 
 A workflow starts an agent when a card moves. You write the cards and approve the result.
 
 1. Right click the project → "Settings…" → "Workflow".
+   "Use recommended setup" turns on an author, a reviewer and worktrees with one click. The next steps are for your own setup.
 2. The diagram shows each agent in the column that starts it. Click "Author", select the agent and where it runs, then turn on its switch. If cards are ready, Kartaro shows how many agents start and asks you first.
 3. Turn on "Changes" to start the author again after "Request changes".
 4. Turn on "Reviewer" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Review rounds" to 1 or more.
@@ -213,7 +214,7 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 
 To change the text that the agents get, for all the projects, open Settings → Prompts.
 
-A headless agent cannot ask you for permissions. Set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". For example: `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
+A headless agent cannot ask you for permissions. For Claude Code, click "Permit" in the note of the headless stage. For another agent, set a command that permits file changes, git and the Kartaro tools in Settings → Agents → "Run agent". The command for Claude Code is `claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)"`.
 
 After "Run agent", the task shows "Conversation". "Show terminal" goes to the agent that still runs. After its end, "Continue" opens the same conversation in a terminal in Kartaro. When an agent of the workflow stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Continue": the agent keeps its conversation. "Start over" gives it a new conversation. Some agents have only "Try again". The card and the view "Agents" show the time, the tokens and the cost. The tab "Costs" of a project shows the total of all its agents, by day, agent, plan and card. Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
 

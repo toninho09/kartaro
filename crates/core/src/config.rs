@@ -8,7 +8,7 @@ use crate::prompts::PromptKind;
 use serde::{Deserialize, Serialize};
 
 use crate::workflow::AgentChoice;
-use crate::{Error, Status, platform, session};
+use crate::{Error, Status, connect, platform, session};
 
 mod agents;
 mod gui;
@@ -54,6 +54,7 @@ impl Default for Config {
             custom_agent: String::new(),
             default_agent: String::new(),
             hidden_agents: Vec::new(),
+            missing_agents: Vec::new(),
             stop_grace_s: default_stop_grace_s(),
             quiet_minutes: default_quiet_minutes(),
             merge_stash_days: default_merge_stash_days(),
@@ -76,12 +77,15 @@ pub struct Config {
     /// Its commands are in `agent_commands` under this name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub custom_agent: String,
-    /// The CLI that works when the user selects no other one (P-44). Empty: the first visible one.
+    /// The CLI that works when the user selects no other one (P-44). Empty: the first installed one (P-74).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_agent: String,
     /// The binaries of the agents that the lists and the commands of the board do not show (G-104).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_agents: Vec<String>,
+    /// The known CLIs that are not on the `PATH` (P-74). `find_agents` fills it. The file does not have it.
+    #[serde(skip)]
+    pub missing_agents: Vec<String>,
     /// The seconds that a cancelled agent has to end, before Kartaro kills it (P-50). `stop_grace()` clamps it.
     #[serde(default = "default_stop_grace_s")]
     pub stop_grace_s: u64,

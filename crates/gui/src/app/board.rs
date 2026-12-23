@@ -170,21 +170,66 @@ impl KartaroApp {
         (visible, hidden)
     }
 
+    /// The board with no projects (G-45, G-141). "Connect" is first: the page goes away with the first project.
     fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let agents = self.connect_rows(true, cx);
         let theme = cx.theme();
-        v_flex()
-            .size_full()
+        let muted = theme.muted_foreground;
+        let step = |n: u32, title: &'static str, text: &'static str, body: AnyElement| {
+            h_flex().items_start().gap_3().child(step_badge(n, cx)).child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                    .child(div().text_xs().text_color(muted).child(text))
+                    .child(body),
+            )
+        };
+        let text = if self.agents.is_empty() {
+            "Looking for the agent CLIs…"
+        } else if agents.is_empty() {
+            "No agent CLI is on the PATH. Install one, for example Claude Code or Codex, then open Settings."
+        } else {
+            "Kartaro found these agent CLIs. \"Connect\" gives them the tools of the board."
+        };
+        let settings = Button::new("empty-connect-agent")
+            .icon(IconName::Bot)
+            .label("All agents…")
+            .ghost()
+            .small()
+            .on_click(cx.listener(|this, _, window, cx| this.open_settings_agents(window, cx)));
+        let agents = v_flex().children(agents).child(h_flex().child(settings)).into_any_element();
+        let projects = h_flex()
+            .gap_2()
+            .mt_1()
+            .child(
+                Button::new("empty-open-repository")
+                    .icon(IconName::FolderOpen)
+                    .label("Open a repository…")
+                    .primary()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.open_repository(window, cx))),
+            )
+            .child(
+                Button::new("empty-new-project")
+                    .label("Project without a repository")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.show_project_form(window, cx))),
+            )
+            .into_any_element();
+        let content = v_flex()
+            .w_full()
+            .min_h_full()
+            .flex_none()
+            .py_6()
             .items_center()
             .justify_center()
             .gap_3()
             .child(hero_icon(Icon::new(gpui_kit_assets::IconName::Kanban)))
             .child(div().mt_2().text_lg().font_weight(FontWeight::SEMIBOLD).child("No projects yet"))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("One board for you and your agents. Start in three steps."),
-            )
+            .child(div().text_sm().text_color(muted).child("One board for you and your agents. Start in two steps."))
             .child(
                 v_flex()
                     .w(px(470.))
@@ -196,66 +241,16 @@ impl KartaroApp {
                     .border_color(theme.border)
                     .bg(theme.popover)
                     .shadow(theme::card_shadow(cx))
-                    .child(
-                        h_flex().items_start().gap_3().child(step_badge(1, cx)).child(
-                            v_flex()
-                                .flex_1()
-                                .gap_1()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Create a project"))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child("A project has its own board and task IDs."),
-                                )
-                                .child(
-                                    Button::new("empty-new-project")
-                                        .icon(IconName::Plus)
-                                        .label("Create a project")
-                                        .primary()
-                                        .small()
-                                        .on_click(
-                                            cx.listener(|this, _, window, cx| this.show_project_form(window, cx)),
-                                        ),
-                                ),
-                        ),
-                    )
-                    .child(
-                        h_flex().items_start().gap_3().child(step_badge(2, cx)).child(
-                            v_flex()
-                                .flex_1()
-                                .gap_1()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Link a repository"))
-                                .child(div().text_xs().text_color(theme.muted_foreground).child(
-                                    "After the first project: Settings → Project → \"Link repository folder…\".",
-                                )),
-                        ),
-                    )
-                    .child(
-                        h_flex().items_start().gap_3().child(step_badge(3, cx)).child(
-                            v_flex()
-                                .flex_1()
-                                .gap_1()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Connect an agent"))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child("Register the agent CLIs on this computer."),
-                                )
-                                .child(
-                                    Button::new("empty-connect-agent")
-                                        .icon(IconName::Bot)
-                                        .label("Connect an agent")
-                                        .outline()
-                                        .small()
-                                        .on_click(
-                                            cx.listener(|this, _, window, cx| this.open_settings_agents(window, cx)),
-                                        ),
-                                ),
-                        ),
-                    ),
-            )
+                    .child(step(1, "Connect your agents", text, agents))
+                    .child(step(
+                        2,
+                        "Open a repository",
+                        "The project gets the name of the folder. The agents that start there find it.",
+                        projects,
+                    )),
+            );
+        // The list of the agents can be higher than a small window.
+        v_flex().id("empty-board").size_full().overflow_y_scroll().child(content)
     }
 
     /// The empty state when the filter matches no card (G-36).

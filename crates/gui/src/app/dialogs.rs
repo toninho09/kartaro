@@ -1,5 +1,7 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
 
+use std::path::Path;
+
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div};
 use gpui_component::WindowExt;
@@ -807,17 +809,42 @@ impl KartaroApp {
         }
     }
 
+    /// "Open a repository…" of the empty state (G-141): the "New project" dialog and its folder dialog.
+    pub(super) fn open_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_project_form(window, cx);
+        self.pick_project_folder(window, cx);
+    }
+
     /// Opens the folder dialog for the "New project" dialog (G-96).
-    fn pick_project_folder(&mut self, cx: &mut Context<Self>) {
+    fn pick_project_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.project_form.as_ref().map(|(name, _)| name.entity_id()) else { return };
-        self.pick_folder(cx, move |this, dir, cx| {
+        self.pick_folder(window, cx, move |this, dir, window, cx| {
             // The user can close the dialog while the folder dialog is open.
             if this.project_form.as_ref().is_some_and(|(name, _)| name.entity_id() == form) {
+                this.name_from_folder(&dir, window, cx);
                 this.project_folder = Some(dir);
                 this.project_error = None;
                 cx.notify();
             }
         });
+    }
+
+    /// The name and the key follow the folder until the user types a different text (G-141).
+    fn name_from_folder(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((name, key)) = &self.project_form else { return };
+        let old = self.project_folder.as_deref().map(folder_name).unwrap_or_default();
+        let current = name.read(cx).value().trim().to_string();
+        if !current.is_empty() && current != old {
+            return;
+        }
+        let text = folder_name(dir);
+        let suggestion = key_from_name(&text);
+        let current_key = key.read(cx).value().to_string();
+        if current_key.is_empty() || current_key == self.key_suggestion {
+            key.update(cx, |s, cx| s.set_value(suggestion.clone(), window, cx));
+        }
+        name.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.key_suggestion = suggestion;
     }
 
     fn render_project_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -864,7 +891,7 @@ impl KartaroApp {
                             .label("Choose folder…")
                             .outline()
                             .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_project_folder(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.pick_project_folder(window, cx))),
                     ),
             )
             .child(
@@ -908,4 +935,9 @@ impl KartaroApp {
             )
             .into_any_element()
     }
+}
+
+/// The name of the last folder of `dir`, for example `kartaro` for `~/code/kartaro`.
+fn folder_name(dir: &Path) -> String {
+    dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }

@@ -38,9 +38,11 @@ pub(super) fn name_cell(name: impl Into<gpui::SharedString>) -> impl IntoElement
 }
 
 impl KartaroApp {
-    pub(super) fn render_agents_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// One line for each agent CLI, with "Connect" or "Copy command" (G-40). `installed`: only the
+    /// CLIs on the PATH.
+    pub(in crate::app) fn connect_rows(&self, installed: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut connect_rows = Vec::new();
-        for (i, row) in self.agents.iter().enumerate() {
+        for (i, row) in self.agents.iter().enumerate().filter(|(_, r)| !installed || r.path.is_some()) {
             let found = row.path.is_some();
             let state_color = match row.state {
                 ConnectState::Connected => theme::status_color(Status::Done, cx),
@@ -85,6 +87,11 @@ impl KartaroApp {
                     .into_any_element(),
             );
         }
+        connect_rows
+    }
+
+    pub(super) fn render_agents_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut connect_rows = self.connect_rows(false, cx);
         if connect_rows.is_empty() {
             connect_rows.push(hint("Looking for the agent CLIs…", cx));
         }
@@ -270,7 +277,7 @@ impl KartaroApp {
     /// The agent, and the options of each CLI, when the user selects nothing else (P-44).
     fn defaults_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.config.default_agent();
-        let agents = h_flex().gap_1().flex_wrap().children(self.config.run_agents().into_iter().enumerate().map(
+        let agents = h_flex().gap_1().flex_wrap().children(self.config.visible_agents().into_iter().enumerate().map(
             |(i, (bin, name))| {
                 choice(("default-agent", i), name, bin == current).on_click(cx.listener(move |this, _, _, cx| {
                     this.config.default_agent = bin.clone();
@@ -424,7 +431,8 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Reads the PATH and the state of the agent CLIs of "Connect" for Settings → Agents (G-40).
+    /// Reads the PATH and the state of the agent CLIs of "Connect" for Settings → Agents (G-40),
+    /// the empty state and the menus (P-74).
     /// The reads run in the background, because the login shell can take one second or more.
     pub(in crate::app) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
         let exe = connect::kartaro_exe().ok();
@@ -454,6 +462,7 @@ impl KartaroApp {
                     })
                     .collect();
                 this.agents = rows;
+                this.config.find_agents(kartaro_core::platform::login_shell_path());
                 cx.notify();
             });
         })
