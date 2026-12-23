@@ -958,3 +958,10 @@
 - **Decision**: The tab "Plans", the progress page and the page of a draft show `#<id>` before the goal. The number is `plans.id`. There is no new counter.
 - **Reason**: Task kartaro#40. The agents and the prompts say "plan 14", so the human must see the same number.
 - **Consequence**: The number is unique across all the projects. Thus the numbers of one project can have gaps.
+
+## G-149 — The approval of the reviewer in "To review"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A row of "To review" (G-135) shows the seal of the board card (G-138) and "Approved by <agent>" before the size of the code, when the reviewer agent approved the card. Without an approval it shows nothing more.
+- **Reason**: Request of the human (2026-12-23). The human wants to see the approval in the list.
+- **Consequence**: The rule of the approval stays in `Service::agent_approvals`. There are no other review states, and no filter or order by approval.

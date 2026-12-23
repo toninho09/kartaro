@@ -77,6 +77,8 @@ pub(super) struct Row {
     /// What the agent does, for example `review`.
     pub(super) label: String,
     pub(super) time: String,
+    /// Shows before `detail`, on the same line.
+    pub(super) mark: Option<AnyElement>,
     /// The last output line, or the reason of a failure.
     pub(super) detail: Option<String>,
     pub(super) danger: bool,
@@ -278,6 +280,7 @@ impl KartaroApp {
                 project,
                 label: "terminal".into(),
                 time: String::new(),
+                mark: None,
                 detail: self.agents_view.output.get(&Source::Terminal(id)).cloned(),
                 danger: false,
                 actions: vec![self.terminal_button(id, cx)],
@@ -302,6 +305,7 @@ impl KartaroApp {
                 project: t.project.clone().unwrap_or_default(),
                 label: "conversation".into(),
                 time: age(t.session.started_at, now),
+                mark: None,
                 detail: Some(t.state_text().to_string()),
                 danger: false,
                 actions: vec![self.terminal_button(id, cx)],
@@ -322,6 +326,7 @@ impl KartaroApp {
                 project,
                 label: "headless".into(),
                 time: age(a.started_at, now),
+                mark: None,
                 detail: self.agents_view.output.get(&Source::Process(a.pid)).cloned(),
                 danger: false,
                 actions: self.headless_buttons(a, cx),
@@ -338,6 +343,7 @@ impl KartaroApp {
                 project: t.project.clone(),
                 label: "external".into(),
                 time: age(t.status_at, now),
+                mark: None,
                 detail: match expired {
                     Some(lease) => Some(format!("No signal for {}", age(lease, now))),
                     None => super::board::progress_text(t),
@@ -355,6 +361,7 @@ impl KartaroApp {
             project: t.project.clone(),
             label: if self.next_cards.contains(&t.id) { "next".into() } else { String::new() },
             time: String::new(),
+            mark: None,
             detail: Some(reason.clone()),
             danger: false,
             actions: Vec::new(),
@@ -506,6 +513,7 @@ impl KartaroApp {
                 None => run.rule.as_str().to_string(),
             },
             time,
+            mark: None,
             detail: if run.reason.is_empty() { self.quiet_text(run).or_else(output) } else { Some(run.reason.clone()) },
             danger: run.state == RunState::Failed,
             actions,
@@ -525,6 +533,7 @@ impl KartaroApp {
                 Some(end) => format!("{} ago", age(end, now)),
                 None => age(run.started_at.unwrap_or(run.created_at), now),
             },
+            mark: None,
             detail: self.schedule_run_detail(run),
             danger: run.state == ScheduleState::Failed,
             actions: self.schedule_run_buttons(run, true, cx),
@@ -603,15 +612,18 @@ pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) ->
                         )
                         .child(title),
                 )
-                .children(row.detail.map(|text| {
-                    div()
-                        .id(SharedString::from(format!("{}-detail", row.id)))
-                        .truncate()
-                        .text_xs()
-                        .text_color(detail_color)
-                        .tooltip(tooltip_text(text.clone()))
-                        .child(text)
-                })),
+                .when(row.mark.is_some() || row.detail.is_some(), |d| {
+                    d.child(h_flex().gap_1().min_w_0().text_xs().children(row.mark).children(row.detail.map(|text| {
+                        div()
+                            .id(SharedString::from(format!("{}-detail", row.id)))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(detail_color)
+                            .tooltip(tooltip_text(text.clone()))
+                            .child(text)
+                    })))
+                }),
         )
         // Each cell has a fixed width, so the cells of all the rows are in line (G-133).
         .child(div().flex_none().w(px(96.)).truncate().text_right().text_xs().text_color(muted).child(row.label))
