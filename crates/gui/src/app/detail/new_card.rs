@@ -47,7 +47,9 @@ impl KartaroApp {
             .pb_2()
             .child(self.task_text(cx))
             .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
-            .children(error.map(|e| div().text_sm().text_color(cx.theme().danger).child(e)))
+            .children(
+                error.map(|e| div().text_sm().text_color(crate::theme::text_color(cx.theme().danger, cx)).child(e)),
+            )
             .into_any_element()
     }
 

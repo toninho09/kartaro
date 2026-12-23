@@ -111,7 +111,7 @@ impl KartaroApp {
                     h_flex()
                         .gap_1()
                         .text_xs()
-                        .text_color(cx.theme().warning)
+                        .text_color(theme::text_color(cx.theme().warning, cx))
                         .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall())
                         .child("Waits on tasks or subtasks that are not finished"),
                 )
@@ -202,7 +202,7 @@ pub(super) fn status_pill(status: Status, cx: &App) -> impl IntoElement + use<> 
         .bg(color.opacity(0.14))
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color)
+        .text_color(theme::text_color(color, cx))
         .child(theme::status_icon(status, cx).xsmall())
         .child(status.label())
 }

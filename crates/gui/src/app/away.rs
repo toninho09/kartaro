@@ -234,7 +234,7 @@ impl KartaroApp {
                 .rounded(cx.theme().radius)
                 .text_sm()
                 .children(item.reference.clone().map(|r| div().flex_none().text_color(muted).child(r)))
-                .child(div().flex_1().min_w_0().truncate().child(item.title.clone()))
+                .child(div().flex_1().min_w_0().truncate().child(crate::app::widgets::plain_title(&item.title)))
                 .when(!item.detail.is_empty(), |d| {
                     let detail = item.detail.lines().next().unwrap_or_default().to_string();
                     d.child(div().max_w(px(300.)).text_xs().text_color(muted).truncate().child(detail))

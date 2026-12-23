@@ -60,7 +60,7 @@ impl KartaroApp {
         self.columns[self.cursor.0].get(self.cursor.1)
     }
 
-    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `my-tasks`, `agents` or `view:<name>` (G-39, G-85).
+    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `review`, `my-tasks`, `agents` or `view:<name>` (G-39, G-85).
     pub(super) fn last_view(&self) -> String {
         match self.scope {
             Some(Scope::Project(id)) => match self.projects.iter().find(|p| p.id == id) {
@@ -68,6 +68,7 @@ impl KartaroApp {
                 None => String::new(),
             },
             Some(Scope::Inbox) => "waiting".to_string(),
+            Some(Scope::Review) => "review".to_string(),
             Some(Scope::MyTasks) => "my-tasks".to_string(),
             Some(Scope::Agents) => "agents".to_string(),
             Some(Scope::View(i)) => {
@@ -81,6 +82,7 @@ impl KartaroApp {
     pub(super) fn restore_view(&mut self, view: &str, cx: &mut Context<Self>) {
         match view {
             "waiting" => self.scope = Some(Scope::Inbox),
+            "review" => self.scope = Some(Scope::Review),
             "my-tasks" => self.scope = Some(Scope::MyTasks),
             "agents" => self.scope = Some(Scope::Agents),
             other => {
@@ -118,10 +120,13 @@ impl KartaroApp {
     }
 
     pub(super) fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        // A collapsed Done or Archived column opens when the cursor goes into it (G-50).
+        // A collapsed column opens when the cursor goes into it (G-50). This does not change the saved choice.
         let status = Status::ALL[col];
-        if matches!(status, Status::Done | Status::Archived) {
+        if self.is_collapsed(status) {
             self.open_collapsed.insert(status);
+        }
+        if self.scope == Some(Scope::Review) {
+            self.review_scroll.scroll_to_item(row);
         }
         self.cursor = (col, row);
         // In a small window, the board scrolls to the column of the card (G-122).
@@ -141,22 +146,16 @@ impl KartaroApp {
     }
 
     pub(super) fn on_up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(p) = &mut self.palette {
-            p.selected = p.selected.saturating_sub(1);
-            return cx.notify();
+        if let Some(p) = &self.palette {
+            return self.select_palette_row(p.selected.saturating_sub(1), cx);
         }
         let (c, r) = self.cursor;
         self.select(c, r.saturating_sub(1), window, cx);
     }
 
     pub(super) fn on_down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
-            let n = self.palette_items(cx).len();
-            if let Some(p) = &mut self.palette {
-                // The rows after `PALETTE_ROWS` are not on the screen.
-                p.selected = (p.selected + 1).min(n.saturating_sub(1)).min(palette::PALETTE_ROWS - 1);
-            }
-            return cx.notify();
+        if let Some(p) = &self.palette {
+            return self.select_palette_row(p.selected + 1, cx);
         }
         let (c, r) = self.cursor;
         let last = self.columns[c].len().saturating_sub(1);
@@ -164,6 +163,10 @@ impl KartaroApp {
     }
 
     pub(super) fn on_side(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        // "To review" has only one column.
+        if self.scope == Some(Scope::Review) {
+            return;
+        }
         let (visible, _) = self.board_columns();
         if visible.is_empty() {
             return;

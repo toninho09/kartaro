@@ -58,8 +58,11 @@ A selected card has a blue border and a check mark. While there is a selection, 
 | `/` | Focus the search box. |
 | `m` | Palette with "Move to ..." commands. |
 | `i` | Show "Waiting for me". |
+| `r` | Show "To review" (G-135). |
 | `u` | Show "My tasks". |
 | `a` | Show "Agents". |
+| `Shift+A` | Approve the selected card in Review (G-135). |
+| `Shift+R` | Request changes for the selected card in Review: it opens the dialog with the focus in the comment box. |
 | `cmd-z` | Undo the last human change of a card (move or field edit). |
 | `x` | Add or remove the focused card from the batch selection. |
 | `cmd-k` | Command palette. |
@@ -70,19 +73,21 @@ A selected card has a blue border and a check mark. While there is a selection, 
 
 In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, `Enter`, `m` and `x`. `n` shows the toast "select a project first" (G-64).
 
-`?` or `cmd-/` opens the "Keyboard shortcuts" dialog. It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card), Palette (`up`/`down` and `Enter`) and General. The palette also has the item "Keyboard shortcuts". `Esc` closes the dialog.
+`?` or `cmd-/` opens the "Keyboard shortcuts" dialog. It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card, `Shift+A` approves, `Shift+R` requests changes), Palette (`up`/`down` and `Enter`) and General. The palette also has the item "Keyboard shortcuts". `Esc` closes the dialog.
 
 ![Keyboard shortcuts dialog](../images/help-light.png)
 
 ## Command palette
 
-Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette closes it.
+Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette closes it. The list scrolls, and it has a title for each group: the selected card, "Go to", "Create", "Project" and "App" (G-132).
+
+From 2 characters, the group "Cards" shows up to 8 cards of all the projects that match the text. An ID, for example `api#12`, finds that card. `Enter` opens it.
 
 - Move the selected card to a status.
 - Release the card (move to `todo`, clear the owner).
 - Toggle human-only.
 - Set or clear the priority.
-- Go to a project, to "Waiting for me", to "My tasks" or to "Agents".
+- Go to a project, to "Waiting for me", to "To review", to "My tasks" or to "Agents".
 - Open view `<name>` and Apply filter `<name>` for each saved filter (G-85).
 - Run agent: `<CLI> in terminal`, `<CLI> in Kartaro` or `<CLI> headless` for the selected card (G-86, G-87).
 - New terminal, and Go to terminal `<name>` for each open terminal (G-87).

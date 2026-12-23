@@ -23,7 +23,7 @@ impl KartaroApp {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.show_column(status, cx)))
             .child(theme::status_icon(status, cx).xsmall())
-            .child(count_pill(count, theme.muted_foreground))
+            .child(count_pill(count, theme.muted_foreground, cx))
             .child(
                 v_flex().items_center().children(
                     letters.into_iter().map(|ch| div().text_xs().text_color(theme.muted_foreground).child(ch)),
@@ -33,7 +33,7 @@ impl KartaroApp {
 
     /// A thin strip for Done and Archived: status icon, the name in a column of letters and a count.
     /// A click opens the column for this session; a drag over the strip widens it for the drop (G-50).
-    fn render_collapsed_column(&self, status: Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_collapsed_column(&self, status: Status, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let count = self.column_count(status);
         let weak = cx.entity().downgrade();
@@ -42,45 +42,71 @@ impl KartaroApp {
             _ => theme::status_color(status, cx),
         };
         let letters: Vec<String> = status.label().chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect();
-        v_flex()
-            .id(("collapsed-column", status.index()))
-            .flex_none()
-            .w(px(COLLAPSED_COLUMN_W))
-            .h_full()
-            .items_center()
-            .justify_between()
-            .py_3()
-            .rounded(theme.radius_lg)
-            .border_1()
-            .border_color(color.opacity(0.25))
-            .bg(color.opacity(0.08))
-            .hover(|d| d.bg(color.opacity(0.16)))
-            .cursor_pointer()
-            .tooltip(tooltip_text(match status {
-                Status::Archived => "Open Archived: the last 10 cards and a search for older cards".to_string(),
-                _ => format!("Open {}", status.label()),
-            }))
-            .drag_over::<DraggedCard>(move |s, _, _, cx| s.w(px(COLUMN_MIN_W)).bg(cx.theme().drop_target))
-            .on_drop(
-                cx.listener(move |this, d: &DraggedCard, _, cx| {
+        let strip =
+            v_flex()
+                .id(("collapsed-column", status.index()))
+                .flex_none()
+                .w(px(COLLAPSED_COLUMN_W))
+                .h_full()
+                .items_center()
+                .justify_between()
+                .py_3()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(color.opacity(0.25))
+                .bg(color.opacity(0.08))
+                .hover(|d| d.bg(color.opacity(0.16)))
+                .cursor_pointer()
+                .tooltip(tooltip_text(match status {
+                    Status::Archived => "Open Archived: the last 10 cards and a search for older cards".to_string(),
+                    _ => format!("Open {}", status.label()),
+                }))
+                .drag_over::<DraggedCard>(move |s, _, _, cx| s.w(px(COLUMN_MIN_W)).bg(cx.theme().drop_target))
+                .on_drop(cx.listener(move |this, d: &DraggedCard, _, cx| {
                     this.drop_cards(&d.reference, d.group, status, None, cx)
-                }),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_collapsed.insert(status);
-                cx.notify();
-            }))
-            .child(theme::status_icon(status, cx).small().text_color(color))
-            .child(v_flex().items_center().gap_0p5().children(letters.into_iter().map(|ch| {
-                div()
-                    .text_xs()
-                    .line_height(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.muted_foreground)
-                    .child(ch)
-            })))
-            .child(count_pill(count, color))
-            .context_menu(move |menu, _, cx| column_menu(menu, status, weak.clone(), cx))
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_collapsed(status, false, cx);
+                }))
+                .child(theme::status_icon(status, cx).small().text_color(color))
+                .child(v_flex().items_center().gap_0p5().children(letters.into_iter().map(|ch| {
+                    div()
+                        .text_xs()
+                        .line_height(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
+                        .child(ch)
+                })))
+                .child(count_pill(count, color, cx));
+        if status == Status::Backlog {
+            return strip.into_any_element();
+        }
+        strip.context_menu(move |menu, _, cx| column_menu(menu, status, weak.clone(), cx)).into_any_element()
+    }
+
+    /// `true` when the column shows as a narrow strip: Done and Archived until the user opens them
+    /// (G-50), and Backlog when the user collapsed it (G-134).
+    pub(in crate::app) fn is_collapsed(&self, status: Status) -> bool {
+        let collapsed = match status {
+            Status::Backlog => self.config.gui.backlog_collapsed,
+            Status::Done | Status::Archived => true,
+            _ => false,
+        };
+        collapsed && !self.open_collapsed.contains(&status)
+    }
+
+    /// Opens or collapses a column. The choice for Backlog is in `config.toml`.
+    fn set_collapsed(&mut self, status: Status, collapsed: bool, cx: &mut Context<Self>) {
+        if collapsed {
+            self.open_collapsed.remove(&status);
+        } else {
+            self.open_collapsed.insert(status);
+        }
+        if status == Status::Backlog && self.config.gui.backlog_collapsed != collapsed {
+            self.config.gui.backlog_collapsed = collapsed;
+            self.save_config(cx);
+        }
+        cx.notify();
     }
 
     /// The count of the column header. Archived counts also the cards that it does not show (G-92).
@@ -118,9 +144,10 @@ impl KartaroApp {
 
     pub(super) fn render_column(&self, col: usize, cx: &mut Context<Self>) -> AnyElement {
         let status = Status::ALL[col];
-        let collapsible = matches!(status, Status::Done | Status::Archived);
-        if collapsible && !self.open_collapsed.contains(&status) {
-            return self.render_collapsed_column(status, cx).into_any_element();
+        let has_menu = matches!(status, Status::Done | Status::Archived);
+        let collapsible = has_menu || status == Status::Backlog;
+        if self.is_collapsed(status) {
+            return self.render_collapsed_column(status, cx);
         }
         let count = self.columns[col].len();
         let archive_search = (status == Status::Archived).then(|| self.render_archive_search(cx));
@@ -139,8 +166,7 @@ impl KartaroApp {
                 .when(collapsible, |d| {
                     d.cursor_pointer().tooltip(tooltip_text("Collapse column")).on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| {
-                            this.open_collapsed.remove(&status);
-                            cx.notify();
+                            this.set_collapsed(status, true, cx);
                         },
                     ))
                 })
@@ -156,11 +182,21 @@ impl KartaroApp {
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .when(wip_full, |d| d.text_color(warning))
+                        .when(wip_full, |d| d.text_color(theme::text_color(warning, cx)))
                         .child(status.label()),
                 )
-                .child(count_pill(self.column_count(status), count_color))
+                .child(count_pill(self.column_count(status), count_color, cx))
                 .child(div().flex_1())
+                .when(collapsible, |d| {
+                    d.child(
+                        Button::new(("collapse", col))
+                            .icon(IconName::ChevronLeft)
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Collapse column")
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_collapsed(status, true, cx))),
+                    )
+                })
                 .when(can_add, |d| {
                     d.child(
                         Button::new(("add", col)).icon(IconName::Plus).ghost().xsmall().tooltip("New card").on_click(
@@ -188,7 +224,7 @@ impl KartaroApp {
             linear_color_stop(base, 0.3),
         );
         let weak = cx.entity().downgrade();
-        let header: AnyElement = if collapsible {
+        let header: AnyElement = if has_menu {
             header.context_menu(move |menu, _, cx| column_menu(menu, status, weak.clone(), cx)).into_any_element()
         } else {
             header.into_any_element()

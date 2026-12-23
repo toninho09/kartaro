@@ -40,11 +40,14 @@ impl KartaroApp {
         let waiting =
             self.inbox_count + self.bell_terminals(cx).len() + self.waiting_plans() + self.memory_form.pending.len();
         let inbox_count = (waiting > 0).then(|| (waiting, theme::question_color()));
+        let review_icon = Icon::new(IconName::Eye).small().text_color(theme.muted_foreground).into_any_element();
+        let review_color = theme::status_color(kartaro_core::Status::Review, cx);
+        let review_count = (self.review_total > 0).then_some((self.review_total, review_color));
         let my_tasks_icon = Icon::new(IconName::User).small().text_color(theme.muted_foreground).into_any_element();
         let my_tasks_count = (self.my_tasks_count > 0).then(|| (self.my_tasks_count, theme.muted_foreground));
         let agents_icon = Icon::new(IconName::Bot).small().text_color(theme.muted_foreground).into_any_element();
         let (agents, agents_failed) = self.agents_count(cx);
-        let agents_count = (agents > 0).then(|| (agents, theme::hex(theme::ACCENT)));
+        let agents_count = (agents > 0).then(|| (agents, theme::status_color(kartaro_core::Status::Doing, cx)));
         let danger = theme.danger;
         let views = self.render_view_items(cx);
         let terminals = self.render_terminal_items(cx);
@@ -116,6 +119,15 @@ impl KartaroApp {
                         inbox_count,
                         self.scope == Some(Scope::Inbox),
                         Cmd::Inbox,
+                        cx,
+                    ))
+                    .child(nav_item(
+                        "review".into(),
+                        review_icon,
+                        "To review".into(),
+                        review_count,
+                        self.scope == Some(Scope::Review),
+                        Cmd::Review,
                         cx,
                     ))
                     .child(nav_item(
@@ -536,7 +548,7 @@ pub(super) fn nav_item(
         .when(!active, |d| d.hover(|d| d.bg(theme.sidebar_accent)))
         .child(mark)
         .child(div().flex_1().truncate().child(label))
-        .children(count.map(|(n, color)| count_pill(n, color)))
+        .children(count.map(|(n, color)| count_pill(n, color, cx)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.run_cmd(cmd.clone(), window, cx)))
 }
 

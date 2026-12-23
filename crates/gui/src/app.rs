@@ -29,6 +29,7 @@ mod projects;
 pub(crate) mod question;
 pub(crate) mod quick_add;
 mod reload;
+mod review;
 mod schedules;
 mod selection;
 mod settings;
@@ -78,14 +79,36 @@ mod widgets;
 
 pub use keys::bindings;
 use start::screenshot_to_folder;
-pub(super) use widgets::{avatar, count_pill, owner_chip, priority_bars, tooltip_text};
+pub(super) use widgets::{avatar, count_pill, owner_chip, owner_mark, priority_bars, tooltip_text};
 use widgets::{list_value, section_label, split_list};
 
 actions!(
     kartaro,
     [
-        Up, Down, Left, Right, NewCard, Search, MoveCard, OpenDetail, Close, Palette, Inbox, MyTasks, Agents, Quit,
-        Screenshot, Help, Undo, SelectCard, ZoomIn, ZoomOut, ZoomReset
+        Up,
+        Down,
+        Left,
+        Right,
+        NewCard,
+        Search,
+        MoveCard,
+        OpenDetail,
+        Close,
+        Palette,
+        Inbox,
+        ToReview,
+        MyTasks,
+        Agents,
+        Quit,
+        Screenshot,
+        Help,
+        Undo,
+        SelectCard,
+        Approve,
+        RequestChanges,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset
     ]
 );
 
@@ -148,6 +171,8 @@ enum Scope {
     Project(i64),
     /// "Waiting for me": the open questions of the agents in all projects (G-64).
     Inbox,
+    /// "To review": the cards in Review of all projects (G-135).
+    Review,
     /// "My tasks": the tasks that match `[gui] my_tasks_query` in all projects.
     MyTasks,
     /// The agents of all projects (G-110).
@@ -405,6 +430,13 @@ pub struct KartaroApp {
     floating: Option<(gpui::AnyWindowHandle, Entity<floating::FloatingWindow>)>,
     /// Done and Archived columns opened in this session (G-50).
     open_collapsed: HashSet<Status>,
+    /// The number of cards in Review in all projects, and the scroll of "To review" (G-135).
+    review_total: usize,
+    review_scroll: gpui::ScrollHandle,
+    /// A narrow task dialog shows the code, not the task (G-136).
+    detail_code_tab: bool,
+    /// The task dialog of a card in Review shows all its properties next to the code (G-136).
+    show_properties: bool,
     /// The search field of the Archived column (G-92).
     pub(super) archive_search: Entity<InputState>,
     /// The number of archived cards of the view before the limit of 10 and the column search (G-92).

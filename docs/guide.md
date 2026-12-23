@@ -144,7 +144,7 @@ The agent does this:
 
 You see this on the board:
 
-1. The card in `Doing` with the avatar of the owner and the age in the column, for example `3h`.
+1. The card in `Doing` with the mark of the owner and the age in the column, for example `3h`.
 2. A dot on the card: an agent changed it and you did not see the change.
 3. A clock icon before the age: the lease expired. The owner agent gave no signal for 2 hours. The tooltip is `No signal from <owner> for <age>`. An expired lease is only a warning: the claim does not expire.
 4. The bell in the header: the activity of the agents. The filter "Needs action" shows the cards in `Awaiting human` and `Review`.

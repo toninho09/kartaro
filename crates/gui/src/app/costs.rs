@@ -46,6 +46,9 @@ impl Default for CostsView {
     }
 }
 
+/// The height of the cost chart.
+const CHART_H: f32 = 110.;
+
 /// One column for each day of the last `days` days, or for each month from the first use.
 fn bars(used: &[(Date, Spent)], days: Option<i64>, today: Date) -> Vec<(String, Spent)> {
     let sum = |same: &dyn Fn(Date) -> bool| {
@@ -336,19 +339,52 @@ impl KartaroApp {
         });
         let ends = [bars.first(), bars.last().filter(|_| bars.len() > 1)];
         let labels = ends.into_iter().flatten().map(|(label, _)| div().child(label.clone()));
-        v_flex()
+        // The largest cost and its half, with a line across the chart (G-133).
+        let border = cx.theme().border;
+        let line = |part: f32| div().absolute().left_0().right_0().top(relative(part)).h(px(1.)).bg(border);
+        let scale = |part: f32, cost: f64| {
+            div()
+                .absolute()
+                .right_0()
+                .top(px(CHART_H * part - 8.))
+                .text_xs()
+                .text_color(muted)
+                .child(format!("${cost:.2}"))
+        };
+        let known = max > f64::MIN_POSITIVE;
+        h_flex()
             .pt_3()
-            .gap_1()
+            .items_start()
+            .gap_2()
+            .when(known, |d| {
+                d.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(px(52.))
+                        .h(px(CHART_H))
+                        .child(scale(0., max))
+                        .child(scale(0.5, max / 2.)),
+                )
+            })
             .child(
-                h_flex()
-                    .h(px(110.))
-                    .items_end()
-                    .gap(px(2.))
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .children(columns),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .relative()
+                            .h(px(CHART_H))
+                            .items_end()
+                            .gap(px(2.))
+                            .border_b_1()
+                            .border_color(border)
+                            .when(known, |d| d.child(line(0.)).child(line(0.5)))
+                            .children(columns),
+                    )
+                    .child(h_flex().justify_between().text_xs().text_color(muted).children(labels)),
             )
-            .child(h_flex().justify_between().text_xs().text_color(muted).children(labels))
             .into_any_element()
     }
 

@@ -133,6 +133,9 @@ impl KartaroApp {
             (Some(Scope::Inbox), _) => {
                 (view_mark(IconName::Inbox.into(), theme::question_color()), "Waiting for me".into(), None)
             }
+            (Some(Scope::Review), _) => {
+                (view_mark(IconName::Eye.into(), theme::status_color(Status::Review, cx)), "To review".into(), None)
+            }
             (Some(Scope::MyTasks), _) => {
                 (view_mark(IconName::User.into(), theme::hex(theme::ACCENT)), "My tasks".into(), None)
             }
@@ -199,10 +202,11 @@ impl KartaroApp {
                     .child(title),
             )
             .children(open.map(|n| {
-                div()
-                    .id("open-count")
-                    .tooltip(tooltip_text("Open cards"))
-                    .child(count_pill(n.max(0) as usize, theme.muted_foreground))
+                div().id("open-count").tooltip(tooltip_text("Open cards")).child(count_pill(
+                    n.max(0) as usize,
+                    theme.muted_foreground,
+                    cx,
+                ))
             }))
             .children(tabs.map(|tabs| {
                 // A press on a tab is not a press on the title bar (see `title_bar`).
@@ -247,7 +251,9 @@ impl KartaroApp {
                 .children(filter_count)
                 .child(self.render_views_menu(cx))
                 // The feed has no columns, so it has no lanes.
-                .when(!matches!(self.scope, Some(Scope::Inbox)), |d| d.child(self.render_group_menu(cx)))
+                .when(!matches!(self.scope, Some(Scope::Inbox | Scope::Review)), |d| {
+                    d.child(self.render_group_menu(cx))
+                })
                 .when(can_add, |d| {
                     d.child(
                         Button::new("new-card")

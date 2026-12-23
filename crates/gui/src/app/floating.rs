@@ -158,7 +158,7 @@ impl Render for FloatingWindow {
             .cursor_pointer()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .child(task.title.clone())
+            .child(crate::app::widgets::plain_title(&task.title))
             .tooltip(tooltip_text("Open in the board"))
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_in_board(cx)));
         root = root.child(
@@ -197,7 +197,7 @@ impl Render for FloatingWindow {
             .child(div().text_xs().text_color(muted).child(task.reference.clone()))
             .child(div().text_xs().text_color(muted).child(format!("{} ago", age(task.updated_at, now_ts))));
         if let Some(owner) = task.owner.clone() {
-            meta = meta.child(owner_chip(&owner, "floating-owner"));
+            meta = meta.child(owner_chip(&owner, "floating-owner", cx));
         }
         root = root.child(meta);
         let mut items: Vec<(i64, String, String)> = Vec::new();
@@ -228,7 +228,7 @@ impl Render for FloatingWindow {
                             .items_center()
                             .text_xs()
                             .text_color(muted)
-                            .child(avatar(author, 16.))
+                            .child(avatar(author, 16., cx))
                             .child(author.clone())
                             .child(format!("· {} ago", age(*ts, now_ts))),
                     )

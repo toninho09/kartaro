@@ -124,6 +124,7 @@ impl KartaroApp {
                 let query = self.cross_query().map(|q| format!("{q} status:review"))?;
                 self.svc.count_tasks(None, &query).or_log("read.count_tasks")
             }
+            Some(Scope::Review) => self.svc.count_tasks(None, "status:review").or_log("read.count_tasks"),
             None | Some(Scope::Inbox | Scope::Agents) => None,
         }
     }
@@ -206,6 +207,7 @@ impl KartaroApp {
         let scope = match self.scope {
             Some(Scope::Project(id)) if self.projects.iter().any(|p| p.id == id) => Some(Scope::Project(id)),
             Some(Scope::Inbox) => Some(Scope::Inbox),
+            Some(Scope::Review) => Some(Scope::Review),
             Some(Scope::MyTasks) => Some(Scope::MyTasks),
             Some(Scope::Agents) => Some(Scope::Agents),
             Some(Scope::View(i)) if i < self.config.gui.views.len() => Some(Scope::View(i)),
@@ -264,10 +266,12 @@ impl KartaroApp {
         } else {
             self.svc.inbox_count().or_log("read.inbox_count").unwrap_or(0)
         };
+        self.review_total = self.svc.count_tasks(None, "status:review").or_log("read.count_tasks").unwrap_or_default();
         self.filter_total = match scope {
             None | Some(Scope::Agents) => 0,
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").or_log("read.count_tasks").unwrap_or(0),
             Some(Scope::Inbox) => self.inbox_count,
+            Some(Scope::Review) => self.review_total,
             Some(Scope::MyTasks) => self.my_tasks_count,
             Some(Scope::View(i)) => self.view_counts.get(i).copied().unwrap_or(0),
         };
@@ -317,6 +321,7 @@ impl KartaroApp {
             // The feed is not a board. It has no columns.
             None | Some(Scope::Inbox | Scope::Agents) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
+            Some(Scope::Review) => self.svc.list_tasks(None, &format!("status:review {query}"), None),
             Some(Scope::MyTasks | Scope::View(_)) => match self.cross_query() {
                 Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
                 None => Ok(Vec::new()),
@@ -339,6 +344,12 @@ impl KartaroApp {
                 }
             }
             Err(e) => self.error(e.to_string(), cx),
+        }
+        // "To review" has one list: the card that waits for the longest time is the first (G-135).
+        if self.scope == Some(Scope::Review) {
+            let review = Status::Review.index();
+            self.columns[review].sort_by_key(|t| (t.status_at, t.id));
+            self.cursor.0 = review;
         }
         self.trim_archived(cx);
         let present: Vec<i64> = self.columns.iter().flatten().map(|t| t.id).collect();

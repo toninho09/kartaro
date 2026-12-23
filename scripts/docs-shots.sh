@@ -286,6 +286,7 @@ for theme in light dark; do
     "$bin" --theme "$theme" --screenshot "$out/code-$theme.png" --project api --open api#5
     "$bin" --theme "$theme" --screenshot "$out/settings-$theme.png" --project api --open settings
     "$bin" --theme "$theme" --screenshot "$out/waiting-$theme.png" --open waiting
+    "$bin" --theme "$theme" --screenshot "$out/review-$theme.png" --open review
     "$bin" --theme "$theme" --screenshot "$out/group-$theme.png" --project api --group priority
     "$bin" --theme "$theme" --screenshot "$out/filter-$theme.png" --project api --filter "tag:ux is:open"
     "$bin" --theme "$theme" --screenshot "$out/select-$theme.png" --project api --select api#1,api#2

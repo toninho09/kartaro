@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use std::sync::atomic::{AtomicU16, Ordering};
 
-use gpui::{App, AssetSource, BoxShadow, Hsla, Pixels, SharedString, Styled, Window, rgb};
+use gpui::{App, AssetSource, BoxShadow, Hsla, Pixels, Rgba, SharedString, Styled, Window, rgb};
 use gpui_component::{ActiveTheme, Icon, Theme, ThemeMode, ThemeRegistry};
 use kartaro_core::Status;
 use kartaro_core::config::ThemeChoice;
@@ -22,6 +22,34 @@ const AMBER: u32 = 0xf2c94c;
 const ORANGE: u32 = 0xf2994a;
 pub const GREEN: u32 = 0x4cb782;
 const RED: u32 = 0xeb5757;
+/// The color of Review. The accent is only for the interaction: selection, focus, unread, main button (G-131).
+const CYAN: u32 = 0x0891b2;
+
+/// Base color, its text color in the light theme and in the dark theme (G-129). Each text color has
+/// a contrast of 4.5:1 or more on a tint of 20% of the base color, on a card and on a column.
+const TEXT_COLORS: [(u32, u32, u32); 20] = [
+    (0x3b82f6, 0x094fc2, 0x6ca1f8),
+    (VIOLET, 0x5c1af2, 0xad8cf9),
+    (0xec4899, 0xa6115b, 0xf176b3),
+    (0xf97316, 0x953f04, 0xfa8534),
+    (0xd97706, 0x864904, 0xf58607),
+    (0x22c55e, 0x126932, 0x22c55e),
+    (0x14b8a6, 0x0b655b, 0x14bca9),
+    (CYAN, 0x055e74, 0x0aaed5),
+    (0x65a30d, 0x3d6308, 0x71b60f),
+    (0xc026d3, 0x8b1b98, 0xd870e5),
+    (0xa16207, 0x7a4a05, 0xde870a),
+    (ACCENT, 0x3746c6, 0x8f98e0),
+    (ORANGE, 0x924a0b, 0xf2994a),
+    (AMBER, 0x795e09, 0xf2c94c),
+    (GREEN, 0x2a6749, 0x58bc8a),
+    (RED, 0xad1515, 0xf07f7f),
+    (NAME_RED, 0xac0f0f, 0xf47979),
+    // `danger` and `muted.foreground` of `kartaro.json`.
+    (0xe5484d, 0xa9181d, 0xec7c7f),
+    (0x6b6f76, 0x53565b, 0x9a9da3),
+    (0x8b9099, 0x565a62, 0xa1a5ac),
+];
 
 // Lucide icons that the default bundle of `gpui-kit-assets` does not have.
 gpui_kit_assets::icon_assets!(
@@ -161,30 +189,62 @@ pub fn hex(color: u32) -> Hsla {
 }
 
 const NAME_RED: u32 = 0xef4444;
-/// The color of a tag in place of `NAME_RED`.
-const TAG_CYAN: u32 = 0x0891b2;
-
-/// The eight colors of names. They read on the light and the dark theme (G-32).
+/// The eight colors of the tags. Their texts use `text_color` (G-129).
 const NAME_COLORS: [u32; 8] = [0x3b82f6, 0x8b5cf6, 0xec4899, NAME_RED, 0xf97316, 0xd97706, 0x22c55e, 0x14b8a6];
+
+/// The color of a text on a tint of `base`, or on a card. A base color that is not in the table does not change.
+pub fn text_color(base: Hsla, cx: &App) -> Hsla {
+    text_color_of(base, cx.theme().mode.is_dark())
+}
+
+fn text_color_of(base: Hsla, dark: bool) -> Hsla {
+    let c = Rgba::from(base);
+    let byte = |v: f32| (v * 255.).round() as u32;
+    let key = byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b);
+    let found = TEXT_COLORS.iter().find(|(base, ..)| *base == key);
+    found.map_or(base, |(_, on_light, on_dark)| hex(if dark { *on_dark } else { *on_light }))
+}
 
 /// A fixed color for a name. The same name always gives the same color.
 fn name_color(name: &str) -> Hsla {
+    hex(NAME_COLORS[name_hash(name) % NAME_COLORS.len()])
+}
+
+fn name_hash(name: &str) -> usize {
     let mut hash: u32 = 0;
     for byte in name.bytes() {
         hash = u32::from(byte).wrapping_add(hash << 6).wrapping_add(hash << 16).wrapping_sub(hash);
     }
-    hex(NAME_COLORS[hash as usize % NAME_COLORS.len()])
+    hash as usize
 }
 
-/// A fixed color for an agent name (G-32).
-pub fn agent_color(name: &str) -> Hsla {
-    name_color(name)
+/// The mark of each agent CLI: the start of its name, two letters and a color (G-130). `claude` and
+/// `claude-code` are the same CLI. No color is red, and no color is the color of a status.
+const AGENT_MARKS: [(&str, &str, u32); 7] = [
+    ("claude", "CC", 0xec4899),
+    ("codex", "CX", 0x14b8a6),
+    ("gemini", "GE", 0x3b82f6),
+    ("opencode", "OC", 0x65a30d),
+    ("agy", "AG", 0xc026d3),
+    ("cursor", "CU", 0xa16207),
+    ("pi", "PI", VIOLET),
+];
+
+/// The two letters and the color of an agent. An unknown agent has the first two letters of its
+/// name and a fixed color from its name.
+pub fn agent_mark(name: &str) -> (SharedString, Hsla) {
+    let is = |cli: &str| name.strip_prefix(cli).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'));
+    if let Some((_, mark, color)) = AGENT_MARKS.iter().find(|(cli, ..)| is(cli)) {
+        return ((*mark).into(), hex(*color));
+    }
+    let letters: String = name.chars().filter(|c| c.is_alphanumeric()).take(2).collect();
+    (letters.to_uppercase().into(), hex(AGENT_MARKS[name_hash(name) % AGENT_MARKS.len()].2))
 }
 
 /// A fixed color for a tag (G-78). No tag is red, because red is the color of P0 (G-122).
 pub fn tag_color(tag: &str) -> Hsla {
     let color = name_color(tag);
-    if color == hex(NAME_RED) { hex(TAG_CYAN) } else { color }
+    if color == hex(NAME_RED) { hex(CYAN) } else { color }
 }
 
 /// The icon of a project from `projects.icon`, or `None` for the first letter (G-59).
@@ -214,7 +274,7 @@ pub fn status_color(status: Status, cx: &App) -> Hsla {
         Status::Todo => cx.theme().muted_foreground,
         Status::Doing => hex(AMBER),
         Status::AwaitingHuman => hex(ORANGE),
-        Status::Review => hex(ACCENT),
+        Status::Review => hex(CYAN),
         Status::Done => hex(GREEN),
     }
 }
@@ -313,26 +373,56 @@ mod tests {
     #[test]
     fn tag_color_is_stable() {
         assert_eq!(tag_color("bug"), tag_color("bug"));
-        assert_eq!(tag_color("bug"), agent_color("bug"));
     }
 
     #[test]
     fn no_tag_is_red() {
         for tag in ["docs", "ux"] {
             assert_eq!(name_color(tag), hex(NAME_RED));
-            assert_eq!(tag_color(tag), hex(TAG_CYAN));
+            assert_eq!(tag_color(tag), hex(CYAN));
         }
     }
 
     #[test]
-    fn agent_color_is_stable_and_distinct() {
-        let names = ["pi", "codex", "claude", "gemini", "commandcode"];
-        for name in names {
-            assert_eq!(agent_color(name), agent_color(name));
-        }
+    fn agent_marks_are_distinct_and_never_red() {
+        let names = ["pi", "codex", "claude", "gemini", "opencode", "agy", "cursor-agent"];
         for (i, a) in names.iter().enumerate() {
             for b in &names[i + 1..] {
-                assert_ne!(agent_color(a), agent_color(b), "{a} and {b} have the same color");
+                assert_ne!(agent_mark(a).0, agent_mark(b).0, "{a} and {b} have the same letters");
+                assert_ne!(agent_mark(a).1, agent_mark(b).1, "{a} and {b} have the same color");
+            }
+        }
+        assert_eq!(agent_mark("claude"), agent_mark("claude-code"));
+        // Only the full name of a CLI counts, not its first letters.
+        assert_eq!(agent_mark("pilot").0, "PI");
+        assert_eq!(agent_mark("aider").0, "AI");
+        assert_eq!(agent_mark("aider"), agent_mark("aider"));
+        for name in ["aider", "commandcode", "x", "", "docs", "ux"] {
+            let (_, color) = agent_mark(name);
+            assert!(![RED, NAME_RED, ORANGE, AMBER, GREEN, CYAN, ACCENT].map(hex).contains(&color), "{name}");
+        }
+    }
+
+    /// The relative luminance of WCAG 2.
+    fn luminance(c: Rgba) -> f32 {
+        let part = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+    }
+
+    #[test]
+    fn texts_on_tints_have_enough_contrast() {
+        // The card and the column of each theme (`kartaro.json`).
+        for (dark, surfaces) in [(false, [0xffffff, 0xf1f1f4]), (true, [0x1a1b1f, 0x141518])] {
+            let tags = NAME_COLORS.into_iter().chain(AGENT_MARKS.map(|(.., color)| color));
+            for base in TEXT_COLORS.map(|(base, ..)| base).into_iter().chain(tags) {
+                let text = luminance(text_color_of(hex(base), dark).into());
+                for surface in surfaces {
+                    for tint in [0., 0.14, 0.2] {
+                        let back = luminance(Rgba::from(hex(surface).blend(hex(base).opacity(tint))));
+                        let ratio = (text.max(back) + 0.05) / (text.min(back) + 0.05);
+                        assert!(ratio >= 4.5, "{base:06x} dark={dark} tint={tint}: {ratio}");
+                    }
+                }
             }
         }
     }

@@ -138,6 +138,9 @@ pub struct GuiConfig {
     /// A column that is not in the list is hidden. A project without a key uses `Status::ALL`.
     #[serde(default)]
     pub columns: HashMap<String, Vec<Status>>,
+    /// The Backlog column is a narrow strip on all the boards (G-134).
+    #[serde(default)]
+    pub backlog_collapsed: bool,
     /// The position and size of the board window from the last run (G-39).
     #[serde(default)]
     pub window_x: Option<f32>,
@@ -227,6 +230,7 @@ impl Default for GuiConfig {
             my_tasks_query: default_my_tasks_query(),
             quick_add_shortcut: None,
             columns: HashMap::new(),
+            backlog_collapsed: false,
             window_x: None,
             window_y: None,
             window_width: None,

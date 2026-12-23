@@ -235,6 +235,7 @@ fn project_groups_and_pins() {
 fn notification_and_terminal_settings() {
     // An old file has none of the keys: the defaults apply.
     let cfg: Config = toml::from_str("[gui]\ntheme = \"dark\"\n").unwrap();
+    assert!(!cfg.gui.backlog_collapsed);
     assert!(cfg.gui.notifications && cfg.gui.dock_badge && cfg.gui.menubar_counters);
     assert_eq!(cfg.gui.zoom(), 100);
     assert_eq!(cfg.gui.terminal_font_size(), 13.);

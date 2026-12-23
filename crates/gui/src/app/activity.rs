@@ -90,7 +90,7 @@ impl KartaroApp {
                     .text_sm()
                     .hover(|d| d.bg(theme.accent))
                     // The author avatar, the status of the task and the line (G-78).
-                    .child(avatar(&item.author, 22.))
+                    .child(avatar(&item.author, 22., cx))
                     .child(theme::status_icon(item.status, cx).xsmall())
                     .child(div().flex_1().min_w_0().truncate().child(item.text()))
                     // The age has its own place, so a long line does not cut it.

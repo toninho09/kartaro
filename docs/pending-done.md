@@ -118,6 +118,7 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - Time, tokens and cost of the agents (P-40): `usage.rs`, migration 31.
 - Continue an agent in its conversation (P-39): `session.rs`, `agent_sessions`, migration 30.
 - Context of the plan in the cards (P-37): `plans.summary`, `tasks.plan_id`, migration 29.
+- Fixes from the design review of the GUI (2026-12-23, G-129 to G-136): text contrast, agent marks, "To review", the Backlog strip, the palette with groups and cards, and the task dialog for reviews.
 - Default prompts (G-112): `prompts.rs`, `[prompts]` in `config.toml`, page "Prompts" of Settings.
 - Screenshots: `screenshot` feature, `make shot`, `make docs-shots` (T-07).
 - README for a team of agents (2026-12-22, G-126): the README is a landing page (the pitch, the roles, the flows with screenshots: plan, workflow, review, costs, schedules, memory, the other features, the agents that connect, the first steps, the index of the docs) with 12 new pairs of screenshots (`team-board`, `agents`, `workflow`, `plan-goal`, `plan`, `plans`, `plan-progress`, `costs`, `schedules`, `schedules-month`, `team-task`, `team-code`). The technical parts moved to the docs: `mcp.md` has a section Examples with real replies, `cli.md` has the output of `costs`, `guide.md` has all the installs. `scripts/docs-team-seed.py` makes the data of the team.

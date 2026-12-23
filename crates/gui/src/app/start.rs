@@ -317,6 +317,10 @@ impl KartaroApp {
             custom_agent_input,
             floating: None,
             open_collapsed: HashSet::new(),
+            review_total: 0,
+            review_scroll: gpui::ScrollHandle::new(),
+            detail_code_tab: false,
+            show_properties: false,
             archive_search,
             archived_total: 0,
             filter_total: 0,
@@ -449,6 +453,10 @@ impl KartaroApp {
                 }
                 "waiting" => {
                     this.scope = Some(Scope::Inbox);
+                    this.reload(cx);
+                }
+                "review" => {
+                    this.scope = Some(Scope::Review);
                     this.reload(cx);
                 }
                 "agents" => {

@@ -163,7 +163,12 @@ impl Render for AnswerForm {
                     .child(Input::new(&self.others[qi]).small()),
             );
         }
-        list.children(self.error.clone().map(|e| div().text_sm().text_color(cx.theme().danger).child(e))).child(
+        list.children(
+            self.error
+                .clone()
+                .map(|e| div().text_sm().text_color(crate::theme::text_color(cx.theme().danger, cx)).child(e)),
+        )
+        .child(
             h_flex().child(
                 Button::new("send-answer")
                     .icon(IconName::Check)
@@ -262,7 +267,7 @@ pub(super) fn question_title(
                 .text_size(px(11.))
                 .line_height(px(18.))
                 .font_weight(FontWeight::BOLD)
-                .text_color(gpui::white())
+                .text_color(gpui::black().opacity(0.8))
                 .child("?"),
         )
         .when(!q.header.is_empty(), |d| {
@@ -274,7 +279,7 @@ pub(super) fn question_title(
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .bg(color.opacity(0.14))
-                    .text_color(color)
+                    .text_color(theme::text_color(color, cx))
                     .child(q.header.clone()),
             )
         })

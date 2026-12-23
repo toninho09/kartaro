@@ -214,9 +214,15 @@ impl KartaroApp {
                 .gap_2()
                 .text_sm()
                 .child(div().flex_none().text_color(muted).child(c.reference.clone()))
-                .child(div().flex_1().min_w_0().truncate().child(c.title.clone()))
+                .child(div().flex_1().min_w_0().truncate().child(crate::app::widgets::plain_title(&c.title)))
                 .when(!form.targets.is_empty() && c.commit.is_none(), |d| {
-                    d.child(div().flex_none().text_xs().text_color(cx.theme().danger).child("no branch"))
+                    d.child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(crate::theme::text_color(cx.theme().danger, cx))
+                            .child("no branch"),
+                    )
                 })
         });
         let count = form.cards.iter().filter(|c| c.commit.is_some()).count();

@@ -125,7 +125,7 @@ impl KartaroApp {
             .child(status_icon)
             .child(div().font_weight(FontWeight::MEDIUM).font_family(mono).child(task.reference.clone()))
             .child(div().child(task.project.clone()))
-            .child(owner_chip(&question.author, format!("{id}-owner")))
+            .child(owner_chip(&question.author, format!("{id}-owner"), cx))
             .child(div().flex_1())
             .child(
                 div()
@@ -143,7 +143,7 @@ impl KartaroApp {
             .on_click(cx.listener(move |this, _, window, cx| {
                 let _ = this.open_reference(&reference, window, cx);
             }))
-            .child(task.title.clone());
+            .child(crate::app::widgets::plain_title(&task.title));
         h_flex()
             .flex_none()
             .w_full()
@@ -157,8 +157,9 @@ impl KartaroApp {
             ))
             .shadow(theme::card_shadow(cx))
             .overflow_hidden()
+            .relative()
             // The strip of the cards in `awaiting_human`.
-            .child(div().w(px(3.)).h_full().flex_none().bg(question_color))
+            .child(super::board::attention_bar(question_color))
             .child(
                 v_flex()
                     .flex_1()

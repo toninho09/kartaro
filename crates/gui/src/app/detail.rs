@@ -14,7 +14,7 @@ use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::resizable::{h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
-use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::journal::OrLog;
 use kartaro_core::{
     Actor, AgentChoice, Attachment, CommentKind, Error, HUMAN, SessionOwner, Status, Step, Task, TaskDetail,
@@ -42,8 +42,10 @@ pub(super) use text::{markdown, rich_text, segment};
 use text::{muted, quoted_line};
 
 /// The smallest and the largest width of the task side of the split task dialog.
-const TASK_MIN_W: f32 = 420.;
+const TASK_MIN_W: f32 = 360.;
 const TASK_MAX_W: f32 = 900.;
+/// The part of the split task dialog that the task gets first (G-136). The code needs the most space.
+const TASK_PART: f32 = 0.35;
 /// The smallest width of the code and terminal side of the split task dialog.
 const PANEL_MIN_W: f32 = 360.;
 use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
@@ -77,11 +79,21 @@ impl KartaroApp {
         let project = self.projects.iter().find(|p| p.key == t.project).map_or(&t.project, |p| &p.name).clone();
         let weak = cx.entity().downgrade();
         let prompts = self.task_prompts(&reference);
+        let delete_app = weak.clone();
         let menu_reference = reference.clone();
         let runnable = can_run(t);
         let more = Button::new("detail-more").icon(IconName::Ellipsis).ghost().xsmall().tooltip("More").dropdown_menu(
             move |menu, window, cx| {
+                let delete_app = delete_app.clone();
                 fill_task_menu(menu, menu_reference.clone(), prompts.clone(), runnable, weak.clone(), window, cx)
+                    .separator()
+                    // The footer asks for the confirmation (G-136).
+                    .item(PopupMenuItem::new("Delete…").icon(IconName::Delete).on_click(move |_, _, cx| {
+                        let _ = delete_app.update(cx, |this, cx| {
+                            this.confirm_delete = true;
+                            cx.notify();
+                        });
+                    }))
             },
         );
         let code = self.code_toggle(cx);
@@ -149,7 +161,7 @@ impl KartaroApp {
             Some(o) => h_flex()
                 .gap_2()
                 .items_center()
-                .child(owner_chip(o, "detail-owner"))
+                .child(owner_chip(o, "detail-owner", cx))
                 .child(
                     Button::new("release")
                         .icon(gpui_kit_assets::IconName::CornerUpLeft)
@@ -202,7 +214,7 @@ impl KartaroApp {
             } else {
                 (change.actor_name.as_str(), format!("Agent: {}", change.actor_name))
             };
-            let mark = div().id(("change-avatar", i)).tooltip(tooltip_text(actor_tooltip)).child(avatar(name, 24.));
+            let mark = div().id(("change-avatar", i)).tooltip(tooltip_text(actor_tooltip)).child(avatar(name, 24., cx));
             let line = div().pt(px(3.)).text_sm().child(change.line(now));
             entries.push((change.created_at, 0, mark.into_any_element(), line.into_any_element(), None));
         }
@@ -212,7 +224,7 @@ impl KartaroApp {
             let tooltip =
                 if entry.author_kind == HUMAN { "Human".to_string() } else { format!("Agent: {}", entry.author) };
             let mark =
-                div().id(("log-avatar", entry.id as u64)).tooltip(tooltip_text(tooltip)).child(avatar(author, 24.));
+                div().id(("log-avatar", entry.id as u64)).tooltip(tooltip_text(tooltip)).child(avatar(author, 24., cx));
             let muted = cx.theme().muted_foreground;
             let body = v_flex()
                 .flex_1()
@@ -222,7 +234,7 @@ impl KartaroApp {
                     h_flex()
                         .gap_1()
                         .text_xs()
-                        .child(owner_chip(&entry.author, ("log-author", entry.id as u64)))
+                        .child(owner_chip(&entry.author, ("log-author", entry.id as u64), cx))
                         .child(div().text_color(muted).child("logged"))
                         .child(div().text_color(muted).child(format!("· {} ago", age(entry.created_at, now)))),
                 )
@@ -242,7 +254,7 @@ impl KartaroApp {
             let mut header = h_flex()
                 .gap_1()
                 .text_xs()
-                .child(owner_chip(&c.author, ("comment-author", c.id as u64)))
+                .child(owner_chip(&c.author, ("comment-author", c.id as u64), cx))
                 .children(kind.map(|k| div().text_color(cx.theme().muted_foreground).child(k)))
                 .child(div().text_color(cx.theme().muted_foreground).child(format!("· {} ago", age(c.created_at, now))))
                 .when(c.edited_at.is_some(), |d| {
@@ -321,7 +333,7 @@ impl KartaroApp {
                 body = body.child(div().w_full().text_sm().child(body_text));
             }
             let author = if c.author_kind == HUMAN { HUMAN } else { c.author.as_str() };
-            let mut mark = avatar(author, 24.);
+            let mut mark = avatar(author, 24., cx);
             if question {
                 let color = theme::question_color();
                 mark = mark.bg(color).border_color(color).text_color(gpui::white());
@@ -349,6 +361,8 @@ impl KartaroApp {
                     .child(
                         v_flex()
                             .flex_none()
+                            // The mark of the human is narrower than the mark of an agent (G-130).
+                            .w(px(32.))
                             .items_center()
                             .child(mark)
                             .when(i < last, |d| d.child(div().w(px(1.)).flex_1().min_h(px(8.)).bg(line_color))),
@@ -377,7 +391,7 @@ impl KartaroApp {
             }))
             .child(self.task_text(cx))
             .child(self.attachments_section(&d.attachments, cx))
-            .child(v_flex().gap_2().child(section_label("Properties", cx)).child(properties))
+            .child(self.properties_section(&d.task, properties.into_any_element(), cx))
             .children(self.queue_section(d.task.id, cx))
             .children(self.runs_section(&d, cx))
             .children(self.conversation_section(&d, cx))
@@ -401,6 +415,39 @@ impl KartaroApp {
         // (G-80, G-90). Each side scrolls alone. The user drags the divider to change the width
         // of the two sides, in the limits of `TASK_MIN_W` and `PANEL_MIN_W`.
         let code = self.render_detail_panel(window, cx);
+        // A small window has no space for two sides, so it shows one of them (G-136).
+        if self.narrow {
+            let show_code = self.detail_code_tab;
+            let panel = if self.code.is_some() { "Code" } else { "Terminal" };
+            let tab = |id: &'static str, label: &'static str, code: bool, cx: &mut Context<Self>| {
+                segment(id, label, show_code == code, cx).on_click(cx.listener(move |this, _, _, cx| {
+                    this.detail_code_tab = code;
+                    cx.notify();
+                }))
+            };
+            let tabs = h_flex()
+                .flex_none()
+                .p_0p5()
+                .gap_0p5()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().muted)
+                .child(tab("detail-tab-task", "Task", false, cx))
+                .child(tab("detail-tab-code", panel, true, cx));
+            let side = if show_code {
+                div().flex_1().w_full().min_w_0().min_h_0().pb_2().child(code).into_any_element()
+            } else {
+                div().id("detail-task").flex_1().w_full().min_h_0().overflow_y_scroll().child(body).into_any_element()
+            };
+            return root
+                .size_full()
+                .min_h_0()
+                .overflow_hidden()
+                .gap_2()
+                .child(h_flex().flex_none().child(tabs))
+                .child(side)
+                .into_any_element();
+        }
+        let task_w = (self.dialog_width(self.code_seq, TASK_W, window, cx) * TASK_PART).max(TASK_MIN_W);
         // `min_h_0` and `overflow_hidden` keep both sides as tall as the dialog (G-90).
         root.size_full()
             .min_h_0()
@@ -408,13 +455,9 @@ impl KartaroApp {
             .child(
                 h_resizable("detail-split")
                     .child(
-                        resizable_panel()
-                            .size(px(TASK_W - 48.))
-                            .size_range(px(TASK_MIN_W)..px(TASK_MAX_W))
-                            .fixed()
-                            .child(
-                                div().id("detail-task").size_full().min_h_0().overflow_y_scroll().pr_4().child(body),
-                            ),
+                        resizable_panel().size(px(task_w)).size_range(px(TASK_MIN_W)..px(TASK_MAX_W)).fixed().child(
+                            div().id("detail-task").size_full().min_h_0().overflow_y_scroll().pr_4().child(body),
+                        ),
                     )
                     .child(
                         resizable_panel()
@@ -433,38 +476,28 @@ impl KartaroApp {
         let Some(d) = self.detail.clone() else { return div().into_any_element() };
         let t = &d.task;
         let review = t.status == Status::Review;
-        // A delete of a parent also deletes its subtasks (P-30).
-        let delete_label: SharedString = match (self.confirm_delete, t.children.1) {
-            (false, _) => "Delete".into(),
-            (true, 0) => "Click again to delete".into(),
-            (true, 1) => "Click again to delete with 1 subtask".into(),
-            (true, n) => format!("Click again to delete with {n} subtasks").into(),
-        };
-        let edited = self.fields_edited(cx);
+        if self.confirm_delete {
+            return self.render_delete_confirm(t, cx);
+        }
+        let muted = cx.theme().muted_foreground;
         let mut actions = h_flex()
             .w_full()
             .gap_2()
-            .child(
-                Button::new("save")
-                    .icon(IconName::Check)
-                    .label("Save")
-                    .small()
-                    // In review, "Approve" is the one main action (G-121).
-                    .map(|b| if review { b.outline() } else { b.primary() })
-                    .disabled(!edited)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.save_detail(cx);
-                    })),
-            )
-            .child(
-                Button::new("delete")
-                    .icon(IconName::Delete)
-                    .label(delete_label)
-                    .danger()
-                    .when(!self.confirm_delete, |b| b.ghost())
-                    .small()
-                    .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
-            )
+            // "Save" is only for the text fields, so it shows only with a change to save (G-136).
+            .when(self.fields_edited(cx), |d| {
+                d.child(
+                    Button::new("save")
+                        .icon(IconName::Check)
+                        .label("Save")
+                        .small()
+                        // In review, "Approve" is the one main action (G-121).
+                        .map(|b| if review { b.outline() } else { b.primary() })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.save_detail(cx);
+                        })),
+                )
+                .child(div().min_w_0().truncate().text_xs().text_color(muted).child("Unsaved changes"))
+            })
             .child(div().flex_1())
             .child(
                 Button::new("send")
@@ -484,6 +517,7 @@ impl KartaroApp {
                         .label("Request changes")
                         .outline()
                         .small()
+                        .tooltip("Shift+R")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.request_changes(&changes_ref, window, cx);
                         })),
@@ -494,6 +528,7 @@ impl KartaroApp {
                         .label(if branch { "Approve and merge…" } else { "Approve" })
                         .primary()
                         .small()
+                        .tooltip("Shift+A")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.approve(&approve_ref, window, cx);
                         })),
@@ -519,10 +554,95 @@ impl KartaroApp {
             .into_any_element()
     }
 
+    /// The question of "Delete…" in place of the reply box. A delete of a parent also deletes its subtasks (P-30).
+    fn render_delete_confirm(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let question = match t.children.1 {
+            0 => format!("Delete {}?", t.reference),
+            1 => format!("Delete {} and its subtask?", t.reference),
+            n => format!("Delete {} and its {n} subtasks?", t.reference),
+        };
+        h_flex()
+            .w_full()
+            .gap_2()
+            .child(div().flex_1().min_w_0().text_sm().child(question))
+            .child(Button::new("delete-cancel").label("Cancel").outline().small().on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.confirm_delete = false;
+                    cx.notify();
+                },
+            )))
+            .child(
+                Button::new("delete")
+                    .icon(IconName::Delete)
+                    .label("Delete")
+                    .danger()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
+            )
+            .into_any_element()
+    }
+
+    /// The properties. Next to the code of a card in Review, one line shows the main
+    /// values, because the text of the task is more important there (G-136).
+    fn properties_section(&self, t: &Task, properties: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        if t.status != Status::Review || !self.panel_visible(cx) {
+            return v_flex().gap_2().child(section_label("Properties", cx)).child(properties).into_any_element();
+        }
+        let open = self.show_properties;
+        let toggle = Button::new("properties-toggle")
+            .label(if open { "Hide properties" } else { "Show properties" })
+            .ghost()
+            .xsmall()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_properties = !this.show_properties;
+                cx.notify();
+            }));
+        let header = h_flex().gap_2().child(section_label("Properties", cx)).child(div().flex_1()).child(toggle);
+        let content = if open {
+            properties
+        } else {
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(status_pill(t.status, cx))
+                .children(t.priority.map(|p| priority_bars(p, cx)))
+                .children(t.owner.as_ref().map(|o| owner_chip(o, "summary-owner", cx)))
+                .children(t.tags.iter().map(|tag| super::board::pill(tag.clone().into(), theme::tag_color(tag), cx)))
+                .into_any_element()
+        };
+        v_flex().gap_2().child(header).child(content).into_any_element()
+    }
+
+    /// `shift-a` and `shift-r` in the dialog of a card in Review (G-136). `true`: the key had an action.
+    fn on_review_key(&mut self, key: &str, window: &mut gpui::Window, cx: &mut Context<Self>) -> bool {
+        let task = self.detail.as_ref().map(|d| &d.task).filter(|t| t.status == Status::Review);
+        let Some(reference) = task.map(|t| t.reference.clone()) else { return false };
+        match key {
+            "a" => self.approve(&reference, window, cx),
+            // With no text and no line note, the key only goes to the comment box.
+            "r" if self.reply.read(cx).value().trim().is_empty() && !self.has_review_note() => {
+                self.reply.update(cx, |s, cx| s.focus(window, cx));
+            }
+            "r" => self.request_changes(&reference, window, cx),
+            _ => return false,
+        }
+        true
+    }
+
     /// With the focus on the dialog body (not in a field), `j`/`k` and the up/down arrows select
     /// the next or the previous card of the column and show it.
     fn on_task_key(&mut self, ev: &KeyDownEvent, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        if !self.task_focus.is_focused(window) || ev.keystroke.modifiers.modified() {
+        if !self.task_focus.is_focused(window) || self.discard.is_some() {
+            return;
+        }
+        let modifiers = ev.keystroke.modifiers;
+        if modifiers.shift && modifiers.number_of_modifiers() == 1 {
+            if self.on_review_key(&ev.keystroke.key, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if modifiers.modified() {
             return;
         }
         let (c, r) = self.cursor;

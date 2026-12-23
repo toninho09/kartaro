@@ -277,7 +277,12 @@ impl KartaroApp {
             });
         }
         let body = match (error, image) {
-            (Some(e), _) => div().p_4().text_sm().text_color(cx.theme().danger).child(e).into_any_element(),
+            (Some(e), _) => div()
+                .p_4()
+                .text_sm()
+                .text_color(crate::theme::text_color(cx.theme().danger, cx))
+                .child(e)
+                .into_any_element(),
             (None, Some((path, file))) => self.code_image_view(&path, &file, cx),
             (None, None) if part == Part::Since && code.paths.is_empty() => {
                 let text = "No changes since the last round.";
@@ -493,6 +498,8 @@ impl KartaroApp {
             .child(
                 h_flex()
                     .gap_2()
+                    // A narrow panel puts the last controls on a second line.
+                    .flex_wrap()
                     // It is at the start of the row, so a narrow panel does not cut it (G-122).
                     .child(files_button)
                     .child(round_menu)
@@ -502,7 +509,7 @@ impl KartaroApp {
                         h_flex()
                             .gap_1()
                             .text_xs()
-                            .text_color(crate::theme::hex(crate::theme::GREEN))
+                            .text_color(crate::theme::text_color(crate::theme::hex(crate::theme::GREEN), cx))
                             .child(Icon::new(gpui_kit_assets::IconName::CircleCheck).xsmall())
                             .child(format!("check passed ({secs} s)"))
                     }))
@@ -846,7 +853,7 @@ fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx:
         .bg(theme.popover)
         .shadow(theme::card_shadow(cx))
         .font_family(theme.font_family.clone())
-        .child(avatar(name, 20.))
+        .child(avatar(name, 20., cx))
         .child(
             v_flex()
                 .flex_1()

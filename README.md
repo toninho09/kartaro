@@ -177,6 +177,7 @@ When an agent needs a decision, it asks 1 to 4 questions. The card goes to `Awai
 </picture>
 
 - The feed **Waiting for me** shows the open questions of all the projects, each one with its answer form. It also shows the drafts of the plans that wait for you.
+- The list **To review** shows the cards in Review of all the projects, with "Approve" and "Request changes" in each row.
 - The menu bar item counts the cards that wait for you. A click opens a small answer window. The board window can stay closed.
 - A system notification and a sound (optional) tell you that a card waits for you.
 - **Send answer** moves the card back to `Doing` for the same agent, in the same conversation.

@@ -275,6 +275,14 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-126 | 2026-12-22 | Accepted | `--open` targets `agents`, `plan-page` and `plan-progress` for the screenshots of the team in the README. |
 | G-127 | 2026-12-22 | Accepted | Windows has the tray icon of Linux. The icon posts the notifications, and the system plays the sounds. |
 | G-128 | 2026-12-22 | Accepted | Page Log of Settings. |
+| G-129 | 2026-12-23 | Accepted | Text on a tint uses `theme::text_color`, with a contrast of 4.5:1 or more in the two themes. A blocked card is flat with a dashed border. |
+| G-130 | 2026-12-23 | Accepted | Each agent CLI has two letters and a fixed color; the name is gray. A card shows only the mark. |
+| G-131 | 2026-12-23 | Accepted | The accent is only for the interaction. Review is cyan, agent work is amber, the human is gray. |
+| G-132 | 2026-12-23 | Accepted | The palette scrolls, has group titles and finds cards. |
+| G-133 | 2026-12-23 | Accepted | Limited tags, titles without backticks, fixed columns in Agents, groups in Settings, a scale in Costs. |
+| G-134 | 2026-12-23 | Accepted | Backlog collapses to a strip and the choice is saved. Columns are at least 235 px wide. |
+| G-135 | 2026-12-23 | Accepted | A sidebar item with the cards in Review of all the projects, and shortcuts to approve and to request changes. |
+| G-136 | 2026-12-23 | Accepted | More space for the code, properties in one line, tabs in a small window, "Save" only with a change, "Delete…" in the menu. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

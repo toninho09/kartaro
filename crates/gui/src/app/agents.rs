@@ -67,20 +67,20 @@ enum Source {
 }
 
 /// One row of the view.
-struct Row {
-    id: SharedString,
-    icon: AnyElement,
-    agent: String,
-    reference: Option<String>,
-    title: String,
-    project: String,
+pub(super) struct Row {
+    pub(super) id: SharedString,
+    pub(super) icon: AnyElement,
+    pub(super) agent: String,
+    pub(super) reference: Option<String>,
+    pub(super) title: String,
+    pub(super) project: String,
     /// What the agent does, for example `review`.
-    label: String,
-    time: String,
+    pub(super) label: String,
+    pub(super) time: String,
     /// The last output line, or the reason of a failure.
-    detail: Option<String>,
-    danger: bool,
-    actions: Vec<AnyElement>,
+    pub(super) detail: Option<String>,
+    pub(super) danger: bool,
+    pub(super) actions: Vec<AnyElement>,
 }
 
 /// The cards, the time, the tokens and the cost of each agent CLI.
@@ -96,7 +96,7 @@ pub(super) fn usage_rows(usage: &[AgentUsage], cx: &gpui::App) -> Vec<AnyElement
             .gap_3()
             .px_3()
             .py_2()
-            .child(div().flex_none().w(px(120.)).child(owner_chip(&u.agent, ("usage-agent", i))))
+            .child(div().flex_none().w(px(120.)).child(owner_chip(&u.agent, ("usage-agent", i), cx)))
             .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(facts.join(" · "))).child(tokens))
             .child(div().flex_none().text_sm().children(u.spent.cost_text()))
             .into_any_element()
@@ -358,7 +358,7 @@ impl KartaroApp {
         }
         let sections = [
             ("Needs attention", attention, cx.theme().danger),
-            ("Working", working, theme::hex(theme::ACCENT)),
+            ("Working", working, theme::status_color(Status::Doing, cx)),
             ("Queue", queue, muted),
             ("Recent", recent, muted),
         ];
@@ -383,11 +383,12 @@ impl KartaroApp {
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name)
-                .child(count_pill(count, color));
+                .child(count_pill(count, color, cx));
             list = list.child(v_flex().flex_none().gap_2().child(header).child(group));
         }
         list = list.children(usage);
-        h_flex().flex_1().h_full().min_h_0().justify_center().child(list).into_any_element()
+        // `min_w_0` keeps the buttons of the rows inside a small window.
+        h_flex().flex_1().min_w_0().h_full().min_h_0().justify_center().child(list).into_any_element()
     }
 
     /// The time, the tokens and the cost of each agent CLI (P-40). `None`: no agent ran in the longest range.
@@ -534,10 +535,10 @@ impl KartaroApp {
     }
 }
 
-fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) -> impl IntoElement + use<> {
+pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let (muted, mono) = (theme.muted_foreground, theme.mono_font_family.clone());
-    let name = if row.title.is_empty() { row.project.clone() } else { row.title };
+    let name = if row.title.is_empty() { row.project.clone() } else { crate::app::widgets::plain_title(&row.title) };
     let mut title = div()
         .id(SharedString::from(format!("{}-title", row.id)))
         .min_w_0()
@@ -554,7 +555,7 @@ fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) -> impl IntoE
                 let _ = this.open_reference(&reference, window, cx);
             }));
     }
-    let detail_color = if row.danger { theme.danger } else { muted };
+    let detail_color = if row.danger { theme::text_color(theme.danger, cx) } else { muted };
     h_flex()
         .id(row.id.clone())
         .gap_3()
@@ -587,12 +588,11 @@ fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) -> impl IntoE
                         .child(text)
                 })),
         )
-        .when(!row.label.is_empty(), |d| d.child(div().flex_none().text_xs().text_color(muted).child(row.label)))
-        .when(!row.agent.is_empty(), |d| {
-            d.child(div().flex_none().child(owner_chip(&row.agent, SharedString::from(format!("{}-agent", row.id)))))
-        })
-        .when(!row.time.is_empty(), |d| {
-            d.child(div().flex_none().w(px(56.)).text_right().text_xs().text_color(muted).child(row.time))
-        })
-        .child(h_flex().flex_none().gap_1().children(row.actions))
+        // Each cell has a fixed width, so the cells of all the rows are in line (G-133).
+        .child(div().flex_none().w(px(96.)).truncate().text_right().text_xs().text_color(muted).child(row.label))
+        .child(h_flex().flex_none().w(px(104.)).when(!row.agent.is_empty(), |d| {
+            d.child(owner_chip(&row.agent, SharedString::from(format!("{}-agent", row.id)), cx))
+        }))
+        .child(div().flex_none().w(px(56.)).text_right().text_xs().text_color(muted).child(row.time))
+        .child(h_flex().flex_none().min_w(px(112.)).justify_end().gap_1().children(row.actions))
 }

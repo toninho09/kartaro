@@ -14,7 +14,7 @@ pub(super) const CARD_GAP: f32 = 8.;
 pub(super) const CARD_INSET: f32 = 3.;
 
 /// The number of tags a card shows.
-const CARD_TAGS: usize = 3;
+const CARD_TAGS: usize = 2;
 
 /// The height of a card row in the column of `status`. All the rows of a column have the same height.
 pub(super) fn card_height(status: Status) -> f32 {
@@ -119,6 +119,8 @@ pub(super) fn card(
     let theme_ring = cx.theme().ring;
     let theme_border = cx.theme().border;
     let theme_popover = cx.theme().popover;
+    let theme_muted = cx.theme().muted;
+    let blocked = t.waiting;
     let mono = cx.theme().mono_font_family.clone();
     let accent = theme::hex(theme::ACCENT);
     let rest_shadow = theme::card_shadow(cx);
@@ -126,7 +128,7 @@ pub(super) fn card(
     let hover_border = muted.opacity(0.4);
     let mut meta = h_flex().gap_1().min_w_0().overflow_hidden();
     if t.human {
-        meta = meta.child(pill(HUMAN.into(), accent));
+        meta = meta.child(pill(HUMAN.into(), muted, cx));
     }
     // A subtask shows its parent (P-30).
     if let Some(parent) = &t.parent {
@@ -143,16 +145,23 @@ pub(super) fn card(
                 .child(div().font_family(mono.clone()).child(parent.clone())),
         );
     }
-    for tag in t.tags.iter().take(CARD_TAGS) {
+    let crowded = t.code_stat.is_some() || t.children.1 > 0 || (t.status != Status::Doing && !t.steps.is_empty());
+    let (shown, more) = t.tags.split_at(t.tags.len().min(if crowded { 1 } else { CARD_TAGS }));
+    for tag in shown {
         meta = meta.child(tag_chip(&actions_group, tag, cx));
     }
-    let owner = t.owner.clone().map(|o| {
-        div()
-            .flex_none()
-            .max_w(px(120.))
-            .overflow_hidden()
-            .child(owner_chip(&o, SharedString::from(format!("owner-{actions_group}"))))
-    });
+    if !more.is_empty() {
+        meta = meta.child(
+            div()
+                .id(SharedString::from(format!("card-tags-{actions_group}")))
+                .flex_none()
+                .text_xs()
+                .text_color(muted)
+                .tooltip(tooltip_text(format!("Tags: {}", more.join(", "))))
+                .child(format!("+{}", more.len())),
+        );
+    }
+    let owner = t.owner.as_ref().map(|o| owner_mark(o, SharedString::from(format!("owner-{actions_group}")), cx));
     let priority = t.priority.map(|p| {
         let term = format!("priority:P{p}");
         let hover = accent_color;
@@ -260,7 +269,7 @@ pub(super) fn card(
                     .icon(IconName::Check)
                     .ghost()
                     .xsmall()
-                    .tooltip(if branch { "Approve and merge…" } else { "Approve" })
+                    .tooltip(if branch { "Approve and merge… (Shift+A)" } else { "Approve (Shift+A)" })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let reference = approve.clone();
@@ -272,7 +281,7 @@ pub(super) fn card(
                     .icon(gpui_kit_assets::IconName::MessageSquare)
                     .ghost()
                     .xsmall()
-                    .tooltip("Request changes")
+                    .tooltip("Request changes (Shift+R)")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let reference = request.clone();
@@ -283,13 +292,15 @@ pub(super) fn card(
 
     // The title shows a tooltip with the full text only when the line is cut (G-41).
     let title_truncated = Rc::new(Cell::new(false));
-    let title_tooltip = t.title.clone();
-    let title_measure = t.title.clone();
+    let title_text: SharedString = crate::app::widgets::plain_title(&t.title).into();
+    let title_tooltip = title_text.clone();
+    let title_measure = title_text.clone();
     let title_cell = title_truncated.clone();
     let title = div()
         .id(SharedString::from(format!("card-title-{actions_group}")))
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
+        .when(blocked, |d| d.text_color(muted))
         .truncate()
         .on_prepaint(move |bounds, window, _| {
             let style = window.text_style();
@@ -305,7 +316,7 @@ pub(super) fn card(
                 cx.new(|_| EmptyTooltip).into()
             }
         })
-        .child(t.title.clone());
+        .child(title_text);
 
     let waiting_id = SharedString::from(format!("card-waiting-{actions_group}"));
     let unread_id = SharedString::from(format!("card-unread-{actions_group}"));
@@ -313,6 +324,8 @@ pub(super) fn card(
         theme_popover.blend(accent.opacity(0.12))
     } else if awaiting {
         theme_popover.blend(question.opacity(0.06))
+    } else if blocked {
+        theme_muted
     } else {
         theme_popover
     };
@@ -322,6 +335,8 @@ pub(super) fn card(
         accent.opacity(0.7)
     } else if awaiting {
         question.opacity(0.35)
+    } else if blocked {
+        muted.opacity(0.45)
     } else {
         theme_border
     };
@@ -332,12 +347,18 @@ pub(super) fn card(
         .border_1()
         .border_color(border)
         .bg(background)
-        .shadow(if selected { theme::focus_glow(theme_ring) } else { rest_shadow })
+        .shadow(match (selected, blocked) {
+            (true, _) => theme::focus_glow(theme_ring),
+            (false, true) => Vec::new(),
+            (false, false) => rest_shadow,
+        })
         .when(!selected, |d| d.hover(move |d| d.border_color(hover_border).shadow(hover_shadow)))
         .cursor_pointer()
         .overflow_hidden()
-        .when(t.waiting, |d| d.opacity(0.55))
-        .when(awaiting, |d| d.child(div().w(px(3.)).h_full().flex_none().bg(question)))
+        // A card that waits is flat, with a dashed border. Its text keeps its contrast (G-129).
+        .when(blocked, |d| d.border_dashed())
+        .relative()
+        .when(awaiting, |d| d.child(attention_bar(question)))
         .child(
             v_flex()
                 .flex_1()
@@ -440,7 +461,7 @@ fn progress_line(t: &Task, since: i64, now: i64, id: &SharedString, cx: &gpui::A
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .children(text.clone())
+                        .child(text.clone().unwrap_or_else(|| "No progress reported yet".into()))
                         .when_some(text, |d, text| d.tooltip(tooltip_text(text))),
                 )
                 .child(
@@ -454,7 +475,7 @@ fn progress_line(t: &Task, since: i64, now: i64, id: &SharedString, cx: &gpui::A
 }
 
 /// A small rounded label in `color` on a tint of `color`, for tags (G-78).
-pub(in crate::app) fn pill(text: SharedString, color: gpui::Hsla) -> gpui::Div {
+pub(in crate::app) fn pill(text: SharedString, color: gpui::Hsla, cx: &gpui::App) -> gpui::Div {
     div()
         .flex_none()
         .px_1p5()
@@ -465,8 +486,13 @@ pub(in crate::app) fn pill(text: SharedString, color: gpui::Hsla) -> gpui::Div {
         .bg(color.opacity(0.14))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(color)
-        .child(text)
+        .text_color(theme::text_color(color, cx))
+        .child(div().min_w_0().truncate().child(text))
+}
+
+/// The bar on the left of a card with a question. It is inside the card, away from the round corners (G-133).
+pub(in crate::app) fn attention_bar(color: gpui::Hsla) -> gpui::Div {
+    div().absolute().left(px(4.)).top(px(10.)).bottom(px(10.)).w(px(3.)).rounded_full().bg(color)
 }
 
 /// A tag chip of a card, in the color of the tag. A click toggles `tag:<tag>` in the filter box (G-33).
@@ -474,8 +500,11 @@ fn tag_chip(base: &SharedString, tag: &str, cx: &mut Context<KartaroApp>) -> gpu
     let term = format!("tag:{tag}");
     let color = theme::tag_color(tag);
     let id = SharedString::from(format!("tag-filter-{base}-{tag}"));
-    pill(tag.to_string().into(), color)
+    pill(tag.to_string().into(), color, cx)
         .id(id)
+        // A long tag gets shorter and shows "…".
+        .flex_shrink(1.)
+        .min_w(px(28.))
         .cursor_pointer()
         .hover(move |d| d.bg(color.opacity(0.26)))
         .tooltip(tooltip_text(format!("Filter by tag:{tag}")))

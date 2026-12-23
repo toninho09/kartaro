@@ -24,7 +24,7 @@ use super::dialogs::{ColumnAction, cards_text};
 use super::palette::Cmd;
 use super::{
     ARCHIVED_SHOWN, GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Scope, Search,
-    SelectCard, Undo, count_pill, owner_chip, priority_bars, tooltip_text,
+    SelectCard, Undo, count_pill, owner_mark, priority_bars, tooltip_text,
 };
 use crate::theme;
 use crate::theme::px;
@@ -34,9 +34,9 @@ mod column;
 mod lanes;
 
 use card::{CARD_GAP, CARD_INSET, CardMarks, card, card_height, hero_icon, step_badge};
-pub(super) use card::{pill, progress_text};
+pub(super) use card::{attention_bar, pill, progress_text};
 
-const COLUMN_MIN_W: f32 = 250.;
+const COLUMN_MIN_W: f32 = 235.;
 
 /// The value a card carries while the user drags it.
 #[derive(Clone)]
@@ -76,6 +76,7 @@ impl KartaroApp {
         let empty = self.projects.is_empty();
         let inbox = matches!(self.scope, Some(Scope::Inbox));
         let agents = self.scope == Some(Scope::Agents);
+        let review = self.scope == Some(Scope::Review);
         let filtering = !agents && !self.search.read(cx).value().trim().is_empty();
         // The feed replaces the columns, so it is the only source of cards.
         let no_matches =
@@ -83,7 +84,7 @@ impl KartaroApp {
         if inbox {
             self.sync_inbox_forms(window, cx);
         }
-        let columns: Vec<AnyElement> = if empty || no_matches || inbox || agents {
+        let columns: Vec<AnyElement> = if empty || no_matches || inbox || agents || review {
             Vec::new()
         } else {
             let (visible, hidden) = self.board_columns();
@@ -117,6 +118,17 @@ impl KartaroApp {
             .on_action(cx.listener(|this, _: &MoveCard, w, cx| this.open_palette("move ", w, cx)))
             .on_action(cx.listener(|this, _: &OpenDetail, w, cx| this.open_task(w, cx)))
             .on_action(cx.listener(|this, _: &super::Inbox, w, cx| this.run_cmd(Cmd::Inbox, w, cx)))
+            .on_action(cx.listener(|this, _: &super::ToReview, w, cx| this.run_cmd(Cmd::Review, w, cx)))
+            .on_action(cx.listener(|this, _: &super::Approve, w, cx| {
+                if let Some(reference) = this.selected_in_review() {
+                    this.approve(&reference, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &super::RequestChanges, w, cx| {
+                if let Some(reference) = this.selected_in_review() {
+                    this.request_changes_from_card(&reference, w, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &MyTasks, w, cx| this.run_cmd(Cmd::MyTasks, w, cx)))
             .on_action(cx.listener(|this, _: &super::Agents, w, cx| this.run_cmd(Cmd::Agents, w, cx)))
             .on_action(cx.listener(|this, _: &Help, w, cx| this.open_help(w, cx)))
@@ -128,6 +140,7 @@ impl KartaroApp {
             .when(empty, |d| d.child(self.render_empty(cx)))
             .when(no_matches, |d| d.child(self.render_no_matches(cx)))
             .when(inbox && !no_matches, |d| d.child(self.render_inbox(cx)))
+            .when(review && !empty && !no_matches, |d| d.child(self.render_review(cx)))
             .when(agents && !empty, |d| d.child(self.render_agents(cx)))
             .children(columns);
         // The bar shows only when the columns do not fit. It stays visible, so the user sees that
@@ -146,6 +159,9 @@ impl KartaroApp {
     /// The "My tasks" view uses all 7 columns in the default order. The "Waiting for me"
     /// view is a feed and has no columns (G-64).
     pub(super) fn board_columns(&self) -> (Vec<Status>, Vec<Status>) {
+        if self.scope == Some(Scope::Review) {
+            return (vec![Status::Review], Vec::new());
+        }
         let Some(project) = self.project() else {
             return (Status::ALL.to_vec(), Vec::new());
         };

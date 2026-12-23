@@ -453,7 +453,9 @@ impl KartaroApp {
                 cx,
             ))
             .child(options)
-            .children(form.error.clone().map(|e| div().text_sm().text_color(danger).child(e)))
+            .children(
+                form.error.clone().map(|e| div().text_sm().text_color(crate::theme::text_color(danger, cx)).child(e)),
+            )
             .child(
                 h_flex()
                     .gap_2()

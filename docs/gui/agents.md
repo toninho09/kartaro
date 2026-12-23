@@ -63,7 +63,7 @@ A render runs no SQL (G-67). The reload reads the agent names for the "Copy prom
 | Recent | The last 20 ended runs | "Log" |
 | Usage (P-40) | For each agent CLI: the cards, how many came back from review, the time, the tokens and the cost | "7 days", "30 days" |
 
-A row has the card (a click opens it), the last output line, the rule, the agent and the time. A headless run reads the end of its log. A terminal reads its screen. An external agent shows the progress text of its card (G-109), or for how long it gave no signal. The view reads the output each second on a background thread, only while it is open. "Stop" sends `SIGTERM` to the agent and its children, then `SIGKILL` after `stop_grace_s` (P-50). A run shows "finishing" when its card is complete and its process still works (P-51). An external agent has no "Stop": Kartaro does not control its process.
+A row has the card (a click opens it), the last output line, the rule, the agent and the time. The rule, the agent, the time and the buttons are in columns with a fixed width (G-133). A headless run reads the end of its log. A terminal reads its screen. An external agent shows the progress text of its card (G-109), or for how long it gave no signal. The view reads the output each second on a background thread, only while it is open. "Stop" sends `SIGTERM` to the agent and its children, then `SIGKILL` after `stop_grace_s` (P-50). A run shows "finishing" when its card is complete and its process still works (P-51). An external agent has no "Stop": Kartaro does not control its process.
 
 ## Plan with an agent (P-35, G-113)
 
@@ -94,7 +94,7 @@ Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the 
 `crates/gui/src/app/costs.rs`. The tab "Costs" is beside "Schedules". `Esc` goes back to the board. The palette has "Costs of `<project>`", and `--open costs` shows the tab in a screenshot.
 
 - **Range**: "7 days", "30 days" (at the start) or "All". It changes all the page.
-- **Total**: the cost, the time, the tokens and the number of conversations. There is one bar for each day, or for each month with "All". The tooltip of a bar has its cost.
+- **Total**: the cost, the time, the tokens and the number of conversations. There is one bar for each day, or for each month with "All". The tooltip of a bar has its cost. Two lines show the highest cost and its half (G-133).
 - **Lists**: by source (workflow, plans, "Run agent", schedules), by agent, by plan, and the 10 cards with the highest cost. A click opens the plan or the card.
 - **Quality** (P-66): for each agent and model, the cards approved the first time, the returns, the failed checks and the cost of a card. The menu shows only the cards with one tag.
 - The list of the plans and the cards in a plan show their cost too.

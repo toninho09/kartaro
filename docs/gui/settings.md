@@ -14,7 +14,7 @@ The task, "New card", "Settings" and "New project" open as modal dialogs over th
 
 ### Settings
 
-Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog has a list of pages on the left and the page on the right. The page body scrolls. Each section of a page is a rounded group with an icon and a title (G-78). Each change saves at once in `config.toml` or in the database, except the fields with a "Save" button.
+Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog has a list of pages on the left and the page on the right. The list has two titles, "App" and "Project: <name>" (G-133); the settings dialog of one project has no titles. The page body scrolls. Each section of a page is a rounded group with an icon and a title (G-78). Each change saves at once in `config.toml` or in the database, except the fields with a "Save" button.
 
 - **General**
   - **My tasks**: the query field and "Save". Kartaro saves the query in `config.toml` (`[gui] my_tasks_query`). The view "My tasks" uses this query. The query uses the [search syntax](../search.md).

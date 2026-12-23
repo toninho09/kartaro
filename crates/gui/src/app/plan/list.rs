@@ -75,13 +75,13 @@ impl KartaroApp {
             .child(
                 segment("tab-plans", "Plans", open, cx)
                     .gap_1p5()
-                    .when(count > 0, |d| d.child(count_pill(count, cx.theme().muted_foreground)))
+                    .when(count > 0, |d| d.child(count_pill(count, cx.theme().muted_foreground, cx)))
                     .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
             )
             .child(
                 segment("tab-schedules", "Schedules", schedules, cx)
                     .gap_1p5()
-                    .when(on > 0, |d| d.child(count_pill(on, cx.theme().muted_foreground)))
+                    .when(on > 0, |d| d.child(count_pill(on, cx.theme().muted_foreground, cx)))
                     .on_click(cx.listener(|this, _, _, cx| this.show_schedules(cx))),
             )
             .child(segment("tab-costs", "Costs", costs, cx).on_click(cx.listener(|this, _, _, cx| this.show_costs(cx))))
@@ -160,13 +160,12 @@ impl KartaroApp {
         ];
         let mut list = v_flex().w_full().max_w(px(860.)).gap_5();
         for (name, plans, color) in sections.into_iter().filter(|(_, plans, _)| !plans.is_empty()) {
-            let title = h_flex()
-                .gap_2()
-                .px_1()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(name)
-                .child(count_pill(plans.len(), color));
+            let title =
+                h_flex().gap_2().px_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(name).child(count_pill(
+                    plans.len(),
+                    color,
+                    cx,
+                ));
             let rows: Vec<AnyElement> = plans.into_iter().map(|p| self.render_plan_row(p, cx)).collect();
             list = list.child(v_flex().flex_none().gap_2().child(title).children(rows));
         }
@@ -224,7 +223,7 @@ impl KartaroApp {
                 h_flex()
                     .gap_2()
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(goal))
-                    .children(mark.map(|(text, color)| badge(text, color)))
+                    .children(mark.map(|(text, color)| badge(text, color, cx)))
                     .children(p.spent.cost_text().map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
                     .child(
                         div()

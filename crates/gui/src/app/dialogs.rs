@@ -57,8 +57,11 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["/"], desc: "Focus the search box" },
             HelpRow { keys: &["m"], desc: "Palette with \"Move to …\" commands" },
             HelpRow { keys: &["i"], desc: "Show \"Waiting for me\"" },
+            HelpRow { keys: &["r"], desc: "Show \"To review\"" },
             HelpRow { keys: &["u"], desc: "Show \"My tasks\"" },
             HelpRow { keys: &["a"], desc: "Show \"Agents\"" },
+            HelpRow { keys: &["shift-a"], desc: "Approve the card in Review" },
+            HelpRow { keys: &["shift-r"], desc: "Request changes on the card in Review" },
             HelpRow { keys: &["secondary-z"], desc: "Undo the last change" },
             HelpRow { keys: &["x"], desc: "Select or unselect the focused card" },
             HelpRow { keys: &["?"], desc: "Show this help" },
@@ -68,6 +71,7 @@ const HELP: &[HelpSection] = &[
         title: "Task dialog",
         rows: &[
             HelpRow { keys: &["j", "k", "up", "down"], desc: "Next or previous card of the same column" },
+            HelpRow { keys: &["shift-a", "shift-r"], desc: "Approve, or request changes (card in Review)" },
             HelpRow { keys: &["escape"], desc: "Close the dialog" },
         ],
     },
@@ -876,7 +880,11 @@ impl KartaroApp {
                 key,
             ))
             .child(folder)
-            .children(self.project_error.clone().map(|e| div().text_sm().text_color(theme.danger).child(e)))
+            .children(
+                self.project_error
+                    .clone()
+                    .map(|e| div().text_sm().text_color(crate::theme::text_color(theme.danger, cx)).child(e)),
+            )
             .child(
                 h_flex()
                     .gap_2()

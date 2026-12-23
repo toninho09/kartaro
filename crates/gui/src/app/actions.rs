@@ -153,11 +153,8 @@ impl KartaroApp {
         true
     }
 
+    /// Deletes the open task. The footer asked first (`render_delete_confirm`).
     pub(super) fn delete_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.confirm_delete {
-            self.confirm_delete = true;
-            return cx.notify();
-        }
         self.confirm_delete = false;
         let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
         if self.write(cx, |svc| svc.delete_task(&Actor::Human, &reference)) {

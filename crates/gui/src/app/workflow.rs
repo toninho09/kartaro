@@ -115,7 +115,9 @@ pub(super) fn run_text(run: &Run) -> String {
 pub(super) fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
     let (icon, color) = match state {
         RunState::Queued => (Lucide::Clock, cx.theme().muted_foreground),
-        RunState::Starting | RunState::Running => (Lucide::LoaderCircle, theme::hex(theme::ACCENT)),
+        RunState::Starting | RunState::Running => {
+            (Lucide::LoaderCircle, theme::status_color(kartaro_core::Status::Doing, cx))
+        }
         RunState::Waiting => (Lucide::Clock, theme::question_color()),
         RunState::Done => (Lucide::CircleCheck, theme::hex(theme::GREEN)),
         RunState::Failed => (Lucide::TriangleAlert, cx.theme().danger),

@@ -110,7 +110,7 @@ impl KartaroApp {
             .text_xs()
             .text_color(muted)
             .child(div().font_weight(FontWeight::SEMIBOLD).child(name.to_uppercase()))
-            .child(count_pill(count, muted))
+            .child(count_pill(count, muted, cx))
     }
 }
 

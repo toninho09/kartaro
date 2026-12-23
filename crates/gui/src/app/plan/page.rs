@@ -581,7 +581,7 @@ impl KartaroApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("Plan for {}", plan.project)),
             )
-            .child(badge(state, color))
+            .child(badge(state, color, cx))
             .child(div().flex_1())
             .child(
                 Button::new("plan-page-discard")
@@ -751,7 +751,7 @@ impl KartaroApp {
                     .min_w_0()
                     .line_clamp(2)
                     .text_xs()
-                    .text_color(theme::question_color())
+                    .text_color(theme::text_color(theme::question_color(), cx))
                     .child(hints.join(" ")),
             )
             .child(
@@ -813,7 +813,7 @@ fn text_area(
 }
 
 /// A small rounded text on a tint of its color.
-pub(super) fn badge(text: impl Into<gpui::SharedString>, color: Hsla) -> gpui::Div {
+pub(super) fn badge(text: impl Into<gpui::SharedString>, color: Hsla, cx: &gpui::App) -> gpui::Div {
     div()
         .flex_none()
         .px_1p5()
@@ -821,7 +821,7 @@ pub(super) fn badge(text: impl Into<gpui::SharedString>, color: Hsla) -> gpui::D
         .bg(color.opacity(0.14))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(color)
+        .text_color(theme::text_color(color, cx))
         .child(text.into())
 }
 

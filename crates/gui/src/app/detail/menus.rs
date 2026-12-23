@@ -43,7 +43,9 @@ pub(in crate::app) fn priority_menu(
                 .children(current.map(|p| priority_bars(p, cx)))
                 .child(
                     div()
-                        .when(current.is_some(), |d| d.text_color(theme::priority_color(current, cx)))
+                        .when(current.is_some(), |d| {
+                            d.text_color(theme::text_color(theme::priority_color(current, cx), cx))
+                        })
                         .font_weight(FontWeight::MEDIUM)
                         .child(label(current)),
                 )

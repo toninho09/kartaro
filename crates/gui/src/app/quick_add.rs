@@ -205,7 +205,9 @@ impl Render for QuickAddWindow {
                     .child(selector),
             )
             .child(Input::new(&self.title).small())
-            .when_some(self.error.clone(), |d, e| d.child(div().text_xs().text_color(t.danger).child(e)))
+            .when_some(self.error.clone(), |d, e| {
+                d.child(div().text_xs().text_color(crate::theme::text_color(t.danger, cx)).child(e))
+            })
             .child(
                 h_flex().justify_end().child(
                     Button::new("quick-add-card")
