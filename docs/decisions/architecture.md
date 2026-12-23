@@ -201,3 +201,10 @@
 - **Decision**: `Dispatcher::tick` gives the runs that started and a list of errors. An error of a project, a conversation or a worktree does not stop the others.
 - **Reason**: One error stopped the workflows of all the projects. It also dropped the runs that started before it in the same step, so their terminals did not open.
 - **Consequence**: The board shows the errors of a step in one message, one time. The next step tries again.
+
+## A-31 — The large source files are in smaller modules
+
+- **Date**: 2026-12-22 · **Status**: Accepted
+- **Decision**: The ten source files with more than 1,000 lines have child modules, one for each subject. A child starts with `use super::*`. The parent exports again the names that other modules use, so their paths do not change. The unit tests of a file go to `<file>/tests.rs` when they have more than about 200 lines; smaller tests stay in the file. The integration tests in `crates/*/tests/` stay as they are.
+- **Reason**: The human asked for it. The agents read full files, and a small file uses fewer tokens (T-19).
+- **Consequence**: The code only moved. `git blame` shows the move; `git blame -C` finds the older commits.

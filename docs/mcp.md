@@ -1,6 +1,6 @@
 # MCP server
 
-Code: `crates/mcp/src/lib.rs` (tools), `crates/mcp/src/format.rs` (text replies), `crates/mcp/src/output.rs` (structured content), `crates/mcp/src/schema.rs` (small schemas).
+Code: `crates/mcp/src/lib.rs` (tools), `crates/mcp/src/args.rs` (arguments), `crates/mcp/src/format.rs` (text replies), `crates/mcp/src/output.rs` (structured content), `crates/mcp/src/schema.rs` (small schemas).
 
 ## Start
 

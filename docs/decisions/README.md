@@ -142,6 +142,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-28 | 2026-12-22 | Accepted | Windows: the user selects Git Bash or PowerShell 7, a stop is immediate, the GUI socket stays a Unix socket. |
 | A-29 | 2026-12-22 | Accepted | The service log is a text file with levels, without the text of the cards. |
 | A-30 | 2026-12-22 | Accepted | An error of one part of the dispatcher does not stop the other parts. |
+| A-31 | 2026-12-22 | Accepted | The large source files are in smaller modules. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

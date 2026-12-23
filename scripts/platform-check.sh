@@ -1,9 +1,9 @@
 #!/bin/sh
 # Fails when code that depends on the operating system is outside a `platform` folder (A-27).
-# It does not read the comments and the tests at the end of a file. A comment `platform-check: allow` permits
+# It does not read the comments, the tests at the end of a file and the `tests.rs` files. A comment `platform-check: allow` permits
 # the next line.
 cd "$(dirname "$0")/.." || exit 1
-out=$(find crates/*/src -name '*.rs' ! -path '*/src/platform/*' -exec awk '
+out=$(find crates/*/src -name '*.rs' ! -path '*/src/platform/*' ! -name tests.rs -exec awk '
   FNR == 1 { tests = 0; allow = 0 }
   /^#\[cfg\((all\()?test/ { tests = 1 }
   tests { next }

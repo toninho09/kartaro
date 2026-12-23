@@ -1,6 +1,6 @@
 # CLI
 
-Code: `crates/cli/src/main.rs`. The binary is `kartaro`.
+Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is `kartaro`.
 
 | Command | Action |
 |---|---|

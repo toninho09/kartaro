@@ -1,0 +1,259 @@
+//! The arguments of the command line.
+
+use super::*;
+
+#[derive(Parser)]
+#[command(name = "kartaro", version, about = "Kanban board for humans and AI agents. No command opens the board.")]
+pub(super) struct Cli {
+    /// Print the time to the first frame of the board.
+    #[arg(long)]
+    pub(super) timing: bool,
+    /// Save a PNG of the board window to this path, then quit.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "PATH")]
+    pub(super) screenshot: Option<std::path::PathBuf>,
+    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `palette`, `terminal` (a new terminal), or `<task>@<path>` to show the image `path` of the code round large.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "ID")]
+    pub(super) open: Option<String>,
+    /// With --screenshot: select these tasks first, for example api#1,api#2.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_delimiter = ',', value_name = "IDS")]
+    pub(super) select: Vec<String>,
+    /// With --screenshot: group the board by `priority`, `owner` or `tag` (G-29).
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "GROUP")]
+    pub(super) group: Option<String>,
+    /// With --screenshot: put this text in the filter box first.
+    #[cfg(feature = "screenshot")]
+    #[arg(long, value_name = "TEXT")]
+    pub(super) filter: Option<String>,
+    /// With --screenshot: open the activity panel first.
+    #[cfg(feature = "screenshot")]
+    #[arg(long)]
+    pub(super) activity: bool,
+    /// Show the board of this project key.
+    #[arg(long, value_name = "KEY")]
+    pub(super) project: Option<String>,
+    /// Use this theme for this run only: light, dark or system. The saved choice does not change.
+    #[arg(long, value_name = "THEME", value_parser = parse_theme)]
+    pub(super) theme: Option<ThemeChoice>,
+    /// Scroll the first column for 3 s after the first frame, then print the frame intervals (performance tests).
+    #[arg(long, hide = true)]
+    pub(super) bench_scroll: bool,
+    /// Print the time of each change of the database and of the reload that follows (performance tests).
+    #[arg(long, hide = true)]
+    pub(super) bench_poll: bool,
+    #[command(subcommand)]
+    pub(super) command: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+pub(super) enum Cmd {
+    /// Check the data, git, the agent CLIs and the projects. It changes nothing.
+    Doctor,
+    /// Run the MCP server on stdio (agents start this).
+    Mcp,
+    /// Add a task.
+    Add {
+        title: String,
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// Comma-separated tags.
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+        /// P0 (highest) to P3.
+        #[arg(long)]
+        priority: Option<String>,
+        /// backlog, todo (default), review, done, archived.
+        #[arg(long)]
+        status: Option<String>,
+        /// Comma-separated task IDs this task waits on.
+        #[arg(long, value_delimiter = ',')]
+        waits_on: Vec<String>,
+        /// Only a human can take this task.
+        #[arg(long)]
+        human: bool,
+        /// The parent task, for example api#3. The new task is a subtask of it.
+        #[arg(long)]
+        parent: Option<String>,
+        /// Description (markdown).
+        #[arg(short, long, default_value = "")]
+        description: String,
+    },
+    /// Manage projects.
+    Project {
+        #[command(subcommand)]
+        command: ProjectCmd,
+    },
+    /// List tasks, one line each.
+    List {
+        /// Search query. Default: is:open.
+        query: Option<String>,
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long, conflicts_with = "all")]
+        project: Option<String>,
+        /// List tasks from all active projects.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Print the time, the tokens and the cost of the agents of a project.
+    Costs {
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// Only the last N days, with today. Default: all the time.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..=36500))]
+        days: Option<i64>,
+    },
+    /// Move a task to another status.
+    Move {
+        /// Task ID, for example api#12.
+        id: String,
+        /// backlog, todo, doing, awaiting_human, review, done, archived.
+        status: String,
+        /// Comment added in the same change.
+        #[arg(short, long)]
+        comment: Option<String>,
+    },
+    /// Send the code of a task for the review, from the repository in the current folder.
+    Code {
+        /// Task ID, for example api#12.
+        id: String,
+        /// Only these commits (SHAs), also on a branch with other work.
+        #[arg(long, num_args = 1.., conflicts_with = "branch", required_unless_present = "branch")]
+        commits: Vec<String>,
+        /// A branch whose commits after --base are the work of the task.
+        #[arg(long, requires = "base")]
+        branch: Option<String>,
+        /// The base of --branch, for example main.
+        #[arg(long, requires = "branch")]
+        base: Option<String>,
+    },
+    /// Add a comment to a task.
+    Comment {
+        /// Task ID, for example api#12.
+        id: String,
+        /// Comment text. Use `-` to read the text from stdin.
+        text: String,
+    },
+    /// Add a line to the work log of a task.
+    Log {
+        /// Task ID, for example api#12.
+        id: String,
+        /// Log text. Use `-` to read the text from stdin.
+        text: String,
+    },
+    /// Move a task to done.
+    Done {
+        /// Task ID, for example api#12.
+        id: String,
+    },
+    /// Print one event per line as the board changes.
+    Watch {
+        /// Project key. Default: all projects.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// Print one JSON object per line.
+        #[arg(long)]
+        json: bool,
+        /// Add the task line after each task event.
+        #[arg(long)]
+        task: bool,
+        /// Only print events of this kind, for example task.moved.
+        #[arg(long)]
+        kind: Option<String>,
+    },
+    /// Open the dialog of a task in the board GUI. Starts the GUI when it is not running.
+    Open {
+        /// Task ID, for example api#12.
+        id: String,
+    },
+    /// Register the kartaro MCP server in the agent CLIs found on this machine.
+    Connect,
+    /// Print all tasks as JSON (default) or markdown.
+    Export {
+        #[arg(long, conflicts_with = "json")]
+        md: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Put a backup in the database. Without a name, list the backups.
+    Restore {
+        /// The name of a backup, for example kartaro-2026-12-21.
+        name: Option<String>,
+    },
+    /// Start the headless agents of the workflows and the schedules. Runs until Ctrl+C.
+    Work {
+        /// Project key. Default: all projects.
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// The process of one run of the workflow. Kartaro starts it.
+    #[command(hide = true)]
+    RunExec { id: i64 },
+    /// The process of one agent of a schedule. Kartaro starts it.
+    #[command(hide = true)]
+    ScheduleExec { id: i64 },
+    /// Saves the end of a conversation of "Run agent". The script of the run calls it.
+    #[command(hide = true)]
+    SessionEnd { id: i64 },
+    /// Developer tools.
+    #[command(hide = true)]
+    Dev {
+        #[command(subcommand)]
+        command: DevCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum ProjectCmd {
+    /// Create a project and link the current repo to it.
+    Add {
+        key: String,
+        #[arg(long, default_value = "")]
+        name: String,
+        /// Do not link the current directory.
+        #[arg(long)]
+        no_link: bool,
+    },
+    /// Link the current repo (or a remote URL) to a project.
+    Link { key: String, remote: Option<String> },
+    /// List projects.
+    List,
+    /// Let agents move tasks to done/archived in a project (on/off).
+    AgentsCanFinish { key: String, value: OnOff },
+    /// Change the name of a project. The key does not change.
+    Rename { key: String, name: String },
+    /// Set the check that an agent move to review must pass. An empty command removes it.
+    Check {
+        key: String,
+        /// The shell command, for example "make check". It runs in the folder of the agent.
+        command: String,
+        /// The time limit, in seconds.
+        #[arg(long, default_value_t = 300)]
+        timeout: i64,
+    },
+    /// Archive or unarchive a project (on/off). The tasks stay.
+    Archive { key: String, value: OnOff },
+    /// Delete a project. It needs no tasks, unless --force is given.
+    Delete {
+        key: String,
+        /// Delete the tasks of the project too.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(super) enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+pub(super) enum DevCmd {
+    /// Create a `seed` project with N tasks, for performance tests.
+    Seed { count: usize },
+}

@@ -132,7 +132,7 @@ See [pending.md](pending.md) for the current numbers.
 
 ## Add an MCP tool
 
-1. Add the method to `Service` in `crates/core/src/service.rs`, with the rules and an event.
+1. Add the method to `Service` in `crates/core/src/service.rs` or the `service_*.rs` of its area, with the rules and an event.
 2. Add a test in `crates/core/tests/service.rs`.
-3. Add the tool in `crates/mcp/src/lib.rs` with `#[tool(description = "...")]`. Give it an `output_schema`. Return a `Reply` with a short text (`format.rs`) and the same data (`output.rs`).
+3. Add the arguments in `crates/mcp/src/args.rs` and the tool in `crates/mcp/src/lib.rs` with `#[tool(description = "...")]`. Give it an `output_schema`. Return a `Reply` with a short text (`format.rs`) and the same data (`output.rs`).
 4. Add the tool to [mcp.md](mcp.md).

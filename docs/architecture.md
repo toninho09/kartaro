@@ -20,10 +20,10 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 
 | File | Content |
 |---|---|
-| `crates/core/src/model.rs` | `Status`, `Actor`, `Project`, `Task`, `Comment`, `Event`, `NewTask`, `TaskUpdate`, ID and date helpers. |
+| `crates/core/src/model.rs` | `Status`, `Actor`, `Project`, `Task`, `Comment`, `Event`, `NewTask`, `TaskUpdate`, ID helpers. `model/`: `question.rs`, `code.rs`, `activity.rs`, `time.rs` (dates). |
 | `crates/core/src/db.rs` | Data folder, connection, PRAGMAs, migrations. |
 | `crates/core/src/backup.rs` | Daily copies of the database and the restore (A-22). |
-| `crates/core/src/service.rs` | `Service`: all reads and writes. This file has the tasks. |
+| `crates/core/src/service.rs` | `Service`: all reads and writes. This file has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. |
 | `crates/core/src/service_project.rs`, `service_question.rs`, `service_attachment.rs`, `service_code.rs`, `service_comment.rs`, `service_event.rs` | The other parts of the board: projects, questions, attachments, code rounds, comments and work log, events. |
 | `crates/core/src/journal.rs` | The service log (A-29). |
 | `crates/core/src/workflow.rs`, `service_workflow.rs` | Types and rules of the workflow (P-32). |
@@ -35,7 +35,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/merge_check.rs` | The check of the merged code before a merge (P-42). |
 | `crates/core/src/usage.rs` | The tokens and the cost from the files of the CLIs (P-40). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
-| `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow, git worktrees (P-33). |
+| `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow (`dispatch/`: `exec.rs` is the process of one run, `logs.rs`, `process.rs`), git worktrees (P-33). |
 | `crates/core/src/platform/` | All the code that depends on the operating system: processes, shell, scripts, socket, terminal apps, inotify (A-27). |
 | `crates/core/src/gui_client.rs` | One request to the GUI that runs. The CLI, the MCP server and a second GUI use it. |
 | `crates/core/src/filter.rs` | Search parser to SQL `WHERE` with parameters. |
@@ -144,7 +144,7 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 
 ## Config file
 
-`config.toml` is in the data folder (`~/.kartaro/` or `$KARTARO_HOME`). Code: `crates/core/src/config.rs`.
+`config.toml` is in the data folder (`~/.kartaro/` or `$KARTARO_HOME`). Code: `crates/core/src/config.rs`, `config/gui.rs` (the `[gui]` section), `config/agents.rs` (the agent CLIs).
 
 ```toml
 log_level = "debug"                             # the least important level in the service log: error, warn, info or debug (A-29)

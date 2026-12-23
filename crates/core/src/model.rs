@@ -6,6 +6,22 @@ use std::fmt;
 use crate::Error;
 use crate::workflow::AgentChoice;
 
+mod activity;
+mod code;
+mod question;
+mod time;
+
+pub use activity::{ActivityItem, Event, TaskChange, WorkLogEntry};
+pub use code::{
+    CodeChange, CodeCommit, CodeFile, CodeImage, CodePatches, CodeRound, CodeSnapshot, CodeSpec, LineNote, LineRef,
+    MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES, MAX_NOTE_LINES, MAX_NOTES, Side,
+};
+pub use question::{
+    Answer, MAX_HEADER_CHARS, MAX_OPTIONS, MAX_QUESTIONS, Question, QuestionOption, answer_of, answer_text,
+    check_answers, check_questions, open_question, question_of,
+};
+pub use time::{age, civil_time, now, parse_date};
+
 /// The fixed columns of a board, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -352,152 +368,6 @@ impl Comment {
     }
 }
 
-/// The answer of the question comment `question_id`: the first `answer` comment after it
-/// and before the next question comment.
-pub fn answer_of(comments: &[Comment], question_id: i64) -> Option<&Comment> {
-    let index = comments.iter().position(|c| c.id == question_id)?;
-    let rest = &comments[index + 1..];
-    let end = rest.iter().position(|c| c.kind == CommentKind::Question).unwrap_or(rest.len());
-    rest[..end].iter().find(|c| c.kind == CommentKind::Answer)
-}
-
-/// The question comment that the answer comment `answer_id` answers.
-/// It is the nearest question comment before it whose answer is this comment.
-pub fn question_of(comments: &[Comment], answer_id: i64) -> Option<&Comment> {
-    let index = comments.iter().position(|c| c.id == answer_id)?;
-    comments[..index]
-        .iter()
-        .rev()
-        .find(|q| q.kind == CommentKind::Question && answer_of(comments, q.id).map(|a| a.id) == Some(answer_id))
-}
-
-/// The question of `comments` that waits for an answer, when the task has the status `status`.
-/// It is the last `question` comment, with no `answer` comment after it, and with at least one question.
-pub fn open_question(status: Status, comments: &[Comment]) -> Option<&Comment> {
-    if status != Status::AwaitingHuman {
-        return None;
-    }
-    let last = comments.iter().rposition(|c| c.kind == CommentKind::Question)?;
-    if answer_of(comments, comments[last].id).is_some() {
-        return None;
-    }
-    let c = &comments[last];
-    (!c.questions.is_empty()).then_some(c)
-}
-
-/// Maximum questions in one `ask_human` call.
-pub const MAX_QUESTIONS: usize = 4;
-/// Maximum options in one question.
-pub const MAX_OPTIONS: usize = 4;
-/// Maximum characters in a question header.
-pub const MAX_HEADER_CHARS: usize = 12;
-
-/// A question of an agent to the human, like the question tool of agent harnesses.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Question {
-    /// A short label, for example "Auth". Can be empty.
-    #[serde(default)]
-    pub header: String,
-    pub question: String,
-    /// The choices. The human can always type another answer.
-    #[serde(default)]
-    pub options: Vec<QuestionOption>,
-    /// The human can select more than one option.
-    #[serde(default)]
-    pub multi_select: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct QuestionOption {
-    pub label: String,
-    #[serde(default)]
-    pub description: String,
-}
-
-/// The human answer to one question.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Answer {
-    /// The labels of the selected options.
-    #[serde(default)]
-    pub selected: Vec<String>,
-    /// Free text: the "Other" answer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub other: Option<String>,
-}
-
-/// Checks the questions of an `ask_human` call.
-pub fn check_questions(questions: &[Question]) -> Result<(), Error> {
-    if questions.is_empty() || questions.len() > MAX_QUESTIONS {
-        return Err(Error::Invalid(format!("ask 1 to {MAX_QUESTIONS} questions")));
-    }
-    for (i, q) in questions.iter().enumerate() {
-        let n = i + 1;
-        if q.question.trim().is_empty() {
-            return Err(Error::Invalid(format!("question {n} is empty")));
-        }
-        if q.header.trim().chars().count() > MAX_HEADER_CHARS {
-            return Err(Error::Invalid(format!("header of question {n} is longer than {MAX_HEADER_CHARS} characters")));
-        }
-        if q.options.len() > MAX_OPTIONS {
-            return Err(Error::Invalid(format!("question {n} has more than {MAX_OPTIONS} options")));
-        }
-        for (j, o) in q.options.iter().enumerate() {
-            if o.label.trim().is_empty() {
-                return Err(Error::Invalid(format!("question {n} has an empty option label")));
-            }
-            if q.options[..j].iter().any(|p| p.label.trim() == o.label.trim()) {
-                return Err(Error::Invalid(format!("question {n} has the option '{}' two times", o.label.trim())));
-            }
-        }
-        if q.multi_select && q.options.len() < 2 {
-            return Err(Error::Invalid(format!("question {n} is multi_select and needs 2 or more options")));
-        }
-    }
-    Ok(())
-}
-
-/// Checks the answers against the questions. Returns the answers with trimmed text.
-pub fn check_answers(questions: &[Question], answers: &[Answer]) -> Result<Vec<Answer>, Error> {
-    if answers.len() != questions.len() {
-        return Err(Error::Invalid(format!("give {} answers, one for each question", questions.len())));
-    }
-    let mut out = Vec::with_capacity(answers.len());
-    for (i, (q, a)) in questions.iter().zip(answers).enumerate() {
-        let n = i + 1;
-        for label in &a.selected {
-            if !q.options.iter().any(|o| o.label == *label) {
-                return Err(Error::Invalid(format!("question {n} has no option '{label}'")));
-            }
-        }
-        if !q.multi_select && a.selected.len() > 1 {
-            return Err(Error::Invalid(format!("question {n} accepts only one option")));
-        }
-        let other = a.other.as_deref().map(str::trim).filter(|o| !o.is_empty()).map(str::to_string);
-        if a.selected.is_empty() && other.is_none() {
-            return Err(Error::Invalid(format!("answer question {n}: select an option or type an answer")));
-        }
-        out.push(Answer { selected: a.selected.clone(), other });
-    }
-    Ok(out)
-}
-
-/// The readable text of the answers, one line for each question: `Header: label1, label2; other text`.
-pub fn answer_text(questions: &[Question], answers: &[Answer]) -> String {
-    let mut lines = Vec::with_capacity(answers.len());
-    for (q, a) in questions.iter().zip(answers) {
-        let mut value = a.selected.join(", ");
-        if let Some(other) = &a.other {
-            if !value.is_empty() {
-                value.push_str("; ");
-            }
-            value.push_str(other);
-        }
-        let label = if q.header.trim().is_empty() { q.question.trim() } else { q.header.trim() };
-        lines.push(if questions.len() == 1 { value } else { format!("{label}: {value}") });
-    }
-    lines.join("\n")
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct TaskDetail {
     #[serde(flatten)]
@@ -551,196 +421,8 @@ pub struct Attachment {
     pub created_at: i64,
 }
 
-/// What an agent gives for the code of a task (M-21).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CodeSpec {
-    /// Only these commits, also on a branch with other work.
-    Commits(Vec<String>),
-    /// The commits of `branch` after `base`.
-    Branch { branch: String, base: String },
-}
-
-/// One changed file of a code round.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodeFile {
-    pub path: String,
-    /// The old path of a renamed file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_path: Option<String>,
-    pub added: u32,
-    pub removed: u32,
-    /// `false` when the patch does not hold the file: a binary file, a large file, a lock file,
-    /// or a file after the size limit of the round.
-    pub shown: bool,
-    /// The file name of the copy of an image in the `files/` directory (M-22). `None` for a file
-    /// that is not an image, and for an image past a limit of the round.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image: Option<String>,
-}
-
-/// The bytes of an image file of a code round. The service writes the copy to `files/`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CodeImage {
-    pub path: String,
-    pub bytes: Vec<u8>,
-}
-
-/// One commit of a code round.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CodeCommit {
-    pub sha: String,
-    pub subject: String,
-    pub author: String,
-    pub committed_at: i64,
-}
-
-/// The code that `repo::snapshot` reads from a repository.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CodeSnapshot {
-    pub branch: Option<String>,
-    pub base: Option<String>,
-    /// The commits, oldest first, each with its patch.
-    pub commits: Vec<(CodeCommit, String)>,
-    pub files: Vec<CodeFile>,
-    /// The patch of all the commits together. `None` when the commits are not one chain.
-    pub patch: Option<String>,
-    /// The images of the round, in the order of `files`.
-    pub images: Vec<CodeImage>,
-    /// The commits before and at the end of the code. `None` when the commits are not one chain.
-    pub range: Option<(String, String)>,
-    /// The changes since the last round (`repo::since`). `None`: not known.
-    pub since: Option<String>,
-}
-
-impl CodeSnapshot {
-    /// The added and removed lines of all the files.
-    pub fn stat(&self) -> (u32, u32) {
-        self.files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed))
-    }
-}
-
-/// The code change of an update.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(clippy::large_enum_variant, reason = "an update has one value and does not live long")]
-pub enum CodeChange {
-    /// Add this snapshot as the next round.
-    Round(CodeSnapshot),
-    /// No code: the move to `review` skips the code rule.
-    None,
-}
-
-/// One code round of a task: the code that one send gave (M-21).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CodeRound {
-    #[serde(skip)]
-    pub id: i64,
-    /// 1 for the first round of the task.
-    pub round: i64,
-    pub author: String,
-    pub author_kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base: Option<String>,
-    pub commits: Vec<CodeCommit>,
-    pub files: Vec<CodeFile>,
-    pub added: u32,
-    pub removed: u32,
-    /// `true` when the round has one patch of all the commits together.
-    #[serde(skip)]
-    pub combined: bool,
-    /// `true` when Kartaro knows the changes since the last round (P-58).
-    #[serde(skip)]
-    pub since: bool,
-    pub created_at: i64,
-    /// The seconds of the check that passed before the move to review (P-29). `None` = no check.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub check_secs: Option<u32>,
-}
-
-/// The patches of one code round, for the diff view.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CodePatches {
-    /// The patch of all the commits together. `None` when the commits are not one chain.
-    pub combined: Option<String>,
-    /// The patch of each commit, in the order of `CodeRound::commits`.
-    pub commits: Vec<String>,
-    /// The changes since the last round, without the changes that a rebase brought (P-58).
-    pub since: Option<String>,
-}
-
-/// The side of a diff line: the old file or the new file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Side {
-    Old,
-    New,
-}
-
-impl Side {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Side::Old => "old",
-            Side::New => "new",
-        }
-    }
-
-    pub fn parse(s: &str) -> Side {
-        if s == "old" { Side::Old } else { Side::New }
-    }
-}
-
-/// The code lines of a line note: one line, or a range from `start` to `line`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
-pub struct LineRef {
-    #[serde(skip)]
-    pub round_id: i64,
-    /// The number of the round. A write ignores it and reads it from `round_id`.
-    pub round: i64,
-    pub path: String,
-    /// The first line of the range. It is `line` for a note on one line.
-    pub start: u32,
-    pub start_side: Side,
-    /// The last line. The note shows under it.
-    pub line: u32,
-    pub side: Side,
-    /// The text of the code lines, one line for each code line.
-    pub code: String,
-}
-
-impl LineRef {
-    /// `true` when the note is on more than one code line.
-    pub fn is_range(&self) -> bool {
-        self.start != self.line || self.start_side != self.side
-    }
-
-    /// The lines of the note: `42` for one line, `10-14` for a range.
-    pub fn lines(&self) -> String {
-        if self.is_range() { format!("{}-{}", self.start, self.line) } else { self.line.to_string() }
-    }
-}
-
-/// A note on one code line, before it is saved.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LineNote {
-    pub at: LineRef,
-    pub body: String,
-}
-
-/// The limit of the line notes in one update.
-pub const MAX_NOTES: usize = 200;
-
-/// The limit of the code lines that one line note quotes.
-pub const MAX_NOTE_LINES: usize = 50;
-
 /// The maximum size of one attachment: 10 MB.
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
-
-/// The maximum size of one image of a code round: 5 MB (M-22).
-pub const MAX_CODE_IMAGE_BYTES: usize = 5 * 1024 * 1024;
-
-/// The maximum size of all the images of one code round: 20 MB (M-22).
-pub const MAX_CODE_ROUND_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
 /// A short text for a file size, for example `120 KB` or `2.5 MB`.
 pub fn size_text(size: i64) -> String {
@@ -753,97 +435,11 @@ pub fn size_text(size: i64) -> String {
     }
 }
 
-/// One line of the work log of a task. The lines are append-only.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct WorkLogEntry {
-    pub id: i64,
-    pub author_kind: String,
-    pub author: String,
-    pub body: String,
-    pub created_at: i64,
-}
-
-/// One change of a task from `update_task`: status, priority, tags, owner or title.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct TaskChange {
-    pub field: String,
-    pub old_value: String,
-    pub new_value: String,
-    pub actor_kind: String,
-    pub actor_name: String,
-    pub created_at: i64,
-}
-
-/// One item of the activity of the agents (G-44).
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ActivityItem {
-    /// `moved`, `changed`, `comment`, `question` or `answer`.
-    pub kind: String,
-    pub reference: String,
-    pub project: String,
-    pub title: String,
-    pub author: String,
-    /// The field for `moved` and `changed`.
-    pub field: String,
-    pub old_value: String,
-    pub new_value: String,
-    /// The current status of the task.
-    pub status: Status,
-    pub created_at: i64,
-}
-
-impl ActivityItem {
-    /// One line without the age, for example `pi moved api#12 Todo→Doing` (G-44).
-    pub fn text(&self) -> String {
-        let status = |s: &str| Status::parse(s).map_or_else(|_| s.to_string(), |s| s.label().to_string());
-        match self.kind.as_str() {
-            "moved" => format!(
-                "{} moved {} {}→{}",
-                self.author,
-                self.reference,
-                status(&self.old_value),
-                status(&self.new_value)
-            ),
-            "changed" => format!("{} changed {} on {}", self.author, self.field, self.reference),
-            "question" => format!("{} asks you on {}", self.author, self.reference),
-            "answer" => format!("{} answered on {}", self.author, self.reference),
-            _ => format!("{} commented on {}", self.author, self.reference),
-        }
-    }
-}
-
-impl TaskChange {
-    /// One line, for example `status todo→doing by claude · 2h ago`. A change with no old value
-    /// shows only the new value, for example `code round 2 by claude · 1m ago`.
-    pub fn line(&self, now: i64) -> String {
-        let value = if self.old_value.is_empty() {
-            self.new_value.clone()
-        } else {
-            format!("{}→{}", self.old_value, self.new_value)
-        };
-        format!("{} {value} by {} · {} ago", self.field, self.actor_name, age(self.created_at, now))
-    }
-}
-
 /// A task that waits on another task: its visible ID and its status.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Blocked {
     pub reference: String,
     pub status: Status,
-}
-
-/// A change record. The GUI and `wait_for_decision` follow this feed.
-#[derive(Clone, Debug, Serialize)]
-pub struct Event {
-    pub seq: i64,
-    pub kind: String,
-    pub project_id: Option<i64>,
-    pub task_id: Option<i64>,
-    pub created_at: i64,
-    #[serde(skip)]
-    pub human_move: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_key: Option<String>,
 }
 
 /// The part of a task that the comparison of two board states uses (`Service::open_task_states`).
@@ -943,69 +539,6 @@ pub fn parse_reference(s: &str) -> Result<(&str, i64), Error> {
         return Err(bad());
     }
     Ok((key, num))
-}
-
-/// Returns the unix time in seconds.
-pub fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
-}
-
-/// Converts `YYYY-MM-DD` to unix seconds at 00:00 UTC.
-pub fn parse_date(s: &str) -> Option<i64> {
-    let mut parts = s.split('-');
-    let y: i64 = parts.next()?.parse().ok()?;
-    let m: i64 = parts.next()?.parse().ok()?;
-    let d: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=9999).contains(&y) {
-        return None;
-    }
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let max_day = match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
-    };
-    if !(1..=max_day).contains(&d) {
-        return None;
-    }
-    // Days from civil date (Howard Hinnant's algorithm).
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some((era * 146_097 + doe - 719_468) * 86_400)
-}
-
-/// Converts unix seconds to the UTC civil date and time: `(year, month, day, hour, minute, second)`.
-pub fn civil_time(ts: i64) -> (i64, i64, i64, i64, i64, i64) {
-    let days = ts.div_euclid(86_400);
-    let secs = ts.rem_euclid(86_400);
-    // Civil date from days (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day, secs / 3_600, (secs % 3_600) / 60, secs % 60)
-}
-
-/// Short relative age, for example `5m`, `3h`, `2d`.
-pub fn age(ts: i64, now: i64) -> String {
-    let s = (now - ts).max(0);
-    match s {
-        0..60 => format!("{s}s"),
-        60..3600 => format!("{}m", s / 60),
-        3600..86_400 => format!("{}h", s / 3600),
-        _ => format!("{}d", s / 86_400),
-    }
 }
 
 /// A project key made from a project name: lowercase ASCII words joined with `-`.

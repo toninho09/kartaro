@@ -39,20 +39,21 @@ All the text that you read stays in your context. Find the place first, then rea
 
 | Path | Content |
 |---|---|
-| `crates/core/src/service.rs` | All reads, writes and business rules. Start here: it has the tasks. `service_{project,question,attachment,code,comment,event}.rs` have the other parts of the board. |
+| `crates/core/src/service.rs` | All reads, writes and business rules. Start here: it has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. `service_{project,question,attachment,code,comment,event}.rs` have the other parts of the board. |
 | `crates/core/src/journal.rs` | The service log: errors, warnings and operations. |
-| `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. |
+| `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. `model/`: questions, code rounds, activity, dates. |
 | `crates/core/src/db.rs` | Schema and migrations. |
 | `crates/core/src/backup.rs` | Daily copies of the database, restore. |
-| `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents, `worktree.rs` makes the worktrees. |
+| `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents (`dispatch/exec.rs` is the process of one run), `worktree.rs` makes the worktrees. |
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
-| `crates/mcp/src/lib.rs` | MCP tools. `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
-| `crates/gui/src/app.rs` | GUI state, start, navigation and the main render. |
+| `crates/mcp/src/lib.rs` | MCP tools. `args.rs` has their arguments, `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
+| `crates/gui/src/app.rs` | GUI state and the main render. `app/start.rs` makes the state, `navigation.rs` moves between the views, `keys.rs` has the shortcuts, `widgets.rs` the small shared elements. |
 | `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
 | `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `answer_window` (small window of the menu bar item). |
+| `crates/gui/src/app/{detail,board}/` | Parts of the task dialog (`agent`, `attachments`, `new_card`, `fields`, `menus`, `text`) and of the board (`card`, `column`, `lanes`). |
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
-| `crates/core/src/config.rs` | `config.toml` (the theme). `prompts.rs` has the default prompts. |
-| `crates/cli/src/main.rs` | CLI commands. |
+| `crates/core/src/config.rs` | `config.toml`. `config/gui.rs` has the `[gui]` section, `config/agents.rs` the agent CLIs. `prompts.rs` has the default prompts. |
+| `crates/cli/src/main.rs` | CLI commands. `args.rs` has their arguments, `watch.rs` has `kartaro watch`. |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Plan with an agent: the draft of the cards. |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |
 | `crates/core/src/models.rs` | The models and the profiles that the agent CLIs know. |
@@ -66,6 +67,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
 | `crates/core/src/gui_client.rs` | One request to the GUI socket. |
 | `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. |
+| `<file>/tests.rs`, `crates/*/tests/` | Unit tests of a file with many tests (else they are at its end), integration tests. |
 | `docs/` | Documentation. `gui.md` and `business-rules.md` are indexes of the files in `docs/gui/` and `docs/business-rules/`. `docs/pending.md` lists open work. |
 | `docs/decisions/` | Decisions with dates, by group. |
 

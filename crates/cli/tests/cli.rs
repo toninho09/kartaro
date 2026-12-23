@@ -501,6 +501,8 @@ fn work_runs_the_agent_of_a_schedule() {
 #[test]
 fn doctor_changes_no_file_and_fails_on_an_error() {
     let home = Home::new("doctor");
+    // A new home has no error.
+    assert!(home.ok(&["doctor"]).contains("0 errors"));
     std::fs::write(home.dir.join("config.toml"), "not toml").unwrap();
     let out = home.run(&["doctor"]);
     assert_eq!(out.status.code(), Some(1));
@@ -626,6 +628,36 @@ fn open_sends_the_card_to_the_board() {
     });
     home.ok(&["open", "api#1"]);
     assert_eq!(board.join().unwrap(), "open api#1\n");
+}
+
+#[test]
+fn an_empty_kartaro_home_gives_the_folder_in_the_user_home() {
+    let home = Home::new("user-home");
+    let out = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["project", "add", "api", "--no-link"])
+        .env("KARTARO_HOME", "")
+        .env("HOME", &home.dir)
+        .env("USERPROFILE", &home.dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(home.dir.join(".kartaro/kartaro.db").exists());
+}
+
+#[test]
+fn open_gives_an_error_when_the_board_does_not_start() {
+    let home = Home::new("open-no-gui");
+    // Kartaro starts the AppImage as the board. Here it is `git`, which ends immediately and opens no window.
+    let exe = kartaro_core::platform::real_path(Path::new(env!("CARGO_BIN_EXE_kartaro"))).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["open", "api#1"])
+        .env("KARTARO_HOME", &home.dir)
+        .env("APPDIR", exe.parent().unwrap())
+        .env("APPIMAGE", "git")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out.stderr).contains("cannot reach the kartaro gui"), "{}", text(&out.stderr));
 }
 
 #[test]
