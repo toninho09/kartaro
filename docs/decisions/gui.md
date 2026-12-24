@@ -1014,3 +1014,10 @@
 - **Decision**: In Settings → Agents → "Run agent", only the connected agents and the custom agent have a check at the start. The choice of the user is stronger: `hidden_agents` and `shown_agents` save it. A saved default agent stays. This changes the default of G-104.
 - **Reason**: Request of the human (2026-12-23). An agent that is not connected has no tools of the board.
 - **Consequence**: An installed agent that is not connected goes away from the menus until "Connect" or a check. A workflow rule that uses it continues to use it.
+
+## G-157 — "Plan with agent" is the button of the header
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The split button of the header opens the goal dialog of the plan. Its arrow opens a menu with "New card". This changes the order of G-143.
+- **Reason**: Request of the human (2026-12-24).
+- **Consequence**: A new card from the header needs two clicks. `n` and the "+" of a column still open the New card dialog directly.

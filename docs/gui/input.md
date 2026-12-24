@@ -16,7 +16,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Show the views | Sidebar "Waiting for me" or "My tasks"; the palette has "Go to Waiting for me" and "Go to My tasks". |
 | Change the "My tasks" query | Settings → "My tasks" query field, then "Save". |
 | Set the Quick add shortcut | Settings → "Quick add" shortcut field, then "Save". |
-| Add a card | "+" on a column or "New card": the New card dialog. |
+| Add a card | "+" on a column, or "New card" in the menu of the arrow beside "Plan with agent": the New card dialog. |
 | Open a task | Click the card (a plain click also clears the selection). |
 | See the activity of the agents | Bell in the header, to the right of `⌘K`. |
 | Select several cards | Cmd-click a card to add or remove it. Shift-click a card selects the range in the column from the cursor. Press `x` to add or remove the focused card. `Esc` or "×" in the selection bar clears the selection. |
@@ -40,7 +40,7 @@ Cmd-click a card to add or remove it from the batch selection. Shift-click a car
 
 ![Selection bar](../images/select-light.png)
 
-A selected card has a blue border and a check mark. While there is a selection, the header shows the selection bar: "N selected", "Move to" (status menu), "Tag", "Priority" (None, P0–P3), "Delete" and "×". The search box and "New card" hide while the selection is active.
+A selected card has a blue border and a check mark. While there is a selection, the header shows the selection bar: "N selected", "Move to" (status menu), "Tag", "Priority" (None, P0–P3), "Delete" and "×". The search box and "Plan with agent" hide while the selection is active.
 
 - **Move to** moves all selected cards to the end of the column of the status. A drag of a selected card moves all selected cards as one block to the drop place, in board order. The drop clears the selection.
 - **Tag** opens a dialog with one tag field and "Add tag" / "Remove tag". It adds the tag to or removes the tag from all selected cards. Each card is one `Service::toggle_tag` transaction, so an edit of the tags of an agent at the same time is not lost. The input stays plain text.

@@ -54,6 +54,9 @@ impl KartaroApp {
     }
 
     fn render_plan_goal(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let Some(form) = &self.goal_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
         let note = "The agent opens in Kartaro, reads the repository of the project and can ask you questions. \
@@ -85,6 +88,13 @@ impl KartaroApp {
                     ),
             )
             .into_any_element()
+    }
+
+    /// Puts the focus back in the goal field.
+    pub(in crate::app) fn focus_plan_goal(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(form) = &self.goal_form {
+            form.goal.update(cx, |s, cx| s.focus(window, cx));
+        }
     }
 
     /// `true` when the goal dialog has text.

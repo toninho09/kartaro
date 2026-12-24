@@ -46,7 +46,7 @@ The right panel has tabs (G-90): `Code` (when the task has a code round), then o
 
 ## New card dialog
 
-Open it with "+" on a column (that status), "New card" in the header, `n`, or the palette (status `todo`). It needs a project board.
+Open it with "+" on a column (that status), "New card" in the menu of the arrow beside "Plan with agent" in the header (G-157), `n`, or the palette (status `todo`). It needs a project board.
 
 - The same fields as the task dialog: title, description, Status, Priority, Human only, Tags, Waits on.
 - The title is required. An error shows in the dialog.

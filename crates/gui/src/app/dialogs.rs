@@ -322,6 +322,8 @@ impl KartaroApp {
             self.title_input.update(cx, |s, cx| s.focus(window, cx));
         } else if let Some((name, _)) = self.project_form.clone() {
             name.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            self.focus_plan_goal(window, cx);
         }
         cx.notify();
     }

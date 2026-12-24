@@ -119,7 +119,7 @@ The name of the agent is the `clientInfo.name` of the MCP handshake, for example
 6. Turn on "Human only" for the tasks that are yours. An agent gets `<id> is for humans only`.
 7. Add the steps as a checklist. The card shows the count, for example `2/5`.
 8. Split a large task into subtasks: "Add subtask" in the task dialog, `--parent api#3` in `kartaro add`, or `parent` in `create_task`. The parent waits until all its subtasks are finished. The card of the parent shows the count, for example `1/3`. Delete of the parent deletes the subtasks.
-9. Make the card: `n`, the "+" of a column, "New card" in the header, or Quick add (status `backlog`). You can use any status. Agents create tasks only in `Backlog` or `Todo`.
+9. Make the card: `n`, the "+" of a column, "New card" in the menu of the arrow beside "Plan with agent" in the header, or Quick add (status `backlog`). You can use any status. Agents create tasks only in `Backlog` or `Todo`.
 
 From a terminal:
 
@@ -143,7 +143,7 @@ The sidebar shows the state of each terminal: a green icon while it works, a mut
 
 ### Let an agent write the cards
 
-1. Click the arrow beside "New card" in the header, or right click the project. Then click "Plan with agent…". Write the goal and select the agent.
+1. Click "Plan with agent" in the header, or right click the project and click "Plan with agent…". Write the goal and select the agent.
 2. Answer its questions in the terminal. The agent needs the Kartaro tools (section 3).
 3. The draft shows in stages. The cards of one stage can run at the same time. Select a card to read it. Edit it, clear its checkbox to leave it out, or add a card. Your changes save themselves.
 4. To get a better draft, write a comment on a card or on the plan, then click "Ask for changes". The new draft shows what changed.

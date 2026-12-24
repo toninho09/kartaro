@@ -270,26 +270,26 @@ impl KartaroApp {
                     })
                     .when(can_add, |d| {
                         let weak = cx.entity().downgrade();
-                        let new_card = Button::new("new-card")
-                            .icon(IconName::Plus)
-                            .when(!self.narrow, |b| b.label("New card"))
-                            .tooltip("New card")
+                        let plan = Button::new("plan-with-agent")
+                            .icon(IconName::Bot)
+                            .when(!self.narrow, |b| b.label("Plan with agent"))
+                            .tooltip("Plan with agent")
                             .on_click(
-                                cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, None, window, cx)),
+                                cx.listener(|this, _, window, cx| this.run_cmd(super::palette::Cmd::Plan, window, cx)),
                             );
-                        // The arrow has the other ways to create cards (G-143).
+                        // The arrow has the other ways to create cards (G-157).
                         d.child(
-                            DropdownButton::new("new-card-split")
-                                .button(new_card)
+                            DropdownButton::new("plan-split")
+                                .button(plan)
                                 .primary()
                                 .small()
                                 .menu_accessibility_label("More ways to create cards")
                                 .dropdown_menu(move |menu, _, _| {
                                     let weak = weak.clone();
-                                    menu.item(PopupMenuItem::new("Plan with agent…").icon(IconName::Bot).on_click(
+                                    menu.item(PopupMenuItem::new("New card").icon(IconName::Plus).on_click(
                                         move |_, window, cx| {
                                             let _ = weak.update(cx, |this, cx| {
-                                                this.run_cmd(super::palette::Cmd::Plan, window, cx)
+                                                this.open_new_card(Status::Todo, None, window, cx)
                                             });
                                         },
                                     ))

@@ -87,7 +87,7 @@ A row has the card (a click opens it), the last output line, the rule, the agent
 
 ## Plan with an agent (P-35, G-113)
 
-`crates/gui/src/app/plan/`. "Plan with agent…" is in the menu of a project, in the menu of the arrow beside "New card" (G-143), in the palette and in the Todo column of a project with no cards. The project needs a linked folder. The dialog (`goal.rs`) asks for the goal and the agent.
+`crates/gui/src/app/plan/`. "Plan with agent…" is in the menu of a project, in the header as "Plan with agent" (G-157), in the palette and in the Todo column of a project with no cards. The project needs a linked folder. The dialog (`goal.rs`) asks for the goal and the agent.
 
 The page of the plan (`page.rs`) takes the place of the board. The page of a draft shows the number of the plan (`#14`) before the goal. It opens when the plan starts, from "Waiting for me", and from the terminal of the agent in the sidebar. The plan is in the count of "Waiting for me" until you create the cards or discard the plan.
 
