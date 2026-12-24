@@ -45,11 +45,21 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - The deletion of the branch occurs after the worktree goes away, and only when the branch has no newer commit.
 - When a card has more than one merge of the same branch, only the last merge decides the deletion of the branch. The older merges do not delete it.
 - A dependency is merged when its branch, or its saved merge commit, is in the base branch.
-- Undo does not revert a merge. A move to `done` in another way does not merge.
+- Undo does not revert a merge. A move to `done` in another way does not merge. See **Revert of a card** below.
+
+**Merge of a plan** (P-73). With worktrees, a plan with one agent (P-72) has one worktree and one branch for all its cards: `kartaro/<key>-plan<id>`.
+
+- The approval of a card moves it to `done` with no merge. The card cannot merge alone and cannot go in the merge queue: `the code of <id> merges with its plan`.
+- The plan can merge when all its cards are in `done` or `archived` and no agent works on them. Else the error is `plan <n> has <x> cards that are not finished` or `an agent still works on plan <n>`. A human merges it, or Kartaro in an automatic project (P-84). The merge has the same steps and the same check as the merge of a card.
+- `finish_plan_merge` saves the merge for each card that has code in the branch.
+- After a conflict or a failed check, the human can create a card in the plan with the reason (`add_plan_card`). The agent of the plan fixes the branch. The plan can merge when this card is finished. An archived plan gets no new card (P-82); the human can still merge its branch.
+- A card does not wait for the merge of a dependency in the same plan. A card out of the plan waits for the merge of the plan.
+- A code round needs `commits`. A round with `branch` gives `send code with commits: the branch has all the cards of the plan`.
+- The worktree and the branch stay until all the cards of the plan are finished.
 
 **Merge queue** (P-67). `crates/core/src/service_queue.rs` has the rules. `crates/core/src/dispatch/merges.rs` is the process `kartaro merge-exec <key>`.
 
-- Only a human adds and removes a card (`queue_merge`, `unqueue_merge`). The card must be able to merge.
+- A human adds and removes a card (`queue_merge`, `unqueue_merge`). The dispatcher adds a card that the reviewer approved in an automatic project (P-84): the target is the base branch, or the open branch of the repository, and the type is the last one of the project. No tool of an agent merges. The card must be able to merge.
 - The approval has the commit of the branch and the stay in `review`. When the card leaves `review`, the approval is not valid. When the branch has a new commit, the card does not merge.
 - One merge works at a time in each project, in the order of the approvals. A card with an agent at work waits, and the next card merges. The pause of the project does not stop the queue.
 - The dispatcher starts the process when a card can merge. After a crash, it starts the process again.
@@ -66,6 +76,33 @@ A card in `review` with a branch of the workflow can merge when a human approves
 | A merge of the card works already | `a merge of <id> works already` |
 | The target moved three times during the check | `<target> changed during the check; try again` |
 
+**Automatic merge of a plan** (P-84). The table `plan_merges` has the plans that wait. The same process merges them, after the cards.
+
+- A plan with one agent merges when all its cards are finished and Kartaro approved one of them.
+- The archive of a plan (P-82) stops its automatic merge. It does not come back with the plan: the human merges the branch.
+- A conflict or a failed check adds a card to the plan. After 3 such cards, the merge stops and the page of the plan shows the reason. A new card of the human starts the count again.
+- Another error, for example a commit after the last review, stops the merge. The human can merge the plan or add a card.
+
+**Revert of a card** (P-77). `crates/core/src/service_revert.rs` has the rules. `crates/core/src/revert.rs` has the git code.
+
+- A human can revert the last merge of a card in `done`. The last merge must be a merge that Kartaro made with a new commit, and the merge must not be reverted. A card with only code rounds cannot revert. A merge saved before migration 48 has `new_commit = 0` and cannot revert.
+- Only the last merge is reverted. `can_revert` gives the ID of the merge, the branch, the target, the merge commit, the count of older merges with a commit that are not reverted (`older`), and the cards that wait on the card (`dependents`). Kartaro does not move or revert the dependent cards.
+- Kartaro adds one revert commit to the target with `revert::revert`. The revert rewrites no history and does not push. With a conflict, no branch, folder or card changes. The project check command does not run.
+- The old branch `kartaro/<key>-<n>` gets the name `kartaro/<key>-<n>-reverted-<first 7 characters of the merge commit>` with `revert::set_aside`. Thus the next work of the card starts on a new branch from the base. Without this, git sees the old branch as merged and a new merge brings no code.
+- The order is: the git revert commit, the rename of the old branch, then the database. Each git step can run again after a crash. The database write is one `IMMEDIATE` transaction. After a crash, the card is either as before or has all changes: the merge is reverted, the card is in `backlog`, and it has the history line and the comment.
+- `finish_revert` checks the rules of `can_revert` again, and that the merge ID is still the last merge. It saves `revert_commit`, sets `delete_branch = 0` on all merges of the card, and adds a history line with field `revert`, old value = the branch and new value = `<target> (<short revert commit>)`. It moves the card to `backlog` with the comment when it is not empty. This also records the event and clears the owner. `last_merge` ignores reverted merges, so a dependent card waits again.
+
+| Cause | Error text |
+|---|---|
+| The card is not in `done` | `<id> is not in done` |
+| The card has an active run | `an agent still works on <id>` |
+| The card has no merge | `Kartaro did not merge <id>` |
+| The last merge has `new_commit = 0` | `the merge of <id> has no commit to revert` |
+| The last merge is reverted | `<id> is already reverted` |
+| The merge also has other cards of its plan (P-73, P-87) | `the merge of <id> also has other cards of its plan; revert it with git` |
+| An agent reverts | `agents cannot revert a card` |
+| The merge is not the last merge any more | `the last merge of <id> changed; try again` |
+
 ## 21. Plan with an agent
 
 A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/core/src/service_plan.rs` has the rules.
@@ -81,7 +118,17 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - The progress of a plan comes from its cards and is not saved (P-38). A plan is finished when all its cards are in `done` or `archived`. A deleted card does not count. A plan that was approved before 0.5.0 has no link to its cards, so it is not in the list of plans.
 - A plan has a summary: the decisions for all the cards, at most 4 KiB (P-37). The agent writes it and the human can change it. A new draft without a summary keeps the last text.
 - The approval keeps the final cards and the summary in the plan, and each card keeps its plan and its position. `get_task` shows the goal (1000 characters), the summary and the position. Cards of plans from before 0.5.0 have no plan.
+- The approval closes all terminals of the plan, and the use of the planner enters the cost of the plan (P-76).
 - A card with no description gives a warning on the page. The human can still create it.
+- Only the human archives and unarchives a plan (P-82). The human can archive an approved plan, also one with open cards. The archive moves all its cards to `archived` in the same transaction, as a move by hand does. An error leaves everything unchanged. The plan stays `approved` and has `plans.archived_at`.
+- `archived` is a finished status. Thus a card outside the plan that waits on a card of an archived plan can start. The workflow cancels a review run of a moved card. It does not stop the process of an author that already works.
+- Unarchive brings back only the plan. The cards stay in `archived`, because Kartaro does not keep their old statuses.
+- `project_plans` also returns the archived plans.
+- **A plan waits for other plans** (P-85). The table `plan_deps` has the plans that the human selected with `set_plan_waits`, for a draft or an approved plan. No agent starts a card of the plan before all those plans finish: the cards wait as with `waits_on` (rule 6).
+  - The plans are in the same project and can have any state, but not `discarded`. A plan that is not approved holds the other plan. A discarded plan leaves `plan_deps`.
+  - A plan is finished when all its cards are in `done` or `archived`. With worktrees, the workflow also waits until their code is in the base branch (rule 20).
+  - A new or reopened card in the first plan holds the other plan again. A card that works already continues.
+  - Plans, cards and subtasks cannot wait for each other in a cycle.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 
 | Cause | Error text |
@@ -92,4 +139,12 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 | The cards wait for each other | `these tasks wait in a cycle: <positions>` |
 | The decisions are too long | `summary is larger than 4 KiB` |
 | `was` does not exist in the last draft | `task <n>: was <x> is not a position in the last draft` |
-| An agent starts, changes, approves or discards a plan | `only the human can start, change, approve or discard a plan` |
+| An agent starts, changes, approves, discards, archives or unarchives a plan | `only the human can start, change, approve, discard or archive a plan` |
+| Archive a plan that is archived | `plan <n> is already archived` |
+| Archive a plan that is not approved | `plan <n> is <state>; only an approved plan can be archived` |
+| Unarchive a plan that is not archived | `plan <n> is not archived` |
+| Add a card to an archived plan, or change the plans that it waits for | `plan <n> is archived` |
+| Select a discarded plan, or change its selection | `plan <n> is discarded` |
+| A plan waits for itself | `a plan cannot wait on itself` |
+| A plan waits for a plan of another project | `plan <n> is in another project` |
+| The plans or their cards wait for each other | `plan <n> already waits on plan <m>` |

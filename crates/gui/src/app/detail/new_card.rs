@@ -41,7 +41,7 @@ impl KartaroApp {
             .child(property(Lucide::Flag, "Priority", priority, cx))
             .child(property(Lucide::User, "Human only", human.into_any_element(), cx))
             .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
-            .child(property(Lucide::Link, "Waits on", self.waits_field(&[], false, cx), cx));
+            .child(property(Lucide::Link, "Waits on", self.waits_field(None, cx), cx));
         v_flex()
             .gap_4()
             .pb_2()

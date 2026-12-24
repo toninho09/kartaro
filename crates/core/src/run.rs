@@ -43,15 +43,16 @@ pub struct Started {
 
 /// The command line: the template with the quoted prompt in place of `{prompt}`. An empty
 /// prompt (the agent of a project, G-91) removes `{prompt}` and the flag in front of it, for
-/// example `gemini -i {prompt}` becomes `gemini`.
+/// example `gemini -i {prompt}` becomes `gemini`. The option that skips the permissions stays (P-79).
 pub fn command_line(template: &str, prompt: &str) -> String {
     if !prompt.is_empty() {
         return template.replace("{prompt}", &quote(prompt));
     }
     let mut words: Vec<&str> = Vec::new();
+    let bin = template.split_whitespace().next().and_then(|w| Path::new(w).file_name()?.to_str()).unwrap_or_default();
     for word in template.split_whitespace() {
         if word == "{prompt}" {
-            if words.last().is_some_and(|w| w.starts_with('-')) {
+            if words.last().is_some_and(|w| w.starts_with('-') && !crate::session::skips(bin, w)) {
                 words.pop();
             }
         } else {
@@ -98,6 +99,18 @@ pub(crate) fn stop_group(group: u32, grace: Duration) {
     while platform::tree_alive(group) {
         if Instant::now() >= end {
             return platform::kill_tree(group);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Waits for the end of the process tree `group`, `limit` at most. It does not stop the tree
+/// (P-40): a CLI can write its cost when it leaves, so the caller waits before it reads the use.
+pub fn wait_tree(group: u32, limit: Duration) {
+    let end = Instant::now() + limit;
+    while platform::tree_alive(group) {
+        if Instant::now() >= end {
+            return;
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -170,12 +183,12 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
     static STARTS: AtomicU32 = AtomicU32::new(1);
     let start = STARTS.fetch_add(1, Ordering::Relaxed);
     let stem = format!("{}-{}-{start}", req.reference.replace('#', "-"), crate::now());
-    let script = platform::script_path(req.runs, &stem);
+    let script = platform::new_script_path(req.runs, &stem);
     let log = (req.mode == RunMode::Headless).then(|| req.runs.join(format!("{stem}.log")));
     std::fs::write(&script, script_text(req, log.as_deref())).map_err(io)?;
     platform::make_executable(&script).map_err(io)?;
     match req.mode {
-        RunMode::Kartaro => {}
+        RunMode::Kartaro | RunMode::Acp => {}
         RunMode::Terminal => platform::open_terminal(req.terminal, &script)?,
         RunMode::Headless => {
             let (program, args) = platform::script_program(&script);
@@ -204,6 +217,9 @@ mod tests {
     fn an_empty_prompt_removes_the_prompt_and_its_flag() {
         assert_eq!(command_line("claude {prompt}", ""), "claude");
         assert_eq!(command_line("gemini -i {prompt}", ""), "gemini");
+        assert_eq!(command_line("gemini --yolo -i {prompt}", ""), "gemini --yolo");
+        let skip = "/opt/claude --dangerously-skip-permissions";
+        assert_eq!(command_line(&format!("{skip} {{prompt}}"), ""), skip);
         assert_eq!(command_line("opencode --prompt {prompt}", ""), "opencode");
         assert_eq!(command_line("claude --model opus {prompt}", ""), "claude --model opus");
         assert_eq!(command_line("claude {prompt}", "fix it"), "claude 'fix it'");
@@ -276,6 +292,52 @@ mod tests {
         }
         assert!(!session_alive(&dir, 7, 0) && !file.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tree that still works for an instant and writes `file` at its end.
+    fn a_tree_that_writes(file: &Path) -> std::process::Child {
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/c", &format!("ping -n 2 127.0.0.1 >nul & type nul > {}", file.display())]);
+            command
+        } else {
+            let mut command = Command::new(platform::posix_program("sh"));
+            command.args(["-c", &format!("sleep 1; touch '{}'", file.display())]);
+            command
+        };
+        platform::spawn_tree(&mut command).unwrap()
+    }
+
+    #[test]
+    fn wait_tree_waits_for_the_end() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("done");
+        let _ = std::fs::remove_file(&file);
+        let mut child = a_tree_that_writes(&file);
+        wait_tree(child.id(), Duration::from_secs(10));
+        assert!(file.exists(), "the wait ends after the file exists");
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wait_tree_stops_at_the_limit() {
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/c", "ping -n 30 127.0.0.1 >nul & rem end"]);
+            command
+        } else {
+            let mut command = Command::new(platform::posix_program("sh"));
+            command.args(["-c", "sleep 30; true"]);
+            command
+        };
+        let mut child = platform::spawn_tree(&mut command).unwrap();
+        let start = Instant::now();
+        wait_tree(child.id(), Duration::from_millis(300));
+        assert!(start.elapsed() < Duration::from_secs(5), "the limit ends the wait");
+        platform::kill_tree(child.id());
+        child.wait().unwrap();
     }
 
     #[test]

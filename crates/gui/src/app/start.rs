@@ -14,14 +14,12 @@ impl KartaroApp {
     ) -> Self {
         // The time before this mark is the window and the GPU of GPUI.
         crate::mark("window and GPU");
-        // A GUI app opened from the Dock does not get the PATH of the shell (A-17).
-        // The read takes about one second, so it runs in the background.
-        cx.background_executor().spawn(async { kartaro_core::platform::login_shell_path() }).detach();
         let started = opts.started;
         let bench_scroll = opts.bench_scroll;
         let bench_poll = opts.bench_poll;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
         let archive_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search archived cards…"));
+        let plan_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search plans…").clean_on_escape());
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let project_search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a project"));
         let group_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example Work"));
@@ -35,11 +33,17 @@ impl KartaroApp {
         let log_search = cx.new(|cx| InputState::new(window, cx).placeholder("Card, operation or text"));
         let terminal_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
         let terminal_idle_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
+        let code_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
         let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
         let check_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
         let setup_command_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("For example cp \"$KARTARO_REPO/.env\" . && npm ci"));
         let setup_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("600"));
+        let instructions_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(4, 12)
+                .placeholder("For example: Write the docs in English. Run make check before you finish.")
+        });
         let workflow_form = settings::WorkflowForm::new(window, cx);
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
@@ -80,6 +84,11 @@ impl KartaroApp {
                     this.reload_board(cx);
                 }
             }),
+            cx.subscribe_in(&plan_search, window, |_, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&project_search, window, |this, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } => this.open_first_found(window, cx),
@@ -118,6 +127,11 @@ impl KartaroApp {
             cx.subscribe_in(&terminal_idle_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_terminal_prefs(cx);
+                }
+            }),
+            cx.subscribe_in(&code_font_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_code_font_size(cx);
                 }
             }),
             cx.subscribe_in(&step_input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -179,7 +193,7 @@ impl KartaroApp {
         my_tasks_input.update(cx, |s, cx| s.set_value(config.gui.my_tasks_query.clone(), window, cx));
         let quick_add_shortcut = config.gui.quick_add_shortcut();
         theme::apply(theme, Some(window), cx);
-        theme::set_zoom(config.gui.zoom(), cx);
+        theme::set_zoom(config.gui.zoom(), config.gui.code_font_size(), cx);
         set_terminal_prefs(&config.gui, cx);
         crate::mark("theme");
 
@@ -227,14 +241,21 @@ impl KartaroApp {
             setup_command_input,
             setup_timeout_input,
             check_timeout_input,
+            instructions_input,
             workflow_form,
             board_runs: HashMap::new(),
             agents_view: Default::default(),
             run_waiting: HashMap::new(),
+            queue_order: Vec::new(),
+            next_cards: HashSet::new(),
             quiet_runs: HashMap::new(),
             conflicts: HashMap::new(),
             review_branches: HashMap::new(),
+            agent_approvals: HashMap::new(),
             merge_form: None,
+            revert_form: None,
+            reverting: HashSet::new(),
+            revertable: false,
             queue_form: None,
             away: Default::default(),
             merge_queue: Vec::new(),
@@ -243,12 +264,17 @@ impl KartaroApp {
             plan_revisions: None,
             goal_form: None,
             plan_page: None,
+            guide: Default::default(),
             project_plans: Vec::new(),
             plans_view: None,
+            archived_plans_open: false,
+            archive_confirm: None,
+            plan_finishing: Vec::new(),
             schedules: Default::default(),
             schedule_form: None,
             costs: Default::default(),
             card_costs: HashMap::new(),
+            alerts: Default::default(),
             failed_runs: None,
             title_input,
             tags_input,
@@ -270,6 +296,9 @@ impl KartaroApp {
             project_form: None,
             project_folder: None,
             project_error: None,
+            project_mode: None,
+            project_skip: false,
+            stalled: None,
             key_suggestion: String::new(),
             project_subs: Vec::new(),
             confirm_delete: false,
@@ -310,6 +339,7 @@ impl KartaroApp {
             settings_return: false,
             terminal_font_input,
             terminal_idle_input,
+            code_font_input,
             prompt_inputs: Vec::new(),
             default_prompt_inputs: Vec::new(),
             confirm_restore_prompts: false,
@@ -322,6 +352,8 @@ impl KartaroApp {
             detail_code_tab: false,
             show_properties: false,
             archive_search,
+            plan_search,
+            plan_search_project: 0,
             archived_total: 0,
             filter_total: 0,
             agents: Vec::new(),
@@ -336,6 +368,7 @@ impl KartaroApp {
             bench: None,
             terminals: Vec::new(),
             terminal_open: None,
+            talks: Vec::new(),
             next_terminal: 1,
             terminal_rename: None,
             terminal_name_input,
@@ -351,6 +384,16 @@ impl KartaroApp {
         app.cursor_seq = app.svc.last_seq().or_log("read.last_seq").unwrap_or(0);
         if let Some(key) = &opts.project {
             app.scope = app.projects_by_key(key, cx);
+        }
+        let projects = app.svc.list_projects().or_log("read.list_projects").map(|p| p.len());
+        let archived = app.svc.list_archived_projects().or_log("read.archived_projects").map(|p| p.len());
+        if let (Some(projects), Some(archived)) = (projects, archived)
+            && guide::opens_by_itself(app.config.gui.guide_open, projects + archived)
+        {
+            app.config.gui.guide_open = Some(true);
+            app.save_config(cx);
+            app.config.gui.last_view = None;
+            app.scope = Some(Scope::Guide);
         }
         app.reload(cx);
         // The menu bar is made after the first frame, so that it does not delay the first frame.
@@ -435,6 +478,12 @@ impl KartaroApp {
                 "help" => this.open_help(window, cx),
                 "palette" => this.open_palette("", window, cx),
                 "terminal" => this.new_terminal(window, cx),
+                // The first open ACP conversation.
+                "talk" => {
+                    if let Some(id) = this.talks.first().map(|t| t.read(cx).id) {
+                        this.show_terminal(id, window, cx);
+                    }
+                }
                 // `<task>@<path>` opens the task and shows the image `path` of its code round large.
                 value if value.contains('@') => {
                     let (reference, path) = value.split_once('@').expect("the value has '@'");
@@ -463,6 +512,10 @@ impl KartaroApp {
                     this.scope = Some(Scope::Agents);
                     this.reload(cx);
                 }
+                "guide" => {
+                    this.scope = Some(Scope::Guide);
+                    this.reload(cx);
+                }
                 "plan-page" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone())
                         && let Some(plan) = this
@@ -477,7 +530,7 @@ impl KartaroApp {
                 }
                 "plan-progress" => {
                     let in_progress = |p: &kartaro_core::PlanProgress| {
-                        p.plan.state == kartaro_core::PlanState::Approved && !p.finished()
+                        p.plan.state == kartaro_core::PlanState::Approved && !p.plan.archived && !p.finished()
                     };
                     if let Some(plan) = this.project_plans.iter().find(|p| in_progress(p)) {
                         this.show_plans(Some(plan.plan.id), cx);
@@ -494,6 +547,8 @@ impl KartaroApp {
         let (changes, run_changes) = watch_database();
         // The Agents view reads the output of the agents from files. This starts no agent.
         app.start_agent_output(cx);
+        // The menus and the empty state show the installed CLIs (P-74).
+        app.refresh_agents(cx);
         // A screenshot or a benchmark starts no agent.
         if opts.screenshot.is_none() && !bench_scroll && !bench_poll {
             app.start_dispatcher(run_changes, cx);

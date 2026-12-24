@@ -22,11 +22,25 @@ fn agent() -> Actor {
 }
 
 #[test]
+fn a_plan_prompt_uses_the_instructions_of_the_project() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of("claude")).unwrap();
+    let without = prompt(PromptKind::Plan.builtin(), &plan, "");
+    assert!(!without.contains("Instructions of the project"), "{without}");
+    assert!(without.ends_with("call remember."), "{without}");
+    s.set_project_instructions(&Actor::Human, "api", "Run make check.").unwrap();
+    let instructions = s.project("api").unwrap().instructions;
+    let with = prompt(PromptKind::Plan.builtin(), &plan, &instructions);
+    assert!(with.ends_with("\n\nInstructions of the project:\nRun make check."), "{with}");
+    assert!(with.contains("Add a login") && with.contains(&format!("plan {}", plan.id)));
+}
+
+#[test]
 fn a_draft_becomes_cards_only_after_the_approval() {
     let mut s = setup();
     let plan = s.start_plan(&Actor::Human, "api", " Add a login ", AgentChoice::of("claude")).unwrap();
     assert_eq!((plan.state, plan.goal.as_str(), plan.revision), (PlanState::Planning, "Add a login", 0));
-    let text = prompt(PromptKind::Plan.builtin(), &plan);
+    let text = prompt(PromptKind::Plan.builtin(), &plan, "");
     assert!(text.contains("Add a login") && text.contains(&format!("plan {}", plan.id)));
 
     // The first card waits for a later card.
@@ -40,9 +54,9 @@ fn a_draft_becomes_cards_only_after_the_approval() {
     // A new draft replaces the draft.
     assert_eq!(s.propose_plan(&agent(), plan.id, None, &items).unwrap().revision, 2);
 
-    assert!(s.approve_plan(&agent(), plan.id, "", &items, Status::Todo).is_err());
-    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Doing).is_err());
-    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).unwrap();
+    assert!(s.approve_plan(&agent(), plan.id, "", &items, Status::Todo, false).is_err());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Doing, false).is_err());
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
     assert_eq!(tasks.iter().map(|t| t.reference.as_str()).collect::<Vec<_>>(), ["api#1", "api#2", "api#3"]);
     assert_eq!(tasks[1].steps.len(), 1);
     assert_eq!(s.next_task("claude", tasks[0].project_id, "").unwrap().unwrap().reference, "api#2");
@@ -50,7 +64,7 @@ fn a_draft_becomes_cards_only_after_the_approval() {
 
     // The plan is closed.
     assert!(s.open_plans().unwrap().is_empty());
-    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).is_err());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).is_err());
     assert!(s.propose_plan(&agent(), plan.id, None, &items).is_err());
 }
 
@@ -74,7 +88,7 @@ fn a_bad_draft_changes_nothing() {
     assert_eq!(s.plan(plan.id).unwrap().state, PlanState::Planning);
     // A bad change of the human creates no card.
     s.propose_plan(&agent(), plan.id, None, &[item("a", &[])]).unwrap();
-    assert!(s.approve_plan(&Actor::Human, plan.id, "", &[item("a", &[]), item("", &[])], Status::Todo).is_err());
+    assert!(s.approve_plan(&Actor::Human, plan.id, "", &[item("a", &[]), item("", &[])], Status::Todo, false).is_err());
     assert_eq!(s.project("api").unwrap().open_tasks, 0);
 }
 
@@ -241,11 +255,18 @@ fn a_card_knows_its_plan() {
     let mut mine = s.plan(id).unwrap().draft();
     mine.items[0].skip = true;
     s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
-    s.approve_plan(&Actor::Human, id, "Use tokens", &mine.selected(), Status::Todo).unwrap();
+    s.approve_plan(&Actor::Human, id, "Use tokens", &mine.selected(), Status::Todo, false).unwrap();
     let plan = s.plan(id).unwrap();
     assert_eq!((plan.items, plan.edits, plan.summary.as_str()), (vec![item("b", &[])], None, "Use tokens"));
     let context = s.task_detail("api#1").unwrap().plan.unwrap();
-    let expected = PlanContext { id, goal: "Add a login".into(), summary: "Use tokens".into(), position: 1, total: 1 };
+    let expected = PlanContext {
+        id,
+        goal: "Add a login".into(),
+        summary: "Use tokens".into(),
+        branch: None,
+        position: 1,
+        total: 1,
+    };
     assert_eq!(context, expected);
     s.create_task(&Actor::Human, "api", NewTask { title: "alone".into(), ..Default::default() }).unwrap();
     assert_eq!(s.task_detail("api#2").unwrap().plan, None);
@@ -265,7 +286,7 @@ fn the_progress_comes_from_the_cards() {
 
     let items = [item("a", &[]), item("b", &[1]), item("c", &[])];
     s.propose_plan(&agent(), plan.id, None, &items).unwrap();
-    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
     let done = |s: &mut Service, reference: &str, status| {
         s.update_task(&Actor::Human, reference, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
     };
@@ -372,4 +393,228 @@ fn the_costs_of_a_project() {
     let after = s.project_costs("api", None, &tz).unwrap();
     assert_eq!((after.total, after.cards.len()), (costs.total, 1));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_cost_of_a_plan_includes_its_planner() {
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-spent-{}", std::process::id()));
+    let mut s = setup();
+    let id = s.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("pi")).unwrap().id;
+    let items = [item("a", &[])];
+    s.propose_plan(&agent(), id, None, &items).unwrap();
+    spend(&mut s, &dir, SessionOwner::Plan(id), 2.);
+    let tasks = s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    spend(&mut s, &dir, SessionOwner::Task(tasks[0].id), 0.5);
+    let progress = s.project_plans(tasks[0].project_id).unwrap().remove(0);
+    assert_eq!((progress.plan.id, progress.spent.cost, progress.spent.sessions), (id, Some(2.5), 2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_new_card_goes_in_an_approved_plan() {
+    let mut s = setup();
+    let id = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;
+    let items = [item("a", &[])];
+    s.propose_plan(&agent(), id, None, &items).unwrap();
+    assert_eq!(s.add_plan_card(&Actor::Human, id, "b", "").unwrap_err().to_string(), format!("plan {id} is ready"));
+    s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    assert!(s.plan(id).unwrap().same_agent);
+    assert!(s.add_plan_card(&agent(), id, "b", "").is_err());
+    let task = s.add_plan_card(&Actor::Human, id, "b", "text").unwrap();
+    assert_eq!((task.status, task.description.as_str()), (Status::Todo, "text"));
+    let context = s.task_detail(&task.reference).unwrap().plan.unwrap();
+    assert_eq!((context.position, context.total, context.branch), (2, 2, None));
+    let progress = s.project_plans(task.project_id).unwrap().remove(0);
+    assert_eq!(progress.cards.iter().flatten().count(), 2);
+    assert_eq!(progress.merge, None);
+}
+
+#[test]
+fn the_human_archives_and_unarchives_an_approved_plan() {
+    let mut s = setup();
+    let project = s.project("api").unwrap().id;
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
+    let items = [item("todo", &[]), item("doing", &[]), item("done", &[]), item("archived", &[])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    let cards = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    let other = s.create_task(&Actor::Human, "api", NewTask { title: "other".into(), ..Default::default() }).unwrap();
+    for (card, status) in cards[1..].iter().zip([Status::Doing, Status::Done, Status::Archived]) {
+        let up = TaskUpdate { status: Some(status), ..Default::default() };
+        s.update_task(&Actor::Human, &card.reference, up).unwrap();
+    }
+    let statuses = |s: &Service| -> Vec<Status> {
+        cards.iter().map(|c| s.task_detail(&c.reference).unwrap().task.status).collect()
+    };
+
+    assert!(matches!(s.archive_plan(&agent(), plan.id), Err(Error::Forbidden(_))));
+    assert!(matches!(s.unarchive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
+    s.archive_plan(&Actor::Human, plan.id).unwrap();
+    assert_eq!(statuses(&s), [Status::Archived; 4]);
+    assert_eq!(s.task_detail(&other.reference).unwrap().task.status, other.status);
+    let list = s.project_plans(project).unwrap();
+    assert_eq!((list.len(), list[0].plan.archived, list[0].plan.state), (1, true, PlanState::Approved));
+    assert!(matches!(s.archive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
+    let refused = s.add_plan_card(&Actor::Human, plan.id, "new", "").unwrap_err();
+    assert_eq!(refused.to_string(), format!("plan {} is archived", plan.id));
+
+    assert!(matches!(s.unarchive_plan(&agent(), plan.id), Err(Error::Forbidden(_))));
+    s.unarchive_plan(&Actor::Human, plan.id).unwrap();
+    assert!(!s.plan(plan.id).unwrap().archived);
+    assert_eq!(statuses(&s), [Status::Archived; 4]);
+}
+
+#[test]
+fn a_plan_that_is_not_approved_has_no_archive() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
+    s.propose_plan(&agent(), plan.id, None, &[item("a", &[])]).unwrap();
+    assert!(matches!(s.archive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
+    s.discard_plan(&Actor::Human, plan.id).unwrap();
+    assert!(matches!(s.archive_plan(&Actor::Human, plan.id), Err(Error::Invalid(_))));
+    assert!(!s.plan(plan.id).unwrap().archived);
+}
+
+#[test]
+fn the_search_finds_a_plan_by_number_and_text() {
+    let mut s = setup();
+    let project = s.project("api").unwrap().id;
+    let plan = s.start_plan(&Actor::Human, "api", "Add a Login", AgentChoice::of("claude")).unwrap();
+    let items = [item("Session table", &[])];
+    s.propose_plan(&agent(), plan.id, Some("Use cookies"), &items).unwrap();
+    let id = plan.id;
+    let found = |s: &Service, query: &str| s.project_plans(project).unwrap()[0].matches(query);
+
+    // A draft has no card: the title of the item counts.
+    assert!(found(&s, "session"));
+    let cards = s.approve_plan(&Actor::Human, id, "Use cookies", &items, Status::Todo, false).unwrap();
+    let up = TaskUpdate { title: Some("Token store".into()), ..Default::default() };
+    s.update_task(&Actor::Human, &cards[0].reference, up).unwrap();
+    for query in ["", "  ", &id.to_string(), &format!("#{id}"), "LOGIN", "cookies", " token ", "store add cookies"] {
+        assert!(found(&s, query), "{query}");
+    }
+    for query in [&format!("#{}", id + 1), "session", "login missing"] {
+        assert!(!found(&s, query), "{query}");
+    }
+}
+
+/// A plan with one card for each title. The human approved it.
+fn approved(s: &mut Service, titles: &[&str]) -> (i64, Vec<Task>) {
+    let id = s.start_plan(&Actor::Human, "api", titles[0], AgentChoice::of("claude")).unwrap().id;
+    (id, approve(s, id, titles))
+}
+
+fn approve(s: &mut Service, id: i64, titles: &[&str]) -> Vec<Task> {
+    let items: Vec<PlanItem> = titles.iter().map(|t| item(t, &[])).collect();
+    s.propose_plan(&agent(), id, None, &items).unwrap();
+    s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap()
+}
+
+fn set_status(s: &mut Service, reference: &str, status: Status) {
+    s.update_task(&Actor::Human, reference, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
+}
+
+#[test]
+fn a_plan_waits_until_the_other_plans_finish() {
+    let mut s = setup();
+    let project = s.project("api").unwrap().id;
+    let draft = s.start_plan(&Actor::Human, "api", "first", AgentChoice::of("claude")).unwrap().id;
+    let (other, other_cards) = approved(&mut s, &["other"]);
+    let next = s.start_plan(&Actor::Human, "api", "next", AgentChoice::of("claude")).unwrap().id;
+    assert!(matches!(s.set_plan_waits(&agent(), next, &[draft]), Err(Error::Forbidden(_))));
+    // The selection of a draft holds its cards from their start.
+    let plan = s.set_plan_waits(&Actor::Human, next, &[other, draft, draft]).unwrap();
+    assert_eq!(plan.waits_on, [PlanWait { id: draft, open: true }, PlanWait { id: other, open: true }]);
+    assert_eq!(plan.held_by(), Some(format!("#{draft}, #{other}")));
+    let card = approve(&mut s, next, &["b"]).remove(0);
+    assert!(card.waiting);
+    assert_eq!(card.waits_on_plans, [draft, other]);
+
+    set_status(&mut s, &other_cards[0].reference, Status::Done);
+    assert_eq!(s.linked_tasks(other_cards[0].id).unwrap(), [card.id]);
+    assert_eq!(s.task(&card.reference).unwrap().waits_on_plans, [draft]);
+    assert!(s.next_task("claude", project, "").unwrap().is_none());
+    // A write that also changes `waits_on` keeps the rule.
+    let up = TaskUpdate { status: Some(Status::Doing), waits_on: Some(vec![]), ..Default::default() };
+    let error = s.update_task(&agent(), &card.reference, up).unwrap_err().to_string();
+    assert_eq!(error, format!("{} waits on plan #{draft}", card.reference));
+
+    let first = approve(&mut s, draft, &["a", "deleted"]);
+    set_status(&mut s, &first[0].reference, Status::Done);
+    assert_eq!(s.list_tasks(Some(project), "is:waiting", None).unwrap().len(), 1);
+    s.delete_task(&Actor::Human, &first[1].reference).unwrap();
+    assert!(!s.task(&card.reference).unwrap().waiting);
+    assert_eq!(s.plan(next).unwrap().held_by(), None);
+    // A new card in the finished plan holds the other plan again. The archive frees it.
+    s.add_plan_card(&Actor::Human, draft, "fix", "").unwrap();
+    assert!(s.task(&card.reference).unwrap().waiting);
+    s.archive_plan(&Actor::Human, draft).unwrap();
+    assert_eq!(s.next_task("claude", project, "").unwrap().unwrap().reference, card.reference);
+}
+
+#[test]
+fn a_discarded_plan_holds_no_plan() {
+    let mut s = setup();
+    let draft = s.start_plan(&Actor::Human, "api", "a", AgentChoice::of("claude")).unwrap().id;
+    let (next, cards) = approved(&mut s, &["b"]);
+    s.set_plan_waits(&Actor::Human, next, &[draft]).unwrap();
+    assert!(s.task(&cards[0].reference).unwrap().waiting);
+    s.discard_plan(&Actor::Human, draft).unwrap();
+    assert!(!s.task(&cards[0].reference).unwrap().waiting);
+    assert!(s.plan(next).unwrap().waits_on.is_empty());
+    let mut error = |id, waits: &[i64]| s.set_plan_waits(&Actor::Human, id, waits).unwrap_err().to_string();
+    assert_eq!(error(next, &[draft]), format!("plan {draft} is discarded"));
+    assert_eq!(error(draft, &[next]), format!("plan {draft} is discarded"));
+    assert_eq!(error(next, &[next]), "a plan cannot wait on itself");
+    assert_eq!(error(next, &[99]), "no plan 99");
+    s.create_project("web", "Web").unwrap();
+    let web = s.start_plan(&Actor::Human, "web", "w", AgentChoice::of("claude")).unwrap().id;
+    let text = s.set_plan_waits(&Actor::Human, next, &[web]).unwrap_err().to_string();
+    assert_eq!(text, format!("plan {web} is in another project"));
+    s.archive_plan(&Actor::Human, next).unwrap();
+    let text = s.set_plan_waits(&Actor::Human, next, &[]).unwrap_err().to_string();
+    assert_eq!(text, format!("plan {next} is archived"));
+}
+
+#[test]
+fn plans_and_cards_cannot_wait_in_a_cycle() {
+    let mut s = setup();
+    let (a, a_cards) = approved(&mut s, &["a"]);
+    let (b, b_cards) = approved(&mut s, &["b"]);
+    let c = s.start_plan(&Actor::Human, "api", "c", AgentChoice::of("claude")).unwrap().id;
+    s.set_plan_waits(&Actor::Human, b, &[a]).unwrap();
+    s.set_plan_waits(&Actor::Human, c, &[b]).unwrap();
+    let mut error = |id, wait| s.set_plan_waits(&Actor::Human, id, &[wait]).unwrap_err().to_string();
+    assert_eq!(error(a, b), format!("plan {b} already waits on plan {a}"));
+    assert_eq!(error(a, c), format!("plan {c} already waits on plan {a}"));
+
+    // A card of the first plan cannot wait on a card of the plan that waits for it.
+    let (first, second) = (a_cards[0].reference.clone(), b_cards[0].reference.clone());
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    let text = s.update_task(&Actor::Human, &first, waits(&second)).unwrap_err().to_string();
+    assert_eq!(text, format!("plan {a} already waits on {first}"));
+    // Also when the card waits first and the plan is selected later.
+    s.set_plan_waits(&Actor::Human, b, &[]).unwrap();
+    s.update_task(&Actor::Human, &first, waits(&second)).unwrap();
+    let text = s.set_plan_waits(&Actor::Human, b, &[a]).unwrap_err().to_string();
+    assert_eq!(text, format!("plan {a} already waits on plan {b}"));
+    s.set_plan_waits(&Actor::Human, a, &[b]).unwrap();
+    // A task out of the plans can wait on both.
+    let new = NewTask { title: "x".into(), waits_on: vec![first, second], ..Default::default() };
+    s.create_task(&Actor::Human, "api", new).unwrap();
+}
+
+#[test]
+fn a_plan_is_finished_when_a_card_is_done_and_none_is_open() {
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["a", "b"]);
+    set_status(&mut s, &cards[0].reference, Status::Archived);
+    assert!(s.finished_plans().unwrap().is_empty());
+    set_status(&mut s, &cards[1].reference, Status::Archived);
+    assert!(s.finished_plans().unwrap().is_empty(), "no card is done");
+    set_status(&mut s, &cards[1].reference, Status::Done);
+    let mut plan = FinishedPlan { id, project: "api".into(), goal: "a".into(), cards: 2, archived: false };
+    assert_eq!(s.finished_plans().unwrap(), [plan.clone()]);
+    s.archive_project("api", true).unwrap();
+    plan.archived = true;
+    assert_eq!(s.finished_plans().unwrap(), [plan]);
 }

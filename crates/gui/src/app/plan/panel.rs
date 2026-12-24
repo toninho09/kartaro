@@ -50,7 +50,12 @@ impl KartaroApp {
 
     /// The terminal of the agent of the plan.
     pub(super) fn render_plan_terminal(&self, id: i64, cx: &mut Context<Self>) -> AnyElement {
-        let Some(session) = self.terminal_of_plan(id, cx).and_then(|id| self.terminal(id, cx)) else {
+        let shown = self.terminal_of_plan(id, cx);
+        if let Some(talk) = shown.and_then(|id| self.talk(id, cx)) {
+            let header = self.talk_header(&talk, cx).flex_none().px_3().py_1();
+            return v_flex().size_full().child(header).child(div().flex_1().min_h_0().child(talk)).into_any_element();
+        }
+        let Some(session) = shown.and_then(|id| self.terminal(id, cx)) else {
             return div()
                 .p_4()
                 .text_sm()

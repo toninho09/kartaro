@@ -7,6 +7,7 @@ use jiff::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
+use crate::config::RunMode;
 use crate::workflow::AgentChoice;
 
 /// A cron expression with no time in this number of days is an error.
@@ -288,10 +289,13 @@ pub struct CardTemplate {
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleAction {
     Card(CardTemplate),
-    /// A headless agent with no card. An empty agent: the default agent.
+    /// An agent with no card and no terminal. An empty agent: the default agent.
     Agent {
         choice: AgentChoice,
         prompt: String,
+        /// `None`: a conversation when it is the default of the agent, else headless (P-80).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<RunMode>,
     },
 }
 
@@ -397,6 +401,8 @@ pub struct ScheduleRun {
     /// Empty for a card.
     pub choice: AgentChoice,
     pub prompt: String,
+    /// The mode of the schedule. After the start, the mode of the agent.
+    pub mode: Option<RunMode>,
     pub folder: Option<String>,
     pub created_at: i64,
     pub started_at: Option<i64>,

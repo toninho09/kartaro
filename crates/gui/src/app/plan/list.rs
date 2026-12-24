@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Hsla, div};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::Input;
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::{PlanProgress, PlanState, RunState, Status, Task, age, now};
@@ -57,7 +58,7 @@ impl KartaroApp {
         let (open, schedules) = (self.plans_open(), self.schedules_open());
         let costs = self.costs_open();
         let on = self.schedules_on();
-        let count = self.project_plans.iter().filter(|p| !p.finished()).count();
+        let count = self.project_plans.iter().filter(|p| !p.plan.archived && !p.finished()).count();
         h_flex()
             .flex_none()
             .p(px(2.))
@@ -147,9 +148,13 @@ impl KartaroApp {
                 )
                 .into_any_element();
         }
+        let query = self.plan_search.read(cx).value().trim().to_string();
+        let found: Vec<&PlanProgress> = self.project_plans.iter().filter(|p| p.matches(&query)).collect();
         let group = |approved: bool, finished: bool| {
-            self.project_plans
+            found
                 .iter()
+                .copied()
+                .filter(move |p| !p.plan.archived)
                 .filter(move |p| (p.plan.state == PlanState::Approved) == approved && p.finished() == finished)
                 .collect::<Vec<_>>()
         };
@@ -158,7 +163,14 @@ impl KartaroApp {
             ("In progress", group(true, false), theme::hex(theme::ACCENT)),
             ("Finished", group(true, true), theme::hex(theme::GREEN)),
         ];
-        let mut list = v_flex().w_full().max_w(px(860.)).gap_5();
+        let search = Input::new(&self.plan_search)
+            .small()
+            .prefix(Icon::new(Lucide::Search).xsmall().text_color(muted))
+            .cleanable(true);
+        let mut list = v_flex().w_full().max_w(px(860.)).gap_5().child(div().flex_none().child(search));
+        if found.is_empty() {
+            list = list.child(h_flex().justify_center().text_sm().text_color(muted).child("No plans match"));
+        }
         for (name, plans, color) in sections.into_iter().filter(|(_, plans, _)| !plans.is_empty()) {
             let title =
                 h_flex().gap_2().px_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(name).child(count_pill(
@@ -167,6 +179,32 @@ impl KartaroApp {
                     cx,
                 ));
             let rows: Vec<AnyElement> = plans.into_iter().map(|p| self.render_plan_row(p, cx)).collect();
+            list = list.child(v_flex().flex_none().gap_2().child(title).children(rows));
+        }
+        let archived: Vec<_> = found.iter().copied().filter(|p| p.plan.archived).collect();
+        if !archived.is_empty() {
+            // A search shows its results. The state of the user comes back with an empty field.
+            let searching = !query.is_empty();
+            let open = searching || self.archived_plans_open;
+            let chevron = if open { Lucide::ChevronDown } else { Lucide::ChevronRight };
+            let title = h_flex()
+                .id("plans-archived")
+                .gap_2()
+                .px_1()
+                .cursor_pointer()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(Icon::new(chevron).xsmall().text_color(muted))
+                .child("Archived")
+                .child(count_pill(archived.len(), muted, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !searching {
+                        this.archived_plans_open = !this.archived_plans_open;
+                        cx.notify();
+                    }
+                }));
+            let shown = archived.into_iter().filter(|_| open);
+            let rows: Vec<AnyElement> = shown.map(|p| self.render_plan_row(p, cx)).collect();
             list = list.child(v_flex().flex_none().gap_2().child(title).children(rows));
         }
         div()
@@ -203,6 +241,8 @@ impl KartaroApp {
             ),
         };
         let goal = p.plan.goal.lines().next().unwrap_or_default().to_string();
+        let archive = approved.then(|| self.archive_button(p, false, cx));
+        let theme = cx.theme();
         v_flex()
             .id(("plan-row", id as u64))
             .w_full()
@@ -217,12 +257,16 @@ impl KartaroApp {
             .cursor_pointer()
             .hover(move |d| d.border_color(accent.opacity(0.5)))
             .on_click(cx.listener(move |this, _, window, cx| {
+                // The search field leaves the screen: Esc must go to the board.
+                this.focus_main(window, cx);
                 if approved { this.show_plans(Some(id), cx) } else { this.open_plan(id, PlanTab::Card, window, cx) }
             }))
             .child(
                 h_flex()
                     .gap_2()
+                    .child(plan_number(id, cx))
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(goal))
+                    .children(p.plan.held_by().map(|plans| badge(format!("Waits for {plans}"), muted, cx)))
                     .children(mark.map(|(text, color)| badge(text, color, cx)))
                     .children(p.spent.cost_text().map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
                     .child(
@@ -231,7 +275,8 @@ impl KartaroApp {
                             .text_xs()
                             .text_color(muted)
                             .child(format!("{} ago", age(p.plan.created_at, now()))),
-                    ),
+                    )
+                    .children(archive),
             )
             .when(approved && !p.finished(), |d| d.child(progress_bar(p, cx)))
             .child(div().text_xs().text_color(muted).truncate().child(text))
@@ -253,6 +298,13 @@ impl KartaroApp {
         }
         facts.join(" · ")
     }
+}
+
+/// "#14": the number that the agents use for the plan. It does not shrink beside a long goal.
+pub(super) fn plan_number(id: i64, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.theme();
+    let mono = theme.mono_font_family.clone();
+    div().flex_none().text_xs().text_color(theme.muted_foreground).font_family(mono).child(format!("#{id}"))
 }
 
 /// The finished cards in green, then the cards at work in the accent color.

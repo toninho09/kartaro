@@ -33,6 +33,11 @@ impl PlanState {
         }
     }
 
+    /// The agent makes the draft, or the human reads it.
+    pub fn open(self) -> bool {
+        matches!(self, PlanState::Planning | PlanState::Ready)
+    }
+
     pub(crate) fn parse(text: &str) -> Self {
         [PlanState::Planning, PlanState::Ready, PlanState::Approved, PlanState::Discarded]
             .into_iter()
@@ -164,6 +169,32 @@ pub struct Plan {
     pub previous: Vec<PlanItem>,
     /// The decisions that apply to all the cards (P-37).
     pub summary: String,
+    /// The authors of the cards work in one conversation (P-72).
+    pub same_agent: bool,
+    /// The human archived the plan (P-82). Its state stays `approved`.
+    pub archived: bool,
+    /// The plans that must finish before a card of this plan starts (P-85).
+    pub waits_on: Vec<PlanWait>,
+}
+
+/// A plan with no more work (G-154).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinishedPlan {
+    pub id: i64,
+    /// The project key.
+    pub project: String,
+    pub goal: String,
+    pub cards: i64,
+    /// The plan or its project is archived.
+    pub archived: bool,
+}
+
+/// A plan that another plan waits for (P-85).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanWait {
+    pub id: i64,
+    /// The plan is not finished, so it holds the cards of the other plan.
+    pub open: bool,
 }
 
 /// What a card shows of its plan (P-37).
@@ -175,6 +206,8 @@ pub struct PlanContext {
     /// The position of the card, from 1.
     pub position: usize,
     pub total: usize,
+    /// The branch that has the code of all the cards of the plan (P-73).
+    pub branch: Option<String>,
 }
 
 /// A plan with the cards that it created (P-38).
@@ -185,6 +218,10 @@ pub struct PlanProgress {
     pub cards: Vec<Option<crate::Task>>,
     /// The use of the planner and of the runs of the cards (P-40).
     pub spent: crate::Spent,
+    /// The branch of the plan, when the human can merge it and did not do it yet (P-73).
+    pub merge: Option<crate::CardBranch>,
+    /// Why the automatic merge of the plan stopped (P-84). Empty = it did not stop.
+    pub merge_stopped: String,
 }
 
 impl PlanProgress {
@@ -199,6 +236,27 @@ impl PlanProgress {
         let (done, all) = self.done();
         self.plan.state == PlanState::Approved && done == all
     }
+
+    /// The search of the tab "Plans" (G-151). `#14` is the plan 14. Else each word of `query` is in
+    /// the number, the goal, the decisions or a card title. An empty query matches all.
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        if let Some(number) = query.strip_prefix('#').and_then(|n| n.parse::<i64>().ok()) {
+            return self.plan.id == number;
+        }
+        // An item with no card has only the title of the draft.
+        let titles = self.plan.items.iter().enumerate().map(|(i, item)| match self.cards.get(i) {
+            Some(Some(card)) => &card.title,
+            _ => &item.title,
+        });
+        let number = self.plan.id.to_string();
+        let texts: Vec<String> = [&number, &self.plan.goal, &self.plan.summary]
+            .into_iter()
+            .chain(titles)
+            .map(|t| t.to_lowercase())
+            .collect();
+        query.split_whitespace().all(|word| texts.iter().any(|t| t.contains(word)))
+    }
 }
 
 /// How a card compares with the draft before.
@@ -211,6 +269,12 @@ pub enum Change {
 }
 
 impl Plan {
+    /// The plans that hold this plan now: `#14, #15`. `None`: no plan holds it (P-85).
+    pub fn held_by(&self) -> Option<String> {
+        let open: Vec<_> = self.waits_on.iter().filter(|w| w.open).map(|w| format!("#{}", w.id)).collect();
+        (!open.is_empty()).then(|| open.join(", "))
+    }
+
     /// The draft of the agent with no change of the human.
     pub fn agent_draft(&self) -> Draft {
         let items = self.items.iter().enumerate();
@@ -321,9 +385,11 @@ pub fn can_wait(items: &[DraftItem], i: usize, on: usize) -> bool {
 }
 
 /// The prompt for the agent of the plan, from the text of `PromptKind::Plan` or `PlanChanges`.
-pub fn prompt(template: &str, plan: &Plan) -> String {
-    // The goal is the last one: its text can have the other fields.
-    template.replace("{project}", &plan.project).replace("{plan}", &plan.id.to_string()).replace("{goal}", &plan.goal)
+pub fn prompt(template: &str, plan: &Plan, instructions: &str) -> String {
+    crate::config::fill_project_instructions(template, instructions, |part| {
+        // The goal is the last one: its text can have the other fields.
+        part.replace("{project}", &plan.project).replace("{plan}", &plan.id.to_string()).replace("{goal}", &plan.goal)
+    })
 }
 
 /// Removes the card at `index`. The other cards keep their dependencies with the new positions.

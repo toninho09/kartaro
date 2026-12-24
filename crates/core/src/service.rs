@@ -33,6 +33,10 @@ use service_update::{needed_check, update_task_tx};
 /// The time without a signal from the owner agent before the lease expires (2 hours).
 pub const LEASE_SECS: i64 = 7_200;
 
+#[path = "service_acp.rs"]
+mod service_acp;
+#[path = "service_approval.rs"]
+mod service_approval;
 #[path = "service_attachment.rs"]
 mod service_attachment;
 #[path = "service_code.rs"]
@@ -55,6 +59,8 @@ mod service_project;
 mod service_question;
 #[path = "service_queue.rs"]
 mod service_queue;
+#[path = "service_revert.rs"]
+mod service_revert;
 #[path = "service_schedule.rs"]
 mod service_schedule;
 #[path = "service_session.rs"]
@@ -63,6 +69,8 @@ mod service_session;
 mod service_storage;
 #[path = "service_workflow.rs"]
 mod service_workflow;
+pub use service_acp::{AcpRequest, AcpRequestKind, TalkAnswer, TalkQuestion};
+pub(crate) use service_approval::PlanMerge;
 pub(crate) use service_attachment::guess_mime;
 use service_attachment::*;
 use service_code::*;
@@ -75,6 +83,7 @@ pub use service_memory::{
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
+pub use service_revert::CardRevert;
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_workflow::limit_text;
 
@@ -228,6 +237,25 @@ fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     .ok_or_else(|| Error::NotFound(format!("no task {reference}")))
 }
 
+/// What the node `node` waits on. A node is the ID of a task, or the negative ID of a plan (P-85): a
+/// task waits on its dependencies, its subtasks and the plans that its plan waits for. A plan waits on
+/// its cards and on those plans. `skip` is a subtask that does not count.
+fn waits_of(conn: &Connection, node: i64, skip: i64) -> Result<Vec<i64>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT waits_on_id FROM task_deps WHERE task_id = ?1 \
+         UNION SELECT id FROM tasks WHERE parent_id = ?1 AND id <> ?2 \
+         UNION SELECT -d.waits_on_id FROM tasks t JOIN plan_deps d ON d.plan_id = t.plan_id WHERE t.id = ?1 \
+         UNION SELECT id FROM tasks WHERE plan_id = -?1 \
+         UNION SELECT -waits_on_id FROM plan_deps WHERE plan_id = -?1",
+    )?;
+    Ok(stmt.query_map([node, skip], |r| r.get(0))?.collect::<Result<_, _>>()?)
+}
+
+/// The text of a node of `waits_of` in an error.
+fn node_name(conn: &Connection, node: i64) -> Result<String, Error> {
+    if node < 0 { Ok(format!("plan {}", -node)) } else { Ok(load_task(conn, node)?.reference) }
+}
+
 /// The error of a dependency cycle: a task that the task `reference` waits on (`waits_on`) reaches a
 /// task that waits on the task again. A parent waits on its subtasks (P-30), so `parent` waits on
 /// the task. `None` when there is no cycle.
@@ -238,36 +266,32 @@ fn cycle(
     parent: Option<i64>,
     waits_on: &[i64],
 ) -> Result<Option<String>, Error> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT p.key || '#' || t.number, w.waits_on_id FROM tasks t JOIN projects p ON p.id = t.project_id \
-         JOIN (SELECT task_id, waits_on_id FROM task_deps WHERE task_id = ?1 \
-               UNION SELECT parent_id, id FROM tasks WHERE parent_id = ?1 AND id <> ?2) w ON w.task_id = t.id",
-    )?;
     if let Some(id) = parent
         && waits_on.contains(&id)
     {
         return Ok(Some(format!("{} already waits on {reference}", load_task(conn, id)?.reference)));
     }
-    let mut seen: HashSet<i64> = waits_on.iter().copied().collect();
-    let mut queue: VecDeque<i64> = waits_on.iter().copied().collect();
-    while let Some(id) = queue.pop_front() {
-        let deps: Vec<(String, i64)> =
-            stmt.query_map([id, task_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        // The query skips the parent of the task in the database: a write can change it.
+    // The task also waits on the plans that its plan waits for (P-85).
+    let plans = column(
+        conn,
+        "SELECT -d.waits_on_id FROM tasks t JOIN plan_deps d ON d.plan_id = t.plan_id WHERE t.id = ?1",
+        task_id,
+    )?;
+    let mut queue: VecDeque<i64> = waits_on.iter().copied().chain(plans).collect();
+    let mut seen: HashSet<i64> = queue.iter().copied().collect();
+    while let Some(node) = queue.pop_front() {
+        // The parent of the task in the database does not count: a write can change it.
+        let next = waits_of(conn, node, task_id)?;
         if let Some(parent) = parent
-            && deps.iter().any(|(_, waits_on_id)| *waits_on_id == parent)
+            && next.contains(&parent)
         {
             return Ok(Some(format!("{} already waits on {reference}", load_task(conn, parent)?.reference)));
         }
-        // The task `id` closes the cycle: it waits on the task again.
-        if let Some((from, _)) = deps.iter().find(|(_, waits_on_id)| *waits_on_id == task_id) {
-            return Ok(Some(format!("{from} already waits on {reference}")));
+        // The node closes the cycle: it waits on the task again.
+        if next.contains(&task_id) {
+            return Ok(Some(format!("{} already waits on {reference}", node_name(conn, node)?)));
         }
-        for (_, waits_on_id) in deps {
-            if seen.insert(waits_on_id) {
-                queue.push_back(waits_on_id);
-            }
-        }
+        queue.extend(next.into_iter().filter(|n| seen.insert(*n)));
     }
     Ok(None)
 }
@@ -359,11 +383,15 @@ fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Res
     }
 }
 
-/// The error text of a waiting task: the open `waits_on` tasks and the open subtasks (rule 6, P-30).
+/// The error text of a waiting task: the open `waits_on` tasks, the open plans (P-85) and the open
+/// subtasks (rule 6, P-30).
 fn waiting_text(task: &Task) -> String {
     let mut reasons = Vec::new();
     if !task.waits_on.is_empty() {
         reasons.push(format!("waits on {}", task.waits_on.join(", ")));
+    }
+    if !task.waits_on_plans.is_empty() {
+        reasons.push(format!("waits on {}", task.plans_text()));
     }
     let (done, total) = task.children;
     if done < total {

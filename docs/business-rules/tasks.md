@@ -53,6 +53,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 
 - A task waits while one of its `waits_on` tasks is not finished (`done`/`archived`).
 - A parent task also waits while one of its subtasks is not finished (rule 18, P-30).
+- A task of a plan also waits while a plan that its plan waits for is not finished (rule 21, P-85). `Task.waits_on_plans` has those plans.
 - `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
 - The rule also applies when one `update_task` adds a dependency and moves the task to `doing`. The write fails and nothing changes.
 - The GUI dims waiting cards.
@@ -145,6 +146,7 @@ An update with attachments commits the task change and attachment rows in one tr
 | An agent cannot take a human-only task. | `<id> is for humans only` |
 | Moving a task to `todo` or `backlog` clears the owner. | — |
 | An agent that moves a task to `doing` becomes the owner. | — |
+| An agent that writes `doing` to a task in `doing` with no owner becomes the owner. The task does not move. | — |
 | Agents cannot delete tasks. | `agents cannot delete tasks; use status archived or review` |
 | Title cannot be empty. | `title cannot be empty` |
 | `update_task` needs at least one change. | `nothing to change` |

@@ -15,7 +15,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell as GridCell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::tty::{self, Pty, Shell};
@@ -48,6 +48,14 @@ impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         let _ = self.0.try_send(event);
     }
+}
+
+/// The cells and the cursor of the screen.
+type Screen = (Vec<GridCell>, GridPoint);
+
+fn screen<T>(term: &Term<T>) -> Screen {
+    let grid = term.grid();
+    (grid.display_iter().map(|cell| cell.cell.clone()).collect(), grid.cursor.point)
 }
 
 /// The grid size in cells.
@@ -119,6 +127,8 @@ pub struct TerminalSession {
     pub project: Option<String>,
     /// The plan that the agent makes in this terminal (P-35).
     pub plan: Option<i64>,
+    /// The process ID of the PTY child (P-40). `None` when the system gives no ID.
+    pub pid: Option<u32>,
     /// The saved conversation of "Run agent" that runs here (P-45).
     pub conversation: Option<i64>,
     /// The run of the workflow in this terminal.
@@ -132,6 +142,10 @@ pub struct TerminalSession {
     /// The time of the last output, and of the last output that the user saw.
     last_output: Option<Instant>,
     seen_output: Option<Instant>,
+    /// The program set the same title again. The next output can have no text (G-146).
+    same_title: bool,
+    /// The screen at the last output with the same title.
+    title_screen: Option<Screen>,
     /// Sends `Changed` when the terminal becomes idle.
     idle_timer: Option<Task<()>>,
     term: Arc<FairMutex<Term<Listener>>>,
@@ -160,6 +174,7 @@ pub struct Started {
     sender: EventLoopSender,
     thread: LoopThread,
     events: async_channel::Receiver<Event>,
+    pid: Option<u32>,
 }
 
 /// Starts `program` (or the login shell of the user when `None`) in `cwd`.
@@ -174,19 +189,20 @@ pub fn start(id: u64, title: String, cwd: &Path, program: Option<(String, Vec<St
         ..crate::platform::pty_base()
     };
     let pty = tty::new(&options, window_size(START_SIZE, Layout::default()), id)?;
+    let pid = crate::platform::pty_pid(&pty);
     let (tx, events) = async_channel::unbounded();
     let listener = Listener(tx);
     let term = Arc::new(FairMutex::new(Term::new(TermConfig::default(), &START_SIZE, listener.clone())));
     let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
     let sender = event_loop.channel();
     let thread = event_loop.spawn();
-    Ok(Started { id, title, term, sender, thread, events })
+    Ok(Started { id, title, term, sender, thread, events, pid })
 }
 
 impl TerminalSession {
     /// Makes the view of a started PTY.
     pub fn new(started: Started, cx: &mut Context<Self>) -> Self {
-        let Started { id, title, term, sender, thread, events } = started;
+        let Started { id, title, term, sender, thread, events, pid } = started;
         let events = cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
                 if this.update(cx, |this, cx| this.on_event(event, cx)).is_err() {
@@ -201,6 +217,7 @@ impl TerminalSession {
             reference: None,
             project: None,
             plan: None,
+            pid,
             conversation: None,
             run: None,
             program_title: None,
@@ -208,6 +225,8 @@ impl TerminalSession {
             visible: false,
             last_output: None,
             seen_output: None,
+            same_title: false,
+            title_screen: None,
             idle_timer: None,
             term,
             sender,
@@ -233,6 +252,11 @@ impl TerminalSession {
     pub fn working(&self, cx: &App) -> bool {
         let idle = TerminalPrefs::get(cx).idle;
         self.running() && self.last_output.is_some_and(|t| t.elapsed() < idle)
+    }
+
+    /// `true` when the main area or the task dialog shows the terminal.
+    pub fn visible(&self) -> bool {
+        self.visible
     }
 
     /// `true` when the terminal has output that the user did not see.
@@ -263,6 +287,7 @@ impl TerminalSession {
 
     fn on_event(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
+            Event::Wakeup if self.only_title() => {}
             Event::Wakeup => self.output(cx),
             Event::MouseCursorDirty | Event::CursorBlinkingChange => cx.notify(),
             Event::Bell if !self.bell => {
@@ -277,6 +302,18 @@ impl TerminalSession {
             Event::Exit => self.exited(-1, cx),
             _ => {}
         }
+    }
+
+    /// `true` when the output only set the same title again. Command Code does this each 5 s, also
+    /// when it is idle (G-146).
+    fn only_title(&mut self) -> bool {
+        if !std::mem::take(&mut self.same_title) {
+            return false;
+        }
+        let now = Some(screen(&self.term.lock()));
+        let same = self.title_screen == now;
+        self.title_screen = now;
+        same
     }
 
     /// New output. The app hears only of a change of state: idle to working, or the first
@@ -314,6 +351,8 @@ impl TerminalSession {
         if self.program_title != title {
             self.program_title = title;
             cx.emit(TerminalEvent::Changed);
+        } else {
+            self.same_title = true;
         }
     }
 
@@ -634,5 +673,25 @@ pub fn shutdown_all(sessions: Vec<JoinHandle<()>>) {
     let end = Instant::now() + Duration::from_secs(1);
     while Instant::now() < end && !sessions.iter().all(|t| t.is_finished()) {
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::vte::ansi::Processor;
+
+    use super::*;
+
+    #[test]
+    fn a_title_does_not_change_the_screen() {
+        let mut term = Term::new(TermConfig::default(), &GridSize { cols: 20, lines: 4 }, VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"ready");
+        let before = screen(&term);
+        parser.advance(&mut term, b"\x1b]0;Command Code\x07\x1b]2;Command Code\x07");
+        assert!(screen(&term) == before);
+        parser.advance(&mut term, b"\r\x1b[31mready");
+        assert!(screen(&term) != before, "a new color is a change");
     }
 }

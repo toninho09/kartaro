@@ -45,7 +45,7 @@ Start with one agent and `next_task`. Add the workflow, the plans and the schedu
 - **You keep the control.** Agents stop at `Review` until you approve. They ask with `ask_human`. You pause a project, release a card, and keep the tasks that are "Human only". The memory of the project tells each agent the decisions that you do not want to repeat.
 - **Know the cost.** Each card shows its time, tokens and cost. The tab Costs shows the total by day, by source, by agent, by plan, and the most expensive cards. `kartaro costs` prints the same in a terminal.
 - **One binary, one file.** `kartaro` opens the board. `kartaro mcp` is the MCP server. All the data is in `~/.kartaro/kartaro.db`, with a daily backup. No account, no server, no cloud. The agents continue when the window is closed, with `kartaro work`.
-- **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi and OpenCode connect with one command. A custom CLI takes a command with `{agent}`, `{model}` and `{effort}`.
+- **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi, OpenCode, Command Code, Copilot CLI and Junie connect with one command. A custom CLI takes a command with `{agent}`, `{model}` and `{effort}`.
 - **A native app.** Rust and [GPUI](https://gpui.rs). A fast window, notifications, a light and a dark theme, a menu bar item on macOS, and terminals inside the window.
 
 Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS and Linux (Wayland and X11). On Linux a tray icon replaces the menu bar item, and there is no Dock badge and no global shortcut.
@@ -197,7 +197,7 @@ Each conversation of an agent has a time, tokens and a cost. Kartaro reads them 
 - The view **Agents** shows the use of each agent CLI: the cards, how many came back from review, the time, the tokens and the cost.
 - `kartaro costs` prints the same tables in a terminal, for a report or a script.
 - The **budgets** of the workflow use the same numbers: a limit in dollars or in tokens for each card and for the day.
-- Claude Code, Pi and OpenCode give the tokens and a cost. Codex, Gemini CLI and Antigravity CLI give the tokens only. Cursor CLI and a custom agent give neither: use the run limit and the time limit for them.
+- Claude Code, Pi, OpenCode, Command Code, Copilot CLI and Junie give the tokens and a cost. Codex, Gemini CLI and Antigravity CLI give the tokens only. Cursor CLI and a custom agent give neither: use the run limit and the time limit for them.
 
 ### 5. Agents on a calendar
 
@@ -270,7 +270,7 @@ Seven columns, drag and drop, and cards with the data that you need: the ID, the
 - Comments with edit, and one timeline of the changes, the comments and the work log of the agents, oldest first.
 - The **Workflow** line: the rule, the agent, the state of the run, its time, tokens and cost. **Log** and **Stop**.
 - "Copy as Markdown" gives the task with its comments, for a prompt or a document.
-- "Run agent" starts Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Pi or a custom CLI for the task in your repo: in a terminal window, in a terminal inside Kartaro, or headless with a log file. When the agent ends, the task shows "Continue".
+- "Run agent" starts Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Pi, Command Code, Copilot CLI, Junie or a custom CLI for the task in your repo: in a terminal window, in a terminal inside Kartaro, or headless with a log file. When the agent ends, the task shows "Continue".
 - Terminals inside the window: open a shell from the sidebar, next to your board. The sidebar shows when a terminal works, is idle or needs you.
 - Subtasks: split a task into children. The parent waits until they are finished.
 - "Open in floating window": a small window that stays above the other apps.
@@ -361,7 +361,8 @@ The agents connect with MCP over stdio. `kartaro connect` registers the server i
 
 | Agent CLI | How it connects | What Kartaro reads of its use |
 |---|---|---|
-| Claude Code, Pi | One command | Time, tokens and cost |
+| Claude Code, Pi, Command Code, Copilot CLI | One command | Time, tokens and cost |
+| Junie | Its config file | Time, tokens and cost |
 | OpenCode | Its config file | Time and tokens; the cost when the model has a price |
 | Codex, Gemini CLI, Antigravity CLI | One command | Time and tokens |
 | Cursor CLI, a custom command | Its config file, or a command with `{agent}`, `{model}` and `{effort}` | Time. Use the run limit and the time limit for them |
@@ -389,7 +390,7 @@ kartaro                            # opens the board
 
 **3. Set the team and plan**
 
-1. **Set the team.** In the board: Settings → Checkout → Workflow. Select "Worktrees" for the concurrency, turn on **Work** and **Review**, and select an agent for each stage (for example Claude Code for the author and Codex for the reviewer).
+1. **Set the team.** In the board: Settings → Checkout → Workflow. Click **Assisted**, or do it by hand: select "Worktrees" for the concurrency, turn on **Work** and **Review**, and select an agent for each stage (for example Claude Code for the author and Codex for the reviewer).
 2. **Plan.** Click **Plan with agent**. Write the goal: "Add Stripe payment intents to the checkout". Answer the questions of the planner, then approve the draft. The cards are in `Todo` with their dependencies.
 3. **Let the team work.** The board starts the agents. Watch the view **Agents**. When a card goes to `Awaiting human`, answer in "Waiting for me".
 4. **Review.** When a card is in `Review`, the reviewer has written its notes. Read the diff and click **Approve and merge**, or **Request changes**.

@@ -32,7 +32,7 @@ mod menus;
 mod new_card;
 mod text;
 
-pub(super) use agent::{RUN_MODES, RunTarget, can_run, mode_label, run_label};
+pub(super) use agent::{RunTarget, can_run, mode_label, run_label, run_modes};
 pub(super) use attachments::PasteTarget;
 use attachments::has_file_payload;
 use fields::{property, ref_chip, ref_links, status_pill};
@@ -78,14 +78,13 @@ impl KartaroApp {
         // The reference has the key, so the name comes after it. An archived project has only the key here.
         let project = self.projects.iter().find(|p| p.key == t.project).map_or(&t.project, |p| &p.name).clone();
         let weak = cx.entity().downgrade();
-        let prompts = self.task_prompts(&reference);
         let delete_app = weak.clone();
         let menu_reference = reference.clone();
         let runnable = can_run(t);
         let more = Button::new("detail-more").icon(IconName::Ellipsis).ghost().xsmall().tooltip("More").dropdown_menu(
             move |menu, window, cx| {
                 let delete_app = delete_app.clone();
-                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), runnable, weak.clone(), window, cx)
+                fill_task_menu(menu, menu_reference.clone(), runnable, weak.clone(), window, cx)
                     .separator()
                     // The footer asks for the confirmation (G-136).
                     .item(PopupMenuItem::new("Delete…").icon(IconName::Delete).on_click(move |_, _, cx| {
@@ -189,7 +188,7 @@ impl KartaroApp {
             .child(property(Lucide::User, "Human only", human.into_any_element(), cx))
             .when(self.detail_agent, |d| d.child(property(Lucide::Bot, "Agent", self.agent_field(t, cx), cx)))
             .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
-            .child(property(Lucide::Link, "Waits on", self.waits_field(&t.waits_on, t.waiting, cx), cx))
+            .child(property(Lucide::Link, "Waits on", self.waits_field(Some(t), cx), cx))
             .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
         // One level of subtasks (P-30): a task with subtasks has no parent, and a subtask has no subtasks.
         if t.children.1 == 0 {
@@ -506,6 +505,16 @@ impl KartaroApp {
                     .small()
                     .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
             );
+        if self.revertable && t.status == Status::Done {
+            let reference = t.reference.clone();
+            actions = actions.child(
+                Button::new("revert-task")
+                    .label("Revert…")
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(move |this, _, window, cx| this.revert_card(&reference, window, cx))),
+            );
+        }
         if review {
             let approve_ref = t.reference.clone();
             let changes_ref = t.reference.clone();

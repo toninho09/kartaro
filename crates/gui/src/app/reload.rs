@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{Context, Window};
+use kartaro_core::config::NotificationKind;
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{Status, Task, TaskDetail, TaskState, now};
 
@@ -17,22 +18,33 @@ impl KartaroApp {
         let Some(dv) = self.svc.data_version().or_log("read.data_version") else { return };
         if dv == self.data_version {
             self.poll_lease_sound();
+            self.poll_idle();
             return;
         }
         self.data_version = dv;
         if self.bench_poll {
             eprintln!("kartaro: change seen at {} us", unix_us());
         }
-        // The tasks that a human moved in another process (the CLI). Their moves do not sound.
+        // The tasks that a human moved in another process (the CLI), and the ones that need no human. Their
+        // moves do not sound.
         let mut human_moved = Vec::new();
         match self.svc.events_since(self.cursor_seq) {
             Ok(Some(events)) => {
                 for ev in &events {
                     self.cursor_seq = self.cursor_seq.max(ev.seq);
-                    if ev.kind == "merge.failed" && self.config.gui.notifications {
+                    if ev.kind == "merge.failed" {
                         if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) {
-                            notify::send(format!("{} did not merge", t.reference), t.title);
+                            let title = format!("{} did not merge", t.reference);
+                            self.notify_if(NotificationKind::MergeFailed, title, t.title);
                         }
+                        continue;
+                    }
+                    if ev.kind == "plan.merge_failed" {
+                        self.notify_if(
+                            NotificationKind::MergeFailed,
+                            "A plan did not merge".into(),
+                            "Open its page to see the reason".into(),
+                        );
                         continue;
                     }
                     if ev.kind != "task.moved" {
@@ -43,7 +55,15 @@ impl KartaroApp {
                         human_moved.push(t.reference);
                         continue;
                     }
-                    if !self.config.gui.notifications || !self.config.gui.waiting_statuses.contains(&t.status) {
+                    // The reviewer approves this card. `notify_stalled` tells when it needs the human (P-84).
+                    let automatic = t.status == Status::Review
+                        && !t.human
+                        && self.svc.auto_approves(&t.project).or_log("read.workflow").unwrap_or_default();
+                    if automatic {
+                        human_moved.push(t.reference);
+                        continue;
+                    }
+                    if !self.config.gui.notifies_status(t.status) {
                         continue;
                     }
                     let body = if t.status == Status::AwaitingHuman {
@@ -57,12 +77,27 @@ impl KartaroApp {
             Ok(None) => self.cursor_seq = self.svc.last_seq().or_log("read.last_seq").unwrap_or(self.cursor_seq),
             Err(e) => self.error(e.to_string(), cx),
         }
+        self.notify_stalled();
         let reload = Instant::now();
         self.reload_changed(cx);
         self.check_sounds(&human_moved);
         if self.bench_poll {
             eprintln!("kartaro: reload {:.2} ms", ms(reload.elapsed()));
         }
+    }
+
+    /// Tells the human about the cards of the automatic projects that stopped (P-84).
+    fn notify_stalled(&mut self) {
+        let Some(cards) = self.svc.stalled_cards().or_log("read.stalled_cards") else { return };
+        if let Some(old) = &self.stalled {
+            for (id, reason) in cards.iter().filter(|(id, _)| !old.contains(*id)) {
+                if let Some(Some(t)) = self.svc.task_by_id(*id).or_log("read.task") {
+                    let title = format!("{} stopped", t.reference);
+                    self.notify_if(NotificationKind::CardStopped, title, format!("{}: {reason}", t.title));
+                }
+            }
+        }
+        self.stalled = Some(cards.into_keys().collect());
     }
 
     /// The open tasks as the sound comparison sees them (G-42).
@@ -125,7 +160,7 @@ impl KartaroApp {
                 self.svc.count_tasks(None, &query).or_log("read.count_tasks")
             }
             Some(Scope::Review) => self.svc.count_tasks(None, "status:review").or_log("read.count_tasks"),
-            None | Some(Scope::Inbox | Scope::Agents) => None,
+            None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => None,
         }
     }
 
@@ -210,13 +245,17 @@ impl KartaroApp {
             Some(Scope::Review) => Some(Scope::Review),
             Some(Scope::MyTasks) => Some(Scope::MyTasks),
             Some(Scope::Agents) => Some(Scope::Agents),
+            Some(Scope::Guide) => Some(Scope::Guide),
             Some(Scope::View(i)) if i < self.config.gui.views.len() => Some(Scope::View(i)),
             _ => self.projects.first().map(|p| Scope::Project(p.id)),
         };
         self.scope = scope;
         self.reload_agents();
         self.reload_plans();
+        self.reload_guide();
+        self.reload_talks(cx);
         self.reload_schedules();
+        self.check_alerts();
         self.reload_costs();
         self.reload_away();
         self.reload_pending_notes();
@@ -268,7 +307,7 @@ impl KartaroApp {
         };
         self.review_total = self.svc.count_tasks(None, "status:review").or_log("read.count_tasks").unwrap_or_default();
         self.filter_total = match scope {
-            None | Some(Scope::Agents) => 0,
+            None | Some(Scope::Agents | Scope::Guide) => 0,
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").or_log("read.count_tasks").unwrap_or(0),
             Some(Scope::Inbox) => self.inbox_count,
             Some(Scope::Review) => self.review_total,
@@ -319,7 +358,7 @@ impl KartaroApp {
         let query = self.search.read(cx).value().to_string();
         let tasks = match self.scope {
             // The feed is not a board. It has no columns.
-            None | Some(Scope::Inbox | Scope::Agents) => Ok(Vec::new()),
+            None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
             Some(Scope::Review) => self.svc.list_tasks(None, &format!("status:review {query}"), None),
             Some(Scope::MyTasks | Scope::View(_)) => match self.cross_query() {
@@ -375,18 +414,33 @@ impl KartaroApp {
         }
     }
 
-    /// Puts the cards of the tasks `ids` in the columns. A card that is not in the project of
-    /// the scope, or that is deleted, leaves the board.
+    /// Puts the cards of the tasks `ids`, and of the tasks linked to them, in the columns. A card
+    /// that is not in the project of the scope leaves the board.
     pub(super) fn reload_cards(&mut self, ids: &[i64], cx: &mut Context<Self>) {
         let on = self.bench_poll;
         let mut t = Instant::now();
         let Some(Scope::Project(project_id)) = self.scope else { return };
+        // A linked card has no event, but its `waiting` and its count of subtasks can change (G-142).
+        let mut ids = ids.to_vec();
+        for i in 0..ids.len() {
+            ids.extend(self.svc.linked_tasks(ids[i]).or_log("read.linked_tasks").unwrap_or_default());
+        }
+        ids.sort_unstable();
+        ids.dedup();
         // A change in Archived can change the last 10. Read the full board then (G-92).
         let archived = Status::Archived.index();
         let tasks: Vec<Option<Task>> =
             ids.iter().map(|id| self.svc.task_by_id(*id).or_log("read.task_by_id").flatten()).collect();
         let in_archive = |id: &i64| self.columns[archived].iter().any(|t| t.id == *id);
         if ids.iter().any(in_archive) || tasks.iter().flatten().any(|t| t.status == Status::Archived) {
+            return self.reload_board(cx);
+        }
+        // The database does not have the old links of a deleted task or of a task with a new parent.
+        let old_link = |(id, task): (&i64, &Option<Task>)| match task {
+            None => true,
+            Some(new) => self.columns.iter().flatten().any(|old| old.id == *id && old.parent != new.parent),
+        };
+        if ids.iter().zip(&tasks).any(old_link) {
             return self.reload_board(cx);
         }
         let mut removed = Vec::new();
@@ -434,6 +488,7 @@ impl KartaroApp {
                 // A failed read keeps the open task.
                 Err(e) => self.error(e.to_string(), cx),
             }
+            self.read_revertable();
             self.sync_code(cx);
         }
         if let Some((_, view)) = &self.floating {
@@ -501,6 +556,7 @@ impl KartaroApp {
         let id = d.task.id;
         self.detail = Some(Rc::new(d));
         self.detail_baseline = Some(baseline);
+        self.read_revertable();
         self.sync_code(cx);
         if let Err(e) = self.svc.mark_seen(&reference) {
             self.error(e.to_string(), cx);

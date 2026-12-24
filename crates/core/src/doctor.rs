@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::Connection;
 
-use crate::config::{self, Config, RUN_AGENTS, RunMode};
+use crate::config::{self, Config, RUN_AGENTS};
 use crate::connect::{self, ConnectState};
 use crate::{RuleKind, StorageUse, Workflow, backup, db, platform, session, worktree};
 
@@ -50,7 +50,7 @@ fn found(level: Level, name: &str, detail: impl Into<String>, fix: &str) -> Find
 /// Runs all the checks. `home` is the data folder. `path` is the `PATH` with the agent CLIs.
 pub fn run(home: &Path, path: &str) -> Vec<Finding> {
     let mut list = Vec::new();
-    let config = match config::read(home) {
+    let mut config = match config::read(home) {
         Ok(config) => {
             list.push(found(Level::Ok, "config.toml", "valid", ""));
             config
@@ -79,6 +79,7 @@ pub fn run(home: &Path, path: &str) -> Vec<Finding> {
         });
     }
     agents(path, &mut list);
+    config.find_agents(path);
     if let Some(conn) = conn
         && let Err(e) = projects(&conn, &config, path, &mut list)
     {
@@ -222,8 +223,9 @@ fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Findi
             if !rule.enabled {
                 continue;
             }
-            let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
-            let agent = config.resolve(wf.rule(wf.agent_rule(kind)).choice.clone(), mode).agent;
+            let choice = &wf.rule(wf.agent_rule(kind)).choice;
+            let mode = config.run_mode(choice, rule.mode);
+            let agent = config.resolve(choice.clone(), mode).agent;
             let command = config.command_for(&agent, mode);
             let bin = command.split(' ').next().unwrap_or_default();
             let exists = if bin.contains(std::path::is_separator) {
@@ -246,6 +248,7 @@ fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Findi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::RunMode;
     use crate::{Actor, AgentChoice, Rule, Service};
 
     fn home(name: &str) -> std::path::PathBuf {
@@ -328,7 +331,9 @@ mod tests {
         assert!(Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().unwrap().success());
         let file = dir.join("kartaro.db");
         let mut s = Service::open(&file).unwrap();
-        let work = Rule { enabled: true, headless: true, ..Default::default() };
+        // Without a choice, the rule uses an agent that this computer has.
+        let choice = AgentChoice::of("claude");
+        let work = Rule { enabled: true, mode: Some(RunMode::Headless), choice, ..Default::default() };
         for (key, base) in [("good", ""), ("base", "gone"), ("empty", "")] {
             s.create_project(key, key).unwrap();
             // The agent of `work` does the changes, so the agent that is not installed does not matter (P-63).

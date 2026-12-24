@@ -85,13 +85,13 @@ pub fn usable(card: &CardBranch) -> Option<&Path> {
     (merge::current_branch(folder).as_ref() == Some(&card.branch) && !merge::has_changes(folder)).then_some(folder)
 }
 
-/// The comment for the agent when the check of the merge failed.
-pub fn comment(target: &str, outcome: &CheckOutcome) -> String {
+/// The comment for the agent when the check of the merge failed. `owner` is `this card` or `the plan`.
+pub fn comment(owner: &str, target: &str, outcome: &CheckOutcome) -> String {
     let report = outcome.report();
     let skip = report.chars().count().saturating_sub(COMMENT_CHARS);
     let report: String = report.chars().skip(skip).collect();
     format!(
-        "The branch of this card has no conflict with `{target}`, but the merged code fails the check of the project. \
+        "The branch of {owner} has no conflict with `{target}`, but the merged code fails the check of the project. \
          Merge `{target}` into the branch, run the check, fix the code and send the card to review again.\n\n\
          ````\n{report}\n````"
     )

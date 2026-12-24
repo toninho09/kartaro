@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use kartaro_core::config::RunMode;
 use kartaro_core::*;
 
 fn setup() -> (Service, Actor) {
@@ -89,7 +90,8 @@ fn an_answer_becomes_a_note() {
 fn the_reviewer_gets_the_notes_of_the_other_cards() {
     let (mut s, agent) = setup();
     s.link_repo("api", "path:/nowhere", Some(&std::env::temp_dir())).unwrap();
-    let review = Rule { enabled: true, headless: true, choice: AgentChoice::of("codex"), ..Default::default() };
+    let review =
+        Rule { enabled: true, mode: Some(RunMode::Headless), choice: AgentChoice::of("codex"), ..Default::default() };
     s.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
     let add = |s: &mut Service, key: &str, text: &str| {
         let t = s.create_task(&Actor::Human, key, NewTask { title: "t".into(), ..Default::default() }).unwrap();

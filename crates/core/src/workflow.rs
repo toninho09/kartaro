@@ -142,16 +142,35 @@ pub const MAX_ROUTES: usize = 20;
 
 /// One rule. A missing field of the saved text has its default.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, from = "RuleText")]
 pub struct Rule {
     pub enabled: bool,
     /// An empty agent is the default agent of `Config` (P-44).
     #[serde(flatten)]
     pub choice: AgentChoice,
-    /// `true`: no window, with a log file. `false`: a terminal in Kartaro.
-    pub headless: bool,
+    /// `None`: the default of the agent, a terminal or a conversation (P-80).
+    pub mode: Option<RunMode>,
     /// Empty = the default prompt of `Config::prompt`.
     pub prompt: String,
+}
+
+/// The saved text of a `Rule`. An old rule has `headless` and no `mode`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RuleText {
+    enabled: bool,
+    #[serde(flatten)]
+    choice: AgentChoice,
+    headless: bool,
+    mode: Option<RunMode>,
+    prompt: String,
+}
+
+impl From<RuleText> for Rule {
+    fn from(r: RuleText) -> Self {
+        let mode = r.mode.or(r.headless.then_some(RunMode::Headless));
+        Self { enabled: r.enabled, choice: r.choice, mode, prompt: r.prompt }
+    }
 }
 
 /// How many runs a project has at the same time, and in which folder.
@@ -166,6 +185,53 @@ pub enum Concurrency {
     /// At most `max_parallel` runs. Each card has its own git worktree and branch.
     Worktree,
 }
+
+/// How much the agents do without the human (P-84). It is a preset of the workflow and is not saved:
+/// `Workflow::autonomy` finds it from the values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Autonomy {
+    /// No agent starts by itself.
+    #[default]
+    Off,
+    /// The agents write and review. The human approves.
+    Assisted,
+    /// The approval of the reviewer merges the card and moves it to `done`.
+    Automatic,
+}
+
+impl Autonomy {
+    pub const ALL: [Autonomy; 3] = [Autonomy::Off, Autonomy::Assisted, Autonomy::Automatic];
+
+    /// The value in the CLI.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Autonomy::Off => "off",
+            Autonomy::Assisted => "assisted",
+            Autonomy::Automatic => "auto",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|a| a.as_str() == s)
+            .ok_or_else(|| Error::Invalid(format!("unknown autonomy '{s}'; use off, assisted or auto")))
+    }
+}
+
+/// A preset and the installed CLIs, which give the reviewer.
+#[derive(Clone, Debug, Default)]
+pub struct AutonomySetup {
+    pub mode: Autonomy,
+    /// The CLI of the author.
+    pub author: String,
+    pub installed: Vec<String>,
+}
+
+/// The review rounds of a preset, when the project has none.
+const PRESET_ROUNDS: i64 = 3;
+/// 3 rounds use 8 runs. The others are for the merges that come back.
+const PRESET_MIN_RUNS: i64 = 12;
 
 /// The values that `Workflow::max_parallel`, `max_runs` and `review_rounds` can have.
 pub const PARALLEL_RANGE: RangeInclusive<i64> = 1..=16;
@@ -205,6 +271,10 @@ pub struct Workflow {
     pub routes: Vec<Route>,
     /// The `changes` rule continues the conversation of the agent that did the work (P-61).
     pub keep_conversation: bool,
+    /// The first value of the option "same agent" of a new plan (P-72).
+    pub plan_same_agent: bool,
+    /// The approval of the reviewer agent merges the card and moves it to `done` (P-84).
+    pub auto_approve: bool,
 }
 
 impl Default for Workflow {
@@ -226,11 +296,51 @@ impl Default for Workflow {
             base_branch: String::new(),
             routes: Vec::new(),
             keep_conversation: true,
+            plan_same_agent: false,
+            auto_approve: false,
         }
     }
 }
 
 impl Workflow {
+    /// The preset of `setup` (P-84). It changes only the autonomy: the agents, the prompts, the budgets
+    /// and the base branch stay. `git` = the project can have worktrees.
+    #[must_use]
+    pub fn with_autonomy(mut self, setup: &AutonomySetup, git: bool) -> Self {
+        let on = setup.mode != Autonomy::Off;
+        for kind in RuleKind::ALL {
+            self.rule_mut(kind).enabled = on;
+        }
+        self.auto_approve = setup.mode == Autonomy::Automatic;
+        if !on {
+            return self;
+        }
+        self.concurrency = if git { Concurrency::Worktree } else { Concurrency::Sequential };
+        if self.review_rounds == 0 {
+            self.review_rounds = PRESET_ROUNDS;
+        }
+        self.max_runs = self.max_runs.max(PRESET_MIN_RUNS);
+        // A second CLI gives a second opinion. With one CLI, the default agent does the two stages.
+        if self.review.choice.agent.is_empty()
+            && let Some(other) = setup.installed.iter().find(|bin| **bin != setup.author)
+        {
+            self.review.choice = AgentChoice::of(other.clone());
+        }
+        self
+    }
+
+    /// The preset that the values match. `None`: the human changed them ("Custom").
+    pub fn autonomy(&self, agents_can_finish: bool) -> Option<Autonomy> {
+        if !self.enabled() {
+            return Some(Autonomy::Off);
+        }
+        let all = RuleKind::ALL.into_iter().all(|k| self.rule(k).enabled);
+        if !all || self.review_rounds == 0 || agents_can_finish {
+            return None;
+        }
+        Some(if self.auto_approve { Autonomy::Automatic } else { Autonomy::Assisted })
+    }
+
     pub fn rule(&self, kind: RuleKind) -> &Rule {
         match kind {
             RuleKind::Work => &self.work,
@@ -278,7 +388,8 @@ impl Workflow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
-    /// The dispatcher starts it again: the human answered a question or selected "Try again".
+    /// The dispatcher starts it again: the human answered a question, selected "Try again", or sent
+    /// the card to an agent again (P-71).
     Queued,
     Starting,
     Running,
@@ -364,7 +475,7 @@ pub struct Run {
     /// The agent with the defaults of the start. A later change of the defaults does not change it.
     #[serde(flatten)]
     pub choice: AgentChoice,
-    pub headless: bool,
+    pub mode: RunMode,
     /// Empty = the default prompt when the agent starts.
     pub prompt: String,
     pub state: RunState,
@@ -384,14 +495,28 @@ pub struct Run {
     pub can_continue: bool,
 }
 
+/// The seconds from the end of a run to the close of its terminal (G-140). The agent can still
+/// write its last message after it moves the card.
+const TERMINAL_GRACE_S: i64 = 30;
+
 impl Run {
+    /// `true` when the board can close the terminal of the run (G-140): its work is done.
+    pub fn terminal_finished(&self, now: i64) -> bool {
+        self.state == RunState::Done && self.ended_at.is_some_and(|at| now - at >= TERMINAL_GRACE_S)
+    }
+
     /// `true` when a waiting run keeps its slot: the shared folder can have unfinished changes.
     pub(crate) fn holds_folder(&self) -> bool {
         self.resume_at.is_some() && self.branch.is_none()
     }
 
-    pub fn mode(&self) -> RunMode {
-        if self.headless { RunMode::Headless } else { RunMode::Kartaro }
+    /// `true` when the process of the run has no terminal: Kartaro starts it itself.
+    pub fn in_background(&self) -> bool {
+        matches!(self.mode, RunMode::Headless | RunMode::Acp)
+    }
+
+    pub fn headless(&self) -> bool {
+        self.mode == RunMode::Headless
     }
 }
 
@@ -405,14 +530,20 @@ pub struct Candidate {
     pub entry: i64,
     /// The agent, without the defaults of `Config` for a new run.
     pub choice: AgentChoice,
-    pub headless: bool,
+    /// The mode of the rule, or of the run to start again. `None`: the default of the agent.
+    pub mode: Option<RunMode>,
     pub concurrency: Concurrency,
     /// The run to start again. `None` = a new run.
     pub resume: Option<i64>,
-    /// The conversation of the author that a new `changes` run continues (P-61).
+    /// The conversation that a new run continues: of the author (P-61) or of the plan (P-72).
     pub from: Option<AgentSession>,
     /// Why the card does not start now.
     pub blocked: Option<String>,
+    /// The card has an obstacle of its own (P-70): it keeps its place in the start order. A limit
+    /// that the project shares, as a full slot, does not set it. Only `candidates` sets this field.
+    pub held: bool,
+    /// The card is at its own limit of runs or budget, so only a move by the human starts it again.
+    pub at_limit: bool,
 }
 
 impl Candidate {
@@ -424,4 +555,82 @@ impl Candidate {
 
 pub(crate) fn open_text(agent: &str) -> String {
     format!("waits for the terminal of {agent} to close")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preset_keeps_the_choices_of_the_user() {
+        let setup = |mode, bins: &[&str]| AutonomySetup {
+            mode,
+            author: "claude".into(),
+            installed: bins.iter().map(ToString::to_string).collect(),
+        };
+        let bins = ["claude", "codex"];
+        let wf = Workflow::default().with_autonomy(&setup(Autonomy::Automatic, &bins), true);
+        assert!(wf.work.enabled && wf.review.enabled && wf.changes.enabled && wf.auto_approve);
+        assert_eq!((wf.concurrency, wf.review_rounds, wf.max_runs), (Concurrency::Worktree, 3, 12));
+        assert_eq!((wf.work.choice.agent.as_str(), wf.review.choice.agent.as_str()), ("", "codex"));
+        // One CLI does the two stages.
+        let one = Workflow::default().with_autonomy(&setup(Autonomy::Assisted, &bins[..1]), false);
+        assert_eq!((one.review.choice.agent.as_str(), one.concurrency), ("", Concurrency::Sequential));
+        let mut own = Workflow { max_parallel: 4, max_runs: 30, review_rounds: 1, day_tokens: 9, ..Default::default() };
+        own.review.choice = AgentChoice::of("claude");
+        own.work.prompt = "Mine".into();
+        let own = own.with_autonomy(&setup(Autonomy::Assisted, &bins), true);
+        assert_eq!((own.review.choice.agent.as_str(), own.max_parallel, own.day_tokens), ("claude", 4, 9));
+        assert_eq!((own.work.prompt.as_str(), own.max_runs, own.review_rounds), ("Mine", 30, 1));
+        let off = own.with_autonomy(&setup(Autonomy::Off, &bins), true);
+        assert_eq!((off.enabled(), off.max_runs, off.concurrency), (false, 30, Concurrency::Worktree));
+    }
+
+    #[test]
+    fn the_values_give_the_preset() {
+        for mode in Autonomy::ALL {
+            let setup = AutonomySetup { mode, ..Default::default() };
+            let mut wf = Workflow::default().with_autonomy(&setup, true);
+            assert_eq!(wf.autonomy(false), Some(mode));
+            assert_eq!(Autonomy::parse(mode.as_str()).unwrap(), mode);
+            if mode != Autonomy::Off {
+                assert_eq!(wf.autonomy(true), None);
+                wf.changes.enabled = false;
+                assert_eq!(wf.autonomy(false), None);
+            }
+        }
+        assert!(Autonomy::parse("x").is_err());
+    }
+
+    #[test]
+    fn only_the_terminal_of_a_done_run_closes() {
+        let run = |state, ended_at| Run {
+            id: 1,
+            task_id: 1,
+            reference: "api#1".into(),
+            project: "api".into(),
+            rule: RuleKind::Work,
+            entry: 0,
+            choice: AgentChoice::default(),
+            mode: RunMode::Kartaro,
+            prompt: String::new(),
+            state,
+            reason: String::new(),
+            folder: None,
+            branch: None,
+            verdict: None,
+            created_at: 0,
+            started_at: 0,
+            ended_at,
+            resume_at: None,
+            can_continue: false,
+        };
+        let done = run(RunState::Done, Some(100));
+        assert!(!done.terminal_finished(100 + TERMINAL_GRACE_S - 1));
+        assert!(done.terminal_finished(100 + TERMINAL_GRACE_S));
+        for state in [RunState::Failed, RunState::Cancelled] {
+            assert!(!run(state, Some(100)).terminal_finished(1000));
+        }
+        assert!(!run(RunState::Running, None).terminal_finished(1000));
+    }
 }

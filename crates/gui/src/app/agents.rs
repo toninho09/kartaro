@@ -12,8 +12,8 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::OrLog;
 use kartaro_core::run::HeadlessAgent;
 use kartaro_core::{
-    AgentUsage, RuleKind, Run, RunState, ScheduleRun, ScheduleState, Status, Task, age, db, dispatch, lease_expired,
-    now, run,
+    AgentUsage, RuleKind, Run, RunState, ScheduleRun, ScheduleState, SessionOwner, Status, Task, age, db, dispatch,
+    lease_expired, now, run,
 };
 
 use super::terminals::TerminalState;
@@ -77,6 +77,8 @@ pub(super) struct Row {
     /// What the agent does, for example `review`.
     pub(super) label: String,
     pub(super) time: String,
+    /// Shows before `detail`, on the same line.
+    pub(super) mark: Option<AnyElement>,
     /// The last output line, or the reason of a failure.
     pub(super) detail: Option<String>,
     pub(super) danger: bool,
@@ -157,7 +159,7 @@ impl KartaroApp {
         if self.scope != Some(Scope::Agents) || self.terminal_open.is_some() || self.plan_page.is_some() {
             return None;
         }
-        let runs = self.board_runs.values().filter(|r| r.headless).map(|r| r.id).collect();
+        let runs = self.board_runs.values().filter(|r| r.headless()).map(|r| r.id).collect();
         let lines = self
             .terminals
             .iter()
@@ -185,12 +187,8 @@ impl KartaroApp {
         let task = |id: i64| self.svc.task_by_id(id).or_log("read.task_by_id").flatten();
         let external = self.agents_view.at_work.iter().filter(|(id, _)| !own.contains(id));
         self.agents_view.external = external.take(EXTERNAL).filter_map(|(id, _)| task(*id)).collect();
-        let mut queue: Vec<_> =
-            self.run_waiting.iter().filter_map(|(id, reason)| Some((task(*id)?, reason.clone()))).collect();
-        queue.sort_by(|(a, _), (b, _)| {
-            (&a.project, a.effective_priority(), a.number).cmp(&(&b.project, b.effective_priority(), b.number))
-        });
-        self.agents_view.queue = queue;
+        let reason = |id: &i64| Some((task(*id)?, self.run_waiting.get(id)?.clone()));
+        self.agents_view.queue = self.queue_order.iter().filter_map(reason).collect();
         let usage = |days: i64| {
             self.svc.agent_usage(None, now() - days * 86_400).or_log("read.agent_usage").unwrap_or_default()
         };
@@ -202,7 +200,7 @@ impl KartaroApp {
             let left = |t: Task| matches!(t.status, Status::Review | Status::Done | Status::Archived);
             r.verdict.is_some() || (r.rule != RuleKind::Review && task(r.task_id).is_some_and(left))
         };
-        let active = self.board_runs.values().filter(|r| r.headless && r.state == RunState::Running);
+        let active = self.board_runs.values().filter(|r| r.in_background() && r.state == RunState::Running);
         self.agents_view.ending = active.filter(finished).map(|r| r.id).collect();
         let runs = self.board_runs.values().chain(&self.agents_view.recent);
         self.agents_view.titles =
@@ -241,7 +239,12 @@ impl KartaroApp {
         runs.sort_by_key(|r| std::cmp::Reverse(r.id));
         for run in runs {
             shown.insert(run.reference.clone());
-            let needs_human = matches!(run.state, RunState::Failed | RunState::Waiting);
+            let asks = run.state.active()
+                && self.talks.iter().any(|t| {
+                    let t = t.read(cx);
+                    t.session.owner == SessionOwner::Run(run.id) && t.needs_human()
+                });
+            let needs_human = asks || matches!(run.state, RunState::Failed | RunState::Waiting);
             let row = self.run_row(run, now, cx);
             if needs_human { attention.push(row) } else { working.push(row) }
         }
@@ -277,7 +280,33 @@ impl KartaroApp {
                 project,
                 label: "terminal".into(),
                 time: String::new(),
+                mark: None,
                 detail: self.agents_view.output.get(&Source::Terminal(id)).cloned(),
+                danger: false,
+                actions: vec![self.terminal_button(id, cx)],
+            };
+            if needs_human { attention.push(row) } else { working.push(row) }
+        }
+        // The conversations with no run of the workflow. A schedule has its own row.
+        for talk in &self.talks {
+            let t = talk.read(cx);
+            let listed = t.reference.as_ref().is_some_and(|r| shown.contains(r));
+            if !t.running() || listed || matches!(t.session.owner, SessionOwner::Schedule(_)) {
+                continue;
+            }
+            let (id, needs_human) = (t.id, t.needs_human());
+            shown.extend(t.reference.clone());
+            let row = Row {
+                id: format!("agent-talk-{id}").into(),
+                icon: super::terminals::state_icon(t.state(), ("agent-talk-state", id), cx),
+                agent: t.session.agent.clone(),
+                reference: t.reference.clone(),
+                title: String::new(),
+                project: t.project.clone().unwrap_or_default(),
+                label: "conversation".into(),
+                time: age(t.session.started_at, now),
+                mark: None,
+                detail: Some(t.state_text().to_string()),
                 danger: false,
                 actions: vec![self.terminal_button(id, cx)],
             };
@@ -297,6 +326,7 @@ impl KartaroApp {
                 project,
                 label: "headless".into(),
                 time: age(a.started_at, now),
+                mark: None,
                 detail: self.agents_view.output.get(&Source::Process(a.pid)).cloned(),
                 danger: false,
                 actions: self.headless_buttons(a, cx),
@@ -313,6 +343,7 @@ impl KartaroApp {
                 project: t.project.clone(),
                 label: "external".into(),
                 time: age(t.status_at, now),
+                mark: None,
                 detail: match expired {
                     Some(lease) => Some(format!("No signal for {}", age(lease, now))),
                     None => super::board::progress_text(t),
@@ -328,8 +359,9 @@ impl KartaroApp {
             reference: Some(t.reference.clone()),
             title: t.title.clone(),
             project: t.project.clone(),
-            label: String::new(),
+            label: if self.next_cards.contains(&t.id) { "next".into() } else { String::new() },
             time: String::new(),
+            mark: None,
             detail: Some(reason.clone()),
             danger: false,
             actions: Vec::new(),
@@ -437,7 +469,7 @@ impl KartaroApp {
             .terminals
             .iter()
             .map(|t| t.read(cx))
-            .rfind(|t| t.reference.as_ref() == Some(&run.reference) && run.state.active() && !run.headless)
+            .rfind(|t| t.reference.as_ref() == Some(&run.reference) && run.state.active() && !run.in_background())
             .map(|t| t.id);
         let output = || {
             let source = terminal.map_or(Source::Run(run.id), Source::Terminal);
@@ -481,6 +513,7 @@ impl KartaroApp {
                 None => run.rule.as_str().to_string(),
             },
             time,
+            mark: None,
             detail: if run.reason.is_empty() { self.quiet_text(run).or_else(output) } else { Some(run.reason.clone()) },
             danger: run.state == RunState::Failed,
             actions,
@@ -500,6 +533,7 @@ impl KartaroApp {
                 Some(end) => format!("{} ago", age(end, now)),
                 None => age(run.started_at.unwrap_or(run.created_at), now),
             },
+            mark: None,
             detail: self.schedule_run_detail(run),
             danger: run.state == ScheduleState::Failed,
             actions: self.schedule_run_buttons(run, true, cx),
@@ -578,15 +612,18 @@ pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) ->
                         )
                         .child(title),
                 )
-                .children(row.detail.map(|text| {
-                    div()
-                        .id(SharedString::from(format!("{}-detail", row.id)))
-                        .truncate()
-                        .text_xs()
-                        .text_color(detail_color)
-                        .tooltip(tooltip_text(text.clone()))
-                        .child(text)
-                })),
+                .when(row.mark.is_some() || row.detail.is_some(), |d| {
+                    d.child(h_flex().gap_1().min_w_0().text_xs().children(row.mark).children(row.detail.map(|text| {
+                        div()
+                            .id(SharedString::from(format!("{}-detail", row.id)))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(detail_color)
+                            .tooltip(tooltip_text(text.clone()))
+                            .child(text)
+                    })))
+                }),
         )
         // Each cell has a fixed width, so the cells of all the rows are in line (G-133).
         .child(div().flex_none().w(px(96.)).truncate().text_right().text_xs().text_color(muted).child(row.label))

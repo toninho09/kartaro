@@ -7,7 +7,8 @@ use gpui_component::input::Input;
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config::{
-    self, GuiConfig, MenuBarFormat, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS, ThemeChoice, ZOOMS,
+    self, CODE_FONT_SIZES, GuiConfig, MenuBarFormat, NotificationKind, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS,
+    ThemeChoice, ZOOMS,
 };
 use kartaro_core::{Status, backup, db};
 
@@ -52,6 +53,23 @@ fn key_cap(text: String, cx: &gpui::App) -> impl IntoElement + use<> {
 /// A field of the full width with a Save button.
 fn field_with_save(input: &gpui::Entity<gpui_component::input::InputState>, save: Button) -> impl IntoElement {
     h_flex().gap_2().child(div().flex_1().min_w_0().child(Input::new(input))).child(save)
+}
+
+/// A numeric input with a unit and a Save button. `save` runs on the button and on Enter (G-137).
+fn number_field(
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    unit: &'static str,
+    id: &'static str,
+    save: fn(&mut KartaroApp, &mut gpui::Context<KartaroApp>),
+    cx: &gpui::Context<KartaroApp>,
+) -> impl IntoElement {
+    h_flex()
+        .gap_2()
+        .child(div().w(px(64.)).child(Input::new(input)))
+        .child(div().w(px(16.)).text_xs().text_color(cx.theme().muted_foreground).child(unit))
+        .child(
+            Button::new(id).label("Save").outline().small().on_click(cx.listener(move |this, _, _, cx| save(this, cx))),
+        )
 }
 
 /// A path in small mono text that the user can select.
@@ -235,10 +253,18 @@ impl KartaroApp {
                     .disabled(zoom >= *ZOOMS.end())
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_in(cx))),
             );
+        let code_font =
+            number_field(&self.code_font_input, "px", "save-code-font", KartaroApp::save_code_font_size, cx);
         let content = rows(
             [
                 setting_row("Theme", Some("System follows the appearance of the desktop."), themes, cx),
                 setting_row("Zoom", Some("The size of the text and the controls."), zoom_buttons, cx),
+                setting_row(
+                    "Code font size",
+                    Some("10 to 20 points. The code review diff and the other code texts change at once."),
+                    code_font,
+                    cx,
+                ),
                 self.switch_row(
                     "celebrations",
                     "Celebration",
@@ -286,7 +312,7 @@ impl KartaroApp {
                 Some(self.switch_row(
                     "notifications",
                     "Notifications",
-                    "Post a notification when an agent moves a card to a status that waits for you.",
+                    "Turn all the notifications on or off. The groups below select them.",
                     |g| &mut g.notifications,
                     cx,
                 )),
@@ -314,6 +340,20 @@ impl KartaroApp {
             .flatten(),
             cx,
         );
+        let on = self.config.gui.notifications;
+        let mut statuses = h_flex().flex_wrap().gap_1();
+        for (i, status) in Status::ALL.into_iter().enumerate() {
+            let picked = self.config.gui.notify_statuses().contains(&status);
+            statuses = statuses.child(
+                choice(("notify-status", i), status.label(), picked)
+                    .disabled(!on)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_notify_status(status, cx))),
+            );
+        }
+        let help = "An agent moves a card to one of these statuses. Your own moves send nothing.";
+        let cards = rows([setting_block("Cards that move to", Some(help), statuses, cx)], cx);
+        let progress = rows(NotificationKind::PROGRESS.map(|kind| self.notification_row(kind, cx)), cx);
+        let problems = rows(NotificationKind::PROBLEMS.map(|kind| self.notification_row(kind, cx)), cx);
         let menubar = rows(
             [
                 self.switch_row(
@@ -333,6 +373,19 @@ impl KartaroApp {
             [
                 Some(settings_group(IconName::Inbox.into(), "Waiting for me", waiting, cx)),
                 Some(settings_group(IconName::Bell.into(), "Alerts", alerts, cx)),
+                Some(settings_group(Icon::new(gpui_kit_assets::IconName::Kanban), "Notify me about cards", cards, cx)),
+                Some(settings_group(
+                    Icon::new(gpui_kit_assets::IconName::CircleCheck),
+                    "Notify me about progress",
+                    progress,
+                    cx,
+                )),
+                Some(settings_group(
+                    Icon::new(gpui_kit_assets::IconName::TriangleAlert),
+                    "Notify me about problems",
+                    problems,
+                    cx,
+                )),
                 menubar,
             ]
             .into_iter()
@@ -341,21 +394,10 @@ impl KartaroApp {
     }
 
     pub(super) fn render_terminals_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let number = |input, unit: &'static str, id: &'static str, cx: &mut Context<Self>| {
-            h_flex()
-                .gap_2()
-                .child(div().w(px(64.)).child(Input::new(input)))
-                .child(div().w(px(16.)).text_xs().text_color(cx.theme().muted_foreground).child(unit))
-                .child(
-                    Button::new(id)
-                        .label("Save")
-                        .outline()
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.save_terminal_prefs(cx))),
-                )
-        };
-        let font = number(&self.terminal_font_input, "pt", "save-terminal-font", cx);
-        let idle = number(&self.terminal_idle_input, "s", "save-terminal-idle", cx);
+        let font =
+            number_field(&self.terminal_font_input, "pt", "save-terminal-font", KartaroApp::save_terminal_prefs, cx);
+        let idle =
+            number_field(&self.terminal_idle_input, "s", "save-terminal-idle", KartaroApp::save_terminal_prefs, cx);
         let content = rows(
             [
                 setting_row("Font size", Some("10 to 20 points. The open terminals change at once."), font, cx),
@@ -363,6 +405,13 @@ impl KartaroApp {
                     "Idle after",
                     Some("2 to 60 seconds with no output. Then the terminal shows as idle, not as working."),
                     idle,
+                    cx,
+                ),
+                self.switch_row(
+                    "close-finished-terminals",
+                    "Close finished terminals",
+                    "Close the terminal of a workflow agent when its work is done.",
+                    |g| &mut g.close_finished_terminals,
                     cx,
                 ),
             ],
@@ -388,6 +437,17 @@ impl KartaroApp {
         let switch = Switch::new(id)
             .checked(on)
             .on_click(cx.listener(move |this, value: &bool, _, cx| this.set_switch(field, *value, cx)));
+        setting_row(label, Some(hint), switch, cx)
+    }
+
+    /// The switch of one kind of notification (G-154).
+    fn notification_row(&self, kind: NotificationKind, cx: &mut Context<Self>) -> AnyElement {
+        let (label, hint) = kind.text();
+        let gui = &self.config.gui;
+        let switch = Switch::new(label)
+            .checked(!gui.muted_notifications.contains(&kind))
+            .disabled(!gui.notifications)
+            .on_click(cx.listener(move |this, on: &bool, _, cx| this.set_notification(kind, *on, cx)));
         setting_row(label, Some(hint), switch, cx)
     }
 
@@ -429,6 +489,18 @@ impl KartaroApp {
             t.update(cx, |_, cx| cx.notify());
         }
         self.notice("Saved the terminal settings", cx);
+    }
+
+    /// Saves the code font size and applies it to the mono font of the theme (G-137).
+    pub(in crate::app) fn save_code_font_size(&mut self, cx: &mut Context<Self>) {
+        let size = self.code_font_input.read(cx).value().trim().parse::<f32>().ok();
+        let Some(size) = size.filter(|s| CODE_FONT_SIZES.contains(s)) else {
+            return self.error("the font size must be 10 to 20", cx);
+        };
+        self.config.gui.code_font_size = size;
+        self.save_config(cx);
+        theme::set_zoom(self.config.gui.zoom(), self.config.gui.code_font_size(), cx);
+        cx.notify();
     }
 
     /// Opens `config.toml` in the default app. A missing file is written first.

@@ -1,13 +1,111 @@
 #!/usr/bin/env bash
 # Makes the screenshots of docs/images from sample data, in the light and the dark theme.
-# Usage: KARTARO_HOME=<empty folder> scripts/docs-shots.sh <kartaro binary with the screenshot feature> <output folder>
+# Usage: KARTARO_HOME=<empty folder> scripts/docs-shots.sh <kartaro binary with the screenshot feature> <output folder> [name...]
+#   A name is <name> (the two themes) or <name>-light / <name>-dark (one theme). No name: all the images.
 set -euo pipefail
+[ $# -ge 2 ] || { echo "usage: KARTARO_HOME=<empty folder> $0 <kartaro binary> <output folder> [name...]" >&2; exit 1; }
 # An absolute path, because the code step runs in the sample repo.
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 out=$2
 root=$(cd "$(dirname "$0")/.." && pwd)
 [ -n "${KARTARO_HOME:-}" ] || { echo "set KARTARO_HOME to an empty folder" >&2; exit 1; }
 [ ! -e "$KARTARO_HOME/kartaro.db" ] || { echo "KARTARO_HOME has a board: set it to an empty folder" >&2; exit 1; }
+shift 2
+# The names of this run: `<name>` is the two themes, `<name>-light` / `<name>-dark` is one theme.
+# Empty: all the images. The `if` keeps a run without names safe with `set -u` on the bash 3.2
+# of macOS.
+if [ $# -gt 0 ]; then
+    only="$*"
+else
+    only=""
+fi
+
+# One capture: `capture <name> <arguments of the app...>`. `run_captures` runs the lines below
+# two times: with CAP_MODE=list it only collects the names (for the check of ONLY), with
+# CAP_MODE=run it captures the selected images. One line per image, so that each name is in one
+# place only.
+all_names=""
+made=""
+capture() {
+    local name=$1
+    if [ "$CAP_MODE" = list ]; then
+        if [ "$theme" = light ]; then
+            all_names="$all_names $name"
+        fi
+        return
+    fi
+    if selected "$name"; then
+        shift
+        made="$made $out/$name-$theme.png"
+        "$bin" --theme "$theme" --screenshot "$out/$name-$theme.png" "$@"
+    fi
+}
+
+# True when this run captures <name> in the current theme. No name on the command line selects
+# every image.
+selected() {
+    if [ -z "$only" ]; then
+        return 0
+    fi
+    case " $only " in
+        *" $1 "* | *" $1-$theme "*) return 0 ;;
+    esac
+    return 1
+}
+
+run_captures() {
+    for theme in light dark; do
+        capture board --project api
+        capture task --project api --open api#2
+        capture code --project api --open api#5
+        capture settings --project api --open settings
+        capture waiting --open waiting
+        capture review --open review
+        capture group --project api --group priority
+        capture filter --project api --filter "tag:ux is:open"
+        capture select --project api --select api#1,api#2
+        capture quick-add --open quick-add
+        capture help --project api --open help
+        capture guide --open guide
+        capture my-tasks --open my-tasks
+        capture palette --project api --open palette
+        capture activity --project api --activity
+        capture code-image --project api --open api#5@assets/icon.png
+        # The team of agents on "checkout".
+        capture team-board --project checkout
+        capture agents --open agents
+        capture workflow --open workflow
+        capture plan-goal --open plan
+        capture plan --project checkout --open plan-page
+        capture plans --project checkout --open plans
+        capture plan-progress --project checkout --open plan-progress
+        capture costs --open costs
+        capture schedules --open schedules
+        capture schedules-month --open schedules-month
+        capture team-task --project checkout --open checkout#9
+        capture team-code --project checkout --open checkout#13
+    done
+}
+
+# The check of the names runs before the script makes the sample data, so that a wrong name
+# opens no window.
+CAP_MODE=list
+run_captures
+for requested in ${1+"$@"}; do
+    base=$requested
+    case $requested in
+        *-light | *-dark) base=${requested%-*} ;;
+    esac
+    case " $all_names " in
+        *" $base "*) ;;
+        *)
+            echo "unknown image name '$requested'" >&2
+            echo "valid names:$all_names" >&2
+            echo "a name is <name> (the two themes) or <name>-light / <name>-dark (one theme)" >&2
+            exit 1
+            ;;
+    esac
+done
 
 "$bin" project add api --name "API" --no-link >/dev/null
 "$bin" project add web --name "Web app" --no-link >/dev/null
@@ -280,40 +378,13 @@ call() { printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name"
     sleep 2
 } | "$bin" mcp >/dev/null
 
-for theme in light dark; do
-    "$bin" --theme "$theme" --screenshot "$out/board-$theme.png" --project api
-    "$bin" --theme "$theme" --screenshot "$out/task-$theme.png" --project api --open api#2
-    "$bin" --theme "$theme" --screenshot "$out/code-$theme.png" --project api --open api#5
-    "$bin" --theme "$theme" --screenshot "$out/settings-$theme.png" --project api --open settings
-    "$bin" --theme "$theme" --screenshot "$out/waiting-$theme.png" --open waiting
-    "$bin" --theme "$theme" --screenshot "$out/review-$theme.png" --open review
-    "$bin" --theme "$theme" --screenshot "$out/group-$theme.png" --project api --group priority
-    "$bin" --theme "$theme" --screenshot "$out/filter-$theme.png" --project api --filter "tag:ux is:open"
-    "$bin" --theme "$theme" --screenshot "$out/select-$theme.png" --project api --select api#1,api#2
-    "$bin" --theme "$theme" --screenshot "$out/quick-add-$theme.png" --open quick-add
-    "$bin" --theme "$theme" --screenshot "$out/help-$theme.png" --project api --open help
-    "$bin" --theme "$theme" --screenshot "$out/my-tasks-$theme.png" --open my-tasks
-    "$bin" --theme "$theme" --screenshot "$out/palette-$theme.png" --project api --open palette
-    "$bin" --theme "$theme" --screenshot "$out/activity-$theme.png" --project api --activity
-    "$bin" --theme "$theme" --screenshot "$out/code-image-$theme.png" --project api --open api#5@assets/icon.png
-    # The team of agents on "checkout".
-    "$bin" --theme "$theme" --screenshot "$out/team-board-$theme.png" --project checkout
-    "$bin" --theme "$theme" --screenshot "$out/agents-$theme.png" --open agents
-    "$bin" --theme "$theme" --screenshot "$out/workflow-$theme.png" --open workflow
-    "$bin" --theme "$theme" --screenshot "$out/plan-goal-$theme.png" --open plan
-    "$bin" --theme "$theme" --screenshot "$out/plan-$theme.png" --project checkout --open plan-page
-    "$bin" --theme "$theme" --screenshot "$out/plans-$theme.png" --project checkout --open plans
-    "$bin" --theme "$theme" --screenshot "$out/plan-progress-$theme.png" --project checkout --open plan-progress
-    "$bin" --theme "$theme" --screenshot "$out/costs-$theme.png" --open costs
-    "$bin" --theme "$theme" --screenshot "$out/schedules-$theme.png" --open schedules
-    "$bin" --theme "$theme" --screenshot "$out/schedules-month-$theme.png" --open schedules-month
-    "$bin" --theme "$theme" --screenshot "$out/team-task-$theme.png" --project checkout --open checkout#9
-    "$bin" --theme "$theme" --screenshot "$out/team-code-$theme.png" --project checkout --open checkout#13
-done
+CAP_MODE=run
+run_captures
 
 # The docs show the images at 1400 px. A capture of 2800 px is too heavy for a page of GitHub.
 # A small window (the quick add) stays at its size: an enlarged capture is not sharp.
-for image in "$out"/*-light.png "$out"/*-dark.png; do
+# Only the images of this run: the other files of the output folder stay as they are.
+for image in $made; do
     if command -v sips >/dev/null; then
         width=$(sips -g pixelWidth "$image" | awk '/pixelWidth/{print $2}')
         if [ "$width" -gt 1400 ]; then sips --resampleWidth 1400 "$image" >/dev/null; fi

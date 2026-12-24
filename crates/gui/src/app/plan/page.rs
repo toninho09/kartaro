@@ -6,16 +6,22 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FocusHandle, FontWeight, Hsla, ScrollHandle, Subscription, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::OrLog;
 use kartaro_core::plan::{Change, stages};
 use kartaro_core::prompts::PromptKind;
-use kartaro_core::{Actor, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status, plan};
+use kartaro_core::{
+    AcpRequestKind, Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status,
+    plan,
+};
 
 use super::super::{Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, section_label, split_list};
+use super::list::plan_number;
 use super::{PlansView, cards};
+use crate::app::widgets::tooltip_text;
 use crate::theme;
 use crate::theme::px;
 
@@ -64,6 +70,10 @@ pub(in crate::app) struct PlanPage {
     status: Status,
     /// `true` when the workflow starts an agent for a card in Todo.
     starts_agents: bool,
+    /// One agent does all the cards (P-72).
+    same_agent: bool,
+    /// Each card has a worktree, so a plan with one agent has one branch (P-73).
+    worktrees: bool,
     /// The revision whose summary of changes the user closed.
     seen: i64,
     confirm_discard: bool,
@@ -124,6 +134,7 @@ impl KartaroApp {
                 this.change_plan(cx, |page| page.draft.summary = text);
             }
         });
+        let wf = self.svc.workflow(&plan.project).or_log("read.workflow").unwrap_or_default();
         self.plan_page = Some(PlanPage {
             id,
             draft,
@@ -138,11 +149,9 @@ impl KartaroApp {
             card_subs: Vec::new(),
             _plan_subs: [notes_sub, summary_sub],
             status: Status::Todo,
-            starts_agents: self
-                .svc
-                .workflow(&plan.project)
-                .or_log("read.workflow")
-                .is_some_and(|wf| wf.rule(RuleKind::Work).enabled),
+            starts_agents: wf.rule(RuleKind::Work).enabled,
+            same_agent: wf.plan_same_agent,
+            worktrees: wf.concurrency == Concurrency::Worktree,
             seen: 0,
             confirm_discard: false,
             focus: cx.focus_handle(),
@@ -194,7 +203,10 @@ impl KartaroApp {
 
     /// The last terminal of the agent of a plan.
     pub(super) fn terminal_of_plan(&self, id: i64, cx: &gpui::App) -> Option<u64> {
-        self.terminals.iter().rev().map(|t| t.read(cx)).find(|t| t.plan == Some(id)).map(|t| t.id)
+        let terminals = self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.plan == Some(id)).map(|t| t.id);
+        let talks = self.talks.iter().map(|t| t.read(cx)).filter(|t| t.plan() == Some(id)).map(|t| t.id);
+        // The last one has the highest ID.
+        terminals.chain(talks).max()
     }
 
     /// `true` when the agent of the plan still runs.
@@ -209,6 +221,7 @@ impl KartaroApp {
         let session = self.plan_terminal(cx).and_then(|id| self.terminal(id, cx));
         match session {
             Some(session) => session.read(cx).focus_handle().clone().focus(window, cx),
+            None if self.plan_terminal(cx).is_some_and(|id| self.focus_talk(id, cx)) => {}
             None => self.focus_main(window, cx),
         }
         cx.notify();
@@ -409,10 +422,17 @@ impl KartaroApp {
             page.dirty = false;
             page.edit = None;
         }
-        if self.plan_agent_runs(id, cx) {
-            let text = plan::prompt(self.config.prompt(PromptKind::PlanChanges), &plan);
+        let talk = self.plan_talk(id, cx);
+        if talk.is_some() || self.plan_agent_runs(id, cx) {
+            let text = plan::prompt(
+                self.config.prompt(PromptKind::PlanChanges),
+                &plan,
+                self.project_instructions(&plan.project),
+            );
             let session = self.terminal_of_plan(id, cx).and_then(|id| self.terminal(id, cx));
-            if let Some(session) = session {
+            if let Some(talk) = talk {
+                self.write(cx, |svc| svc.send_acp(talk, AcpRequestKind::Message, &text));
+            } else if let Some(session) = session {
                 session.update(cx, |s, cx| s.send_line(&text, cx));
             }
         } else {
@@ -430,17 +450,32 @@ impl KartaroApp {
             return self.error(format!("Card {} has no title", i + 1), cx);
         }
         let (id, items, status) = (page.id, page.draft.selected(), page.status);
-        let summary = page.draft.summary.clone();
-        match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &summary, &items, status)) {
+        let (summary, same_agent) = (page.draft.summary.clone(), page.same_agent);
+        match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &summary, &items, status, same_agent)) {
             Ok(tasks) => {
+                if let Some(talk) = self.plan_talk(id, cx) {
+                    self.send_talk(talk, AcpRequestKind::Close, cx);
+                }
                 self.close_plan_page(cx);
+                let terminals: Vec<u64> = self
+                    .terminals
+                    .iter()
+                    .filter_map(|t| {
+                        let session = t.read(cx);
+                        (session.plan == Some(id)).then_some(session.id)
+                    })
+                    .collect();
+                for terminal in terminals {
+                    self.stop_terminal(terminal, cx);
+                }
                 if let Some(task) = tasks.first() {
                     self.scope = Some(Scope::Project(task.project_id));
                     self.plans_view = Some(PlansView { project: task.project_id, open: Some(id) });
                     self.reload(cx);
                 }
                 self.focus_main(window, cx);
-                self.notice(format!("Created {}", cards(tasks.len())), cx);
+                let next = if self.guide_active() { ". \"Getting started\" shows how to continue" } else { "" };
+                self.notice(format!("Created {}{next}", cards(tasks.len())), cx);
             }
             Err(e) => self.error(e.to_string(), cx),
         }
@@ -622,8 +657,19 @@ impl KartaroApp {
                 d.cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| this.select_plan_tab(PlanTab::Plan, window, cx)))
             })
-            .child(div().text_sm().line_clamp(2).text_ellipsis().child(plan.goal.clone()))
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(plan_number(plan.id, cx))
+                    .child(div().flex_1().min_w_0().text_sm().line_clamp(2).text_ellipsis().child(plan.goal.clone())),
+            )
             .when(!facts.is_empty(), |d| d.child(div().text_xs().text_color(muted).child(facts.join(" · "))))
+            .when(plan.state == PlanState::Ready && self.guide_active(), |d| {
+                let text = "This is a draft. Edit a card, clear its checkbox to leave it out, or ask the agent for \
+                            changes. \"Create\" puts the cards on the board.";
+                d.child(div().text_xs().text_color(theme::hex(theme::ACCENT)).child(text))
+            })
             .into_any_element()
     }
 
@@ -712,7 +758,9 @@ impl KartaroApp {
             ));
         }
         let starts = page.starts_agents && page.status == Status::Todo && first > 0;
-        if starts {
+        if let Some(plans) = plan.held_by() {
+            hints.push(format!("The cards start after plan {plans}."));
+        } else if starts {
             hints.push(format!("The workflow can start agents for the {} of stage 1.", cards(first)));
         }
         let targets =
@@ -730,6 +778,21 @@ impl KartaroApp {
                         }
                     }))
             }));
+        let same_text = if page.worktrees {
+            "The cards start one at a time and continue one conversation. They share one branch, which merges when all of them are done"
+        } else {
+            "The cards start one at a time and continue one conversation"
+        };
+        let same_agent = div().id("plan-same-agent-row").flex_none().tooltip(tooltip_text(same_text)).child(
+            Checkbox::new("plan-same-agent").label("Same agent for all the cards").checked(page.same_agent).on_click(
+                cx.listener(|this, on: &bool, _, cx| {
+                    if let Some(page) = &mut this.plan_page {
+                        page.same_agent = *on;
+                        cx.notify();
+                    }
+                }),
+            ),
+        );
         let ask = match comments {
             _ if stopped && !news => "Ask again".to_string(),
             0 => "Ask for changes".to_string(),
@@ -745,6 +808,8 @@ impl KartaroApp {
             .border_color(cx.theme().border)
             .child(div().flex_none().child(section_label("Create in", cx)))
             .child(targets.flex_none())
+            .child(same_agent)
+            .child(self.plan_waits_menu(plan, cx))
             .child(
                 div()
                     .flex_1()

@@ -5,8 +5,8 @@
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
 
 use kartaro_core::{
-    Comment, CommentKind, Note, Plan, Project, Question, ReviewHistory, Status, Step, Task, TaskChange, TaskDetail,
-    WaitEnd, WorkLogEntry, now,
+    Answer, Comment, CommentKind, Note, Plan, Project, Question, ReviewHistory, Status, Step, TalkAnswer, Task,
+    TaskChange, TaskDetail, WaitEnd, WorkLogEntry, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -144,7 +144,10 @@ pub struct TaskOut {
     pub human_only: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on: Vec<String>,
-    /// `true` when a task in `waits_on` or a subtask is not finished.
+    /// The open plans that the plan of the task waits for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_on_plans: Vec<i64>,
+    /// `true` when a task in `waits_on`, a subtask or a plan is not finished.
     #[serde(skip_serializing_if = "is_false")]
     pub waiting: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,6 +172,7 @@ impl From<&Task> for TaskOut {
             owner: t.owner.clone(),
             human_only: t.human,
             waits_on: t.waits_on.clone(),
+            waits_on_plans: t.waits_on_plans.clone(),
             waiting: t.waiting,
             parent: t.parent.clone(),
             subtask_count: (total > 0).then_some(Progress { done, total }),
@@ -221,6 +225,10 @@ pub struct PlanContextOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub decisions: Option<String>,
+    /// The branch with the code of all the tasks of the plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub branch: Option<String>,
     pub message: String,
 }
 
@@ -343,8 +351,8 @@ pub struct AnswerOut {
     pub other: Option<String>,
 }
 
-fn answers(question: &Comment, answer: &Comment) -> Vec<AnswerOut> {
-    let pairs = question.questions.iter().zip(&answer.answers);
+fn answers(questions: &[Question], answers: &[Answer]) -> Vec<AnswerOut> {
+    let pairs = questions.iter().zip(answers);
     pairs
         .map(|(q, a)| AnswerOut {
             header: filled(&q.header),
@@ -395,7 +403,7 @@ pub struct CommentOut {
 impl CommentOut {
     fn new(c: &Comment, all: &[Comment]) -> Self {
         let question = (c.kind == CommentKind::Answer).then(|| kartaro_core::question_of(all, c.id)).flatten();
-        let answers = question.map(|q| answers(q, c)).unwrap_or_default();
+        let answers = question.map(|q| answers(&q.questions, &c.answers)).unwrap_or_default();
         let questions: Vec<QuestionOut> = c.questions.iter().map(QuestionOut::from).collect();
         let body = (answers.is_empty() && questions.is_empty()).then(|| c.body.trim().to_string());
         CommentOut {
@@ -499,7 +507,11 @@ impl From<&TaskDetail> for TaskFull {
                     goal,
                     goal_cut,
                     decisions: filled(&p.summary),
-                    message: format::PLAN_CONTEXT.into(),
+                    branch: p.branch.clone(),
+                    message: match p.branch {
+                        Some(_) => format!("{} {}", format::PLAN_CONTEXT, format::PLAN_BRANCH),
+                        None => format::PLAN_CONTEXT.into(),
+                    },
                 }
             }),
             blocks: blocks
@@ -666,6 +678,9 @@ pub struct PlanOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub human_comment: Option<String>,
+    /// The open plans that must finish before a task of this plan starts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_on_plans: Vec<i64>,
     pub tasks: Vec<PlanTaskOut>,
     /// The human has changes that they did not send yet.
     #[serde(skip_serializing_if = "is_false")]
@@ -685,6 +700,7 @@ impl From<&Plan> for PlanOut {
             decisions_changed_by_human: decisions.is_some() && draft.summary != p.summary,
             decisions,
             human_comment: filled(&draft.notes),
+            waits_on_plans: p.waits_on.iter().filter(|w| w.open).map(|w| w.id).collect(),
             tasks: tasks
                 .map(|(i, d)| PlanTaskOut {
                     position: i + 1,
@@ -713,6 +729,43 @@ pub enum Outcome {
     Timeout,
     Left,
     NoQuestion,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatOutcome {
+    Answered,
+    Declined,
+    Cancelled,
+    Timeout,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ChatOut {
+    /// The number of the question, for wait_for_chat_answer.
+    pub question: i64,
+    pub outcome: ChatOutcome,
+    /// One answer for each question, in the same order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<AnswerOut>,
+    /// What happened when there is no answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub message: Option<String>,
+}
+
+impl ChatOut {
+    /// `text` is the text reply of the same `end`.
+    pub fn new(question: i64, end: &TalkAnswer, text: &str) -> Self {
+        let (outcome, answers) = match end {
+            TalkAnswer::Answered(q, a) => (ChatOutcome::Answered, answers(q, a)),
+            TalkAnswer::Declined => (ChatOutcome::Declined, Vec::new()),
+            TalkAnswer::Cancelled => (ChatOutcome::Cancelled, Vec::new()),
+            TalkAnswer::Timeout => (ChatOutcome::Timeout, Vec::new()),
+        };
+        let message = answers.is_empty().then(|| text.to_string());
+        ChatOut { question, outcome, answers, message }
+    }
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -749,7 +802,7 @@ impl DecisionOut {
         };
         if let WaitEnd::Answer(question, answer) = end {
             out.answered_by = Some(answer.author.clone());
-            out.answers = answers(question, answer);
+            out.answers = answers(&question.questions, &answer.answers);
             if out.answers.is_empty() {
                 out.message = filled(&answer.body);
             }

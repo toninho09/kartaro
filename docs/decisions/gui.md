@@ -874,3 +874,143 @@
 - **Decision**: With the right panel open, the task side starts at 35 % of the dialog (at least 360 px). In Review, one line shows the main properties, with "Show properties". Below 1200 px the dialog has the tabs "Task" and "Code". The first row of the code header wraps. "Save" shows only with a change, next to "Unsaved changes". "Delete…" is in the "…" menu, and the bottom of the dialog asks for the confirmation.
 - **Reason**: Decision of the human (2026-12-23) for "Save" and "Delete". The diff had less than half of the dialog and was not readable at 1000 px, and "Delete" was next to "Save".
 - **Consequence**: The right click menu of a card has no "Delete…".
+
+## G-137 — Code font size setting
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Settings -> Appearance has a "Code font size" field. The value is `[gui] code_font_size`, from 10 to 20 px, default 13; a value outside the range shows an error toast and Kartaro saves nothing. The value sets the `mono_font_size` of the theme, multiplied by the zoom, so the code review diff and the other code and mono texts change at once. The normal UI text and the terminals do not change (they keep `terminal_font_size`).
+- **Reason**: Decision of the human (2026-12-23): the code review diff was too large, and there was no way to change its size.
+- **Consequence**: Kartaro uses the existing `mono_font_size` of gpui-component. No change to gpui-component.
+
+## G-138 — Mark for the approval of the reviewer
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A card in `review` that its reviewer agent approved shows a green `BadgeCheck` icon on a tint of green in the third line, always visible. The tint and the larger size make it different from the `CircleCheck` of the check of the code next to it. The tooltip is `Approved by the reviewer <agent>`. `Service::agent_approvals` gives the task IDs and the agent names in one query. An approval counts when the verdict `approve` is on the latest review run of the card, the run belongs to the present stay in `review` (`runs.entry` is the last change of the status), and no code round came after the run started. The state of the run does not matter (P-51). The icon is in the `ExtraIcons` of `theme.rs`: the default bundle of `gpui-kit-assets` does not have it.
+- **Reason**: Task kartaro#37. The human had to open each card in Review to see the verdict of the reviewer agent. The review of the task asked for the tint: two equal green icons were not readable apart.
+- **Consequence**: The mark is information only: the human still approves and merges. `CircleCheck` stays the mark of the passed check of the code, and the simple check stays the Approve button.
+
+## G-139 — Modifiers of Enter, F1 to F4 and Ctrl+/ in a terminal
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Shift+Enter, Ctrl+Enter and Ctrl+Shift+Enter send `\n` (Ctrl+J) to the program of a terminal. Enter alone keeps `\r`, and Alt+Enter (also with Shift or Ctrl) keeps `ESC CR`. F1 to F4 with Shift, Alt or Ctrl send the xterm form `ESC [ 1 ; <param> P` to `S`; F1 to F4 alone keep `ESC O P` to `S` in both cursor modes. Ctrl+/ sends `0x1f` (undo in the shells and in Claude Code).
+- **Reason**: Task kartaro#23. `key_bytes` dropped the modifiers of these keys: Shift+Enter sent `\r`, the same byte as Enter, so the agent CLI sent the message instead of a new line. A test in a PTY on 2026-12-23 showed that `\n` breaks the line in Claude Code, Codex, OpenCode, Pi and Antigravity CLI, and that bash, zsh and fish run the command, as with Enter.
+- **Consequence**: Rejected `ESC CR` for Shift+Enter: ESC leaves the insert mode of vim. Rejected the kitty keyboard protocol: a larger change to all the keys, which this bug does not need.
+
+## G-140 — Close the terminals of finished runs
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The board closes the terminal of a workflow run when the run is `done` for 30 s, the terminal is idle or exited, no view shows it, and its task does not wait for an answer. The bell does not keep the terminal open. The terminals of failed and cancelled runs, of "Run agent", of plans and of the user stay open. `[gui] close_finished_terminals` (Settings → Terminals, on by default) turns it off.
+- **Reason**: Decision of the human (2026-12-23). A run that is done gives its slot back, but its CLI stayed open. Each new card opened one more terminal, and the slots did not limit them. Some CLIs ring the bell at each end of a turn, so the bell is not a sign of open work. The 30 s let the agent write its last message after it moves the card.
+- **Consequence**: The text of the terminal, and a text that the human did not send, are lost. The conversation stays saved, so "Changes" can continue it (P-61). To talk with the author in review, keep its terminal on the screen or turn the switch off.
+
+## G-141 — Start from a repository
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The empty board has two steps: connect the installed agent CLIs in place, then "Open a repository…". The folder gives the name and the key of the new project, also in "Choose folder…" of the New project dialog. This changes the steps of G-45.
+- **Reason**: Request of the human (2026-12-23). The step "Link a repository" was only a text that sent the user to Settings.
+- **Consequence**: "Connect" is the first step, because the empty board goes away with the first project.
+
+## G-142 — A write also changes the linked cards
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The short path of G-66 also loads the tasks that wait on a task of the events, and its parent (`Service::linked_tasks`). A deleted task and a task with a new parent read the full board. This changes G-66.
+- **Reason**: These cards have no event of their own. After a move from `review` to `done`, the cards that waited on the task stayed dim until the next full read.
+- **Consequence**: The database does not have the old links of a deleted task or the old parent. The full read is the simple solution for these rare changes.
+
+## G-143 — "Plan with agent…" beside "New card"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: "New card" in the header is a split button. The button opens the New card dialog, as before. The arrow opens a menu with "Plan with agent…", which opens the goal dialog of the plan.
+- **Reason**: Request of the human (2026-12-23). On a board with cards, the action was only in the menu of the project, in the palette and in the tab "Plans".
+- **Consequence**: The "+" of a column has no arrow, because a plan has no target column.
+
+## G-144 — The mark "Next" on the next card of the board
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The board shows a `Next` pill after the reference of the card that the workflow of the project starts next (`dispatch::next_card`, P-70), in the color of the agent work (G-131). Its tooltip is `Next card for the agents`, with the reason when the card waits. A project has one next card at most, and no next card when its workflow rules are off. The pill follows the workflow, not the filter. The card height does not change. `Worker::step` in `crates/gui/src/app/workflow.rs` computes the task IDs in the background and keeps them in `KartaroApp` (G-67). The clock mark does not change.
+- **Reason**: Task kartaro#29. The human wants to see which card the agents get next. A waiting card showed only a clock and the reason in its tooltip.
+- **Consequence**: The pill is the first candidate that can start now, else the first candidate with no obstacle of its own. The obstacles of the card itself skip it; the limits of the project and of the day keep it, with the reason in the tooltip. `next_task` of the MCP does not change. The section "Queue" of the view "Agents" shows the cards with a reason in the start order, project after project, and the next card has the label `next` (kartaro#30). The next card is not always the first row.
+
+## G-145 — "Send to author" and "Send to reviewer" in the card menu
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The card menu (right click and "…" of the task dialog, G-63) has "Send to reviewer" or "Send to author" before "Run agent". `Service::send_rule` selects the label and `Service::send_to_agent` puts the run in the queue (P-71). The item does not show when the card has no send. It is disabled while a run of the card is active. There is no confirmation and no toast on success.
+- **Reason**: Task kartaro#33. The human starts the agent of the workflow again, after an error or for a new review, without a move of the card. The run mark of the card shows the queue and the start.
+- **Consequence**: The names "author" and "reviewer" are the names of the diagram in Settings → Workflow. There is no key, no palette item and no action for many cards.
+
+## G-146 — The same title is not output of a terminal
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: When a program sets the same title again and the screen does not change, the terminal does not count it as output.
+- **Reason**: Report of the human (2026-12-23). An idle Command Code sets its title each 5 s. "Idle after" is also 5 s by default, so its terminal always showed as working, and the board did not close it after the run (G-140).
+- **Consequence**: The first title after a change of the screen still counts, so the terminal becomes idle some seconds later.
+
+## G-147 — "Revert…" in the task dialog
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A card in `done` that can be reverted (P-77) has "Revert…" in the footer of the task dialog. It opens a small dialog with the preview, the commit message and an optional reason. There is no shortcut, palette command, button on the board card or batch revert.
+- **Reason**: Task kartaro#20. A revert changes code, so it starts only from the open card and shows its effect first.
+- **Consequence**: The revert runs in the background and saves when the dialog is closed. A drag out of Done, "Move to…" and `cmd-z` still change only the status.
+
+## G-148 — The number of a plan
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The tab "Plans", the progress page and the page of a draft show `#<id>` before the goal. The number is `plans.id`. There is no new counter.
+- **Reason**: Task kartaro#40. The agents and the prompts say "plan 14", so the human must see the same number.
+- **Consequence**: The number is unique across all the projects. Thus the numbers of one project can have gaps.
+
+## G-149 — The approval of the reviewer in "To review"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A row of "To review" (G-135) shows the seal of the board card (G-138) and "Approved by <agent>" before the size of the code, when the reviewer agent approved the card. Without an approval it shows nothing more.
+- **Reason**: Request of the human (2026-12-23). The human wants to see the approval in the list.
+- **Consequence**: The rule of the approval stays in `Service::agent_approvals`. There are no other review states, and no filter or order by approval.
+
+## G-150 — The archive of a plan in the tab "Plans"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The row and the progress page of an approved plan have "Archive" (P-82). It always opens a dialog with the counts of the cards and a warning when cards are open. "Unarchive" acts at once. The archived plans are in a last section "Archived", closed at the start. They do not count in the number of the tab.
+- **Reason**: Task kartaro#42. The archive moves cards and Kartaro cannot bring back their statuses, so the human must see the effect first.
+- **Consequence**: There is no shortcut, palette command, Undo or archive of many plans. The state of the section is not saved.
+
+## G-151 — The search of the plans
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The list of the tab "Plans" has the field "Search plans…". The rule is `PlanProgress::matches`. It searches the plans of the open project, also the archived ones. Discarded plans and approved plans with no card stay hidden.
+- **Reason**: Request of the human (2026-12-23). The human wants to find old plans.
+- **Consequence**: There is no search in all the projects, no filter syntax and no shortcut.
+
+## G-152 — The choice of the autonomy
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: "New project" has three cards for the autonomy (P-84). None is selected, and the project needs one. "Automatic" shows its risks and a checkbox for "Skip permissions", off at the start. The page Workflow has the same cards in place of "Use recommended setup". An automatic project gives no notification for a card in Review, only for a card that stops.
+- **Reason**: Decision of the human (2026-12-23). The agents cost money and can merge code, so the choice must be clear. "Skip permissions" applies to all the projects, so it needs its own click.
+- **Consequence**: Each new project in the GUI needs one more click.
+
+## G-153 — The menu "Waits for" of a plan
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The footer of a draft and the top row of the progress page have the same menu with the open plans of the project (P-85). Each click saves at once. A finished plan shows only when it is selected.
+- **Reason**: The human wants to select the plans before and after the approval (2026-12-23).
+- **Consequence**: The menu closes after each click. A selection that makes a cycle shows an error and changes nothing.
+
+## G-154 — The selection of the notifications
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The page Notifications selects the statuses (`notify_statuses`) and the kinds of the notifications. `waiting_statuses` is only for the Dock badge, the menu bar and the tray icon. New kinds: plan complete, agents with no work, schedule finished, planning failed, budget of the day, usage limit and cards in conflict. All the kinds are on at the start. The file saves the kinds that are off.
+- **Reason**: Request of the human (2026-12-23). The human wants to select the notifications and to follow the work without the board.
+- **Consequence**: An old `config.toml` copies `waiting_statuses` one time. "Plan complete" also shows when the human moves the last card, because it is a milestone. "Agents have no work" waits 30 s, because the dispatcher needs time between two cards. An automatic project makes no sound for a card in Review, also when the notifications are off.
+
+## G-155 — The guide "Getting started"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A page in place of the board takes a new user through three steps: connect an agent, create a project and make the first plan. It opens by itself only with no project. It stays until "Skip the guide" or "Finish", and the palette and the help open it again. This changes the steps of G-45 and G-141.
+- **Reason**: Request of the human (2026-12-23). The empty board went away with the first project, before the first plan.
+- **Consequence**: The guide ends when the cards of a plan exist. It does not test the sign-in of the agent, because a test uses tokens. `[gui] guide_open` saves the choice.
+
+## G-156 — "Run agent" shows the connected agents
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: In Settings → Agents → "Run agent", only the connected agents and the custom agent have a check at the start. The choice of the user is stronger: `hidden_agents` and `shown_agents` save it. A saved default agent stays. This changes the default of G-104.
+- **Reason**: Request of the human (2026-12-23). An agent that is not connected has no tools of the board.
+- **Consequence**: An installed agent that is not connected goes away from the menus until "Connect" or a check. A workflow rule that uses it continues to use it.

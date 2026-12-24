@@ -21,6 +21,9 @@ pub(super) fn task_markdown(d: &TaskDetail) -> String {
     if !t.waits_on.is_empty() {
         out.push_str(&format!("Waits on: {}\n", t.waits_on.join(", ")));
     }
+    if !t.waits_on_plans.is_empty() {
+        out.push_str(&format!("Waits on: {}\n", t.plans_text()));
+    }
     let description = t.description.trim();
     if !description.is_empty() {
         out.push_str(&format!("\n## Description\n\n{description}\n"));

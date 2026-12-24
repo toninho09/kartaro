@@ -50,10 +50,10 @@ pub struct ConnectTarget {
     pub bin: &'static str,
     /// The name in the UI, for example `Claude Code`.
     pub name: &'static str,
-    /// The arguments after the binary that register the server. Empty for OpenCode and
-    /// Cursor CLI: Kartaro writes their config files (G-89, P-46).
+    /// The arguments after the binary that register the server. Empty for OpenCode,
+    /// Cursor CLI and Junie: Kartaro writes their config files (G-89, P-46, P-86).
     pub args: Vec<String>,
-    /// The command to copy and run in a terminal. For OpenCode and Cursor CLI, the
+    /// The command to copy and run in a terminal. For OpenCode, Cursor CLI and Junie, the
     /// JSON entry to paste.
     pub command: String,
     /// The config file of the CLI, relative to the home folder.
@@ -63,12 +63,19 @@ pub struct ConnectTarget {
 /// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi needs a version
 /// with `pi mcp` (G-99).
 pub fn targets(exe: &str) -> Vec<ConnectTarget> {
-    let specs: [(&'static str, &'static str, &'static str, &[&str]); 5] = [
+    let specs: [(&'static str, &'static str, &'static str, &[&str]); 7] = [
         ("claude", "Claude Code", ".claude.json", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
         ("codex", "Codex", ".codex/config.toml", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
         ("agy", "Antigravity CLI", ".gemini/config/mcp_config.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
         ("gemini", "Gemini CLI", ".gemini/settings.json", &["mcp", "add", "--scope", "user", "kartaro", exe, "mcp"]),
         ("pi", "Pi", ".pi/agent/mcp.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
+        (
+            "commandcode",
+            "Command Code",
+            ".commandcode/mcp.json",
+            &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"],
+        ),
+        ("copilot", "Copilot CLI", ".copilot/mcp-config.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
     ];
     specs
         .into_iter()
@@ -81,6 +88,7 @@ pub fn targets(exe: &str) -> Vec<ConnectTarget> {
             [
                 ("opencode", "OpenCode", ".config/opencode/opencode.json"),
                 ("cursor-agent", "Cursor CLI", ".cursor/mcp.json"),
+                ("junie", "Junie", ".junie/mcp/mcp.json"),
             ]
             .map(|(bin, name, config)| {
                 let command = format!("\"kartaro\": {}", server_entry(bin, exe).1);
@@ -99,8 +107,8 @@ fn server_entry(bin: &str, exe: &str) -> (&'static str, serde_json::Value) {
 }
 
 /// Registers the Kartaro server in `target`. `bin` is the path of the CLI and `path` the PATH
-/// for it. A CLI with arguments runs them. For OpenCode and Cursor CLI, Kartaro adds the
-/// server to the config file and keeps the other keys (G-89, P-46). The error is one short line.
+/// for it. A CLI with arguments runs them. For OpenCode, Cursor CLI and Junie, Kartaro adds
+/// the server to the config file and keeps the other keys (G-89, P-46, P-86). The error is one short line.
 pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Result<(), String> {
     if target.args.is_empty() {
         let file = config_file(target).ok_or("the config file is not known (no HOME)")?;
@@ -115,6 +123,44 @@ pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Re
         Some(line) if !line.is_empty() => Err(line.to_string()),
         _ => Err(out.status.to_string()),
     }
+}
+
+/// Installs the ACP adapter of `bin` with the command of `acp::install_hint` (P-81). When npm cannot write in
+/// its global folder, it installs in `~/.local`, if the PATH has `~/.local/bin`. It never uses `sudo`.
+pub fn install_adapter(bin: &str, path: &str) -> Result<(), String> {
+    let hint = crate::acp::install_hint(bin).ok_or_else(|| format!("{bin} needs no ACP adapter"))?;
+    let mut words = hint.split(' ');
+    let program = words.next().unwrap_or_default();
+    let npm = find_on_path(program, path)
+        .ok_or_else(|| format!("{program} is not installed. Install Node.js, then try again"))?;
+    let args: Vec<&str> = words.collect();
+    let run = |prefix: Option<&Path>| {
+        let mut command = Command::new(&npm);
+        command.args(&args).env("PATH", path).stdin(Stdio::null());
+        if let Some(prefix) = prefix {
+            command.arg("--prefix").arg(prefix);
+        }
+        command.output().map_err(|e| e.to_string())
+    };
+    let mut out = run(None)?;
+    if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("EACCES") {
+        let local = platform::env_path("HOME").map(|home| home.join(".local"));
+        let local = local.filter(|dir| std::env::split_paths(path).any(|p| p == dir.join("bin")));
+        let Some(local) = local else {
+            return Err(
+                "npm cannot write in its global folder. Run the command in a terminal with the permission".into()
+            );
+        };
+        out = run(Some(&local))?;
+    }
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    // The first line of npm has only the error code.
+    let mut lines = text.lines().map(|l| l.trim_start_matches("npm error ").trim());
+    let line = lines.find(|l| !l.is_empty() && !l.starts_with("code ") && !l.starts_with("npm warn"));
+    Err(line.map_or_else(|| out.status.to_string(), str::to_string))
 }
 
 /// Adds the Kartaro server to the config `file` of `bin`. A missing or empty file is created. A file
@@ -181,6 +227,8 @@ fn config_file_with(target: &ConnectTarget, var: impl Fn(&str) -> Option<PathBuf
         "codex" => var("CODEX_HOME").map(|d| d.join("config.toml")),
         "pi" => var("PI_CODING_AGENT_DIR").map(|d| d.join("mcp.json")),
         "opencode" => var("XDG_CONFIG_HOME").map(|d| d.join("opencode/opencode.json")),
+        "copilot" => var("COPILOT_HOME").map(|d| d.join("mcp-config.json")),
+        "junie" => var("JUNIE_HOME").map(|d| d.join("mcp/mcp.json")),
         _ => None,
     };
     custom.or_else(|| var("HOME").map(|home| home.join(target.config)))

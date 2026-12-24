@@ -54,6 +54,8 @@ pub(in crate::app) struct ScheduleForm {
     card_picker: Entity<AgentPicker>,
     prompt: Entity<TextareaState>,
     agent_picker: Entity<AgentPicker>,
+    /// How the agent works. `None`: the default of the agent.
+    mode: Option<RunMode>,
     when: When,
     date: DateField,
     days: Vec<u8>,
@@ -79,7 +81,8 @@ impl ScheduleForm {
             [&self.name, &self.title, &self.tags, &self.hours, &self.cron].map(|i| i.read(cx).value().to_string());
         let areas = [&self.description, &self.prompt].map(|i| i.read(cx).value().to_string());
         let choices = [&self.card_picker, &self.agent_picker].map(|p| p.read(cx).choice.clone());
-        let marks = (self.agent, self.priority, self.backlog, self.when, &self.days, self.catch_up, self.overlap);
+        let marks =
+            (self.agent, self.mode, self.priority, self.backlog, self.when, &self.days, self.catch_up, self.overlap);
         let dates = [&self.date, &self.start].map(|f| f.value(cx).ok());
         let time = self.time.read(cx).time();
         format!("{inputs:?}{areas:?}{choices:?}{marks:?}{dates:?}{time}")
@@ -116,6 +119,7 @@ impl ScheduleForm {
         let action = if self.agent {
             ScheduleAction::Agent {
                 choice: self.agent_picker.read(cx).choice.clone(),
+                mode: self.mode,
                 prompt: self.prompt.read(cx).value().to_string(),
             }
         } else {
@@ -177,9 +181,9 @@ impl KartaroApp {
             overlap: false,
         });
         let agent = matches!(draft.action, ScheduleAction::Agent { .. });
-        let (card, choice, prompt) = match draft.action {
-            ScheduleAction::Card(card) => (card, AgentChoice::default(), String::new()),
-            ScheduleAction::Agent { choice, prompt } => (CardTemplate::default(), choice, prompt),
+        let (card, choice, mode, prompt) = match draft.action {
+            ScheduleAction::Card(card) => (card, AgentChoice::default(), None, String::new()),
+            ScheduleAction::Agent { choice, mode, prompt } => (CardTemplate::default(), choice, mode, prompt),
         };
         // The other kinds of time start with useful values.
         let (now, tz) = (now(), local_zone());
@@ -249,6 +253,7 @@ impl KartaroApp {
             card_picker,
             prompt,
             agent_picker,
+            mode,
             when,
             date,
             days,
@@ -334,12 +339,25 @@ impl KartaroApp {
                     .on_click(cx.listener(|this, _, _, cx| this.edit_schedule(cx, |f| f.agent = true))),
             );
         let content = if form.agent {
-            let note = "The agent works in the folder of the project with no terminal, and it has no card. \
-                        It uses a slot of the workflow.";
+            let mut modes = bar();
+            for (id, label, mode) in [
+                ("mode-default", "Default", None),
+                ("mode-acp", "Conversation", Some(RunMode::Acp)),
+                ("mode-headless", "Headless", Some(RunMode::Headless)),
+            ] {
+                modes = modes.child(
+                    segment(id, label, form.mode == mode, cx)
+                        .on_click(cx.listener(move |this, _, _, cx| this.edit_schedule(cx, |f| f.mode = mode))),
+                );
+            }
+            let note = "The agent works in the folder of the project, and it has no card. \
+                        It uses a slot of the workflow. {project_instructions} in the prompt adds the instructions \
+                        of the project.";
             v_flex()
                 .gap_4()
                 .child(field("Prompt", Textarea::new(&form.prompt).into_any_element(), cx))
                 .child(field("Agent", form.agent_picker.clone().into_any_element(), cx))
+                .child(field("Works in", modes.into_any_element(), cx))
                 .child(div().text_xs().text_color(muted).child(note))
         } else {
             let priority = priority_menu(form.priority, |this, p, cx| this.edit_schedule(cx, |f| f.priority = p), cx);

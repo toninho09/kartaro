@@ -27,7 +27,7 @@ const CYAN: u32 = 0x0891b2;
 
 /// Base color, its text color in the light theme and in the dark theme (G-129). Each text color has
 /// a contrast of 4.5:1 or more on a tint of 20% of the base color, on a card and on a column.
-const TEXT_COLORS: [(u32, u32, u32); 20] = [
+const TEXT_COLORS: [(u32, u32, u32); 23] = [
     (0x3b82f6, 0x094fc2, 0x6ca1f8),
     (VIOLET, 0x5c1af2, 0xad8cf9),
     (0xec4899, 0xa6115b, 0xf176b3),
@@ -39,6 +39,9 @@ const TEXT_COLORS: [(u32, u32, u32); 20] = [
     (0x65a30d, 0x3d6308, 0x71b60f),
     (0xc026d3, 0x8b1b98, 0xd870e5),
     (0xa16207, 0x7a4a05, 0xde870a),
+    (0x64748b, 0x475569, 0x94a3b8),
+    (0x0369a1, 0x07547f, 0x38bdf8),
+    (0x047857, 0x065f46, 0x34d399),
     (ACCENT, 0x3746c6, 0x8f98e0),
     (ORANGE, 0x924a0b, 0xf2994a),
     (AMBER, 0x795e09, 0xf2c94c),
@@ -75,6 +78,7 @@ gpui_kit_assets::icon_assets!(
         Hash,
         Keyboard,
         Archive,
+        ArchiveRestore,
         Code,
         GitBranch,
         GitMerge,
@@ -94,7 +98,10 @@ gpui_kit_assets::icon_assets!(
         ScrollText,
         Wallet,
         Coins,
-        GitCompare
+        GitCompare,
+        BadgeCheck,
+        Brain,
+        Wrench
     ]
 );
 
@@ -134,9 +141,8 @@ pub fn init(cx: &mut App) {
     }
 }
 
-/// The font sizes at 100%. `FONT_SIZE` is `font.size` of `kartaro.json`.
+/// The base font size at 100% zoom. `FONT_SIZE` is `font.size` of `kartaro.json`.
 const FONT_SIZE: f32 = 14.;
-const MONO_FONT_SIZE: f32 = 13.;
 
 /// The zoom of the interface in percent (G-98). All windows use the same value.
 static ZOOM: AtomicU16 = AtomicU16::new(100);
@@ -152,15 +158,16 @@ pub fn px(value: f32) -> Pixels {
     gpui::px(value * zoom())
 }
 
-/// Sets the zoom (G-98). The base font size scales the text and the components of gpui-component.
-pub fn set_zoom(percent: u16, cx: &mut App) {
+/// Sets the zoom (G-98) and the mono font of the code texts (G-137). `code_font_size` is the size
+/// of the code texts before the zoom.
+pub fn set_zoom(percent: u16, code_font_size: f32, cx: &mut App) {
     ZOOM.store(percent, Ordering::Relaxed);
     let theme = Theme::global_mut(cx);
     // Each change of the theme reads the sizes from these configs, thus the zoom stays.
     for config in [&mut theme.light_theme, &mut theme.dark_theme] {
         let config = Rc::make_mut(config);
         config.font_size = Some(FONT_SIZE * zoom());
-        config.mono_font_size = Some(MONO_FONT_SIZE * zoom());
+        config.mono_font_size = Some(code_font_size * zoom());
     }
     let mode = theme.mode;
     Theme::change(mode, None, cx);
@@ -220,13 +227,16 @@ fn name_hash(name: &str) -> usize {
 
 /// The mark of each agent CLI: the start of its name, two letters and a color (G-130). `claude` and
 /// `claude-code` are the same CLI. No color is red, and no color is the color of a status.
-const AGENT_MARKS: [(&str, &str, u32); 7] = [
+const AGENT_MARKS: [(&str, &str, u32); 10] = [
     ("claude", "CC", 0xec4899),
     ("codex", "CX", 0x14b8a6),
     ("gemini", "GE", 0x3b82f6),
     ("opencode", "OC", 0x65a30d),
     ("agy", "AG", 0xc026d3),
     ("cursor", "CU", 0xa16207),
+    ("commandcode", "CM", 0x64748b),
+    ("copilot", "CP", 0x0369a1),
+    ("junie", "JU", 0x047857),
     ("pi", "PI", VIOLET),
 ];
 
@@ -385,7 +395,8 @@ mod tests {
 
     #[test]
     fn agent_marks_are_distinct_and_never_red() {
-        let names = ["pi", "codex", "claude", "gemini", "opencode", "agy", "cursor-agent"];
+        let names =
+            ["pi", "codex", "claude", "gemini", "opencode", "agy", "cursor-agent", "commandcode", "copilot", "junie"];
         for (i, a) in names.iter().enumerate() {
             for b in &names[i + 1..] {
                 assert_ne!(agent_mark(a).0, agent_mark(b).0, "{a} and {b} have the same letters");
@@ -397,7 +408,7 @@ mod tests {
         assert_eq!(agent_mark("pilot").0, "PI");
         assert_eq!(agent_mark("aider").0, "AI");
         assert_eq!(agent_mark("aider"), agent_mark("aider"));
-        for name in ["aider", "commandcode", "x", "", "docs", "ux"] {
+        for name in ["aider", "goose", "x", "", "docs", "ux"] {
             let (_, color) = agent_mark(name);
             assert!(![RED, NAME_RED, ORANGE, AMBER, GREEN, CYAN, ACCENT].map(hex).contains(&color), "{name}");
         }

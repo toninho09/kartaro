@@ -1,15 +1,19 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
 
+use std::path::Path;
+
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
 
-use kartaro_core::{Status, key_from_name, repo};
+use kartaro_core::{AgentChoice, Autonomy, Status, Workflow, key_from_name, repo};
 
+use super::autonomy::autonomy_cards;
 use super::code::DIALOG_MARGIN;
 use super::{KartaroApp, NewCardForm, Scope, section_label};
 use crate::theme::px;
@@ -17,7 +21,7 @@ use crate::theme::px;
 const SETTINGS_W: f32 = 820.;
 const PROJECT_W: f32 = 400.;
 const HELP_W: f32 = 560.;
-const CONFIRM_W: f32 = 400.;
+pub(super) const CONFIRM_W: f32 = 400.;
 pub(super) const TASK_W: f32 = 640.;
 
 /// The action that the menu of the Done and Archived columns starts (G-58, G-92).
@@ -161,6 +165,8 @@ pub(super) enum PendingDiscard {
     OpenTask(String),
     /// Open the merge dialog of the reference (P-34).
     Merge(String),
+    /// Open the revert dialog of the reference (P-77).
+    Revert(String),
     /// Move the card of the reference to Done and close the dialog (G-31).
     Approve(String),
     OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
@@ -248,6 +254,7 @@ impl KartaroApp {
         self.confirm_delete = false;
         self.group_edit = None;
         self.merge_form = None;
+        self.revert_form = None;
         self.queue_form = None;
         self.goal_form = None;
         self.schedule_form = None;
@@ -340,6 +347,10 @@ impl KartaroApp {
                 self.clear_dialog_state();
                 self.open_merge(&reference, window, cx);
             }
+            PendingDiscard::Revert(reference) => {
+                self.clear_dialog_state();
+                self.open_revert(&reference, window, cx);
+            }
             PendingDiscard::Approve(reference) => self.approve_task(&reference, window, cx),
             PendingDiscard::OpenDialog(open) => {
                 self.clear_dialog_state();
@@ -396,7 +407,7 @@ impl KartaroApp {
     }
 
     /// Static dialog title.
-    fn title_part(text: &'static str) -> AnyElement {
+    pub(super) fn title_part(text: &'static str) -> AnyElement {
         div().child(text).into_any_element()
     }
 
@@ -572,7 +583,13 @@ impl KartaroApp {
             }
             sections = sections.child(v_flex().gap_1().child(section_label(section.title, cx)).child(list));
         }
-        v_flex().gap_2().pb_2().child(sections).into_any_element()
+        let guide = Button::new("help-guide").label("Open the guide \"Getting started\"").outline().small().on_click(
+            cx.listener(|this, _, window, cx| {
+                this.try_close_dialog(window, cx);
+                this.run_cmd(super::palette::Cmd::Guide, window, cx);
+            }),
+        );
+        v_flex().gap_3().pb_2().child(h_flex().child(guide)).child(sections).into_any_element()
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -617,6 +634,8 @@ impl KartaroApp {
             let (limit, command, timeout) =
                 (p.wip_limit.to_string(), p.check_command.clone(), p.check_timeout_s.to_string());
             let (setup, setup_timeout) = (p.setup_command.clone(), p.setup_timeout_s.to_string());
+            let instructions = p.instructions.clone();
+            self.instructions_input.update(cx, |s, cx| s.set_value(instructions, window, cx));
             self.setup_command_input.update(cx, |s, cx| s.set_value(setup, window, cx));
             self.setup_timeout_input.update(cx, |s, cx| s.set_value(setup_timeout, window, cx));
             self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
@@ -629,6 +648,8 @@ impl KartaroApp {
             (self.config.gui.terminal_font_size().to_string(), self.config.gui.terminal_idle().as_secs().to_string());
         self.terminal_font_input.update(cx, |s, cx| s.set_value(font, window, cx));
         self.terminal_idle_input.update(cx, |s, cx| s.set_value(idle, window, cx));
+        let code_font = self.config.gui.code_font_size().to_string();
+        self.code_font_input.update(cx, |s, cx| s.set_value(code_font, window, cx));
         if !self.settings_pages().contains(&self.settings_page) {
             self.settings_page = super::settings::SettingsPage::General;
         }
@@ -762,6 +783,8 @@ impl KartaroApp {
         self.discard = None;
         self.key_suggestion.clear();
         self.project_error = None;
+        self.project_mode = None;
+        self.project_skip = false;
         // `open_dialog` focuses the dialog. Focus the name input after it.
         name.update(cx, |s, cx| s.focus(window, cx));
     }
@@ -776,6 +799,11 @@ impl KartaroApp {
             self.project_error = Some("Enter a name.".into());
             return cx.notify();
         }
+        let Some(mode) = self.project_mode else {
+            self.project_error = Some("Select how the agents work.".into());
+            return cx.notify();
+        };
+        let setup = self.config.autonomy_setup(mode, &AgentChoice::default());
         // The project and its link are one write: a bad link creates no project (G-96).
         let link = match self.project_folder.clone() {
             Some(dir) => match repo::identities(&dir).into_iter().next() {
@@ -787,14 +815,23 @@ impl KartaroApp {
             },
             None => None,
         };
-        let created = self.try_write(cx, |svc| match &link {
-            Some((id, dir)) => svc.create_linked_project(&key, &name, id, Some(dir)).map(|(p, _)| p),
-            None => svc.create_project(&key, &name),
+        let created = self.try_write(cx, |svc| {
+            let link = link.as_ref().map(|(id, dir)| (id.as_str(), Some(dir.as_path())));
+            svc.create_project_with(&key, &name, link, &setup).map(|(p, _)| p)
         });
         match created {
             Ok(p) => {
+                if self.project_skip && mode == Autonomy::Automatic {
+                    let (can, _) = self.asking_agents(&Workflow::default().with_autonomy(&setup, true));
+                    self.skip_permissions_of(&can, cx);
+                }
                 self.hide_terminal(cx);
-                self.scope = Some(Scope::Project(p.id));
+                // The guide continues with the new project (G-155).
+                if self.scope == Some(Scope::Guide) {
+                    self.guide.project_id = Some(p.id);
+                } else {
+                    self.scope = Some(Scope::Project(p.id));
+                }
                 self.reload(cx);
                 window.close_dialog(cx);
             }
@@ -805,12 +842,19 @@ impl KartaroApp {
         }
     }
 
+    /// "Open a repository…" of the empty state (G-141): the "New project" dialog and its folder dialog.
+    pub(super) fn open_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_project_form(window, cx);
+        self.pick_project_folder(window, cx);
+    }
+
     /// Opens the folder dialog for the "New project" dialog (G-96).
-    fn pick_project_folder(&mut self, cx: &mut Context<Self>) {
+    fn pick_project_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.project_form.as_ref().map(|(name, _)| name.entity_id()) else { return };
-        self.pick_folder(cx, move |this, dir, cx| {
+        self.pick_folder(window, cx, move |this, dir, window, cx| {
             // The user can close the dialog while the folder dialog is open.
             if this.project_form.as_ref().is_some_and(|(name, _)| name.entity_id() == form) {
+                this.name_from_folder(&dir, window, cx);
                 this.project_folder = Some(dir);
                 this.project_error = None;
                 cx.notify();
@@ -818,18 +862,83 @@ impl KartaroApp {
         });
     }
 
+    /// The name and the key follow the folder until the user types a different text (G-141).
+    fn name_from_folder(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((name, key)) = &self.project_form else { return };
+        let old = self.project_folder.as_deref().map(folder_name).unwrap_or_default();
+        let current = name.read(cx).value().trim().to_string();
+        if !current.is_empty() && current != old {
+            return;
+        }
+        let text = folder_name(dir);
+        let suggestion = key_from_name(&text);
+        let current_key = key.read(cx).value().to_string();
+        if current_key.is_empty() || current_key == self.key_suggestion {
+            key.update(cx, |s, cx| s.set_value(suggestion.clone(), window, cx));
+        }
+        name.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.key_suggestion = suggestion;
+    }
+
+    /// What the user must know about a preset before the project exists (P-84).
+    fn autonomy_notes(&self, mode: Autonomy, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let mut notes = Vec::new();
+        let mut skip = None;
+        if mode != Autonomy::Off {
+            if self.config.run_agents().is_empty() {
+                notes.push("No agent CLI is connected. Connect one in Settings > Agents.".to_string());
+            }
+            if self.project_folder.is_none() {
+                notes.push("The agents start after you link the repository.".to_string());
+            }
+        }
+        if mode == Autonomy::Automatic {
+            notes.push(
+                "Code merges into the base branch with no look of a human. Kartaro does not push. The cost has no \
+                 limit: set one in Settings → Budget."
+                    .to_string(),
+            );
+            let setup = self.config.autonomy_setup(mode, &AgentChoice::default());
+            let (can, cannot) = self.asking_agents(&Workflow::default().with_autonomy(&setup, true));
+            if !cannot.is_empty() {
+                let names = self.agent_names(&cannot);
+                notes.push(format!("{names} can stop to ask for permissions. Permit them in the CLI."));
+            }
+            if !can.is_empty() {
+                let label =
+                    format!("Let {} run all commands with no question, in all the projects", self.agent_names(&can));
+                skip = Some(Checkbox::new("project-skip").checked(self.project_skip).label(label).on_click(
+                    cx.listener(|this, on: &bool, _, cx| {
+                        this.project_skip = *on;
+                        cx.notify();
+                    }),
+                ));
+            }
+        }
+        v_flex()
+            .gap_1p5()
+            .pt_1()
+            .children(notes.into_iter().map(|note| div().text_xs().text_color(muted).child(note)))
+            .when_some(skip, |d, skip| {
+                let text = "Without this permission, a card can stop and wait for you.";
+                d.child(skip).child(div().text_xs().text_color(muted).child(text))
+            })
+            .into_any_element()
+    }
+
     fn render_project_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.discard.is_some() {
             return self.render_discard(cx);
         }
         let Some((name, key)) = &self.project_form else { return div().into_any_element() };
-        let theme = cx.theme();
+        let (muted_fg, danger) = (cx.theme().muted_foreground, cx.theme().danger);
         let field = |label: &'static str, help: &'static str, input: &Entity<InputState>| {
             v_flex()
                 .gap_1()
                 .child(div().text_sm().child(label))
                 .child(Input::new(input))
-                .child(div().text_xs().text_color(theme.muted_foreground).child(help))
+                .child(div().text_xs().text_color(muted_fg).child(help))
         };
         let picked = self.project_folder.as_ref().map(|dir| SharedString::from(dir.display().to_string()));
         let folder = v_flex()
@@ -844,7 +953,7 @@ impl KartaroApp {
                             .min_w_0()
                             .truncate()
                             .text_sm()
-                            .when(picked.is_none(), |d| d.text_color(theme.muted_foreground))
+                            .when(picked.is_none(), |d| d.text_color(muted_fg))
                             .child(picked.clone().unwrap_or_else(|| "No folder".into())),
                     )
                     .when(picked.is_some(), |row| {
@@ -862,13 +971,13 @@ impl KartaroApp {
                             .label("Choose folder…")
                             .outline()
                             .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_project_folder(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.pick_project_folder(window, cx))),
                     ),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_color(muted_fg)
                     .child("Links the repository, so the agents that start in this folder find the project."),
             );
         v_flex()
@@ -880,10 +989,26 @@ impl KartaroApp {
                 key,
             ))
             .child(folder)
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(div().text_sm().child("How the agents work"))
+                    .child(autonomy_cards(
+                        self.project_mode,
+                        true,
+                        |this, mode, _, cx| {
+                            this.project_mode = Some(mode);
+                            this.project_error = None;
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .children(self.project_mode.map(|mode| self.autonomy_notes(mode, cx))),
+            )
             .children(
                 self.project_error
                     .clone()
-                    .map(|e| div().text_sm().text_color(crate::theme::text_color(theme.danger, cx)).child(e)),
+                    .map(|e| div().text_sm().text_color(crate::theme::text_color(danger, cx)).child(e)),
             )
             .child(
                 h_flex()
@@ -906,4 +1031,9 @@ impl KartaroApp {
             )
             .into_any_element()
     }
+}
+
+/// The name of the last folder of `dir`, for example `kartaro` for `~/code/kartaro`.
+fn folder_name(dir: &Path) -> String {
+    dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }

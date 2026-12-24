@@ -98,7 +98,7 @@ impl KartaroApp {
         let on = rule.enabled;
         // The author works in Doing. That column shows its number.
         let running = if kind == RuleKind::Review { self.stage_runs(key, kind) } else { 0 };
-        let mode = if rule.headless { "Headless" } else { "Terminal" };
+        let mode = super::workflow::mode_name(rule.mode);
         let own_agent = self.workflow_form.saved.agent_rule(kind) == kind;
         let agent = if own_agent { self.choice_label(&rule.choice) } else { "Same as Author".into() };
         let toggle = Switch::new(("stage-on", i))
@@ -172,6 +172,7 @@ impl KartaroApp {
         let author = wf.work.enabled || wf.changes.enabled;
         // The reviewer can move a card only when the project permits it (rule 19).
         let sends_back = wf.review.enabled && wf.changes.enabled && wf.review_rounds > 0;
+        let finishes = wf.review.enabled && wf.auto_approve;
         let working = self.stage_runs(key, RuleKind::Work) + self.stage_runs(key, RuleKind::Changes);
 
         let back_text = match wf.review_rounds {
@@ -239,7 +240,9 @@ impl KartaroApp {
                     .child(small("Card to review"))
                     .child(self.stage(key, RuleKind::Review, cx))
                     .child(
-                        small(if sends_back {
+                        small(if finishes && sends_back {
+                            "Approves the card, or sends it back."
+                        } else if sends_back {
                             "Comments here, or sends the card back."
                         } else {
                             "Comments here. The card stays in Review."
@@ -247,8 +250,12 @@ impl KartaroApp {
                         .pt_1(),
                     ),
             )
-            .child(arrow(review + WIDE, line(false)))
-            .child(column(Status::Done, done, DONE_W, cx).child(small("You approve.")))
+            .child(arrow(review + WIDE, line(finishes)))
+            .child(column(Status::Done, done, DONE_W, cx).child(small(if finishes {
+                "The Reviewer approves."
+            } else {
+                "You approve."
+            })))
             .child(lane)
             .child(head)
             .child(back);

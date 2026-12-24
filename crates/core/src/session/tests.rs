@@ -20,6 +20,14 @@ fn the_commands_start_and_continue_a_conversation() {
     assert_eq!(resume("cursor-agent", Kartaro).unwrap(), "cursor-agent --resume ID {prompt}");
     assert_eq!(start("gemini", Headless).unwrap(), "gemini --session-id ID -p {prompt}");
     assert_eq!(resume("gemini", Headless).unwrap(), "gemini --resume ID -p {prompt}");
+    assert_eq!(start("copilot", Kartaro).unwrap(), "copilot --session-id ID -i {prompt}");
+    assert_eq!(resume("copilot", Headless).unwrap(), "copilot --resume=ID --allow-tool=kartaro -p {prompt}");
+    assert_eq!(start("junie", Headless), None);
+    assert_eq!(resume("junie", Headless).unwrap(), "junie --session-id ID --task {prompt}");
+    assert_eq!(resume("junie", Kartaro).unwrap(), "junie --resume --session-id ID --prompt {prompt}");
+    assert_eq!(start("commandcode", Kartaro), None);
+    assert_eq!(resume("commandcode", Headless).unwrap(), "commandcode --resume ID -p {prompt}");
+    assert_eq!(resume_command("commandcode", "commandcode -c {prompt}", Kartaro, "ID"), None);
     assert_eq!(resume("aider", Kartaro), None);
     let old = "opencode run -i --session ID --agent r {prompt}";
     assert_eq!(opencode_2_resume(old), "opencode mini --session ID --agent r --prompt {prompt}");
@@ -84,6 +92,17 @@ fn the_effort_and_the_profile_go_into_the_command() {
         ),
         (choice("agy", "", "", "none"), Kartaro, "agy --effort none -i {prompt}"),
         (choice("pi", "", "", "off"), Kartaro, "pi --thinking off {prompt}"),
+        (choice("commandcode", "", "a/b", "low"), Headless, "commandcode --model a/b --effort low -p {prompt}"),
+        (
+            choice("copilot", "rev", "gpt-6", "low"),
+            Kartaro,
+            "copilot --agent rev --model gpt-6 --reasoning-effort low -i {prompt}",
+        ),
+        (
+            choice("junie", "rev", "gpt-6", "low"),
+            Headless,
+            "junie --agent rev --model gpt-6 --effort low --task {prompt}",
+        ),
         (choice("codex", "", "", "high"), Headless, "codex exec -c model_reasoning_effort=high {prompt}"),
         (choice("opencode", "review", "", ""), Kartaro, "opencode --agent review --prompt {prompt}"),
         (choice("opencode", "review", "", "max"), Headless, "opencode run --agent review --variant max {prompt}"),
@@ -170,6 +189,10 @@ fn the_folders_come_from_the_environment() {
     assert_eq!(s.cursor, Path::new("/x/cursor/chats"));
     let s = Stores::with(|n| (n == "GEMINI_CLI_HOME").then(|| "/g".into()));
     assert_eq!(s.gemini, Path::new("/g/.gemini/tmp"));
+    let s = Stores::with(|n| (n == "COPILOT_HOME").then(|| "/p".into()));
+    assert_eq!(s.copilot, Path::new("/p/session-state"));
+    let s = Stores::with(|n| (n == "JUNIE_HOME").then(|| "/j".into()));
+    assert_eq!(s.junie, Path::new("/j/sessions"));
 }
 
 #[test]
@@ -184,7 +207,7 @@ fn find_gives_an_id_only_when_it_is_sure() {
     let now = crate::now();
     let repo = Path::new("/repo");
     // No files at all.
-    for agent in ["opencode", "agy", "codex", "claude", "gemini"] {
+    for agent in ["opencode", "agy", "codex", "claude", "gemini", "commandcode", "junie"] {
         assert_eq!(stores.find(agent, repo, now, &[]), None);
     }
 
@@ -232,6 +255,35 @@ fn find_gives_an_id_only_when_it_is_sure() {
     write(stores.codex.join("2026/01/02/rollout-2.jsonl"), "not json\n");
     assert_eq!(stores.find("codex", repo, now, &[]).as_deref(), Some("c"));
 
+    let chat = |id: &str, cwd: &str, at: i64| {
+        let at = jiff::Timestamp::from_second(at).unwrap();
+        let text = format!(r#"{{"type":"session","id":"{id}","timestamp":"{at}","cwd":"{cwd}"}}"#);
+        write(stores.commandcode.join(format!("x/{id}.jsonl")), &text);
+    };
+    chat("cc-old", "/repo", now - 5);
+    chat("cc-other", "/else", now + 1);
+    chat("cc", "/repo", now + 1);
+    write(stores.commandcode.join("x/cc.checkpoints.jsonl"), r#"{"type":"checkpoint","id":"no","cwd":"/repo"}"#);
+    write(stores.commandcode.join("x/cc.meta.json"), "{}");
+    assert_eq!(stores.find("commandcode", repo, now, &[]).as_deref(), Some("cc"));
+    assert_eq!(stores.file("commandcode", "cc"), Some(stores.commandcode.join("x/cc.jsonl")));
+    chat("cc-2", "/repo", now + 2);
+    assert_eq!(stores.find("commandcode", repo, now, &[]), None);
+    assert_eq!(stores.find("commandcode", repo, now, &["cc".into()]).as_deref(), Some("cc-2"));
+
+    let row = |id: &str, dir: &str, at: i64| {
+        format!("{{\"sessionId\":\"{id}\",\"projectDir\":\"{dir}\",\"createdAt\":{}}}\n", at * 1000)
+    };
+    let index = [row("old", "/repo", now - 5), row("other", "/else", now + 1), row("j", "/repo", now + 1)].concat();
+    write(stores.junie.join("index.jsonl"), &index);
+    assert_eq!(stores.find("junie", repo, now, &[]).as_deref(), Some("j"));
+    write(stores.junie.join("index.jsonl"), &(index + &row("j2", "/repo", now + 2)));
+    assert_eq!(stores.find("junie", repo, now, &[]), None);
+    write(stores.junie.join("j/events.jsonl"), "");
+    assert!(stores.last_write("junie", "j").is_some_and(|at| at >= now - 5));
+
+    write(stores.copilot.join("p/events.jsonl"), "");
+    assert!(stores.exists("copilot", "p") && !stores.exists("copilot", "k"));
     write(stores.claude.join("-repo/k.jsonl"), "");
     write(stores.pi.join("--repo--/2026_p.jsonl"), "");
     write(stores.cursor.join("hash/c/store.db"), "");
@@ -240,4 +292,30 @@ fn find_gives_an_id_only_when_it_is_sure() {
     assert!(stores.exists("pi", "p") && !stores.exists("pi", "k"));
     drop((db, summaries));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_skip_option_stays_with_the_other_arguments() {
+    use RunMode::{Headless, Kartaro};
+    let skip = |agent, mode| with_skip(agent, &default_command(agent, mode)).unwrap();
+    let resume = |agent, mode| resume_command(agent, &skip(agent, mode), mode, "ID").unwrap();
+    assert_eq!(resume("claude", Headless), "claude --resume ID --dangerously-skip-permissions -p {prompt}");
+    assert_eq!(resume("commandcode", Headless), "commandcode --resume ID --yolo -p {prompt}");
+    let codex = "codex exec --dangerously-bypass-approvals-and-sandbox resume ID {prompt}";
+    assert_eq!(resume("codex", Headless), codex);
+    assert_eq!(resume("opencode", Headless), "opencode run --session ID --auto {prompt}");
+
+    let choice = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
+    let command = with_options(&skip("claude", Headless), &choice).unwrap();
+    assert_eq!(command, "claude --model opus --dangerously-skip-permissions -p {prompt}");
+
+    // The small terminal of OpenCode 2 does not have the option.
+    assert_eq!(opencode_2_resume(&resume("opencode", Kartaro)), "opencode mini --session ID --prompt {prompt}");
+    let mini = opencode_2("opencode --model a/b --auto --prompt {prompt}").unwrap();
+    assert_eq!(mini, "opencode mini --model a/b --prompt {prompt}");
+    assert_eq!(with_skip("opencode", &mini), None);
+    assert_eq!(
+        opencode_2("opencode run --model a/b --auto {prompt}").unwrap(),
+        "opencode run --model a/b --auto {prompt}"
+    );
 }

@@ -1,5 +1,7 @@
 //! Navigation: the open project, the selected card, the last view and the keys that move.
 
+use gpui::Focusable;
+
 use super::*;
 
 impl KartaroApp {
@@ -60,7 +62,7 @@ impl KartaroApp {
         self.columns[self.cursor.0].get(self.cursor.1)
     }
 
-    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `review`, `my-tasks`, `agents` or `view:<name>` (G-39, G-85).
+    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `review`, `my-tasks`, `agents`, `guide` or `view:<name>` (G-39, G-85).
     pub(super) fn last_view(&self) -> String {
         match self.scope {
             Some(Scope::Project(id)) => match self.projects.iter().find(|p| p.id == id) {
@@ -71,6 +73,7 @@ impl KartaroApp {
             Some(Scope::Review) => "review".to_string(),
             Some(Scope::MyTasks) => "my-tasks".to_string(),
             Some(Scope::Agents) => "agents".to_string(),
+            Some(Scope::Guide) => "guide".to_string(),
             Some(Scope::View(i)) => {
                 self.config.gui.views.get(i).map(|v| format!("view:{}", v.name)).unwrap_or_default()
             }
@@ -85,6 +88,7 @@ impl KartaroApp {
             "review" => self.scope = Some(Scope::Review),
             "my-tasks" => self.scope = Some(Scope::MyTasks),
             "agents" => self.scope = Some(Scope::Agents),
+            "guide" if self.guide_active() => self.scope = Some(Scope::Guide),
             other => {
                 if let Some(key) = other.strip_prefix("project:")
                     && let Some(id) = self.projects.iter().find(|p| p.key == key).map(|p| p.id)
@@ -182,6 +186,12 @@ impl KartaroApp {
     pub(super) fn on_close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
         // `Close` comes before the Esc of an open menu. The propagation gives the key to the menu.
         if window.context_stack().iter().any(|c| c.contains("PopupMenu")) {
+            return cx.propagate();
+        }
+        // The first Esc in the search of the plans clears its text (G-151).
+        let list = self.plans_open() && self.plans_view.is_some_and(|v| v.open.is_none());
+        let search = self.plan_search.read(cx);
+        if list && search.focus_handle(cx).is_focused(window) && !search.value().is_empty() {
             return cx.propagate();
         }
         if self.palette.is_some() {

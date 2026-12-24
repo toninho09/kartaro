@@ -64,6 +64,7 @@ The job `windows` of the CI runs `make check` and gives a debug `kartaro.exe` as
 |---|---|
 | `crates/core/tests/service.rs` | Rules 1–7, concurrent claim (8 threads, one winner), owner rules, dependencies, events, `task_by_id`. |
 | `crates/core/tests/merge.rs` | Rule 20: merge, squash, conflict, base branch, deletion of the branch. |
+| `crates/core/tests/revert.rs` | The revert of a merge and of a squash, conflict, open target, rename of the branch. |
 | `crates/core/tests/workflow.rs` | Rule 19: starts, limits, reviews, cancel, worktrees. |
 | `crates/core/tests/backup.rs` | Daily copies, restore with an open connection, damaged database. |
 | `crates/core/tests/journal.rs`, `crates/mcp/tests/journal.rs` | The service log of a process: writes, errors, panics, tool calls, no text of a card. |
@@ -91,11 +92,13 @@ Use screenshots to check the GUI and to update the docs. Agents can read the PNG
 make shot                          # PNG of the GUI with the data in KHOME → screenshots/kartaro.png
 make shot OPEN=api#1 OUT=/tmp/a.png  # open a task dialog first
 make shot ACTIVITY=1 OUT=/tmp/a.png # open the activity panel first
-make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 26 names
+make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 27 names
+make docs-shots ONLY=team-board    # only team-board-light.png and team-board-dark.png
+make docs-shots ONLY="board task-dark"  # board in the two themes, task only in the dark theme
 ```
 
-The names are `board`, `task`, `code`, `settings`, `waiting`, `group` (swimlanes by priority), `filter` (the
-filter chips), `select` (the selection bar), `quick-add`, `help` (the shortcuts), `my-tasks`, `palette`, `activity`
+The names are `board`, `task`, `code`, `settings`, `waiting`, `review` (the list To review), `group` (swimlanes by priority), `filter` (the
+filter chips), `select` (the selection bar), `quick-add`, `help` (the shortcuts), `guide` (Getting started), `my-tasks`, `palette`, `activity`
 and `code-image` (an image of a code round large).
 
 The names of the team are `team-board` (a project with plans and a workflow at work), `agents` (the view Agents),

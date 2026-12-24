@@ -250,6 +250,28 @@ fn migration_38_gives_an_interval_a_start() {
 }
 
 #[test]
+fn migration_48_keeps_an_old_merge() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(&MIGRATIONS[..47].join("\n")).unwrap();
+    conn.pragma_update(None, "user_version", 47).unwrap();
+    conn.execute_batch(
+        r#"INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 1);
+           INSERT INTO tasks (project_id, number, title, status, position, created_by, created_at, updated_at)
+           VALUES (1, 1, 'old', 'done', 1, 'human', 0, 0);
+           INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at)
+           VALUES (1, 'work', 'abc', 'main', 'def', 'merge', 1, 0);"#,
+    )
+    .unwrap();
+    migrate(&mut conn).unwrap();
+    let row = conn
+        .query_row("SELECT new_commit, revert_commit FROM merges", [], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .unwrap();
+    assert_eq!(row, (0, String::new()));
+}
+
+#[test]
 fn a_newer_database_is_an_error_and_does_not_change() {
     let mut conn = open_in_memory().unwrap();
     let newer = MIGRATIONS.len() as i64 + 1;

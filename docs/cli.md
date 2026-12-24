@@ -12,11 +12,12 @@ Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is
 | `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `settings-agents`, `workflow`, `plan` (the dialog of the goal), `plan-page` (the draft that is `ready`), `plan-progress` (the first plan `approved` that is not finished), `plans`, `agents`, `costs`, `schedules`, `schedules-month`, `schedules-week`, `schedule`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette` or `terminal` (a new terminal). The targets without a project use the first project. `<task>@<path>` shows the image `path` of the code round large. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
 | `kartaro mcp` | Run the MCP server on stdio. Agents start this. At start, it removes the events above the limit of 5,000, as the GUI does. |
 | `kartaro add <title> [options]` | Add a task as the human. |
-| `kartaro project add <key> [--name <name>] [--no-link]` | Create a project and link the current repo in one transaction. `--no-link` does not link the repo. |
+| `kartaro project add <key> [--name <name>] [--no-link] [--autonomy off\|assisted\|auto]` | Create a project and link the current repo in one transaction. `--no-link` does not link the repo. `--autonomy` selects how much the agents do (P-84), default `off`. |
+| `kartaro project autonomy <key> off\|assisted\|auto` | Change how much the agents do (P-84). The agents, the prompts and the budgets stay. |
 | `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. Without `remote`, the link also saves the folder of the repo for "Run agent" (A-21). |
 | `kartaro project check <key> <command> [--timeout <s>]` | Set the check command of a project (P-29). An agent move to `review` must pass it. An empty command removes the check. `--timeout`: 1 to 3600 seconds, default 300. |
 | `kartaro project setup <key> <command> [--timeout <s>]` | Set the command that prepares each new worktree (P-64). An empty command removes it. `--timeout`: 1 to 3600 seconds, default 600. |
-| `kartaro project list` | List projects, open counts, the check command, the setup command and repos. |
+| `kartaro project list` | List projects, open counts, the autonomy when it is not `off`, the check command, the setup command and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`archived`. |
 | `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |
 | `kartaro project archive <key> on\|off` | Archive or unarchive a project. The tasks stay. |
@@ -29,11 +30,12 @@ Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is
 | `kartaro done <id>` | Move a task to `done`. |
 | `kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]` | Print one event per line as the board changes. Stops with Ctrl-C. |
 | `kartaro open <id>` | Open the task dialog in the board GUI. Starts the GUI when it is closed. |
-| `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Pi (G-99), OpenCode (G-89) and Cursor CLI (P-46). For OpenCode, it adds `mcp.kartaro` to `~/.config/opencode/opencode.json`. For Cursor CLI, it adds `mcpServers.kartaro` to `~/.cursor/mcp.json`. |
+| `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Pi (G-99), OpenCode (G-89), Cursor CLI (P-46), Command Code (P-78), Copilot CLI and Junie (P-86). For OpenCode, it adds `mcp.kartaro` to `~/.config/opencode/opencode.json`. For Cursor CLI, it adds `mcpServers.kartaro` to `~/.cursor/mcp.json`. For Junie, it adds the same entry to `~/.junie/mcp/mcp.json`. |
 | `kartaro doctor` | Check the data folder, git, the agent CLIs and the projects (A-25). It changes nothing. The exit code is 1 when there is an error. |
 | `kartaro export [--json\|--md]` | Print all projects and tasks, including archived projects. JSON is the default. |
 | `kartaro restore [name]` | Without a name, list the backups of the database, oldest first. With a name (`kartaro-2026-12-21`), put that backup in the database (A-22). The current database stays in `backups/before-restore-<time>.db` (`-2` for a second restore in the same second). The board and the agents can stay open: each table continues after its last ID of before the restore, so a row that an agent writes after the backup gets a new ID. |
 | `kartaro work [-p <key>]` | Start the headless agents of the workflows and the schedules (P-47) until `Ctrl+C` (P-32). Without `-p`, it looks at all projects. The rules that use a terminal start only in the board. After `Ctrl+C`, the agents that run continue. The board can stay open: a card starts one time. |
+| `kartaro acp-exec <id>` | Hidden. The process of an ACP conversation of "Run agent" or a plan (P-80). Kartaro starts it. |
 | `kartaro run-exec <id>` | Hidden. The process of one run of the workflow. Kartaro starts it. |
 | `kartaro dev seed <n>` | Hidden. Add `n` test tasks in project `seed`. |
 

@@ -433,3 +433,143 @@
 - **Decision**: After 30 minutes with no key and no mouse in the main window, or with the app closed, the board shows what the agents and the merge queue did: the finished cards, the failures, the cost and the cards to review. It is at the top of "Waiting for me", and a line above the board opens it. It stays until "Dismiss".
 - **Reason**: Decision of the human (2026-12-23). The activity has all the events, so the important ones are hard to find after some hours. A window can have the focus all night, thus the focus does not show an absence.
 - **Consequence**: `away.json` in the data folder has the last use. The moves of the human are not in the digest.
+
+## P-69 — The instructions of the project
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Each project has one text of instructions. The human writes it in the settings of the project. A prompt puts the text where the template has the field `{project_instructions}`. The field becomes the line `Instructions of the project:`, a line break, and the text. When the project has no instructions, the field disappears with the blank line before it, and no title stays. Five default prompts have the field: `Task`, `Work`, `Changes`, `Review` and `Plan`. `Resume`, `Continue`, `PlanContinue` and `PlanChanges` do not have the field by default, but the field works there when the user writes it. The field is never necessary: a prompt that the user changed and that has no field stays as it is, and Kartaro adds nothing to it. The field also works in the prompt of a schedule that runs an agent, only when the user writes it. The maximum is 8 KiB (8192 bytes) after the trim. Only the human changes the instructions; an agent gets an error.
+- **Reason**: Decision of the human (2026-12-23). The human wants one text of instructions for each project, to put in the prompts of the agents without writing it in each prompt.
+- **Consequence**: Kartaro reads the instructions when it makes the prompt, thus a change applies to the next agent. The text is literal: `{ref}` and the other fields in it do not change, and a goal that contains `{project_instructions}` stays literal. There is no new MCP tool, MCP output or CLI command. The instructions are not the memory of the project (P-43).
+
+## P-70 — The next card of the workflow
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The board shows the card that the workflow of a project starts next: one card at most for each project. `dispatch::next_card` gives it: the first candidate that can start now, else the first candidate, in the start order, with no obstacle of its own. An obstacle of the card itself: the card waits on other cards, a dependency has no merge in the base branch, the run limit, the budget of the card, or the merge queue. The limits that the project shares do not hold a card: no free slot, the WIP limit, the usage limit of the agent, the budget of the day, a paused project, the open terminal of the author. `Candidate::held` marks the obstacle of the card itself, and only `candidates` sets it. A project with all the rules off has no next card.
+- **Reason**: Decision of the human (2026-12-23). The human wants to see which card the agents get next. `Candidate::blocked` has only the first reason as text, so a paused project hides that a card waits on another card.
+- **Consequence**: The start order, the rules of the dispatcher and the texts of the reasons do not change. The core gives the next card; the GUI only shows it. The check of the dependencies runs again for the cards with no obstacle, and stops at the first card that passes.
+
+## P-71 — The human sends a card again to an agent
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: On a card in `review`, `todo` or `doing`, the human can put a new run in the queue without a change of the status. `Service::send_rule` gives the rule of the send: `review` in `review`; in `todo` and `doing` the send starts `changes` when the card came from a review, else `work`. In `doing`, the send looks at the last change of the status to `todo` or from `review`, because the last change is the move to `doing`. `None`: another status, a rule that is off, a card for a human, or an archived project. `Service::send_to_agent` writes the run in one transaction: only a human sends; the rule must still be the rule of `send_rule`; the card must have no run at work; for `work` and `changes`, the terminal of the author must be closed; a send of `work` or `changes` clears the owner and records it. The run is new and in `queued`, with `resume_at` NULL and the entry of now. It starts like a run that the human started again (P-70): no run limit and no budget of the card or of the day. The other causes still stop it, and the send does not delete the limit of the CLI, unlike "Try again". The prompt has the note "You worked on this task before" only when the run had a start before, or when the card is in `doing` (a change in `dispatch::start`). Only the human sends: there is no MCP tool, CLI command or GUI shortcut for it (the GUI menu is kartaro#33).
+- **Reason**: Decision of the human (2026-12-23). A failed run, or a review that the human sends again, needs a new run without a move of the card. A send is always a new conversation; the human keeps an old conversation with "Continue" on the card.
+- **Consequence**: `claim_run` shares the write of a new run with the send through one helper. The candidates of a run in `queued` without `resume_at` already ignore the limits of a start by a rule (P-70): no change there. A send in `review` does not continue the conversation of the reviewer. The GUI adds the menu in kartaro#33.
+
+## P-72 — One agent for the cards of a plan
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The human can keep all the cards of a plan with one agent. The option is beside "Create cards", and the workflow of the project has its first value (off). The author runs continue one conversation. The agent of the first card is the agent of the plan. The other cards wait while it works; the next one starts when the card before it goes to `review`. Only another CLI on the card itself leaves the conversation. `next_task` does not change.
+- **Reason**: Decision of the human (2026-12-23). Each new agent read again the code that the agent before it wrote.
+- **Consequence**: The cards of the plan do not work at the same time, and a long conversation costs more tokens. A usage limit or a failed run holds the plan. The start order of the project does not change.
+
+## P-73 — One branch and one merge for a plan with one agent
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: With worktrees, a plan with one agent (P-72) has one worktree and one branch. The approval of a card does not merge. The human merges the plan when all its cards are finished. After a conflict or a failed check, a new card in the plan has the reason, and the same agent fixes it.
+- **Reason**: Decision of the human (2026-12-23). A CLI keeps a conversation for one folder. The human rejected one branch for each card in the same folder, because a card would still wait for the merge of its dependency.
+- **Consequence**: The code of a card is not in the base branch until the end of the plan. A card out of the plan that depends on it waits longer. The merge of a plan does not use the merge queue. The name `<key>-plan<id>` cannot be the name of the worktree of a card, because that name ends with `-<number>`.
+
+## P-74 — Only the installed agents
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: With no saved choice, the default agent is the first visible CLI on the `PATH` of the login shell. The menus of agents show only the installed CLIs. A CLI with a saved command, the custom agent and the current value of a field always show. Settings → Agents shows all the CLIs. A saved default agent stays, also when it is not installed. The board looks for the CLIs at its start and when Settings opens. This changes P-44 and G-104.
+- **Reason**: Request of the human (2026-12-23): a new user must not configure the board first. The default agent was always Claude Code, also on a computer that has only another CLI.
+- **Consequence**: The default agent can change when the user installs or removes a CLI. To keep one, select it in Settings → Agents.
+
+## P-75 — Recommended setup and headless permissions with one click
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The page Workflow has "Use recommended setup": worktrees, the author and the reviewer, with another CLI for the reviewer when one is installed. A headless stage of Claude Code has "Permit": it saves a command that permits file changes, all git commands and the tools of Kartaro. The rules stay off and the default command stays without permissions until the human clicks.
+- **Reason**: Request of the human (2026-12-23): less configuration for a new user. A click is necessary because the agents cost money and the command gives more permissions.
+- **Consequence**: The permissions apply to all the projects, and `git push` is one of the commands. The other CLIs have no proposal: their options permit more than files and git, so the human writes the command.
+
+## P-76 — Close the terminal of a plan at the approval
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: When the human approves a plan ("Create cards"), the GUI closes all terminals of the plan and stops their processes with no confirmation. It removes the terminals from the sidebar. A failed approval keeps the terminals open. `Service::approve_plan` does not change, because the terminal exists only in the GUI.
+- **Reason**: Decision of the human (2026-12-23). The cost of a plan omitted the planner, because its CLI writes the cost when it exits, and the terminal stayed open after the approval.
+- **Consequence**: The use enters the cost of the plan after the process tree ends. Text typed in the terminal and not sent is lost, as in P-61. The terminal of a discarded plan stays open.
+
+## P-77 — Revert of a merged card
+
+- **Date**: 2026-12-23 · **Status**: Changed by P-87
+- **Decision**: A human can revert the last merge of a card in `done`. Kartaro adds one revert commit to the target branch, renames the old branch `kartaro/<key>-<n>` to `kartaro/<key>-<n>-reverted-<first 7 characters of the merge commit>`, and moves the card to `backlog` with an optional reason as a comment. Only cards that Kartaro merged with a new commit can revert. Merges saved before migration 48 cannot revert. The project check command does not run on a revert. Only the last merge is reverted. The dialog warns about older merges and lists the cards that wait on the card; those cards do not change. The revert never rewrites history and never pushes. Only the GUI does a revert; there is no MCP tool, CLI command or batch revert. The order is the git revert commit, the rename of the old branch, then the database. Each step can run again after a crash.
+- **Reason**: Decision of the human (2026-12-23). A card moved out of Done kept its code in the target branch. The old branch must get another name because git sees it as merged, and a new merge of it brings no code.
+- **Consequence**: The target branch gets one more commit. A dependent card waits again after the revert. Undo, drag and "Move to…" still change only the status. The card goes to Backlog, so no agent starts.
+
+## P-78 — Command Code
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Command Code is an agent of Kartaro, with the binary `commandcode`. Its short name `cmd` is the shell of Windows. The CLI selects the ID of a conversation, so Kartaro looks for it in `~/.commandcode/projects`, and continues it with `--resume`. The headless command is `commandcode -p {prompt}`, without `--yolo`. A usage limit is for the model, because the CLI also has daily limits for one model.
+- **Reason**: Request of the human (2026-12-23). `--yolo` permits all the commands: only the user can decide that, in Settings → Agents (P-46, P-75).
+- **Consequence**: With the default command, a headless run can use the tools of Kartaro, but it cannot change files or run shell commands. The guide shows the command that permits them.
+
+## P-79 — "Skip permissions" for an agent
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Settings → Agents has the checkbox "Skip permissions" for each CLI with such an option. It is off by default and applies to the terminal and headless commands, in all the projects. Kartaro adds the option when it makes the command, and the saved text does not change. Pi has no permissions, and Kartaro does not know the option of the custom agent, so they have no checkbox.
+- **Reason**: Request of the human (2026-12-23), who selected one checkbox for each agent and both modes. A user who trusts an agent does not have to know the option of its CLI. The decision stays with the human (P-46, P-75).
+- **Consequence**: The agent can run all commands with no question. `opencode mini` does not have the option: in a terminal, OpenCode 2 still asks when it has a model or a profile, or when it continues a conversation. A saved command with an option that conflicts, for example `codex -a`, does not change.
+
+## P-80 — Conversations with the agents through ACP
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: An agent can work in a terminal, in a conversation (Agent Client Protocol) or headless. Each agent has a default, and each stage can change it. The terminal stays the default. A Kartaro process is the client, not the board. The text of the conversation is in a JSON Lines file, and the messages and the answers of the human are in the database. The client is synchronous code with `serde_json`, with no ACP crate. Kartaro does not install the adapters.
+- **Reason**: Request of the human (2026-12-23), who approved the rules. A process outside the board keeps the agent at work when the board closes, and uses the locks, the stop and the time limit of the runs. A file prevents one database write for each piece of text.
+- **Consequence**: The permission questions show in the board. A headless run still cannot ask. Claude Code, Codex and Pi need an adapter from npm. A profile does not work in a conversation. "Run agent" on a project has no conversation.
+
+## P-81 — "Install" for the ACP adapters
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Settings → Agents shows the npm command of a missing ACP adapter, with "Copy command" and "Install". "Install" runs `npm install -g`. When npm cannot write in its global folder, Kartaro installs in `~/.local`, if `~/.local/bin` is on the PATH. It never uses `sudo`. This changes the part of P-80 that says that Kartaro does not install the adapters.
+- **Reason**: Request of the human (2026-12-23). A user must not have to look for the package.
+- **Consequence**: Kartaro installs nothing without a click. A command that the user changed shows no "Install".
+
+## P-82 — Archive of a plan
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The human can archive any approved plan, also one with open cards. The archive moves all its cards to `archived`. Unarchive brings back only the plan. Drafts and failed plans have no archive; they keep "Discard". Agents cannot archive plans. An archived plan gets no new card, and "Merge plan" stays for its branch.
+- **Reason**: Request of the human (2026-12-23). Finished and abandoned plans must not stay in the tab "Plans".
+- **Consequence**: The cards stay in `archived` after unarchive, because Kartaro does not keep their old statuses. A card outside the plan that waits on an archived card can start. A process of an author that already works continues.
+
+## P-83 — Questions and thoughts in the conversations
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The agent of an ACP conversation can ask the human with options. The question stays in the conversation; `ask_human` stays for the decisions about the task. Each agent has one way to ask: the form of ACP (Claude Code), the tools of Kartaro (M-36), or a permission with only `allow_once` options (Command Code). "Skip permissions" never answers a question. Claude Code sends a summary of its thoughts, except when the user set `CLAUDE_CODE_THINKING_DISPLAY`.
+- **Reason**: Request of the human (2026-12-23), who approved the rules. Before, Claude Code had no question tool in a conversation, and "Skip permissions" selected the first answer of a question of Command Code. Codex also has the form, but it ends its turn before the answer, so it uses the tools.
+- **Consequence**: The wait for an answer does not use the time limit. The prompt of Pi names `ask_in_chat`, because an extension of Pi can have a question tool that fails in a conversation. A form of another MCP server also shows in a conversation with Claude Code.
+
+## P-84 — The autonomy of a project
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A project is "Off", "Assisted" or "Automatic". This is a preset of its settings, and it is not saved: other values are "Custom". In an automatic project, the approval of the reviewer agent puts the card in the merge queue and moves it to `done`. A plan with one agent merges after its last card. Kartaro does not push. The CLI creates a project with "Off" by default. This changes P-32, P-34, P-67 and P-73, where only a human approves and merges, and replaces "Use recommended setup" of P-75.
+- **Reason**: Request of the human (2026-12-23), who approved the rules. A user must select one time how much the agents do, not many settings.
+- **Consequence**: No tool of an agent merges: the dispatcher reads the verdict. A return after an automatic merge does not start the limits of the card again, and a plan gets at most 3 cards to fix its merge. Thus a check that always fails has an end. When the reviewer still asks for changes after the rounds, the card waits for the human. The preset sets no budget and never turns on "Skip permissions" by itself. An approval from before the change of the preset waits for the human.
+
+## P-85 — A plan waits for other plans
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The human selects the plans that must finish before a card of a plan starts, for a draft or an approved plan. A plan can wait for many plans, also for a plan that is not approved. A discarded plan holds nothing. With worktrees, the code of those plans must also be in the base branch.
+- **Reason**: Request of the human (2026-12-23), who selected these rules. Before, only a link between cards could put plans in sequence.
+- **Consequence**: The link is between the plans, not the cards, so a new card in the first plan also holds the second plan. No tool of an agent changes it. The human can still move a waiting card by hand.
+
+## P-86 — Copilot CLI and Junie
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Copilot CLI (`copilot`) and Junie (`junie`) are agents of Kartaro. The headless command of Copilot CLI is `copilot --allow-tool=kartaro -p {prompt}`: it permits only the tools of Kartaro. Kartaro selects the ID of a conversation of Copilot CLI. Junie selects its own, so Kartaro looks for it in `sessions/index.jsonl`. Junie has no `mcp add` command, so Kartaro writes its config file.
+- **Reason**: Request of the human (2026-12-23), who selected the headless command. A headless run cannot ask, so Copilot CLI refuses each tool without a rule. Without the rule, the agent cannot use the board. More permissions are a decision of the user, as in P-78.
+- **Consequence**: With the default command, a headless run of Copilot CLI cannot change files or run shell commands. `--brave` of Junie works only in a terminal, so "Skip permissions" does not change its headless runs: they use the settings of Junie. A usage limit of these CLIs is not known, so the run fails. The user must trust a repository in Junie one time, else its agent cannot send the code.
+
+## P-87 — No revert for a merge with many cards
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: When the merge of a card also has other cards of its plan (P-73), Kartaro refuses the revert. This changes P-77.
+- **Reason**: Decision of the human (2026-12-23). The cards have one merge commit. The revert of one card removed the code of all the cards, but the other cards stayed in `done`.
+- **Consequence**: The human reverts such a merge with git and moves the cards by hand. A plan whose merge has only one card can still revert.
+
+## P-88 — ACP is the default
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: "Use ACP" is on for each agent until the user turns it off. An agent whose ACP program is not on the `PATH`, and a choice with a profile, open in a terminal. This changes the default of P-80.
+- **Reason**: Request of the human (2026-12-23). Claude Code, Codex and Pi need an adapter from npm. Without the fallback, the first plan of a new user fails.
+- **Consequence**: The old `config.toml` saved only `acp = true`, so an agent with ACP off in it is now on. The file now has only `acp = false`. A schedule with the default mode also uses a conversation. The terminal and headless commands of the user apply only in these modes.

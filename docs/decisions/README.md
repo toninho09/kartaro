@@ -86,6 +86,26 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-66 | 2026-12-23 | Accepted | The quality of each agent and model, from the approved cards. |
 | P-67 | 2026-12-23 | Accepted | Merge queue: the approved cards merge one after the other. |
 | P-68 | 2026-12-23 | Accepted | "While you were away": a digest after 30 minutes with no use. |
+| P-69 | 2026-12-23 | Accepted | The instructions of the project go in the prompts with the field `{project_instructions}`. Max 8 KiB. |
+| P-70 | 2026-12-23 | Accepted | The board shows the card that the workflow starts next. An obstacle of the card itself holds it; a limit that the project shares does not. |
+| P-71 | 2026-12-23 | Accepted | The human sends a card in `review`, `todo` or `doing` again to an agent: a new run in `queued`, with no change of the status. |
+| P-72 | 2026-12-23 | Accepted | One agent can do all the cards of a plan, one at a time, in one conversation. |
+| P-73 | 2026-12-23 | Accepted | With worktrees, a plan with one agent has one branch and one merge. |
+| P-74 | 2026-12-23 | Accepted | The default agent is the first installed CLI, and the menus show only the installed CLIs. |
+| P-75 | 2026-12-23 | Accepted | One click for the recommended workflow, and one for the headless permissions of Claude Code. |
+| P-76 | 2026-12-23 | Accepted | The approval of a plan closes its terminals, and the use of the planner enters the cost of the plan. |
+| P-77 | 2026-12-23 | Changed | A human can revert the last merge of a card in `done`; Kartaro adds a revert commit, renames the old branch and moves the card to `backlog`. |
+| P-78 | 2026-12-23 | Accepted | Command Code (`commandcode`) in "Run agent", "Connect", the workflow and the plans. |
+| P-79 | 2026-12-23 | Accepted | "Skip permissions": one checkbox for each agent, for the terminal and headless, off by default. |
+| P-80 | 2026-12-23 | Accepted | Conversations with the agents through ACP: a default for each agent, a mode for each stage, the terminal stays the default. |
+| P-81 | 2026-12-23 | Accepted | Settings shows the npm command of a missing ACP adapter, with "Copy command" and "Install". |
+| P-82 | 2026-12-23 | Accepted | The human can archive an approved plan with all its cards. Unarchive brings back only the plan. |
+| P-83 | 2026-12-23 | Accepted | The agent of a conversation can ask the human with options. "Skip permissions" never answers. Claude Code sends a summary of its thoughts. |
+| P-84 | 2026-12-23 | Accepted | The autonomy of a project: off, assisted or automatic. In an automatic project, the approval of the reviewer merges the card. |
+| P-85 | 2026-12-23 | Accepted | A plan can wait for other plans. Its cards start after those plans finish and their code is merged. |
+| P-86 | 2026-12-23 | Accepted | Copilot CLI (`copilot`) and Junie (`junie`) in "Run agent", "Connect", the workflow, the plans and the conversations. |
+| P-87 | 2026-12-23 | Accepted | A card whose merge also has other cards of its plan cannot revert. |
+| P-88 | 2026-12-23 | Accepted | ACP is on by default. An agent with no ACP program, or with a profile, opens in a terminal. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -118,6 +138,12 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-30 | 2026-12-22 | Accepted | 16 tools (no `heartbeat`, comment or attachment edits) and small tool schemas. |
 | M-31 | 2026-12-22 | Accepted | Shorter default prompts with the same rules. |
 | M-32 | 2026-12-23 | Accepted | `get_task` gives the reviewer the review notes of the other cards. |
+| M-33 | 2026-12-23 | Accepted | The default review prompt says what `changes` does (exception to M-31). |
+| M-34 | 2026-12-23 | Accepted | The default prompts of the author end with the move to `review` (exception to M-31). |
+| M-35 | 2026-12-23 | Accepted | The description of `get_task` and its `id` parameter name the argument. Changed by M-38. |
+| M-36 | 2026-12-23 | Accepted | `ask_in_chat` and `wait_for_chat_answer` show only in the MCP server of a conversation. |
+| M-37 | 2026-12-24 | Accepted | The default prompts show the call of `get_task` and the moves of the card with the settings of the project (exception to M-31). |
+| M-38 | 2026-12-24 | Accepted | `task` is an alias of `id` in the MCP tools of a card. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -283,6 +309,26 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-134 | 2026-12-23 | Accepted | Backlog collapses to a strip and the choice is saved. Columns are at least 235 px wide. |
 | G-135 | 2026-12-23 | Accepted | A sidebar item with the cards in Review of all the projects, and shortcuts to approve and to request changes. |
 | G-136 | 2026-12-23 | Accepted | More space for the code, properties in one line, tabs in a small window, "Save" only with a change, "Delete…" in the menu. |
+| G-137 | 2026-12-23 | Accepted | Settings -> Appearance has "Code font size" (10 to 20 px, default 13); it sets the mono font of the code texts, multiplied by the zoom. |
+| G-138 | 2026-12-23 | Accepted | A card in Review that the reviewer agent approved shows a green BadgeCheck mark with the agent name in its tooltip. |
+| G-139 | 2026-12-23 | Accepted | In a terminal, Shift+Enter and Ctrl+Enter send `\n`, F1 to F4 keep their modifiers, and Ctrl+/ sends 0x1f. |
+| G-140 | 2026-12-23 | Accepted | The board closes the terminal of a workflow run that is done. A switch in Settings, on by default. |
+| G-141 | 2026-12-23 | Accepted | The empty board connects the agents in place and opens a repository. The folder names the project. |
+| G-142 | 2026-12-23 | Accepted | The short path of G-66 also changes the cards that wait on a changed task, and its parent. |
+| G-143 | 2026-12-23 | Accepted | "New card" in the header has an arrow with "Plan with agent…". |
+| G-144 | 2026-12-23 | Accepted | The next card of the workflow shows a `Next` pill after its reference, in the color of the agent work, with the reason in its tooltip. |
+| G-145 | 2026-12-23 | Accepted | The card menu has "Send to author" or "Send to reviewer": a new run of the workflow without a move of the card. |
+| G-146 | 2026-12-23 | Accepted | The same title again, with no change of the screen, does not make a terminal "Working". |
+| G-147 | 2026-12-23 | Accepted | A card in `done` that Kartaro merged has "Revert…" in the task dialog, with a preview first. |
+| G-148 | 2026-12-23 | Accepted | The GUI shows the number of a plan (`plans.id`) as `#14`. |
+| G-149 | 2026-12-23 | Accepted | A row of "To review" shows the seal and "Approved by <agent>" when the reviewer agent approved the card. |
+| G-150 | 2026-12-23 | Accepted | "Archive" of a plan opens a warning; the archived plans are in a closed section "Archived" of the tab "Plans". |
+| G-151 | 2026-12-23 | Accepted | The tab "Plans" has a search of the plans of the project, also the archived ones. |
+| G-152 | 2026-12-23 | Accepted | "New project" asks how the agents work, with no first value. The page Workflow has the same choice. |
+| G-153 | 2026-12-23 | Accepted | The menu "Waits for" on the page of a plan selects the plans that must finish first. |
+| G-154 | 2026-12-23 | Accepted | The user selects the notifications by status and by kind; seven new kinds. |
+| G-155 | 2026-12-23 | Accepted | The guide "Getting started": agent, project and first plan. Only a new user sees it by itself. |
+| G-156 | 2026-12-23 | Accepted | "Run agent" shows only the connected agents until the user selects others. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -302,3 +348,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-17 | 2026-12-22 | Accepted | More Clippy rules and `cargo-deny`. |
 | T-18 | 2026-12-22 | Accepted | Screenshots on Linux with the pixels of the X server. |
 | T-19 | 2026-12-22 | Accepted | Small docs by area and a context budget for the agents. |
+| T-20 | 2026-12-23 | Accepted | `make docs-shots ONLY=` makes only the named screenshots. |

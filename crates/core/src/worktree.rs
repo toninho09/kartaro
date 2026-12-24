@@ -8,9 +8,9 @@ use crate::merge::{branch_commit, is_ancestor};
 use crate::repo::{git, run};
 use crate::{CardMerge, CheckCommand, Error};
 
-/// The branch of a card, for example `kartaro/api-12`.
-pub fn branch(key: &str, number: i64) -> String {
-    format!("kartaro/{key}-{number}")
+/// The branch of a worktree, for example `kartaro/api-12`. `name` comes from `Service::card_worktree`.
+pub fn branch(name: &str) -> String {
+    format!("kartaro/{name}")
 }
 
 fn has_branch(repo: &Path, branch: &str) -> bool {
@@ -27,11 +27,11 @@ pub fn base_error(repo: &Path, base: &str) -> Option<String> {
     (!base.is_empty() && !has_branch(repo, base)).then(|| format!("the base branch {base} does not exist"))
 }
 
-/// Returns the worktree of the card in `root`. A new worktree starts at the branch `base`, or at
-/// the branch of the card when it exists.
-pub fn ensure(repo: &Path, root: &Path, key: &str, number: i64, base: &str) -> Result<(PathBuf, String), Error> {
-    let branch = branch(key, number);
-    let folder = root.join(format!("{key}-{number}"));
+/// Returns the worktree `name` of a card or a plan in `root`. A new worktree starts at the branch `base`,
+/// or at its own branch when it exists.
+pub fn ensure(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(PathBuf, String), Error> {
+    let branch = branch(name);
+    let folder = root.join(name);
     if folder.join(".git").exists() {
         return Ok((folder, branch));
     }
@@ -74,8 +74,8 @@ pub(crate) fn set_up(
 
 /// The branch that must go into `base` before the code of a finished card is there. `None` when it
 /// is there. A deleted branch with no saved merge is merged.
-pub fn unmerged(repo: &Path, key: &str, number: i64, merge: Option<&CardMerge>, base: &str) -> Option<String> {
-    let (branch, base) = (branch(key, number), base_ref(base));
+pub fn unmerged(repo: &Path, name: &str, merge: Option<&CardMerge>, base: &str) -> Option<String> {
+    let (branch, base) = (branch(name), base_ref(base));
     let tip = branch_commit(repo, &branch);
     if tip.as_ref().is_some_and(|tip| is_ancestor(repo, tip, &base)) {
         return None;

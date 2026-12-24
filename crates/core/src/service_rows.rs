@@ -1,8 +1,10 @@
 //! The columns of a task and the reads of its rows.
 
 use super::*;
+use crate::filter::open_plan_sql;
 
-pub(super) const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.title, t.description, t.status, t.position, \
+pub(super) const TASK_COLUMNS: &str = concat!(
+    "t.id, p.key, t.project_id, t.number, t.title, t.description, t.status, t.position, \
      t.priority, t.human_only, t.owner, t.created_by, t.created_at, t.updated_at, \
      (SELECT group_concat(tag, ' ') FROM (SELECT tag FROM task_tags WHERE task_id = t.id ORDER BY tag)), \
      (SELECT group_concat(ref, ' ') FROM (SELECT wp.key || '#' || w.number AS ref FROM task_deps d \
@@ -15,7 +17,12 @@ pub(super) const TASK_COLUMNS: &str = "t.id, p.key, t.project_id, t.number, t.ti
      (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id), \
      (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'archived')), \
      CASE WHEN t.status = 'doing' THEN (SELECT substr(l.body, 1, 200) FROM work_log l WHERE l.task_id = t.id ORDER BY l.id DESC LIMIT 1) END, \
-     t.agent, t.model, t.effort, t.profile";
+     t.agent, t.model, t.effort, t.profile, \
+     (SELECT group_concat(id, ' ') FROM (SELECT l.id FROM plan_deps d JOIN plans l ON l.id = d.waits_on_id \
+        WHERE d.plan_id = t.plan_id AND ",
+    open_plan_sql!(),
+    " ORDER BY l.id))"
+);
 
 /// The SQL that gives the board order: status, then position.
 pub(super) const BOARD_ORDER: &str = "ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 \
@@ -75,6 +82,7 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         updated_at: r.get(13)?,
         tags: split(r.get(14)?),
         waits_on: split(r.get(15)?),
+        waits_on_plans: split(r.get(29)?).iter().filter_map(|id| id.parse().ok()).collect(),
         steps: r.get::<_, String>(18).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
         waiting: false,
         comments: r.get(16)?,
@@ -116,7 +124,7 @@ pub(super) fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
 
 pub(super) fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(29)?;
+    t.waiting = r.get(30)?;
     Ok(t)
 }
 

@@ -36,7 +36,7 @@ pub(in crate::app) fn progress_text(t: &Task) -> Option<String> {
 }
 
 /// The number of a step of the empty state (G-45).
-pub(super) fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + use<> {
+pub(in crate::app) fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + use<> {
     let accent = theme::hex(theme::ACCENT);
     div()
         .size(px(24.))
@@ -55,7 +55,7 @@ pub(super) fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + use<> {
 }
 
 /// A large icon on a gradient of the accent color, in two rings, for the empty states (G-78).
-pub(super) fn hero_icon(icon: Icon) -> impl IntoElement {
+pub(in crate::app) fn hero_icon(icon: Icon) -> impl IntoElement {
     let accent = theme::hex(theme::ACCENT);
     let ring = |size: f32, alpha: f32| {
         div()
@@ -90,6 +90,8 @@ pub(super) fn hero_icon(icon: Icon) -> impl IntoElement {
 pub(super) struct CardMarks {
     pub(super) unread: bool,
     pub(super) run: Option<gpui::AnyElement>,
+    /// The tooltip of the mark that the workflow starts this card next.
+    pub(super) next: Option<String>,
     /// Another card changes the same files (P-59).
     pub(super) conflict: Option<gpui::AnyElement>,
     /// The place in the merge queue (P-67).
@@ -98,6 +100,8 @@ pub(super) struct CardMarks {
     pub(super) since: i64,
     /// The card has a branch to merge (P-34).
     pub(super) branch: bool,
+    /// The reviewer agent approved the card in `review` (G-138).
+    pub(super) approval: Option<gpui::AnyElement>,
     /// The cost of its agents (P-52).
     pub(super) cost: Option<gpui::AnyElement>,
 }
@@ -112,8 +116,13 @@ pub(super) fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let CardMarks { unread, run: run_mark, conflict, queue, since, branch, cost } = marks;
+    let CardMarks { unread, run: run_mark, next, conflict, queue, since, branch, approval, cost } = marks;
     let muted = cx.theme().muted_foreground;
+    let next_mark = next.map(|tooltip| {
+        let color = theme::status_color(Status::Doing, cx);
+        let id = SharedString::from(format!("card-next-{actions_group}"));
+        pill("Next".into(), color, cx).id(id).tooltip(tooltip_text(tooltip))
+    });
     let accent_color = cx.theme().accent;
     let theme_radius = cx.theme().radius;
     let theme_ring = cx.theme().ring;
@@ -393,6 +402,9 @@ pub(super) fn card(
                             if !t.waits_on.is_empty() {
                                 parts.push(format!("Waits on {}", t.waits_on.join(", ")));
                             }
+                            if !t.waits_on_plans.is_empty() {
+                                parts.push(format!("Waits on {}", t.plans_text()));
+                            }
                             if t.children.0 < t.children.1 {
                                 parts.push("Waits on its subtasks".to_string());
                             }
@@ -406,6 +418,7 @@ pub(super) fn card(
                             )
                         })
                         .child(div().flex_1().truncate().font_family(mono).child(t.reference.clone()))
+                        .when_some(next_mark, |d, mark| d.child(mark))
                         .children(review)
                         .children(cost)
                         .children(priority),
@@ -417,6 +430,7 @@ pub(super) fn card(
                         .h(px(18.))
                         .child(div().flex_1().min_w_0().child(meta))
                         .children(code)
+                        .children(approval)
                         .children(subtasks)
                         .children(steps)
                         .children(conflict)

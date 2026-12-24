@@ -9,7 +9,7 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::radio::Radio;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::{Answer, Comment, Question, TaskDetail};
+use kartaro_core::{Answer, Comment, Question, TalkQuestion, TaskDetail};
 
 use super::KartaroApp;
 use super::detail::rich_text;
@@ -22,15 +22,20 @@ pub(super) enum AnswerFormEvent {
     Sent,
 }
 
-/// The form for the open question of one task: for each question, radios or checkboxes and an
+/// The form for the open question of one task or one conversation: for each question, radios or checkboxes and an
 /// "Other" field, then "Send answer". The core checks the answers.
 pub(super) struct AnswerForm {
     /// The board view. It sends the answers to the core.
     app: WeakEntity<KartaroApp>,
-    reference: SharedString,
-    /// The id of the question comment.
-    pub(super) comment_id: i64,
+    /// The task of the question. `None` for a question in a conversation.
+    reference: Option<SharedString>,
+    /// The id of the question comment, or of the request in a conversation.
+    pub(super) id: i64,
+    /// The text above the questions.
+    message: String,
     questions: Vec<Question>,
+    /// For each question: it accepts an answer that is not an option.
+    other: Vec<bool>,
     /// For each question, the indexes of the selected options.
     selected: Vec<Vec<usize>>,
     /// The "Other" field of each question.
@@ -48,14 +53,44 @@ impl AnswerForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let others =
-            c.questions.iter().map(|_| cx.new(|cx| InputState::new(window, cx).placeholder("Other answer…"))).collect();
+        let ask = TalkQuestion::new(c.questions.clone());
+        Self::with(app, Some(reference.to_string().into()), c.id, ask, window, cx)
+    }
+
+    /// Makes the form for the question `id` of a conversation (P-83).
+    pub(super) fn for_talk(
+        app: WeakEntity<KartaroApp>,
+        id: i64,
+        ask: TalkQuestion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with(app, None, id, ask, window, cx)
+    }
+
+    fn with(
+        app: WeakEntity<KartaroApp>,
+        reference: Option<SharedString>,
+        id: i64,
+        ask: TalkQuestion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = |q: &Question, cx: &mut Context<Self>, window: &mut Window| {
+            let hint = if q.options.is_empty() { "Your answer…" } else { "Other answer…" };
+            // A card always had this hint.
+            let hint = if reference.is_some() { "Other answer…" } else { hint };
+            cx.new(|cx| InputState::new(window, cx).placeholder(hint))
+        };
+        let others = ask.questions.iter().map(|q| input(q, cx, window)).collect();
         Self {
             app,
-            reference: reference.to_string().into(),
-            comment_id: c.id,
-            questions: c.questions.clone(),
-            selected: vec![Vec::new(); c.questions.len()],
+            reference,
+            id,
+            message: ask.message,
+            selected: vec![Vec::new(); ask.questions.len()],
+            questions: ask.questions,
+            other: ask.other,
             others,
             error: None,
         }
@@ -98,7 +133,11 @@ impl AnswerForm {
                 Answer { selected, other: (!other.is_empty()).then_some(other) }
             })
             .collect();
-        let result = match self.app.update(cx, |app, cx| app.submit_answer(&self.reference, &answers, cx)) {
+        let sent = self.app.update(cx, |app, cx| match &self.reference {
+            Some(reference) => app.submit_answer(reference, &answers, cx),
+            None => app.try_write(cx, |svc| svc.answer_question(self.id, &answers)),
+        });
+        let result = match sent {
             Ok(result) => result,
             // The board view is released. The app is closing.
             Err(_) => return,
@@ -113,11 +152,22 @@ impl AnswerForm {
     }
 }
 
+impl AnswerForm {
+    /// The human does not want to answer a question of a conversation.
+    fn skip(&mut self, cx: &mut Context<Self>) {
+        let id = self.id;
+        let _ = self.app.update(cx, |app, cx| app.write(cx, |svc| svc.decline_question(id)));
+    }
+}
+
 impl EventEmitter<AnswerFormEvent> for AnswerForm {}
 
 impl Render for AnswerForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list = v_flex().gap_4().pt_1();
+        if !self.message.is_empty() {
+            list = list.child(div().text_sm().child(self.message.clone()));
+        }
         let (border, hover, accent) = (cx.theme().border, cx.theme().muted, theme::hex(theme::ACCENT));
         for (qi, q) in self.questions.iter().enumerate() {
             let mut options = v_flex().gap_1p5();
@@ -160,7 +210,7 @@ impl Render for AnswerForm {
                     .gap_2()
                     .child(question_title(q, SharedString::from(format!("answer-q-{qi}")), self.app.clone(), cx))
                     .child(options)
-                    .child(Input::new(&self.others[qi]).small()),
+                    .when(self.other[qi], |d| d.child(Input::new(&self.others[qi]).small())),
             );
         }
         list.children(
@@ -169,14 +219,23 @@ impl Render for AnswerForm {
                 .map(|e| div().text_sm().text_color(crate::theme::text_color(cx.theme().danger, cx)).child(e)),
         )
         .child(
-            h_flex().child(
-                Button::new("send-answer")
-                    .icon(IconName::Check)
-                    .label("Send answer")
-                    .primary()
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx))),
-            ),
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("send-answer")
+                        .icon(IconName::Check)
+                        .label("Send answer")
+                        .primary()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx))),
+                )
+                .when(self.reference.is_none(), |d| {
+                    let skip = Button::new("skip-answer").label("Skip").outline().small();
+                    d.child(
+                        skip.tooltip("The agent continues without your answer")
+                            .on_click(cx.listener(|this, _, _, cx| this.skip(cx))),
+                    )
+                }),
         )
     }
 }
@@ -197,7 +256,7 @@ impl KartaroApp {
     pub(super) fn sync_answer_form(&mut self, d: &TaskDetail, window: &mut Window, cx: &mut Context<Self>) {
         let app = cx.weak_entity();
         match open_question(d) {
-            Some(c) if self.answer_form.as_ref().is_none_or(|f| f.read(cx).comment_id != c.id) => {
+            Some(c) if self.answer_form.as_ref().is_none_or(|f| f.read(cx).id != c.id) => {
                 self.answer_form = Some(cx.new(|cx| AnswerForm::new(app, &d.task.reference, c, window, cx)));
             }
             Some(_) => {}
@@ -217,14 +276,6 @@ pub(super) fn render_answered(q: &Comment, answer: Option<&Comment>, cx: &Contex
     let mut list = v_flex().gap_2().pt_1();
     for (qi, question) in q.questions.iter().enumerate() {
         let a = answer.and_then(|a| a.answers.get(qi));
-        let mut pills = h_flex().gap_1().flex_wrap();
-        for o in &question.options {
-            let chosen = a.is_some_and(|a| a.selected.contains(&o.label));
-            pills = pills.child(pill(o.label.clone(), chosen, cx));
-        }
-        if let Some(other) = a.and_then(|a| a.other.clone()) {
-            pills = pills.child(pill(other, true, cx));
-        }
         let id = SharedString::from(format!("answered-q-{}-{qi}", q.id));
         // The human can keep the answer for the later tasks (P-43).
         let save = a.map(|a| {
@@ -237,10 +288,29 @@ pub(super) fn render_answered(q: &Comment, answer: Option<&Comment>, cx: &Contex
                 .tooltip("All the agents of the project read it")
                 .on_click(cx.listener(move |this, _, _, cx| this.remember_answer(&text, cx)))
         });
-        let title = question_title(question, id, cx.weak_entity(), cx);
-        list = list.child(v_flex().gap_1().child(title).child(pills).child(h_flex().children(save)));
+        let answered = answered_question(question, a, id, cx.weak_entity(), cx);
+        list = list.child(answered.child(h_flex().children(save)));
     }
     list.into_any_element()
+}
+
+/// A question with its options. The answer is marked.
+pub(super) fn answered_question(
+    question: &Question,
+    answer: Option<&Answer>,
+    id: SharedString,
+    app: WeakEntity<KartaroApp>,
+    cx: &App,
+) -> gpui::Div {
+    let mut pills = h_flex().gap_1().flex_wrap();
+    for o in &question.options {
+        let chosen = answer.is_some_and(|a| a.selected.contains(&o.label));
+        pills = pills.child(pill(o.label.clone(), chosen, cx));
+    }
+    if let Some(other) = answer.and_then(|a| a.other.clone()) {
+        pills = pills.child(pill(other, true, cx));
+    }
+    v_flex().gap_1().child(question_title(question, id, app, cx)).child(pills)
 }
 
 /// The header chip and the question text, with Markdown and clickable task references.
@@ -292,7 +362,7 @@ pub(super) fn question_title(
 }
 
 /// An option label. A chosen option has the accent color and a check icon.
-fn pill(label: String, chosen: bool, cx: &Context<KartaroApp>) -> impl IntoElement + use<> {
+fn pill(label: String, chosen: bool, cx: &App) -> impl IntoElement + use<> {
     let t = cx.theme();
     h_flex()
         .gap_1()

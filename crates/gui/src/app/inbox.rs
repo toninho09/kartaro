@@ -20,11 +20,11 @@ impl KartaroApp {
     /// only hides items: their forms stay, so the text that the user typed stays too.
     pub(super) fn sync_inbox_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.read(cx).value().trim().is_empty() {
-            self.inbox_forms.retain(|f| self.inbox.iter().any(|i| i.question.id == f.read(cx).comment_id));
+            self.inbox_forms.retain(|f| self.inbox.iter().any(|i| i.question.id == f.read(cx).id));
         }
         let app = cx.weak_entity();
         for item in &self.inbox {
-            let known = self.inbox_forms.iter().any(|f| f.read(cx).comment_id == item.question.id);
+            let known = self.inbox_forms.iter().any(|f| f.read(cx).id == item.question.id);
             if known {
                 continue;
             }
@@ -100,7 +100,7 @@ impl KartaroApp {
         let theme = cx.theme();
         let task = &item.task;
         let question = &item.question;
-        let form = self.inbox_forms.iter().find(|f| f.read(cx).comment_id == question.id);
+        let form = self.inbox_forms.iter().find(|f| f.read(cx).id == question.id);
         let question_color = theme::question_color();
         let status_icon = theme::status_icon(Status::AwaitingHuman, cx).xsmall();
         let mono = theme.mono_font_family.clone();

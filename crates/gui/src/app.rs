@@ -4,19 +4,23 @@ mod actions;
 mod activity;
 mod agent_picker;
 mod agents;
+mod alerts;
 // platform-check: allow. Only the menu of the macOS item opens this window.
 #[cfg(target_os = "macos")]
 pub(crate) mod answer_window;
+mod autonomy;
 mod away;
 mod bench;
 mod board;
 mod code;
+mod conversation;
 mod copy;
 mod costs;
 mod detail;
 mod dialogs;
 mod filter_box;
 mod floating;
+mod guide;
 mod header;
 mod inbox;
 mod memory;
@@ -29,6 +33,7 @@ mod projects;
 pub(crate) mod question;
 pub(crate) mod quick_add;
 mod reload;
+mod revert;
 mod review;
 mod schedules;
 mod selection;
@@ -177,6 +182,8 @@ enum Scope {
     MyTasks,
     /// The agents of all projects (G-110).
     Agents,
+    /// "Getting started" (G-155).
+    Guide,
     /// A saved filter (G-85): the tasks that match `[[gui.views]]` item `n` in all projects.
     View(usize),
 }
@@ -249,6 +256,8 @@ pub struct KartaroApp {
     setup_command_input: Entity<InputState>,
     setup_timeout_input: Entity<InputState>,
     check_timeout_input: Entity<InputState>,
+    /// The instructions of the project in Settings (P-69).
+    instructions_input: Entity<TextareaState>,
     /// The page Workflow of the project settings (G-103).
     workflow_form: settings::WorkflowForm,
     /// The run that each card shows, by task ID (P-32).
@@ -257,13 +266,24 @@ pub struct KartaroApp {
     agents_view: agents::AgentsView,
     /// Why the workflow does not start a card yet, by task ID.
     run_waiting: HashMap<i64, String>,
+    /// The IDs of the cards in `run_waiting`, in the start order, project after project.
+    queue_order: Vec<i64>,
+    /// The cards that the workflow starts next.
+    next_cards: HashSet<i64>,
     /// The runs with no sign of work, with the time of the last sign (P-57).
     quiet_runs: HashMap<i64, i64>,
     /// The cards that change the same files (P-59).
     conflicts: kartaro_core::conflicts::Conflicts,
     /// The cards in review that have a branch to merge (P-34).
     review_branches: HashMap<i64, CardBranch>,
+    /// The cards in review that the reviewer agent approved, with the agent name (G-138).
+    agent_approvals: HashMap<i64, String>,
     merge_form: Option<merge::MergeForm>,
+    revert_form: Option<revert::RevertForm>,
+    /// The cards with a revert in progress. A dialog that closed does not stop the revert.
+    reverting: HashSet<String>,
+    /// The card of the task dialog can be reverted. A load or a reload of the card reads it.
+    revertable: bool,
     queue_form: Option<merge_queue::QueueForm>,
     away: away::Away,
     /// The cards in the merge queues (P-67).
@@ -277,10 +297,18 @@ pub struct KartaroApp {
     goal_form: Option<plan::GoalForm>,
     /// The plan that the main area shows in place of the board (G-113).
     plan_page: Option<plan::PlanPage>,
+    /// The project of the guide "Getting started" (G-155).
+    guide: guide::GuideState,
     /// The plans of the project of the board (P-38).
     project_plans: Vec<kartaro_core::PlanProgress>,
     /// The tab "Plans", when it is open.
     plans_view: Option<plan::PlansView>,
+    /// The section "Archived" of the tab "Plans" is open. It is not saved.
+    archived_plans_open: bool,
+    /// The plan of the dialog "Archive plan".
+    archive_confirm: Option<i64>,
+    /// The plans whose terminal is closing and whose processes did not end yet (P-40).
+    plan_finishing: Vec<i64>,
     /// The schedules (P-47) and their dialog.
     schedules: schedules::SchedulesView,
     schedule_form: Option<schedules::ScheduleForm>,
@@ -288,6 +316,8 @@ pub struct KartaroApp {
     costs: costs::CostsView,
     /// The use of the agents of each card, by task ID.
     card_costs: HashMap<i64, kartaro_core::Spent>,
+    /// What the notifications know from the last reads (G-154).
+    alerts: alerts::Alerts,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,
@@ -324,6 +354,12 @@ pub struct KartaroApp {
     project_form: Option<(Entity<InputState>, Entity<InputState>)>,
     /// The repository folder of the "New project" dialog (G-96).
     project_folder: Option<PathBuf>,
+    /// The autonomy of the "New project" dialog (P-84). `None` = the user did not select one.
+    project_mode: Option<kartaro_core::Autonomy>,
+    /// The user permits all the commands of the agents of the new project.
+    project_skip: bool,
+    /// The cards that wait for the human in the automatic projects. `None` before the first read.
+    stalled: Option<HashSet<i64>>,
     /// The last error of the "New project" dialog.
     project_error: Option<SharedString>,
     /// The key made from the name. The key input follows the name while it shows this value.
@@ -416,6 +452,8 @@ pub struct KartaroApp {
     settings_return: bool,
     terminal_font_input: Entity<InputState>,
     terminal_idle_input: Entity<InputState>,
+    /// The code font size field of the Appearance page (G-137).
+    code_font_input: Entity<InputState>,
     /// One prompt field per agent of the board for "Copy prompt for" (G-46).
     prompt_inputs: Vec<(String, Entity<InputState>)>,
     /// The fields of the default prompts, in the order of `PromptKind::ALL` (G-112).
@@ -423,7 +461,7 @@ pub struct KartaroApp {
     /// `true` while "Restore all defaults" waits for the confirmation.
     confirm_restore_prompts: bool,
     /// The "Run agent" command fields in Settings, one pair (terminal, headless) per CLI (G-86).
-    command_inputs: Vec<(String, Entity<InputState>, Entity<InputState>)>,
+    command_inputs: Vec<settings::CommandInputs>,
     /// The name (binary) of the custom agent of "Run agent" in Settings (G-89).
     custom_agent_input: Entity<InputState>,
     /// The floating card window: handle and view (G-48).
@@ -439,6 +477,9 @@ pub struct KartaroApp {
     show_properties: bool,
     /// The search field of the Archived column (G-92).
     pub(super) archive_search: Entity<InputState>,
+    /// The search of the tab "Plans", and the project of its text.
+    plan_search: Entity<InputState>,
+    plan_search_project: i64,
     /// The number of archived cards of the view before the limit of 10 and the column search (G-92).
     pub(super) archived_total: usize,
     /// The number of cards of the current view without the search filter (G-36).
@@ -461,6 +502,8 @@ pub struct KartaroApp {
     terminals: Vec<Entity<crate::terminal::TerminalSession>>,
     /// The terminal that the main area shows in place of the board. `None` shows the board.
     terminal_open: Option<u64>,
+    /// The conversations with the ACP agents (P-80). They use the IDs of the terminals.
+    talks: Vec<Entity<conversation::Conversation>>,
     /// The ID of the next terminal.
     next_terminal: u64,
     /// The terminal that the rename dialog changes and its name field.
@@ -510,6 +553,13 @@ impl Render for KartaroApp {
             });
         }
         let sidebar = self.render_sidebar(cx);
+        // The search of the plans is of one project (G-151).
+        if let Some(Scope::Project(id)) = self.scope
+            && id != self.plan_search_project
+        {
+            self.plan_search_project = id;
+            self.plan_search.update(cx, |input, cx| input.set_value("", window, cx));
+        }
         // An open terminal or an open plan takes the place of the board (G-87, G-113).
         let main = self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx));
         let main = main.or_else(|| self.render_plans(cx)).or_else(|| self.render_schedules(window, cx));

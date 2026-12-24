@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    CodeRound, Comment, CommentKind, Draft, Note, Plan, ReviewHistory, Run, RunState, Status, Task, TaskDetail, age,
-    lease_expired, now, size_text,
+    Answer, CodeRound, Comment, CommentKind, Draft, Note, Plan, ReviewHistory, Run, RunState, Status, TalkAnswer, Task,
+    TaskDetail, age, lease_expired, now, size_text,
 };
 use std::fmt::Write;
 
@@ -98,6 +98,10 @@ pub fn task_line(t: &Task) -> String {
         let state = if t.waiting { "waiting" } else { "ready" };
         let _ = write!(s, "  waits_on:{} ({state})", t.waits_on.join(","));
     }
+    if !t.waits_on_plans.is_empty() {
+        let list: Vec<_> = t.waits_on_plans.iter().map(i64::to_string).collect();
+        let _ = write!(s, "  waits_on_plans:{} (waiting)", list.join(","));
+    }
     if let Some(p) = &t.parent {
         let _ = write!(s, "  parent:{p}");
     }
@@ -136,6 +140,8 @@ const GOAL_CHARS: usize = 1000;
 pub const MAX_CHANGES: usize = 5;
 /// What an agent does with the plan of a task.
 pub const PLAN_CONTEXT: &str = "This is context: do only this task.";
+/// How an agent sends the code of a card whose branch has all the cards of its plan (P-73).
+pub const PLAN_BRANCH: &str = "It has the code of all the tasks: send code with the commits of this task.";
 
 /// The start of the goal of a plan, and `true` when it is cut.
 pub fn goal_start(goal: &str) -> (String, bool) {
@@ -174,6 +180,9 @@ pub fn task_detail(d: &TaskDetail) -> String {
         let _ = write!(s, "\nplan goal: {goal}");
         if cut {
             let _ = write!(s, "… (get_plan {} has the full text)", p.id);
+        }
+        if let Some(branch) = &p.branch {
+            let _ = write!(s, "\nplan branch: {branch}. {PLAN_BRANCH}");
         }
         if !p.summary.is_empty() {
             let _ = write!(s, "\nplan decisions: {}", p.summary);
@@ -245,7 +254,7 @@ pub fn task_detail(d: &TaskDetail) -> String {
             let mut lines = Vec::new();
             if c.kind == CommentKind::Answer && !c.answers.is_empty() {
                 if let Some(question) = kartaro_core::question_of(&d.comment_list, c.id) {
-                    lines = answer_lines(&question.questions, c);
+                    lines = answer_lines(&question.questions, &c.answers);
                 }
             } else if !c.questions.is_empty() {
                 lines = c
@@ -291,10 +300,10 @@ fn question_line(q: &kartaro_core::Question) -> String {
 
 /// The lines of an answer, one for each question:
 /// `1. [Auth] Which timeout? → 60 min; other: text`.
-fn answer_lines(questions: &[kartaro_core::Question], answer: &Comment) -> Vec<String> {
+fn answer_lines(questions: &[kartaro_core::Question], answers: &[Answer]) -> Vec<String> {
     questions
         .iter()
-        .zip(&answer.answers)
+        .zip(answers)
         .enumerate()
         .map(|(i, (q, a))| {
             let mut value = a.selected.join(", ");
@@ -328,10 +337,24 @@ pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String
         let _ = write!(s, " {}", answer.body.trim());
         return s;
     }
-    for line in answer_lines(&question.questions, answer) {
+    for line in answer_lines(&question.questions, &answer.answers) {
         let _ = write!(s, "\n{line}");
     }
     s
+}
+
+/// The end of a wait for the question `id` of a conversation (P-83).
+pub fn chat_answer(id: i64, end: &TalkAnswer, secs: u64) -> String {
+    match end {
+        TalkAnswer::Answered(questions, answers) => {
+            format!("question {id} answered:\n{}", answer_lines(questions, answers).join("\n"))
+        }
+        TalkAnswer::Declined => {
+            format!("the human did not answer question {id}; decide yourself or continue without it")
+        }
+        TalkAnswer::Cancelled => format!("question {id} was cancelled; the turn ended"),
+        TalkAnswer::Timeout => format!("no answer after {secs}s; question {id} waits; call wait_for_chat_answer"),
+    }
 }
 
 /// The draft that the agent sees: the one that the human sent, else its own.
@@ -347,6 +370,9 @@ pub fn unsent_changes(p: &Plan) -> bool {
 /// The draft of a plan for its agent. The numbers are the positions for `was`.
 pub fn plan(p: &Plan) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
+    if let Some(plans) = p.held_by() {
+        let _ = write!(s, "\nwaits for plans: {plans}");
+    }
     let draft = sent_draft(p);
     if !draft.summary.trim().is_empty() {
         let _ = write!(s, "\ndecisions: {}", draft.summary.trim());

@@ -27,7 +27,8 @@ pub(crate) const CTRL_SHIFT_CLIPBOARD: bool = false;
 /// The label of the button that shows a folder.
 pub(crate) const OPEN_FOLDER: &str = "Open in Finder";
 /// The help of "Statuses that wait for you".
-pub(crate) const WAITING_HELP: &str = "The notifications, the Dock badge and the menu bar counters use this list. The sidebar count and the feed count the open questions.";
+pub(crate) const WAITING_HELP: &str =
+    "The Dock badge and the menu bar counters use this list. The sidebar count and the feed count the open questions.";
 /// `true` when the menu bar item has text counters.
 pub(crate) const HAS_MENU_BAR: bool = true;
 /// `true` when the icon of the app can show a count.
@@ -47,4 +48,10 @@ pub(crate) fn pty_base() -> alacritty_terminal::tty::Options {
 /// The program of a PTY as the system needs it.
 pub(crate) fn pty_program(program: String) -> String {
     program
+}
+
+/// The process ID of the PTY child. The child makes itself a session leader, so the ID is also
+/// the process group ID that `kartaro_core::platform::tree_alive` reads (P-40).
+pub(crate) fn pty_pid(pty: &alacritty_terminal::tty::Pty) -> Option<u32> {
+    Some(pty.child().id())
 }

@@ -17,7 +17,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Build the binary | `make build` |
 | Open the GUI with test data | `make seed run` |
 | See the GUI (PNG you can read) | `make shot` (`OPEN=api#1` opens a task dialog) |
-| Update the doc screenshots | `make docs-shots` |
+| Update the doc screenshots | `make docs-shots` (`ONLY="board task-dark"` makes only those; name the images that your change affects) |
 | Test on Windows from Linux (VM) | `docs/windows-vm.md` |
 | List all targets | `make` |
 
@@ -49,7 +49,8 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/mcp/src/lib.rs` | MCP tools. `args.rs` has their arguments, `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
 | `crates/gui/src/app.rs` | GUI state and the main render. `app/start.rs` makes the state, `navigation.rs` moves between the views, `keys.rs` has the shortcuts, `widgets.rs` the small shared elements. |
 | `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
-| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `review` (list "To review"), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `answer_window` (small window of the menu bar item). |
+| `crates/gui/src/app/alerts.rs` | The notifications that compare the board with the last read. |
+| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `review` (list "To review"), `revert` (revert dialog), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `guide` ("Getting started"), `answer_window` (small window of the menu bar item). |
 | `crates/gui/src/app/{detail,board}/` | Parts of the task dialog (`agent`, `attachments`, `new_card`, `fields`, `menus`, `text`) and of the board (`card`, `column`, `lanes`). |
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
 | `crates/core/src/config.rs` | `config.toml`. `config/gui.rs` has the `[gui]` section, `config/agents.rs` the agent CLIs. `prompts.rs` has the default prompts. |
@@ -66,7 +67,9 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/watch.rs` | The wait for a change of the database. |
 | `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
 | `crates/core/src/gui_client.rs` | One request to the GUI socket. |
-| `crates/core/src/merge.rs`, `service_merge.rs` | Merge of the branch of a card. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
+| `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The conversations with an agent through ACP. `crates/gui/src/app/conversation/` is their view. |
+| `crates/core/src/merge.rs`, `service_merge.rs`, `service_revert.rs` | Merge of the branch of a card and its revert. `revert.rs` has the git code of the revert. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
+| `crates/core/src/service_approval.rs`, `crates/gui/src/app/autonomy.rs` | The automatic approval of cards and plans. The choice of the autonomy of a project. |
 | `crates/core/src/service_digest.rs`, `crates/gui/src/app/away.rs` | "While you were away". |
 | `<file>/tests.rs`, `crates/*/tests/` | Unit tests of a file with many tests (else they are at its end), integration tests. |
 | `docs/` | Documentation. `gui.md` and `business-rules.md` are indexes of the files in `docs/gui/` and `docs/business-rules/`. `docs/pending.md` lists open work. |
@@ -100,4 +103,4 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 - In GPUI, a scroll list in a flex column needs `.min_h_0()`. Without it, the list renders all rows (start time went from 0.3 s to 4 s).
 - After a GUI change, run `make shot` and look at the PNG. A build that passes can still show a wrong layout.
 - `cx.theme()` borrows `cx`. Call the `render_*` helpers before you take the theme.
-- The `#[tool_handler]` `instructions` value must be a string literal.
+- The MCP server has a hand-written `get_info`, because the instructions of a conversation are different (M-36). A `#[tool_handler]` `instructions` value must be a string literal.

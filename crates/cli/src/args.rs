@@ -12,7 +12,7 @@ pub(super) struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "PATH")]
     pub(super) screenshot: Option<std::path::PathBuf>,
-    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `palette`, `terminal` (a new terminal), or `<task>@<path>` to show the image `path` of the code round large.
+    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `palette`, `terminal` (a new terminal), `talk` (the first open ACP conversation), or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
     pub(super) open: Option<String>,
@@ -53,7 +53,11 @@ pub(super) enum Cmd {
     /// Check the data, git, the agent CLIs and the projects. It changes nothing.
     Doctor,
     /// Run the MCP server on stdio (agents start this).
-    Mcp,
+    Mcp {
+        /// The ACP conversation of the agent. The server then has only its question tools (P-83).
+        #[arg(long, hide = true)]
+        talk: Option<i64>,
+    },
     /// Add a task.
     Add {
         title: String,
@@ -193,6 +197,9 @@ pub(super) enum Cmd {
     /// The process of one run of the workflow. Kartaro starts it.
     #[command(hide = true)]
     RunExec { id: i64 },
+    /// The process of an ACP conversation with no run. Kartaro starts it.
+    #[command(hide = true)]
+    AcpExec { id: i64 },
     /// The process of one agent of a schedule. Kartaro starts it.
     #[command(hide = true)]
     ScheduleExec { id: i64 },
@@ -220,6 +227,16 @@ pub(super) enum ProjectCmd {
         /// Do not link the current directory.
         #[arg(long)]
         no_link: bool,
+        /// How much the agents do: off, assisted (you approve) or auto (the reviewer approves and
+        /// Kartaro merges).
+        #[arg(long, default_value = "off", value_parser = Autonomy::parse)]
+        autonomy: Autonomy,
+    },
+    /// Change how much the agents do: off, assisted or auto.
+    Autonomy {
+        key: String,
+        #[arg(value_parser = Autonomy::parse)]
+        mode: Autonomy,
     },
     /// Link the current repo (or a remote URL) to a project.
     Link { key: String, remote: Option<String> },

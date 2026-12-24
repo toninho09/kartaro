@@ -205,3 +205,43 @@
 - **Decision**: `get_task` of a card with a `review` run that works ends with the review notes of the other cards: the last 30 days, at most 20 notes, 200 characters for each note, 4 KiB together. It also lists the suggestions for the memory that wait or that the human discarded. The instruction is in the reply, not in the default prompt.
 - **Reason**: P-65. A user who changed the prompt of the reviewer gets the function too. The other agents pay no tokens for it.
 - **Consequence**: Kartaro does not know which agent calls (M-23), so another agent that reads the card during the review sees the notes too.
+
+## M-33 — The review prompt says what `changes` does
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The default review prompt says that the verdict `changes` sends the card back to `todo` for the author when the project permits it, else the card stays in `review` for the human. It also says that `review_task` does the move and that the reviewer does not move the card with `update_task`. The rule in `Service::review_task` does not change. This is a request of the human and an exception to M-31: the prompt repeats what the tool description of `review_task` says.
+- **Reason**: The human wants the reviewer to see the effect of `changes` in its prompt. A prompt that the user changed does not change (M-31).
+
+## M-34 — The prompts of the author end with the move to `review`
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The last paragraph of the default prompts `task`, `work` and `changes` says that the agent must move the card to `review` with `update_task`, that the work is not complete while the card is in `doing`, and that the agent tries again when the move fails. `task` also names `ask_human`, the tests and the commit. `continue` ends with the move for the author and `review_task` for the reviewer. `continue` and `plan_continue` name the last message with the full instructions, not the first message of the conversation. This is an exception to M-31: the prompts are longer.
+- **Reason**: Request of the human (2026-12-23). The move was in the middle of the text, and `task` did not have it. A `changes` run can continue the conversation of the author (P-61), so the first message can be the prompt of `work`. A prompt that the user changed does not change (M-31).
+
+## M-35 — The description of `get_task` names its argument
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The tool description of `get_task` says that the argument is `id`, shows the call `{"id": "api#12"}`, and says that there is no `task` argument. The description of the `id` parameter says the same. A call with a wrong argument name stays an error. There is no serde alias. The default prompts do not change (M-31).
+- **Reason**: Agents of the workflow pass `task` instead of `id`, and each call fails with `unknown field \`task\``. Request of the human (2026-12-23).
+- **Changed by**: M-38 (`task` is an alias of `id`).
+
+## M-36 — The question tools of a conversation
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: `ask_in_chat` and `wait_for_chat_answer` show only in a server for one ACP conversation: `kartaro mcp --talk <id>`, or `KARTARO_TALK` for Pi. The other servers do not change.
+- **Reason**: The number of the conversation in the command tells which conversation asks. Not all the agents pass their variables to an MCP server. An agent must not see the same tool two times (P-83), and the other sessions must not pay for tools that they cannot use (M-30).
+- **Consequence**: The server instructions are different for each type of server, so `get_info` is written by hand.
+
+## M-37 — The prompts show the call of `get_task` and the moves of the card
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The default prompts of a card show the full call: `get_task {"id": "api#12"}`. The default prompts of the workflow have the field `{moves}`. Kartaro fills it at the start of each run with the moves that the agent can do and their results, with the settings of the project at that time. This is an exception to M-31 and changes the text of M-33.
+- **Reason**: Request of the human (2026-12-24). Agents still pass `task` in place of `id`. The old text said "when the project permits it", so the agent did not know what its project permits.
+- **Consequence**: A prompt that the user changed does not change (M-31). It gets the moves when the user adds `{moves}`. "Run agent" does not fill the field, because it has no run of the workflow.
+
+## M-38 — `task` is an alias of `id`
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The tools that take the `id` of a card also accept it as `task`: `get_task`, `log`, `update_task`, `review_task`, `ask_human` and `wait_for_decision`. The schemas, the descriptions and the prompts name only `id`. A call with the two names is an error. This changes M-35.
+- **Reason**: Request of the human (2026-12-24). Agents still pass `task`, and each wrong call costs one more turn.
+- **Consequence**: A client that checks the arguments with the schema before the call can still refuse `task`.

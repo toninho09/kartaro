@@ -11,8 +11,9 @@ use kartaro_core::config::ThemeChoice;
 use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service, Spent, Status, TaskUpdate, backup,
-    civil_time, config, connect, db, dispatch, doctor, parse_priority, repo, schedule, usage,
+    Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service,
+    Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch, doctor, parse_priority, repo,
+    schedule, usage,
 };
 
 /// Prints one line to stdout. A closed pipe (for example `kartaro watch | head -1`) ends the
@@ -47,7 +48,7 @@ fn main() -> Result<()> {
     if !matches!(cli.command, Some(Cmd::Doctor)) {
         let source = match cli.command {
             None => "gui",
-            Some(Cmd::Mcp) => "mcp",
+            Some(Cmd::Mcp { .. }) => "mcp",
             Some(_) => "cli",
         };
         journal::init(&home, source, config.log_level);
@@ -90,12 +91,14 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
             }
             kartaro_gui::run(svc, opts)
         }
-        Some(Cmd::Mcp) => {
+        Some(Cmd::Mcp { talk }) => {
             // The event table stays small also when only agents use the database (rule 7).
             let mut svc = Service::open(&path)?;
             svc.prune_events().or_log("events.prune");
             start_backups(path.clone());
-            kartaro_mcp::serve_stdio(path)?
+            // Pi gets no server from ACP. Its own server knows the conversation from the variable.
+            let env = || std::env::var("KARTARO_TALK").ok()?.parse().ok().map(kartaro_mcp::Chat::Also);
+            kartaro_mcp::serve_stdio(path, talk.map(kartaro_mcp::Chat::Only).or_else(env))?
         }
         // The restore does not open the database first: the database can be damaged.
         Some(Cmd::Restore { name }) => restore(&path, name.as_deref())?,
@@ -182,7 +185,9 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
         let version = svc.data_version()?;
         // An error of one step (for example a busy database) does not stop the command.
         match config::load(&home) {
-            Ok(config) => {
+            Ok(mut config) => {
+                // The default agent must be an installed one (P-74).
+                config.find_agents(kartaro_core::platform::login_shell_path());
                 let step = dispatcher.tick(svc, &config);
                 for e in step.errors {
                     eprintln!("kartaro: {e}");
@@ -224,7 +229,7 @@ fn current_identity() -> Result<String> {
 
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        Cmd::Mcp | Cmd::Doctor | Cmd::Restore { .. } => unreachable!(),
+        Cmd::Mcp { .. } | Cmd::Doctor | Cmd::Restore { .. } => unreachable!(),
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {
@@ -244,6 +249,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
         Cmd::MergeExec { key } => dispatch::exec_merges(svc, &db::home_dir(), &key)?,
+        Cmd::AcpExec { id } => dispatch::exec_talk(svc, &db::home_dir(), id)?,
         Cmd::ScheduleExec { id } => dispatch::exec_schedule(svc, &db::home_dir(), id)?,
         Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
         Cmd::Project { command } => project(command, svc)?,
@@ -349,18 +355,32 @@ fn open_task(id: &str) -> Result<()> {
     }
 }
 
+/// A preset with the agent CLIs of this computer.
+fn autonomy_setup(mode: Autonomy, author: &AgentChoice) -> Result<AutonomySetup> {
+    if mode == Autonomy::Off {
+        return Ok(AutonomySetup::default());
+    }
+    let mut config = config::load(&db::home_dir())?;
+    config.find_agents(kartaro_core::platform::login_shell_path());
+    Ok(config.autonomy_setup(mode, author))
+}
+
 fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        ProjectCmd::Add { key, name, no_link } => {
-            if no_link {
-                let p = svc.create_project(&key, &name)?;
-                out!("created project {}", p.key);
-            } else {
-                let identity = current_identity()?;
-                let (p, id) = svc.create_linked_project(&key, &name, &identity, Some(&std::env::current_dir()?))?;
-                out!("created project {}", p.key);
+        ProjectCmd::Add { key, name, no_link, autonomy } => {
+            let setup = autonomy_setup(autonomy, &AgentChoice::default())?;
+            let link = if no_link { None } else { Some((current_identity()?, std::env::current_dir()?)) };
+            let link = link.as_ref().map(|(id, dir)| (id.as_str(), Some(dir.as_path())));
+            let (p, id) = svc.create_project_with(&key, &name, link, &setup)?;
+            out!("created project {}", p.key);
+            if !no_link {
                 out!("linked {id}");
             }
+        }
+        ProjectCmd::Autonomy { key, mode } => {
+            let setup = autonomy_setup(mode, &svc.workflow(&key)?.work.choice)?;
+            svc.set_autonomy(&Actor::Human, &key, &setup)?;
+            out!("ok");
         }
         ProjectCmd::Link { key, remote } => {
             // The current folder is the repo folder only when the link uses its identity (A-21).
@@ -373,6 +393,10 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
         ProjectCmd::List => {
             for p in svc.list_projects()? {
                 let finish = if p.agents_can_finish { "  agents-can-finish" } else { "" };
+                let mode = match svc.autonomy(&p.key)? {
+                    Some(Autonomy::Off) => String::new(),
+                    mode => format!("  autonomy:{}", mode.map_or("custom", Autonomy::as_str)),
+                };
                 let check = if p.check_command.is_empty() {
                     String::new()
                 } else {
@@ -383,7 +407,13 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
                 } else {
                     format!("  setup:\"{}\" ({} s)", p.setup_command, p.setup_timeout_s)
                 };
-                out!("{}  \"{}\"  open:{}{finish}{check}{setup}  {}", p.key, p.name, p.open_tasks, p.repos.join(" "));
+                out!(
+                    "{}  \"{}\"  open:{}{mode}{finish}{check}{setup}  {}",
+                    p.key,
+                    p.name,
+                    p.open_tasks,
+                    p.repos.join(" ")
+                );
             }
         }
         ProjectCmd::AgentsCanFinish { key, value } => {
@@ -477,7 +507,7 @@ fn connect_on(exe: &str, path: &str) -> Result<(Vec<String>, usize)> {
     }
     if lines.is_empty() {
         bail!(
-            "no agent CLI found (claude, codex, agy, gemini, pi, opencode, cursor-agent). Register `{exe} mcp` as a stdio MCP server by hand"
+            "no agent CLI found (claude, codex, agy, gemini, pi, opencode, cursor-agent, commandcode, copilot, junie). Register `{exe} mcp` as a stdio MCP server by hand"
         );
     }
     Ok((lines, failed))

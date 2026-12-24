@@ -20,7 +20,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use kartaro_core::journal::OrLog;
 
-pub(in crate::app) use agents::AgentRow;
+pub(in crate::app) use agents::{AgentRow, CommandInputs};
 pub(in crate::app) use log::LogView;
 pub(in crate::app) use storage::StorageView;
 pub(in crate::app) use workflow::WorkflowForm;

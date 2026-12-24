@@ -3,11 +3,14 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+use kartaro_core::config::RunMode;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kartaro_core::{Actor, AgentChoice, Answer, LineNote, LineRef, NewTask, Service, Side, Status, Step, TaskUpdate};
-use kartaro_mcp::KartaroMcp;
+use kartaro_core::{
+    Actor, AgentChoice, Answer, LineNote, LineRef, NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Workflow,
+};
+use kartaro_mcp::{Chat, KartaroMcp};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
 use serde_json::{Value, json};
@@ -341,6 +344,43 @@ async fn get_task_shows_five_changes() {
     assert!(list[0].contains("title t5→t6 by human"), "{out}");
     assert!(list[4].contains("title t1→t2 by human"), "{out}");
     assert!(!out.contains("t0→t1"), "{out}");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_task_rejects_the_task_argument() {
+    let db = temp_db("wrong-arg");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // `task` is an alias of `id` in each tool of a card, and the schema shows only `id` (M-38).
+    let (e, out) = call(&client, "get_task", json!({"task": "api#1"})).await;
+    assert!(!e && out.contains("api#1"), "{out}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1", "task": "api#1"})).await;
+    assert!(e && out.contains("duplicate field"), "{out}");
+    let question = json!([{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]);
+    for (tool, args) in [
+        ("log", json!({"task": "api#99", "text": "x"})),
+        ("update_task", json!({"task": "api#99", "comment": "x"})),
+        ("review_task", json!({"task": "api#99", "verdict": "approve", "comment": "x"})),
+        ("ask_human", json!({"task": "api#99", "questions": question})),
+        ("wait_for_decision", json!({"task": "api#99"})),
+    ] {
+        let (e, out) = call(&client, tool, args).await;
+        assert!(e && out.contains("api#99") && !out.contains("field"), "{tool}: {out}");
+    }
+    let tools = client.list_all_tools().await.unwrap();
+    for tool in tools.iter().filter(|t| t.input_schema["properties"].get("id").is_some()) {
+        assert!(tool.input_schema["properties"].get("task").is_none(), "{}", tool.name);
+    }
 
     client.cancel().await.unwrap();
 }
@@ -992,7 +1032,6 @@ async fn bad_arguments_give_short_errors() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn review_task_needs_a_review_run() {
-    use kartaro_core::{Rule, Workflow};
     let db = temp_db("review-task");
     let mut svc = Service::open(&db).unwrap();
     svc.create_project("api", "API").unwrap();
@@ -1098,7 +1137,7 @@ async fn propose_plan_sends_a_draft() {
     // Each card shows the goal and the decisions. A long goal is cut.
     let mut items = svc.plan(plan.id).unwrap().items;
     items[0].was = None;
-    svc.approve_plan(&Actor::Human, plan.id, "Use JWT", &items, Status::Todo).unwrap();
+    svc.approve_plan(&Actor::Human, plan.id, "Use JWT", &items, Status::Todo, false).unwrap();
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     let context = "task 1 of 1. This is context: do only this task.\nplan goal: Add a login\nplan decisions: Use JWT";
     assert!(out.contains(context), "{out}");
@@ -1106,10 +1145,41 @@ async fn propose_plan_sends_a_draft() {
     assert!(out.contains("[approved]") && out.contains("\ndecisions: Use JWT\n\n1. Page and test"), "{out}");
     let long = svc.start_plan(&Actor::Human, "api", &"g".repeat(1001), AgentChoice::of("claude")).unwrap();
     svc.propose_plan(&Actor::Agent("claude".into()), long.id, None, &items).unwrap();
-    svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo).unwrap();
+    svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo, false).unwrap();
     let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#2"})).await;
     assert_eq!(data["task"]["plan"]["goal_cut"], true);
     assert!(out.contains("g… (get_plan") && !out.contains("decisions"), "{out}");
+    assert_eq!(data["task"]["plan"].get("branch"), None);
+
+    // A plan that waits for another plan holds its cards (P-85).
+    svc.set_plan_waits(&Actor::Human, long.id, &[plan.id]).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#2"})).await;
+    assert!(out.contains(&format!("waits_on_plans:{} (waiting)", plan.id)), "{out}");
+    assert_eq!((&data["task"]["waits_on_plans"], &data["task"]["waiting"]), (&json!([plan.id]), &json!(true)));
+    let (_, out, data) = call_full(&client, "get_plan", json!({"plan": long.id})).await;
+    assert!(out.contains(&format!("\nwaits for plans: #{}", plan.id)), "{out}");
+    assert_eq!(data["waits_on_plans"], json!([plan.id]));
+    let doing = json!({"id": "api#2", "status": "doing", "waits_on": []});
+    let (e, out) = call(&client, "update_task", doing).await;
+    assert!(e && out.contains(&format!("api#2 waits on plan #{}", plan.id)), "{out}");
+    svc.set_plan_waits(&Actor::Human, long.id, &[]).unwrap();
+
+    // The branch of a plan with one agent has the code of all its cards (P-73).
+    let one = svc.start_plan(&Actor::Human, "api", "One", AgentChoice::of("claude")).unwrap();
+    svc.propose_plan(&Actor::Agent("claude".into()), one.id, None, &items).unwrap();
+    let card = svc.approve_plan(&Actor::Human, one.id, "", &items, Status::Todo, true).unwrap().remove(0);
+    let dir = std::env::temp_dir();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    let list = svc.run_candidates("api").unwrap();
+    let candidate = list.into_iter().find(|c| c.task_id == card.id).unwrap();
+    let run = svc.claim_run(&candidate, &Default::default()).unwrap().unwrap();
+    svc.set_run_folder(run.id, &dir, Some("kartaro/api-plan3")).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": card.reference})).await;
+    assert!(out.contains("\nplan branch: kartaro/api-plan3. It has the code of all the tasks"), "{out}");
+    assert_eq!(data["task"]["plan"]["branch"], "kartaro/api-plan3");
+    assert!(data["task"]["plan"]["message"].as_str().unwrap().contains("the commits of this task"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1229,4 +1299,63 @@ async fn tool_schemas_and_unknown_fields() {
     assert!(e && out.contains("use status review"), "{out}");
 
     client.cancel().await.unwrap();
+}
+
+/// The question tools of a conversation (P-83).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversation_has_the_question_tools() {
+    let db = temp_db("chat");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let task = svc.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    // `true` is the program of the conversation, so no agent starts.
+    let mut config = kartaro_core::config::Config::default();
+    let program = kartaro_core::platform::posix_program("true");
+    let acp = program.to_string_lossy().into_owned();
+    let command = kartaro_core::config::AgentCommands { acp, ..Default::default() };
+    config.agent_commands.insert("fake".into(), command);
+    let (owner, choice) = (kartaro_core::SessionOwner::Task(task.id), kartaro_core::AgentChoice::of("fake"));
+    let (home, exe) = (db.parent().unwrap().join(format!("kartaro-chat-{}", std::process::id())), program.as_path());
+    std::fs::create_dir_all(&home).unwrap();
+    let talk =
+        kartaro_core::dispatch::start_talk(&mut svc, &home, exe, &config, owner, &choice, &home, "hi", false).unwrap();
+
+    let connect = async |chat| {
+        let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap().with_chat(chat);
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+        let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+        info.serve(b).await.unwrap()
+    };
+    let both = connect(Some(Chat::Also(talk))).await;
+    assert_eq!(both.list_all_tools().await.unwrap().len(), 18);
+    both.cancel().await.unwrap();
+    let client = connect(Some(Chat::Only(talk))).await;
+    let mut tools: Vec<_> = client.list_all_tools().await.unwrap().into_iter().map(|t| t.name).collect();
+    tools.sort();
+    assert_eq!(tools, ["ask_in_chat", "wait_for_chat_answer"]);
+
+    let ask =
+        json!({"questions": [{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}], "timeout_s": 1});
+    let (e, out, data) = call_full(&client, "ask_in_chat", ask.clone()).await;
+    assert!(!e && out.contains("no answer after 1s") && data["outcome"] == "timeout", "{out}");
+    let id = data["question"].as_i64().unwrap();
+    assert_eq!(svc.task("api#1").unwrap().status, task.status, "the card does not change");
+    let answer = Answer { selected: vec!["B".into()], other: Some("fast".into()) };
+    svc.answer_question(id, &[answer]).unwrap();
+    let (e, out, data) = call_full(&client, "wait_for_chat_answer", json!({"question": id})).await;
+    assert!(!e && out == format!("question {id} answered:\n1. Which? → B; other: fast"), "{out}");
+    assert_eq!(data["answers"][0]["selected"], json!(["B"]));
+
+    let (_, _, data) = call_full(&client, "ask_in_chat", ask).await;
+    let id = data["question"].as_i64().unwrap();
+    svc.decline_question(id).unwrap();
+    let (e, out, data) = call_full(&client, "wait_for_chat_answer", json!({"question": id})).await;
+    assert!(!e && out.contains("did not answer") && data["outcome"] == "declined", "{out}");
+    let (e, _) = call(&client, "ask_in_chat", json!({"questions": []})).await;
+    assert!(e);
+    let (e, _) = call(&client, "wait_for_chat_answer", json!({"question": 999})).await;
+    assert!(e);
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
 }

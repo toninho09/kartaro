@@ -9,10 +9,26 @@ use crate::Error;
 use crate::model::{Status, now, parse_date, parse_priority, parse_reference};
 use crate::workflow::RunState;
 
-/// SQL that blocks a task while a task it waits on or one of its subtasks (P-30) is not finished.
-pub const WAITING_SQL: &str = "(EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
+/// SQL for a plan `l` that holds the plans that wait for it: the human did not approve it yet, or one
+/// of its cards is not finished (P-85). A macro, because a `const` needs it in `concat!`.
+macro_rules! open_plan_sql {
+    () => {
+        "(l.state <> 'discarded' AND (l.state <> 'approved' OR EXISTS (SELECT 1 FROM tasks pc \
+         WHERE pc.plan_id = l.id AND pc.status NOT IN ('done', 'archived'))))"
+    };
+}
+pub(crate) use open_plan_sql;
+
+/// SQL that blocks a task while a task it waits on, one of its subtasks (P-30) or a plan that its plan
+/// waits for (P-85) is not finished.
+pub const WAITING_SQL: &str = concat!(
+    "(EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
      WHERE d.task_id = t.id AND w.status NOT IN ('done', 'archived')) \
-     OR EXISTS (SELECT 1 FROM tasks sub WHERE sub.parent_id = t.id AND sub.status NOT IN ('done', 'archived')))";
+     OR EXISTS (SELECT 1 FROM tasks sub WHERE sub.parent_id = t.id AND sub.status NOT IN ('done', 'archived')) \
+     OR EXISTS (SELECT 1 FROM plan_deps d JOIN plans l ON l.id = d.waits_on_id WHERE d.plan_id = t.plan_id AND ",
+    open_plan_sql!(),
+    "))"
+);
 
 /// The word between two terms that makes one of them sufficient (P-54).
 const OR: &str = "OR";

@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::Input;
+use gpui_component::input::{Input, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
@@ -130,6 +130,7 @@ impl KartaroApp {
         let wip_key = key.clone();
         let check_key = key.clone();
         let setup_key = key.clone();
+        let instructions_key = key.clone();
         let agents = rows(
             [
                 setting_row(
@@ -203,6 +204,23 @@ impl KartaroApp {
                         ))),
                     cx,
                 ),
+                setting_block(
+                    "Instructions",
+                    Some(
+                        "Goes in the prompts at {project_instructions}. The default prompts for new work, changes, reviews and plans have this field. Empty = no instructions. Maximum 8 KiB.",
+                    ),
+                    v_flex().gap_2().child(Textarea::new(&self.instructions_input)).child(
+                        h_flex().justify_end().child(
+                            Button::new("save-instructions").label("Save").outline().small().on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    let key = instructions_key.clone();
+                                    this.save_instructions(&key, cx);
+                                },
+                            )),
+                        ),
+                    ),
+                    cx,
+                ),
             ],
             cx,
         );
@@ -231,7 +249,7 @@ impl KartaroApp {
                         .label("Link repository folder…")
                         .outline()
                         .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.pick_repo_folder(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.pick_repo_folder(window, cx))),
                 )
                 .into_any_element(),
         );
@@ -384,6 +402,14 @@ impl KartaroApp {
         };
         if self.write(cx, |svc| svc.set_setup(&Actor::Human, key, &command, timeout)) {
             self.notice("Saved the setup command", cx);
+        }
+    }
+
+    /// Saves the instructions of the project (P-69).
+    fn save_instructions(&mut self, key: &str, cx: &mut Context<Self>) {
+        let text = self.instructions_input.read(cx).value().to_string();
+        if self.write(cx, |svc| svc.set_project_instructions(&Actor::Human, key, &text)) {
+            self.notice("Saved the project instructions", cx);
         }
     }
 

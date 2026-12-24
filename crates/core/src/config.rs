@@ -8,15 +8,18 @@ use crate::prompts::PromptKind;
 use serde::{Deserialize, Serialize};
 
 use crate::workflow::AgentChoice;
-use crate::{Error, Status, platform, session};
+use crate::{Error, Status, connect, platform, session};
 
 mod agents;
 mod gui;
 
-pub use agents::{AgentCommands, AgentDefaults, AgentOption, RUN_AGENTS, RunMode, default_command, fill_prompt};
+pub use agents::{
+    AgentCommands, AgentDefaults, AgentOption, RUN_AGENTS, RunMode, default_command, fill_project_instructions,
+    fill_prompt,
+};
 pub use gui::{
-    GuiConfig, MenuBarFormat, ProjectGroup, SavedView, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS, TerminalApp,
-    ThemeChoice, ZOOM_STEP, ZOOMS,
+    CODE_FONT_SIZES, GuiConfig, MenuBarFormat, NotificationKind, ProjectGroup, SavedView, TERMINAL_FONT_SIZES,
+    TERMINAL_IDLE_SECONDS, TerminalApp, ThemeChoice, ZOOM_STEP, ZOOMS,
 };
 
 const FILE: &str = "config.toml";
@@ -54,6 +57,11 @@ impl Default for Config {
             custom_agent: String::new(),
             default_agent: String::new(),
             hidden_agents: Vec::new(),
+            shown_agents: Vec::new(),
+            unconnected_agents: Vec::new(),
+            skip_permissions: Vec::new(),
+            missing_agents: Vec::new(),
+            missing_adapters: Vec::new(),
             stop_grace_s: default_stop_grace_s(),
             quiet_minutes: default_quiet_minutes(),
             merge_stash_days: default_merge_stash_days(),
@@ -76,12 +84,29 @@ pub struct Config {
     /// Its commands are in `agent_commands` under this name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub custom_agent: String,
-    /// The CLI that works when the user selects no other one (P-44). Empty: the first visible one.
+    /// The CLI that works when the user selects no other one (P-44). Empty: the first installed one (P-74).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_agent: String,
     /// The binaries of the agents that the lists and the commands of the board do not show (G-104).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_agents: Vec<String>,
+    /// The binaries of the agents that the user shows, also when they are not connected (G-156).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown_agents: Vec<String>,
+    /// The known CLIs that do not have the tools of the board (G-156). `find_agents` fills it. The file
+    /// does not have it.
+    #[serde(skip)]
+    pub unconnected_agents: Vec<String>,
+    /// The binaries of the agents that run without permission questions (P-79). Only the human adds one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip_permissions: Vec<String>,
+    /// The known CLIs that are not on the `PATH` (P-74). `find_agents` fills it. The file does not have it.
+    #[serde(skip)]
+    pub missing_agents: Vec<String>,
+    /// The agents whose ACP program is not on the `PATH`: they open in a terminal (P-88). `find_agents`
+    /// fills it. The file does not have it.
+    #[serde(skip)]
+    pub missing_adapters: Vec<String>,
     /// The seconds that a cancelled agent has to end, before Kartaro kills it (P-50). `stop_grace()` clamps it.
     #[serde(default = "default_stop_grace_s")]
     pub stop_grace_s: u64,
@@ -197,6 +222,10 @@ pub fn read(dir: &Path) -> Result<Config, String> {
     let mut config: Config = toml::from_str(&text).map_err(|e| e.to_string())?;
     for view in &mut config.gui.views {
         view.query = rename_closed(&view.query);
+    }
+    // From here the two lists are independent (G-154).
+    if config.gui.notify_statuses.is_none() {
+        config.gui.notify_statuses = Some(config.gui.waiting_statuses.clone());
     }
     Ok(config)
 }

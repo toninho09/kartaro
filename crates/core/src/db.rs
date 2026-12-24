@@ -547,6 +547,68 @@ CREATE TABLE merge_queue (
 );
 ALTER TABLE merges ADD COLUMN queued INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 46: the instructions of the project (P-69). Empty = no instructions.
+    r#"
+ALTER TABLE projects ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
+"#,
+    // 47: the cards of the plan stay with one agent (P-72).
+    r#"
+ALTER TABLE plans ADD COLUMN same_agent INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 48: the revert of a merge (P-77).
+    r#"
+ALTER TABLE merges ADD COLUMN new_commit INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE merges ADD COLUMN revert_commit TEXT NOT NULL DEFAULT '';
+"#,
+    // 49: the ACP conversations (P-80). `turn` is `working` or `idle`, and empty with no ACP process.
+    // An `acp_requests` row is a message, a cancel or a close of the human, or a permission of the agent.
+    r#"
+ALTER TABLE schedule_runs ADD COLUMN mode TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_sessions ADD COLUMN acp INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_sessions ADD COLUMN turn TEXT NOT NULL DEFAULT '';
+CREATE TABLE acp_requests (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    body       TEXT NOT NULL DEFAULT '',
+    state      TEXT NOT NULL DEFAULT 'open',
+    answer     TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX acp_requests_open ON acp_requests(session_id) WHERE state <> 'done';
+"#,
+    // 50: the archive of a plan (P-82). NULL = not archived.
+    r#"
+ALTER TABLE plans ADD COLUMN archived_at INTEGER;
+"#,
+    // 51: the automatic approval (P-84). `runs.auto_approve` = the approval of this review waits for its
+    // merge. `merge_queue.approved_by` is the reviewer agent, and empty for the human.
+    // `plans.auto_merge` = the plan merges when its cards are finished.
+    r#"
+ALTER TABLE runs ADD COLUMN auto_approve INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE merge_queue ADD COLUMN approved_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN auto_merge TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN auto_fixes INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE plan_merges (
+    plan_id INTEGER PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
+    target TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    branch_commit TEXT NOT NULL,
+    approved_by TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+"#,
+    // 52: the plans that a plan waits for (P-85).
+    r#"
+CREATE TABLE plan_deps (
+    plan_id     INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    waits_on_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    PRIMARY KEY (plan_id, waits_on_id)
+);
+CREATE INDEX plan_deps_waits_on ON plan_deps(waits_on_id);
+"#,
 ];
 
 /// The version of the schema that this program writes.

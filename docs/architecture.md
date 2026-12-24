@@ -37,7 +37,9 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/service_queue.rs`, `dispatch/merges.rs` | The merge queue and its process (P-67). |
 | `crates/core/src/service_digest.rs` | What happened while the human was away (P-68). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
+| `crates/core/src/revert.rs` | The git revert of a merge of a card. |
 | `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow (`dispatch/`: `exec.rs` is the process of one run, `logs.rs`, `process.rs`), git worktrees (P-33). |
+| `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The ACP client, the messages between the board and the conversation, the process of a conversation (P-80). |
 | `crates/core/src/platform/` | All the code that depends on the operating system: processes, shell, scripts, socket, terminal apps, inotify (A-27). |
 | `crates/core/src/gui_client.rs` | One request to the GUI that runs. The CLI, the MCP server and a second GUI use it. |
 | `crates/core/src/filter.rs` | Search parser to SQL `WHERE` with parameters. |
@@ -180,7 +182,7 @@ task = "Work on {ref} in Kartaro. Answer in Portuguese."
 pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 ```
 
-- `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the Dock badge and the notifications use this list. The Settings window changes the list. The view "Waiting for me" does not use the list: it is a feed of the open questions of the agents (G-64).
+- `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the tray icon and the Dock badge use this list. The notifications use `notify_statuses` (G-154). The Settings window changes the list. The view "Waiting for me" does not use the list: it is a feed of the open questions of the agents (G-64).
 - `menubar_format` gives the text of the counters of the menu bar item (G-75). The item shows one counter for each status of `waiting_statuses` that has cards, in board order. `code` shows a code and the number (`A2 R5 ✓3`, the default). `name` shows the name and the number (`Awaiting human 2 · Review 5 · Done 3`). `number` shows only the numbers (`2 · 5 · 3`). The Settings window changes the format.
 - `my_tasks_query` gives the query of the "My tasks" view. The search syntax applies. An empty query hides the view. The Settings window changes the query.
 - `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.

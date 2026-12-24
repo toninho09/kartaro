@@ -24,7 +24,7 @@ impl KartaroApp {
     /// "Plan with agent…": asks for the goal and the agent.
     pub(in crate::app) fn open_plan_goal(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.run_agents().is_empty() {
-            return self.error("Show an agent in Settings > Agents first", cx);
+            return self.error("Connect an agent CLI, or show one in Settings > Agents", cx);
         }
         if !matches!(self.svc.repo_path(project), Ok(Some(_))) {
             return self.error("Link the repository folder first", cx);
@@ -56,7 +56,7 @@ impl KartaroApp {
     fn render_plan_goal(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(form) = &self.goal_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
-        let note = "The agent opens in a terminal, reads the repository of the project and can ask you questions. \
+        let note = "The agent opens in Kartaro, reads the repository of the project and can ask you questions. \
                     It sends a draft. No card is created before you approve the draft.";
         v_flex()
             .gap_4()

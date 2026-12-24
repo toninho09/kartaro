@@ -29,11 +29,11 @@ use super::{
 use crate::theme;
 use crate::theme::px;
 
-mod card;
+pub(super) mod card;
 mod column;
 mod lanes;
 
-use card::{CARD_GAP, CARD_INSET, CardMarks, card, card_height, hero_icon, step_badge};
+use card::{CARD_GAP, CARD_INSET, CardMarks, card, card_height, hero_icon};
 pub(super) use card::{attention_bar, pill, progress_text};
 
 const COLUMN_MIN_W: f32 = 235.;
@@ -73,18 +73,19 @@ impl Render for DragPreview {
 
 impl KartaroApp {
     pub(super) fn render_board(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let empty = self.projects.is_empty();
+        let guide = self.scope == Some(Scope::Guide);
+        let empty = self.projects.is_empty() && !guide;
         let inbox = matches!(self.scope, Some(Scope::Inbox));
         let agents = self.scope == Some(Scope::Agents);
         let review = self.scope == Some(Scope::Review);
-        let filtering = !agents && !self.search.read(cx).value().trim().is_empty();
+        let filtering = !agents && !guide && !self.search.read(cx).value().trim().is_empty();
         // The feed replaces the columns, so it is the only source of cards.
         let no_matches =
             !empty && filtering && if inbox { self.inbox.is_empty() } else { self.columns.iter().all(Vec::is_empty) };
         if inbox {
             self.sync_inbox_forms(window, cx);
         }
-        let columns: Vec<AnyElement> = if empty || no_matches || inbox || agents || review {
+        let columns: Vec<AnyElement> = if empty || no_matches || inbox || agents || review || guide {
             Vec::new()
         } else {
             let (visible, hidden) = self.board_columns();
@@ -110,8 +111,8 @@ impl KartaroApp {
             .on_action(cx.listener(|this, _: &Right, w, cx| this.on_side(1, w, cx)))
             .on_action(cx.listener(|this, _: &NewCard, w, cx| this.run_cmd(Cmd::NewCard, w, cx)))
             .on_action(cx.listener(|this, _: &Search, w, cx| {
-                // The "Agents" view has no search box.
-                if this.scope != Some(Scope::Agents) {
+                // These views have no search box.
+                if !matches!(this.scope, Some(Scope::Agents | Scope::Guide)) {
                     this.search.update(cx, |s, cx| s.focus(w, cx))
                 }
             }))
@@ -138,6 +139,7 @@ impl KartaroApp {
                 this.toggle_focused_select(cx);
             }))
             .when(empty, |d| d.child(self.render_empty(cx)))
+            .when(guide, |d| d.child(self.render_guide(cx)))
             .when(no_matches, |d| d.child(self.render_no_matches(cx)))
             .when(inbox && !no_matches, |d| d.child(self.render_inbox(cx)))
             .when(review && !empty && !no_matches, |d| d.child(self.render_review(cx)))
@@ -170,8 +172,9 @@ impl KartaroApp {
         (visible, hidden)
     }
 
+    /// The board with no projects, when the guide is closed (G-155).
     fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
+        let buttons = self.project_buttons(cx);
         v_flex()
             .size_full()
             .items_center()
@@ -179,82 +182,13 @@ impl KartaroApp {
             .gap_3()
             .child(hero_icon(Icon::new(gpui_kit_assets::IconName::Kanban)))
             .child(div().mt_2().text_lg().font_weight(FontWeight::SEMIBOLD).child("No projects yet"))
+            .child(buttons)
             .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("One board for you and your agents. Start in three steps."),
-            )
-            .child(
-                v_flex()
-                    .w(px(470.))
-                    .gap_4()
-                    .mt_4()
-                    .p_5()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.popover)
-                    .shadow(theme::card_shadow(cx))
-                    .child(
-                        h_flex().items_start().gap_3().child(step_badge(1, cx)).child(
-                            v_flex()
-                                .flex_1()
-                                .gap_1()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Create a project"))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child("A project has its own board and task IDs."),
-                                )
-                                .child(
-                                    Button::new("empty-new-project")
-                                        .icon(IconName::Plus)
-                                        .label("Create a project")
-                                        .primary()
-                                        .small()
-                                        .on_click(
-                                            cx.listener(|this, _, window, cx| this.show_project_form(window, cx)),
-                                        ),
-                                ),
-                        ),
-                    )
-                    .child(
-                        h_flex().items_start().gap_3().child(step_badge(2, cx)).child(
-                            v_flex()
-                                .flex_1()
-                                .gap_1()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Link a repository"))
-                                .child(div().text_xs().text_color(theme.muted_foreground).child(
-                                    "After the first project: Settings → Project → \"Link repository folder…\".",
-                                )),
-                        ),
-                    )
-                    .child(
-                        h_flex().items_start().gap_3().child(step_badge(3, cx)).child(
-                            v_flex()
-                                .flex_1()
-                                .gap_1()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Connect an agent"))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child("Register the agent CLIs on this computer."),
-                                )
-                                .child(
-                                    Button::new("empty-connect-agent")
-                                        .icon(IconName::Bot)
-                                        .label("Connect an agent")
-                                        .outline()
-                                        .small()
-                                        .on_click(
-                                            cx.listener(|this, _, window, cx| this.open_settings_agents(window, cx)),
-                                        ),
-                                ),
-                        ),
-                    ),
+                Button::new("empty-guide")
+                    .label("Open the guide")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.run_cmd(Cmd::Guide, window, cx))),
             )
     }
 
@@ -319,15 +253,19 @@ impl KartaroApp {
         let actions_group = SharedString::from(format!("card-actions-{id}-{}", lane.unwrap_or(usize::MAX)));
         let weak = cx.entity().downgrade();
         let menu_reference = t.reference.clone();
-        let prompts = self.task_prompts(&t.reference);
         let runnable = can_run(t);
         let marks = CardMarks {
             unread: self.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
+            next: self.next_cards.contains(&t.id).then(|| match self.run_waiting.get(&t.id) {
+                Some(reason) => format!("Next card for the agents: {reason}"),
+                None => "Next card for the agents".to_string(),
+            }),
             conflict: self.conflict_mark(t.id, cx),
             queue: self.queue_mark(t.id, cx),
             since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
             branch: self.review_branches.contains_key(&t.id),
+            approval: self.approval_mark(t.id, cx),
             cost: self.card_cost(t.id, format!("card-cost-{id}-{}", lane.unwrap_or(usize::MAX)), cx),
         };
         div()
@@ -359,7 +297,7 @@ impl KartaroApp {
                 this.drop_cards(&d.reference, d.group, target.0, Some(target.1), cx);
             }))
             .context_menu(move |menu, window, cx| {
-                fill_task_menu(menu, menu_reference.clone(), prompts.clone(), runnable, weak.clone(), window, cx)
+                fill_task_menu(menu, menu_reference.clone(), runnable, weak.clone(), window, cx)
             })
             .into_any_element()
     }
@@ -397,6 +335,7 @@ mod tests {
             created_by: "human".into(),
             tags: tags.iter().map(|t| t.to_string()).collect(),
             waits_on: Vec::new(),
+            waits_on_plans: Vec::new(),
             steps: Vec::new(),
             parent: None,
             children: (0, 0),

@@ -57,8 +57,16 @@ pub(crate) fn key_bytes(ks: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
         if param > 1 { format!("\x1b[{n};{param}~").into_bytes() } else { format!("\x1b[{n}~").into_bytes() }
     };
     let esc = |bytes: &[u8]| -> Vec<u8> { if m.alt { [b"\x1b", bytes].concat() } else { bytes.to_vec() } };
+    // F1 to F4 alone keep ESC O in both cursor modes; with a modifier they use the xterm form.
+    let ss = |end: char| -> Vec<u8> {
+        if param > 1 { format!("\x1b[1;{param}{end}").into_bytes() } else { format!("\x1bO{end}").into_bytes() }
+    };
     let bytes = match ks.key.as_str() {
-        "enter" => esc(b"\r"),
+        // Shift+Enter and Ctrl+Enter send \n (Ctrl+J): the agent CLIs break the line with it.
+        // ESC CR is wrong: ESC leaves the insert mode of vim. The shells run \n as Enter.
+        "enter" if m.alt => esc(b"\r"),
+        "enter" if m.shift || m.control => b"\n".to_vec(),
+        "enter" => b"\r".to_vec(),
         "backspace" if m.control => esc(b"\x08"),
         "backspace" => esc(b"\x7f"),
         "tab" if m.shift => b"\x1b[Z".to_vec(),
@@ -76,10 +84,10 @@ pub(crate) fn key_bytes(ks: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
         "delete" => tilde(3),
         "pageup" => tilde(5),
         "pagedown" => tilde(6),
-        "f1" => b"\x1bOP".to_vec(),
-        "f2" => b"\x1bOQ".to_vec(),
-        "f3" => b"\x1bOR".to_vec(),
-        "f4" => b"\x1bOS".to_vec(),
+        "f1" => ss('P'),
+        "f2" => ss('Q'),
+        "f3" => ss('R'),
+        "f4" => ss('S'),
         "f5" => tilde(15),
         "f6" => tilde(17),
         "f7" => tilde(18),
@@ -97,7 +105,7 @@ pub(crate) fn key_bytes(ks: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
                 '\\' | '4' => 0x1c,
                 ']' | '5' => 0x1d,
                 '^' | '6' => 0x1e,
-                '_' | '-' | '7' => 0x1f,
+                '/' | '_' | '-' | '7' => 0x1f,
                 _ => return None,
             };
             esc(&[code])
@@ -136,6 +144,30 @@ mod tests {
         assert_eq!(bytes("up", true).unwrap(), b"\x1bOA");
         assert_eq!(bytes("shift-right", false).unwrap(), b"\x1b[1;2C");
         assert_eq!(bytes("ctrl-left", true).unwrap(), b"\x1b[1;5D");
+    }
+
+    #[test]
+    fn enter_breaks_the_line_with_a_modifier() {
+        assert_eq!(bytes("shift-enter", false).unwrap(), b"\n");
+        assert_eq!(bytes("ctrl-enter", false).unwrap(), b"\n");
+        assert_eq!(bytes("ctrl-shift-enter", false).unwrap(), b"\n");
+        assert_eq!(bytes("alt-shift-enter", false).unwrap(), b"\x1b\r");
+    }
+
+    #[test]
+    fn f1_to_f4_keep_their_modifiers() {
+        assert_eq!(bytes("f1", false).unwrap(), b"\x1bOP");
+        assert_eq!(bytes("f1", true).unwrap(), b"\x1bOP");
+        assert_eq!(bytes("f4", true).unwrap(), b"\x1bOS");
+        assert_eq!(bytes("shift-f1", false).unwrap(), b"\x1b[1;2P");
+        assert_eq!(bytes("alt-f2", false).unwrap(), b"\x1b[1;3Q");
+        assert_eq!(bytes("ctrl-f3", false).unwrap(), b"\x1b[1;5R");
+        assert_eq!(bytes("ctrl-shift-f4", false).unwrap(), b"\x1b[1;6S");
+    }
+
+    #[test]
+    fn ctrl_slash_is_undo() {
+        assert_eq!(bytes("ctrl-/", false).unwrap(), [0x1f]);
     }
 
     #[test]

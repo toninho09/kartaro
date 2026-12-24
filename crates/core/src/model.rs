@@ -201,6 +201,9 @@ pub struct Project {
     pub setup_command: String,
     /// The time limit of the setup command, in seconds.
     pub setup_timeout_s: i64,
+    /// The instructions of the project that the prompts of the agents get (P-69). Empty = none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub instructions: String,
 }
 
 /// The icons that a project can use (G-59). The names match the icon assets of the GUI.
@@ -249,6 +252,9 @@ pub struct Task {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on: Vec<String>,
+    /// The plans that hold the plan of the task: they are not finished (P-85).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_on_plans: Vec<i64>,
     /// The checklist steps of the task.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
@@ -258,7 +264,7 @@ pub struct Task {
     /// The subtasks: the finished count and the total (P-30). (0, 0) for a task with no subtasks.
     #[serde(skip)]
     pub children: (i64, i64),
-    /// `true` when a task in `waits_on` or a subtask is not finished.
+    /// `true` when a task in `waits_on`, a subtask or a plan in `waits_on_plans` is not finished.
     pub waiting: bool,
     pub comments: i64,
     pub created_at: i64,
@@ -288,6 +294,11 @@ pub fn lease_expired(lease_at: i64, now: i64) -> bool {
 }
 
 impl Task {
+    /// The open plans that the plan of the task waits for: `plan #14, plan #15`. Empty: none.
+    pub fn plans_text(&self) -> String {
+        self.waits_on_plans.iter().map(|id| format!("plan #{id}")).collect::<Vec<_>>().join(", ")
+    }
+
     pub fn effective_priority(&self) -> u8 {
         self.priority.unwrap_or(DEFAULT_PRIORITY)
     }
@@ -531,6 +542,8 @@ impl TaskUpdate {
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 /// The limit of one tag.
 pub const MAX_TAG_BYTES: usize = 64;
+/// The limit of the project instructions, in bytes (P-69).
+pub const MAX_PROJECT_INSTRUCTIONS_BYTES: usize = 8 * 1024;
 /// The limit of the steps of one task.
 pub const MAX_STEPS: usize = 500;
 

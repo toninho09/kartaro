@@ -30,7 +30,7 @@ pub(crate) const CTRL_SHIFT_CLIPBOARD: bool = true;
 pub(crate) const OPEN_FOLDER: &str = "Open folder";
 /// The help of "Statuses that wait for you".
 pub(crate) const WAITING_HELP: &str =
-    "The notifications use this list. The sidebar count and the feed count the open questions.";
+    "The tray icon uses this list. The sidebar count and the feed count the open questions.";
 /// `true` when the menu bar item has text counters.
 pub(crate) const HAS_MENU_BAR: bool = false;
 /// `true` when the icon of the app can show a count.
@@ -50,6 +50,11 @@ pub(crate) fn pty_base() -> alacritty_terminal::tty::Options {
 /// The program of a PTY. It is the start of a command line, so a path with spaces needs quotes.
 pub(crate) fn pty_program(program: String) -> String {
     format!("\"{program}\"")
+}
+
+/// The process ID of the PTY child. `None` when the system gives no ID.
+pub(crate) fn pty_pid(pty: &alacritty_terminal::tty::Pty) -> Option<u32> {
+    pty.child_watcher().pid().map(|pid| pid.get())
 }
 
 /// `text` as UTF-16 with a zero at the end.

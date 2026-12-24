@@ -1,0 +1,316 @@
+//! The revert dialog of a card in done (P-77).
+
+use std::path::{Path, PathBuf};
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit_assets::IconName as Lucide;
+use kartaro_core::journal::{self, OrLog};
+use kartaro_core::revert::{self, Preview, Reverted};
+use kartaro_core::{Actor, CardRevert};
+
+use super::dialogs::{DialogSpec, PendingDiscard};
+use super::merge::count;
+use super::{KartaroApp, section_label};
+use crate::theme;
+
+const REVERT_W: f32 = 520.;
+/// The conflict files that the dialog shows.
+const CONFLICTS_SHOWN: usize = 8;
+
+/// The state of the revert dialog.
+pub(super) struct RevertForm {
+    /// The number of its dialog. The preview of an old dialog does not go in a new form.
+    seq: u64,
+    reference: String,
+    title: String,
+    repo: PathBuf,
+    card: CardRevert,
+    message: Entity<TextareaState>,
+    reason: Entity<TextareaState>,
+    /// The project has a check command. A revert does not run it.
+    checks: bool,
+    /// `None` while git calculates.
+    preview: Option<Result<Preview, String>>,
+}
+
+/// The git part of a revert. The rename is after the commit, so both can run again after a crash.
+fn run_git(repo: &Path, card: &CardRevert, reference: &str, message: &str) -> Result<Reverted, kartaro_core::Error> {
+    revert::check_closed(repo, &card.branch, reference)?;
+    let done = revert::revert(repo, &card.commit, &card.target, message)?;
+    revert::set_aside(repo, &card.branch, &card.commit)?;
+    Ok(done)
+}
+
+impl KartaroApp {
+    /// Reads if the card of the task dialog can be reverted. An error only hides the button.
+    pub(super) fn read_revertable(&mut self) {
+        self.revertable = self.detail.as_ref().is_some_and(|d| self.svc.can_revert(&d.task.reference).is_ok());
+    }
+
+    /// "Revert…" of the task dialog. Edited fields ask first.
+    pub(super) fn revert_card(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prepare_dialog(PendingDiscard::Revert(reference.to_string()), window, cx) {
+            self.open_revert(reference, window, cx);
+        }
+    }
+
+    pub(super) fn open_revert(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
+        let card = match self.svc.can_revert(reference) {
+            Ok(card) => card,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        let Some(Some(repo)) = self.svc.repo_path(&task.project).or_log("read.repo_path") else {
+            return self.error("The repository folder does not exist.", cx);
+        };
+        let checks = self
+            .svc
+            .check_for_merge(reference)
+            .or_log("read.check_for_merge")
+            .is_some_and(|(check, _)| check.is_some());
+        let message = revert::message(&task.title, reference, &card.commit);
+        let message = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8).default_value(message));
+        let reason = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).placeholder("Why do you revert it?"));
+        let spec = DialogSpec {
+            width: REVERT_W,
+            title: |app, _, _| {
+                let reference = app.revert_form.as_ref().map(|f| f.reference.as_str()).unwrap_or_default();
+                div().child(SharedString::from(format!("Revert {reference}"))).into_any_element()
+            },
+            body: |app, _, cx| app.render_revert(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+        let seq = self.dialog_seq;
+        let (folder, commit, target) = (repo.clone(), card.commit.clone(), card.target.clone());
+        self.revert_form = Some(RevertForm {
+            seq,
+            reference: reference.to_string(),
+            title: task.title,
+            repo,
+            card,
+            message,
+            reason,
+            checks,
+            preview: None,
+        });
+        let work = cx
+            .background_executor()
+            .spawn(async move { revert::preview(&folder, &commit, &target).map_err(|e| e.to_string()) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(form) = this.revert_form.as_mut().filter(|f| f.seq == seq) {
+                    form.preview = Some(result);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reverts on a background thread, then moves the card to Backlog. A close of the dialog does
+    /// not stop it.
+    fn run_revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = &self.revert_form else { return };
+        let reference = form.reference.clone();
+        if self.reverting.contains(&reference) {
+            return;
+        }
+        // The card can change while the dialog is open.
+        let card = match self.svc.can_revert(&reference) {
+            Ok(card) if card.merge_id == form.card.merge_id => card,
+            Ok(_) => return self.error(format!("the last merge of {reference} changed; try again"), cx),
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        let repo = form.repo.clone();
+        let message = form.message.read(cx).value().to_string();
+        let reason = form.reason.read(cx).value().to_string();
+        self.reverting.insert(reference.clone());
+        cx.notify();
+        let (name, merge_id) = (reference.clone(), card.merge_id);
+        let work = cx
+            .background_executor()
+            .spawn(async move { run_git(&repo, &card, &name, &message).map_err(|e| e.to_string()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.reverting.remove(&reference);
+                let saved = match result {
+                    Ok(done) => {
+                        let saved = this.write(cx, |svc| {
+                            svc.finish_revert(&Actor::Human, &reference, merge_id, &done, Some(reason)).map(|_| ())
+                        });
+                        if saved {
+                            this.notice(format!("Reverted {reference} in {}", done.target), cx);
+                        }
+                        saved
+                    }
+                    Err(e) => {
+                        this.error(e, cx);
+                        false
+                    }
+                };
+                if saved && this.revert_form.as_ref().is_some_and(|f| f.reference == reference) {
+                    window.close_dialog(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_revert(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(form) = &self.revert_form else { return div().into_any_element() };
+        let muted = cx.theme().muted_foreground;
+        let danger = cx.theme().danger;
+        let warning = theme::question_color();
+        let mono = cx.theme().mono_font_family.clone();
+        let small = |text: String| div().text_xs().text_color(muted).child(text);
+        let line = |icon: Icon, color: gpui::Hsla, text: String| {
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(icon.small().flex_none().text_color(color))
+                .child(div().flex_1().min_w_0().text_sm().child(text))
+        };
+
+        let target = h_flex()
+            .gap_2()
+            .flex_wrap()
+            .text_sm()
+            .font_family(mono)
+            .child(form.card.commit.chars().take(7).collect::<String>())
+            .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
+            .child(form.card.target.clone());
+
+        let mut summary = v_flex().gap_1().p_3().rounded(cx.theme().radius).bg(cx.theme().muted.opacity(0.5));
+        let mut ready = false;
+        match &form.preview {
+            None => summary = summary.child(line(Lucide::Clock.into(), muted, "Calculating the revert…".into())),
+            Some(Err(e)) => summary = summary.child(line(IconName::TriangleAlert.into(), danger, e.clone())),
+            Some(Ok(p)) if !p.conflicts.is_empty() => {
+                let text = format!("Conflict with {} in {}", form.card.target, count(p.conflicts.len(), "file"));
+                summary = summary.child(line(IconName::TriangleAlert.into(), danger, text));
+                for file in p.conflicts.iter().take(CONFLICTS_SHOWN) {
+                    summary = summary.child(small(file.clone()).pl_6().truncate());
+                }
+                if p.conflicts.len() > CONFLICTS_SHOWN {
+                    let more = p.conflicts.len() - CONFLICTS_SHOWN;
+                    summary = summary.child(small(format!("and {more} more")).pl_6());
+                }
+                summary = summary.child(small("Nothing changed.".into()).pl_6().pt_1());
+            }
+            Some(Ok(p)) => {
+                ready = true;
+                let text = if p.reverted {
+                    format!("The code is already gone from {}. No new commit: only the card moves.", form.card.target)
+                } else {
+                    format!("No conflict. {}, +{} −{}", count(p.files, "file"), p.added, p.removed)
+                };
+                summary = summary.child(line(IconName::CircleCheck.into(), theme::hex(theme::GREEN), text));
+            }
+        }
+        if !form.card.dependents.is_empty() {
+            let text = format!("These cards can need the code, and they do not change: {}.", {
+                form.card.dependents.join(", ")
+            });
+            summary = summary.child(line(IconName::TriangleAlert.into(), warning, text));
+        }
+        if form.card.older > 0 {
+            let text = "Only the last merge is reverted. The code of the older merges stays.";
+            summary = summary.child(line(IconName::TriangleAlert.into(), warning, text.into()));
+        }
+
+        let after = if form.checks {
+            "The card goes to Backlog. Kartaro does not push, and the check command does not run."
+        } else {
+            "The card goes to Backlog. Kartaro does not push."
+        };
+        let busy = self.reverting.contains(&form.reference);
+        let field = |label: &'static str, state: &Entity<TextareaState>, cx: &mut Context<Self>| {
+            v_flex().gap_1p5().child(section_label(label, cx)).child(Textarea::new(state))
+        };
+        let message = field("Commit message", &form.message, cx);
+        let reason = field("Reason (optional)", &form.reason, cx);
+        let cancel = Button::new("revert-cancel")
+            .label(if busy { "Close" } else { "Cancel" })
+            .outline()
+            .small()
+            .on_click(cx.listener(|this, _, window, cx| this.try_close_dialog(window, cx)));
+        let run = Button::new("revert-run")
+            .label(if busy { "Reverting…" } else { "Revert" })
+            .primary()
+            .small()
+            .disabled(!ready || busy)
+            .on_click(cx.listener(|this, _, window, cx| this.run_revert(window, cx)));
+
+        v_flex()
+            .gap_4()
+            .py_1()
+            .child(
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate()
+                    .child(format!("{} {}", form.reference, form.title)),
+            )
+            .child(target)
+            .child(summary)
+            .child(message)
+            .child(reason)
+            .child(div().text_xs().text_color(muted).child(after))
+            .child(h_flex().gap_2().child(div().flex_1()).child(cancel).child(run))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git").arg("-C").arg(dir).args(args).output().expect("git");
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn an_open_branch_changes_nothing_and_a_closed_one_reverts() {
+        let dir = std::env::temp_dir().join(format!("kartaro-gui-revert-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("folder");
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["config", "user.email", "a@b.c"]);
+        git(&dir, &["config", "user.name", "a"]);
+        git(&dir, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        git(&dir, &["checkout", "-q", "-b", "work"]);
+        std::fs::write(dir.join("a"), "a").expect("write");
+        git(&dir, &["add", "a"]);
+        git(&dir, &["commit", "-q", "-m", "a"]);
+        git(&dir, &["checkout", "-q", "main"]);
+        git(&dir, &["merge", "-q", "--no-ff", "-m", "merge", "work"]);
+        let card = CardRevert {
+            merge_id: 1,
+            branch: "work".into(),
+            target: "main".into(),
+            commit: git(&dir, &["rev-parse", "main"]),
+            older: 0,
+            dependents: Vec::new(),
+        };
+        git(&dir, &["checkout", "-q", "work"]);
+        assert!(run_git(&dir, &card, "api#1", "revert").is_err());
+        assert_eq!(git(&dir, &["rev-parse", "main"]), card.commit);
+        git(&dir, &["checkout", "-q", "main"]);
+        let done = run_git(&dir, &card, "api#1", "revert").expect("revert");
+        assert_eq!(git(&dir, &["rev-parse", "main"]), done.commit);
+        assert!(!dir.join("a").exists());
+        assert_eq!(git(&dir, &["branch", "--list", "work"]), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

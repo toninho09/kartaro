@@ -54,35 +54,44 @@ impl PromptKind {
     pub fn builtin(self) -> &'static str {
         match self {
             Self::Task => {
-                "Work on {ref} in Kartaro. Read it with get_task, then move it to doing. Do only what the task \
-                 asks. If something important is not clear, ask before you write code."
+                "Work on {ref} in Kartaro. Read it with get_task {\"id\": \"{ref}\"}, then move it to \
+                 doing. Do only what the task asks. If something important is not clear, call ask_human \
+                 before you write code. Run the tests of the project. Commit only the files of this task \
+                 and do not merge.\n\nWhen the work is done, you must move the task to review with \
+                 update_task: send the code and a comment with what you changed, how you checked it and \
+                 what is still open. The work is not complete while the task is in doing. If the move fails, fix the cause and move it again.\n\n{project_instructions}"
             }
             Self::Work => {
-                "Work on {ref} in Kartaro. Read it with get_task, then move it to doing. Read the related code \
-                 and the rules of the repository before you change something. Do only what the task asks. If a \
-                 decision is not yours, call ask_human and do not guess. Check the result as the task says and \
-                 run the tests of the project. Commit only the files of this task and do not merge. Then move \
-                 the task to review with update_task: send the code and a comment with what you changed, how you \
-                 checked it and what is still open. If the human decides something that later tasks need and \
-                 the repository does not say, call remember."
+                "Work on {ref} in Kartaro. Read it with get_task {\"id\": \"{ref}\"}, then move it to \
+                 doing. Read the related code and the rules of the repository before you change \
+                 something. Do only what the task asks. If a decision is not yours, call ask_human and do \
+                 not guess. Check the result as the task says and run the tests of the project. Commit \
+                 only the files of this task and do not merge. If the human decides something that later \
+                 tasks need and the repository does not say, call remember.\n\n{moves}\n\nWhen the work \
+                 is done, you must move the task to review with update_task: send the code and a comment \
+                 with what you changed, how you checked it and what is still open. The work is not \
+                 complete while the task is in doing. If the move fails, fix the cause and move it again.\n\n{project_instructions}"
             }
             Self::Changes => {
                 "The review of {ref} in Kartaro asks for changes. Read the latest comments and the line notes \
-                 with get_task, then move it to doing. Handle each point and change nothing else. If you do not \
-                 agree with a point or it is not clear, call ask_human. Run the tests of the project, commit \
-                 only the files of this task and do not merge. Then move the task to review with update_task: \
-                 send the code, a comment with what you did for each point, and in resolve_notes the IDs of the \
-                 line notes that you solved. If the human decides something that later tasks need and the \
-                 repository does not say, call remember."
+                 with get_task {\"id\": \"{ref}\"}, then move it to doing. Handle each point and change \
+                 nothing else. If you do not agree with a point or it is not clear, call ask_human. Run \
+                 the tests of the project, commit only the files of this task and do not merge. If the \
+                 human decides something that later tasks need and the repository does not say, call \
+                 remember.\n\n{moves}\n\nWhen the work is done, you must move the task to review with \
+                 update_task: send the code, a comment with what you did for each point, and in \
+                 resolve_notes the IDs of the line notes that you solved. The work is not complete while \
+                 the task is in doing. If the move fails, fix the cause and move it again.\n\n{project_instructions}"
             }
             Self::Review => {
-                "Review the code of {ref} in Kartaro. Read the task with get_task, then the commits of its \
-                 latest code round and the code around them. Check that the code does all that the task asks and \
-                 nothing else, has no bugs, has tests, follows the rules of the repository, and solves each \
-                 point of the reviews before. Run the tests if you can, but do not change files. Report only \
-                 problems that you confirmed in the code. Then call review_task: changes only when something \
-                 must change before the merge, else approve. In the comment, give the file, the line, the \
-                 problem and the fix of each point, the most important first, and mark the optional ones."
+                "Review the code of {ref} in Kartaro. Read the task with get_task {\"id\": \"{ref}\"}, \
+                 then the commits of its latest code round and the code around them. Check that the code \
+                 does all that the task asks and nothing else, has no bugs, has tests, follows the rules \
+                 of the repository, and solves each point of the reviews before. Run the tests if you \
+                 can, but do not change files. Report only problems that you confirmed in the code. Then \
+                 call review_task with the id {ref}: use changes only when something must change before \
+                 the merge, else approve. In the comment, give the file, the line, the problem and the \
+                 fix of each point, the most important first, and mark the optional ones.\n\n{moves}\n\n{project_instructions}"
             }
             Self::Resume => {
                 "You worked on this task before, but you do not have that conversation. Read the latest \
@@ -91,8 +100,10 @@ impl PromptKind {
             }
             Self::Continue => {
                 "Continue your work on {ref} in Kartaro: you stopped before the end. Read it again with \
-                 get_task, because there can be new comments and answers. Look at git status to see what is \
-                 done. Then finish the work as the first message of this conversation says."
+                 get_task {\"id\": \"{ref}\"}, because there can be new comments and answers. Look at git \
+                 status to see what is done. Then finish the work as the last message with the full \
+                 instructions for this task says, not an older one.\n\n{moves}\n\nIf you are the author, \
+                 you must move the task to review with update_task at the end. If you are the reviewer, call review_task and do not move the task with update_task."
             }
             Self::Plan => {
                 "Make a plan for the project {project} in Kartaro. The goal:\n\n{goal}\n\nFirst call \
@@ -109,12 +120,13 @@ impl PromptKind {
                  files. The other tasks can run at the same time.\n- Do not add work that the goal does not \
                  need.\n\nI review the draft in Kartaro. If I ask for a change here, call propose_plan again \
                  with the whole list, and give in `was` the old position of each task that you keep. If I \
-                 decide something that later plans need and the repository does not say, call remember."
+                 decide something that later plans need and the repository does not say, call remember.\n\n\
+                 {project_instructions}"
             }
             Self::PlanContinue => {
                 "Continue the plan {plan} in Kartaro: you stopped before you sent it. If a question to me is \
                  still open, ask it again. Else finish the plan and call propose_plan with plan {plan}, as the \
-                 first message of this conversation says."
+                 last message with the full instructions for this plan says, not an older one."
             }
             Self::PlanChanges => {
                 "I reviewed the draft of plan {plan} in Kartaro. Call get_plan with plan {plan} to read my \
@@ -137,4 +149,50 @@ impl PromptKind {
             _ => &["{ref}"],
         }
     }
+}
+
+#[test]
+fn review_prompt_names_review_task_and_the_moves() {
+    let text = PromptKind::Review.builtin();
+    assert!(text.contains("review_task"), "the review prompt names review_task");
+    assert!(text.contains("{moves}"), "the review prompt says what each verdict does");
+}
+
+/// Agents called get_task with `task` in place of `id` (M-35, M-37).
+#[test]
+fn card_prompts_show_the_call_of_get_task() {
+    let with_call = |kind: &PromptKind| kind.builtin().contains(r#"get_task {"id": "{ref}"}"#);
+    let kinds: Vec<_> = PromptKind::ALL.into_iter().filter(with_call).map(PromptKind::as_str).collect();
+    assert_eq!(kinds, ["task", "work", "changes", "review", "continue"]);
+}
+
+#[test]
+fn author_prompts_end_with_the_move_to_review() {
+    for kind in [PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Continue] {
+        let text = kind.builtin().strip_suffix("\n\n{project_instructions}").unwrap_or(kind.builtin());
+        let end = text.rsplit("\n\n").next().unwrap();
+        assert!(end.contains("you must move the task to review with update_task"), "{}", kind.as_str());
+    }
+}
+
+#[test]
+fn only_the_five_default_prompts_end_with_the_project_instructions_field() {
+    let with_field: Vec<_> = PromptKind::ALL
+        .into_iter()
+        .filter(|kind| kind.builtin().contains("{project_instructions}"))
+        .map(PromptKind::as_str)
+        .collect();
+    assert_eq!(with_field, ["task", "work", "changes", "review", "plan"]);
+    for kind in [PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Review, PromptKind::Plan] {
+        assert!(kind.builtin().ends_with("\n\n{project_instructions}"), "{}", kind.as_str());
+    }
+}
+
+#[test]
+fn continue_prompts_do_not_name_the_first_message() {
+    // A `changes` run can continue the conversation of the author, which starts with another prompt (P-61).
+    for kind in [PromptKind::Continue, PromptKind::PlanContinue] {
+        assert!(!kind.builtin().contains("first message"), "{}", kind.as_str());
+    }
+    assert!(PromptKind::Continue.builtin().contains("review_task"), "the reviewer can continue too");
 }

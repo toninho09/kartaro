@@ -24,6 +24,8 @@ The handshake sends these instructions to the agent:
 
 ## Tools
 
+The tools that take the `id` of a card also accept the name `task` (M-38). The schemas show only `id`.
+
 | Tool | Arguments | Reply |
 |---|---|---|
 | `list_projects` | — | One line per project. `*` marks the project of the current repo. Archived projects are not listed. |
@@ -35,9 +37,9 @@ The handshake sends these instructions to the agent:
 | `get_memory` | `project?` | The accepted notes of the project, or `the memory of <key> is empty`. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `parent?`, `project?` | The new task line. `parent` makes the task a subtask, for example `api#3` (P-30). |
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `parent?`, `attachments?`, `code?`, `resolve_notes?` | The task line. `resolve_notes` has the comment IDs of the line notes that the owner solved (P-58). `parent` sets the parent task; an empty value removes it. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). `code` sends a code round, see [Code](#code). |
-| `review_task` | `id`, `verdict` (`approve`/`changes`), `comment` | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `approve` keeps the card in `review` for the human. `changes` moves it to `todo` while the project has review rounds left. |
+| `review_task` | `id`, `verdict` (`approve`/`changes`), `comment` | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `approve` keeps the card in `review` for the human. In an automatic project, Kartaro then merges the card (P-84). `changes` moves it to `todo` while the project has review rounds left. |
 | `propose_plan` | `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `was?`) | `plan <id> has <n> tasks and waits for the human`. For the agent that the human started with "Plan with agent…" (M-24). Kartaro does not compare the agent name: the prompt gives the plan number. `waits_on` has positions in the list, from 1. A new call replaces the draft; `was` gives the old position of each task that stays. No card is created before the human approves. |
-| `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. An approved plan shows its final tasks. |
+| `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. An approved plan shows its final tasks. The line `waits for plans` gives the open plans that must finish first (P-85). |
 | `log` | `id`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. A line of the owner renews the lease. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`. See [Questions](#questions). |
 | `wait_for_decision` | `id`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | The answer of your last `ask_human`, at once when the human already answered. Use it also after `ask_human` ended without the answer, for example when your client ended the call. Without an answer: `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. When the human moves the task out of `awaiting_human` without an answer, the wait ends at once: `<id> left awaiting_human without an answer`. When the task has no question comment (also a task that never asked), the wait ends at once: `<id> has no question to answer`. |
@@ -128,6 +130,18 @@ comments:
 
 A note on many lines (`50-52`) quotes all its code lines, at most 50.
 
+### Questions in a conversation
+
+Only the agent of an ACP conversation has these tools (P-83, M-36). The question shows in the conversation, not on the card, and the status of the card does not change.
+
+| Tool | Arguments | Reply |
+|---|---|---|
+| `ask_in_chat` | `questions` (1–4, as in `ask_human`), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, or a text that says that the human skipped the question, that it is cancelled, or that the time is over. |
+| `wait_for_chat_answer` | `question` (the number in the reply of `ask_in_chat`), `timeout_s?` | The answer of this question, after a call that ended without it. |
+
+- `kartaro mcp --talk <id>` has only these two tools. Kartaro gives this server to the agent with the name `kartaro-chat`.
+- With the variable `KARTARO_TALK=<id>`, `kartaro mcp` has these tools and all the others. Kartaro sets it only for Pi.
+
 ## Structured output
 
 Each tool declares an `outputSchema`. Each reply has two forms of the same data (M-29):
@@ -143,14 +157,15 @@ Each tool declares an `outputSchema`. Each reply has two forms of the same data 
 | `get_task`, `next_task` | `task?` (full task), `memory?`, `review_history?` (`notes`, `suggested_before?`, `message`), `message?` (why there is no task) |
 | `create_task`, `update_task`, `review_task` | `task` (task line) |
 | `get_memory` | `project`, `notes`, `message?` |
-| `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `tasks`, `unsent_changes?` |
+| `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `waits_on_plans?`, `tasks`, `unsent_changes?` |
 | `propose_plan` | `plan`, `task_count`, `message` |
 | `ask_human`, `wait_for_decision` | `id`, `outcome` (`answered`, `timeout`, `left`, `no_question`), `answered_by?`, `answers?` (`header?`, `question`, `selected`, `other?`), `message?` |
+| `ask_in_chat`, `wait_for_chat_answer` | `question`, `outcome` (`answered`, `declined`, `cancelled`, `timeout`), `answers?`, `message?` |
 | `wait_for_tasks` | `tasks`: `id`, `from`, `to?`, `timeout?` |
 | `remember` | `project`, `message` |
 | `log` | `id`, `message` |
 
-A task line has `id`, `status`, `title`, `priority?`, `tags?`, `owner?`, `human_only?`, `waits_on?`, `waiting?`, `parent?`, `subtask_count?` and `comment_count?`. A full task adds the parts of the full text: `created_by`, `created_at`, `status_at`, `no_signal_since?`, `workflow?`, `plan?`, `blocks?`, `subtasks?`, `changes?`, `description?`, `files?`, `code?`, `steps?`, `comments?` and `log?`.
+A task line has `id`, `status`, `title`, `priority?`, `tags?`, `owner?`, `human_only?`, `waits_on?`, `waits_on_plans?`, `waiting?`, `parent?`, `subtask_count?` and `comment_count?`. A full task adds the parts of the full text: `created_by`, `created_at`, `status_at`, `no_signal_since?`, `workflow?`, `plan?`, `blocks?`, `subtasks?`, `changes?`, `description?`, `files?`, `code?`, `steps?`, `comments?` and `log?`.
 
 An absent field is empty, `false` or 0. The times are ISO 8601 in UTC. An error has no `structuredContent`.
 
@@ -198,7 +213,7 @@ The replies below come from a real server, with a project `checkout` that has a 
 
 ### A task of a plan (`get_task`)
 
-The first read of a task in a project ends with the memory. A task of a plan has its position in the plan, the goal and the decisions:
+The first read of a task in a project ends with the memory. A task of a plan has its position in the plan, the goal and the decisions. When the plan has one branch (P-73), the line `plan branch` gives it and asks for `code` with `commits`; the structured content has `branch`:
 
 ```
 checkout#6 [doing] Write the integration tests of the intents endpoint  tags:payments,tests  owner:claude-code  waits_on:checkout#3,checkout#4 (ready)

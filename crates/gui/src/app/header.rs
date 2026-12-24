@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{AnyElement, Bounds, Context, SharedString, deferred, div, point};
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::{Button, ButtonVariants, DropdownButton};
 use gpui_component::input::Input;
 use gpui_component::kbd::Kbd;
+use gpui_component::menu::PopupMenuItem;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex};
 use kartaro_core::{Actor, Status};
 
@@ -142,6 +143,11 @@ impl KartaroApp {
             (Some(Scope::Agents), _) => {
                 (view_mark(IconName::Bot.into(), theme::hex(theme::ACCENT)), "Agents".into(), None)
             }
+            (Some(Scope::Guide), _) => (
+                view_mark(Icon::new(gpui_kit_assets::IconName::Rocket), theme::hex(theme::ACCENT)),
+                "Getting started".into(),
+                None,
+            ),
             (Some(Scope::View(i)), _) => (
                 view_mark(Icon::new(gpui_kit_assets::IconName::Bookmark), theme::hex(theme::ACCENT)),
                 self.config.gui.views.get(i).map(|v| v.name.clone()).unwrap_or_default(),
@@ -230,44 +236,68 @@ impl KartaroApp {
                     ),
                 )
             })
-            .when(!selecting && !plans && !schedules && !costs && self.scope != Some(Scope::Agents), |d| {
-                d.child(
-                    div()
-                        .relative()
-                        .w(px(300.))
-                        .min_w(px(90.))
-                        .child(
-                            Input::new(&self.search)
-                                .small()
-                                .rounded(px(8.))
-                                .prefix(Icon::new(IconName::Search).xsmall().text_color(search_icon_color))
-                                .when(empty_search, |i| i.suffix(Kbd::label("/")))
-                                .cleanable(true),
-                        )
-                        .children(
-                            self.suggestions.as_ref().map(|s| deferred(self.render_suggestions(s, suggestion_top, cx))),
-                        ),
-                )
-                .children(filter_count)
-                .child(self.render_views_menu(cx))
-                // The feed has no columns, so it has no lanes.
-                .when(!matches!(self.scope, Some(Scope::Inbox | Scope::Review)), |d| {
-                    d.child(self.render_group_menu(cx))
-                })
-                .when(can_add, |d| {
+            .when(
+                !selecting
+                    && !plans
+                    && !schedules
+                    && !costs
+                    && !matches!(self.scope, Some(Scope::Agents | Scope::Guide)),
+                |d| {
                     d.child(
-                        Button::new("new-card")
+                        div()
+                            .relative()
+                            .w(px(300.))
+                            .min_w(px(90.))
+                            .child(
+                                Input::new(&self.search)
+                                    .small()
+                                    .rounded(px(8.))
+                                    .prefix(Icon::new(IconName::Search).xsmall().text_color(search_icon_color))
+                                    .when(empty_search, |i| i.suffix(Kbd::label("/")))
+                                    .cleanable(true),
+                            )
+                            .children(
+                                self.suggestions
+                                    .as_ref()
+                                    .map(|s| deferred(self.render_suggestions(s, suggestion_top, cx))),
+                            ),
+                    )
+                    .children(filter_count)
+                    .child(self.render_views_menu(cx))
+                    // The feed has no columns, so it has no lanes.
+                    .when(!matches!(self.scope, Some(Scope::Inbox | Scope::Review)), |d| {
+                        d.child(self.render_group_menu(cx))
+                    })
+                    .when(can_add, |d| {
+                        let weak = cx.entity().downgrade();
+                        let new_card = Button::new("new-card")
                             .icon(IconName::Plus)
                             .when(!self.narrow, |b| b.label("New card"))
-                            .primary()
-                            .small()
                             .tooltip("New card")
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open_new_card(Status::Todo, None, window, cx)),
-                            ),
-                    )
-                })
-            })
+                            );
+                        // The arrow has the other ways to create cards (G-143).
+                        d.child(
+                            DropdownButton::new("new-card-split")
+                                .button(new_card)
+                                .primary()
+                                .small()
+                                .menu_accessibility_label("More ways to create cards")
+                                .dropdown_menu(move |menu, _, _| {
+                                    let weak = weak.clone();
+                                    menu.item(PopupMenuItem::new("Plan with agent…").icon(IconName::Bot).on_click(
+                                        move |_, window, cx| {
+                                            let _ = weak.update(cx, |this, cx| {
+                                                this.run_cmd(super::palette::Cmd::Plan, window, cx)
+                                            });
+                                        },
+                                    ))
+                                }),
+                        )
+                    })
+                },
+            )
             .when(selecting && !plans, |d| d.child(self.render_selection_bar(cx)))
             .children(self.project().map(|p| {
                 let key = p.key.clone();

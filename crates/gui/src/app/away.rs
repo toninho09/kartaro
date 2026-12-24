@@ -143,7 +143,7 @@ impl KartaroApp {
 
     /// The line above a board that opens the digest.
     pub(super) fn render_away_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.scope == Some(Scope::Inbox) {
+        if matches!(self.scope, Some(Scope::Inbox | Scope::Guide)) {
             return None;
         }
         let text = format!("While you were away: {}", self.digest()?.0.text());

@@ -6,14 +6,24 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
-use kartaro_core::{PlanProgress, Task, age, now};
+use kartaro_core::{PlanProgress, PlanState, Status, Task, age, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
-use super::list::progress_bar;
+use super::list::{plan_number, progress_bar};
 use super::page::badge;
 use super::stages::STAGE_W;
 use crate::theme;
 use crate::theme::px;
+
+/// The cards and the plans that hold the card. `None` after its start: they do not stop it any more.
+fn waits_text(t: &Task) -> Option<String> {
+    if !t.waiting || !matches!(t.status, Status::Backlog | Status::Todo) {
+        return None;
+    }
+    let plans = t.waits_on_plans.iter().map(|id| format!("plan #{id}"));
+    let waits: Vec<_> = t.waits_on.iter().cloned().chain(plans).collect();
+    (!waits.is_empty()).then(|| format!("Waits for {}", waits.join(", ")))
+}
 
 impl KartaroApp {
     pub(super) fn render_plan_progress(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
@@ -22,47 +32,77 @@ impl KartaroApp {
         let (column_bg, radius) = (theme.muted.opacity(0.5), theme.radius_lg);
         let question = theme::question_color();
         let summary = p.plan.summary.trim().to_string();
-        let top =
-            v_flex()
-                .id("plan-progress-top")
-                .flex_none()
-                .max_h(px(260.))
-                .overflow_y_scroll()
-                .gap_2()
-                .px_4()
-                .py_3()
-                .border_b_1()
-                .border_color(border)
-                .child(
-                    h_flex()
-                        .items_start()
-                        .gap_2()
-                        .child(
-                            Button::new("plan-progress-back")
-                                .icon(Icon::new(Lucide::ArrowLeft))
-                                .ghost()
+        let archive = (p.plan.state == PlanState::Approved).then(|| self.archive_button(p, true, cx));
+        let waits = (!p.plan.archived && !p.finished()).then(|| self.plan_waits_menu(&p.plan, cx));
+        let top = v_flex()
+            .id("plan-progress-top")
+            .flex_none()
+            .max_h(px(260.))
+            .overflow_y_scroll()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        Button::new("plan-progress-back")
+                            .icon(Icon::new(Lucide::ArrowLeft))
+                            .ghost()
+                            .xsmall()
+                            .tooltip("All the plans (Esc)")
+                            .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
+                    )
+                    .child(plan_number(p.plan.id, cx))
+                    .child(div().flex_1().min_w_0().text_sm().child(p.plan.goal.clone()))
+                    .when(p.plan.archived, |d| d.child(badge("Archived", muted, cx)))
+                    .when(!p.plan.archived && p.finished(), |d| {
+                        d.child(badge("Finished", theme::hex(theme::GREEN), cx))
+                    })
+                    .when(p.plan.same_agent, |d| d.child(badge("Same agent", muted, cx)))
+                    .when(p.merge.is_some(), |d| {
+                        let id = p.plan.id;
+                        d.child(
+                            Button::new("plan-merge")
+                                .label("Merge plan")
+                                .icon(Lucide::GitMerge)
+                                .primary()
                                 .xsmall()
-                                .tooltip("All the plans (Esc)")
-                                .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
+                                .tooltip("Merge the branch with the code of all the cards")
+                                .on_click(cx.listener(move |this, _, window, cx| this.open_plan_merge(id, window, cx))),
                         )
-                        .child(div().flex_1().min_w_0().text_sm().child(p.plan.goal.clone()))
-                        .when(p.finished(), |d| d.child(badge("Finished", theme::hex(theme::GREEN), cx))),
-                )
-                .child(progress_bar(p, cx))
-                .child(
-                    h_flex()
-                        .gap_4()
+                    })
+                    .children(waits)
+                    .children(archive),
+            )
+            .when(!p.merge_stopped.is_empty(), |d| {
+                d.child(
+                    div()
                         .text_xs()
-                        .text_color(muted)
-                        .child(self.progress_text(p))
-                        .child(div().flex_1())
-                        .children(p.spent.text()),
+                        .text_color(theme::question_color())
+                        .child(format!("The automatic merge stopped: {}", p.merge_stopped)),
                 )
-                .when(!summary.is_empty(), |d| {
-                    d.child(section_label("Decisions for all the cards", cx)).child(div().text_sm().child(
+            })
+            .child(progress_bar(p, cx))
+            .child(
+                h_flex()
+                    .gap_4()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(self.progress_text(p))
+                    .child(div().flex_1())
+                    .children(p.spent.text()),
+            )
+            .when(!summary.is_empty(), |d| {
+                d.child(section_label("Decisions for all the cards", cx)).child(
+                    div().text_sm().child(
                         crate::app::detail::markdown(("plan-summary", p.plan.id as u64), summary).selectable(true),
-                    ))
-                });
+                    ),
+                )
+            });
         let needs: Vec<(&Task, &str)> =
             p.cards.iter().flatten().filter_map(|t| self.needs_user(t).map(|why| (t, why))).collect();
         let needs = (!needs.is_empty()).then(|| {
@@ -169,10 +209,8 @@ impl KartaroApp {
         let accent = theme::hex(theme::ACCENT);
         let finished = t.status.finished();
         let need = self.needs_user(t);
-        // Why the card does not move: the workflow says it, else the cards that it waits for.
-        let blocked = self.run_waiting.get(&t.id).cloned().or_else(|| {
-            (!finished && t.waiting && !t.waits_on.is_empty()).then(|| format!("Waits for {}", t.waits_on.join(", ")))
-        });
+        // Why the card does not move: the workflow says it, else the cards and plans that it waits for.
+        let blocked = self.run_waiting.get(&t.id).cloned().or_else(|| waits_text(t));
         let agent = self.board_runs.get(&t.id).map(|r| r.choice.agent.clone()).or_else(|| t.owner.clone());
         let reference = t.reference.clone();
         v_flex()
@@ -223,5 +261,23 @@ impl KartaroApp {
             .children(need.map(|why| h_flex().child(badge(why, theme::question_color(), cx))))
             .children(blocked.map(|text| div().text_xs().text_color(muted).line_clamp(2).text_ellipsis().child(text)))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::undo::tests::task;
+
+    #[test]
+    fn only_a_card_that_did_not_start_shows_what_it_waits_for() {
+        let mut t = task();
+        assert_eq!(waits_text(&t), None);
+        (t.waiting, t.waits_on, t.waits_on_plans) = (true, vec!["api#3".into()], vec![2]);
+        for status in Status::ALL {
+            t.status = status;
+            let shown = matches!(status, Status::Backlog | Status::Todo);
+            assert_eq!(waits_text(&t), shown.then(|| "Waits for api#3, plan #2".to_string()), "{status:?}");
+        }
     }
 }

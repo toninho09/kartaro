@@ -10,7 +10,7 @@ use crate::workflow::Workflow;
 use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
 
-const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id \
+const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id, s.acp, s.turn \
      FROM agent_sessions s";
 
 const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
@@ -47,6 +47,8 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
         created_at: r.get(6)?,
         started_at: r.get(7)?,
         running: r.get(9)?,
+        acp: r.get(11)?,
+        turn: r.get(12)?,
     })
 }
 
@@ -60,7 +62,7 @@ fn owner_key(owner: SessionOwner) -> (&'static str, i64) {
     }
 }
 
-fn record_session(tx: &Transaction, id: i64) -> Result<(), Error> {
+pub(super) fn record_session(tx: &Transaction, id: i64) -> Result<(), Error> {
     let (project, task): (i64, Option<i64>) = tx.query_row(
         "SELECT s.project_id, COALESCE(r.task_id, s.task_id) FROM agent_sessions s \
          LEFT JOIN runs r ON r.id = s.run_id WHERE s.id = ?1",
@@ -90,6 +92,16 @@ pub(super) fn author_session(conn: &Connection, task_id: i64) -> Result<Option<A
          ORDER BY s.started_at DESC, s.id DESC LIMIT 1"
     );
     Ok(conn.query_row(&sql, [task_id], session_row).optional()?)
+}
+
+/// The last conversation of the authors of a plan with the CLI `agent` (P-72).
+pub(super) fn plan_session(conn: &Connection, plan_id: i64, agent: &str) -> Result<Option<AgentSession>, Error> {
+    let sql = format!(
+        "SELECT {SESSION_COLUMNS} JOIN runs r ON r.id = s.run_id JOIN tasks t ON t.id = r.task_id \
+         WHERE t.plan_id = ?1 AND r.rule <> 'review' AND s.agent = ?2 AND s.closed = 0 \
+         ORDER BY s.started_at DESC, s.id DESC LIMIT 1"
+    );
+    Ok(conn.query_row(&sql, params![plan_id, agent], session_row).optional()?)
 }
 
 /// Why a card is over its budget (P-55). The count starts again at the last move by the human
@@ -123,6 +135,11 @@ pub(super) fn day_budget(conn: &Connection, project_id: i64, wf: &Workflow) -> R
 }
 
 impl Service {
+    pub(super) fn sessions(&self, tail: &str, params: impl rusqlite::Params) -> Result<Vec<AgentSession>, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!("SELECT {SESSION_COLUMNS} {tail}"))?;
+        Ok(stmt.query_map(params, session_row)?.collect::<Result<_, _>>()?)
+    }
+
     /// The conversation that `owner` can continue. `session` can be empty.
     pub fn last_session(&self, owner: SessionOwner) -> Result<Option<AgentSession>, Error> {
         let (column, id) = owner_key(owner);
@@ -176,7 +193,7 @@ impl Service {
     /// The agent starts again in the same conversation.
     pub(crate) fn resume_session(&mut self, id: i64) -> Result<(), Error> {
         let tx = self.write()?;
-        tx.execute("UPDATE agent_sessions SET started_at = ?1, ended_at = NULL WHERE id = ?2", [now(), id])?;
+        tx.execute("UPDATE agent_sessions SET started_at = ?1, ended_at = NULL, acp = 0 WHERE id = ?2", [now(), id])?;
         record_session(&tx, id)?;
         tx.commit()?;
         Ok(())

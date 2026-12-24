@@ -39,6 +39,18 @@ pub struct AgentSession {
     pub started_at: i64,
     /// Kartaro does not know the end of the process.
     pub running: bool,
+    /// Kartaro talks to the agent with ACP (P-80).
+    pub acp: bool,
+    /// The turn of an ACP agent: `working`, or `idle` when it waits for a message. Else empty.
+    pub turn: String,
+}
+
+impl AgentSession {
+    /// `true` when an agent in `mode` can find this conversation (P-80).
+    pub fn continues_in(&self, mode: RunMode) -> bool {
+        let same = self.acp == (mode == RunMode::Acp);
+        !self.session.is_empty() && (same || crate::acp::shares_conversations(&self.agent))
+    }
 }
 
 /// A CLI creates its conversation at the first prompt. The user can need some time to trust the folder.
@@ -54,6 +66,9 @@ fn selects_session(agent: &str, words: &[&str]) -> bool {
         "codex" => &["resume", "fork"],
         "cursor-agent" => &["--new-session-id", "--resume", "--continue"],
         "gemini" => &["--session-id", "--session-file", "--resume", "-r"],
+        "commandcode" => &["--session", "--resume", "-r", "--continue", "-c", "--no-session", "--fork-session"],
+        "copilot" => &["--session-id", "--resume", "-r", "--continue", "--connect"],
+        "junie" => &["--session-id", "--resume", "--fork-session"],
         _ => return true,
     };
     words.iter().any(|w| flags.contains(&w.split('=').next().unwrap_or(w)))
@@ -63,16 +78,19 @@ fn selects_session(agent: &str, words: &[&str]) -> bool {
 pub(crate) fn argument(agent: &str, command: &str, option: AgentOption) -> Option<&'static str> {
     let runs = command.split(' ').any(|w| w == "run");
     match (option, agent) {
-        (AgentOption::Model, "claude" | "codex" | "agy" | "gemini" | "opencode" | "pi" | "cursor-agent") => {
-            Some("--model")
-        }
+        (
+            AgentOption::Model,
+            "claude" | "codex" | "agy" | "gemini" | "opencode" | "pi" | "cursor-agent" | "commandcode" | "copilot"
+            | "junie",
+        ) => Some("--model"),
         // Cursor CLI has no such argument: `cursor_effort` moves the value into the model.
-        (AgentOption::Effort, "claude" | "agy" | "cursor-agent") => Some("--effort"),
+        (AgentOption::Effort, "claude" | "agy" | "cursor-agent" | "commandcode" | "junie") => Some("--effort"),
+        (AgentOption::Effort, "copilot") => Some("--reasoning-effort"),
         (AgentOption::Effort, "pi") => Some("--thinking"),
         // The terminal of OpenCode has no option for the effort.
         (AgentOption::Effort, "opencode") if runs => Some("--variant"),
         (AgentOption::Effort, "codex") => Some(CODEX_EFFORT),
-        (AgentOption::Profile, "claude" | "agy" | "opencode") => Some("--agent"),
+        (AgentOption::Profile, "claude" | "agy" | "opencode" | "copilot" | "junie") => Some("--agent"),
         _ => None,
     }
 }
@@ -89,6 +107,10 @@ pub fn efforts(agent: &str) -> &'static [&'static str] {
         "pi" => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         "codex" => &["low", "medium", "high", "xhigh", "max"],
         "opencode" => &["minimal", "low", "medium", "high", "xhigh", "max"],
+        // Each model of Command Code accepts some of them.
+        "commandcode" => &["off", "low", "medium", "high", "xhigh", "max"],
+        // Each model accepts some of them.
+        "copilot" | "junie" => &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
         "gemini" => &[],
         _ => &["low", "medium", "high"],
     }
@@ -155,6 +177,8 @@ pub(crate) fn opencode_2(command: &str) -> Result<String, Error> {
         && words.iter().any(|w| matches!(w.as_str(), "--agent" | "--model" | "-m") || w.starts_with("--model="))
     {
         words.insert(1, "mini".into());
+        // `opencode mini` does not have this option, so it asks for permissions (P-79).
+        words.retain(|w| !skips("opencode", w));
     }
     Ok(words.join(" "))
 }
@@ -181,6 +205,59 @@ fn cursor_effort(command: &str) -> Result<String, Error> {
     Ok(words.join(" "))
 }
 
+/// The options that skip the permissions of the CLI (P-79). Kartaro adds the first one. The others
+/// have the same result. Pi has no permissions.
+fn skip_arguments(agent: &str) -> &'static [&'static str] {
+    match agent {
+        "claude" | "agy" => &["--dangerously-skip-permissions"],
+        "codex" => &["--dangerously-bypass-approvals-and-sandbox", "--yolo"],
+        "opencode" => &["--auto"],
+        "gemini" => &["--yolo", "-y"],
+        "cursor-agent" => &["--force", "-f", "--yolo"],
+        "commandcode" => &["--yolo", "--dangerously-skip-permissions"],
+        "copilot" => &["--yolo", "--allow-all"],
+        "junie" => &["--brave"],
+        _ => &[],
+    }
+}
+
+/// `true` when `word` is an option that skips the permissions of the CLI.
+pub(crate) fn skips(agent: &str, word: &str) -> bool {
+    skip_arguments(agent).contains(&word)
+}
+
+/// The command with the option that skips the permissions (P-79). `None`: the command cannot take it.
+pub(crate) fn with_skip(agent: &str, command: &str) -> Option<String> {
+    let argument = skip_arguments(agent).first()?;
+    let mut words: Vec<&str> = command.trim().split(' ').collect();
+    if Path::new(words[0]).file_name()? != agent {
+        return None;
+    }
+    if words.iter().any(|w| skips(agent, w)) {
+        return Some(words.join(" "));
+    }
+    // The CLI stops when the command has one of these options too.
+    let conflicts: &[&str] = match agent {
+        "codex" => &["-a", "--ask-for-approval", "--approve-for-me"],
+        "gemini" => &["--approval-mode"],
+        // The small terminal of OpenCode does not have the option.
+        "opencode" => &["mini"],
+        // Junie has the option only in a terminal.
+        "junie" => &["--task"],
+        _ => &[],
+    };
+    if words.iter().any(|w| conflicts.contains(&w.split('=').next().unwrap_or(w))) {
+        return None;
+    }
+    words.insert(options_start(&words), argument);
+    Some(words.join(" "))
+}
+
+/// The index of the first option. A subcommand has its own options.
+fn options_start(words: &[&str]) -> usize {
+    if words.get(1).is_some_and(|w| matches!(*w, "run" | "exec")) { 2 } else { 1 }
+}
+
 /// The command with `argument` and its quoted value.
 fn with_argument(command: &str, argument: &str, value: &str) -> String {
     let mut words: Vec<&str> = command.split(' ').collect();
@@ -191,8 +268,7 @@ fn with_argument(command: &str, argument: &str, value: &str) -> String {
     } else if let Some(i) = words.iter().position(|w| *w == argument || argument == "--model" && *w == "-m") {
         words.splice(i + 1..words.len().min(i + 2), [value]);
     } else {
-        // The subcommand has its own options.
-        let at = if words.get(1).is_some_and(|w| matches!(*w, "run" | "exec")) { 2 } else { 1 };
+        let at = options_start(&words);
         let new = if argument == CODEX_EFFORT { ["-c", &joined] } else { [argument, value] };
         words.splice(at..at, new);
     }
@@ -212,7 +288,7 @@ fn plain_words<'a>(agent: &str, template: &'a str) -> Option<Vec<&'a str>> {
 fn start_command(agent: &str, template: &str, id: &str) -> Option<String> {
     let argument = match agent {
         // Gemini CLI has this argument since April 2026.
-        "claude" | "pi" | "gemini" => "--session-id",
+        "claude" | "pi" | "gemini" | "copilot" => "--session-id",
         // The help of Cursor CLI does not show this argument.
         "cursor-agent" => "--new-session-id",
         _ => return None,
@@ -227,9 +303,17 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
     let mut words = plain_words(agent, template)?;
     let prompt = words.iter().position(|w| *w == "{prompt}")?;
     match agent {
-        "claude" | "cursor-agent" | "gemini" => drop(words.splice(1..1, ["--resume", id])),
+        "claude" | "cursor-agent" | "gemini" | "commandcode" => drop(words.splice(1..1, ["--resume", id])),
         "pi" => drop(words.splice(1..1, ["--session-id", id])),
         "agy" => drop(words.splice(1..1, ["--conversation", id])),
+        // The value of `--resume` is optional, so it must be in the same word.
+        "copilot" => {
+            let resume = format!("--resume={id}");
+            words.insert(1, &resume);
+            return Some(words.join(" "));
+        }
+        "junie" if mode == RunMode::Headless => drop(words.splice(1..1, ["--session-id", id])),
+        "junie" => drop(words.splice(1..1, ["--resume", "--session-id", id])),
         // Not tested with a real Codex: `codex resume <id> <prompt>` and `codex exec resume <id> <prompt>`.
         "codex" => drop(words.splice(prompt..prompt, ["resume", id])),
         "opencode" if mode == RunMode::Headless => {
@@ -253,7 +337,12 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
 /// OpenCode 2 has no `run -i`. Its small terminal continues a conversation and sends the prompt.
 fn opencode_2_resume(command: &str) -> String {
     let mini = command.replacen(" run -i --session ", " mini --session ", 1);
-    if mini == command { mini } else { mini.replacen("{prompt}", "--prompt {prompt}", 1) }
+    if mini == command {
+        return mini;
+    }
+    // `opencode mini` does not have the option that skips the permissions (P-79).
+    let words: Vec<&str> = mini.split(' ').filter(|w| !skips("opencode", w)).collect();
+    words.join(" ").replacen("{prompt}", "--prompt {prompt}", 1)
 }
 
 /// A random UUID (version 4).
@@ -308,7 +397,7 @@ pub fn prepare(
     resume: bool,
 ) -> Result<String, Error> {
     if resume {
-        let old = svc.last_session(owner)?.filter(|s| !s.session.is_empty());
+        let old = svc.last_session(owner)?.filter(|s| s.continues_in(mode));
         let command = old.as_ref().and_then(|s| continue_command(agent, template, mode, &s.session));
         let (Some(old), Some(command)) = (old, command) else {
             return Err(Error::Invalid("the agent cannot continue its conversation; start over".into()));
@@ -351,7 +440,7 @@ pub(crate) fn measure(svc: &mut Service, stores: &Stores, s: &AgentSession, end:
 fn save(svc: &mut Service, stores: &Stores, s: &AgentSession, end: Option<i64>, ended: bool) -> Result<(), Error> {
     let id = if s.session.is_empty() {
         find_id(svc, stores, s)?
-    } else if stores.exists(&s.agent, &s.session) {
+    } else if s.acp || stores.exists(&s.agent, &s.session) {
         s.session.clone()
     } else {
         String::new()
@@ -382,6 +471,9 @@ pub struct Stores {
     pub agy: PathBuf,
     pub cursor: PathBuf,
     pub gemini: PathBuf,
+    pub commandcode: PathBuf,
+    pub copilot: PathBuf,
+    pub junie: PathBuf,
 }
 
 impl Stores {
@@ -403,6 +495,9 @@ impl Stores {
                 .unwrap_or_else(|| home.join(".cursor"))
                 .join("chats"),
             gemini: var("GEMINI_CLI_HOME").unwrap_or_else(|| home.clone()).join(".gemini/tmp"),
+            commandcode: home.join(".commandcode/projects"),
+            copilot: dir("COPILOT_HOME", ".copilot").join("session-state"),
+            junie: dir("JUNIE_HOME", ".junie").join("sessions"),
         }
     }
 
@@ -410,6 +505,7 @@ impl Stores {
     pub(crate) fn file(&self, agent: &str, id: &str) -> Option<PathBuf> {
         let (root, end) = match agent {
             "claude" => (&self.claude, format!("{id}.jsonl")),
+            "commandcode" => (&self.commandcode, format!("{id}.jsonl")),
             "pi" => (&self.pi, format!("_{id}.jsonl")),
             "codex" => {
                 let end = format!("-{id}.jsonl");
@@ -418,6 +514,8 @@ impl Stores {
             "cursor-agent" => {
                 return entries(&self.cursor).into_iter().map(|d| d.join(id).join("store.db")).find(|f| f.is_file());
             }
+            "copilot" => return Some(self.copilot.join(id).join("events.jsonl")).filter(|f| f.is_file()),
+            "junie" => return Some(self.junie.join(id).join("events.jsonl")).filter(|f| f.is_file()),
             "agy" => return Some(self.agy.join("conversations").join(format!("{id}.db"))).filter(|f| f.is_file()),
             "gemini" => {
                 // The name has only the start of the ID. The first line has all of it.
@@ -432,7 +530,7 @@ impl Stores {
         // One folder for each project.
         entries(root).into_iter().flat_map(|dir| entries(&dir)).find(|f| {
             let name = f.file_name().unwrap_or_default().to_string_lossy();
-            if agent == "claude" { name == end } else { name.ends_with(&end) }
+            if agent == "pi" { name.ends_with(&end) } else { name == end }
         })
     }
 
@@ -461,7 +559,7 @@ impl Stores {
 
     /// The CLIs whose ID comes from `find` have the conversation already.
     fn exists(&self, agent: &str, id: &str) -> bool {
-        !matches!(agent, "claude" | "pi" | "cursor-agent" | "gemini") || self.file(agent, id).is_some()
+        !matches!(agent, "claude" | "pi" | "cursor-agent" | "gemini" | "copilot") || self.file(agent, id).is_some()
     }
 
     /// The conversation that the CLI started in `folder` at `since` or a short time after it.
@@ -472,6 +570,8 @@ impl Stores {
             "opencode" => self.find_opencode(folder, &time).or_log("conversation.find")?,
             "agy" => self.find_agy(folder, &time).or_log("conversation.find")?,
             "codex" => self.find_codex(folder, &time),
+            "commandcode" => self.find_commandcode(folder, &time),
+            "junie" => self.find_junie(folder, &time),
             _ => return None,
         };
         ids.retain(|id| !known.contains(id));
@@ -530,6 +630,34 @@ impl Stores {
             (meta["cwd"].as_str() == folder.to_str()).then(|| meta["id"].as_str().map(str::to_string))?
         };
         files.filter_map(id).collect()
+    }
+
+    /// The first line of a conversation of Command Code has its ID, its folder and its start time.
+    /// The other files of the folder have no such line.
+    fn find_commandcode(&self, folder: &Path, time: &std::ops::RangeInclusive<i64>) -> Vec<String> {
+        let files = entries(&self.commandcode).into_iter().flat_map(|dir| entries(&dir));
+        // A conversation that changed before `time` cannot start in it.
+        let files = files.filter(|f| modified(f).is_some_and(|t| t >= *time.start()));
+        let id = |file: PathBuf| {
+            let meta = first_line(&file).filter(|m| m["type"] == "session")?;
+            let start = meta["timestamp"].as_str()?.parse::<jiff::Timestamp>().ok()?.as_second();
+            let here = meta["cwd"].as_str() == folder.to_str() && time.contains(&start);
+            here.then(|| meta["id"].as_str().map(str::to_string))?
+        };
+        files.filter_map(id).collect()
+    }
+
+    /// Junie has an index with the ID, the folder and the start time of each conversation.
+    fn find_junie(&self, folder: &Path, time: &std::ops::RangeInclusive<i64>) -> Vec<String> {
+        let here = |line: &serde_json::Value| {
+            line["projectDir"].as_str() == folder.to_str()
+                && line["createdAt"].as_i64().is_some_and(|ms| time.contains(&(ms / 1000)))
+        };
+        let index = crate::usage::lines(&self.junie.join("index.jsonl")).filter(here);
+        let mut ids: Vec<String> = index.filter_map(|l| l["sessionId"].as_str().map(str::to_string)).collect();
+        ids.sort();
+        ids.dedup();
+        ids
     }
 }
 

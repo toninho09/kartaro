@@ -14,18 +14,21 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
-    MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step, TaskUpdate,
-    Verdict, WaitEnd, check, parse_priority, plan::MAX_SUMMARY_BYTES, repo,
+    MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step,
+    TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions, parse_priority, plan::MAX_SUMMARY_BYTES, repo,
 };
 use kartaro_core::{gui_client, journal};
 use output::{
-    DecisionOut, DetailOut, FocusOut, MemoryOut, NoteSent, PlanOut, PlanSent, ProjectOut, ProjectsOut, Reply, TaskDone,
-    TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
+    ChatOut, DecisionOut, DetailOut, FocusOut, MemoryOut, NoteSent, PlanOut, PlanSent, ProjectOut, ProjectsOut, Reply,
+    TaskDone, TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
 };
 use rmcp::handler::server::common::schema_for_output;
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolRequestParams, CallToolResponse, JsonObject};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, Implementation, JsonObject, ServerCapabilities, ServerConfig,
+};
 use rmcp::service::RequestContext;
 use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
 use serde::Deserialize;
@@ -36,9 +39,9 @@ mod args;
 
 use args::plan_item;
 pub use args::{
-    AskArgs, CodeArg, CreateArgs, CreateStatusArg, GetPlanArgs, IdArg, ListArgs, LogArgs, MemoryArgs, NextArgs,
-    OptionArg, PlanArgs, PlanTaskArg, QuestionArg, RememberArgs, ReviewArgs, StepArg, UpdateArgs, UpdateStatusArg,
-    VerdictArg, WaitArgs, WaitTasksArgs,
+    AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, GetPlanArgs, IdArg, ListArgs, LogArgs, MemoryArgs,
+    NextArgs, OptionArg, PlanArgs, PlanTaskArg, QuestionArg, RememberArgs, ReviewArgs, StepArg, UpdateArgs,
+    UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
 };
 
 /// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
@@ -65,6 +68,16 @@ pub struct KartaroMcp {
     svc: Arc<Mutex<Service>>,
     /// The projects whose memory this connection got already (P-43).
     remembered: Arc<Mutex<HashSet<i64>>>,
+    chat: Option<Chat>,
+}
+
+/// The conversation of the agent (P-83), with its ID. The server then has the question tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chat {
+    /// The server has only these tools. The agent has the board tools from its own settings.
+    Only(i64),
+    /// The server has these tools and the board tools.
+    Also(i64),
 }
 
 /// The default maximum number of tasks of `list_tasks`.
@@ -124,7 +137,40 @@ impl KartaroMcp {
         let mut svc = Service::open(&db_path)?;
         // Save the folder of the agent as the repo folder of its project, for "Run agent" (A-21).
         svc.remember_repo_path(&cwd)?;
-        Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)), remembered: Arc::default() })
+        Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)), remembered: Arc::default(), chat: None })
+    }
+
+    /// The same server with the question tools of a conversation.
+    pub fn with_chat(self, chat: Option<Chat>) -> KartaroMcp {
+        KartaroMcp { chat, ..self }
+    }
+
+    fn router(&self) -> &'static ToolRouter<KartaroMcp> {
+        match self.chat {
+            None => &schema::ROUTER,
+            Some(Chat::Only(_)) => &schema::CHAT,
+            Some(Chat::Also(_)) => &schema::ALL,
+        }
+    }
+
+    fn chat_id(&self) -> Result<i64, String> {
+        match self.chat {
+            Some(Chat::Only(id) | Chat::Also(id)) => Ok(id),
+            None => Err("error: this server has no conversation".into()),
+        }
+    }
+
+    /// Waits for the answer in the conversation, like `wait`.
+    async fn wait_chat(&self, question: i64, timeout_s: Option<u64>) -> ToolResult<ChatOut> {
+        let (session, limit, path) = (self.chat_id()?, wait_time(timeout_s), self.db_path.clone());
+        let end = tokio::task::spawn_blocking(move || {
+            Service::open(&path).map_err(err)?.wait_for_answer(session, question, limit).map_err(err)
+        })
+        .await
+        .map_err(|e| format!("error: {e}"))??;
+        let text = format::chat_answer(question, &end, limit.unwrap_or_default().as_secs());
+        let data = ChatOut::new(question, &end, &text);
+        Ok(Reply::new(text, data))
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Service) -> Result<T, Error>) -> Result<T, String> {
@@ -328,7 +374,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Get one task with description and comments.",
+        description = "Get one task with description and comments. The argument is `id`, the task reference: {\"id\": \"api#12\"}.",
         output_schema = schema_for_output::<DetailOut>()
     )]
     async fn get_task(&self, Parameters(args): Parameters<IdArg>) -> ToolResult<DetailOut> {
@@ -477,7 +523,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Give the verdict of your code review. Only when Kartaro started you as the reviewer. approve: the human decides next. changes: the task goes back to the author if the project permits it, else it stays in review with your comment.",
+        description = "Give the verdict of your code review. Only when Kartaro started you as the reviewer. approve: the human decides next, or Kartaro merges the task if the project is automatic. changes: the task goes back to the author if the project permits it, else it stays in review with your comment.",
         output_schema = schema_for_output::<TaskReply>()
     )]
     async fn review_task(
@@ -568,6 +614,32 @@ impl KartaroMcp {
     }
 }
 
+/// The tools of a conversation (P-83).
+#[tool_router(router = chat_router, vis = "pub(crate)")]
+impl KartaroMcp {
+    #[tool(
+        description = "Ask the human 1 to 4 questions in this conversation. Use it for all that you need to know to continue. For a decision about a task that must stay on its card, use ask_human. Blocks until the answer or timeout_s. On a timeout, call wait_for_chat_answer.",
+        output_schema = schema_for_output::<ChatOut>()
+    )]
+    async fn ask_in_chat(&self, Parameters(args): Parameters<AskChatArgs>) -> ToolResult<ChatOut> {
+        let session = self.chat_id()?;
+        let questions: Vec<Question> = args.questions.into_iter().map(Question::from).collect();
+        let id = self.with(|svc| {
+            check_questions(&questions)?;
+            svc.ask_question(session, &TalkQuestion::new(questions))
+        })?;
+        self.wait_chat(id, args.timeout_s).await
+    }
+
+    #[tool(
+        description = "Wait for the answer to an ask_in_chat, after a timeout or when your client ended that call.",
+        output_schema = schema_for_output::<ChatOut>()
+    )]
+    async fn wait_for_chat_answer(&self, Parameters(args): Parameters<WaitChatArgs>) -> ToolResult<ChatOut> {
+        self.wait_chat(args.question, args.timeout_s).await
+    }
+}
+
 /// Sends `focus` on the GUI socket `path` and reads the reply line (G-47).
 /// `None` when the GUI is closed, the socket is absent or no card dialog is open.
 fn gui_focus_at(path: &std::path::Path) -> Option<String> {
@@ -577,12 +649,19 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
     }
 }
 
-#[tool_handler(
-    router = schema::ROUTER,
-    name = "kartaro",
-    instructions = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board."
-)]
+/// What the client tells the model about the server.
+const INSTRUCTIONS: &str = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.";
+const CHAT_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When you need an answer from them to continue, call ask_in_chat, and do not end your turn with a question.";
+
+#[tool_handler(router = self.router())]
 impl rmcp::ServerHandler for KartaroMcp {
+    fn get_info(&self) -> ServerConfig {
+        let text = if matches!(self.chat, Some(Chat::Only(_))) { CHAT_INSTRUCTIONS } else { INSTRUCTIONS };
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("kartaro", env!("CARGO_PKG_VERSION")))
+            .with_instructions(text)
+    }
+
     /// Runs a tool and writes the call in the service log (A-29).
     async fn call_tool(
         &self,
@@ -592,7 +671,7 @@ impl rmcp::ServerHandler for KartaroMcp {
         let (tool, target) = (format!("mcp.{}", request.name), call_target(request.arguments.as_ref()));
         let agent = agent_name(&context.peer).unwrap_or_else(|_| "agent".into());
         let start = Instant::now();
-        let result = schema::ROUTER.call(ToolCallContext::new(self, request, context)).await;
+        let result = self.router().call(ToolCallContext::new(self, request, context)).await;
         let failure = match &result {
             Ok(CallToolResponse::Complete(r)) if r.is_error == Some(true) => Some(
                 r.content.iter().filter_map(|c| c.as_text()).map(|t| t.text.as_str()).collect::<Vec<_>>().join(" "),
@@ -623,9 +702,9 @@ fn call_target(args: Option<&JsonObject>) -> (String, String) {
 }
 
 /// Runs the MCP server on stdin/stdout until the client closes it.
-pub fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {
+pub fn serve_stdio(db_path: PathBuf, chat: Option<Chat>) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
-    let server = KartaroMcp::new(db_path, cwd)?;
+    let server = KartaroMcp::new(db_path, cwd)?.with_chat(chat);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let result = rt.block_on(async move {
         let running = server.serve(rmcp::transport::stdio()).await?;

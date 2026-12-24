@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, ClipboardItem, Context, Window, div};
+use gpui::{AnyElement, ClipboardItem, Context, Entity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
@@ -19,8 +19,24 @@ use crate::theme::px;
 
 /// The result text of a registration command that runs.
 const RUNNING: &str = "Running…";
+/// The result text while npm installs an ACP adapter.
+const INSTALLING: &str = "Installing…";
 /// The width of the agent name at the start of a row.
-const NAME_W: f32 = 96.;
+const NAME_W: f32 = 124.;
+/// The width of the column "Skip permissions".
+const SKIP_W: f32 = 108.;
+
+/// The command fields of one CLI.
+pub(in crate::app) struct CommandInputs {
+    bin: String,
+    terminal: Entity<InputState>,
+    acp: Entity<InputState>,
+    headless: Entity<InputState>,
+    /// How to install the ACP adapter, when it is not on the PATH.
+    install: Option<&'static str>,
+    /// The state of "Install" (P-81).
+    install_result: Option<String>,
+}
 
 /// One row of Settings → Agents (G-40).
 pub(in crate::app) struct AgentRow {
@@ -37,10 +53,23 @@ pub(super) fn name_cell(name: impl Into<gpui::SharedString>) -> impl IntoElement
     div().w(px(NAME_W)).flex_none().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(name.into())
 }
 
+impl AgentRow {
+    pub(in crate::app) fn name(&self) -> &str {
+        self.target.name
+    }
+
+    /// The CLI is on the PATH and has the tools of the board.
+    pub(in crate::app) fn connected(&self) -> bool {
+        self.path.is_some() && matches!(self.state, ConnectState::Connected)
+    }
+}
+
 impl KartaroApp {
-    pub(super) fn render_agents_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// One line for each agent CLI, with "Connect" or "Copy command" (G-40). `installed`: only the
+    /// CLIs on the PATH.
+    pub(in crate::app) fn connect_rows(&self, installed: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut connect_rows = Vec::new();
-        for (i, row) in self.agents.iter().enumerate() {
+        for (i, row) in self.agents.iter().enumerate().filter(|(_, r)| !installed || r.path.is_some()) {
             let found = row.path.is_some();
             let state_color = match row.state {
                 ConnectState::Connected => theme::status_color(Status::Done, cx),
@@ -85,6 +114,11 @@ impl KartaroApp {
                     .into_any_element(),
             );
         }
+        connect_rows
+    }
+
+    pub(super) fn render_agents_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut connect_rows = self.connect_rows(false, cx);
         if connect_rows.is_empty() {
             connect_rows.push(hint("Looking for the agent CLIs…", cx));
         }
@@ -129,20 +163,33 @@ impl KartaroApp {
                 .gap_2()
                 .child(div().w(px(NAME_W)).flex_none())
                 .child(column("In a terminal and in Kartaro"))
+                .child(column("Conversation (ACP)"))
                 .child(column("Headless"))
+                .child(div().w(px(SKIP_W)).flex_none().text_xs().text_color(muted).child("Skip permissions"))
                 .child(div().w(buttons_w).flex_none()),
         );
-        for (i, (bin, terminal, headless)) in self.command_inputs.iter().enumerate() {
+        for (i, inputs) in self.command_inputs.iter().enumerate() {
+            let CommandInputs { bin, terminal, acp, headless, .. } = inputs;
             let bin = bin.clone();
             let show_bin = bin.clone();
             let show = Checkbox::new(("show-agent", i))
                 .label(bin.clone())
-                .checked(!self.config.hidden_agents.contains(&bin))
+                .checked(self.config.shows_agent(&bin))
                 .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                     this.config.show_agent(&show_bin, *checked);
                     this.save_config(cx);
                     cx.notify();
                 }));
+            let skip_bin = bin.clone();
+            let skip = self.config.can_skip_permissions(&bin).then(|| {
+                Checkbox::new(("skip-permissions", i)).checked(self.config.skip_permissions.contains(&bin)).on_click(
+                    cx.listener(move |this, checked: &bool, _, cx| {
+                        this.config.set_skip_permissions(&skip_bin, *checked);
+                        this.save_config(cx);
+                        cx.notify();
+                    }),
+                )
+            });
             commands =
                 commands.child(
                     h_flex()
@@ -150,7 +197,9 @@ impl KartaroApp {
                         .items_center()
                         .child(div().w(px(NAME_W)).flex_none().child(show))
                         .child(div().flex_1().min_w_0().child(Input::new(terminal)))
+                        .child(div().flex_1().min_w_0().child(Input::new(acp)))
                         .child(div().flex_1().min_w_0().child(Input::new(headless)))
+                        .child(div().w(px(SKIP_W)).flex_none().children(skip))
                         .child(
                             h_flex()
                                 .w(buttons_w)
@@ -185,6 +234,10 @@ impl KartaroApp {
                 Some(v_flex()
                     .child(hint(
                         "The commands of \"Run agent\". {prompt} becomes the prompt of the agent. {agent}, {model} and {effort} become the selected options. An empty field uses the default. Clear a checkbox to hide the agent in the menus and the commands.",
+                        cx,
+                    ))
+                    .child(hint(
+                        "\"Skip permissions\": the agent changes files and runs all commands without a question, in all the projects. Select it only for an agent that you trust.",
                         cx,
                     ))
                     .child(commands)
@@ -267,18 +320,25 @@ impl KartaroApp {
         ])
     }
 
+    /// One button for each of `agents` (binary and name). A click selects the default agent.
+    pub(in crate::app) fn default_agent_buttons(
+        &self,
+        agents: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let current = self.config.default_agent();
+        h_flex().gap_1().flex_wrap().children(agents.into_iter().enumerate().map(|(i, (bin, name))| {
+            choice(("default-agent", i), name, bin == current).on_click(cx.listener(move |this, _, _, cx| {
+                this.config.default_agent = bin.clone();
+                this.save_config(cx);
+                cx.notify();
+            }))
+        }))
+    }
+
     /// The agent, and the options of each CLI, when the user selects nothing else (P-44).
     fn defaults_group(&self, cx: &mut Context<Self>) -> AnyElement {
-        let current = self.config.default_agent();
-        let agents = h_flex().gap_1().flex_wrap().children(self.config.run_agents().into_iter().enumerate().map(
-            |(i, (bin, name))| {
-                choice(("default-agent", i), name, bin == current).on_click(cx.listener(move |this, _, _, cx| {
-                    this.config.default_agent = bin.clone();
-                    this.save_config(cx);
-                    cx.notify();
-                }))
-            },
-        ));
+        let agents = self.default_agent_buttons(self.config.visible_agents(), cx);
         let mut items = vec![
             super::setting_block(
                 "Default agent",
@@ -293,7 +353,7 @@ impl KartaroApp {
             ),
         ];
         for (bin, picker) in &self.default_pickers {
-            if self.config.hidden_agents.contains(bin) {
+            if !self.config.shows_agent(bin) {
                 continue;
             }
             let d = self.config.agent_defaults.get(bin).cloned().unwrap_or_default();
@@ -302,16 +362,15 @@ impl KartaroApp {
             let takes = [AgentOption::Profile, AgentOption::Model, AgentOption::Effort]
                 .into_iter()
                 .any(|o| self.config.takes(bin, o, None));
-            items.push(
-                h_flex()
-                    .gap_2()
-                    .py_1p5()
-                    .child(name_cell(self.agent_label(bin)))
-                    .child(div().flex_1().min_w_0().when(takes, |d| d.child(picker.clone())).when(!takes, |d| {
-                        d.child(hint("Write {agent}, {model} or {effort} in its command to select them.", cx))
-                    }))
-                    .into_any_element(),
-            );
+            let row = h_flex()
+                .gap_2()
+                .py_1p5()
+                .child(name_cell(self.agent_label(bin)))
+                .child(div().flex_1().min_w_0().when(takes, |d| d.child(picker.clone())).when(!takes, |d| {
+                    d.child(hint("Write {agent}, {model} or {effort} in its command to select them.", cx))
+                }))
+                .children(self.acp_default(bin, cx));
+            items.push(v_flex().child(row).children(self.acp_install(bin, cx)).into_any_element());
         }
         if !self.config.custom_agent.is_empty() {
             let save = Button::new("save-custom-models").label("Save").outline().small();
@@ -322,6 +381,106 @@ impl KartaroApp {
             items.push(setting_row(format!("Models of {}", self.config.custom_agent), Some(text), field, cx));
         }
         rows(items, cx)
+    }
+
+    /// "Use ACP" of a CLI: it opens in a conversation when a stage has no mode of its own (P-80).
+    fn acp_default(&self, bin: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.config.can_talk(bin) {
+            return None;
+        }
+        let key = bin.to_string();
+        let on = self.config.wants_acp(bin);
+        let check = Checkbox::new(gpui::ElementId::Name(format!("acp-default-{bin}").into()))
+            .label("Use ACP")
+            .checked(on)
+            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                this.config.agent_defaults.entry(key.clone()).or_default().acp = *on;
+                this.clean_defaults(&key);
+                this.save_config(cx);
+                cx.notify();
+            }));
+        Some(div().flex_none().child(check).into_any_element())
+    }
+
+    /// The missing ACP adapter of an installed CLI: the command, "Copy command" and "Install" (P-81).
+    fn acp_install(&self, bin: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let i = self.command_inputs.iter().position(|c| c.bin == bin)?;
+        let command = self.command_inputs[i].install?;
+        if !self.agents.iter().any(|r| r.target.bin == bin && r.path.is_some()) {
+            return None;
+        }
+        let result = self.command_inputs[i].install_result.clone();
+        let running = result.as_deref() == Some(INSTALLING);
+        let copy = Button::new(("copy-acp-install", i)).label("Copy command").ghost().small();
+        let copy = copy.on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
+            this.notice("Copied the command", cx);
+        }));
+        let install = Button::new(("acp-install", i)).label("Install").outline().small().disabled(running);
+        let install = install.on_click(cx.listener(move |this, _, _, cx| this.install_adapter(i, cx)));
+        let muted = cx.theme().muted_foreground;
+        let text = v_flex()
+            .flex_1()
+            .min_w_0()
+            .text_xs()
+            .child(
+                div()
+                    .text_color(muted)
+                    .child("ACP needs one more program. The agent opens in a terminal until you install it:"),
+            )
+            .child(div().font_family(cx.theme().mono_font_family.clone()).child(command))
+            .children(result.map(|r| div().child(r)));
+        Some(
+            h_flex()
+                .gap_2()
+                .pb_2()
+                .items_center()
+                .child(div().w(px(NAME_W)).flex_none())
+                .child(text)
+                .child(copy)
+                .child(install)
+                .into_any_element(),
+        )
+    }
+
+    /// Installs the ACP adapter of the CLI at `index` in the background and shows the result (P-81).
+    fn install_adapter(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.command_inputs.get_mut(index) else { return };
+        if row.install_result.as_deref() == Some(INSTALLING) {
+            return;
+        }
+        row.install_result = Some(INSTALLING.into());
+        let bin = row.bin.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let job = bin.clone();
+            let result = cx
+                .background_spawn(async move {
+                    let path = kartaro_core::platform::login_shell_path();
+                    connect::install_adapter(&job, path)?;
+                    let command = config::default_command(&job, RunMode::Acp);
+                    let program = command.split(' ').next().unwrap_or_default();
+                    match connect::find_on_path(program, path) {
+                        Some(_) => Ok(()),
+                        None => Err(format!("npm installed {program}, but its folder is not on the PATH")),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // The list can be new when Settings opened again.
+                let Some(row) = this.command_inputs.iter_mut().find(|c| c.bin == bin) else { return };
+                match result {
+                    Ok(()) => {
+                        (row.install, row.install_result) = (None, None);
+                        this.config.missing_adapters.retain(|b| *b != bin);
+                        this.notice(format!("Installed ACP for {bin}"), cx);
+                    }
+                    Err(e) => row.install_result = Some(format!("Failed: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn save_defaults(&mut self, choice: &AgentChoice, cx: &mut Context<Self>) {
@@ -356,20 +515,38 @@ impl KartaroApp {
             let placeholder = config::default_command(bin, mode);
             let text = self.config.agent_commands.get(bin).map(|c| match mode {
                 RunMode::Terminal | RunMode::Kartaro => c.terminal.clone(),
+                RunMode::Acp => c.acp.clone(),
                 RunMode::Headless => c.headless.clone(),
             });
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             input.update(cx, |s, cx| s.set_value(text.unwrap_or_default(), window, cx));
             input
         };
+        // The install continues when Settings opens again.
+        let installing: Vec<String> = self
+            .command_inputs
+            .iter()
+            .filter(|c| c.install_result.as_deref() == Some(INSTALLING))
+            .map(|c| c.bin.clone())
+            .collect();
         self.command_inputs = self
             .config
             .all_agents()
             .into_iter()
             .map(|(bin, _)| {
-                let (terminal, headless) =
-                    (field(&bin, RunMode::Terminal, window, cx), field(&bin, RunMode::Headless, window, cx));
-                (bin, terminal, headless)
+                let command = self.config.command_for(&bin, RunMode::Acp);
+                let program = command.split(' ').next().unwrap_or_default();
+                let missing = connect::find_on_path(program, kartaro_core::platform::login_shell_path()).is_none();
+                CommandInputs {
+                    terminal: field(&bin, RunMode::Terminal, window, cx),
+                    acp: field(&bin, RunMode::Acp, window, cx),
+                    headless: field(&bin, RunMode::Headless, window, cx),
+                    // A command of the user can have a different program.
+                    install: kartaro_core::acp::install_hint(&bin)
+                        .filter(|_| missing && command == config::default_command(&bin, RunMode::Acp)),
+                    install_result: installing.contains(&bin).then(|| INSTALLING.into()),
+                    bin,
+                }
             })
             .collect();
         self.default_pickers.clear();
@@ -403,9 +580,10 @@ impl KartaroApp {
 
     /// Saves the "Run agent" commands of the CLI at `index` in `config.toml` (G-86).
     fn save_agent_command(&mut self, index: usize, bin: &str, cx: &mut Context<Self>) {
-        let Some((_, terminal, headless)) = self.command_inputs.get(index) else { return };
+        let Some(CommandInputs { terminal, acp, headless, .. }) = self.command_inputs.get(index) else { return };
         let commands = AgentCommands {
             terminal: terminal.read(cx).value().trim().to_string(),
+            acp: acp.read(cx).value().trim().to_string(),
             headless: headless.read(cx).value().trim().to_string(),
         };
         if commands == AgentCommands::default() {
@@ -424,7 +602,8 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Reads the PATH and the state of the agent CLIs of "Connect" for Settings → Agents (G-40).
+    /// Reads the PATH and the state of the agent CLIs of "Connect" for Settings → Agents (G-40),
+    /// the empty state and the menus (P-74).
     /// The reads run in the background, because the login shell can take one second or more.
     pub(in crate::app) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
         let exe = connect::kartaro_exe().ok();
@@ -454,6 +633,7 @@ impl KartaroApp {
                     })
                     .collect();
                 this.agents = rows;
+                this.config.find_agents(kartaro_core::platform::login_shell_path());
                 cx.notify();
             });
         })
@@ -490,6 +670,10 @@ impl KartaroApp {
                 if let Some(row) = this.agents.iter_mut().find(|r| r.target.bin == target.bin) {
                     row.state = connect::state(&target);
                     row.result = Some(result);
+                    // A connected agent shows in the menus (G-156).
+                    if row.connected() {
+                        this.config.unconnected_agents.retain(|b| b != target.bin);
+                    }
                 }
                 cx.notify();
             });

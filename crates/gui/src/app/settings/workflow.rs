@@ -13,12 +13,14 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{
-    Actor, AgentChoice, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow, merge,
+    Actor, AgentChoice, Autonomy, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow,
+    merge,
 };
 
 use super::budget::Limit;
 use super::workflow_flow::{stage_icon, stage_name};
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
+use crate::app::autonomy::{autonomy_cards, autonomy_name};
 use crate::app::merge::option_menu;
 use crate::app::{AgentMenu, AgentPicked, AgentPicker, KartaroApp};
 use crate::theme;
@@ -47,6 +49,8 @@ pub(in crate::app) struct WorkflowForm {
     pub(super) limits: [Entity<InputState>; 5],
     /// The rule to turn on and the number of its cards. The user must confirm it.
     confirm: Option<(RuleKind, usize)>,
+    /// The preset and the number of cards that it starts (P-84). The user must confirm it.
+    setup: Option<(Autonomy, usize)>,
 }
 
 impl WorkflowForm {
@@ -69,6 +73,7 @@ impl WorkflowForm {
             route_picker: AgentPicker::new(AgentMenu::Agents, window, cx),
             route_cards: Vec::new(),
             confirm: None,
+            setup: None,
             limits: Limit::ALL.map(|limit| {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder("No limit"));
                 cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| match event {
@@ -85,6 +90,16 @@ impl WorkflowForm {
 
 fn index(kind: RuleKind) -> usize {
     RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
+}
+
+/// The name of the mode of a stage. `None`: the default of the agent.
+pub(super) fn mode_name(mode: Option<RunMode>) -> &'static str {
+    match mode {
+        None => "Default",
+        Some(RunMode::Acp) => "Conversation",
+        Some(RunMode::Headless) => "Headless",
+        Some(_) => "Terminal",
+    }
 }
 
 impl KartaroApp {
@@ -105,6 +120,7 @@ impl KartaroApp {
         let form = &mut self.workflow_form;
         form.branches = repo.map(|repo| merge::targets(&repo)).unwrap_or_default();
         form.confirm = None;
+        form.setup = None;
         for kind in RuleKind::ALL {
             let value = self.workflow_form.saved.rule(kind).prompt.clone();
             self.set_rule_prompt(kind, value, window, cx);
@@ -175,6 +191,115 @@ impl KartaroApp {
         self.change_workflow(|wf| wf.rule_mut(kind).enabled = on, cx);
     }
 
+    /// Selects a preset (P-84). When cards are ready, the user confirms first.
+    fn pick_autonomy(&mut self, mode: Autonomy, _: &mut Window, cx: &mut Context<Self>) {
+        self.workflow_form.confirm = None;
+        self.workflow_form.setup = None;
+        let Some(p) = self.edited_project() else { return };
+        let (key, saved) = (p.key.clone(), &self.workflow_form.saved);
+        if saved.autonomy(p.agents_can_finish) == Some(mode) {
+            return cx.notify();
+        }
+        // A stage that is on started its cards already.
+        let count = RuleKind::ALL
+            .into_iter()
+            .filter(|kind| mode != Autonomy::Off && !saved.rule(*kind).enabled)
+            .try_fold(0, |sum, kind| self.svc.count_rule_cards(&key, kind).map(|n| sum + n));
+        match count {
+            Ok(0) => self.save_autonomy(mode, cx),
+            Ok(count) => {
+                self.workflow_form.setup = Some((mode, count));
+                cx.notify();
+            }
+            Err(e) => self.error(e.to_string(), cx),
+        }
+    }
+
+    fn save_autonomy(&mut self, mode: Autonomy, cx: &mut Context<Self>) {
+        self.workflow_form.setup = None;
+        let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
+        let setup = self.config.autonomy_setup(mode, &self.workflow_form.saved.work.choice);
+        if self.write(cx, |svc| svc.set_autonomy(&Actor::Human, &key, &setup)) {
+            self.notice(format!("Autonomy: {}", autonomy_name(mode)), cx);
+        }
+        self.reload_workflow();
+        cx.notify();
+    }
+
+    /// The presets, the question before agents start, and the note about the permissions.
+    fn autonomy_group(&self, agents_can_finish: bool, cx: &mut Context<Self>) -> AnyElement {
+        let form = &self.workflow_form;
+        let current = form.saved.autonomy(agents_can_finish);
+        let text = match current {
+            None => "Custom: you changed the settings below. A preset keeps your agents, prompts and budgets.",
+            Some(_) => "A preset changes the settings below. It keeps your agents, prompts and budgets.",
+        };
+        let mut group =
+            v_flex().gap_2().child(autonomy_cards(current, false, Self::pick_autonomy, cx)).child(hint(text, cx));
+        if let Some((mode, count)) = form.setup {
+            let confirm = Button::new("setup-confirm").label("Turn on").primary().small();
+            let cancel = Button::new("setup-cancel").label("Cancel").ghost().small();
+            let buttons = h_flex()
+                .gap_2()
+                .child(confirm.on_click(cx.listener(move |this, _, _, cx| this.save_autonomy(mode, cx))))
+                .child(cancel.on_click(cx.listener(|this, _, _, cx| {
+                    this.workflow_form.setup = None;
+                    cx.notify();
+                })));
+            let accent = theme::hex(theme::ACCENT);
+            group = group.child(banner(Icon::new(Lucide::Rocket), ready_text(count), buttons, accent));
+        }
+        if current == Some(Autonomy::Automatic) {
+            let (can, cannot) = self.asking_agents(&form.saved);
+            if !can.is_empty() || !cannot.is_empty() {
+                let names = self.agent_names(&[can.clone(), cannot].concat());
+                let text = format!("{names} can stop to ask for permissions, and the card then waits for you.");
+                let button = (!can.is_empty()).then(|| {
+                    let label = format!("Skip permissions of {}", self.agent_names(&can));
+                    let button = Button::new("autonomy-skip").label(label).outline().small();
+                    button
+                        .tooltip("They run all commands with no question, in all the projects")
+                        .on_click(cx.listener(move |this, _, _, cx| this.skip_permissions_of(&can, cx)))
+                });
+                let buttons = h_flex().children(button);
+                group = group.child(banner(IconName::TriangleAlert.into(), text, buttons, theme::question_color()));
+            }
+        }
+        group.into_any_element()
+    }
+
+    /// The note of a headless stage. Kartaro can propose a command for some CLIs (P-75). An agent that
+    /// skips the permissions needs no note (P-79).
+    fn permissions_banner(&self, kind: RuleKind, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let wf = &self.workflow_form.saved;
+        let agent = self.config.resolve(wf.rule(wf.agent_rule(kind)).choice.clone(), RunMode::Headless).agent;
+        if self.config.skips_permissions(&agent, RunMode::Headless) {
+            return None;
+        }
+        let mut text = "A headless agent cannot ask for permissions. Its command must permit file changes.".to_string();
+        if self.config.can_skip_permissions(&agent) {
+            text += " If you trust it, select \"Skip permissions\" in Agents settings.";
+        }
+        let mut buttons = h_flex().gap_2();
+        if self.config.proposed_headless(&agent).is_some() {
+            text += &format!(
+                " Kartaro can permit file changes, all git commands and its own tools for {}, in all the projects.",
+                self.agent_label(&agent)
+            );
+            buttons = buttons.child(Button::new("permit-headless").label("Permit").outline().small().on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.config.permit_headless(&agent);
+                    this.save_config(cx);
+                    this.refresh_command_inputs(window, cx);
+                    cx.notify();
+                }),
+            ));
+        }
+        let open = Button::new("open-agents").label("Open Agents settings").ghost().small();
+        let open = open.on_click(cx.listener(|this, _, window, cx| this.open_settings_agents(window, cx)));
+        Some(banner(IconName::TriangleAlert.into(), text, buttons.child(open), theme::question_color()))
+    }
+
     /// Empties the fields of a new route.
     fn clear_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut agent = self.workflow_form.saved.work.choice.agent.clone();
@@ -197,10 +322,12 @@ impl KartaroApp {
         }
     }
 
-    /// The labels and the values of a menu of agents. `current` stays in the list when it is hidden.
+    /// The labels and the values of a menu of agents. `current` stays in the list when it is hidden
+    /// or not installed.
     pub(in crate::app) fn agent_options(&self, current: &str) -> Vec<(String, String)> {
+        let shown = self.config.run_agents();
         let mut agents = self.config.all_agents();
-        agents.retain(|(bin, _)| bin == current || !self.config.hidden_agents.contains(bin));
+        agents.retain(|agent| agent.0 == current || shown.contains(agent));
         if !current.is_empty() && !agents.iter().any(|(bin, _)| bin == current) {
             agents.push((current.to_string(), current.to_string()));
         }
@@ -332,9 +459,7 @@ impl KartaroApp {
             RuleKind::Changes => {
                 "Starts when a card goes from Review back to Todo. Reads the comments and changes the code."
             }
-            RuleKind::Review => {
-                "Starts when a card goes to Review. Reads the code and writes a comment. You approve the card."
-            }
+            RuleKind::Review => "Starts when a card goes to Review. Reads the code and writes a comment.",
         };
         let mut items = Vec::new();
 
@@ -350,9 +475,33 @@ impl KartaroApp {
             items.push(setting_row("Continue the conversation", Some(text), switch, cx));
         }
 
+        if kind == RuleKind::Review {
+            let switch = Switch::new("auto-approve").checked(self.workflow_form.saved.auto_approve).on_click(
+                cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.change_workflow(|wf| wf.auto_approve = on, cx);
+                }),
+            );
+            let text = "When the reviewer approves, Kartaro merges the card into the base branch and moves it to Done. \
+                        It does not push. Off: you approve.";
+            items.push(setting_row("Approve automatically", Some(text), switch, cx));
+        }
+
+        if kind == RuleKind::Work {
+            let switch = Switch::new("plan-same-agent").checked(self.workflow_form.saved.plan_same_agent).on_click(
+                cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.change_workflow(|wf| wf.plan_same_agent = on, cx);
+                }),
+            );
+            let text = "The first value for a new plan. You can change it when you create the cards. \
+                        One agent does the cards one at a time, in one conversation.";
+            items.push(setting_row("Same agent for the cards of a plan", Some(text), switch, cx));
+        }
+
         // The changes have no agent of their own when they continue the conversation (P-63).
         if self.workflow_form.saved.agent_rule(kind) == kind {
-            let mode = if rule.headless { RunMode::Headless } else { RunMode::Kartaro };
+            let mode = self.config.run_mode(&rule.choice, rule.mode);
             let project = self.edited_project().map(|p| p.key.clone());
             let picker = &self.workflow_form.stage_picker;
             picker.update(cx, |p, cx| p.sync(&rule.choice, Some(mode), project.as_deref(), cx));
@@ -361,18 +510,24 @@ impl KartaroApp {
             items.push(setting_block("Agent", Some(agent_text), picker.clone(), cx));
         }
 
-        let modes = [("Terminal", Lucide::SquareTerminal, false), ("Headless", Lucide::FileText, true)];
-        let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (label, icon, headless))| {
-            choice(("rule-mode", n), label, rule.headless == headless).icon(Icon::new(icon)).on_click(cx.listener(
+        let modes = [
+            (Lucide::Settings2, None),
+            (Lucide::SquareTerminal, Some(RunMode::Kartaro)),
+            (Lucide::MessageSquare, Some(RunMode::Acp)),
+            (Lucide::FileText, Some(RunMode::Headless)),
+        ];
+        let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (icon, mode))| {
+            choice(("rule-mode", n), mode_name(mode), rule.mode == mode).icon(Icon::new(icon)).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    this.change_workflow(|wf| wf.rule_mut(kind).headless = headless, cx);
+                    this.change_workflow(|wf| wf.rule_mut(kind).mode = mode, cx);
                 },
             ))
         }));
-        let where_text = if rule.headless {
-            "No window. The output goes to a log file."
-        } else {
-            "A terminal in Kartaro. You can talk to the agent."
+        let where_text = match rule.mode {
+            None => "The default of the agent, from Agents settings: a terminal or a conversation.",
+            Some(RunMode::Headless) => "No window. The output goes to a log file.",
+            Some(RunMode::Acp) => "A conversation in Kartaro (ACP). You answer the permission requests there.",
+            Some(_) => "A terminal in Kartaro. You can talk to the agent.",
         };
         items.push(setting_block("Opens in", Some(where_text), mode, cx));
 
@@ -409,14 +564,11 @@ impl KartaroApp {
             prompt = prompt.child(Textarea::new(&self.workflow_form.prompts[i])).child(
                 h_flex()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("{ref} is the card. Empty = the text of Settings → Prompts."),
-                    )
+                    .child(div().flex_1().min_w_0().text_xs().text_color(cx.theme().muted_foreground).child(
+                        "{ref} is the card. {project_instructions} is the instructions from the Project \
+                                 page; it disappears when they are empty. {moves} is the moves that the agent can do with the \
+                                 settings of the project. Empty = the text of Settings → Prompts.",
+                    ))
                     .child(save),
             );
         }
@@ -424,7 +576,6 @@ impl KartaroApp {
 
         let accent = theme::hex(theme::ACCENT);
         let confirm = self.workflow_form.confirm.filter(|(k, _)| *k == kind).map(|(_, count)| {
-            let cards = if count == 1 { "1 card is".to_string() } else { format!("{count} cards are") };
             let buttons = h_flex()
                 .gap_2()
                 .child(Button::new("rule-confirm").label("Turn on").primary().small().on_click(cx.listener(
@@ -439,17 +590,9 @@ impl KartaroApp {
                         cx.notify();
                     },
                 )));
-            banner(Icon::new(stage_icon(kind)), format!("{cards} ready and will start agents now."), buttons, accent)
+            banner(Icon::new(stage_icon(kind)), ready_text(count), buttons, accent)
         });
-        let permissions = rule.headless.then(|| {
-            let button = Button::new("open-agents").label("Open Agents settings").outline().small();
-            banner(
-                IconName::TriangleAlert.into(),
-                "A headless agent cannot ask for permissions. Its command must permit file changes.".into(),
-                button.on_click(cx.listener(|this, _, window, cx| this.open_settings_agents(window, cx))),
-                theme::question_color(),
-            )
-        });
+        let permissions = (rule.mode == Some(RunMode::Headless)).then(|| self.permissions_banner(kind, cx)).flatten();
 
         let t = cx.theme();
         v_flex()
@@ -515,7 +658,7 @@ impl KartaroApp {
                 "Worktrees",
                 Lucide::GitBranch,
                 Concurrency::Worktree,
-                "Each card has its own folder and branch. You merge it when you approve.",
+                "Each card has its own folder and branch. It merges when the card is approved.",
             ),
         ];
         h_flex()
@@ -604,10 +747,11 @@ impl KartaroApp {
             groups.push(banner(
                 IconName::Folder.into(),
                 "Agents need the folder of the repository.".into(),
-                button.on_click(cx.listener(|this, _, _, cx| this.pick_repo_folder(cx))),
+                button.on_click(cx.listener(|this, _, window, cx| this.pick_repo_folder(window, cx))),
                 theme::question_color(),
             ));
         }
+        groups.push(self.autonomy_group(p.agents_can_finish, cx));
         groups.push(self.flow_diagram(&p.key, cx));
         groups.push(self.stage_panel(cx));
         groups.push(self.routes_group(cx));
@@ -677,6 +821,12 @@ impl KartaroApp {
         groups.push(settings_group(Icon::new(Lucide::Gauge), "Limits", limits, cx));
         page(groups)
     }
+}
+
+/// The question before a change that starts agents.
+fn ready_text(count: usize) -> String {
+    let cards = if count == 1 { "1 card is".to_string() } else { format!("{count} cards are") };
+    format!("{cards} ready and will start agents now.")
 }
 
 /// One number of the limits.

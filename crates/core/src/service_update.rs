@@ -270,7 +270,9 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
             let mut moved = task.clone();
             if let Some(ids) = &dep_ids {
                 moved.waits_on = open_refs(tx, ids)?;
-                moved.waiting = !moved.waits_on.is_empty() || moved.children.0 < moved.children.1;
+                moved.waiting = !moved.waits_on.is_empty()
+                    || !moved.waits_on_plans.is_empty()
+                    || moved.children.0 < moved.children.1;
             }
             check_agent_move(tx, &moved, me, status)?;
         }
@@ -289,6 +291,15 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     {
         // Other agents may comment, but not edit a claimed task.
         return Err(Error::Forbidden(format!("{} belongs to {o}", task.reference)));
+    } else if let Actor::Agent(me) = actor
+        && task.owner.is_none()
+        && task.status == Status::Doing
+        && !task.human
+        && up.status == Some(Status::Doing)
+    {
+        // An agent takes an unowned task in `doing` with an explicit write of `doing`. The task
+        // does not move: no change of status, `status_at` or position.
+        owner = Some(me.clone());
     }
 
     // An agent move to `review` needs new code (M-21) and, in a project with a check command, a
@@ -381,6 +392,12 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     }
     let mut changes: Vec<(&str, String, String)> = Vec::new();
     if let Some(CodeChange::Round(snap)) = &up.code {
+        if snap.branch.is_some()
+            && let Some(id) = service_workflow::same_agent_plan(tx, task.id)?
+            && service_merge::plan_branch(tx, id)?.is_some()
+        {
+            return Err(Error::Invalid("send code with commits: the branch has all the cards of the plan".into()));
+        }
         let round = insert_round(tx, task.id, actor, snap, ts)?;
         changes.push(("code", String::new(), format!("round {round}")));
     }

@@ -62,6 +62,8 @@ pub struct Merged {
     pub target: String,
     /// The new commit, or the commit of the target when it already had the code.
     pub commit: String,
+    /// `true` when this merge made a new commit.
+    pub new_commit: bool,
     pub kind: MergeKind,
     pub check: MergeCheck,
 }
@@ -180,14 +182,10 @@ pub fn preview(repo: &Path, branch: &str, target: &str) -> Result<Preview, Error
     p.merged = p.conflicts.is_empty() && target_tree.trim() == p.tree;
     let count = run(repo, &["rev-list", "--count", &format!("{}..{}", p.target_commit, p.branch_commit)])?;
     p.commits = count.trim().parse().unwrap_or(0);
-    let stat = run(repo, &["diff", "--numstat", &format!("{}...{}", p.target_commit, p.branch_commit)])?;
-    for line in stat.lines() {
-        // A binary file has "-" for its counts.
-        let mut counts = line.split('\t').map(|n| n.parse::<usize>().unwrap_or(0));
-        p.files += 1;
-        p.added += counts.next().unwrap_or(0);
-        p.removed += counts.next().unwrap_or(0);
-    }
+    let (files, added, removed) = diff_counts(repo, &[&format!("{}...{}", p.target_commit, p.branch_commit)])?;
+    p.files = files;
+    p.added = added;
+    p.removed = removed;
     Ok(p)
 }
 
@@ -227,12 +225,13 @@ pub(crate) fn prepare(
     message: &str,
 ) -> Result<Prepared, Error> {
     let p = preview(repo, branch, target)?;
-    let done = |commit: String, same_code: bool| Prepared {
+    let done = |commit: String, same_code: bool, new_commit: bool| Prepared {
         merged: Merged {
             branch: branch.into(),
             branch_commit: p.branch_commit.clone(),
             target: target.into(),
             commit,
+            new_commit,
             kind,
             check: MergeCheck::None,
         },
@@ -240,7 +239,7 @@ pub(crate) fn prepare(
         same_code,
     };
     if p.merged {
-        return Ok(done(p.target_commit.clone(), false));
+        return Ok(done(p.target_commit.clone(), false, false));
     }
     if !p.conflicts.is_empty() {
         return Err(Error::Invalid(format!("{branch} has a conflict with {target}")));
@@ -255,7 +254,38 @@ pub(crate) fn prepare(
     args.extend(["-m", message.trim()]);
     let commit = run(repo, &args)?.trim().to_string();
     let branch_tree = run(repo, &["rev-parse", &format!("{}^{{tree}}", p.branch_commit)])?;
-    Ok(done(commit, branch_tree.trim() == p.tree))
+    Ok(done(commit, branch_tree.trim() == p.tree, true))
+}
+
+/// The count of files and of added and removed lines in `git diff --numstat <args>`.
+pub(crate) fn diff_counts(repo: &Path, args: &[&str]) -> Result<(usize, usize, usize), Error> {
+    let stat = run(repo, &[&["diff", "--numstat"], args].concat())?;
+    let mut counts = (0, 0, 0);
+    for line in stat.lines() {
+        // A binary file has "-" for its counts.
+        let mut nums = line.split('\t').map(|n| n.parse::<usize>().unwrap_or(0));
+        counts.0 += 1;
+        counts.1 += nums.next().unwrap_or(0);
+        counts.2 += nums.next().unwrap_or(0);
+    }
+    Ok(counts)
+}
+
+/// Moves a local branch from `old` to `commit`: `git merge --ff-only` in the folder that has it
+/// open, else `update-ref` with the old commit.
+pub(crate) fn move_branch(repo: &Path, branch: &str, old: &str, commit: &str, reflog: &str) -> Result<(), Error> {
+    match open_in(repo, branch) {
+        // Git refuses when the folder has a change in one of the files, or when the branch moved.
+        Some(folder) => {
+            run(&folder, &["merge", "--ff-only", "--quiet", commit])
+                .map_err(|e| Error::Invalid(format!("{branch} is open in {} ({e})", folder.display())))?;
+        }
+        // The old commit makes git refuse when the branch moved.
+        None => {
+            run(repo, &["update-ref", "-m", reflog, &local(branch), commit, old])?;
+        }
+    }
+    Ok(())
 }
 
 /// Moves the target to the merge commit.
@@ -263,19 +293,7 @@ pub(crate) fn apply(repo: &Path, p: &Prepared) -> Result<(), Error> {
     if p.done() {
         return Ok(());
     }
-    let (target, commit) = (&p.merged.target, &p.merged.commit);
-    match open_in(repo, target) {
-        // Git refuses when the folder has a change in one of the files, or when the target moved.
-        Some(folder) => {
-            run(&folder, &["merge", "--ff-only", "--quiet", commit])
-                .map_err(|e| Error::Invalid(format!("{target} is open in {} ({e})", folder.display())))?;
-        }
-        // The old commit makes git refuse when the target moved.
-        None => {
-            run(repo, &["update-ref", "-m", "kartaro: merge", &local(target), commit, &p.target_commit])?;
-        }
-    }
-    Ok(())
+    move_branch(repo, &p.merged.target, &p.target_commit, &p.merged.commit, "kartaro: merge")
 }
 
 /// Deletes a merged branch, only when it is still at `commit` and no folder has it open.
@@ -283,11 +301,11 @@ pub fn delete_branch(repo: &Path, branch: &str, commit: &str) -> bool {
     open_in(repo, branch).is_none() && git(repo, &["update-ref", "-d", &local(branch), commit]).is_some()
 }
 
-/// The comment for the agent when a branch has a conflict.
-pub fn conflict_comment(target: &str, files: &[String]) -> String {
+/// The comment for the agent when a branch has a conflict. `owner` is `this card` or `the plan`.
+pub fn conflict_comment(owner: &str, target: &str, files: &[String]) -> String {
     let files: Vec<String> = files.iter().map(|f| format!("- `{f}`")).collect();
     format!(
-        "The branch of this card has a conflict with `{target}`. Merge `{target}` into the branch, fix the conflict \
+        "The branch of {owner} has a conflict with `{target}`. Merge `{target}` into the branch, fix the conflict \
          and send the card to review again. The files:\n\n{}",
         files.join("\n")
     )

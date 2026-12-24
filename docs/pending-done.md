@@ -124,3 +124,6 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - README for a team of agents (2026-12-22, G-126): the README is a landing page (the pitch, the roles, the flows with screenshots: plan, workflow, review, costs, schedules, memory, the other features, the agents that connect, the first steps, the index of the docs) with 12 new pairs of screenshots (`team-board`, `agents`, `workflow`, `plan-goal`, `plan`, `plans`, `plan-progress`, `costs`, `schedules`, `schedules-month`, `team-task`, `team-code`). The technical parts moved to the docs: `mcp.md` has a section Examples with real replies, `cli.md` has the output of `costs`, `guide.md` has all the installs. `scripts/docs-team-seed.py` makes the data of the team.
 - The code for one operating system in `platform` modules (2026-12-22, A-27): `crates/core/src/platform/`, `crates/gui/src/platform/`, `gui_client.rs`, `make platform-check`.
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.
+- "Send to author" and "Send to reviewer" in the card menu (2026-12-23, G-145).
+- Selection of the notifications and seven new kinds (2026-12-23, G-154): `crates/gui/src/app/alerts.rs`, Settings → Notifications.
+- Guide "Getting started" (2026-12-23, G-155): the agent, the project and the first plan, in `crates/gui/src/app/guide.rs`.

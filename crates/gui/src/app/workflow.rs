@@ -5,18 +5,21 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, div};
+use gpui::{AnyElement, Context, SharedString, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::Config;
+use kartaro_core::config::{Config, NotificationKind, RunMode};
 use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Actor, AgentSession, Error, Run, RunState, Service, Spent, TaskDetail, age, connect, db, now};
+use kartaro_core::{
+    Actor, AgentSession, Error, RuleKind, Run, RunState, Service, SessionOwner, Spent, TaskDetail, age, connect, db,
+    now, platform,
+};
 
 use super::{KartaroApp, section_label, tooltip_text};
-use crate::{notify, theme};
+use crate::theme;
 
 /// The shortest time between two steps. It collects the writes that come together.
 const LOOK: Duration = Duration::from_secs(1);
@@ -38,6 +41,10 @@ struct StepResult {
     started: Vec<TerminalStart>,
     /// Why the other cards wait.
     waiting: HashMap<i64, String>,
+    /// The IDs of these cards, in the start order, project after project.
+    queue_order: Vec<i64>,
+    /// The cards that the workflow starts next, by task ID.
+    next_cards: HashSet<i64>,
     /// The open conversations that a new run continues (P-61).
     close: Vec<AgentSession>,
     /// The runs with no sign of work, and the time of the last sign (P-57).
@@ -70,19 +77,34 @@ impl Worker {
         }
         // After an error, the next call tries again.
         (self.version, self.next) = (version, None);
+        // The default agent must be an installed one (P-74). The first read of the PATH can take some seconds.
+        let mut config = config.clone();
+        config.find_agents(platform::login_shell_path());
+        let config = &config;
         let Tick { started, mut errors } = self.dispatcher.tick(&mut self.svc, config);
         let mut check = |op: &str, e: Error| {
             journal::error("dispatcher", op, &e);
             errors.push(format!("{op}: {e}"));
         };
-        let (mut waiting, mut close) = (HashMap::new(), Vec::new());
+        let (mut waiting, mut next_cards, mut close) = (HashMap::new(), HashSet::new(), Vec::new());
+        let mut queue_order = Vec::new();
         // An error here must not drop `started`: these runs wait for their terminals.
         for p in self.svc.list_projects().map_err(|e| check("projects", e)).unwrap_or_default() {
             match dispatch::queue(&self.svc, &p.key, config) {
                 Ok(queue) => {
+                    match dispatch::next_card(&self.svc, &p.key, &queue) {
+                        Ok(Some(id)) => {
+                            next_cards.insert(id);
+                        }
+                        Ok(None) => {}
+                        Err(e) => check(&p.key, e),
+                    }
                     for c in queue {
                         close.extend(c.open_conversation().cloned());
-                        waiting.extend(c.blocked.map(|reason| (c.task_id, reason)));
+                        if let Some(reason) = c.blocked {
+                            queue_order.push(c.task_id);
+                            waiting.insert(c.task_id, reason);
+                        }
                     }
                 }
                 Err(e) => check(&p.key, e),
@@ -95,7 +117,7 @@ impl Worker {
         if errors.is_empty() {
             self.next = pause.map(|pause| Instant::now() + pause);
         }
-        Ok(Some(StepResult { started, waiting, close, quiet, conflicts, errors }))
+        Ok(Some(StepResult { started, waiting, queue_order, next_cards, close, quiet, conflicts, errors }))
     }
 }
 
@@ -151,43 +173,64 @@ impl KartaroApp {
                     })
                     .await;
                 worker = back;
-                let updated = this.update(cx, |this, cx| match result {
-                    Ok(Some(StepResult { started, waiting, close, quiet, conflicts, errors })) => {
-                        let quiet = quiet.unwrap_or_else(|| this.quiet_runs.clone());
-                        let conflicts = conflicts.unwrap_or_else(|| this.conflicts.clone());
-                        for conversation in &close {
-                            this.close_conversation(conversation, cx);
-                        }
-                        for start in started.into_iter().filter(|(run, _)| !run.headless) {
-                            this.open_run_terminal(start, cx);
-                        }
-                        this.warn_quiet(&quiet);
-                        if this.quiet_runs != quiet || this.conflicts != conflicts {
-                            this.quiet_runs = quiet;
-                            this.conflicts = conflicts;
-                            cx.notify();
-                        }
-                        if this.run_waiting != waiting {
-                            this.run_waiting = waiting;
-                            this.reload_agents();
-                            cx.notify();
-                        }
-                        // The same errors show one time.
-                        let text = errors.join("; ");
-                        if !text.is_empty() && text != last_error {
-                            this.error(format!("workflow: {text}"), cx);
-                        }
-                        last_error = text;
-                    }
-                    Ok(None) => {}
-                    // The loop tries again. The same error shows one time.
-                    Err(e) => {
-                        let text = format!("workflow: {e}");
-                        if text != last_error {
-                            this.error(text.clone(), cx);
+                let updated = this.update(cx, |this, cx| {
+                    match result {
+                        Ok(Some(StepResult {
+                            started,
+                            waiting,
+                            queue_order,
+                            next_cards,
+                            close,
+                            quiet,
+                            conflicts,
+                            errors,
+                        })) => {
+                            let quiet = quiet.unwrap_or_else(|| this.quiet_runs.clone());
+                            if let Some(conflicts) = &conflicts {
+                                this.warn_conflicts(conflicts);
+                            }
+                            let conflicts = conflicts.unwrap_or_else(|| this.conflicts.clone());
+                            for conversation in &close {
+                                this.close_conversation(conversation, cx);
+                            }
+                            for start in started.into_iter().filter(|(run, _)| !run.in_background()) {
+                                this.open_run_terminal(start, cx);
+                            }
+                            this.warn_quiet(&quiet);
+                            if this.quiet_runs != quiet || this.conflicts != conflicts {
+                                this.quiet_runs = quiet;
+                                this.conflicts = conflicts;
+                                cx.notify();
+                            }
+                            if this.run_waiting != waiting
+                                || this.queue_order != queue_order
+                                || this.next_cards != next_cards
+                            {
+                                this.run_waiting = waiting;
+                                this.queue_order = queue_order;
+                                this.next_cards = next_cards;
+                                this.reload_agents();
+                                cx.notify();
+                            }
+                            // The same errors show one time.
+                            let text = errors.join("; ");
+                            if !text.is_empty() && text != last_error {
+                                this.error(format!("workflow: {text}"), cx);
+                            }
                             last_error = text;
                         }
+                        Ok(None) => {}
+                        // The loop tries again. The same error shows one time.
+                        Err(e) => {
+                            let text = format!("workflow: {e}");
+                            if text != last_error {
+                                this.error(text.clone(), cx);
+                                last_error = text;
+                            }
+                        }
                     }
+                    // Also with no step: a terminal becomes idle with no change of the database.
+                    this.close_finished_terminals(cx);
                 });
                 if updated.is_err() || changes.recv().await.is_err() {
                     break;
@@ -220,28 +263,27 @@ impl KartaroApp {
     /// Reads the runs that the board shows. A new failure sends a notification.
     pub(super) fn reload_runs(&mut self) {
         self.review_branches = self.svc.review_branches().or_log("read.review_branches").unwrap_or_default();
+        self.agent_approvals = self.svc.agent_approvals().or_log("read.agent_approvals").unwrap_or_default();
         self.merge_queue = self.svc.merge_queue().or_log("read.merge_queue").unwrap_or_default();
         let Some(runs) = self.svc.board_runs().or_log("read.board_runs") else { return };
         let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
-        if let Some(old) = self.failed_runs.replace(failed)
-            && self.config.gui.notifications
-        {
+        if let Some(old) = self.failed_runs.replace(failed) {
             for run in runs.iter().filter(|r| r.state == RunState::Failed && !old.contains(&r.id)) {
-                notify::send(format!("{} failed on {}", run.choice.agent, run.reference), run.reason.clone());
+                let title = format!("{} failed on {}", run.choice.agent, run.reference);
+                self.notify_if(NotificationKind::AgentFailed, title, run.reason.clone());
             }
         }
+        self.warn_limits(&runs);
         self.board_runs = runs.into_iter().map(|r| (r.task_id, r)).collect();
     }
 
     /// Sends a notification for each run that is quiet now and was not at the last step (P-57).
     fn warn_quiet(&self, quiet: &HashMap<i64, i64>) {
-        if !self.config.gui.notifications {
-            return;
-        }
         for run in self.board_runs.values().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
             if let Some(since) = quiet.get(&run.id) {
                 let title = format!("{} is quiet on {}", run.choice.agent, run.reference);
-                notify::send(title, format!("No activity for {}", age(*since, now())));
+                let body = format!("No activity for {}", age(*since, now()));
+                self.notify_if(NotificationKind::AgentQuiet, title, body);
             }
         }
     }
@@ -258,6 +300,23 @@ impl KartaroApp {
         let text = list.iter().map(|c| c.text()).collect::<Vec<_>>().join("\n");
         let icon = Icon::new(Lucide::GitCompare).xsmall().text_color(color);
         let mark = div().id(("card-conflict", task_id as u64)).flex_none().tooltip(tooltip_text(text)).child(icon);
+        Some(mark.into_any_element())
+    }
+
+    /// The mark of a card in `review` that the reviewer agent approved (G-138). The green
+    /// `BadgeCheck` sits on a tint of green, so it is not the check of the code next to it.
+    pub(super) fn approval_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
+        let agent = self.agent_approvals.get(&task_id)?;
+        let green = theme::hex(theme::GREEN);
+        let icon = Icon::new(Lucide::BadgeCheck).small().text_color(theme::text_color(green, cx));
+        let mark = div()
+            .id(("card-approval", task_id as u64))
+            .flex_none()
+            .p(px(2.))
+            .rounded(px(4.))
+            .bg(green.opacity(0.14))
+            .tooltip(tooltip_text(format!("Approved by the reviewer {agent}")))
+            .child(icon);
         Some(mark.into_any_element())
     }
 
@@ -285,13 +344,26 @@ impl KartaroApp {
         )
     }
 
+    /// "Send to author" and "Send to reviewer" of the card menu (G-145).
+    pub(super) fn send_to_agent(&mut self, reference: &str, rule: RuleKind, cx: &mut Context<Self>) {
+        // The default agent must be an installed one (P-74), as for a start by the dispatcher.
+        let mut config = self.config.clone();
+        config.find_agents(platform::login_shell_path());
+        self.write(cx, |svc| svc.send_to_agent(&Actor::Human, reference, rule, &config));
+    }
+
     /// The "Log", "Stop", "Continue" and "Start over" buttons of a run ("Try again" when the agent cannot continue). Only the `latest` run of a card can start again.
     pub(super) fn run_buttons(&self, run: &Run, latest: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let id = run.id;
         let mut buttons = Vec::new();
         let log = dispatch::log_path(&db::home_dir(), id);
         // The cleanup deletes old logs (P-53).
-        if run.headless && run.state != RunState::Queued && log.exists() {
+        if run.mode == RunMode::Acp && run.state != RunState::Queued {
+            let button = Button::new(("run-talk", id as u64)).label("Conversation").ghost().xsmall();
+            let show = cx.listener(move |this, _, window, cx| this.show_talk_of(SessionOwner::Run(id), window, cx));
+            buttons.push(button.on_click(show).into_any_element());
+        }
+        if run.headless() && run.state != RunState::Queued && log.exists() {
             let button = Button::new(("run-log", id as u64)).label("Log").ghost().xsmall();
             buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
         }

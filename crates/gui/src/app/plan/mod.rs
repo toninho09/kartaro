@@ -1,13 +1,16 @@
 //! The plan of an agent (P-35, P-36, G-113): the start of the agent and the items in "Waiting for me".
 //! `goal` is the dialog of the goal. `page` is the page of a draft, with `stages` and `panel`.
 //! `list` is the tab "Plans" of a project, and `progress` the page of a plan with cards (P-38).
+//! `archive` is the archive of a plan. `waits` selects the plans that a plan waits for (P-85).
 
+mod archive;
 mod goal;
 mod list;
 mod page;
 mod panel;
 mod progress;
 mod stages;
+mod waits;
 
 use std::collections::HashMap;
 
@@ -16,14 +19,13 @@ use gpui::{AnyElement, Context, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::RunMode;
+use kartaro_core::config::{NotificationKind, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
-use kartaro_core::{Actor, Plan, PlanState, SessionOwner, connect, db, plan, run};
+use kartaro_core::{Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, plan, run};
 
 use super::KartaroApp;
-use crate::notify;
 use crate::theme;
 use crate::theme::px;
 
@@ -70,19 +72,39 @@ impl KartaroApp {
     ) -> Result<Option<u64>, String> {
         let repo = self.svc.repo_path(&plan.project).map_err(|e| e.to_string())?;
         let repo = repo.ok_or("The repository folder does not exist.")?;
-        let mode = RunMode::Kartaro;
         let agent = &plan.choice.agent;
+        let mode = RunMode::Kartaro;
+        if self.config.run_mode(&plan.choice, None) == RunMode::Acp {
+            let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
+            let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+            let owner = SessionOwner::Plan(plan.id);
+            let home = db::home_dir();
+            let id = dispatch::start_talk(
+                &mut self.svc,
+                &home,
+                &exe,
+                &self.config,
+                owner,
+                &plan.choice,
+                &repo,
+                &text,
+                resume,
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok(self.talk_of_session(id, cx));
+        }
         let template =
             session::with_choice(&self.config.command_for(agent, mode), &plan.choice).map_err(|e| e.to_string())?;
         let owner = SessionOwner::Plan(plan.id);
         let template =
             session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume).map_err(|e| e.to_string())?;
+        let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
         let request = run::RunRequest {
             reference: &format!("{}-plan-{}", plan.project, plan.id),
             bin: agent,
             mode,
             template: &template,
-            prompt: &plan::prompt(self.config.prompt(prompt), plan),
+            prompt: &text,
             repo: &repo,
             runs: &db::home_dir().join("runs"),
             exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
@@ -133,8 +155,17 @@ impl KartaroApp {
     /// Marks the plans whose terminal ended. At the start of the app no terminal exists, so the
     /// plans of the last run fail.
     pub(in crate::app) fn fail_stopped_plans(&mut self, cx: &mut Context<Self>) {
-        let running: Vec<i64> =
+        let mut running: Vec<i64> =
             self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()).filter_map(|t| t.plan).collect();
+        // A plan whose terminal is closing keeps its running mark until all its processes end
+        // (P-40). The wait reads the use of the agent before this fails the plan.
+        running.extend(self.plan_finishing.iter().copied());
+        // The process of an ACP conversation works without the GUI. The dispatcher ends a dead one.
+        let Some(talks) = self.svc.open_talks().or_log("read.open_talks") else { return };
+        running.extend(talks.iter().filter_map(|s| match s.owner {
+            SessionOwner::Plan(id) => Some(id),
+            _ => None,
+        }));
         // Before the plans fail, so that "Continue" shows with the failure.
         for s in self.svc.unfinished_sessions().or_log("read.unfinished_sessions").unwrap_or_default() {
             if matches!(s.owner, SessionOwner::Plan(id) if !running.contains(&id)) {
@@ -156,15 +187,20 @@ impl KartaroApp {
     pub(in crate::app) fn reload_plans(&mut self) {
         let Some(plans) = self.svc.open_plans().or_log("read.open_plans") else { return };
         let revisions: HashMap<i64, i64> = plans.iter().map(|p| (p.id, p.revision)).collect();
-        if let Some(old) = self.plan_revisions.replace(revisions)
-            && self.config.gui.notifications
-        {
+        if let Some(old) = self.plan_revisions.replace(revisions) {
             for p in plans.iter().filter(|p| p.revision > old.get(&p.id).copied().unwrap_or(0)) {
-                notify::send(
+                self.notify_if(
+                    NotificationKind::PlanReady,
                     format!("The plan for {} is ready", p.project),
                     format!("{} cards to review", p.items.len()),
                 );
             }
+        }
+        let failed = || plans.iter().filter(|p| p.state == PlanState::Failed);
+        let new = self.alerts.failed_plans.update(failed().map(|p| p.id));
+        for p in failed().filter(|p| new.contains(&p.id)) {
+            let title = format!("The planning for {} failed", p.project);
+            self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
         }
         self.plans = plans;
         self.project_plans = match self.scope {

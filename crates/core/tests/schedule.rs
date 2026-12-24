@@ -3,6 +3,7 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+use kartaro_core::config::RunMode;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -18,7 +19,7 @@ fn card() -> ScheduleAction {
 }
 
 fn prompt() -> ScheduleAction {
-    ScheduleAction::Agent { choice: AgentChoice::of("claude"), prompt: "Look at the logs".into() }
+    ScheduleAction::Agent { choice: AgentChoice::of("claude"), prompt: "Look at the logs".into(), mode: None }
 }
 
 /// Each hour, with no late start and no overlap.
@@ -162,7 +163,7 @@ fn an_open_card_skips_the_start() {
 #[test]
 fn an_agent_uses_a_slot_of_the_workflow() {
     let mut s = setup();
-    let rule = Rule { enabled: true, headless: true, ..Default::default() };
+    let rule = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
     s.set_workflow(&HUMAN, "api", Workflow { work: rule, ..Default::default() }).unwrap();
     let id = save(&mut s, ScheduleDraft { overlap: true, ..hourly(prompt()) }).id;
     fire(&mut s, id, 0);
@@ -242,7 +243,7 @@ fn the_values_are_checked() {
     ] {
         assert_eq!(error.to_string(), "agents cannot change the schedules");
     }
-    let agent = |prompt: String| ScheduleAction::Agent { choice: AgentChoice::default(), prompt };
+    let agent = |prompt: String| ScheduleAction::Agent { choice: AgentChoice::default(), prompt, mode: None };
     for (draft, text) in [
         (ScheduleDraft { name: " ".into(), ..hourly(card()) }, "the name of a schedule cannot be empty"),
         (
@@ -310,6 +311,10 @@ fn two_dispatchers_start_a_time_once() {
 
 /// A board with an agent whose command is `body`, and a run of a schedule in the queue.
 fn with_agent(name: &str, body: &str) -> (PathBuf, Service, config::Config, i64) {
+    with_action(name, body, prompt())
+}
+
+fn with_action(name: &str, body: &str, action: ScheduleAction) -> (PathBuf, Service, config::Config, i64) {
     let dir = temp(name);
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
@@ -317,7 +322,9 @@ fn with_agent(name: &str, body: &str) -> (PathBuf, Service, config::Config, i64)
     let mut config = config::Config::default();
     let command = config::AgentCommands { headless: format!("{body} #{{prompt}}"), ..Default::default() };
     config.agent_commands.insert("claude".into(), command);
-    let id = save(&mut s, hourly(prompt())).id;
+    // The tests must not start the ACP program of this computer.
+    config.agent_defaults.insert("claude".into(), config::AgentDefaults { acp: false, ..Default::default() });
+    let id = save(&mut s, hourly(action)).id;
     s.run_schedule_now(&HUMAN, id).unwrap();
     (dir, s, config, id)
 }
@@ -327,6 +334,45 @@ fn tick(dir: &Path, exe: &str, s: &mut Service, config: &config::Config, id: i64
     let step = Dispatcher::new(dir.to_path_buf(), exe.into(), false, None).tick(s, config);
     assert!(step.errors.is_empty(), "{:?}", step.errors);
     s.schedule_runs(id).unwrap().remove(0)
+}
+
+/// Starts one run of a schedule with `prompt`. Returns the run and its script.
+fn start_with_prompt(name: &str, prompt: &str, instructions: &str) -> (Service, ScheduleRun, i64, String) {
+    let action = ScheduleAction::Agent { choice: AgentChoice::of("claude"), prompt: prompt.into(), mode: None };
+    let (dir, mut s, config, id) = with_action(name, "exit 0", action);
+    s.set_project_instructions(&HUMAN, "api", instructions).unwrap();
+    let run = tick(&dir, &nothing(), &mut s, &config, id);
+    // The extension of the script depends on the system.
+    let script = std::fs::read_dir(dir.join("runs"))
+        .into_iter()
+        .flatten()
+        .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+        .find(|text| text.contains("exit 0"))
+        .unwrap_or_default();
+    (s, run, id, script)
+}
+
+#[test]
+fn the_agent_gets_the_project_instructions_in_the_field() {
+    let prompt = "Look at {ref}\n\n{project_instructions}";
+    let (s, run, id, script) = start_with_prompt("instructions", prompt, "Use tabs.");
+    assert!(script.contains("Look at {ref}\n\nInstructions of the project:\nUse tabs."), "{script}");
+    assert!(!script.contains("{project_instructions}"), "{script}");
+    // The database keeps the field.
+    assert_eq!(run.prompt, prompt);
+    let saved = get(&s, id).draft.action;
+    assert!(matches!(saved, ScheduleAction::Agent { prompt: p, .. } if p == prompt));
+
+    let (_, _, _, script) = start_with_prompt("no-field", "Look at the logs", "Use tabs.");
+    assert!(script.contains("Look at the logs") && !script.contains("Use tabs."), "{script}");
+}
+
+#[test]
+fn a_prompt_that_is_empty_after_the_fill_does_not_start() {
+    let (s, run, _, script) = start_with_prompt("empty", "{project_instructions}", "");
+    assert_eq!((run.state, run.reason.as_str()), (ScheduleState::Failed, "the prompt cannot be empty"));
+    assert_eq!(script, "");
+    assert!(s.unfinished_sessions().unwrap().is_empty());
 }
 
 #[test]

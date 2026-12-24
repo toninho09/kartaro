@@ -1,0 +1,416 @@
+//! The presets of a project and the automatic approval (P-84), with real git repositories.
+
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use kartaro_core::config::{Config, RunMode};
+use kartaro_core::*;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn commit(dir: &Path, file: &str, text: &str) -> String {
+    std::fs::write(dir.join(file), text).unwrap();
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", file]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+fn setup(mode: Autonomy) -> AutonomySetup {
+    AutonomySetup { mode, author: "claude".into(), installed: vec!["claude".into(), "codex".into()] }
+}
+
+/// The dispatcher starts `true` in place of an agent. The test does the work of the agents.
+struct Bench {
+    dir: PathBuf,
+    repo: PathBuf,
+    s: Service,
+    d: dispatch::Dispatcher,
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Bench {
+    fn new(name: &str, mode: Autonomy) -> Self {
+        let dir = std::env::temp_dir().join(format!("kartaro-autonomy-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        let dir = platform::real_path(&dir).unwrap();
+        let repo = dir.join("repo");
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["config", "user.email", "a@b.c"]);
+        git(&repo, &["config", "user.name", "a"]);
+        git(&repo, &["config", "core.autocrlf", "false"]);
+        commit(&repo, "a", "one\n");
+        let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+        let remote = format!("path:{}", repo.display());
+        s.create_project_with("api", "API", Some((&remote, Some(&repo))), &setup(mode)).unwrap();
+        let mut wf = s.workflow("api").unwrap();
+        for kind in RuleKind::ALL {
+            wf.rule_mut(kind).mode = Some(RunMode::Headless);
+        }
+        s.set_workflow(&Actor::Human, "api", wf).unwrap();
+        let d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+        Self { dir, repo, s, d }
+    }
+
+    fn card(&mut self, title: &str) -> String {
+        let new = NewTask { title: title.into(), ..Default::default() };
+        self.s.create_task(&Actor::Human, "api", new).unwrap().reference
+    }
+
+    fn tick(&mut self) {
+        let errors = self.d.tick(&mut self.s, &Config::default()).errors;
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    fn status(&self, r: &str) -> Status {
+        self.s.task(r).unwrap().status
+    }
+
+    fn last_run(&self, r: &str) -> Run {
+        self.s.runs(self.s.task(r).unwrap().id).unwrap().remove(0)
+    }
+
+    /// The author commits `file` and sends the card to review.
+    fn work(&mut self, r: &str, file: &str, text: &str) -> PathBuf {
+        self.tick();
+        let run = self.last_run(r);
+        assert!(run.rule != RuleKind::Review && run.state.active(), "{run:?}");
+        let folder = PathBuf::from(run.folder.unwrap());
+        let sha = commit(&folder, file, text);
+        let agent = Actor::Agent("claude".into());
+        let to = |status| TaskUpdate { status: Some(status), ..Default::default() };
+        self.s.update_task(&agent, r, to(Status::Doing)).unwrap();
+        let snap = repo::snapshot(&folder, &CodeSpec::Commits(vec![sha])).unwrap();
+        let up = TaskUpdate { code: Some(CodeChange::Round(snap)), check: Some(1), ..to(Status::Review) };
+        self.s.update_task(&agent, r, up).unwrap();
+        self.s.settle_runs(|_| false).unwrap();
+        folder
+    }
+
+    fn verdict(&mut self, r: &str, verdict: Verdict) {
+        self.tick();
+        self.s.review_task(&Actor::Agent("codex".into()), r, verdict, "text").unwrap();
+        self.s.settle_runs(|_| false).unwrap();
+    }
+
+    fn merge(&mut self) {
+        self.tick();
+        dispatch::exec_merges(&mut self.s, &self.dir, "api").unwrap();
+    }
+}
+
+#[test]
+fn a_project_starts_with_its_preset() {
+    let mut s = Service::open_in_memory().unwrap();
+    for mode in Autonomy::ALL {
+        let (p, link) = s.create_project_with(mode.as_str(), "", None, &setup(mode)).unwrap();
+        assert_eq!((s.autonomy(&p.key).unwrap(), link.as_str()), (Some(mode), ""));
+    }
+    s.create_project("old", "").unwrap();
+    assert_eq!(s.workflow("old").unwrap(), Workflow::default());
+    // A failed link creates no project.
+    assert!(s.create_project_with("bad", "", Some((" ", None)), &setup(Autonomy::Automatic)).is_err());
+    assert!(s.project("bad").is_err());
+
+    // A change of the preset: only the human, and the author cannot skip the review.
+    s.set_agents_can_finish("old", true).unwrap();
+    let agent = Actor::Agent("claude".into());
+    assert!(s.set_autonomy(&agent, "old", &setup(Autonomy::Automatic)).is_err());
+    s.set_autonomy(&Actor::Human, "old", &setup(Autonomy::Automatic)).unwrap();
+    assert!(!s.project("old").unwrap().agents_can_finish);
+    assert_eq!(s.autonomy("old").unwrap(), Some(Autonomy::Automatic));
+    s.set_agents_can_finish("old", true).unwrap();
+    assert_eq!(s.autonomy("old").unwrap(), None);
+    s.set_autonomy(&Actor::Human, "old", &setup(Autonomy::Off)).unwrap();
+    assert!(s.project("old").unwrap().agents_can_finish);
+}
+
+#[test]
+fn a_folder_with_no_git_has_no_worktrees() {
+    let dir = std::env::temp_dir().join(format!("kartaro-autonomy-plain-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project_with("api", "", Some(("path:x", Some(&dir))), &setup(Autonomy::Assisted)).unwrap();
+    assert_eq!(s.workflow("api").unwrap().concurrency, Concurrency::Sequential);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_approval_merges_the_card() {
+    let mut b = Bench::new("merge", Autonomy::Automatic);
+    let r = b.card("a");
+    b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Changes);
+    assert_eq!(b.status(&r), Status::Todo);
+    b.work(&r, "f", "y\n");
+    b.verdict(&r, Verdict::Approve);
+    assert_eq!(b.status(&r), Status::Review);
+    b.merge();
+    assert_eq!(b.status(&r), Status::Done);
+    assert_eq!(std::fs::read_to_string(b.repo.join("f")).unwrap(), "y\n");
+    let changes = b.s.task_detail(&r).unwrap().changes;
+    let done = changes.iter().find(|c| c.new_value == "done").unwrap();
+    assert_eq!(done.actor_name, "codex");
+    let digest = b.s.digest(now() - 60, now() + 60).unwrap();
+    assert_eq!(digest.finished.len(), 1);
+}
+
+#[test]
+fn the_human_approves_in_an_assisted_project() {
+    let mut b = Bench::new("assisted", Autonomy::Assisted);
+    let r = b.card("a");
+    b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status(&r), Status::Review);
+    assert!(b.s.stalled_cards().unwrap().is_empty() && !b.s.auto_approves("api").unwrap());
+    // An approval from before the change of the preset waits for the human.
+    b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Automatic)).unwrap();
+    b.merge();
+    assert_eq!(b.status(&r), Status::Review);
+    assert!(b.s.merge_queue().unwrap().is_empty());
+}
+
+#[test]
+fn a_card_with_no_branch_goes_to_done() {
+    let mut b = Bench::new("folder", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.concurrency = Concurrency::Sequential;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let r = b.card("a");
+    assert_eq!(b.work(&r, "f", "x\n"), b.repo);
+    b.verdict(&r, Verdict::Approve);
+    b.tick();
+    assert_eq!(b.status(&r), Status::Done);
+}
+
+#[test]
+fn code_after_the_review_does_not_merge() {
+    let mut b = Bench::new("late", Autonomy::Automatic);
+    let r = b.card("a");
+    let folder = b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    commit(&folder, "late", "x\n");
+    b.merge();
+    assert_eq!(b.status(&r), Status::Review);
+    assert!(!b.repo.join("f").exists());
+    let q = b.s.merge_queue().unwrap().remove(0);
+    assert!(q.reason.contains("changed after the approval"), "{}", q.reason);
+    // The human takes the card out of the queue, and it does not come back.
+    b.s.unqueue_merge(&Actor::Human, &r).unwrap();
+    b.merge();
+    assert!(b.s.merge_queue().unwrap().is_empty());
+}
+
+#[test]
+fn a_reviewer_that_never_approves_stops_the_card() {
+    let mut b = Bench::new("rounds", Autonomy::Automatic);
+    let r = b.card("a");
+    for i in 0..4 {
+        assert!(b.s.stalled_cards().unwrap().is_empty());
+        b.work(&r, "f", &format!("{i}\n"));
+        b.verdict(&r, Verdict::Changes);
+    }
+    b.merge();
+    assert_eq!(b.status(&r), Status::Review);
+    let stalled = b.s.stalled_cards().unwrap();
+    assert_eq!(stalled.values().collect::<Vec<_>>(), ["the reviewer still asks for changes"]);
+}
+
+#[test]
+fn a_check_that_always_fails_has_an_end() {
+    let mut b = Bench::new("check", Autonomy::Automatic);
+    // The merged code always fails: the target has a commit that the branch does not have.
+    b.s.set_check(&Actor::Human, "api", "exit 3", 20).unwrap();
+    let r = b.card("a");
+    let mut merges = 0;
+    while b.s.stalled_cards().unwrap().is_empty() {
+        b.work(&r, "f", &format!("{merges}\n"));
+        b.verdict(&r, Verdict::Approve);
+        commit(&b.repo, "base", &format!("{merges}\n"));
+        b.merge();
+        assert_eq!(b.status(&r), Status::Todo);
+        merges += 1;
+        assert!(merges < 20, "the limit of the card did not stop it");
+    }
+    assert_eq!(merges, 6);
+    let reason = b.s.stalled_cards().unwrap().into_values().next().unwrap();
+    assert!(reason.starts_with("run limit (12/12)"), "{reason}");
+    b.tick();
+    assert!(!b.last_run(&r).state.active());
+}
+
+/// A plan with one agent and the cards `api#1` and `api#2`.
+fn plan(b: &mut Bench) -> i64 {
+    let id = b.s.start_plan(&Actor::Human, "api", "goal\nmore", AgentChoice::of("claude")).unwrap().id;
+    let items = ["a", "b"].map(|t| PlanItem { title: t.into(), ..Default::default() });
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    id
+}
+
+fn approve(b: &mut Bench, r: &str, file: &str, text: &str) {
+    b.work(r, file, text);
+    b.verdict(r, Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status(r), Status::Done);
+}
+
+fn progress(b: &Bench) -> PlanProgress {
+    let project = b.s.project("api").unwrap().id;
+    b.s.project_plans(project).unwrap().remove(0)
+}
+
+#[test]
+fn a_plan_merges_when_its_last_card_is_done() {
+    let mut b = Bench::new("plan", Autonomy::Automatic);
+    let id = plan(&mut b);
+    approve(&mut b, "api#1", "f1", "x\n");
+    assert!(!b.repo.join("f1").exists());
+    approve(&mut b, "api#2", "f2", "x\n");
+    assert!(b.repo.join("f1").exists() && b.repo.join("f2").exists());
+    assert_eq!(git(&b.repo, &["log", "-1", "--format=%s"]), format!("goal (plan {id})"));
+    let p = progress(&b);
+    assert!(p.merge.is_none() && p.merge_stopped.is_empty());
+    // The two cards have one merge: a revert of one card removes the code of the other.
+    let e = b.s.can_revert("api#1").unwrap_err().to_string();
+    assert_eq!(e, "the merge of api#1 also has other cards of its plan; revert it with git");
+}
+
+#[test]
+fn a_plan_that_does_not_merge_stops_after_three_cards() {
+    let mut b = Bench::new("plan-fix", Autonomy::Automatic);
+    b.s.set_check(&Actor::Human, "api", "exit 3", 20).unwrap();
+    let id = plan(&mut b);
+    approve(&mut b, "api#1", "f1", "x\n");
+    commit(&b.repo, "base", "x\n");
+    for i in 2..=5 {
+        assert_eq!(progress(&b).merge_stopped, "");
+        approve(&mut b, &format!("api#{i}"), &format!("f{i}"), "x\n");
+    }
+    assert!(b.s.task("api#6").is_err());
+    let p = progress(&b);
+    assert!(p.merge_stopped.ends_with("3 cards did not fix it"), "{}", p.merge_stopped);
+    assert!(p.merge.is_some());
+    // A card of the human starts the count again.
+    b.s.set_check(&Actor::Human, "api", "", 20).unwrap();
+    b.s.add_plan_card(&Actor::Human, id, "Mine", "").unwrap();
+    assert_eq!(progress(&b).merge_stopped, "");
+    approve(&mut b, "api#6", "f6", "x\n");
+    assert!(b.repo.join("f6").exists());
+}
+
+#[test]
+fn a_plan_with_late_code_stops() {
+    let mut b = Bench::new("plan-late", Autonomy::Automatic);
+    plan(&mut b);
+    approve(&mut b, "api#1", "f1", "x\n");
+    let folder = b.work("api#2", "f2", "x\n");
+    b.verdict("api#2", Verdict::Approve);
+    commit(&folder, "late", "x\n");
+    b.merge();
+    assert!(progress(&b).merge_stopped.contains("merge the plan again"));
+    assert!(!b.repo.join("f1").exists());
+}
+
+#[test]
+fn an_approval_does_not_come_back_with_the_preset() {
+    let mut b = Bench::new("again", Autonomy::Automatic);
+    let r = b.card("a");
+    b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    // The dispatcher did not see the approval before the human changed the preset.
+    b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Assisted)).unwrap();
+    b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Automatic)).unwrap();
+    b.merge();
+    assert_eq!(b.status(&r), Status::Review);
+    assert!(b.s.merge_queue().unwrap().is_empty());
+}
+
+#[test]
+fn an_archived_plan_does_not_merge_by_itself() {
+    let mut b = Bench::new("plan-archive", Autonomy::Automatic);
+    let id = plan(&mut b);
+    approve(&mut b, "api#1", "f1", "x\n");
+    b.work("api#2", "f2", "x\n");
+    b.verdict("api#2", Verdict::Approve);
+    // The plan is in the queue when the human archives it.
+    b.tick();
+    assert_eq!(b.status("api#2"), Status::Done);
+    b.s.archive_plan(&Actor::Human, id).unwrap();
+    b.merge();
+    assert!(!b.repo.join("f1").exists());
+    // The plan comes back, but the human merges it.
+    b.s.unarchive_plan(&Actor::Human, id).unwrap();
+    b.merge();
+    assert!(!b.repo.join("f1").exists());
+    assert!(b.s.can_merge_plan(id).is_ok());
+}
+
+#[test]
+fn a_sent_card_that_waits_does_not_hold_its_plan() {
+    let mut b = Bench::new("plan-send", Autonomy::Automatic);
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [("a", vec![]), ("b", vec![1])].map(|(t, waits_on)| PlanItem {
+        title: t.into(),
+        waits_on,
+        ..Default::default()
+    });
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    assert!(b.s.task("api#2").unwrap().waiting);
+    b.s.send_to_agent(&Actor::Human, "api#2", RuleKind::Work, &Config::default()).unwrap();
+    b.tick();
+    assert!(b.last_run("api#1").state.active());
+    assert_eq!(b.last_run("api#2").state, RunState::Queued);
+}
+
+#[test]
+fn a_queued_approval_of_the_agent_ends_with_the_preset() {
+    let mut b = Bench::new("queued", Autonomy::Automatic);
+    let (mine, r) = (b.card("mine"), b.card("a"));
+    b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    b.tick();
+    assert_eq!(b.s.merge_queue().unwrap().len(), 1);
+    // The human approves another card.
+    b.work(&mine, "g", "x\n");
+    let branch = format!("kartaro/{}", mine.replace('#', "-"));
+    let order = MergeOrder {
+        target: "main".into(),
+        kind: merge::MergeKind::Merge,
+        message: "mine".into(),
+        delete_branch: false,
+        branch_commit: git(&b.repo, &["rev-parse", &branch]),
+    };
+    b.s.queue_merge(&Actor::Human, &mine, &order).unwrap();
+    b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Off)).unwrap();
+    dispatch::exec_merges(&mut b.s, &b.dir, "api").unwrap();
+    assert_eq!((b.status(&mine), b.status(&r)), (Status::Done, Status::Review));
+    assert!(!b.repo.join("f").exists() && b.repo.join("g").exists());
+}
+
+#[test]
+fn a_queued_plan_ends_with_the_preset() {
+    let mut b = Bench::new("queued-plan", Autonomy::Automatic);
+    let id = plan(&mut b);
+    approve(&mut b, "api#1", "f1", "x\n");
+    b.work("api#2", "f2", "x\n");
+    b.verdict("api#2", Verdict::Approve);
+    b.tick();
+    b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Off)).unwrap();
+    b.merge();
+    assert!(!b.repo.join("f1").exists() && b.s.can_merge_plan(id).is_ok());
+}

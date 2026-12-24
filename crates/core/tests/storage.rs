@@ -85,6 +85,14 @@ fn deletes_only_old_archived_cards() {
         now() - 100 * 86_400,
         home.0.display()
     ));
+    // The plan 2 waits for the plan 1, so the cleanup keeps the card of the plan 1 (P-85).
+    let planned = card(&mut svc, "planned", None, Status::Archived);
+    home.sql(
+        "INSERT INTO plans (id, project_id, goal, agent, state, created_at, updated_at)
+         SELECT n, p.id, 'x', 'claude', state, 0, 0 FROM projects p, (SELECT 1 n, 'approved' state UNION SELECT 2, 'ready');
+         INSERT INTO plan_deps VALUES (2, 1);
+         UPDATE tasks SET plan_id = 1, plan_item = 1, status_at = 0 WHERE title = 'planned';",
+    );
     let new = card(&mut svc, "new", None, Status::Archived);
 
     let preview = svc.cleanup_preview(90).unwrap();
@@ -95,10 +103,12 @@ fn deletes_only_old_archived_cards() {
     assert!(svc.task(&old).is_err());
     assert!(!PathBuf::from(gone.file).exists());
     assert!(PathBuf::from(kept.file).exists());
-    for reference in [done, parent, child, merged, worktree, needed, part, new] {
+    for reference in [done, parent, child, merged, worktree, needed, part, new, planned] {
         assert!(svc.task(&reference).is_ok(), "{reference}");
     }
     assert_eq!(svc.cleanup_preview(90).unwrap(), Default::default());
+    svc.discard_plan(&Actor::Human, 2).unwrap();
+    assert_eq!(svc.cleanup_preview(90).unwrap().cards, 1);
 }
 
 #[test]

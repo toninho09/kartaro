@@ -26,6 +26,8 @@ pub(crate) enum Cmd {
     MyTasks,
     /// The "Agents" view (G-110).
     Agents,
+    /// The guide "Getting started" (G-155).
+    Guide,
     /// Open the saved filter `n` as a view (G-85).
     View(usize),
     /// Put the query of the saved filter `n` in the filter box (G-85).
@@ -69,6 +71,7 @@ impl Cmd {
             Cmd::Review => IconName::Eye.into(),
             Cmd::MyTasks => IconName::User.into(),
             Cmd::Agents => IconName::Bot.into(),
+            Cmd::Guide => gpui_kit_assets::IconName::Rocket.into(),
             Cmd::View(_) | Cmd::ApplyFilter(_) => gpui_kit_assets::IconName::Bookmark.into(),
             Cmd::RunAgent(..) => IconName::Bot.into(),
             Cmd::Terminal(_) | Cmd::NewTerminal => gpui_kit_assets::IconName::SquareTerminal.into(),
@@ -177,6 +180,7 @@ impl KartaroApp {
                 self.scope = Some(Scope::Agents);
                 self.reload(cx);
             }
+            Cmd::Guide => self.open_guide(cx),
             Cmd::View(i) => {
                 self.hide_terminal(cx);
                 self.scope = Some(Scope::View(i));
@@ -295,7 +299,7 @@ impl KartaroApp {
         }
         if self.selected().is_some_and(super::detail::can_run) {
             for (bin, name) in self.config.run_agents() {
-                for mode in super::detail::RUN_MODES {
+                for mode in super::detail::run_modes(&self.config, &bin) {
                     let label = format!("Run agent: {}", super::detail::run_label(&name, mode));
                     card.push((label, Cmd::RunAgent(bin.clone(), mode)));
                 }
@@ -311,6 +315,10 @@ impl KartaroApp {
         for t in &self.terminals {
             let t = t.read(cx);
             go.push((format!("Go to terminal {}", t.title), Cmd::Terminal(t.id)));
+        }
+        for t in &self.talks {
+            let t = t.read(cx);
+            go.push((format!("Go to conversation {}", t.title), Cmd::Terminal(t.id)));
         }
         for (i, v) in self.config.gui.views.iter().enumerate() {
             go.push((format!("Open view {}", v.name), Cmd::View(i)));
@@ -346,6 +354,7 @@ impl KartaroApp {
             app.push((format!("Theme: {}", theme::label(choice)), Cmd::Theme(choice)));
         }
         app.push(("Settings".into(), Cmd::Settings));
+        app.push(("Getting started".into(), Cmd::Guide));
         app.push(("Keyboard shortcuts".into(), Cmd::Help));
         let query = self.palette.as_ref().map(|p| p.input.read(cx).value().to_lowercase()).unwrap_or_default();
         let selected = self.selected().map(|t| t.reference.clone()).unwrap_or_default();
