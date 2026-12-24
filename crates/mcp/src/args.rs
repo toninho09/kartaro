@@ -99,16 +99,19 @@ pub struct ListArgs {
     pub limit: Option<usize>,
 }
 
+// Some agents send the task reference as `task`. Each `id` of a task accepts it, and the schema shows only `id` (M-38).
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IdArg {
     /// The task reference, for example `api#12`. The argument name is `id`.
+    #[serde(alias = "task")]
     pub id: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LogArgs {
+    #[serde(alias = "task")]
     pub id: String,
     /// One short line of work, for example `make check: ok`.
     #[schemars(length(min = 1))]
@@ -212,6 +215,7 @@ impl From<StepArg> for Step {
 #[serde(deny_unknown_fields)]
 pub struct UpdateArgs {
     /// For example `api#12`.
+    #[serde(alias = "task")]
     pub id: String,
     pub status: Option<UpdateStatusArg>,
     /// Max 16 KiB.
@@ -276,6 +280,7 @@ impl CodeArg {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewArgs {
+    #[serde(alias = "task")]
     pub id: String,
     pub verdict: VerdictArg,
     /// The result of the review. For each problem, give the file, the line and what to change.
@@ -286,6 +291,7 @@ pub struct ReviewArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AskArgs {
+    #[serde(alias = "task")]
     pub id: String,
     #[schemars(length(min = 1, max = MAX_QUESTIONS))]
     pub questions: Vec<QuestionArg>,
@@ -361,6 +367,7 @@ impl From<QuestionArg> for Question {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WaitArgs {
+    #[serde(alias = "task")]
     pub id: String,
     /// Seconds. 0 waits with no limit. Default 120.
     #[schemars(range(min = 0, max = MAX_WAIT_S))]

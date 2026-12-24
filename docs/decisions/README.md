@@ -140,8 +140,10 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-32 | 2026-12-23 | Accepted | `get_task` gives the reviewer the review notes of the other cards. |
 | M-33 | 2026-12-23 | Accepted | The default review prompt says what `changes` does (exception to M-31). |
 | M-34 | 2026-12-23 | Accepted | The default prompts of the author end with the move to `review` (exception to M-31). |
-| M-35 | 2026-12-23 | Accepted | The description of `get_task` and its `id` parameter name the argument; no alias. |
+| M-35 | 2026-12-23 | Accepted | The description of `get_task` and its `id` parameter name the argument. Changed by M-38. |
 | M-36 | 2026-12-23 | Accepted | `ask_in_chat` and `wait_for_chat_answer` show only in the MCP server of a conversation. |
+| M-37 | 2026-12-24 | Accepted | The default prompts show the call of `get_task` and the moves of the card with the settings of the project (exception to M-31). |
+| M-38 | 2026-12-24 | Accepted | `task` is an alias of `id` in the MCP tools of a card. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

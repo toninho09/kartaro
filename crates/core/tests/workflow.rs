@@ -517,6 +517,65 @@ fn dispatcher(dir: &Path, exe: &str, terminals: bool) -> dispatch::Dispatcher {
     dispatch::Dispatcher::new(dir.to_path_buf(), exe.into(), terminals, None)
 }
 
+/// `{moves}` says what the agent can do with the settings of the project (M-37).
+#[test]
+fn the_moves_of_a_run_follow_the_settings() {
+    let mut s = setup(Workflow { review_rounds: 1, max_runs: 9, ..all_on() });
+    let r = add(&mut s, "a").reference;
+    let (author, reviewer) = (agent("claude"), agent("codex"));
+    let set = |s: &mut Service, change: &dyn Fn(&mut Workflow)| {
+        let mut wf = s.workflow("api").unwrap();
+        change(&mut wf);
+        s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    };
+
+    let work = claim(&mut s);
+    let text = s.run_moves(&work).unwrap();
+    assert!(text.contains("Then an agent reviews") && text.contains("Kartaro refuses them"), "{text}");
+    assert!(!text.contains("runs the check"), "{text}");
+    s.set_check(&Actor::Human, "api", "make check", 30).unwrap();
+    s.set_agents_can_finish("api", true).unwrap();
+    set(&mut s, &|wf| wf.review.enabled = false);
+    let text = s.run_moves(&work).unwrap();
+    assert!(text.contains("the check `make check`") && text.contains("Then the human reviews"), "{text}");
+    assert!(text.contains("the project permits them"), "{text}");
+    s.set_check(&Actor::Human, "api", "", 30).unwrap();
+    s.set_agents_can_finish("api", false).unwrap();
+    set(&mut s, &|wf| wf.review.enabled = true);
+
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+    let review = claim(&mut s);
+    let text = s.run_moves(&review).unwrap();
+    assert!(text.contains("goes back to todo") && text.contains("the human decides about the merge"), "{text}");
+    set(&mut s, &|wf| wf.auto_approve = true);
+    assert!(s.run_moves(&review).unwrap().contains("Kartaro can merge"));
+    set(&mut s, &|wf| wf.changes.enabled = false);
+    assert!(s.run_moves(&review).unwrap().contains("stays in review with your comment"));
+    set(&mut s, &|wf| wf.changes.enabled = true);
+
+    // The round is used, so the same verdict has a different result.
+    s.review_task(&reviewer, &r, Verdict::Changes, "wrong").unwrap();
+    s.end_run(review.id, "exit 0").unwrap();
+    let changes = claim(&mut s);
+    mv(&mut s, &author, &r, Status::Doing);
+    mv(&mut s, &author, &r, Status::Review);
+    s.end_run(changes.id, "").unwrap();
+    let last = claim(&mut s);
+    assert!(s.run_moves(&last).unwrap().contains("stays in review with your comment"));
+}
+
+#[test]
+fn a_run_gets_its_moves_and_the_call_of_get_task() {
+    let (dir, mut s, config) = with_agent("moves", "exit 0\n", true);
+    let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
+    let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    assert!(script.contains(r#"get_task {"id": "api#1"}"#), "{script}");
+    assert!(script.contains("The moves of this card") && !script.contains("{moves}"), "{script}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_run_uses_the_project_instructions_only_with_the_field() {
     let (dir, mut s, config) = with_agent("instructions-default", "exit 0\n", true);

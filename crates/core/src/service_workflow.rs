@@ -132,6 +132,14 @@ fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
     )?)
 }
 
+/// `true` when the verdict `changes` sends the card back to `todo`: the rule is on and the card has
+/// review rounds left after the last move by the human. `runs` are all the runs of the card.
+fn changes_return(conn: &Connection, wf: &Workflow, runs: &[Run], task_id: i64) -> Result<bool, Error> {
+    let human = last_human_entry(conn, task_id)?;
+    let used = runs.iter().filter(|r| r.verdict == Some(Verdict::Changes) && r.entry >= human).count() as i64;
+    Ok(wf.changes.enabled && used < wf.review_rounds)
+}
+
 /// The runs with no end, so their slots are not free. A queued run has no slot, unless it waits for
 /// a usage limit in the shared folder (`Run::holds_folder`). The agents of the schedules use the
 /// same slots (P-47).
@@ -986,6 +994,48 @@ impl Service {
         Ok(())
     }
 
+    /// The text of `{moves}` in the prompt of a run (M-37): what the agent can do with the card, with the
+    /// settings of the project now.
+    pub fn run_moves(&self, run: &Run) -> Result<String, Error> {
+        let project = self.project(&run.project)?;
+        let wf = load_workflow(&self.conn, project.id)?;
+        let mut lines = vec!["The moves of this card, with the settings of the project now:".to_string()];
+        if run.rule == RuleKind::Review {
+            let runs = load_runs(&self.conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", run.task_id)?;
+            lines.push("- Only review_task moves the card. Do not change its status with update_task.".into());
+            lines.push(if changes_return(&self.conn, &wf, &runs, run.task_id)? {
+                "- changes: the card goes back to todo, and an agent corrects the code.".into()
+            } else {
+                "- changes: the card stays in review with your comment, and the human decides.".into()
+            });
+            lines.push(if wf.auto_approve {
+                "- approve: Kartaro can merge the code and move the card to done with no look of a human.".into()
+            } else {
+                "- approve: the card stays in review, and the human decides about the merge.".into()
+            });
+            return Ok(lines.join("\n"));
+        }
+        lines.push("- doing: when you start.".into());
+        let mut review = "- review: when the work is done.".to_string();
+        if !project.check_command.is_empty() {
+            review += &format!(
+                " Kartaro first runs the check `{}`. If it fails, the card does not move.",
+                project.check_command
+            );
+        }
+        review +=
+            if wf.review.enabled { " Then an agent reviews the code." } else { " Then the human reviews the code." };
+        lines.push(review);
+        lines.push(if project.agents_can_finish {
+            "- done and archived: the project permits them, but this work ends in review.".into()
+        } else {
+            "- done and archived: Kartaro refuses them.".into()
+        });
+        lines.push("- todo and backlog: they stop your work. Do not use them.".into());
+        lines.push("- awaiting_human: only ask_human sets it.".into());
+        Ok(lines.join("\n"))
+    }
+
     /// The verdict of the reviewer agent. The card needs an active review run. With `Changes` the
     /// card goes back to `todo` while the project has review rounds left; else it stays in review.
     pub fn review_task(
@@ -1011,8 +1061,7 @@ impl Service {
             return Err(Error::Invalid(format!("{} is not in review", task.reference)));
         }
         let wf = load_workflow(&tx, task.project_id)?;
-        let human = last_human_entry(&tx, task.id)?;
-        let used = runs.iter().filter(|r| r.verdict == Some(Verdict::Changes) && r.entry >= human).count() as i64;
+        let returns = changes_return(&tx, &wf, &runs, task.id)?;
         let body = format!("Review: {}\n\n{}", verdict.as_str(), comment.trim());
         check_comment(&body)?;
         let up = TaskUpdate { comment: Some(body), ..Default::default() };
@@ -1022,7 +1071,7 @@ impl Service {
         if !run.headless() {
             set_state(&tx, run, RunState::Done, "")?;
         }
-        if verdict == Verdict::Changes && wf.changes.enabled && used < wf.review_rounds {
+        if verdict == Verdict::Changes && returns {
             // The reviewer is not the owner. The move to `todo` clears the owner for all actors.
             updated = move_by_workflow(&tx, &task, Status::Todo, actor)?;
         }

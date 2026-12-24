@@ -374,7 +374,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Get one task with description and comments. The argument is `id`, the task reference: {\"id\": \"api#12\"}. There is no `task` argument.",
+        description = "Get one task with description and comments. The argument is `id`, the task reference: {\"id\": \"api#12\"}.",
         output_schema = schema_for_output::<DetailOut>()
     )]
     async fn get_task(&self, Parameters(args): Parameters<IdArg>) -> ToolResult<DetailOut> {

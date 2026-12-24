@@ -363,7 +363,10 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
     let instructions = svc.project(&run.project)?.instructions;
     let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
     let text = if resume { config.prompt(PromptKind::Continue) } else { own };
-    let mut prompt = config::fill_prompt(text, &run.reference, &instructions);
+    let moves = if text.contains("{moves}") { svc.run_moves(run)? } else { String::new() };
+    let mut prompt = config::fill_project_instructions(text, &instructions, |part| {
+        part.replace("{ref}", &run.reference).replace("{moves}", &moves)
+    });
     // The agent has work in the folder when the run started before, or when the card is in
     // `doing`: the human sends the card to the agent again (P-71). A new run of a card in
     // `todo` or `review` starts clean.

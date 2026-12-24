@@ -223,6 +223,7 @@
 - **Date**: 2026-12-23 · **Status**: Accepted
 - **Decision**: The tool description of `get_task` says that the argument is `id`, shows the call `{"id": "api#12"}`, and says that there is no `task` argument. The description of the `id` parameter says the same. A call with a wrong argument name stays an error. There is no serde alias. The default prompts do not change (M-31).
 - **Reason**: Agents of the workflow pass `task` instead of `id`, and each call fails with `unknown field \`task\``. Request of the human (2026-12-23).
+- **Changed by**: M-38 (`task` is an alias of `id`).
 
 ## M-36 — The question tools of a conversation
 
@@ -230,3 +231,17 @@
 - **Decision**: `ask_in_chat` and `wait_for_chat_answer` show only in a server for one ACP conversation: `kartaro mcp --talk <id>`, or `KARTARO_TALK` for Pi. The other servers do not change.
 - **Reason**: The number of the conversation in the command tells which conversation asks. Not all the agents pass their variables to an MCP server. An agent must not see the same tool two times (P-83), and the other sessions must not pay for tools that they cannot use (M-30).
 - **Consequence**: The server instructions are different for each type of server, so `get_info` is written by hand.
+
+## M-37 — The prompts show the call of `get_task` and the moves of the card
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The default prompts of a card show the full call: `get_task {"id": "api#12"}`. The default prompts of the workflow have the field `{moves}`. Kartaro fills it at the start of each run with the moves that the agent can do and their results, with the settings of the project at that time. This is an exception to M-31 and changes the text of M-33.
+- **Reason**: Request of the human (2026-12-24). Agents still pass `task` in place of `id`. The old text said "when the project permits it", so the agent did not know what its project permits.
+- **Consequence**: A prompt that the user changed does not change (M-31). It gets the moves when the user adds `{moves}`. "Run agent" does not fill the field, because it has no run of the workflow.
+
+## M-38 — `task` is an alias of `id`
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The tools that take the `id` of a card also accept it as `task`: `get_task`, `log`, `update_task`, `review_task`, `ask_human` and `wait_for_decision`. The schemas, the descriptions and the prompts name only `id`. A call with the two names is an error. This changes M-35.
+- **Reason**: Request of the human (2026-12-24). Agents still pass `task`, and each wrong call costs one more turn.
+- **Consequence**: A client that checks the arguments with the schema before the call can still refuse `task`.

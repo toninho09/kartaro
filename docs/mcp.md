@@ -24,6 +24,8 @@ The handshake sends these instructions to the agent:
 
 ## Tools
 
+The tools that take the `id` of a card also accept the name `task` (M-38). The schemas show only `id`.
+
 | Tool | Arguments | Reply |
 |---|---|---|
 | `list_projects` | — | One line per project. `*` marks the project of the current repo. Archived projects are not listed. |

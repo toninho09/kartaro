@@ -8,6 +8,11 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Rules of a project.** Each rule is on or off and has an agent, a mode (default, terminal in Kartaro, conversation or headless; P-80) and a prompt. All rules are off by default. A rule with no prompt uses the default prompt of `config.toml` at the time the agent starts (G-112). A prompt puts the instructions of the project where it has `{project_instructions}` (P-69): the line `Instructions of the project:`, a line break, and the text. When the project has no instructions, the field disappears with the blank line before it, and no title stays. A prompt with no field gets no instructions. The text of the instructions is literal, and Kartaro reads it when it makes the prompt.
 
+**Moves in the prompt** (M-37, `Service::run_moves`). Kartaro replaces `{moves}` in the prompt of a workflow run when the agent starts. The default prompts `work`, `changes`, `review` and `continue` have the field. The text changes no rule. It says:
+
+- For the author: the check command that runs before `review`, who reviews next (an agent or the human), and if the project permits `done` and `archived`.
+- For the reviewer: if `changes` sends the card back to `todo` (the rule "Changes" is on and the card has review rounds left), and if `approve` can merge the code.
+
 **Autonomy** (P-84, `Workflow::with_autonomy`, `Service::set_autonomy`). A preset of the settings of a project. Only the human selects it: when the project is created, or later. The CLI and the GUI give the installed agent CLIs.
 
 | Setting | Off | Assisted | Automatic |

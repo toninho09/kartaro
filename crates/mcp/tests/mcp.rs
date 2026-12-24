@@ -361,9 +361,26 @@ async fn get_task_rejects_the_task_argument() {
     let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
     let client = info.serve(b).await.unwrap();
 
-    // A wrong argument name fails, and the error names `id` (M-35).
+    // `task` is an alias of `id` in each tool of a card, and the schema shows only `id` (M-38).
     let (e, out) = call(&client, "get_task", json!({"task": "api#1"})).await;
-    assert!(e && out.contains("unknown field `task`") && out.contains("id"), "{out}");
+    assert!(!e && out.contains("api#1"), "{out}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1", "task": "api#1"})).await;
+    assert!(e && out.contains("duplicate field"), "{out}");
+    let question = json!([{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]);
+    for (tool, args) in [
+        ("log", json!({"task": "api#99", "text": "x"})),
+        ("update_task", json!({"task": "api#99", "comment": "x"})),
+        ("review_task", json!({"task": "api#99", "verdict": "approve", "comment": "x"})),
+        ("ask_human", json!({"task": "api#99", "questions": question})),
+        ("wait_for_decision", json!({"task": "api#99"})),
+    ] {
+        let (e, out) = call(&client, tool, args).await;
+        assert!(e && out.contains("api#99") && !out.contains("field"), "{tool}: {out}");
+    }
+    let tools = client.list_all_tools().await.unwrap();
+    for tool in tools.iter().filter(|t| t.input_schema["properties"].get("id").is_some()) {
+        assert!(tool.input_schema["properties"].get("task").is_none(), "{}", tool.name);
+    }
 
     client.cancel().await.unwrap();
 }
