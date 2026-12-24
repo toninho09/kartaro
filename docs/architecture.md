@@ -166,7 +166,7 @@ window_width = 1400.0
 window_height = 860.0
 floating_x = 200.0                              # position of the floating card window (G-48)
 floating_y = 120.0
-last_view = "project:api"                       # project:<key>, waiting, review, my-tasks, agents or view:<name>
+last_view = "project:api"                       # the last project (G-159)
 backlog_collapsed = false                       # the Backlog column is a strip on all the boards (G-134)
 sounds = false                                  # system sounds for agent events (G-42)
 celebrations = false                            # confetti when a move empties the review column (G-52, G-117)
@@ -187,11 +187,11 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 - `my_tasks_query` gives the query of the "My tasks" view. The search syntax applies. An empty query hides the view. The Settings window changes the query.
 - `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.
 - `[gui.columns]` gives the visible columns and their order for each project key (G-30). A column that is not in the list is hidden. An empty list gives all 7 columns: a board keeps at least one visible column. A project without a key uses all 7 columns in the default order. The Settings window and the hidden-column strip change the list.
-- `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, size and last view (G-39). The GUI writes them at quit. It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
+- `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, the size and the last project (G-39, G-159). The GUI writes them at quit. It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
 - `backlog_collapsed` shows the Backlog column as a strip on all the boards (G-134). The default is `false`. The button in the header of the column changes it.
 - `floating_x` and `floating_y` keep the position of the floating card window (G-48). The GUI writes them at quit and uses them only when the window crosses a display.
 - `sounds` turns the system sounds on or off (G-42). The default is `false`. The Settings window changes it.
-- `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread.
+- `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread. `[gui.activity_seen]` has the time for each project key (G-159). A project uses the later of the two times.
 - `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume`, `continue`, `plan`, `plan_changes` and `plan_continue`. A missing or empty value uses the text of Kartaro. `{ref}` is the card. `plan` and `plan_changes` have `{goal}`, `{plan}` and `{project}`.
 - `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses the prompt `task`. The Settings window changes the prompts.
 

@@ -83,6 +83,7 @@ impl KartaroApp {
 
     pub(in crate::app) fn show_schedules(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project().map(|p| p.id) else { return };
+        self.show_own_board(cx);
         self.plans_view = None;
         self.leave_costs();
         self.schedules.open = Some(project);

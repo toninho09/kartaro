@@ -652,11 +652,13 @@ impl Service {
     }
 
     /// The last `limit` ended runs of all projects, newest first.
-    pub fn recent_runs(&self, limit: usize) -> Result<Vec<Run>, Error> {
-        let tail = format!(
-            "WHERE r.state NOT IN {ACTIVE_RUNS} AND r.ended_at IS NOT NULL ORDER BY r.ended_at DESC, r.id DESC LIMIT ?1"
-        );
-        load_runs(&self.conn, &tail, limit as i64)
+    /// `project_id = None` means all projects.
+    pub fn recent_runs(&self, project_id: Option<i64>, limit: usize) -> Result<Vec<Run>, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {RUN_COLUMNS} WHERE r.state NOT IN {ACTIVE_RUNS} AND r.ended_at IS NOT NULL \
+             AND (?2 IS NULL OR t.project_id = ?2) ORDER BY r.ended_at DESC, r.id DESC LIMIT ?1"
+        ))?;
+        Ok(stmt.query_map(params![limit as i64, project_id], run_from_row)?.collect::<Result<_, _>>()?)
     }
 
     /// The cards in `doing` with an agent, in the projects that are not archived: the ID and the

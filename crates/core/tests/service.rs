@@ -1437,7 +1437,7 @@ fn activity_lists_agent_changes_and_comments_newest_first() {
     // A human change is not in the activity.
     s.update_task(&Actor::Human, &t.reference, TaskUpdate { title: Some("human".into()), ..Default::default() })
         .unwrap();
-    assert!(s.activity(100).unwrap().is_empty());
+    assert!(s.activity(None, 100).unwrap().is_empty());
     // An agent status change is a move.
     s.update_task(&agent("claude"), &t.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() })
         .unwrap();
@@ -1445,7 +1445,7 @@ fn activity_lists_agent_changes_and_comments_newest_first() {
     // An agent comment.
     s.update_task(&agent("pi"), &t.reference, TaskUpdate { comment: Some("working".into()), ..Default::default() })
         .unwrap();
-    let items = s.activity(100).unwrap();
+    let items = s.activity(None, 100).unwrap();
     assert_eq!(items.len(), 3);
     assert_eq!(items[0].kind, "comment");
     assert_eq!(items[0].author, "pi");
@@ -1459,7 +1459,7 @@ fn activity_lists_agent_changes_and_comments_newest_first() {
     // The text has the names of the statuses and no age.
     assert_eq!(moved.text(), format!("claude moved {} Todo→Doing", t.reference));
     assert_eq!(items[0].text(), format!("pi commented on {}", t.reference));
-    assert_eq!(s.activity(1).unwrap().len(), 1);
+    assert_eq!(s.activity(None, 1).unwrap().len(), 1);
 }
 
 #[test]
@@ -1534,6 +1534,11 @@ fn ask_human_puts_the_task_at_the_end_of_the_awaiting_column() {
     assert!(moved.position > existing.position);
 }
 
+/// The number of open questions in all the projects.
+fn open_questions(s: &Service) -> usize {
+    s.attention().unwrap().values().map(|a| a.questions).sum()
+}
+
 #[test]
 fn inbox_lists_only_open_questions_newest_first() {
     let mut s = setup();
@@ -1543,34 +1548,66 @@ fn inbox_lists_only_open_questions_newest_first() {
     add(&mut s, "review me", |n| n.status = Some(Status::Review));
     add(&mut s, "first", |_| {});
     add(&mut s, "second", |_| {});
-    assert!(s.inbox("").unwrap().is_empty());
+    assert!(s.inbox(None, "").unwrap().is_empty());
 
     let first = s.next_task("claude", p, "").unwrap().unwrap();
     s.ask_human("claude", &first.reference, &[question("Q1?", &[], false)]).unwrap();
     let second = s.next_task("pi", p, "").unwrap().unwrap();
     s.ask_human("pi", &second.reference, &[question("Q2?", &[], false)]).unwrap();
 
-    let items = s.inbox("").unwrap();
-    assert_eq!(s.inbox_count().unwrap(), items.len());
+    let items = s.inbox(None, "").unwrap();
+    assert_eq!(open_questions(&s), items.len());
     let references = items.iter().map(|i| i.task.reference.as_str()).collect::<Vec<_>>();
     assert_eq!(references, [second.reference.as_str(), first.reference.as_str()]);
     assert_eq!(items[0].question.author, "pi");
     assert_eq!(items[0].question.kind, CommentKind::Question);
     assert_eq!(items[0].question.questions[0].question, "Q2?");
     // The search query applies.
-    assert_eq!(s.inbox("first").unwrap().len(), 1);
-    assert_eq!(s.inbox("review").unwrap().len(), 0);
-    assert!(s.inbox("OR first").is_err());
+    assert_eq!(s.inbox(None, "first").unwrap().len(), 1);
+    assert_eq!(s.inbox(None, "review").unwrap().len(), 0);
+    assert!(s.inbox(None, "OR first").is_err());
 
     // An answer removes the item.
     s.answer(&second.reference, &[answer(&[], Some("do it"))]).unwrap();
-    let items = s.inbox("").unwrap();
+    let items = s.inbox(None, "").unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!(s.inbox_count().unwrap(), 1);
+    assert_eq!(open_questions(&s), 1);
     assert_eq!(items[0].task.reference, first.reference);
     // An archived project does not count.
     s.archive_project("api", true).unwrap();
-    assert_eq!(s.inbox_count().unwrap(), 0);
+    assert_eq!(open_questions(&s), 0);
+}
+
+#[test]
+fn inbox_activity_and_attention_of_one_project() {
+    let mut s = setup();
+    let api = pid(&s);
+    let web = s.create_project("web", "Web").unwrap().id;
+    for (project, title) in [("api", "in api"), ("web", "in web")] {
+        s.create_task(&Actor::Human, project, NewTask { title: title.into(), ..Default::default() }).unwrap();
+    }
+    add(&mut s, "review me", |n| n.status = Some(Status::Review));
+    // A card in awaiting_human with no question does not count.
+    add(&mut s, "no question", |n| n.status = Some(Status::AwaitingHuman));
+    for id in [api, web] {
+        let task = s.next_task("claude", id, "").unwrap().unwrap();
+        s.ask_human("claude", &task.reference, &[question("Q?", &[], false)]).unwrap();
+    }
+
+    let titles = |id| s.inbox(id, "").unwrap().into_iter().map(|i| i.task.title).collect::<Vec<_>>();
+    assert_eq!(titles(Some(api)), ["in api"]);
+    assert_eq!(titles(Some(web)), ["in web"]);
+    assert_eq!(titles(None).len(), 2);
+    // The limit applies after the filter of the project: the newest items are of `web`.
+    assert!(s.activity(Some(api), 1).unwrap().iter().all(|a| a.project == "api"));
+    assert_eq!(s.activity(Some(api), 1).unwrap().len(), 1);
+    assert_eq!(s.activity(None, 1).unwrap()[0].project, "web");
+
+    let attention = s.attention().unwrap();
+    assert_eq!(attention[&api], Attention { questions: 1, reviews: 1 });
+    assert_eq!(attention[&web], Attention { questions: 1, reviews: 0 });
+    s.archive_project("web", true).unwrap();
+    assert!(!s.attention().unwrap().contains_key(&web));
 }
 
 #[test]

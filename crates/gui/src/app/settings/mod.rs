@@ -97,8 +97,8 @@ impl SettingsPage {
 }
 
 impl KartaroApp {
-    /// The pages of Settings now. Project, Workflow, Budget, Memory and Columns need a project board. Archived projects
-    /// needs an archived project. The settings dialog of a project has only its five pages (G-102).
+    /// The pages of Settings now. Archived projects needs an archived project. The settings dialog of a
+    /// project has only its five pages (G-102, G-159).
     pub(in crate::app) fn settings_pages(&self) -> Vec<SettingsPage> {
         use SettingsPage::*;
         if self.project_edit_key.is_some() {
@@ -107,9 +107,6 @@ impl KartaroApp {
         let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Log, Sidebar];
         if !self.archived_projects.is_empty() {
             pages.push(Archived);
-        }
-        if self.project().is_some() {
-            pages.extend([Project, Workflow, Budget, Memory, Columns]);
         }
         pages
     }
@@ -149,27 +146,8 @@ impl KartaroApp {
             .pr_3()
             .border_r_1()
             .border_color(border);
-        // The dialog of one project has only the pages of that project, so it has no titles (G-133).
-        let project = self.project().filter(|_| self.project_edit_key.is_none()).map(|p| p.name.clone());
         for (i, p) in pages.into_iter().enumerate() {
             let active = p == page;
-            let title = match (&project, p) {
-                (Some(_), SettingsPage::General) => Some("App".to_string()),
-                (Some(name), SettingsPage::Project) => Some(format!("Project: {name}")),
-                _ => None,
-            };
-            nav = nav.children(title.map(|title| {
-                div()
-                    .flex_none()
-                    .px_2()
-                    .when(i > 0, |d| d.pt_3())
-                    .pb_1()
-                    .truncate()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(muted_fg)
-                    .child(title)
-            }));
             nav = nav.child(
                 h_flex()
                     .id(("settings-page", i))

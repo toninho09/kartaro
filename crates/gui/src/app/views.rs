@@ -14,7 +14,7 @@ use super::{KartaroApp, Scope};
 const VIEW_W: f32 = 440.;
 
 impl KartaroApp {
-    /// The query of a view of all projects: My tasks or a saved filter. `None` for the other views.
+    /// The query of a view with a filter: My tasks or a saved filter. `None` for the other views.
     pub(super) fn cross_query(&self) -> Option<String> {
         match self.scope {
             Some(Scope::MyTasks) => self.config.gui.my_tasks_query(),

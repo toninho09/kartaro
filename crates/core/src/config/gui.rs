@@ -218,7 +218,7 @@ pub struct GuiConfig {
     pub floating_x: Option<f32>,
     #[serde(default)]
     pub floating_y: Option<f32>,
-    /// The view of the last run: `project:<key>`, `waiting` or `my-tasks` (G-39).
+    /// The project of the last run: `project:<key>` (G-39, G-159). Old versions also wrote other views.
     #[serde(default)]
     pub last_view: Option<String>,
     /// Play a system sound when an agent asks a question, sends a card to review or a lease expires (G-42).
@@ -230,6 +230,10 @@ pub struct GuiConfig {
     /// The time the user last opened the activity bell. `None` = never opened (G-44).
     #[serde(default)]
     pub activity_seen_at: Option<i64>,
+    /// The time the user last opened the activity bell of a project, by its key (G-159). A project
+    /// that is not in the map uses `activity_seen_at`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub activity_seen: BTreeMap<String, i64>,
     /// The terminal app of "Run agent" (G-86).
     #[serde(default)]
     pub terminal_app: TerminalApp,
@@ -327,6 +331,7 @@ impl Default for GuiConfig {
             sounds: false,
             celebrations: false,
             activity_seen_at: None,
+            activity_seen: BTreeMap::new(),
             terminal_app: TerminalApp::default(),
             views: Vec::new(),
             pinned: Vec::new(),
@@ -480,6 +485,24 @@ impl GuiConfig {
         self.groups.iter().find(|g| g.projects.iter().any(|k| k == key)).map(|g| g.name.as_str())
     }
 
+    /// The time that the user last saw the activity of the project `key` (G-159).
+    pub fn activity_seen(&self, key: &str) -> Option<i64> {
+        self.activity_seen.get(key).copied().max(self.activity_seen_at)
+    }
+
+    /// Marks the activity as seen at `time`: of the project `key`, or of all the projects when `None`.
+    pub fn see_activity(&mut self, key: Option<&str>, time: i64) {
+        match key {
+            Some(key) => {
+                self.activity_seen.insert(key.to_string(), time);
+            }
+            None => {
+                self.activity_seen_at = Some(time);
+                self.activity_seen.clear();
+            }
+        }
+    }
+
     pub fn is_pinned(&self, key: &str) -> bool {
         self.pinned.iter().any(|k| k == key)
     }
@@ -493,11 +516,12 @@ impl GuiConfig {
         }
     }
 
-    /// Removes the project `key` from the pins, the groups and the columns (after a delete).
+    /// Removes the project `key` from the pins, the groups, the columns and the activity times (after a delete).
     pub fn forget_project(&mut self, key: &str) {
         self.pinned.retain(|k| k != key);
         self.set_group(key, None);
         self.columns.remove(key);
+        self.activity_seen.remove(key);
     }
 
     /// The visible columns of the project `key`, in order. `None` gives `Status::ALL`.

@@ -422,6 +422,15 @@ pub struct InboxItem {
     pub question: Comment,
 }
 
+/// What waits for the human in one project (G-159).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Attention {
+    /// The open questions of the agents.
+    pub questions: usize,
+    /// The cards in Review.
+    pub reviews: usize,
+}
+
 /// A file attached to a task (P-19).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Attachment {

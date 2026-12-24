@@ -56,6 +56,7 @@ selected() {
 run_captures() {
     for theme in light dark; do
         capture board --project api
+        capture switcher --project checkout --open switcher
         capture task --project api --open api#2
         capture code --project api --open api#5
         capture settings --project api --open settings

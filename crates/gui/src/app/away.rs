@@ -145,9 +145,15 @@ impl KartaroApp {
         .size_0()
     }
 
-    /// The line above a board that opens the digest.
+    /// `true` when the view shows the full digest.
+    fn shows_digest(&self) -> bool {
+        self.scope == Some(Scope::Inbox) && self.current.is_none()
+    }
+
+    /// The line above a view that opens the digest.
     pub(super) fn render_away_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if matches!(self.scope, Some(Scope::Inbox | Scope::Guide)) {
+        // The digest is of all the projects, so only "Waiting for me" of all projects shows it (G-159).
+        if self.shows_digest() || self.scope == Some(Scope::Guide) {
             return None;
         }
         let text = format!("While you were away: {}", self.digest()?.0.text());
@@ -165,16 +171,17 @@ impl KartaroApp {
             .child(Icon::new(Lucide::Clock).xsmall().text_color(accent))
             .child(div().flex_1().min_w_0().truncate().child(text))
             .child(Button::new("away-show").label("Show").ghost().xsmall().on_click(cx.listener(|this, _, _, cx| {
-                this.hide_terminal(cx);
-                this.scope = Some(Scope::Inbox);
-                this.reload(cx);
+                this.open_all_projects(cx);
             })))
             .child(dismiss_button("away-line-dismiss", cx));
         Some(line.into_any_element())
     }
 
-    /// The digest at the top of "Waiting for me".
+    /// The digest at the top of "Waiting for me" of all projects.
     pub(super) fn render_away(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.shows_digest() {
+            return None;
+        }
         let (digest, from, to) = self.digest()?;
         let muted = cx.theme().muted_foreground;
         let header = h_flex()

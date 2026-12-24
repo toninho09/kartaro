@@ -212,17 +212,15 @@ impl KartaroApp {
             self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
         }
         self.plans = plans;
-        self.project_plans = match self.scope {
-            Some(super::Scope::Project(id)) => {
-                self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default()
-            }
-            _ => Vec::new(),
+        self.project_plans = match self.current {
+            Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
+            None => Vec::new(),
         };
     }
 
-    /// The number of plans that wait for the user.
-    pub(in crate::app) fn waiting_plans(&self) -> usize {
-        self.plans.iter().filter(|p| p.state != PlanState::Planning).count()
+    /// The plans of all the projects that wait for the user.
+    pub(in crate::app) fn waiting_plans(&self) -> impl Iterator<Item = &Plan> {
+        self.plans.iter().filter(|p| p.state != PlanState::Planning)
     }
 
     /// The plans in "Waiting for me": the drafts and the plans that failed.
@@ -230,7 +228,7 @@ impl KartaroApp {
         let theme = cx.theme();
         let (muted, border, card) = (theme.muted_foreground, theme.border, theme.background);
         let danger = theme.danger;
-        let plans = self.plans.iter().filter(|p| p.state != PlanState::Planning);
+        let plans = self.waiting_plans().filter(|p| self.in_view(&p.project));
         plans
             .map(|p| {
                 let id = p.id;

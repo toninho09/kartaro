@@ -81,7 +81,7 @@ impl KartaroApp {
             groups.push(item_row(IconName::Folder.into(), name, projects, buttons, cx));
         }
         if groups.is_empty() {
-            groups.push(hint("No group. A group puts projects together in the sidebar.", cx));
+            groups.push(hint("No group. A group puts projects together in the project switcher.", cx));
         }
         let groups = v_flex().child(rows(groups, cx)).child(h_flex().py_2().child(
             Button::new("new-group").icon(IconName::Plus).label("New group…").outline().small().on_click(cx.listener(
@@ -98,7 +98,7 @@ impl KartaroApp {
             div()
                 .text_xs()
                 .text_color(muted)
-                .child("A right click on a project in the sidebar pins it or moves it to a group.")
+                .child("A right click on a project in the project switcher pins it or moves it to a group.")
                 .into_any_element(),
         ])
     }

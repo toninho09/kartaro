@@ -756,11 +756,14 @@ fn recent_runs_and_agents_at_work() {
     add(&mut s, "a");
     add(&mut s, "b");
     let run = claim(&mut s);
-    assert!(s.recent_runs(20).unwrap().is_empty());
+    assert!(s.recent_runs(None, 20).unwrap().is_empty());
     assert!(s.agents_at_work().unwrap().is_empty());
     s.end_run(run.id, "stopped").unwrap();
-    assert_eq!(s.recent_runs(20).unwrap().iter().map(|r| r.id).collect::<Vec<_>>(), [run.id]);
-    assert!(s.recent_runs(0).unwrap().is_empty());
+    assert_eq!(s.recent_runs(None, 20).unwrap().iter().map(|r| r.id).collect::<Vec<_>>(), [run.id]);
+    assert!(s.recent_runs(None, 0).unwrap().is_empty());
+    let project = s.project(&run.project).unwrap().id;
+    assert_eq!(s.recent_runs(Some(project), 20).unwrap().len(), 1);
+    assert!(s.recent_runs(Some(project + 1), 20).unwrap().is_empty());
     mv(&mut s, &claude, "api#2", Status::Doing);
     mv(&mut s, &Actor::Human, "api#1", Status::Doing);
     let work: Vec<String> = s.agents_at_work().unwrap().into_iter().map(|(_, r)| r).collect();

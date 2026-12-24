@@ -122,9 +122,8 @@ impl KartaroApp {
             let t = cx.theme();
             (t.muted_foreground, t.border, t.background)
         };
-        let notes = &self.memory_form.pending;
+        let notes = self.memory_form.pending.iter().filter(|n| self.in_view(&n.project));
         notes
-            .iter()
             .map(|note| {
                 let title = format!("{} suggests a note for the memory of {}", note.author, note.project);
                 let head = h_flex()

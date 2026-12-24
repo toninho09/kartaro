@@ -19,7 +19,14 @@ pub(crate) enum Cmd {
     /// Open the card with this reference (G-132).
     Card(String),
     Move(Status),
+    /// The board of a project (G-04).
     Project(i64),
+    /// The views of all the projects together (G-159).
+    AllProjects,
+    /// The project switcher (G-159).
+    Switcher,
+    /// The settings of the current project (G-102).
+    ProjectSettings,
     Inbox,
     /// The "To review" view (G-135).
     Review,
@@ -69,6 +76,9 @@ impl Cmd {
             Cmd::Card(_) => gpui_kit_assets::IconName::Kanban.into(),
             Cmd::Move(_) => gpui_kit_assets::IconName::CircleDot.into(),
             Cmd::Project(_) => IconName::Folder.into(),
+            Cmd::AllProjects => gpui_kit_assets::IconName::Layers.into(),
+            Cmd::Switcher => IconName::ChevronsUpDown.into(),
+            Cmd::ProjectSettings => IconName::Settings.into(),
             Cmd::Inbox => IconName::Inbox.into(),
             Cmd::Review => IconName::Eye.into(),
             Cmd::MyTasks => IconName::User.into(),
@@ -105,6 +115,7 @@ impl Cmd {
     fn key(&self) -> Option<&'static str> {
         match self {
             Cmd::NewCard => Some("N"),
+            Cmd::Switcher => Some("P"),
             Cmd::Inbox => Some("I"),
             Cmd::Review => Some("R"),
             Cmd::MyTasks => Some("U"),
@@ -147,6 +158,7 @@ const PALETTE_CARDS: usize = 8;
 impl KartaroApp {
     pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
+        self.switcher_open = false;
         self.focus_main(window, cx);
         let selected = self.selected().map(|t| (t.reference.clone(), t.human));
         match cmd {
@@ -158,37 +170,20 @@ impl KartaroApp {
                     self.move_task(&r, status, None, cx);
                 }
             }
-            Cmd::Project(id) => {
-                self.hide_terminal(cx);
-                self.scope = Some(Scope::Project(id));
-                self.reload(cx);
+            Cmd::Project(id) => self.open_view(Scope::Project(id), cx),
+            Cmd::AllProjects => self.open_all_projects(cx),
+            Cmd::Switcher => self.open_switcher(window, cx),
+            Cmd::ProjectSettings => {
+                if let Some(key) = self.project().map(|p| p.key.clone()) {
+                    self.open_project_settings(&key, window, cx);
+                }
             }
-            Cmd::Inbox => {
-                self.hide_terminal(cx);
-                self.scope = Some(Scope::Inbox);
-                self.reload(cx);
-            }
-            Cmd::Review => {
-                self.hide_terminal(cx);
-                self.scope = Some(Scope::Review);
-                self.reload(cx);
-            }
-            Cmd::MyTasks => {
-                self.hide_terminal(cx);
-                self.scope = Some(Scope::MyTasks);
-                self.reload(cx);
-            }
-            Cmd::Agents => {
-                self.hide_terminal(cx);
-                self.scope = Some(Scope::Agents);
-                self.reload(cx);
-            }
+            Cmd::Inbox => self.open_view(Scope::Inbox, cx),
+            Cmd::Review => self.open_view(Scope::Review, cx),
+            Cmd::MyTasks => self.open_view(Scope::MyTasks, cx),
+            Cmd::Agents => self.open_view(Scope::Agents, cx),
             Cmd::Guide => self.open_guide(cx),
-            Cmd::View(i) => {
-                self.hide_terminal(cx);
-                self.scope = Some(Scope::View(i));
-                self.reload(cx);
-            }
+            Cmd::View(i) => self.open_view(Scope::View(i), cx),
             Cmd::ApplyFilter(i) => self.apply_view(i, window, cx),
             Cmd::RunAgent(bin, mode) => {
                 if let Some((r, _)) = selected {
@@ -251,7 +246,7 @@ impl KartaroApp {
             Cmd::Settings => self.open_settings(window, cx),
             Cmd::Help => self.open_help(window, cx),
             Cmd::Undo => self.undo(window, cx),
-            Cmd::NewWindow => self.open_board_window(self.last_view(), window, cx),
+            Cmd::NewWindow => self.open_board_window(self.place(), window, cx),
             Cmd::Floating => {
                 if let Some((r, _)) = selected {
                     self.open_floating(&r, cx);
@@ -311,6 +306,8 @@ impl KartaroApp {
         }
         create.push(("New card".into(), Cmd::NewCard));
         app.push(("Undo last change".into(), Cmd::Undo));
+        go.push(("Switch project".into(), Cmd::Switcher));
+        go.push(("Go to All projects".into(), Cmd::AllProjects));
         go.push(("Go to Waiting for me".into(), Cmd::Inbox));
         go.push(("Go to To review".into(), Cmd::Review));
         go.push(("Go to My tasks".into(), Cmd::MyTasks));
@@ -337,6 +334,7 @@ impl KartaroApp {
             project.push((format!("Schedules of {}", p.name), Cmd::Schedules));
             project.push((format!("Costs of {}", p.name), Cmd::Costs));
             project.push((format!("New schedule in {}", p.name), Cmd::NewSchedule));
+            project.push((format!("Settings of {}", p.name), Cmd::ProjectSettings));
             let state = if p.agents_can_finish { "on" } else { "off" };
             project.push((format!("Toggle agents can finish (now {state})"), Cmd::ToggleAgentsFinish));
             let pause = if p.paused {
@@ -418,6 +416,7 @@ impl KartaroApp {
         if window.has_active_dialog(cx) {
             return;
         }
+        self.switcher_open = false;
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command or search…"));
         input.update(cx, |s, cx| {
             s.set_value(filter.to_string(), window, cx);

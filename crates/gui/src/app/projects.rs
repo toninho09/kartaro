@@ -1,4 +1,4 @@
-//! The organization of many projects (G-93): pins, groups, the sidebar search and the full delete
+//! The organization of many projects (G-93): pins, groups, the project search and the full delete
 //! of a project. The pins and the groups are in `config.toml` (`gui.pinned`, `[[gui.groups]]`).
 
 use gpui::prelude::*;
@@ -7,6 +7,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 
+use kartaro_core::config::GuiConfig;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, Project};
 
@@ -16,7 +17,7 @@ use super::palette::Cmd;
 
 const DIALOG_W: f32 = 420.;
 
-/// A section of the projects in the sidebar.
+/// A section of the projects in the switcher.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Section {
     Pinned,
@@ -32,33 +33,40 @@ pub(super) struct DeleteProject {
     tasks: usize,
 }
 
+/// The sections of the switcher with the projects that match `query` (lower case).
+fn sections<'a>(projects: &'a [Project], gui: &GuiConfig, query: &str) -> Vec<(Section, Vec<&'a Project>)> {
+    let found =
+        |p: &Project| query.is_empty() || p.name.to_lowercase().contains(query) || p.key.to_lowercase().contains(query);
+    let pick = |keep: &dyn Fn(&Project) -> bool| -> Vec<&'a Project> {
+        projects.iter().filter(|p| keep(p) && found(p)).collect()
+    };
+    let mut sections = vec![(Section::Pinned, pick(&|p| gui.is_pinned(&p.key)))];
+    for g in &gui.groups {
+        let members = pick(&|p| !gui.is_pinned(&p.key) && g.projects.contains(&p.key));
+        sections.push((Section::Group(g.name.clone()), members));
+    }
+    sections.push((Section::Ungrouped, pick(&|p| !gui.is_pinned(&p.key) && gui.group_of(&p.key).is_none())));
+    sections
+}
+
 impl KartaroApp {
-    /// The text of the sidebar search, in lower case. Empty = no search.
+    /// The text of the search of the switcher, in lower case. Empty = no search.
     pub(super) fn project_query(&self, cx: &gpui::App) -> String {
         self.project_search.read(cx).value().trim().to_lowercase()
     }
 
-    /// The projects of the sidebar in display order: PINNED, each group, then PROJECTS.
-    /// A collapsed group and a search hide projects. A section with no project is in the list.
+    /// The projects of the switcher in display order: PINNED, each group, then PROJECTS.
+    /// A search hides projects. A section with no project is in the list.
     pub(super) fn project_sections(&self, cx: &gpui::App) -> Vec<(Section, Vec<&Project>)> {
-        let query = self.project_query(cx);
-        let gui = &self.config.gui;
-        let found = |p: &&Project| {
-            query.is_empty() || p.name.to_lowercase().contains(&query) || p.key.to_lowercase().contains(&query)
-        };
-        let pick = |keep: &dyn Fn(&Project) -> bool| -> Vec<&Project> {
-            self.projects.iter().filter(|p| keep(p)).filter(found).collect()
-        };
-        let mut sections = vec![(Section::Pinned, pick(&|p| gui.is_pinned(&p.key)))];
-        for g in &gui.groups {
-            let members = pick(&|p| !gui.is_pinned(&p.key) && g.projects.contains(&p.key));
-            sections.push((Section::Group(g.name.clone()), members));
-        }
-        sections.push((Section::Ungrouped, pick(&|p| !gui.is_pinned(&p.key) && gui.group_of(&p.key).is_none())));
-        sections
+        sections(&self.projects, &self.config.gui, &self.project_query(cx))
     }
 
-    /// Opens the first project that the sidebar search finds.
+    /// The projects in the order of the switcher with no search. The number keys use it (G-159).
+    pub(super) fn numbered_projects(&self) -> Vec<i64> {
+        sections(&self.projects, &self.config.gui, "").into_iter().flat_map(|(_, list)| list).map(|p| p.id).collect()
+    }
+
+    /// Opens the first project that the search of the switcher finds.
     pub(super) fn open_first_found(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.project_sections(cx).into_iter().flat_map(|(_, list)| list).next().map(|p| p.id);
         if let Some(id) = first {
@@ -257,5 +265,29 @@ impl KartaroApp {
             window.close_dialog(cx);
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_number_keys_use_the_pins_then_the_groups() {
+        let mut svc = kartaro_core::Service::open_in_memory().unwrap();
+        for key in ["api", "web", "app", "ops"] {
+            svc.create_project(key, key).unwrap();
+        }
+        let projects = svc.list_projects().unwrap();
+        let mut gui = GuiConfig::default();
+        gui.toggle_pin("ops");
+        gui.save_group(None, "Work").unwrap();
+        gui.set_group("web", Some("Work"));
+        let keys = |query: &str| {
+            let list = sections(&projects, &gui, query).into_iter().flat_map(|(_, list)| list);
+            list.map(|p| p.key.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(keys(""), ["ops", "web", "api", "app"]);
+        assert_eq!(keys("ap"), ["api", "app"]);
     }
 }

@@ -7,7 +7,6 @@ use kartaro_core::Status;
 use kartaro_core::config::MenuBarFormat;
 
 use crate::app::KartaroApp;
-use crate::app::palette::Cmd;
 use crate::app::windows::{self, HandOver};
 use crate::platform;
 use crate::platform::tray_icon::TrayIcon;
@@ -155,7 +154,6 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
     let _ = main.update(cx, |_, window, cx| {
         app.update(cx, |app, cx| match cmd {
             MenuCmd::Card(reference) => {
-                app.run_cmd(Cmd::Inbox, window, cx);
                 let _ = app.open_reference(&reference, window, cx);
             }
             MenuCmd::Terminal(id) => app.show_terminal(id, window, cx),

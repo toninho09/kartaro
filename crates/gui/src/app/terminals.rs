@@ -26,7 +26,7 @@ use super::detail::RunTarget;
 use super::dialogs::DialogSpec;
 use super::palette::Cmd;
 use super::plan::PlanTab;
-use super::{KartaroApp, tooltip_text};
+use super::{KartaroApp, Scope, tooltip_text};
 use crate::terminal::{self, TerminalEvent, TerminalSession};
 use crate::theme;
 use crate::theme::px;
@@ -60,23 +60,35 @@ pub(super) fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// A terminal or a conversation that needs the human.
+pub(crate) struct Bell {
+    pub id: u64,
+    pub title: String,
+    /// The key of its project.
+    pub home: Option<String>,
+}
+
 impl KartaroApp {
     /// Opens a terminal with the login shell. It starts in the repo folder of the current
     /// project, else in the home folder.
     pub(super) fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let repo = self.project().and_then(|p| self.svc.repo_path(&p.key).or_log("read.repo_path").flatten());
+        let home = self.project().map(|p| p.key.clone());
+        let repo = home.as_ref().and_then(|key| self.svc.repo_path(key).or_log("read.repo_path").flatten());
         let cwd = repo.unwrap_or_else(|| platform::user_home().unwrap_or_else(platform::root_dir));
-        let folder = cwd.clone();
+        let (folder, folder_home) = (cwd.clone(), home.clone());
         // The main window has the terminals (G-158).
-        if self.in_main(cx, move |app, window, cx| app.new_terminal_in(&folder, window, cx)) {
+        if self.in_main(cx, move |app, window, cx| app.new_terminal_in(&folder, folder_home, window, cx)) {
             return;
         }
-        self.new_terminal_in(&cwd, window, cx);
+        self.new_terminal_in(&cwd, home, window, cx);
     }
 
-    fn new_terminal_in(&mut self, cwd: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    fn new_terminal_in(&mut self, cwd: &Path, home: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let title = cwd.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Terminal".into());
         if let Some(id) = self.start_terminal(title, cwd, None, None, cx) {
+            if let Some(session) = self.terminal(id, cx) {
+                session.update(cx, |s, _| s.home = home);
+            }
             self.show_terminal(id, window, cx);
         }
     }
@@ -103,6 +115,7 @@ impl KartaroApp {
         let session = cx.new(|cx| {
             let mut session = TerminalSession::new(started, cx);
             if let Some((project, reference)) = agent {
+                session.home = Some(project.clone());
                 session.project = Some(project);
                 session.reference = reference;
             }
@@ -157,18 +170,45 @@ impl KartaroApp {
 
     /// The terminals that rang the bell: their ID and name. A terminal whose task asks a
     /// question is not in the list: "Waiting for me" and the badge count the question (G-88).
-    pub(crate) fn bell_terminals(&self, cx: &gpui::App) -> Vec<(u64, String)> {
+    /// The terminals of all the projects that need the human: the ID, the name and the project key.
+    pub(crate) fn bell_terminals(&self, cx: &gpui::App) -> Vec<Bell> {
         self.terminals
             .iter()
             .map(|t| t.read(cx))
             .filter(|s| self.terminal_state(s, cx) == TerminalState::Bell)
-            .map(|s| (s.id, s.title.to_string()))
-            .chain(self.talks.iter().map(|t| t.read(cx)).filter(|t| t.needs_human()).map(|t| (t.id, t.title.clone())))
+            .map(|s| Bell { id: s.id, title: s.title.to_string(), home: s.home.clone() })
+            .chain(self.talks.iter().map(|t| t.read(cx)).filter(|t| t.needs_human()).map(|t| Bell {
+                id: t.id,
+                title: t.title.clone(),
+                home: t.project.clone(),
+            }))
             .collect()
+    }
+
+    /// `true` when the sidebar and "Waiting for me" list a terminal of the project `home` (G-159).
+    fn lists_terminal(&self, home: Option<&str>) -> bool {
+        self.project().is_none_or(|p| Some(p.key.as_str()) == home)
+    }
+
+    /// Goes to the project of the terminal `id`, when the window shows a different project (G-159).
+    fn show_home(&mut self, id: u64, cx: &mut Context<Self>) {
+        let home = match (self.terminal(id, cx), self.talk(id, cx)) {
+            (Some(session), _) => session.read(cx).home.clone(),
+            (_, Some(talk)) => talk.read(cx).project.clone(),
+            _ => return,
+        };
+        if self.lists_terminal(home.as_deref()) {
+            return;
+        }
+        match self.projects.iter().find(|p| Some(&p.key) == home.as_ref()).map(|p| p.id) {
+            Some(id) => self.open_view(Scope::Project(id), cx),
+            None => self.open_all_projects(cx),
+        }
     }
 
     /// Shows the terminal `id` in the main area and gives it the focus.
     pub(crate) fn show_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_home(id, cx);
         if let Some(talk) = self.talk(id, cx) {
             return self.show_talk(&talk, window, cx);
         }
@@ -521,6 +561,9 @@ impl KartaroApp {
         let mut items = Vec::new();
         for session in &self.terminals {
             let s = session.read(cx);
+            if !self.lists_terminal(s.home.as_deref()) {
+                continue;
+            }
             let (id, title) = (s.id, s.title.to_string());
             let state = self.terminal_state(s, cx);
             let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
@@ -535,8 +578,10 @@ impl KartaroApp {
                     theme::status_icon(*status, cx).xsmall()
                 }
             });
-            // The terminal of an agent shows the mark of its project (G-91).
-            let project = s.project.as_ref().and_then(|k| self.projects.iter().find(|p| &p.key == k));
+            // The terminal shows the mark of its project (G-91).
+            // In a project, all the terminals are of that project (G-159).
+            let own = s.home.as_ref().filter(|_| self.current.is_none());
+            let project = own.and_then(|k| self.projects.iter().find(|p| &p.key == k));
             let project_mark = project.map(|p| {
                 div()
                     .id(("terminal-project", id))
@@ -567,9 +612,12 @@ impl KartaroApp {
         }
         for talk in &self.talks {
             let t = talk.read(cx);
+            if !self.lists_terminal(t.project.as_deref()) {
+                continue;
+            }
             let (id, state) = (t.id, t.state());
             let (title, tip) = (t.title.clone(), t.state_text());
-            let project = t.project.clone();
+            let project = t.project.clone().filter(|_| self.current.is_none());
             let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
             let mark = state_icon(state, ("talk-state", id), cx);
             let project = project.and_then(|k| self.projects.iter().find(|p| p.key == k));
@@ -607,7 +655,8 @@ impl KartaroApp {
         let (muted, border, card) = (theme.muted_foreground, theme.border, theme.background);
         self.bell_terminals(cx)
             .into_iter()
-            .map(|(id, title)| {
+            .filter(|b| self.lists_terminal(b.home.as_deref()))
+            .map(|Bell { id, title, .. }| {
                 h_flex()
                     .id(("bell-terminal", id))
                     .w_full()

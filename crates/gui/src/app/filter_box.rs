@@ -82,7 +82,7 @@ impl KartaroApp {
                 Some(vec!["deps".into(), "owner".into(), "priority".into(), "tags".into(), "description".into()])
             }
             "run" => Some(RunState::ALL.iter().map(|s| s.as_str().to_string()).collect()),
-            "sort" if self.project().is_none() => {
+            "sort" if !matches!(self.scope, Some(super::Scope::Project(_))) => {
                 Some(vec!["updated".into(), "created".into(), "priority".into(), "id".into()])
             }
             _ => None,

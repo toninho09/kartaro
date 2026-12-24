@@ -473,7 +473,7 @@ impl KartaroApp {
                     self.stop_terminal(terminal, cx);
                 }
                 if let Some(task) = tasks.first() {
-                    self.scope = Some(Scope::Project(task.project_id));
+                    self.set_scope(Scope::Project(task.project_id));
                     self.plans_view = Some(PlansView { project: task.project_id, open: Some(id) });
                     self.reload(cx);
                 }

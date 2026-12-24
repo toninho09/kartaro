@@ -152,9 +152,9 @@ impl KartaroApp {
         let count = self.columns[col].len();
         let archive_search = (status == Status::Archived).then(|| self.render_archive_search(cx));
         let empty = count == 0;
-        let can_add = self.project().is_some();
+        let can_add = self.board_project().is_some();
         let theme = cx.theme();
-        let wip_limit = self.project().map(|p| p.wip_limit).unwrap_or(0);
+        let wip_limit = self.board_project().map(|p| p.wip_limit).unwrap_or(0);
         let has_wip = status == Status::Doing && wip_limit > 0;
         let wip_full = has_wip && self.doing_count as i64 >= wip_limit;
         let warning = cx.theme().warning;

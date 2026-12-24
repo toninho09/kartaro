@@ -10,12 +10,13 @@ use gpui_component::input::Input;
 use gpui_component::kbd::Kbd;
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex};
+use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::{Actor, Status};
 
 use crate::theme;
 use crate::theme::px;
 
-use super::{KartaroApp, Scope, count_pill, title_bar, tooltip_text};
+use super::{KartaroApp, Scope, title_bar};
 
 /// The time a toast stays on the screen.
 pub(super) const TOAST: Duration = Duration::from_secs(6);
@@ -117,7 +118,7 @@ impl KartaroApp {
     }
 
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        // The title: the project mark and name, or the icon of a view in a tinted square (G-78).
+        // The title: the icon of the view in a tinted square, and its name (G-78). The sidebar has the project (G-159).
         let view_mark = |icon: Icon, color: gpui::Hsla| {
             div()
                 .size(px(22.))
@@ -130,39 +131,24 @@ impl KartaroApp {
                 .child(icon.xsmall().text_color(color))
                 .into_any_element()
         };
-        let (mark, title, open): (AnyElement, String, Option<i64>) = match (self.scope, self.project()) {
-            (Some(Scope::Inbox), _) => {
-                (view_mark(IconName::Inbox.into(), theme::question_color()), "Waiting for me".into(), None)
+        let accent = theme::hex(theme::ACCENT);
+        let (icon, color, title): (Icon, gpui::Hsla, SharedString) = match self.scope {
+            Some(Scope::Project(_)) if self.plans_open() => (Lucide::ListOrdered.into(), accent, "Plans".into()),
+            Some(Scope::Project(_)) if self.schedules_open() => (IconName::Calendar.into(), accent, "Schedules".into()),
+            Some(Scope::Project(_)) if self.costs_open() => (Lucide::Coins.into(), accent, "Costs".into()),
+            Some(Scope::Project(_)) => (Lucide::Kanban.into(), accent, "Board".into()),
+            Some(Scope::Inbox) => (IconName::Inbox.into(), theme::question_color(), "Waiting for me".into()),
+            Some(Scope::Review) => (IconName::Eye.into(), theme::status_color(Status::Review, cx), "To review".into()),
+            Some(Scope::MyTasks) => (IconName::User.into(), accent, "My tasks".into()),
+            Some(Scope::Agents) => (IconName::Bot.into(), accent, "Agents".into()),
+            Some(Scope::Guide) => (Lucide::Rocket.into(), accent, "Getting started".into()),
+            Some(Scope::View(i)) => {
+                let name = self.config.gui.views.get(i).map(|v| v.name.clone()).unwrap_or_default();
+                (Lucide::Bookmark.into(), accent, name.into())
             }
-            (Some(Scope::Review), _) => {
-                (view_mark(IconName::Eye.into(), theme::status_color(Status::Review, cx)), "To review".into(), None)
-            }
-            (Some(Scope::MyTasks), _) => {
-                (view_mark(IconName::User.into(), theme::hex(theme::ACCENT)), "My tasks".into(), None)
-            }
-            (Some(Scope::Agents), _) => {
-                (view_mark(IconName::Bot.into(), theme::hex(theme::ACCENT)), "Agents".into(), None)
-            }
-            (Some(Scope::Guide), _) => (
-                view_mark(Icon::new(gpui_kit_assets::IconName::Rocket), theme::hex(theme::ACCENT)),
-                "Getting started".into(),
-                None,
-            ),
-            (Some(Scope::View(i)), _) => (
-                view_mark(Icon::new(gpui_kit_assets::IconName::Bookmark), theme::hex(theme::ACCENT)),
-                self.config.gui.views.get(i).map(|v| v.name.clone()).unwrap_or_default(),
-                None,
-            ),
-            (_, Some(p)) => {
-                (super::sidebar::project_mark(p, 22.).into_any_element(), p.name.clone(), Some(p.open_tasks))
-            }
-            (_, None) => (
-                view_mark(Icon::new(gpui_kit_assets::IconName::Kanban), cx.theme().muted_foreground),
-                "No project".into(),
-                None,
-            ),
+            None => (Lucide::Kanban.into(), cx.theme().muted_foreground, "No project".into()),
         };
-        let tabs = self.project().map(|_| self.render_project_tabs(cx));
+        let mark = view_mark(icon, color);
         let (plans, schedules, costs) = (self.plans_open(), self.schedules_open(), self.costs_open());
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
@@ -186,7 +172,6 @@ impl KartaroApp {
         let empty_search = query.is_empty();
         let search_icon_color = cx.theme().muted_foreground;
         let bubble_border = cx.theme().title_bar;
-        let theme = cx.theme();
         // In a small window or at a large zoom, the title and the filter get smaller (G-98). The bar of
         // `TitleBar` is not narrower than its content. An absolute row has no effect on that width.
         let row = h_flex()
@@ -196,31 +181,7 @@ impl KartaroApp {
             .overflow_hidden()
             .gap_2()
             .child(mark)
-            .child(
-                div()
-                    .min_w_0()
-                    // The filter gets smaller before the name of a project does.
-                    .when(tabs.is_some() && !self.narrow, |d| d.flex_none())
-                    .when(tabs.is_some(), |d| d.max_w(px(160.)))
-                    .truncate()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .children(open.map(|n| {
-                div().id("open-count").tooltip(tooltip_text("Open cards")).child(count_pill(
-                    n.max(0) as usize,
-                    theme.muted_foreground,
-                    cx,
-                ))
-            }))
-            .children(tabs.map(|tabs| {
-                // A press on a tab is not a press on the title bar (see `title_bar`).
-                div()
-                    .flex_none()
-                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
-                    .child(tabs)
-            }))
+            .child(div().min_w_0().max_w(px(200.)).truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().flex_1())
             .when(plans, |d| {
                 d.child(
@@ -268,34 +229,37 @@ impl KartaroApp {
                     .when(!matches!(self.scope, Some(Scope::Inbox | Scope::Review)), |d| {
                         d.child(self.render_group_menu(cx))
                     })
-                    .when(can_add, |d| {
-                        let weak = cx.entity().downgrade();
-                        let plan = Button::new("plan-with-agent")
-                            .icon(IconName::Bot)
-                            .when(!self.narrow, |b| b.label("Plan with agent"))
-                            .tooltip("Plan with agent")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.run_cmd(super::palette::Cmd::Plan, window, cx)),
-                            );
-                        // The arrow has the other ways to create cards (G-157).
-                        d.child(
-                            DropdownButton::new("plan-split")
-                                .button(plan)
-                                .primary()
-                                .small()
-                                .menu_accessibility_label("More ways to create cards")
-                                .dropdown_menu(move |menu, _, _| {
-                                    let weak = weak.clone();
-                                    menu.item(PopupMenuItem::new("New card").icon(IconName::Plus).on_click(
-                                        move |_, window, cx| {
-                                            let _ = weak.update(cx, |this, cx| {
-                                                this.open_new_card(Status::Todo, None, window, cx)
-                                            });
-                                        },
-                                    ))
-                                }),
-                        )
-                    })
+                    .when(
+                        can_add && !matches!(self.scope, Some(Scope::Inbox | Scope::Review)),
+                        |d| {
+                            let weak = cx.entity().downgrade();
+                            let plan = Button::new("plan-with-agent")
+                                .icon(IconName::Bot)
+                                .when(!self.narrow, |b| b.label("Plan with agent"))
+                                .tooltip("Plan with agent")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.run_cmd(super::palette::Cmd::Plan, window, cx)
+                                }));
+                            // The arrow has the other ways to create cards (G-157).
+                            d.child(
+                                DropdownButton::new("plan-split")
+                                    .button(plan)
+                                    .primary()
+                                    .small()
+                                    .menu_accessibility_label("More ways to create cards")
+                                    .dropdown_menu(move |menu, _, _| {
+                                        let weak = weak.clone();
+                                        menu.item(PopupMenuItem::new("New card").icon(IconName::Plus).on_click(
+                                            move |_, window, cx| {
+                                                let _ = weak.update(cx, |this, cx| {
+                                                    this.open_new_card(Status::Todo, None, window, cx)
+                                                });
+                                            },
+                                        ))
+                                    }),
+                            )
+                        },
+                    )
                 },
             )
             .when(selecting && !plans, |d| d.child(self.render_selection_bar(cx)))

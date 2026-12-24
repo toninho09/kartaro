@@ -377,9 +377,12 @@ pub fn open_in_app(app: WeakEntity<KartaroApp>, reference: Option<String>, cx: &
     let main = cx.global::<MenuBar>().main;
     let _ = main.update(cx, |_, window, cx| {
         app.update(cx, |app, cx| {
-            app.run_cmd(Cmd::Inbox, window, cx);
-            if let Some(reference) = &reference {
-                let _ = app.open_reference(reference, window, cx);
+            // A card opens over the project of the window (G-159).
+            match &reference {
+                Some(reference) => {
+                    let _ = app.open_reference(reference, window, cx);
+                }
+                None => app.run_cmd(Cmd::AllProjects, window, cx),
             }
         })
     });

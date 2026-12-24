@@ -72,14 +72,14 @@ The next release has a `.zip` file for Windows x86_64. Extract it and run `karta
 ## 2. Set up a project
 
 1. Open the board: `kartaro`. With no project, the guide "Getting started" opens. It takes you through the agent, the project and the first plan. The steps below do the same by hand.
-2. Create the project: click "Open a repository…" in the guide (the folder gives the name and the link), click "New project" in the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
+2. Create the project: click "Open a repository…" in the guide (the folder gives the name and the link), click "New project" in the project switcher at the top of the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
 3. Link the repository: click "Choose folder…" in the New project dialog. For a project that exists, use Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
 4. Set the rules of the project in Settings → Project: "Agents can finish" (default off), "WIP limit for doing" (0 = no limit) and the visible columns.
 5. Check: `kartaro project list` shows the project with its open count and its repository.
 
 A link is necessary because the MCP server finds the project from the git remote of the folder of the agent. Without a link, the agent gets this error: `no project is linked to <dir>. Pass project, or ask the human to run kartaro project link <key> in this repo`.
 
-Later, `kartaro project rename <key> <name>` changes the name (the key does not change) and `kartaro project archive <key> on|off` hides or shows the project in the sidebar. The tasks stay.
+Later, `kartaro project rename <key> <name>` changes the name (the key does not change) and `kartaro project archive <key> on|off` hides or shows the project in the project switcher. The tasks stay.
 
 ## 3. Connect an agent
 
@@ -137,7 +137,7 @@ In a conversation, Kartaro shows the messages, the tools, the changed files and 
 | Codex | `npm install -g @agentclientprotocol/codex-acp` |
 | Pi | `npm install -g pi-acp` |
 
-"New terminal" in the sidebar opens a shell inside Kartaro, in the repo folder of the current project. Click a terminal in the sidebar to show it; click a project to go back to the board. The shell continues to run. When terminals run, Kartaro asks before it quits.
+"New terminal" in the sidebar opens a shell inside Kartaro, in the repo folder of the current project. Click a terminal in the sidebar to show it; click "Board" to go back to the board. The shell continues to run. When terminals run, Kartaro asks before it quits.
 
 The sidebar shows the state of each terminal: a green icon while it works, a muted icon after 5 s without output, and a bell when it needs you. For a "Run agent" terminal, the bell also shows when the task waits for your answer, and the icon of the task status shows on the right. The terminal of an agent also shows the mark of its project. A terminal that rang the bell counts in "Waiting for me" and in the Dock badge. For Claude Code, run `claude config set --global preferredNotifChannel terminal_bell` so that it rings the bell when it waits for you.
 
@@ -178,7 +178,7 @@ The agent calls `ask_human` with 1 to 4 questions: options with a description (o
 </picture>
 
 1. See that a card waits for you: the count of "Waiting for me" in the sidebar, the counter of the menu bar item, a system notification with the title `<id> asks you`, and a sound (when the sounds are on).
-2. Press `i`, or click "Waiting for me". The feed shows the open questions of all projects, the newest first.
+2. Press `i`, or click "Waiting for me". The feed shows the open questions of the project, the newest first. For the questions of all the projects, press `p` and select "All projects".
 3. Answer each question: select the options, or write in "Other answer…". Each question needs one answer at least.
 4. Click "Send answer". The item leaves the feed. The card goes back to `Doing` for the same agent, and the lease starts again. The agent gets the answers from `ask_human` or `wait_for_decision`.
 
@@ -268,13 +268,13 @@ What an agent cannot do:
 | To do this | Do this |
 |---|---|
 | Add a card from any app | Settings → General → "Quick add": record a shortcut, for example `cmd-shift-k`. The shortcut opens a small window: a title, a project, `Enter`. The card is in `Backlog`. |
-| Follow the agents | Press `a`. The view "Agents" shows the agents of all projects, their last output line and the queue. |
+| Follow the agents | Press `a`. The view "Agents" shows the agents of the project (or of "All projects"), their last output line and the queue. |
 | See your tasks | Press `u`. The view "My tasks" uses the query of Settings → General → "My tasks" (default `is:human is:open`). |
 | Select the notifications | Settings → Notifications: "Notify me about cards", "progress" and "problems". The switch "Notifications" turns them all off. |
 | Set the statuses that wait for you | Settings → Notifications: select the statuses and the format of the menu bar counters. The menu bar counters and the Dock badge use this list. Switches turn off the Dock badge, the sounds and the menu bar counters. |
 | Change the terminals | Settings → Terminals: the font size (10 to 20) and the idle time (2 to 60 s). The open terminals change at once. |
 | Filter the board | Type in the search box (`/`), for example `tag:auth is:open priority:<=P1` or `-is:human -has:deps`. The box suggests the values. |
-| Save a filter | The bookmark button next to the search box → "Save current filter…". The filter shows in the sidebar as a view of all projects, and in the bookmark menu for the current board. |
+| Save a filter | The bookmark button next to the search box → "Save current filter…". The filter shows in the sidebar with the cards of the open project, and in the bookmark menu for the current board. |
 | Group the cards | The "Group" menu of the header: Priority, Owner or Tag. |
 | Organize many projects | Right-click a project → "Pin", or "Move to group" → "New group…". Drag a project onto a group header. Type in "Find a project" above the projects and press `Enter`. |
 | Delete a project and its tasks | Right-click the project → "Delete project…", type the key of the project, then "Delete project". This cannot be undone. |

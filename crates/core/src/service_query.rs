@@ -106,13 +106,13 @@ impl Service {
         })
     }
 
-    /// The open questions of the agents in all projects, newest question first (G-64).
+    /// The open questions of the agents, newest question first (G-64). `project_id = None` means all projects.
     /// A task is in the list only when it waits for a decision and its question has no answer.
     /// `query` is the search syntax, for example a word of the title.
-    pub fn inbox(&self, query: &str) -> Result<Vec<InboxItem>, Error> {
+    pub fn inbox(&self, project_id: Option<i64>, query: &str) -> Result<Vec<InboxItem>, Error> {
         // Alone, a query with `OR` at its start or its end is an error. With the status term, it is not.
         Filter::parse(query)?;
-        let tasks = self.list_tasks(None, &format!("status:awaiting_human {query}"), None)?;
+        let tasks = self.list_tasks(project_id, &format!("status:awaiting_human {query}"), None)?;
         let mut items = Vec::new();
         if tasks.is_empty() {
             return Ok(items);
@@ -139,12 +139,14 @@ impl Service {
         Ok(items)
     }
 
-    /// The number of open questions of the agents in all projects (G-64).
-    /// It uses one query and loads no task or comment.
-    pub fn inbox_count(&self) -> Result<usize, Error> {
-        let count: i64 = self.conn.query_row(
-            "SELECT count(*) FROM tasks t JOIN projects p ON p.id = t.project_id
-             WHERE p.archived = 0 AND t.status = 'awaiting_human'
+    /// What waits for the human in each project that is not archived, by the ID of the project
+    /// (G-64, G-159). A project where nothing waits is not in the map. It loads no task or comment.
+    pub fn attention(&self) -> Result<HashMap<i64, Attention>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.project_id, count(*) FILTER (WHERE t.status = 'awaiting_human'),
+                    count(*) FILTER (WHERE t.status = 'review')
+             FROM tasks t JOIN projects p ON p.id = t.project_id
+             WHERE p.archived = 0 AND (t.status = 'review' OR (t.status = 'awaiting_human'
                AND EXISTS (
                  SELECT 1 FROM comments q
                  WHERE q.task_id = t.id AND q.kind = 'question'
@@ -153,11 +155,14 @@ impl Service {
                    AND NOT EXISTS (
                      SELECT 1 FROM comments a WHERE a.task_id = t.id AND a.kind = 'answer' AND a.id > q.id
                    )
-               )",
-            [],
-            |r| r.get(0),
+               )))
+             GROUP BY t.project_id",
         )?;
-        Ok(count as usize)
+        let rows = stmt.query_map([], |r| {
+            let (questions, reviews): (i64, i64) = (r.get(1)?, r.get(2)?);
+            Ok((r.get(0)?, Attention { questions: questions as usize, reviews: reviews as usize }))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Marks the task as seen by the human. The unread dot goes out (G-43).
@@ -191,7 +196,8 @@ impl Service {
     }
 
     /// The recent activity of the agents: changes and comments, newest first (G-44).
-    pub fn activity(&self, limit: usize) -> Result<Vec<ActivityItem>, Error> {
+    /// `project_id = None` means all projects.
+    pub fn activity(&self, project_id: Option<i64>, limit: usize) -> Result<Vec<ActivityItem>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT kind, reference, project, title, author, field, old_value, new_value, status, created_at
              FROM (
@@ -200,18 +206,18 @@ impl Service {
                       c.actor_name AS author, c.field AS field, c.old_value, c.new_value,
                       t.status AS status, c.created_at, c.id AS source_id
                FROM task_changes c JOIN tasks t ON t.id = c.task_id JOIN projects p ON p.id = t.project_id
-               WHERE c.actor_kind = 'agent'
+               WHERE c.actor_kind = 'agent' AND (?2 IS NULL OR t.project_id = ?2)
                UNION ALL
                SELECT CASE m.kind WHEN 'question' THEN 'question' WHEN 'answer' THEN 'answer' ELSE 'comment' END,
                       p.key || '#' || t.number, p.key, t.title,
                       m.author, '' AS field, '' AS old_value, '' AS new_value,
                       t.status, m.created_at, m.id
                FROM comments m JOIN tasks t ON t.id = m.task_id JOIN projects p ON p.id = t.project_id
-               WHERE m.author_kind = 'agent'
+               WHERE m.author_kind = 'agent' AND (?2 IS NULL OR t.project_id = ?2)
              )
              ORDER BY created_at DESC, source_id DESC LIMIT ?1",
         )?;
-        let rows = stmt.query_map([limit as i64], |r| {
+        let rows = stmt.query_map(params![limit as i64, project_id], |r| {
             let status: String = r.get(8)?;
             Ok(ActivityItem {
                 kind: r.get(0)?,

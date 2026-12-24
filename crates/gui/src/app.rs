@@ -64,7 +64,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    ActivityItem, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState,
+    ActivityItem, Attention, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState,
     TaskUpdate, db, now,
 };
 
@@ -81,6 +81,7 @@ use undo::UndoEntry;
 mod keys;
 mod navigation;
 mod start;
+mod switcher;
 mod widgets;
 
 pub use keys::bindings;
@@ -105,6 +106,7 @@ actions!(
         ToReview,
         MyTasks,
         Agents,
+        SwitchProject,
         Quit,
         Screenshot,
         Help,
@@ -117,6 +119,11 @@ actions!(
         ZoomReset
     ]
 );
+
+/// Opens the project with this number in the switcher (G-159).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = kartaro, no_json)]
+struct OpenProject(usize);
 
 /// The shortest time between two reads of the changes of other processes.
 const POLL: Duration = Duration::from_millis(50);
@@ -171,21 +178,21 @@ struct NewCardForm {
     error: Option<SharedString>,
 }
 
-/// What the board shows.
-#[derive(Clone, Copy, PartialEq)]
+/// The view of the main area. `KartaroApp::current` gives its project, or all the projects (G-159).
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Scope {
     Project(i64),
-    /// "Waiting for me": the open questions of the agents in all projects (G-64).
+    /// "Waiting for me": the open questions of the agents (G-64).
     Inbox,
-    /// "To review": the cards in Review of all projects (G-135).
+    /// "To review": the cards in Review (G-135).
     Review,
-    /// "My tasks": the tasks that match `[gui] my_tasks_query` in all projects.
+    /// "My tasks": the tasks that match `[gui] my_tasks_query`.
     MyTasks,
-    /// The agents of all projects (G-110).
+    /// The agents (G-110).
     Agents,
     /// "Getting started" (G-155).
     Guide,
-    /// A saved filter (G-85): the tasks that match `[[gui.views]]` item `n` in all projects.
+    /// A saved filter (G-85): the tasks that match `[[gui.views]]` item `n`.
     View(usize),
 }
 
@@ -244,7 +251,7 @@ pub struct KartaroApp {
     cursor_seq: i64,
     /// The sequence of the last sync of the board. `None` forces a full read.
     board_seq: Option<i64>,
-    activity_seq: Option<i64>,
+    activity_seq: Option<(Option<i64>, i64)>,
     board_focus: FocusHandle,
     scrolls: Vec<UniformListScrollHandle>,
     /// The scroll of the board to the side.
@@ -419,13 +426,21 @@ pub struct KartaroApp {
     discard: Option<dialogs::PendingDiscard>,
     /// The focus of the "Discard changes?" layer.
     discard_focus: FocusHandle,
+    /// The project that the window shows. `None` = "All projects" (G-159). `scope` is the view.
+    current: Option<i64>,
+    /// The last project of this window. The next start opens it.
+    last_project: Option<i64>,
+    /// The project switcher is open (G-159).
+    switcher_open: bool,
+    /// What waits for the human in each project (G-159).
+    attention: HashMap<i64, Attention>,
     inbox_count: usize,
     my_tasks_count: usize,
     /// The task count of each saved filter, in the order of `[[gui.views]]` (G-85).
     view_counts: Vec<usize>,
     /// The saved filter that the dialog changes: `Some(None)` saves a new filter (G-85).
     view_edit: Option<Option<String>>,
-    /// The sidebar search of the projects (G-93).
+    /// The search of the project switcher (G-93).
     project_search: Entity<InputState>,
     /// The group dialog: the group to rename (`None` = new) and the project for the new group (G-93).
     group_edit: Option<(Option<String>, Option<String>)>,
@@ -473,7 +488,7 @@ pub struct KartaroApp {
     floating: Option<(gpui::AnyWindowHandle, Entity<floating::FloatingWindow>)>,
     /// Done and Archived columns opened in this session (G-50).
     open_collapsed: HashSet<Status>,
-    /// The number of cards in Review in all projects, and the scroll of "To review" (G-135).
+    /// The number of cards in Review of the project or of all projects, and the scroll of "To review" (G-135).
     review_total: usize,
     review_scroll: gpui::ScrollHandle,
     /// A narrow task dialog shows the code, not the task (G-136).
@@ -587,6 +602,7 @@ impl Render for KartaroApp {
                     .into_any_element()
             }
         };
+        let switcher = self.switcher_open.then(|| self.render_switcher(cx));
         let palette = self.palette.as_ref().map(|p| self.render_palette(p, cx));
         let toast = self.message.clone().map(|m| self.render_toast(m, cx));
         let celebration = self.celebration_start.map(|_| self.render_celebration(cx));
@@ -604,12 +620,14 @@ impl Render for KartaroApp {
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.set_zoom(100, cx)))
             .on_action(cx.listener(|_, _: &Screenshot, window, _| screenshot_to_folder(window)))
             .on_action(cx.listener(|this, _: &Palette, window, cx| this.open_palette("", window, cx)))
+            .on_action(cx.listener(|this, n: &OpenProject, window, cx| this.open_numbered(n.0, window, cx)))
             .on_action(cx.listener(Self::on_close))
             .on_action(cx.listener(Self::on_up))
             .on_action(cx.listener(Self::on_down))
             .child(sidebar)
             .child(main)
             .child(sensor)
+            .children(switcher)
             .children(palette)
             .children(self.activity_open.then(|| {
                 // A click outside the panel closes it (G-54). The panel stops the propagation.

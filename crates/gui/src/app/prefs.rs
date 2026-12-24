@@ -71,7 +71,7 @@ impl KartaroApp {
         if self.is_extra() {
             return;
         }
-        let bells = self.bell_terminals(cx);
+        let bells: Vec<_> = self.bell_terminals(cx).into_iter().map(|b| (b.id, b.title)).collect();
         let gui = &self.config.gui;
         let look =
             crate::menubar::Look { format: gui.menubar_format, counters: gui.menubar_counters, badge: gui.dock_badge };

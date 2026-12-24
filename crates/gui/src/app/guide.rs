@@ -62,9 +62,9 @@ fn steps(agent: bool, linked: bool, plan: FirstPlan) -> [bool; STEPS] {
     [agent, linked, plan == FirstPlan::Created]
 }
 
-/// `true` when the guide opens by itself: the user made no choice and has no project.
-pub(super) fn opens_by_itself(saved: Option<bool>, projects: usize) -> bool {
-    saved.is_none() && projects == 0
+/// `true` when the guide opens by itself at the start: the user has no project (G-155, G-159).
+pub(super) fn opens_by_itself(projects: usize) -> bool {
+    projects == 0
 }
 
 impl KartaroApp {
@@ -80,11 +80,8 @@ impl KartaroApp {
             self.config.gui.guide_open = Some(true);
             self.save_config(cx);
         }
-        self.hide_terminal(cx);
-        self.scope = Some(Scope::Guide);
         self.refresh_agents(cx);
-        self.reload(cx);
-        cx.notify();
+        self.open_view(Scope::Guide, cx);
     }
 
     /// "Skip" and "Finish": the board of the project of the guide takes the place of the guide.
@@ -92,7 +89,10 @@ impl KartaroApp {
         self.config.gui.guide_open = Some(false);
         self.save_config(cx);
         // With no project, the reload selects the view.
-        self.scope = self.guide.project_id.map(Scope::Project);
+        self.scope = None;
+        if let Some(id) = self.guide.project_id {
+            self.set_scope(Scope::Project(id));
+        }
         self.reload(cx);
         cx.notify();
     }
@@ -432,10 +432,8 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_opens_only_for_a_new_user() {
-        assert!(opens_by_itself(None, 0));
-        assert!(!opens_by_itself(None, 1));
-        assert!(!opens_by_itself(Some(true), 0));
-        assert!(!opens_by_itself(Some(false), 0));
+    fn the_guide_opens_only_without_a_project() {
+        assert!(opens_by_itself(0));
+        assert!(!opens_by_itself(1));
     }
 }

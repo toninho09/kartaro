@@ -125,6 +125,9 @@ pub struct TerminalSession {
     /// The project key of a "Run agent" in Kartaro, for a task or a project (G-91). `None` for
     /// a free shell.
     pub project: Option<String>,
+    /// The key of the project that lists this terminal in the sidebar (G-159). A shell has it too, so it
+    /// is not `project`. `None` = the shell started in "All projects".
+    pub home: Option<String>,
     /// The plan that the agent makes in this terminal (P-35).
     pub plan: Option<i64>,
     /// The process ID of the PTY child (P-40). `None` when the system gives no ID.
@@ -216,6 +219,7 @@ impl TerminalSession {
             exit_code: None,
             reference: None,
             project: None,
+            home: None,
             plan: None,
             pid,
             conversation: None,

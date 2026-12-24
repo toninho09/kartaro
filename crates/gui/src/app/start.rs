@@ -202,7 +202,7 @@ impl KartaroApp {
         set_terminal_prefs(&config.gui, cx);
         crate::mark("theme");
 
-        let (main, extra_view) = extra.map(|e| (e.main, e.view)).unzip();
+        let (main, extra_place) = extra.map(|e| (e.main, e.place)).unzip();
         let mut app = KartaroApp {
             svc,
             main,
@@ -322,6 +322,10 @@ impl KartaroApp {
             suggestions: None,
             step_input,
             steps: Vec::new(),
+            current: None,
+            last_project: None,
+            switcher_open: false,
+            attention: HashMap::new(),
             inbox_count: 0,
             my_tasks_count: 0,
             view_counts: Vec::new(),
@@ -396,18 +400,29 @@ impl KartaroApp {
         if let Some(key) = &opts.project {
             app.scope = app.projects_by_key(key, cx);
         }
-        let projects = app.svc.list_projects().or_log("read.list_projects").map(|p| p.len());
+        let projects = app.svc.list_projects().or_log("read.list_projects");
+        // The last project opens. `--project` and `--open` win over it (G-39, G-159).
+        if opts.project.is_none()
+            && opts.open.is_none()
+            && let Some(id) =
+                projects.as_deref().and_then(|p| navigation::last_project(app.config.gui.last_view.as_deref(), p))
+        {
+            app.set_scope(Scope::Project(id));
+        }
+        let projects = projects.map(|p| p.len());
         let archived = app.svc.list_archived_projects().or_log("read.archived_projects").map(|p| p.len());
         if let (Some(projects), Some(archived)) = (projects, archived)
             && !app.is_extra()
-            && guide::opens_by_itself(app.config.gui.guide_open, projects + archived)
+            && guide::opens_by_itself(projects + archived)
         {
             app.config.gui.guide_open = Some(true);
             app.save_config(cx);
-            app.config.gui.last_view = None;
-            app.scope = Some(Scope::Guide);
+            app.set_scope(Scope::Guide);
         }
-        app.reload(cx);
+        match &extra_place {
+            Some(place) => app.restore_place(place, cx),
+            None => app.reload(cx),
+        }
         // The menu bar is made after the first frame, so that it does not delay the first frame.
         // `reload` makes the menu again each time that the cards change.
         let this = cx.weak_entity();
@@ -447,9 +462,7 @@ impl KartaroApp {
             app.activity_open = true;
         }
         app.board_focus.focus(window, cx);
-        let restore =
-            (opts.project.is_none() && opts.open.is_none()).then(|| app.config.gui.last_view.clone()).flatten();
-        let restore = extra_view.or(restore);
+        let all_projects = opts.project.is_none();
         let second = matches!(opts.open.as_deref(), Some("quick-add" | "new-window"));
         let agents = opts.open.as_deref() == Some("agents");
         if let Some(target) = opts.open {
@@ -514,27 +527,24 @@ impl KartaroApp {
                     let app = cx.entity().downgrade();
                     quick_add::open(app, cx);
                 }
-                "new-window" => this.open_board_window(this.last_view(), window, cx),
-                "my-tasks" => {
-                    this.scope = Some(Scope::MyTasks);
-                    this.reload(cx);
+                "new-window" => this.open_board_window(this.place(), window, cx),
+                "my-tasks" | "waiting" | "review" | "agents" => {
+                    // Without `--project`, the view is of all the projects (G-159).
+                    if all_projects {
+                        this.current = None;
+                    }
+                    this.open_view(
+                        match target.as_str() {
+                            "my-tasks" => Scope::MyTasks,
+                            "waiting" => Scope::Inbox,
+                            "review" => Scope::Review,
+                            _ => Scope::Agents,
+                        },
+                        cx,
+                    );
                 }
-                "waiting" => {
-                    this.scope = Some(Scope::Inbox);
-                    this.reload(cx);
-                }
-                "review" => {
-                    this.scope = Some(Scope::Review);
-                    this.reload(cx);
-                }
-                "agents" => {
-                    this.scope = Some(Scope::Agents);
-                    this.reload(cx);
-                }
-                "guide" => {
-                    this.scope = Some(Scope::Guide);
-                    this.reload(cx);
-                }
+                "guide" => this.open_view(Scope::Guide, cx),
+                "switcher" => this.open_switcher(window, cx),
                 "plan-page" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone())
                         && let Some(plan) = this
@@ -559,9 +569,6 @@ impl KartaroApp {
                     let _ = this.open_reference(reference, window, cx);
                 }
             });
-        }
-        if let Some(view) = restore {
-            cx.defer_in(window, move |this, _, cx| this.restore_view(&view, cx));
         }
         let (changes, run_changes) = watch_database();
         // The Agents view reads the output of the agents from files. This starts no agent.

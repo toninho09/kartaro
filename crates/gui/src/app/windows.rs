@@ -11,10 +11,11 @@ use kartaro_core::config::Config;
 use kartaro_core::conflicts::Conflicts;
 use kartaro_core::{Service, db, journal};
 
+use super::KartaroApp;
 use super::alerts::Alerts;
 use super::away::Away;
 use super::floating::FloatingWindow;
-use super::{KartaroApp, Scope};
+use super::navigation::Place;
 use crate::RunOptions;
 use crate::terminal::TerminalSession;
 
@@ -31,8 +32,8 @@ pub(crate) struct BoardWindow {
 /// What a new extra window needs.
 pub(crate) struct Extra {
     pub(super) main: BoardWindow,
-    /// The first view, in the format of `[gui] last_view`.
-    pub(super) view: String,
+    /// The first view and its project.
+    pub(super) place: Place,
 }
 
 /// All the board windows of the process.
@@ -195,8 +196,8 @@ impl KartaroApp {
         true
     }
 
-    /// Opens an extra window with the view `view` (the format of `[gui] last_view`).
-    pub(super) fn open_board_window(&mut self, view: String, window: &Window, cx: &mut Context<Self>) {
+    /// Opens an extra window that shows `place`.
+    pub(super) fn open_board_window(&mut self, place: Place, window: &Window, cx: &mut Context<Self>) {
         let svc = match Service::open(&db::default_db_path()) {
             Ok(svc) => svc,
             Err(e) => return self.error(e.to_string(), cx),
@@ -208,7 +209,7 @@ impl KartaroApp {
             let Some(main) = cx.try_global::<Boards>().map(|b| b.main.clone()) else { return };
             let opts = RunOptions { theme: Some(theme), ..Default::default() };
             let opened = cx.open_window(crate::board_options(bounds), move |window, cx| {
-                let extra = Extra { main, view };
+                let extra = Extra { main, place };
                 let board = cx.new(|cx| KartaroApp::new(svc, Ok(config), opts, Some(extra), window, cx));
                 window.on_window_should_close(cx, should_close);
                 let boards = cx.global_mut::<Boards>();
@@ -299,10 +300,7 @@ impl KartaroApp {
 
     fn take_config(&mut self, config: Config, cx: &mut Context<Self>) {
         // A saved filter can have a new index, so the view is found again by its name.
-        let view = self.last_view();
-        if matches!(self.scope, Some(Scope::View(_))) {
-            self.scope = None;
-        }
+        let place = self.place();
         if config.gui.theme != self.config.gui.theme {
             self.theme = config.gui.theme;
         }
@@ -311,7 +309,7 @@ impl KartaroApp {
         if zoomed {
             self.reset_lanes();
         }
-        self.restore_view(&view, cx);
+        self.restore_place(&place, cx);
     }
 
     pub(super) fn flow(&self) -> Flow {

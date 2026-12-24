@@ -11,7 +11,7 @@ use kartaro_core::{Status, Task, TaskDetail, TaskState, now};
 use crate::{notify, sound};
 
 use super::bench::{lap, ms, unix_us};
-use super::{ARCHIVED_SHOWN, KartaroApp, Scope};
+use super::{ARCHIVED_SHOWN, KartaroApp, Scope, navigation};
 
 impl KartaroApp {
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
@@ -157,12 +157,13 @@ impl KartaroApp {
     /// a card that the search box hides is still in Review.
     pub(super) fn review_count(&self) -> Option<usize> {
         match self.scope {
-            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "status:review").or_log("read.count_tasks"),
             Some(Scope::MyTasks | Scope::View(_)) => {
                 let query = self.cross_query().map(|q| format!("{q} status:review"))?;
-                self.svc.count_tasks(None, &query).or_log("read.count_tasks")
+                self.svc.count_tasks(self.current, &query).or_log("read.count_tasks")
             }
-            Some(Scope::Review) => self.svc.count_tasks(None, "status:review").or_log("read.count_tasks"),
+            Some(Scope::Project(_) | Scope::Review) => {
+                self.svc.count_tasks(self.current, "status:review").or_log("read.count_tasks")
+            }
             None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => None,
         }
     }
@@ -242,17 +243,10 @@ impl KartaroApp {
             self.reload_settings_lists();
         }
         lap("projects", &mut t, on);
-        let scope = match self.scope {
-            Some(Scope::Project(id)) if self.projects.iter().any(|p| p.id == id) => Some(Scope::Project(id)),
-            Some(Scope::Inbox) => Some(Scope::Inbox),
-            Some(Scope::Review) => Some(Scope::Review),
-            Some(Scope::MyTasks) => Some(Scope::MyTasks),
-            Some(Scope::Agents) => Some(Scope::Agents),
-            Some(Scope::Guide) => Some(Scope::Guide),
-            Some(Scope::View(i)) if i < self.config.gui.views.len() => Some(Scope::View(i)),
-            _ => self.projects.first().map(|p| Scope::Project(p.id)),
-        };
-        self.scope = scope;
+        let ids: Vec<i64> = self.projects.iter().map(|p| p.id).collect();
+        let (scope, current) = navigation::valid_view(self.scope, self.current, &ids, self.config.gui.views.len());
+        (self.scope, self.current) = (scope, current);
+        self.last_project = current.or(self.last_project);
         self.reload_agents();
         self.reload_plans();
         self.reload_guide();
@@ -284,31 +278,28 @@ impl KartaroApp {
         let my_query = self.config.gui.my_tasks_query();
         self.my_tasks_count = my_query
             .as_deref()
-            .and_then(|q| self.svc.count_tasks(None, q).or_log("read.count_tasks"))
+            .and_then(|q| self.svc.count_tasks(current, q).or_log("read.count_tasks"))
             .unwrap_or_default();
         self.view_counts = self
             .config
             .gui
             .views
             .iter()
-            .map(|v| self.svc.count_tasks(None, &v.query).or_log("read.count_tasks").unwrap_or_default())
+            .map(|v| self.svc.count_tasks(current, &v.query).or_log("read.count_tasks").unwrap_or_default())
             .collect();
         self.inbox = Vec::new();
         // The search box filters the feed too.
         let query = self.search.read(cx).value().to_string();
         if matches!(scope, Some(Scope::Inbox)) {
-            match self.svc.inbox(&query) {
+            match self.svc.inbox(current, &query) {
                 Ok(items) => self.inbox = items,
                 Err(e) => self.error(e.to_string(), cx),
             }
         }
-        // The sidebar count is the number of open questions, with no filter.
-        self.inbox_count = if matches!(scope, Some(Scope::Inbox)) && query.is_empty() {
-            self.inbox.len()
-        } else {
-            self.svc.inbox_count().or_log("read.inbox_count").unwrap_or(0)
-        };
-        self.review_total = self.svc.count_tasks(None, "status:review").or_log("read.count_tasks").unwrap_or_default();
+        // The sidebar counts are the numbers with no filter.
+        self.attention = self.svc.attention().or_log("read.attention").unwrap_or_default();
+        let shown = self.attention.iter().filter(|(id, _)| current.is_none_or(|c| c == **id));
+        (self.inbox_count, self.review_total) = shown.fold((0, 0), |(q, r), (_, a)| (q + a.questions, r + a.reviews));
         self.filter_total = match scope {
             None | Some(Scope::Agents | Scope::Guide) => 0,
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").or_log("read.count_tasks").unwrap_or(0),
@@ -317,26 +308,24 @@ impl KartaroApp {
             Some(Scope::MyTasks) => self.my_tasks_count,
             Some(Scope::View(i)) => self.view_counts.get(i).copied().unwrap_or(0),
         };
-        self.doing_count = match scope {
-            Some(Scope::Project(id)) => {
-                self.svc.count_tasks(Some(id), "status:doing").or_log("read.count_tasks").unwrap_or(0)
-            }
-            _ => 0,
+        self.doing_count = match current {
+            Some(id) => self.svc.count_tasks(Some(id), "status:doing").or_log("read.count_tasks").unwrap_or(0),
+            None => 0,
         };
-        self.unread = match scope {
-            Some(Scope::Project(id)) => self.svc.unread(id).or_log("read.unread").unwrap_or_default(),
-            _ => self
+        self.unread = match current {
+            Some(id) => self.svc.unread(id).or_log("read.unread").unwrap_or_default(),
+            None => self
                 .projects
                 .iter()
                 .flat_map(|p| self.svc.unread(p.id).or_log("read.unread").unwrap_or_default())
                 .collect(),
         };
         if let Some(seq) = self.svc.last_seq().or_log("read.last_seq")
-            && self.activity_seq != Some(seq)
-            && let Some(activity) = self.svc.activity(100).or_log("read.activity")
+            && self.activity_seq != Some((current, seq))
+            && let Some(activity) = self.svc.activity(current, 100).or_log("read.activity")
         {
             self.activity = activity;
-            self.activity_seq = Some(seq);
+            self.activity_seq = Some((current, seq));
         }
         lap("waiting", &mut t, on);
         self.menu_cards = waiting
@@ -363,9 +352,9 @@ impl KartaroApp {
             // The feed is not a board. It has no columns.
             None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
-            Some(Scope::Review) => self.svc.list_tasks(None, &format!("status:review {query}"), None),
+            Some(Scope::Review) => self.svc.list_tasks(self.current, &format!("status:review {query}"), None),
             Some(Scope::MyTasks | Scope::View(_)) => match self.cross_query() {
-                Some(q) => self.svc.list_tasks(None, &format!("{q} {query}"), None),
+                Some(q) => self.svc.list_tasks(self.current, &format!("{q} {query}"), None),
                 None => Ok(Vec::new()),
             },
         };

@@ -8,7 +8,8 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 
 | Work | Control |
 |---|---|
-| Create a project | Sidebar "New project": type the name (the key comes from the name), then "Create project". |
+| Change the project | The project at the top of the sidebar, then a project or "All projects" (G-159). |
+| Create a project | "New project" in the project switcher: type the name (the key comes from the name), then "Create project". |
 | Link a repository | "Choose folder…" in the New project dialog, or Settings → "Link repository folder…": the folder dialog of the system. The GUI links the git remote of that folder (or `path:<folder>` when it has no remote). |
 | Let agents finish tasks | Settings → "Agents can finish" switch. |
 | Set the WIP limit | Settings → "WIP limit for doing" number, then "Save". 0 = no limit. |
@@ -61,6 +62,8 @@ A selected card has a blue border and a check mark. While there is a selection, 
 | `r` | Show "To review" (G-135). |
 | `u` | Show "My tasks". |
 | `a` | Show "Agents". |
+| `p` | Open the project switcher. `Enter` opens the first match (G-159). |
+| `cmd-1` … `cmd-9` | Open the board of a project, in the order of the switcher. They do nothing when a dialog is open (G-159). |
 | `Shift+A` | Approve the selected card in Review (G-135). |
 | `Shift+R` | Request changes for the selected card in Review: it opens the dialog with the focus in the comment box. |
 | `cmd-z` | Undo the last human change of a card (move or field edit). |
@@ -71,7 +74,7 @@ A selected card has a blue border and a check mark. While there is a selection, 
 | `Esc` | Close the palette or the dialog, or clear the batch selection. |
 | `cmd-q` | Quit. With running terminals, a dialog asks first (G-87). |
 
-In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, `Enter`, `m` and `x`. `n` shows the toast "select a project first" (G-64).
+In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, `Enter`, `m` and `x`. In "All projects", `n` shows the toast "select a project first" (G-64).
 
 `?` or `cmd-/` opens the "Keyboard shortcuts" dialog. It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card, `Shift+A` approves, `Shift+R` requests changes), Palette (`up`/`down` and `Enter`) and General. The palette also has the item "Keyboard shortcuts". `Esc` closes the dialog.
 
@@ -87,13 +90,14 @@ From 2 characters, the group "Cards" shows up to 8 cards of all the projects tha
 - Release the card (move to `todo`, clear the owner).
 - Toggle human-only.
 - Set or clear the priority.
+- Switch project (opens the project switcher), and Go to All projects (G-159).
 - Go to a project, to "Waiting for me", to "To review", to "My tasks" or to "Agents".
 - Open view `<name>` and Apply filter `<name>` for each saved filter (G-85).
 - Run agent: `<CLI> in terminal`, `<CLI> in Kartaro` or `<CLI> headless` for the selected card (G-86, G-87).
 - New terminal, and Go to terminal `<name>` for each open terminal (G-87).
-- Move project up / Move project down (the current project, in its sidebar section).
+- Move project up / Move project down (the current project, in its section of the switcher).
 - Plan with agent in `<project>` (P-35).
-- Plans of `<project>` (P-38).
+- Plans of `<project>` (P-38), and Settings of `<project>` (G-102).
 - Schedules of `<project>`, and New schedule in `<project>` (P-47).
 - New card.
 - Undo last change.
@@ -110,7 +114,7 @@ From 2 characters, the group "Cards" shows up to 8 cards of all the projects tha
 - A drop on a card puts the dragged card before it. A line above the card shows the drop place.
 - A drop on the empty part of a column moves the card to that column.
 - The new `position` is the middle value between the neighbours.
-- Drag a project row in the sidebar to reorder the projects. A drop on a row puts the project before it. A drop below the last project moves it to the end. Archived projects do not count in the order.
+- Drag a project row in the project switcher to reorder the projects. A drop on a row puts the project before it. A drop below the last project moves it to the end. Archived projects do not count in the order.
 
 ## Undo
 
@@ -124,4 +128,4 @@ The global shortcut from `[gui] quick_add_shortcut` opens a small window in the 
 
 ![Quick add window](../images/quick-add-light.png)
 
-The default project is the project of the current board. The selector shows the name of each project and changes it for this window. An error shows in the window and the window stays open. The shortcut is off by default. Settings → "Quick add" sets it. The field shows the keys as key caps (for example ⌘ ⇧ K). A click on the field starts the record: the field shows "Press the keys…" and the next key combination with cmd, ctrl or alt becomes the shortcut. `Esc` cancels the record. `Backspace` clears the shortcut. "Clear" turns it off (G-57).
+The default project is the current project. The selector shows the name of each project and changes it for this window. An error shows in the window and the window stays open. The shortcut is off by default. Settings → "Quick add" sets it. The field shows the keys as key caps (for example ⌘ ⇧ K). A click on the field starts the record: the field shows "Press the keys…" and the next key combination with cmd, ctrl or alt becomes the shortcut. `Esc` cancels the record. `Backspace` clears the shortcut. "Clear" turns it off (G-57).

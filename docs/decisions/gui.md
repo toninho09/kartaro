@@ -31,7 +31,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: The sidebar lists the projects and a "Waiting for me" view: `awaiting_human` and `review` tasks of all projects.
 - **Reason**: One place to see all the work that waits for the human.
-- **Changed by**: G-16 (the statuses come from the config), G-64 (the view is a feed of open questions; the count is the number of open questions).
+- **Changed by**: G-16 (the statuses come from the config), G-64 (the view is a feed of open questions; the count is the number of open questions), G-159 (the sidebar shows one project; the switcher has the list of projects).
 
 ## G-05 — Watcher on the foreground executor
 
@@ -256,6 +256,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `config.toml` keeps the board window position and size (`window_x`, `window_y`, `window_width`, `window_height`) and the last view (`last_view`: `project:<key>`, `waiting` or `my-tasks`) in `[gui]`. The GUI writes them at quit through `App::on_app_quit` (it does not write them in screenshot mode). At start it uses the saved bounds when all four values exist and the bounds cross a display; otherwise it uses the default 1400×860 centered bounds. After the first frame it selects `last_view`; the CLI `--project` and `--open` win over it. The column scroll is not kept.
 - **Reason**: The human opens the board again in the same place and view. A screen change can make the saved bounds unreachable, so the bounds need a check.
+- **Changed by**: G-159 (the last project opens, not the last view).
 
 ## G-40 — Settings → Agents
 
@@ -286,6 +287,7 @@
 - **Date**: 2026-12-19 · **Status**: Accepted
 - **Decision**: `Service::activity(limit)` reads the union of `task_changes` rows with `actor_kind = 'agent'` and comments with `author_kind = 'agent'`, newest first, with the reference, the project, the task title and the current status. A status change is `moved`, another field change is `changed`, and a comment kind gives `comment`, `question` or `answer`. The header has a bell to the right of `⌘K` with the count of items newer than `[gui] activity_seen_at`. Opening the bell sets `activity_seen_at` to the current time and saves `config.toml`; the filter starts at "All". The panel under the bell shows the last 100 items with the "All" and "Needs action" filters; "Needs action" keeps tasks in `awaiting_human` or `review`. A click on an item opens the task through `open_reference`. The `--activity` screenshot flag opens the panel.
 - **Reason**: The work of the agents is visible without the macOS notification. The user sees what the agents did in all projects.
+- **Changed by**: G-159 (the activity is of the open project).
 
 ## G-45 — Three steps in the empty state
 
@@ -398,6 +400,7 @@
 - **Decision**: The view "Waiting for me" is a vertical feed of the open questions of the agents in all projects. A card is in the feed when its status is `awaiting_human` and its last question comment has no answer comment after it (`kartaro_core::open_question`). The newest question is first. Each item shows the card reference, the project key, the agent chip, the age of the question, the title of the card, the description of the card (Markdown) and the answer form, the same form as the task dialog. "Send answer" writes the answer and the item leaves the feed. A click on the title opens the task dialog. The search box filters the feed by the card fields. The feed has no columns, no "Group" menu and no "New card" button. With no open question, the feed shows "No question waits for you.". The count in the sidebar is the number of open questions. The key `i`, the palette item "Go to Waiting for me" and `--open waiting` open the feed.
 - **Reason**: The user asked for one place to interact with the agents that work and wait for an answer. A board of `awaiting_human` and `review` cards mixes two different jobs and shows no question.
 - **Consequence**: `[gui] waiting_statuses` no longer changes the view and the sidebar count. The menu bar count, the Dock badge, the notifications and the Settings group keep the list. `Service::inbox(query)` in `crates/core/src/service.rs` gives the items. `Service::inbox_count()` counts the open questions in one query, and the sidebar uses it on each reload. `crates/gui/src/app/inbox.rs` renders the feed. A card in `review` is not in the feed; the user finds it on the project board. `sort:` in the search box has no effect on the feed (A-12).
+- **Changed by**: G-159 (the feed is of the open project, or of all projects).
 
 ## G-65 — A second GUI shows the window of the first GUI
 
@@ -542,6 +545,7 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: `[[gui.views]]` in `config.toml` keeps the saved filters, each with `name` and `query`. Each saved filter is a sidebar view of all projects (as "My tasks", with a count) and an item of the bookmark menu next to the search box, which puts the query in the search box of the current board. "Save current filter…" asks the name. A right click on the sidebar item has "Edit…" and "Delete". The names are unique and not empty. The last view can be `view:<name>`.
 - **Reason**: Decision of the human (2026-12-21): both uses, from one list.
+- **Changed by**: G-159 (a saved filter shows the cards of the open project).
 
 ## G-86 — Run agent from the board
 
@@ -554,6 +558,7 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The sidebar has a section TERMINALS under PROJECTS: one item for each open terminal and "New terminal". A click on an item shows the terminal in the main area, in the place of the board (a field `terminal_open`, not a new `Scope`, so the board views do not change). "New terminal" starts the login shell in the linked repo folder of the current project, else in the home folder. "Run agent" has a third mode, `<CLI> in Kartaro`: Kartaro writes the script of the run (G-86, the "In terminal" command) and runs `/bin/sh <script>` in a new terminal with the title `<bin> <ref>`. The process continues when the user goes to another view. A terminal whose process ended stays in the list with `exited` until the user closes it. The item menu has "Rename…" and "Close"; "Close" on a running process asks first. `cmd-q` and "Quit Kartaro" with running terminals ask first; "Quit" sends SIGHUP to the processes and waits for at most 1 s. The terminals do not open again after a restart. The PTY and the grid come from `alacritty_terminal` (T-11); Kartaro draws the grid with GPUI.
 - **Reason**: Decision of the human (2026-12-21): create the terminals from the sidebar, use them for "Run agent" and for a free shell, and confirm at quit. A terminal inside the window keeps the agent run next to the board.
+- **Changed by**: G-159 (a terminal belongs to a project).
 
 ## G-88 — The state of a terminal in the sidebar
 
@@ -591,6 +596,7 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The sidebar shows the projects in sections: PINNED, one section for each group, then PROJECTS (no group). A pinned project leaves its group while it is pinned. A group opens and closes, and has a menu: rename, move up, move down, delete. The project menu has "Pin"/"Unpin", "Move to group" and "Delete project…". A drop of a project on a section header puts it in that section. A field "Find a project" above the projects filters them by name or key; `Enter` opens the first match. The pins and the groups are in `config.toml` (`gui.pinned`, `[[gui.groups]]`), not in the database: agents do not see them and there is no migration. "Delete project…" (project menu and Settings) opens a dialog that shows the count of tasks and asks the user to type the key; then it deletes the project with its tasks and files. This replaces the two-click delete and the disabled button of G-73. The sidebar list scrolls.
 - **Reason**: Decision of the human (2026-12-21): with many projects the sidebar list is long. The human chose groups, pins, a search of projects only, the data in `config.toml` (like the saved filters, G-85), the order PINNED, groups, PROJECTS, and a full delete that needs the typed key.
+- **Changed by**: G-159 (the sections are in the project switcher).
 
 ## G-94 — Settings with pages, and new settings
 
@@ -645,6 +651,7 @@
 - **Date**: 2026-12-21 · **Status**: Accepted
 - **Decision**: The project menu of the sidebar has "Settings…". It opens the Settings dialog with only the pages Project and Columns, for the project of the menu (`project_edit_key`). The board stays on its project. The two pages in Settings stay, for the project of the board.
 - **Reason**: The human asked for it (2026-12-21). Before, the user had to open the board of a project to change its settings.
+- **Changed by**: G-159 ("Project settings" in the sidebar; Settings has no project pages).
 
 ## G-103 — The workflow in the board
 
@@ -693,6 +700,7 @@
 - **Date**: 2026-12-22 · **Status**: Accepted
 - **Decision**: "Agents" in the sidebar shows the agents of all projects: what needs the human, what works, the queue with the reasons and the last runs. Shortcut `a`.
 - **Reason**: The runs were visible only on each card. With many agents, the human needs one place to follow, stop and start them again.
+- **Changed by**: G-159 (the view is of the open project, or of all projects).
 
 ## G-111 — Draft of a plan
 
@@ -867,6 +875,7 @@
 - **Decision**: `Scope::Review` shows the cards in Review of all the projects, the oldest first, with the size of the code, the check, "Request changes" and "Approve" in each row. `r` opens the view. `Shift+A` approves and `Shift+R` requests changes, there, on a board and in the task dialog. They change only a card in Review.
 - **Reason**: Decision of the human (2026-12-23): an own item, so "Waiting for me" stays a feed of questions (G-64). The review is the main work of the human, and there was no list of it for all the projects.
 - **Consequence**: The reload puts the cards in the Review column, so the cursor, the selection and the filter need no new code.
+- **Changed by**: G-159 (the view is of the open project, or of all projects).
 
 ## G-136 — Task dialog for reviews
 
@@ -1007,6 +1016,7 @@
 - **Decision**: A page in place of the board takes a new user through three steps: connect an agent, create a project and make the first plan. It opens by itself only with no project. It stays until "Skip the guide" or "Finish", and the palette and the help open it again. This changes the steps of G-45 and G-141.
 - **Reason**: Request of the human (2026-12-23). The empty board went away with the first project, before the first plan.
 - **Consequence**: The guide ends when the cards of a plan exist. It does not test the sign-in of the agent, because a test uses tokens. `[gui] guide_open` saves the choice.
+- **Changed by**: G-159 (the guide opens at each start with no project).
 
 ## G-156 — "Run agent" shows the connected agents
 
@@ -1028,3 +1038,10 @@
 - **Decision**: "Open in new window" in the project menu and "New window" in the palette open an extra board window. It has its own view, filter, dialogs, Undo and database connection. The main window owns the work of the process: the dispatcher, the terminals, the pages of the plans, the socket, the tray icon, the notifications and the sounds. An action of an extra window that needs a terminal or the page of a plan runs in the main window, and that window comes to the front. A conversation (ACP) shows in each window. A change of `config.toml` goes to all the windows.
 - **Reason**: The human wants to see two projects at the same time. Two processes on one board (G-77) use the same socket and the same `config.toml`, and can send each notification two times. One database for each project (against A-02) removes the views of all projects.
 - **Consequence**: G-65 and G-77 do not change: a second `kartaro` shows the main window. On Linux and Windows, the close button of the main window makes the newest extra window the main one, because the human does not want all the windows to close. The terminals, the state of the notifications and the floating window go to it, and the loops of the process look for the main window at each step. The app quits with the last window. A window that runs a merge or a revert does not close, because it saves the result of the git command. An extra window does not open again at the next start. Code: `crates/gui/src/app/windows.rs`.
+
+## G-159 — The window shows one project
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes G-04, G-39, G-44, G-64, G-85, G-87, G-93, G-102, G-110, G-135 and G-155)
+- **Decision**: The top of the sidebar is a project switcher, and the rest of the sidebar is of that project: Board, Plans, Schedules, Costs, "Waiting for me", "To review", "My tasks", "Agents", the saved filters and the terminals. "All projects" is an item of the switcher and shows the same views for all the projects. The app opens the board of the last project. A change of project always opens the board. The count of the switcher has only what stops an agent in the other projects. The cards in Review show only in the rows of the switcher. `p` opens the switcher and `ctrl-1` to `ctrl-9` (`cmd` on macOS) open a project. "Project settings" is separate from Settings.
+- **Reason**: Request of the human (2026-12-24). The old sidebar had the views of all projects, the projects and the terminals at the same level, so all the projects looked open at the same time.
+- **Consequence**: The tray icon, the menu bar, the Dock badge and the notifications continue to show all the projects. A card of another project opens in its dialog, and the project does not change. A terminal of another project changes the project. `[gui] last_view` has only `project:<key>`, and `[gui.activity_seen]` has the read time of each project. The digest "While you were away" is in "Waiting for me" of "All projects". On Linux and Windows, `ctrl-1` to `ctrl-9` go to the shell in a terminal. The switcher is a panel, not a `Popover`, because it must stay open with a menu or a drag.

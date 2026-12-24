@@ -64,6 +64,8 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["r"], desc: "Show \"To review\"" },
             HelpRow { keys: &["u"], desc: "Show \"My tasks\"" },
             HelpRow { keys: &["a"], desc: "Show \"Agents\"" },
+            HelpRow { keys: &["p"], desc: "Switch the project" },
+            HelpRow { keys: &["secondary-1", "secondary-9"], desc: "Open the project 1 to 9 of the switcher" },
             HelpRow { keys: &["shift-a"], desc: "Approve the card in Review" },
             HelpRow { keys: &["shift-r"], desc: "Request changes on the card in Review" },
             HelpRow { keys: &["secondary-z"], desc: "Undo the last change" },
@@ -184,6 +186,7 @@ impl KartaroApp {
             window.close_all_dialogs(cx);
         }
         self.palette = None;
+        self.switcher_open = false;
         let app = cx.entity();
         let part = |f: PartFn, cx: &mut Context<Self>| {
             let app = app.clone();
@@ -831,8 +834,9 @@ impl KartaroApp {
                 // The guide continues with the new project (G-155).
                 if self.scope == Some(Scope::Guide) {
                     self.guide.project_id = Some(p.id);
+                    self.current = Some(p.id);
                 } else {
-                    self.scope = Some(Scope::Project(p.id));
+                    self.set_scope(Scope::Project(p.id));
                 }
                 self.reload(cx);
                 window.close_dialog(cx);

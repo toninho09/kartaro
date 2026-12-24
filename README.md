@@ -176,7 +176,7 @@ When an agent needs a decision, it asks 1 to 4 questions. The card goes to `Awai
   <img src="docs/images/waiting-light.png" alt="The feed Waiting for me with a question of an agent and the answer form">
 </picture>
 
-- The feed **Waiting for me** shows the open questions of all the projects, each one with its answer form. It also shows the drafts of the plans that wait for you.
+- The feed **Waiting for me** shows the open questions of the project, or of all the projects, each one with its answer form. It also shows the drafts of the plans that wait for you.
 - The list **To review** shows the cards in Review of all the projects, with "Approve" and "Request changes" in each row.
 - The menu bar item counts the cards that wait for you. A click opens a small answer window. The board window can stay closed.
 - A system notification and a sound (optional) tell you that a card waits for you.
@@ -301,7 +301,7 @@ Seven columns, drag and drop, and cards with the data that you need: the ID, the
 - An agent cannot change a task that another agent owns.
 - Only the human changes the workflow, starts a plan, changes the memory or changes the schedules.
 - Saved filters: a search with a name, as a sidebar view and in the menu of the search box.
-- Many projects: pin projects, put them in groups that open and close, and find a project with the search of the sidebar.
+- Many projects: pin projects, put them in groups that open and close, and find a project with the search of the project switcher.
 - Daily copies of the database in `~/.kartaro/backups`. `kartaro restore` puts one back.
 - Storage: the size of the database, the attachments, the logs, the backups and the worktrees, with a limit that warns you and a cleanup of the old content.
 
