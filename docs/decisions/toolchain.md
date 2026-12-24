@@ -132,3 +132,10 @@
 - **Decision**: `make docs-shots` takes an optional `ONLY` variable with image names, for example `ONLY="board task-dark"`. A name is `<name>` (the two themes) or `<name>-light` / `<name>-dark` (one theme). With no `ONLY` the run makes all the images, as before. The script checks the names, then captures and resamples only the selected images.
 - **Reason**: A full run opens the app 54 times (27 names in 2 themes). An agent that changes one view waited for all of them, and the windows opened on the screen of the human. The run also changed images that the change did not affect, and the agent had to sort them out before the commit.
 - **Consequence**: An unknown name prints the valid names and fails before a window opens. The script still makes all the sample data, also for one image, because the captures share one board.
+
+## T-21 — The landing page is static files in `landingpage/`
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: `landingpage/` has the landing page: HTML, CSS and JavaScript with no build and no dependency. The page has English and Portuguese. The English text is in `index.html` and the Portuguese text is in `i18n.js`. The fonts (SIL Open Font License) and the images are in `landingpage/assets/`. `.github/workflows/pages.yml` publishes the folder to GitHub Pages (`https://toninho09.github.io/kartaro/`) when it changes on `main`.
+- **Reason**: The human asked for a landing page (2026-12-24). A page with no build opens from the disk and works on each static host.
+- **Consequence**: The screenshots are WebP copies of `docs/images/*-dark.png`. `make docs-shots` does not update them. A change of a text needs the two languages. The page can tell only about features that are in the release of `main`. A new address needs a change of the `canonical` and `og:` tags in `index.html`.

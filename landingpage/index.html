@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kartaro: lead a team of AI agents from one board</title>
+<meta name="description" content="Plan with an agent, give each card to the right one, have a second agent read every diff, and approve the merge. A native board for macOS and Linux.">
+<meta name="theme-color" content="#6b76d8">
+<link rel="canonical" href="https://toninho09.github.io/kartaro/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://toninho09.github.io/kartaro/">
+<meta property="og:title" content="Kartaro: lead a team of AI agents from one board">
+<meta property="og:description" content="Plan with an agent, give each card to the right one, have a second agent read every diff, and approve the merge.">
+<meta property="og:image" content="https://toninho09.github.io/kartaro/assets/img/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The three columns of the board: Agents at work, Waiting for you and Merged">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/img/icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-backlog" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0M13.9 21.818a10 10 0 0 1-3.8 0M17.609 3.721a10 10 0 0 1 2.69 2.7M2.182 13.9a10 10 0 0 1 0-3.8M20.279 17.609a10 10 0 0 1-2.7 2.69M21.818 10.1a10 10 0 0 1 0 3.8M3.721 6.391a10 10 0 0 1 2.7-2.69M6.391 20.279a10 10 0 0 1-2.69-2.7"/></symbol>
+  <symbol id="i-doing" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+  <symbol id="i-human" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5M12 17h.01"/></symbol>
+  <symbol id="i-review" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
+</svg>
+
+<a class="skip" href="#main" data-i18n="skip">Skip to the content</a>
+
+<header class="hero">
+  <nav class="nav wrap" aria-label="Main">
+    <a class="brand" href="#" aria-label="Kartaro">
+      <svg viewBox="0 0 44 38" aria-hidden="true"><rect width="8" height="30" rx="4"/><rect x="18" width="8" height="18" rx="4"/><rect x="36" width="8" height="37" rx="4"/></svg>
+      Kartaro
+    </a>
+    <div class="nav-links">
+      <a href="#card" data-i18n="nav.how">How it works</a>
+      <a href="#limits" data-i18n="nav.limits">Control</a>
+      <a href="#agents" data-i18n="nav.agents">Agents</a>
+      <a href="#price" data-i18n="nav.price">Price</a>
+    </div>
+    <div class="lang" role="group" aria-label="Language / Idioma">
+      <button type="button" data-lang="en">EN</button>
+      <button type="button" data-lang="pt">PT</button>
+    </div>
+    <a class="btn btn-white btn-small" href="#install" data-i18n="nav.install">Install</a>
+  </nav>
+
+  <div class="hero-grid wrap">
+    <div class="hero-copy">
+      <h1 data-i18n="hero.h1">Lead a team of AI agents from one board.</h1>
+      <p data-i18n="hero.p">Kartaro plans the work with you, gives each card to the right agent, and has a second agent read every diff. You answer the questions and approve the merge.</p>
+      <div class="actions">
+        <a class="btn btn-white" href="#install" data-i18n="hero.cta">Install Kartaro</a>
+        <a class="btn btn-line" href="#card" data-i18n="hero.cta2">Follow one card</a>
+      </div>
+      <p class="hero-note" data-i18n="hero.note">Free and open source. macOS and Linux.</p>
+    </div>
+
+    <div class="bars" id="demo" role="group" aria-label="Interactive demo of the board" data-i18n-aria="demo.aria">
+      <section class="bar bar-doing">
+        <h2><svg><use href="#i-doing"/></svg><span data-i18n="demo.doing">Agents at work</span></h2>
+        <div class="slot" data-col="doing"></div>
+      </section>
+      <section class="bar bar-you">
+        <h2><svg><use href="#i-human"/></svg><span data-i18n="demo.you">Waiting for you</span></h2>
+        <div class="slot" data-col="you"></div>
+        <p class="bar-hint"><svg><use href="#i-up"/></svg><span data-i18n="demo.hint">The short column is yours. Try it.</span></p>
+      </section>
+      <section class="bar bar-done">
+        <h2><svg><use href="#i-done"/></svg><span data-i18n="demo.done">Merged</span></h2>
+        <div class="slot" data-col="done"></div>
+        <p class="bar-total"><span data-i18n="demo.total">Spent today</span> <b id="demo-total">$0.00</b></p>
+      </section>
+      <p class="sr" aria-live="polite" id="demo-live"></p>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="alone">
+    <div class="wrap alone-grid">
+      <div>
+        <h2 class="big" data-i18n="alone.h2">One agent in a terminal is not a team.</h2>
+        <p class="lead" data-i18n="alone.p">It works for an hour and comes back with a wall of code. Now you have questions, and nobody to ask.</p>
+      </div>
+      <div class="term" role="img" aria-label="A terminal: an agent works for one hour and changes 41 files" data-i18n-aria="alone.aria">
+        <p><i>$</i> claude "Add Stripe to the checkout"</p>
+        <p class="dim" data-i18n="alone.t1">… 1 h 04 min</p>
+        <p class="ok" data-i18n="alone.t2">✓ Done. 41 files changed.</p>
+        <p><i>$</i> <span class="caret"></span></p>
+      </div>
+      <ul class="doubts">
+        <li data-i18n="alone.q1">Who agreed on the plan?</li>
+        <li data-i18n="alone.q2">Who read the diff?</li>
+        <li data-i18n="alone.q3">What did it cost?</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="trip" id="card">
+    <div class="trip-lane" aria-hidden="true">
+      <div class="lane-bar" id="lane">
+        <div class="lane-state" data-stage="plan">
+          <p class="lane-status"><svg><use href="#i-backlog"/></svg><span data-i18n="lane.plan">Draft</span></p>
+          <div class="card">
+            <p class="card-id">checkout#13 <b class="tag tag-new" data-i18n="lane.new">New</b></p>
+            <p class="card-title" data-i18n="lane.title">Fix the race in the cart merge</p>
+            <p class="card-meta" data-i18n="lane.planmeta">Stage 1. Waits for your approval.</p>
+          </div>
+        </div>
+        <div class="lane-state" data-stage="doing">
+          <p class="lane-status"><svg><use href="#i-doing"/></svg><span data-i18n="lane.doing">Doing</span></p>
+          <div class="card">
+            <p class="card-id">checkout#13 <b class="who who-cc">CC</b></p>
+            <p class="card-title" data-i18n="lane.title">Fix the race in the cart merge</p>
+            <div class="meter"><i style="width:50%"></i></div>
+            <p class="card-meta" data-i18n="lane.doingmeta">1/2: Lock the cart row before the merge</p>
+          </div>
+        </div>
+        <div class="lane-state" data-stage="human">
+          <p class="lane-status"><svg><use href="#i-human"/></svg><span data-i18n="lane.human">Awaiting human</span></p>
+          <div class="card">
+            <p class="card-id">checkout#13 <b class="who who-cc">CC</b></p>
+            <p class="card-title" data-i18n="lane.title">Fix the race in the cart merge</p>
+            <p class="card-meta strong" data-i18n="lane.humanmeta">If both tabs add the same item, add the quantities or keep one?</p>
+          </div>
+        </div>
+        <div class="lane-state" data-stage="review">
+          <p class="lane-status"><svg><use href="#i-review"/></svg><span data-i18n="lane.review">Review</span></p>
+          <div class="card">
+            <p class="card-id">checkout#13 <b class="who who-cx">CX</b></p>
+            <p class="card-title" data-i18n="lane.title">Fix the race in the cart merge</p>
+            <p class="card-meta"><span class="add">+22</span> <span class="del">−3</span> <span data-i18n="lane.reviewmeta">Check passed. 2 open notes.</span></p>
+          </div>
+        </div>
+        <div class="lane-state" data-stage="done">
+          <p class="lane-status"><svg><use href="#i-done"/></svg><span data-i18n="lane.done">Done</span></p>
+          <div class="card">
+            <p class="card-id">checkout#13 <b class="tag tag-done">main</b></p>
+            <p class="card-title" data-i18n="lane.title">Fix the race in the cart merge</p>
+            <p class="card-meta" data-i18n="lane.donemeta">Merged. The cost stays on the card.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <section class="leg leg-plan" data-leg="plan">
+      <div class="wrap"><div class="leg-body">
+        <h2 class="big" data-i18n="plan.h2">The plan comes before the code.</h2>
+        <p class="lead" data-i18n="plan.p">Write the goal. An agent reads the repository, asks what it does not know, and sends a draft: cards in stages, with their dependencies. No card exists until you approve.</p>
+        <img src="assets/img/plan.webp" width="1400" height="860" alt="The page of a plan: stages with cards, and the changes that the agent made to one card" data-i18n-alt="plan.alt">
+        <ul class="facts">
+          <li data-i18n="plan.f1"><b>Edit the draft.</b> Add, change, reorder or leave out a card. A new draft keeps your changes.</li>
+          <li data-i18n="plan.f2"><b>Decide once.</b> Each agent reads the decisions of the plan with its card.</li>
+          <li data-i18n="plan.f3"><b>Send it back.</b> Comment on a card and ask for another draft.</li>
+        </ul>
+      </div></div>
+    </section>
+
+    <section class="leg leg-doing" data-leg="doing">
+      <div class="wrap"><div class="leg-body">
+        <h2 class="big" data-i18n="doing.h2">Each card gets an agent and its own worktree.</h2>
+        <p class="lead" data-i18n="doing.p">When a card is ready, Kartaro starts its agent. One view shows who works, on what, and the last line that each one wrote.</p>
+        <img src="assets/img/agents.webp" width="1400" height="860" loading="lazy" alt="The view Agents: the cards that need attention, the runs at work and the recent runs" data-i18n-alt="doing.alt">
+        <ul class="facts">
+          <li data-i18n="doing.f1"><b>Up to 16 in parallel.</b> Separate folders and branches, so nobody steps on another change.</li>
+          <li data-i18n="doing.f2"><b>The right agent for the card.</b> Send <code>frontend</code> to Codex and each P0 to Claude Opus.</li>
+          <li data-i18n="doing.f3"><b>Close the window.</b> <code>kartaro work</code> keeps the team at work.</li>
+        </ul>
+      </div></div>
+    </section>
+
+    <section class="leg leg-human" data-leg="human">
+      <div class="wrap"><div class="leg-body">
+        <h2 class="big" data-i18n="human.h2">An agent with a doubt asks you.</h2>
+        <p class="lead" data-i18n="human.p">The card stops and shows its questions, with options to pick. You answer, and the same agent continues in the same conversation.</p>
+        <img src="assets/img/waiting.webp" width="1400" height="860" loading="lazy" alt="The feed Waiting for me: two plans to open and a question with two options" data-i18n-alt="human.alt">
+        <ul class="facts">
+          <li data-i18n="human.f1"><b>One feed.</b> The questions and the plans of all your projects in one place.</li>
+          <li data-i18n="human.f2"><b>It finds you.</b> A notification and a counter in the menu bar or the tray.</li>
+          <li data-i18n="human.f3"><b>Answer once.</b> Save the answer to the memory of the project. The next agents read it.</li>
+        </ul>
+      </div></div>
+    </section>
+
+    <section class="leg leg-review" data-leg="review">
+      <div class="wrap"><div class="leg-body">
+        <h2 class="big" data-i18n="review.h2">A second agent reads every diff before you do.</h2>
+        <p class="lead" data-i18n="review.p">The reviewer writes notes on the lines and sends the card back to its author. When your turn comes, the notes are already there, next to the code.</p>
+        <img src="assets/img/team-code.webp" width="1400" height="860" loading="lazy" alt="The code panel: the diff, the notes of the reviewer agent and the buttons Request changes and Approve" data-i18n-alt="review.alt">
+        <ul class="facts">
+          <li data-i18n="review.f1"><b>Tests first.</b> With a check command, code that fails does not get to review.</li>
+          <li data-i18n="review.f2"><b>Merge from the card.</b> A merge commit or a squash, to the branch that you select.</li>
+          <li data-i18n="review.f3"><b>A conflict?</b> One click sends it to the agent to fix.</li>
+        </ul>
+      </div></div>
+    </section>
+
+    <section class="leg leg-done" data-leg="done">
+      <div class="wrap"><div class="leg-body">
+        <h2 class="big" data-i18n="done.h2">Merged, with the receipt.</h2>
+        <p class="lead" data-i18n="done.p">Time, tokens and cost stay on each card. Costs adds them up by day, agent, plan and source, so the invoice at the end of the month is old news.</p>
+        <img src="assets/img/costs.webp" width="1400" height="860" loading="lazy" alt="The tab Costs: the total of 30 days, one bar for each day, and the cost by source and by agent" data-i18n-alt="done.alt">
+        <ul class="facts">
+          <li data-i18n="done.f1"><b>Find the expensive work.</b> The ten cards with the highest cost are one click away.</li>
+          <li data-i18n="done.f2"><b>In a script too.</b> <code>kartaro costs</code> prints the same tables.</li>
+          <li data-i18n="done.f3"><b>Change your mind.</b> Revert the merge of a card from the same dialog.</li>
+        </ul>
+      </div></div>
+    </section>
+  </div>
+
+  <section class="control" id="limits">
+    <div class="wrap control-grid">
+      <div>
+        <h2 class="big" data-i18n="ctl.h2">You set how far they go alone.</h2>
+        <p class="lead" data-i18n="ctl.p">Start with a short leash. Give more when a project earns it. Each project has its own setting.</p>
+        <div class="modes" role="radiogroup" aria-label="Autonomy" data-i18n-aria="ctl.aria">
+          <label><input type="radio" name="mode" value="off"><span data-i18n="ctl.off">Off</span></label>
+          <label><input type="radio" name="mode" value="assisted" checked><span data-i18n="ctl.assisted">Assisted</span></label>
+          <label><input type="radio" name="mode" value="auto"><span data-i18n="ctl.auto">Automatic</span></label>
+        </div>
+        <p class="mode-text" id="mode-text" aria-live="polite"></p>
+      </div>
+      <div class="desk" id="desk">
+        <div class="desk-side" aria-hidden="true"><span data-i18n="ctl.agents">Agents</span><span data-i18n="ctl.you">You</span></div>
+        <div class="fader" data-step="start"><div class="track"><i class="puck"><svg class="p-bot"><use href="#i-bot"/></svg><svg class="p-user"><use href="#i-user"/></svg></i></div><b data-i18n="ctl.s1">Start</b><span class="sr"></span></div>
+        <div class="fader" data-step="write"><div class="track"><i class="puck"><svg class="p-bot"><use href="#i-bot"/></svg><svg class="p-user"><use href="#i-user"/></svg></i></div><b data-i18n="ctl.s2">Write</b><span class="sr"></span></div>
+        <div class="fader" data-step="review"><div class="track"><i class="puck"><svg class="p-bot"><use href="#i-bot"/></svg><svg class="p-user"><use href="#i-user"/></svg></i></div><b data-i18n="ctl.s3">Review</b><span class="sr"></span></div>
+        <div class="fader" data-step="merge"><div class="track"><i class="puck"><svg class="p-bot"><use href="#i-bot"/></svg><svg class="p-user"><use href="#i-user"/></svg></i></div><b data-i18n="ctl.s4">Approve</b><span class="sr"></span></div>
+      </div>
+    </div>
+
+    <div class="wrap waits">
+      <h3 class="mid" data-i18n="wait.h3">When a card has to wait, it tells you why.</h3>
+      <dl>
+        <div><dt>card budget ($5.10/$5.00)</dt><dd data-i18n="wait.d1">A limit in dollars or tokens, for each card and for the day.</dd></div>
+        <div><dt>run limit (5/5)</dt><dd data-i18n="wait.d2">An agent that goes in circles stops, and the card waits for you.</dd></div>
+        <div><dt>claude: usage limit until 17:40</dt><dd data-i18n="wait.d3">The run starts again one minute after the reset, in the same conversation.</dd></div>
+        <div><dt>WIP limit (3/3)</dt><dd data-i18n="wait.d4">Doing is full. Finish something first.</dd></div>
+        <div><dt>waits for a free slot</dt><dd data-i18n="wait.d5">You choose how many agents work at the same time.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="agents" id="agents">
+    <div class="wrap">
+      <div class="agents-head">
+        <h2 class="big" data-i18n="ag.h2">Hire the agents you already have.</h2>
+        <p class="lead" data-i18n="ag.p"><code>kartaro connect</code> finds the agent CLIs on your machine and registers the board in each one, through MCP. Mix them: one writes, another reviews.</p>
+      </div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Agents" data-i18n-aria="nav.agents">
+        <table>
+          <thead><tr><th scope="col" data-i18n="ag.c1">Agent</th><th scope="col" data-i18n="ag.c2">Time</th><th scope="col" data-i18n="ag.c3">Tokens</th><th scope="col" data-i18n="ag.c4">Cost</th></tr></thead>
+          <tbody id="agent-rows"></tbody>
+        </table>
+      </div>
+      <p class="table-note" data-i18n="ag.note">The columns show what Kartaro can read from each CLI. Where there is no cost, the run limit and the time limit still apply.</p>
+    </div>
+  </section>
+
+  <section class="rest">
+    <div class="wrap">
+      <h2 class="big" data-i18n="rest.h2">Then you live in it all day.</h2>
+      <div class="rest-bars">
+        <div class="rest-bar">
+          <h3 data-i18n="rest.a">While you sleep</h3>
+          <p data-i18n="rest.a1"><b>Schedules</b> Create a card or start an agent at 02:30, each Monday, or with a cron expression.</p>
+          <p data-i18n="rest.a2"><b>Merge queue</b> Approve many cards. They merge one after the other.</p>
+          <p data-i18n="rest.a3"><b>Usage limits</b> A run that hits the limit of its CLI continues after the reset.</p>
+        </div>
+        <div class="rest-bar">
+          <h3 data-i18n="rest.b">Always yours</h3>
+          <p data-i18n="rest.b1"><b>Human only</b> Mark a card and no agent takes it.</p>
+          <p data-i18n="rest.b2"><b>Pause</b> One button in the header stops new work.</p>
+        </div>
+        <div class="rest-bar">
+          <h3 data-i18n="rest.c">Under your fingers</h3>
+          <p data-i18n="rest.c1"><b>Command palette</b> <kbd>Ctrl K</kbd> for each action. Undo with <kbd>Ctrl Z</kbd>.</p>
+          <p data-i18n="rest.c2"><b>Search syntax</b> <code>tag:ux priority:&lt;=P1</code> in the board, the CLI and MCP.</p>
+          <p data-i18n="rest.c3"><b>Terminals</b> Open a shell or an agent in the window, next to the board.</p>
+          <p data-i18n="rest.c4"><b>Conversations</b> Ask an agent about the code, with no card.</p>
+          <p data-i18n="rest.c5"><b>Swimlanes</b> Group by priority, owner or tag.</p>
+        </div>
+      </div>
+      <figure class="calendar">
+        <img src="assets/img/schedules-month.webp" width="1400" height="860" loading="lazy" alt="The calendar of the schedules, with the result of each start" data-i18n-alt="rest.alt">
+        <figcaption data-i18n="rest.cap">The month of a project: each start of an agent, with its result.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="own">
+    <div class="wrap own-grid">
+      <h2 class="big" data-i18n="own.h2">One binary. One file. Your machine.</h2>
+      <div>
+        <p class="path">~/.kartaro/kartaro.db</p>
+        <p class="lead" data-i18n="own.p">That is all the data. There is no account, no server and no cloud. A copy is made each day, and <code>kartaro restore</code> brings one back.</p>
+        <p class="lead" data-i18n="own.p2">The app is native, written in Rust and drawn on the GPU. With 5,000 cards, the first frame shows in about 0.2 seconds.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="price" id="price">
+    <div class="wrap price-grid">
+      <p class="zero" aria-hidden="true">$0</p>
+      <div>
+        <h2 class="big" data-i18n="price.h2">The board costs nothing.</h2>
+        <p class="lead" data-i18n="price.p">No plan to choose, no seats, no trial that ends. You pay only for the agents that you already use, and now you can see how much.</p>
+        <ul class="ticks">
+          <li data-i18n="price.l1">As many projects and cards as you want</li>
+          <li data-i18n="price.l2">Plans, reviews, schedules and costs included</li>
+          <li data-i18n="price.l3">Source code under MIT or Apache 2.0</li>
+        </ul>
+        <a class="btn btn-ink" href="#install" data-i18n="hero.cta">Install Kartaro</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="faq">
+    <div class="wrap faq-grid">
+      <h2 class="big" data-i18n="faq.h2">Before you hire</h2>
+      <div>
+        <details><summary data-i18n="faq.q1">Does my code leave my machine?</summary><p data-i18n="faq.a1">Kartaro does not send it anywhere, and it does not push. The agent CLIs talk to their own providers, as they do today.</p></details>
+        <details><summary data-i18n="faq.q2">Can an agent merge without me?</summary><p data-i18n="faq.a2">Only when you select Automatic for that project. With Off and Assisted, the card stays in Review until you approve it.</p></details>
+        <details><summary data-i18n="faq.q3">Do I need more than one agent CLI?</summary><p data-i18n="faq.a3">No. One CLI can write and review. A different reviewer gives you a second opinion, so add one when you can.</p></details>
+        <details><summary data-i18n="faq.q4">What if an agent stops halfway?</summary><p data-i18n="faq.a4">The card shows a warning and the reason. Click Continue to go on in the same conversation, or Start over for a new one.</p></details>
+        <details><summary data-i18n="faq.q5">My agent is not on the list. Can I use it?</summary><p data-i18n="faq.a5">Yes. Give Kartaro a command with <code>{agent}</code>, <code>{model}</code> and <code>{effort}</code>. An agent that speaks MCP can use the whole board.</p></details>
+        <details><summary data-i18n="faq.q6">Does it work on Windows?</summary><p data-i18n="faq.a6">It is experimental. macOS on Apple silicon and Linux on x86_64 are the supported systems.</p></details>
+      </div>
+    </div>
+  </section>
+
+  <section class="install" id="install">
+    <div class="wrap install-grid">
+      <div>
+        <h2 class="big" data-i18n="in.h2">Your team starts in five minutes.</h2>
+        <p class="lead" data-i18n="in.p">Install, connect your agents, and open the board in a repository.</p>
+        <p><a class="under" href="https://github.com/toninho09/kartaro/blob/main/docs/guide.md" data-i18n="in.guide">Read the user guide</a></p>
+      </div>
+      <div class="setup">
+        <div class="tabs" role="tablist" aria-label="System" data-i18n-aria="in.aria">
+          <button type="button" role="tab" id="t-mac" aria-controls="setup-code" aria-selected="true" data-os="mac">macOS</button>
+          <button type="button" role="tab" id="t-linux" aria-controls="setup-code" aria-selected="false" tabindex="-1" data-os="linux">Linux</button>
+          <button type="button" role="tab" id="t-src" aria-controls="setup-code" aria-selected="false" tabindex="-1" data-os="source" data-i18n="in.source">Source</button>
+        </div>
+        <div role="tabpanel" id="setup-code" aria-labelledby="t-mac" tabindex="0"><pre><code id="code"></code></pre></div>
+        <div class="setup-foot">
+          <p id="setup-note"></p>
+          <button type="button" class="btn btn-indigo btn-small" id="copy" data-i18n="in.copy">Copy</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <p class="brand"><svg viewBox="0 0 44 38" aria-hidden="true"><rect width="8" height="30" rx="4"/><rect x="18" width="8" height="18" rx="4"/><rect x="36" width="8" height="37" rx="4"/></svg>Kartaro</p>
+    <nav aria-label="Footer">
+      <a href="https://github.com/toninho09/kartaro">GitHub</a>
+      <a href="https://github.com/toninho09/kartaro/releases" data-i18n="foot.rel">Releases</a>
+      <a href="https://github.com/toninho09/kartaro/tree/main/docs" data-i18n="foot.docs">Documentation</a>
+      <a href="https://github.com/toninho09/kartaro/issues" data-i18n="foot.issues">Questions and ideas</a>
+    </nav>
+    <p data-i18n="foot.lic">MIT or Apache 2.0</p>
+  </div>
+</footer>
+
+<script src="i18n.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

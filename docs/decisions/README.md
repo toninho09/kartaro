@@ -356,3 +356,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-18 | 2026-12-22 | Accepted | Screenshots on Linux with the pixels of the X server. |
 | T-19 | 2026-12-22 | Accepted | Small docs by area and a context budget for the agents. |
 | T-20 | 2026-12-23 | Accepted | `make docs-shots ONLY=` makes only the named screenshots. |
+| T-21 | 2026-12-24 | Accepted | The landing page is static files in `landingpage/`, with no build. |

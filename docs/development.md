@@ -46,7 +46,9 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 
 ## CI (GitHub Actions)
 
-`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). A second job runs `make deny` on Ubuntu (T-17). The first job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14). On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
+`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). A second job runs `make deny` on Ubuntu (T-17). The first job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14). On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. This workflow does not push, does not make a release and does not publish.
+
+`.github/workflows/pages.yml` publishes `landingpage/` to GitHub Pages (`https://toninho09.github.io/kartaro/`) when the folder changes on `main` (T-21). A manual run on `main` publishes it again.
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 
