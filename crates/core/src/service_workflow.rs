@@ -156,8 +156,14 @@ pub(super) fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Erro
 }
 
 /// The cards of the project that a rule can start, in start order: priority, then review, changes
-/// and work, then the board order.
-fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec<Candidate>, Error> {
+/// and work, then the board order. Only with `config` they have the usage limits of the agents (P-56)
+/// and the reserve agent (P-95).
+fn candidates(
+    conn: &Connection,
+    project: &Project,
+    wf: &Workflow,
+    config: Option<&Config>,
+) -> Result<Vec<Candidate>, Error> {
     if project.archived {
         return Ok(Vec::new());
     }
@@ -191,7 +197,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         let resume = active.filter(|r| r.state == RunState::Queued);
         let plan = same_agent_plan(conn, task.id)?;
         let mut kept = None;
-        let (kind, entry, mode, choice) = if let Some(run) = resume {
+        let (kind, entry, mut mode, mut choice) = if let Some(run) = resume {
             (run.rule, run.entry, Some(run.mode), run.choice.clone())
         } else {
             let kind = match (task.status, from.as_deref()) {
@@ -223,6 +229,21 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             }
             (kind, entry, rule.mode, choice)
         };
+        let resume_at = resume.and_then(|r| r.resume_at).filter(|at| *at > now());
+        let waits = resume_at.map(|at| (choice.limit_key(), at));
+        let mut limit = match config {
+            Some(config) if waits.is_none() => usage_limit(conn, config, &choice, mode)?,
+            _ => waits,
+        };
+        let mut replaces = None;
+        // An open terminal can still change the folder. The reserve agent starts after its end.
+        if let (Some(config), Some((agent, until))) = (config, &limit)
+            && kept.as_ref().is_none_or(|s| !s.running)
+            && can_replace(conn, config, wf, config.run_mode(&wf.reserve, wf.rule(kind).mode), agent)?
+        {
+            replaces = Some(limit_text(agent, *until));
+            (kept, mode, choice, limit) = (None, wf.rule(kind).mode, wf.reserve.clone(), None);
+        }
         let human = last_human_entry(conn, task.id)?;
         let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
         let author = kind != RuleKind::Review;
@@ -250,14 +271,14 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             plan_busy.clone()
         } else if budget.is_some() {
             budget
-        } else if let Some(at) = resume.and_then(|r| r.resume_at).filter(|at| *at > now()) {
-            Some(limit_text(&choice.limit_key(), at))
+        } else if let Some((agent, until)) = limit.as_ref().filter(|_| resume_at.is_some()) {
+            Some(limit_text(agent, *until))
         } else if full && !resume.is_some_and(Run::holds_folder) {
             Some("waits for a free slot".into())
         } else if author && task.status == Status::Todo && project.wip_limit > 0 && doing >= project.wip_limit {
             Some(format!("WIP limit ({doing}/{})", project.wip_limit))
         } else {
-            None
+            limit.map(|(agent, until)| limit_text(&agent, until))
         };
         // An obstacle of the card itself (P-70), also when an earlier reason hides it in `blocked`.
         let at_limit = (resume.is_none() && count >= wf.max_runs) || card_budget.is_some();
@@ -280,6 +301,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
                 concurrency: wf.concurrency,
                 resume: resume.map(|r| r.id),
                 from: kept,
+                replaces,
                 blocked,
                 held,
                 at_limit,
@@ -298,6 +320,58 @@ pub(crate) fn limit_text(agent: &str, until: i64) -> String {
         at = at.split_off(11);
     }
     format!("{agent}: usage limit until {at}")
+}
+
+/// The usage limit of an agent now: its name and the time of the restart.
+fn usage_limit(
+    conn: &Connection,
+    config: &Config,
+    choice: &AgentChoice,
+    mode: Option<RunMode>,
+) -> Result<Option<(String, i64)>, Error> {
+    let agent = config.resolve(choice.clone(), config.run_mode(choice, mode)).limit_key();
+    Ok(service_session::load_limit(conn, &agent)?.map(|until| (agent, until)))
+}
+
+/// `true` when the reserve agent of the project can do the work of `agent`, which is at its usage
+/// limit (P-95): it is installed, it is not hidden, and it has no limit now.
+pub(super) fn can_replace(
+    conn: &Connection,
+    config: &Config,
+    wf: &Workflow,
+    mode: RunMode,
+    agent: &str,
+) -> Result<bool, Error> {
+    if !config.run_agents().iter().any(|(bin, _)| *bin == wf.reserve.agent) {
+        return Ok(false);
+    }
+    let own = config.resolve(wf.reserve.clone(), mode).limit_key();
+    Ok(own != agent && service_session::load_limit(conn, &own)?.is_none())
+}
+
+/// The reserve agent takes the run of another agent (P-95). The folder, the branch and the log stay.
+/// The next start makes a new conversation. The card has no owner, so the new agent can take it.
+fn replace_agent(tx: &Transaction, run: &Run, candidate: &Candidate, config: &Config) -> Result<(), Error> {
+    let mode = config.run_mode(&candidate.choice, candidate.mode);
+    let choice = config.resolve(candidate.choice.clone(), mode);
+    tx.execute(
+        "UPDATE runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, mode = ?5 WHERE id = ?6",
+        params![choice.agent, choice.model, choice.effort, choice.profile, mode.as_str(), run.id],
+    )?;
+    service_session::close_sessions(tx, SessionOwner::Run(run.id))?;
+    if run.rule != RuleKind::Review {
+        clear_owner(tx, &load_task(tx, run.task_id)?, &Actor::Human)?;
+    }
+    Ok(())
+}
+
+/// Removes the owner of a card, so another agent can take it.
+fn clear_owner(tx: &Transaction, task: &Task, actor: &Actor) -> Result<(), Error> {
+    if let Some(owner) = task.owner.as_deref() {
+        tx.execute("UPDATE tasks SET owner = NULL, lease_at = NULL WHERE id = ?1", params![task.id])?;
+        record_change(tx, task.id, "owner", &owner_text(Some(owner)), &owner_text(None), actor, now())?;
+    }
+    Ok(())
 }
 
 /// The conversation that a new `changes` run continues, and the agent for it (P-61). The human can
@@ -566,6 +640,10 @@ impl Service {
                 return Err(Error::Invalid("give a tag or a priority".into()));
             }
         }
+        wf.reserve = std::mem::take(&mut wf.reserve).cleaned()?;
+        if wf.reserve.agent.is_empty() {
+            wf.reserve = AgentChoice::default();
+        }
         wf.base_branch = wf.base_branch.trim().into();
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
@@ -715,7 +793,13 @@ impl Service {
     /// The cards that the workflow of the project can start, also the blocked ones.
     pub fn run_candidates(&self, key: &str) -> Result<Vec<Candidate>, Error> {
         let project = find_project(&self.conn, key)?;
-        candidates(&self.conn, &project, &load_workflow(&self.conn, project.id)?)
+        candidates(&self.conn, &project, &load_workflow(&self.conn, project.id)?, None)
+    }
+
+    /// `run_candidates` with the usage limits of the agents (P-56) and the reserve agent (P-95).
+    pub fn start_candidates(&self, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
+        let project = find_project(&self.conn, key)?;
+        candidates(&self.conn, &project, &load_workflow(&self.conn, project.id)?, Some(config))
     }
 
     /// The number of cards that `kind` would start, if the human turned it on now.
@@ -724,7 +808,7 @@ impl Service {
         let mut wf = load_workflow(&self.conn, project.id)?;
         wf.rule_mut(kind).enabled = true;
         // The review rule starts only the cards that go to review later.
-        let found = if kind == RuleKind::Review { Vec::new() } else { candidates(&self.conn, &project, &wf)? };
+        let found = if kind == RuleKind::Review { Vec::new() } else { candidates(&self.conn, &project, &wf, None)? };
         Ok(found.iter().filter(|c| c.rule == kind && c.resume.is_none()).count())
     }
 
@@ -786,13 +870,9 @@ impl Service {
                 task.reference
             )));
         }
-        let ts = now();
         let wf = load_workflow(&tx, project.id)?;
-        if rule != RuleKind::Review
-            && let Some(owner) = task.owner.as_deref()
-        {
-            tx.execute("UPDATE tasks SET owner = NULL, lease_at = NULL WHERE id = ?1", params![task.id])?;
-            record_change(&tx, task.id, "owner", &owner_text(Some(owner)), &owner_text(None), actor, ts)?;
+        if rule != RuleKind::Review {
+            clear_owner(&tx, &task, actor)?;
         }
         let planned = match same_agent_plan(&tx, task.id)? {
             Some(id) if rule != RuleKind::Review => plan_agent(&tx, &task, id, &wf)?,
@@ -812,12 +892,15 @@ impl Service {
         let tx = self.write()?;
         let project = find_project(&tx, &candidate.project)?;
         let wf = load_workflow(&tx, project.id)?;
-        if !candidates(&tx, &project, &wf)?.iter().any(|c| c == candidate && c.blocked.is_none()) {
+        if !candidates(&tx, &project, &wf, Some(config))?.iter().any(|c| c == candidate && c.blocked.is_none()) {
             return Ok(None);
         }
         let ts = now();
         let id = match candidate.resume {
             Some(id) => {
+                if candidate.replaces.is_some() {
+                    replace_agent(&tx, &find_run(&tx, id)?, candidate, config)?;
+                }
                 tx.execute("UPDATE runs SET started_at = ?1, resume_at = NULL WHERE id = ?2", params![ts, id])?;
                 id
             }
@@ -833,6 +916,12 @@ impl Service {
         };
         set_state(&tx, &find_run(&tx, id)?, RunState::Starting, "")?;
         let run = find_run(&tx, id)?;
+        if let Some(limit) = &candidate.replaces {
+            let what = if candidate.resume.is_some() { "continues with a new conversation" } else { "starts" };
+            let line = format!("{limit}; {} {what}", run.choice.agent);
+            service_comment::insert_log(&tx, run.task_id, (HUMAN, HUMAN), &line, ts)?;
+            record(&tx, "task.log", project.id, Some(run.task_id))?;
+        }
         tx.commit()?;
         Ok(Some(run))
     }

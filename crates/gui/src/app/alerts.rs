@@ -161,7 +161,7 @@ impl KartaroApp {
     pub(super) fn warn_limits(&mut self, runs: &[Run]) {
         let limited = runs.iter().filter(|r| r.state == RunState::Queued && r.resume_at.is_some_and(|at| at > now()));
         for text in self.alerts.limits.update(limited.map(|r| r.reason.clone())) {
-            self.notify_if(NotificationKind::UsageLimit, "An agent waits for its usage limit".into(), text);
+            self.notify_if(NotificationKind::UsageLimit, "An agent is at its usage limit".into(), text);
         }
     }
 

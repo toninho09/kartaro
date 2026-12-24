@@ -39,6 +39,8 @@ pub(in crate::app) struct WorkflowForm {
     branches: Vec<String>,
     /// The agent of the selected stage (P-44).
     stage_picker: Entity<AgentPicker>,
+    /// The reserve agent (P-95).
+    reserve_picker: Entity<AgentPicker>,
     /// The fields of a new row in "Agents by card" (P-41).
     route: Route,
     route_tag: Entity<InputState>,
@@ -61,6 +63,12 @@ impl WorkflowForm {
             this.change_workflow(|wf| wf.rule_mut(kind).choice = choice, cx);
         })
         .detach();
+        let reserve_picker = AgentPicker::new(AgentMenu::OrEmpty("None: wait for the reset"), window, cx);
+        cx.subscribe_in(&reserve_picker, window, |this, _, AgentPicked(choice), _, cx| {
+            let choice = choice.clone();
+            this.change_workflow(|wf| wf.reserve = choice, cx);
+        })
+        .detach();
         Self {
             saved: Workflow::default(),
             prompts: RuleKind::ALL.map(|_| cx.new(|cx| TextareaState::new(window, cx))),
@@ -68,6 +76,7 @@ impl WorkflowForm {
             prompt_open: false,
             branches: Vec::new(),
             stage_picker,
+            reserve_picker,
             route: Route::default(),
             route_tag: cx.new(|cx| InputState::new(window, cx).placeholder("Any tag")),
             route_picker: AgentPicker::new(AgentMenu::Agents, window, cx),
@@ -814,11 +823,19 @@ impl KartaroApp {
             let text = "A new worktree starts here. A card waits until the code of its dependencies is here.";
             setting_block("Base branch", Some(text), h_flex().child(menu), cx)
         });
+        let reserve = {
+            let picker = &self.workflow_form.reserve_picker;
+            picker.update(cx, |picker, cx| picker.sync(&wf.reserve, None, Some(&p.key), cx));
+            let text = "Continues the work when an agent is at its usage limit. It gets the branch, the log and \
+                        the notes, but not the conversation.";
+            setting_block("Reserve agent", Some(text), picker.clone(), cx)
+        };
         let limits = rows(
             [
                 Some(self.concurrency_cards(cx)),
                 base,
                 Some(h_flex().gap_4().py_3().items_start().children(steppers).into_any_element()),
+                Some(reserve),
             ]
             .into_iter()
             .flatten(),

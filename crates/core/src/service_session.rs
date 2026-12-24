@@ -90,6 +90,11 @@ pub(super) fn save_limit(tx: &Transaction, agent: &str, until: i64) -> Result<()
     Ok(())
 }
 
+pub(super) fn load_limit(conn: &Connection, agent: &str) -> Result<Option<i64>, Error> {
+    let sql = "SELECT until FROM agent_limits WHERE agent = ?1 AND until > ?2";
+    Ok(conn.query_row(sql, params![agent, now()], |r| r.get(0)).optional()?)
+}
+
 /// The last conversation of an author of the card: a run that is not a review, or "Run agent".
 pub(super) fn author_session(conn: &Connection, task_id: i64) -> Result<Option<AgentSession>, Error> {
     let sql = format!(
@@ -272,11 +277,11 @@ impl Service {
     /// The usage limit with this name (`AgentChoice::limit_key`): the time when the agent can start
     /// again (P-56). `None`: no limit now.
     pub fn agent_limit(&self, agent: &str) -> Result<Option<i64>, Error> {
-        let sql = "SELECT until FROM agent_limits WHERE agent = ?1 AND until > ?2";
-        Ok(self.conn.query_row(sql, params![agent, now()], |r| r.get(0)).optional()?)
+        load_limit(&self.conn, agent)
     }
 
     /// Saves a usage limit. No agent with this name of the limit starts before `until`.
+    #[cfg(test)]
     pub(crate) fn set_agent_limit(&mut self, agent: &str, until: i64) -> Result<(), Error> {
         let tx = self.write()?;
         save_limit(&tx, agent, until)?;

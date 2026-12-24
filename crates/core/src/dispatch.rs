@@ -14,7 +14,7 @@ use crate::config::{self, Config, RunMode};
 use crate::journal::{self, OrLog};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
-use crate::service::{check_message, limit_text};
+use crate::service::check_message;
 use crate::session::{self, SessionOwner, Stores};
 use crate::workflow::open_text;
 use crate::{
@@ -305,9 +305,14 @@ impl Dispatcher {
     /// in the prompt gets the instructions of the project now (P-69).
     fn start_schedule(&self, svc: &mut Service, config: &Config, run: &ScheduleRun) -> Result<(), Error> {
         let instructions = svc.project(&run.project)?.instructions;
-        let prompt = config::fill_project_instructions(&run.prompt, &instructions, str::to_string);
+        let mut prompt = config::fill_project_instructions(&run.prompt, &instructions, str::to_string);
         if prompt.is_empty() {
             return Err(Error::Invalid("the prompt cannot be empty".into()));
+        }
+        // Only the reserve agent starts a run again (P-95).
+        if run.folder.is_some() {
+            prompt += "\n\nAnother agent started this work and stopped at its usage limit. Look at git status and \
+                       the last commits to see what is done, and continue from there.";
         }
         let repo = svc
             .repo_path(&run.project)?
@@ -523,14 +528,9 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
     Ok(None)
 }
 
-/// The candidates with the usage limits of the agents (P-56) and the branch check of the worktrees.
+/// The candidates of `Service::start_candidates` with the branch check of the worktrees.
 fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
-    let mut list = svc.run_candidates(key)?;
-    for c in list.iter_mut().filter(|c| c.blocked.is_none()) {
-        let mode = config.run_mode(&c.choice, c.mode);
-        let agent = config.resolve(c.choice.clone(), mode).limit_key();
-        c.blocked = svc.agent_limit(&agent)?.map(|until| limit_text(&agent, until));
-    }
+    let mut list = svc.start_candidates(key, config)?;
     let ready = |c: &Candidate| c.blocked.is_none() && c.concurrency == Concurrency::Worktree;
     if !list.iter().any(ready) {
         return Ok(list);

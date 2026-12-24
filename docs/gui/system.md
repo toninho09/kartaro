@@ -43,7 +43,7 @@ Settings → Notifications → "Notifications" turns them all off (`[gui] notifi
 | `schedule_failed` | The agent of a schedule failed. |
 | `plan_failed` | The agent stopped before it sent a plan. |
 | `day_budget` | A project reached its budget of today (P-55). One time for each project and day. |
-| `usage_limit` | A run waits for the usage limit of its CLI (P-56). One time for each CLI and time. |
+| `usage_limit` | The CLI of a run is at its usage limit (P-56). The run waits, or the reserve agent continues it (P-95). One time for each CLI and time. |
 | `card_conflict` | Two cards change the same files (P-59). One time for each pair, until the GUI stops. |
 | `request_problem` | The CI of a pull request failed, a person asks for changes, there is a conflict, or the server closed it (P-93). One time for each problem. |
 

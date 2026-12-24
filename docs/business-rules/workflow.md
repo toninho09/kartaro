@@ -61,7 +61,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | The card used all its runs since the last move by a human | `run limit (<n>/<max>); move the card to start again` |
 | The card is at its budget (P-55) | `card budget ($5.10/$5.00); move the card to start again` |
 | The project is at its budget of the day (P-55) | `day budget (2.2M/2.0M tokens)` |
-| The agent is at its usage limit (P-56) | `claude: usage limit until 17:40` |
+| The agent is at its usage limit (P-56), and no reserve agent can start (P-95) | `claude: usage limit until 17:40` |
 | All the slots are in use | `waits for a free slot` |
 | The project is at its WIP limit (`work` and `changes`) | `WIP limit (<doing>/<limit>)` |
 | Worktrees: the code of a dependency is not in the base branch | `merge <branch> first` |
@@ -112,7 +112,18 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - The run goes to `queued` and starts again 1 minute after the reset, in the same conversation. No other agent with the same limit starts before, in all the projects. A limit for a model stops only the agents of this CLI with the same model.
 - In a shared folder, the run keeps its slot: the folder can have unfinished changes. In a worktree, the slot is free.
 - "Start now" on the run, or "Continue" on another run with the same limit, removes the limit.
-- An agent of a schedule fails with the same text and does not start again (rule 23).
+- An agent of a schedule fails with the same text and does not start again (rule 23), unless the reserve agent can continue it.
+
+**Reserve agent** (P-95). `reserve` of the workflow, empty by default. When the agent of a card is at its usage limit, the reserve agent does the work, in all the stages. This applies to a run that waits and to a new card.
+
+- The same run continues. It keeps its folder, its branch and its log, and it does not count again for the run limit. The other causes in the table still stop it.
+- The reserve agent always starts a new conversation, with the prompt of the rule and `resume` for a run that worked before. So one conversation never writes code and reviews it. The same CLI can do the two, in two conversations.
+- The run of an author clears the owner of the card, so the reserve agent can take the card. The work log tells the change.
+- The mode is the mode of the rule.
+- The run waits for the reset when the reserve agent is at its limit too, is not installed or is hidden. A card also waits while the terminal of its author is open. A run of the reserve agent waits for the reset of the reserve agent.
+- The `changes` of the card continue the conversation of the reserve agent (P-61). A new card uses the first agent again after the reset.
+- In a plan with one agent (P-72), the agent of the first run of the plan does the next cards. This is the reserve agent when it took that run.
+- The agents of the schedules use it too (rule 23). A run of a schedule that reaches the limit goes back to the queue only when the reserve agent can start.
 
 **Quiet agents and the time limit** (P-57).
 
@@ -152,7 +163,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 - The rule `review` always uses its own agent and options.
 - A `changes` run that continues a conversation (P-61) keeps the agent and the options of the author. When the human selected the same CLI on the card, the options of the card apply. When the human selected another CLI, the run uses it with a new conversation.
-- Only a human changes these values. An existing run keeps its agent, also after "Start over".
+- Only a human changes these values. An existing run keeps its agent, also after "Start over". Only the reserve agent can take it (P-95).
 - A project has at most 20 rows. A row needs a tag or a priority. A model, an effort and a profile are one word each.
 
 **Defaults of the agents** (P-44). `config.toml` has the default agent and, for each CLI, a profile, a model and an effort. `Config::resolve` fills the empty parts at the start of a run, a plan or "Run agent":

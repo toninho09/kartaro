@@ -618,3 +618,10 @@
 - **Decision**: A human can revert a plan with one agent when all its cards are finished. One commit reverts all the merges of the plan that are not reverted. All the cards of the plan go to `backlog`, also the cards with no code and the archived cards. An archived plan comes back. Kartaro does not push and does not run the check command.
 - **Reason**: Decision of the human (2026-12-24). Without this, the human reverts with git and moves each card by hand. A plan can have many merges, because a card can come after the first merge.
 - **Consequence**: A conflict in one merge stops all the revert, and nothing changes. A plan with many agents has no such revert: each card reverts alone (P-77). When the plan has many merges, the commit message always has one line `This reverts commit <sha>.` for each merge, because a second try after a crash looks for these lines.
+
+## P-95 — A reserve agent works during the usage limit
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes P-41, P-56 and P-60)
+- **Decision**: A project can have one reserve agent, off by default. When the agent of a run or of a new card is at its usage limit, the reserve agent does the work, in all the stages. The same run continues, with its folder, its branch and its log. The reserve agent always starts a new conversation, and a conversation never writes code and reviews it. The changes of a card stay with the reserve agent (P-61), and the new cards go back to the first agent after the reset.
+- **Reason**: Decision of the human (2026-12-24). A limit can stop a project for hours or days.
+- **Consequence**: The conversation of the first agent is lost. The new agent reads the comments, the steps and git. The quality of the agents counts the card for the reserve agent. The same CLI can write and review a card, in two conversations. The agents of the schedules use the reserve agent too (request of the human, 2026-12-24), so a run of a schedule can start a second time.

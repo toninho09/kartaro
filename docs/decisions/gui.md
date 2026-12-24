@@ -1094,3 +1094,10 @@
 - **Decision**: The page of a plan that can revert (P-94) has "Revert plan…" in the top row. It opens the dialog of G-147 with the data of the plan. There is no shortcut, palette command or button in the list. The target `plan-revert` of `--open` shows the dialog in a screenshot.
 - **Reason**: The same as G-147: a revert changes code, so it starts only from the open plan and shows its effect first.
 - **Consequence**: The card dialog of such a plan still has no "Revert…".
+
+## G-167 — The field "Reserve agent"
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The group "Limits" of the page Workflow has the agent fields "Reserve agent" (P-95). The empty value is "None: wait for the reset". The notification of a usage limit has the title "An agent is at its usage limit".
+- **Reason**: The option is for all the stages, so it is not in the options of one stage. The old title said that the agent waits, and now another agent can continue.
+- **Consequence**: The work log of the card tells which agent continues.

@@ -98,6 +98,265 @@ fn a_run_waits_for_the_usage_limit_of_its_agent() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A project with a claude author, a claude reviewer and the reserve agent codex.
+fn with_reserve(name: &str, concurrency: Concurrency) -> (PathBuf, Service, crate::Workflow, Config) {
+    let dir = std::env::temp_dir().join(format!("kartaro-reserve-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let rule = crate::Rule {
+        enabled: true,
+        mode: Some(RunMode::Headless),
+        choice: AgentChoice::of("claude"),
+        ..Default::default()
+    };
+    let wf = crate::Workflow {
+        work: rule.clone(),
+        changes: rule.clone(),
+        review: rule,
+        concurrency,
+        reserve: AgentChoice { model: " m1 ".into(), ..AgentChoice::of("codex") },
+        ..Default::default()
+    };
+    svc.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    (dir, svc, wf, Config::default())
+}
+
+fn add_card(svc: &mut Service) {
+    svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() }).unwrap();
+}
+
+/// Starts the next card and makes the conversation of its agent, as `Dispatcher::start` does.
+fn start_next(svc: &mut Service, config: &Config, dir: &Path, session: &str) -> Run {
+    let c = queue(svc, "api", config).unwrap().into_iter().find(|c| c.blocked.is_none()).unwrap();
+    let run = svc.claim_run(&c, config).unwrap().unwrap();
+    assert!(svc.begin_run(run.id).unwrap());
+    svc.open_session(SessionOwner::Run(run.id), &run.choice.agent, session, dir).unwrap();
+    svc.run(run.id).unwrap()
+}
+
+fn end_session(svc: &mut Service, run: &Run, session: &str) {
+    let id = svc.last_session(SessionOwner::Run(run.id)).unwrap().unwrap().id;
+    svc.save_session(id, session, None, None, true).unwrap();
+}
+
+fn move_card(svc: &mut Service, actor: &Actor, status: crate::Status) {
+    let up = crate::TaskUpdate {
+        status: Some(status),
+        code: matches!(status, crate::Status::Review).then_some(crate::CodeChange::None),
+        ..Default::default()
+    };
+    svc.update_task(actor, "api#1", up).unwrap();
+}
+
+#[test]
+fn the_reserve_agent_continues_a_run_at_its_limit() {
+    let (dir, mut svc, _, config) = with_reserve("run", Concurrency::Sequential);
+    let (claude, codex) = (Actor::Agent("claude".into()), Actor::Agent("codex".into()));
+    add_card(&mut svc);
+    let run = start_next(&mut svc, &config, &dir, "s1");
+    svc.set_run_folder(run.id, &dir, Some("kartaro/api-1")).unwrap();
+    move_card(&mut svc, &claude, crate::Status::Doing);
+    end_session(&mut svc, &run, "s1");
+    assert!(svc.wait_for_limit(run.id, run.started_at, crate::now() + 3600).unwrap());
+    assert!(svc.run(run.id).unwrap().can_continue);
+
+    let c = queue(&svc, "api", &config).unwrap().remove(0);
+    assert!(c.blocked.is_none() && c.from.is_none());
+    let next = svc.claim_run(&c, &config).unwrap().unwrap();
+    assert_eq!((next.id, next.choice.text().as_str(), next.resume_at), (run.id, "codex (m1)", None));
+    assert_eq!((next.folder.as_deref(), next.branch.as_deref()), (dir.to_str(), Some("kartaro/api-1")));
+    assert!(!next.can_continue, "the conversation of claude is lost");
+    // The prompt tells the new agent to look at the work that is done.
+    let prompt = run_prompt(&svc, &config, &next, &c, false).unwrap();
+    assert!(prompt.contains(config.prompt(PromptKind::Resume)), "{prompt}");
+    let detail = svc.task_detail("api#1").unwrap();
+    assert_eq!(detail.task.owner, None);
+    let line = &detail.logs.last().unwrap().body;
+    assert!(line.starts_with("claude: usage limit until "), "{line}");
+    assert!(line.ends_with("; codex continues with a new conversation"), "{line}");
+
+    // The new agent takes the card and finishes it.
+    assert!(svc.begin_run(run.id).unwrap());
+    svc.open_session(SessionOwner::Run(run.id), "codex", "s2", &dir).unwrap();
+    let up = crate::TaskUpdate { status: Some(crate::Status::Doing), ..Default::default() };
+    assert_eq!(svc.update_task(&codex, "api#1", up).unwrap().owner.as_deref(), Some("codex"));
+    move_card(&mut svc, &codex, crate::Status::Review);
+    end_session(&mut svc, &next, "s2");
+    svc.settle_runs(|_| false).unwrap();
+
+    // The reviewer is at its limit too: the same CLI reviews in its own conversation.
+    let c = queue(&svc, "api", &config).unwrap().remove(0);
+    assert_eq!((c.rule, c.choice.agent.as_str()), (crate::RuleKind::Review, "codex"));
+    assert!(c.from.is_none() && c.replaces.is_some());
+    let review = start_next(&mut svc, &config, &dir, "s3");
+    svc.review_task(&codex, "api#1", crate::Verdict::Changes, "fix").unwrap();
+    end_session(&mut svc, &review, "s3");
+    svc.settle_runs(|_| false).unwrap();
+    move_card(&mut svc, &Actor::Human, crate::Status::Todo);
+
+    // After the reset, the changes stay with the author, never with the conversation of the reviewer.
+    let sql = "UPDATE agent_limits SET until = 1";
+    rusqlite::Connection::open(dir.join("kartaro.db")).unwrap().execute(sql, []).unwrap();
+    let wf = svc.workflow("api").unwrap();
+    svc.set_workflow(&Actor::Human, "api", crate::Workflow { concurrency: Concurrency::Worktree, ..wf }).unwrap();
+    let c = svc.start_candidates("api", &config).unwrap().remove(0);
+    assert_eq!((c.rule, c.choice.agent.as_str()), (crate::RuleKind::Changes, "codex"));
+    assert_eq!(c.from.unwrap().session, "s2");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_reviewer_at_its_limit_gives_the_run_to_the_reserve_agent() {
+    let (dir, mut svc, _, config) = with_reserve("review", Concurrency::Sequential);
+    add_card(&mut svc);
+    move_card(&mut svc, &Actor::Human, crate::Status::Review);
+    let run = start_next(&mut svc, &config, &dir, "s1");
+    assert_eq!(run.rule, crate::RuleKind::Review);
+    end_session(&mut svc, &run, "s1");
+    assert!(svc.wait_for_limit(run.id, run.started_at, crate::now() + 3600).unwrap());
+    let next = start_next(&mut svc, &config, &dir, "s2");
+    assert_eq!((next.id, next.choice.agent.as_str()), (run.id, "codex"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_new_card_starts_with_the_reserve_agent_only_during_the_limit() {
+    let (dir, mut svc, wf, mut config) = with_reserve("new", Concurrency::Parallel);
+    for _ in 0..2 {
+        add_card(&mut svc);
+    }
+    let first = |svc: &Service, config: &Config| queue(svc, "api", config).unwrap().remove(0);
+    let waits = |c: Candidate| c.blocked.is_some_and(|b| b.starts_with("claude: usage limit until "));
+    assert!(first(&svc, &config).replaces.is_none());
+    svc.set_agent_limit("claude", crate::now() + 3600).unwrap();
+    // The reserve agent is off, not installed, or at its limit.
+    svc.set_workflow(&Actor::Human, "api", crate::Workflow { reserve: AgentChoice::default(), ..wf.clone() }).unwrap();
+    assert!(waits(first(&svc, &config)));
+    svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+    config.missing_agents = vec!["codex".into()];
+    assert!(waits(first(&svc, &config)));
+    config.missing_agents.clear();
+    svc.set_agent_limit("codex", crate::now() + 60).unwrap();
+    assert!(waits(first(&svc, &config)));
+
+    svc.set_agent_limit("codex", 1).unwrap();
+    let run = start_next(&mut svc, &config, &dir, "s1");
+    assert_eq!(run.choice.agent, "codex");
+    let line = svc.task_detail(&run.reference).unwrap().logs.pop().unwrap().body;
+    assert!(line.ends_with("; codex starts"), "{line}");
+    // The reserve agent reaches its own limit: its run waits for its own reset.
+    assert!(svc.wait_for_limit(run.id, run.started_at, crate::now() + 3600).unwrap());
+    let list = queue(&svc, "api", &config).unwrap();
+    let own = list.into_iter().find(|c| c.resume == Some(run.id)).unwrap();
+    assert!(own.blocked.unwrap().starts_with("codex: usage limit until "));
+
+    svc.set_agent_limit("claude", 1).unwrap();
+    let c = queue(&svc, "api", &config).unwrap().into_iter().find(|c| c.blocked.is_none()).unwrap();
+    assert_eq!((c.choice.agent.as_str(), c.replaces), ("claude", None));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_reserve_agent_keeps_the_slot_and_the_budget() {
+    let (dir, mut svc, wf, config) = with_reserve("slot", Concurrency::Sequential);
+    let off = crate::Workflow { reserve: AgentChoice { model: "m1".into(), ..Default::default() }, ..wf.clone() };
+    svc.set_workflow(&Actor::Human, "api", off).unwrap();
+    assert_eq!(svc.workflow("api").unwrap().reserve, AgentChoice::default());
+    assert!(svc.set_workflow(&Actor::Agent("codex".into()), "api", wf.clone()).is_err());
+    assert_eq!(serde_json::from_str::<crate::Workflow>("{}").unwrap().reserve, AgentChoice::default());
+    for _ in 0..2 {
+        add_card(&mut svc);
+    }
+    let run = start_next(&mut svc, &config, &dir, "s1");
+    assert!(svc.wait_for_limit(run.id, run.started_at, crate::now() + 3600).unwrap());
+    assert!(queue(&svc, "api", &config).unwrap().iter().all(|c| c.blocked.is_some()));
+
+    // The human selects the reserve agent during the wait. The run has the only slot.
+    svc.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    let list = queue(&svc, "api", &config).unwrap();
+    let blocked: Vec<_> = list.iter().map(|c| c.blocked.as_deref()).collect();
+    assert_eq!(blocked, [None, Some("waits for a free slot")]);
+
+    // The budget of the card stops the reserve agent too.
+    let sql = "UPDATE agent_sessions SET input = 100, output = 100";
+    rusqlite::Connection::open(dir.join("kartaro.db")).unwrap().execute(sql, []).unwrap();
+    svc.set_workflow(&Actor::Human, "api", crate::Workflow { card_tokens: 10, ..wf }).unwrap();
+    let blocked = queue(&svc, "api", &config).unwrap().remove(0).blocked.unwrap();
+    assert!(blocked.starts_with("card budget"), "{blocked}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_reserve_agent_does_the_work_of_a_schedule() {
+    let (dir, mut svc, wf, mut config) = with_reserve("schedule", Concurrency::Sequential);
+    let off = crate::Rule::default();
+    let wf = crate::Workflow { work: off.clone(), changes: off.clone(), review: off, ..wf };
+    svc.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    // A CLI with a command of the user counts as installed, also on a computer with no Codex.
+    let command = crate::config::AgentCommands { headless: "codex exec {prompt}".into(), ..Default::default() };
+    config.agent_commands.insert("codex".into(), command);
+    crate::config::save(&dir, &config).unwrap();
+    let action = crate::ScheduleAction::Agent {
+        choice: AgentChoice::of("agy"),
+        prompt: "Look at the logs".into(),
+        mode: Some(RunMode::Headless),
+    };
+    let draft = crate::ScheduleDraft {
+        name: "Hourly".into(),
+        action,
+        timing: crate::Timing::Every { hours: 1, start: 0 },
+        catch_up: false,
+        overlap: false,
+    };
+    let id = svc.save_schedule(&Actor::Human, "api", None, draft, &schedule::local_zone()).unwrap().id;
+    let dispatcher = Dispatcher::new(dir.clone(), "/no/such/kartaro".into(), false, None);
+    let runs = runs_dir(&dir);
+    // Starts the agent of the schedule, which writes its limit and fails.
+    let reach_limit = |svc: &mut Service| {
+        svc.run_schedule_now(&Actor::Human, id).unwrap();
+        let run = svc.claim_schedule_run("api", &config).unwrap().unwrap();
+        assert_eq!(run.choice.agent, "agy");
+        let _ = dispatcher.start_schedule(svc, &config, &run);
+        let text = "echo 'quota reached. Resets in 1h0m5s.' >&2; exit 3\n";
+        std::fs::write(platform::script_path(&runs, &schedule_stem(run.id)), text).unwrap();
+        exec_schedule(svc, &dir, run.id).unwrap();
+        svc.schedule_run(run.id).unwrap()
+    };
+    let run = reach_limit(&mut svc);
+    assert_eq!((run.state, run.ended_at), (ScheduleState::Queued, None));
+    assert!(run.reason.starts_with("agy: usage limit until "), "{}", run.reason);
+
+    // The same run starts again with the reserve agent, which knows that there is work in the folder.
+    let next = svc.claim_schedule_run("api", &config).unwrap().unwrap();
+    assert_eq!((next.id, next.choice.text().as_str()), (run.id, "codex (m1)"));
+    let _ = dispatcher.start_schedule(&mut svc, &config, &next);
+    let script = std::fs::read_to_string(platform::script_path(&runs, &schedule_stem(run.id))).unwrap();
+    assert!(script.contains("codex exec") && script.contains("Another agent started this work"), "{script}");
+    assert!(svc.begin_schedule_run(run.id).unwrap());
+    svc.end_schedule_run(run.id, None).unwrap();
+
+    // During the limit, a new start uses the reserve agent from the start.
+    svc.run_schedule_now(&Actor::Human, id).unwrap();
+    let new = svc.claim_schedule_run("api", &config).unwrap().unwrap();
+    assert_eq!((new.choice.agent.as_str(), new.folder), ("codex", None));
+    svc.cancel_schedule_run(&Actor::Human, new.id).unwrap();
+
+    // With no reserve agent, a new start waits, and an agent that reaches its limit fails (rule 23).
+    svc.set_workflow(&Actor::Human, "api", crate::Workflow { reserve: AgentChoice::default(), ..wf }).unwrap();
+    svc.run_schedule_now(&Actor::Human, id).unwrap();
+    assert!(svc.claim_schedule_run("api", &config).unwrap().is_none());
+    let waiting = svc.schedule_runs(id).unwrap().remove(0);
+    svc.cancel_schedule_run(&Actor::Human, waiting.id).unwrap();
+    svc.set_agent_limit("agy", 1).unwrap();
+    let run = reach_limit(&mut svc);
+    assert_eq!(run.state, ScheduleState::Failed);
+    assert!(run.reason.starts_with("agy: usage limit until "), "{}", run.reason);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_output_of_a_failed_agent_gives_its_limit() {
     let dir = std::env::temp_dir().join(format!("kartaro-output-limit-{}", std::process::id()));

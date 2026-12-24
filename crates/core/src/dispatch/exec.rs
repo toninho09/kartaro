@@ -285,6 +285,13 @@ pub(super) fn stop(mut child: Child, grace: Duration) -> std::io::Result<ExitSta
     child.wait()
 }
 
+/// The config with the installed agents, for the choice of the reserve agent (P-95).
+fn installed_config(home: &Path) -> Config {
+    let mut config = config::load(home).or_log("config.load").unwrap_or_default();
+    config.find_agents(platform::login_shell_path());
+    config
+}
+
 /// The process of an agent of a schedule (`kartaro schedule-exec <id>`): runs the script, waits for
 /// its end and saves the result.
 pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
@@ -316,7 +323,7 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     );
     let output = failed_output(&log, before, &result);
     journal::info("agent.end", &run.project, format!("schedule run {id}: {}", end_text(&result)));
-    let mut error = match result {
+    let error = match result {
         Ok(_) if timer.over() => Some(timer.reason()),
         Ok(status) if status.success() => None,
         Ok(status) => Some(match status.code() {
@@ -328,14 +335,11 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     if let Some(s) = svc.last_session(SessionOwner::Schedule(id))? {
         let stores = Stores::from_env();
         session::finish(svc, &stores, &s, Some(crate::now()))?;
-        // The run does not start again (rule 23), but the other agents of this CLI wait.
         if error.is_some()
             && !timer.over()
             && let Some(until) = quota::limit_until(&stores, &s.agent, &session_id(svc, s.owner)?, &output)
         {
-            let key = run.choice.limit_key();
-            svc.set_agent_limit(&key, until)?;
-            error = Some(limit_text(&key, until));
+            return svc.limit_schedule_run(id, until, &installed_config(home));
         }
     }
     svc.end_schedule_run(id, error.as_deref())
@@ -352,7 +356,7 @@ fn exec_talk_schedule(svc: &mut Service, home: &Path, run: &ScheduleRun, timer: 
     let owner = SessionOwner::Schedule(id);
     let (end, output) = talk(svc, home, owner, limits);
     journal::info("agent.end", &run.project, format!("schedule run {id}: {end:?}"));
-    let mut error = match end {
+    let error = match end {
         End::Closed => None,
         End::Stopped if timer.over() => Some(timer.reason()),
         End::Stopped => Some("the agent was stopped".into()),
@@ -364,9 +368,7 @@ fn exec_talk_schedule(svc: &mut Service, home: &Path, run: &ScheduleRun, timer: 
             && !timer.over()
             && let Some(until) = quota::limit_until(&Stores::from_env(), &s.agent, &session_id(svc, owner)?, &output)
         {
-            let key = run.choice.limit_key();
-            svc.set_agent_limit(&key, until)?;
-            error = Some(limit_text(&key, until));
+            return svc.limit_schedule_run(id, until, &installed_config(home));
         }
     }
     svc.end_schedule_run(id, error.as_deref())

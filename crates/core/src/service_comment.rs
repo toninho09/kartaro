@@ -115,6 +115,21 @@ pub(super) fn insert_comment(
     Ok(())
 }
 
+/// Writes one line of the work log and gives its ID. The caller records the event.
+pub(super) fn insert_log(
+    tx: &Transaction,
+    task_id: i64,
+    (kind, author): (&str, &str),
+    body: &str,
+    ts: i64,
+) -> Result<i64, Error> {
+    tx.execute(
+        "INSERT INTO work_log (task_id, author_kind, author, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![task_id, kind, author, body, ts],
+    )?;
+    Ok(tx.last_insert_rowid())
+}
+
 impl Service {
     /// The work log of the task `task_id`, oldest first.
     pub fn logs(&self, task_id: i64) -> Result<Vec<WorkLogEntry>, Error> {
@@ -169,11 +184,7 @@ impl Service {
             Actor::Human => (HUMAN, HUMAN),
             Actor::Agent(name) => ("agent", name.as_str()),
         };
-        tx.execute(
-            "INSERT INTO work_log (task_id, author_kind, author, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![task.id, author_kind, author, body, ts],
-        )?;
-        let id = tx.last_insert_rowid();
+        let id = insert_log(&tx, task.id, (author_kind, author), body, ts)?;
         if let Actor::Agent(me) = actor
             && task.owner.as_deref() == Some(me.as_str())
         {

@@ -252,6 +252,21 @@ fn set_run_state(tx: &Transaction, run: &ScheduleRun, state: ScheduleState, reas
     changed(tx, &run.project)
 }
 
+/// The reserve agent of the project for a run whose agent has the usage limit `limited` (P-95). `None`:
+/// it cannot start now.
+fn reserve_for(
+    conn: &Connection,
+    config: &Config,
+    run: &ScheduleRun,
+    limited: &str,
+) -> Result<Option<(AgentChoice, RunMode)>, Error> {
+    let wf = service_workflow::load_workflow(conn, find_project(conn, &run.project)?.id)?;
+    // The reserve agent can have no conversation, so it uses its own default in place of `Acp`.
+    let mode = config.schedule_mode(&wf.reserve, run.mode.filter(|m| *m != RunMode::Acp));
+    let free = service_workflow::can_replace(conn, config, &wf, mode, limited)?;
+    Ok(free.then(|| (config.resolve(wf.reserve, mode), mode)))
+}
+
 impl Service {
     /// The schedules of a project, in the order of their names.
     pub fn schedules(&self, key: &str) -> Result<Vec<Schedule>, Error> {
@@ -441,13 +456,18 @@ impl Service {
         if blocked(&tx, &project)?.is_some() {
             return Ok(None);
         }
-        // An agent at its usage limit waits, and another agent can start (P-56).
+        // An agent at its usage limit waits, and another agent can start (P-56). The reserve agent of
+        // the project does the work now (P-95).
         let mut next = None;
         for run in load_runs(&tx, NEXT, project.id)? {
             let mode = config.schedule_mode(&run.choice, run.mode);
             let choice = config.resolve(run.choice.clone(), mode);
-            let sql = "SELECT EXISTS (SELECT 1 FROM agent_limits WHERE agent = ?1 AND until > ?2)";
-            if !tx.query_row(sql, params![choice.limit_key(), now()], |r| r.get::<_, bool>(0))? {
+            let key = choice.limit_key();
+            let ready = match service_session::load_limit(&tx, &key)? {
+                Some(_) => reserve_for(&tx, config, &run, &key)?,
+                None => Some((choice, mode)),
+            };
+            if let Some((choice, mode)) = ready {
                 next = Some((run, choice, mode));
                 break;
             }
@@ -493,6 +513,22 @@ impl Service {
             set_run_state(&tx, &run, state, error.unwrap_or_default())?;
             tx.commit()?;
         }
+        Ok(())
+    }
+
+    /// The agent of the run ended at its usage limit. The run goes back to the queue when the reserve
+    /// agent can do it (P-95). Else it fails (rule 23). The other agents of this CLI wait.
+    pub(crate) fn limit_schedule_run(&mut self, id: i64, until: i64, config: &Config) -> Result<(), Error> {
+        let tx = self.write()?;
+        let run = find_schedule_run(&tx, id)?;
+        let key = run.choice.limit_key();
+        service_session::save_limit(&tx, &key, until)?;
+        if run.state == ScheduleState::Running {
+            let free = reserve_for(&tx, config, &run, &key)?.is_some();
+            let state = if free { ScheduleState::Queued } else { ScheduleState::Failed };
+            set_run_state(&tx, &run, state, &limit_text(&key, until))?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

@@ -63,6 +63,8 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 **Agents**: an agent of a schedule uses a slot of the workflow (rule 19, "Concurrency"), and starts before the cards. It does not need a rule of the workflow. The exit code 0 is `done`, and another end is `failed`. A failed agent does not start again alone.
 
+**Usage limit** (P-56, P-95): a start waits in the queue while its agent is at its usage limit. With a reserve agent in the workflow of the project, the reserve agent does the work. An agent that reaches its limit during its work fails. When the reserve agent can start, the same run goes back to the queue and the reserve agent continues it in the same folder, with a new conversation. Its prompt tells it to look at the work that is done. The history shows the agent that did the end of the work. The mode is the mode of the schedule. In place of a conversation, the reserve agent uses its own default: a conversation or headless.
+
 **History**: each schedule keeps its last 50 starts, and the starts whose card is open. A deleted schedule loses its history. Its cards stay. A schedule with an agent at work cannot be deleted.
 
 ## 24. Storage
