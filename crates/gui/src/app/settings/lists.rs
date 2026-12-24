@@ -16,7 +16,7 @@ impl KartaroApp {
         let mut filters = Vec::new();
         let count = gui.views.len();
         for (i, v) in gui.views.iter().enumerate() {
-            let (name, query) = (v.name.clone(), v.query.clone());
+            let (name, query, delete) = (v.name.clone(), v.query.clone(), v.name.clone());
             let buttons = h_flex()
                 .gap_0p5()
                 .child(
@@ -33,10 +33,9 @@ impl KartaroApp {
                         this.open_view_dialog(Some(name.clone()), query.clone(), window, cx);
                     }),
                 ))
-                .child(
-                    icon_button(("view-delete", i), IconName::Delete, "Delete", false)
-                        .on_click(cx.listener(move |this, _, _, cx| this.delete_view(i, cx))),
-                );
+                .child(icon_button(("view-delete", i), IconName::Delete, "Delete", false).on_click(
+                    cx.listener(move |this, _, window, cx| this.ask_delete_view(delete.clone(), window, cx)),
+                ));
             filters.push(item_row(
                 Icon::new(gpui_kit_assets::IconName::Bookmark),
                 v.name.clone(),
@@ -72,7 +71,7 @@ impl KartaroApp {
                 ))
                 .child(
                     icon_button(("group-delete", i), IconName::Delete, "Delete (the projects stay)", false)
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_group(&delete, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| this.ask_remove_group(&delete, window, cx))),
                 );
             let projects = match g.projects.len() {
                 1 => "1 project".to_string(),

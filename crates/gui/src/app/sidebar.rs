@@ -217,7 +217,7 @@ impl KartaroApp {
                 )
                 .tooltip(tooltip_text(view.query.clone()))
                 .context_menu(move |menu, _, _| {
-                    super::views::view_menu(menu, i, name.clone(), query.clone(), weak.clone())
+                    super::views::view_menu(menu, name.clone(), query.clone(), weak.clone())
                 })
                 .into_any_element(),
             );

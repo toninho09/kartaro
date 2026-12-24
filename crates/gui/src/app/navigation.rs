@@ -232,7 +232,6 @@ impl KartaroApp {
             self.switcher_open = false;
         } else if !self.selection.is_empty() {
             self.selection.clear();
-            self.confirm_delete_selection = false;
         } else if self.plan_page.is_some() && self.terminal_open.is_none() {
             return self.leave_plan_page(window, cx);
         } else if self.terminal_open.is_none() && self.leave_plans(cx) {

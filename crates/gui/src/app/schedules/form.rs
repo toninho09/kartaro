@@ -66,7 +66,6 @@ pub(in crate::app) struct ScheduleForm {
     cron: Entity<InputState>,
     catch_up: bool,
     overlap: bool,
-    confirm_delete: bool,
     error: Option<String>,
     /// `values` at the start.
     saved: String,
@@ -263,7 +262,6 @@ impl KartaroApp {
             cron,
             catch_up: draft.catch_up,
             overlap: draft.overlap,
-            confirm_delete: false,
             error: None,
             saved: String::new(),
             _changes: changes,
@@ -301,13 +299,15 @@ impl KartaroApp {
         }
     }
 
-    fn delete_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = &mut self.schedule_form else { return };
-        let Some(id) = form.id else { return };
-        if !form.confirm_delete {
-            form.confirm_delete = true;
-            return cx.notify();
-        }
+    fn ask_delete_schedule(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.delete_schedule(id, window, cx);
+        };
+        let note = "Its history goes away. Its cards stay. You cannot undo this.";
+        self.ask_delete("Delete the schedule?", note, "Delete", run, window, cx);
+    }
+
+    fn delete_schedule(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         match self.try_write(cx, |svc| svc.delete_schedule(&Actor::Human, id)) {
             Ok(_) => {
                 self.schedule_form = None;
@@ -452,12 +452,12 @@ impl KartaroApp {
                 )),
                 "Start also when the last card or agent is not finished",
             ));
-        let delete = form.id.map(|_| {
+        let delete = form.id.map(|id| {
             Button::new("schedule-delete")
-                .label(if form.confirm_delete { "Delete the schedule and its history" } else { "Delete" })
+                .label("Delete")
+                .ghost()
                 .small()
-                .map(|b| if form.confirm_delete { b.danger() } else { b.ghost() })
-                .on_click(cx.listener(|this, _, window, cx| this.delete_schedule(window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.ask_delete_schedule(id, window, cx)))
         });
         v_flex()
             .gap_4()

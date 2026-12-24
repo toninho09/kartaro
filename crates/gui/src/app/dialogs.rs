@@ -1,6 +1,9 @@
-//! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
+//! Modal dialogs. The board stays open behind them, and only one dialog is open at a time. Only the
+//! question before a delete opens over another dialog (G-162).
 
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div};
@@ -232,6 +235,52 @@ impl KartaroApp {
         });
     }
 
+    /// Asks before a delete. This dialog opens over the open dialog and does not change its state, so its
+    /// fields stay after "Cancel" (G-162). `run` deletes, after the question closes.
+    pub(super) fn ask_delete(
+        &mut self,
+        heading: impl Into<SharedString>,
+        note: impl Into<SharedString>,
+        button: &'static str,
+        run: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (heading, note) = (heading.into(), note.into());
+        self.palette = None;
+        self.switcher_open = false;
+        let app = cx.entity().downgrade();
+        // A second click during the close animation must not delete again.
+        let run = Rc::new(Cell::new(Some(run)));
+        // A menu gives the focus back after its click, so the dialog opens after it.
+        window.defer(cx, move |window, cx| {
+            window.open_dialog(cx, move |dialog, _, cx| {
+                let (app, run) = (app.clone(), run.clone());
+                let cancel = Button::new("ask-delete-cancel").label("Cancel").ghost().small();
+                let delete = Button::new("ask-delete-confirm").label(button).danger().small();
+                let delete = delete.on_click(move |_, window, cx| {
+                    let Some(run) = run.take() else { return };
+                    window.close_dialog(cx);
+                    let _ = app.update(cx, |this, cx| run(this, window, cx));
+                });
+                let body = v_flex()
+                    .gap_4()
+                    .py_2()
+                    .child(div().text_base().font_weight(FontWeight::MEDIUM).child(heading.clone()))
+                    .child(div().text_sm().text_color(cx.theme().muted_foreground).child(note.clone()))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .justify_end()
+                            .child(cancel.on_click(|_, window, cx| window.close_dialog(cx)))
+                            .child(delete),
+                    );
+                dialog.w(px(CONFIRM_W)).title("Confirm").child(body)
+            });
+        });
+        cx.notify();
+    }
+
     /// Clears the state of the dialog `seq` after it closes. A newer dialog keeps its state.
     fn dialog_closed(&mut self, seq: u64, cx: &mut Context<Self>) {
         if seq != self.dialog_seq {
@@ -254,7 +303,6 @@ impl KartaroApp {
         self.project_form = None;
         self.project_folder = None;
         self.project_subs.clear();
-        self.confirm_delete = false;
         self.group_edit = None;
         self.merge_form = None;
         self.revert_form = None;
@@ -265,7 +313,6 @@ impl KartaroApp {
         self.column_action = None;
         self.project_edit_key = None;
         self.editing_comment = None;
-        self.confirm_delete_comment = None;
         self.key_suggestion.clear();
     }
 

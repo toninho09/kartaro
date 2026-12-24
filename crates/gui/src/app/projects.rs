@@ -112,9 +112,14 @@ impl KartaroApp {
         self.config_changed(cx);
     }
 
-    pub(super) fn remove_group(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.config.gui.remove_group(name);
-        self.config_changed(cx);
+    pub(super) fn ask_remove_group(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let heading = format!("Delete the group \u{201c}{name}\u{201d}?");
+        let name = name.to_string();
+        let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            this.config.gui.remove_group(&name);
+            this.config_changed(cx);
+        };
+        self.ask_delete(heading, "Its projects stay. You cannot undo this.", "Delete", run, window, cx);
     }
 
     fn config_changed(&mut self, cx: &mut Context<Self>) {

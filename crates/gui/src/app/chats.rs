@@ -13,7 +13,6 @@ use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, AgentChoice, AgentSession, age, connect, db, dispatch, now};
 
-use super::dialogs::{CONFIRM_W, DialogSpec};
 use super::terminals::{TerminalState, state_icon};
 use super::{AgentMenu, AgentPicker, KartaroApp, Scope};
 use crate::theme;
@@ -30,8 +29,6 @@ pub(super) struct ChatsView {
     /// The conversations of the current project, also when the page is not open.
     list: Vec<AgentSession>,
     form: Option<ChatForm>,
-    /// The conversation of the dialog "Delete".
-    confirm: Option<i64>,
 }
 
 /// The fields of a new conversation.
@@ -173,55 +170,12 @@ impl KartaroApp {
         started.map_err(|e| self.error(e.to_string(), cx)).is_ok()
     }
 
-    pub(super) fn confirm_delete_chat(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.chats.confirm = Some(id);
-        let spec = DialogSpec {
-            width: CONFIRM_W,
-            title: |_, _, _| Self::title_part("Confirm"),
-            body: |app, _, cx| app.render_delete_chat(cx),
-            footer: None,
-        };
-        self.open_dialog(spec, window, cx);
-    }
-
-    fn render_delete_chat(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chat = self.chats.confirm.and_then(|id| self.chats.list.iter().find(|s| s.id == id));
-        let Some(chat) = chat else { return div().into_any_element() };
-        let id = chat.id;
-        v_flex()
-            .gap_4()
-            .py_2()
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(format!("Delete \u{201c}{}\u{201d}?", chat.title)),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Its messages go away. Its cost stays in the project. You cannot undo this."),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        Button::new("chat-delete-cancel")
-                            .label("Cancel")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
-                    )
-                    .child(Button::new("chat-delete-confirm").label("Delete").danger().small().on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            window.close_dialog(cx);
-                            this.delete_chat(id, cx);
-                        },
-                    ))),
-            )
-            .into_any_element()
+    pub(super) fn ask_delete_chat(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.list.iter().find(|s| s.id == id) else { return };
+        let heading = format!("Delete \u{201c}{}\u{201d}?", chat.title);
+        let note = "Its messages go away. Its cost stays in the project. You cannot undo this.";
+        let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.delete_chat(id, cx);
+        self.ask_delete(heading, note, "Delete", run, window, cx);
     }
 
     fn delete_chat(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -336,7 +290,7 @@ impl KartaroApp {
                 let app = app.clone();
                 // The agent must end first.
                 menu.item(PopupMenuItem::new("Delete…").disabled(running).on_click(move |_, window, cx| {
-                    let _ = app.update(cx, |this, cx| this.confirm_delete_chat(id, window, cx));
+                    let _ = app.update(cx, |this, cx| this.ask_delete_chat(id, window, cx));
                 }))
             })
             .into_any_element()

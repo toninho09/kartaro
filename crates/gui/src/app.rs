@@ -381,12 +381,8 @@ pub struct KartaroApp {
     key_suggestion: String,
     /// The Enter subscriptions of the "New project" inputs.
     project_subs: Vec<Subscription>,
-    /// The first click on "Delete" sets this flag. The second click deletes.
-    confirm_delete: bool,
     /// The ID of the comment that is in edit mode.
     editing_comment: Option<i64>,
-    /// The comment ID whose Delete button was clicked once. The next click deletes.
-    confirm_delete_comment: Option<i64>,
     /// The description shows rendered markdown instead of the input.
     desc_preview: bool,
     /// The human changes (moves and field edits) that Undo can revert, newest last.
@@ -399,8 +395,6 @@ pub struct KartaroApp {
     /// The window is narrow for the zoom, so the header shows less (G-98).
     narrow: bool,
     selection: Vec<i64>,
-    /// The first click on the batch "Delete" button. The second click deletes the cards.
-    confirm_delete_selection: bool,
     /// The tag input of the batch "Tag" dialog.
     selection_tag_input: Entity<InputState>,
     /// The filter autocomplete list. `None` = no list.
@@ -481,8 +475,6 @@ pub struct KartaroApp {
     prompt_inputs: Vec<(String, Entity<InputState>)>,
     /// The fields of the default prompts, in the order of `PromptKind::ALL` (G-112).
     default_prompt_inputs: Vec<Entity<TextareaState>>,
-    /// `true` while "Restore all defaults" waits for the confirmation.
-    confirm_restore_prompts: bool,
     /// The "Run agent" command fields in Settings, one pair (terminal, headless) per CLI (G-86).
     command_inputs: Vec<settings::CommandInputs>,
     /// The name (binary) of the custom agent of "Run agent" in Settings (G-89).

@@ -190,35 +190,34 @@ impl KartaroApp {
                     }),
                 )
             });
-            commands =
-                commands.child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(div().w(px(NAME_W)).flex_none().child(show))
-                        .child(div().flex_1().min_w_0().child(Input::new(terminal)))
-                        .child(div().flex_1().min_w_0().child(Input::new(acp)))
-                        .child(div().flex_1().min_w_0().child(Input::new(headless)))
-                        .child(div().w(px(SKIP_W)).flex_none().children(skip))
-                        .child(
-                            h_flex()
-                                .w(buttons_w)
-                                .flex_none()
-                                .gap_1()
-                                .child(
-                                    Button::new(("save-agent-command", i)).label("Save").outline().small().on_click(
-                                        cx.listener(move |this, _, _, cx| this.save_agent_command(i, &bin, cx)),
-                                    ),
-                                )
-                                .when(i >= known, |row| {
-                                    row.child(
-                                        Button::new("remove-custom-agent").label("Remove").ghost().small().on_click(
-                                            cx.listener(|this, _, window, cx| this.remove_custom_agent(window, cx)),
-                                        ),
-                                    )
-                                }),
-                        ),
-                );
+            commands = commands.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().w(px(NAME_W)).flex_none().child(show))
+                    .child(div().flex_1().min_w_0().child(Input::new(terminal)))
+                    .child(div().flex_1().min_w_0().child(Input::new(acp)))
+                    .child(div().flex_1().min_w_0().child(Input::new(headless)))
+                    .child(div().w(px(SKIP_W)).flex_none().children(skip))
+                    .child(
+                        h_flex()
+                            .w(buttons_w)
+                            .flex_none()
+                            .gap_1()
+                            .child(
+                                Button::new(("save-agent-command", i))
+                                    .label("Save")
+                                    .outline()
+                                    .small()
+                                    .on_click(cx.listener(move |this, _, _, cx| this.save_agent_command(i, &bin, cx))),
+                            )
+                            .when(i >= known, |row| {
+                                row.child(Button::new("remove-custom-agent").label("Remove").ghost().small().on_click(
+                                    cx.listener(|this, _, window, cx| this.ask_remove_custom_agent(window, cx)),
+                                ))
+                            }),
+                    ),
+            );
         }
         let custom = h_flex().gap_2().child(div().w(px(200.)).child(Input::new(&self.custom_agent_input))).child(
             Button::new("save-custom-agent")
@@ -568,6 +567,12 @@ impl KartaroApp {
         self.save_config(cx);
         self.refresh_command_inputs(window, cx);
         self.notice("Saved the custom agent", cx);
+    }
+
+    fn ask_remove_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let heading = format!("Remove the agent \u{201c}{}\u{201d}?", self.config.custom_agent);
+        let note = "Its commands go away. You cannot undo this.";
+        self.ask_delete(heading, note, "Remove", Self::remove_custom_agent, window, cx);
     }
 
     /// Removes the custom agent and its command fields (G-97).

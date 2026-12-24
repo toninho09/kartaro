@@ -110,10 +110,14 @@ impl KartaroApp {
     }
 
     /// Deletes the saved filter `index`. The view of the filter goes to My tasks.
-    pub(super) fn delete_view(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index >= self.config.gui.views.len() {
-            return;
-        }
+    pub(super) fn ask_delete_view(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let heading = format!("Delete the filter \u{201c}{name}\u{201d}?");
+        let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.delete_view(&name, cx);
+        self.ask_delete(heading, "The cards stay. You cannot undo this.", "Delete", run, window, cx);
+    }
+
+    fn delete_view(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(index) = self.config.gui.views.iter().position(|v| v.name == name) else { return };
         self.config.gui.views.remove(index);
         self.scope = match self.scope {
             Some(Scope::View(i)) if i == index => Some(Scope::MyTasks),
@@ -170,17 +174,17 @@ impl KartaroApp {
 /// The context menu of a saved filter in the sidebar: Change, Delete.
 pub(super) fn view_menu(
     mut menu: PopupMenu,
-    index: usize,
     name: String,
     query: String,
     app: gpui::WeakEntity<KartaroApp>,
 ) -> PopupMenu {
     let edit = app.clone();
+    let delete = name.clone();
     menu = menu.item(PopupMenuItem::new("Edit…").on_click(move |_, window, cx| {
         let (name, query) = (name.clone(), query.clone());
         let _ = edit.update(cx, |this, cx| this.open_view_dialog(Some(name), query, window, cx));
     }));
-    menu.item(PopupMenuItem::new("Delete").on_click(move |_, _, cx| {
-        let _ = app.update(cx, |this, cx| this.delete_view(index, cx));
+    menu.item(PopupMenuItem::new("Delete…").on_click(move |_, window, cx| {
+        let _ = app.update(cx, |this, cx| this.ask_delete_view(delete.clone(), window, cx));
     }))
 }

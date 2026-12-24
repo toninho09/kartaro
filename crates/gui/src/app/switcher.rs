@@ -491,7 +491,7 @@ fn group_menu(menu: PopupMenu, name: String, app: gpui::WeakEntity<KartaroApp>) 
     .item(PopupMenuItem::new("Move up").on_click(action(|this, name, _, cx| this.move_group(name, -1, cx))))
     .item(PopupMenuItem::new("Move down").on_click(action(|this, name, _, cx| this.move_group(name, 1, cx))))
     .separator()
-    .item(PopupMenuItem::new("Delete group").on_click(action(|this, name, _, cx| this.remove_group(name, cx))))
+    .item(PopupMenuItem::new("Delete group…").on_click(action(KartaroApp::ask_remove_group)))
 }
 
 /// The value a project row carries while the user drags it.

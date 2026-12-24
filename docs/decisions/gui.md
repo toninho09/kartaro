@@ -1059,3 +1059,10 @@
 - **Decision**: In a conversation, the tools, the changed files and the thoughts between two messages show as one line with a count for each kind of work. A click opens the details. Settings → Appearance has "Summary" (the default), "Summary and file changes" and "All details", for all the conversations. The request for a permission does not change.
 - **Reason**: Decision of the human (2026-12-24). People who are not technical also use the conversations. An agent made 3 to 11 tool calls between two messages, and they took more space than the text.
 - **Consequence**: The file of events does not change, so old conversations have the line too. The text uses the `kind` of ACP. A tool that failed shows only in the details, because the agent usually tries again.
+
+## G-162 — Each delete asks in a dialog
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes G-14 and the second click of P-53)
+- **Decision**: Each control that deletes saved data opens a question with "Cancel" and "Delete", "Remove", "Discard" or "Restore". The question tells what goes away. It opens over the open dialog, and that dialog keeps its fields.
+- **Reason**: Decision of the human (2026-12-24). Some controls deleted with one click, for example an attachment, a note, a saved filter or a prompt. Other controls used a second click on the same button.
+- **Consequence**: `ask_delete` in `crates/gui/src/app/dialogs.rs` is the only question for a delete. The delete of a project still asks for its key (G-93), and "Archive" of a plan or a column keeps its own dialog. A control that Undo reverts ("Remove tag"), or that changes only a field that is not saved, does not ask. `Enter` deletes nothing.

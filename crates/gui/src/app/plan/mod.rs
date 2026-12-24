@@ -281,11 +281,11 @@ impl KartaroApp {
                             .child(div().text_xs().text_color(muted).child(text)),
                     )
                     .when(!ready, |d| {
-                        d.child(Button::new(("plan-discard", id as u64)).label("Discard").ghost().small().on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.write(cx, |svc| svc.discard_plan(&Actor::Human, id));
-                            }),
-                        ))
+                        d.child(
+                            Button::new(("plan-discard", id as u64)).label("Discard").ghost().small().on_click(
+                                cx.listener(move |this, _, window, cx| this.ask_discard_plan(id, window, cx)),
+                            ),
+                        )
                     })
                     .children(over)
                     .child(main.small())

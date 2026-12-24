@@ -21,7 +21,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Open a task | Click the card (a plain click also clears the selection). |
 | See the activity of the agents | Bell in the header, to the right of `⌘K`. |
 | Select several cards | Cmd-click a card to add or remove it. Shift-click a card selects the range in the column from the cursor. Press `x` to add or remove the focused card. `Esc` or "×" in the selection bar clears the selection. |
-| Batch actions | Header selection bar: "Move to", "Tag", "Priority", "Delete" (two clicks), "×" to clear. Drag a selected card to move all selected cards. |
+| Batch actions | Header selection bar: "Move to", "Tag", "Priority", "Delete" (asks first), "×" to clear. Drag a selected card to move all selected cards. |
 | Move a task | Drag the card, or the Status menu in the task dialog. |
 | Release a task | "Release" next to the owner in the task dialog. |
 | Edit a task | Task dialog fields, then "Save". |
@@ -29,7 +29,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Approve a review task | Task dialog "Approve", or the check button on the card (hover or selected). The task goes to Done. |
 | Request changes on a review task | Enter a comment in the task dialog. Select "Request changes" to save the comment and move the task to Todo. |
 | Priority, human only | Priority menu and "Human only" switch. They save at once. |
-| Delete a task | Task dialog "Delete", then "Click again to delete". |
+| Delete a task | Task dialog "…" menu, "Delete…", then "Delete" in the question (G-162). |
 | Answer a question | The form in the feed "Waiting for me", in the task dialog, or in Activity: options, "Other answer…", then "Send answer". |
 | Comment | The text area at the bottom, then "Comment". |
 | Close a dialog | "×" at the top, `Esc` or a click outside. |
@@ -46,7 +46,7 @@ A selected card has a blue border and a check mark. While there is a selection, 
 - **Move to** moves all selected cards to the end of the column of the status. A drag of a selected card moves all selected cards as one block to the drop place, in board order. The drop clears the selection.
 - **Tag** opens a dialog with one tag field and "Add tag" / "Remove tag". It adds the tag to or removes the tag from all selected cards. Each card is one `Service::toggle_tag` transaction, so an edit of the tags of an agent at the same time is not lost. The input stays plain text.
 - **Priority** sets the priority of all selected cards.
-- **Delete** needs two clicks ("Click again to delete N"). Then it deletes the selected cards.
+- **Delete** asks `Delete N cards?` (G-162). Then it deletes the selected cards.
 - Each card of a batch is one `Service::update_task` or `delete_task` call with `Actor::Human`: one transaction and one event per card (A-03). A batch action is not atomic as a whole. One `cmd-z` reverts the last batch move or field edit. It skips cards that changed since the batch.
 
 ## Keyboard

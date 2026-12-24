@@ -378,15 +378,21 @@ impl KartaroApp {
                 );
             }));
             let remove = Button::new(("route-remove", i)).icon(IconName::Close).ghost().xsmall().tooltip("Remove");
-            let remove = remove.on_click(cx.listener(move |this, _, _, cx| {
-                this.change_workflow(
-                    |wf| {
-                        if i < wf.routes.len() {
-                            drop(wf.routes.remove(i))
-                        }
-                    },
-                    cx,
-                );
+            let removed = route.clone();
+            let remove = remove.on_click(cx.listener(move |this, _, window, cx| {
+                let route = removed.clone();
+                let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    this.change_workflow(
+                        |wf| {
+                            if wf.routes.get(i) == Some(&route) {
+                                drop(wf.routes.remove(i))
+                            }
+                        },
+                        cx,
+                    );
+                };
+                let note = "Its cards go to the next row that matches, or to the agent of the stage.";
+                this.ask_delete("Remove the row of \u{201c}Agents by card\u{201d}?", note, "Remove", run, window, cx);
             }));
             items.push(
                 h_flex()

@@ -153,13 +153,28 @@ impl KartaroApp {
         true
     }
 
-    /// Deletes the open task. The footer asked first (`render_delete_confirm`).
-    pub(super) fn delete_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm_delete = false;
-        let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
-        if self.write(cx, |svc| svc.delete_task(&Actor::Human, &reference)) {
-            window.close_dialog(cx);
-        }
+    /// Asks, then deletes the open task. A delete of a parent also deletes its subtasks (P-30).
+    pub(super) fn ask_delete_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.detail.as_ref().map(|d| &d.task) else { return };
+        let reference = t.reference.clone();
+        let heading = match t.children.1 {
+            0 => format!("Delete {reference}?"),
+            1 => format!("Delete {reference} and its subtask?"),
+            n => format!("Delete {reference} and its {n} subtasks?"),
+        };
+        let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if this.write(cx, |svc| svc.delete_task(&Actor::Human, &reference)) {
+                window.close_dialog(cx);
+            }
+        };
+        self.ask_delete(
+            heading,
+            "The comments and the files go away too. You cannot undo this.",
+            "Delete",
+            run,
+            window,
+            cx,
+        );
     }
 
     /// The cards that "Archive N cards" moves (G-92): in a project view all Done tasks of the

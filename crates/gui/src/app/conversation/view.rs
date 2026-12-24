@@ -439,11 +439,7 @@ impl KartaroApp {
                     .ghost()
                     .small()
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if delete {
-                            this.confirm_delete_chat(session, window, cx)
-                        } else {
-                            this.close_talk(id, window, cx)
-                        }
+                        if delete { this.ask_delete_chat(session, window, cx) } else { this.close_talk(id, window, cx) }
                     })),
             )
     }

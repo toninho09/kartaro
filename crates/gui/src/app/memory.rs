@@ -97,10 +97,18 @@ impl KartaroApp {
             });
             cx.notify();
         }));
-        let delete = Button::new(("note-delete", key)).label(if note.pending { "Discard" } else { "Delete" });
-        let delete = delete.ghost().small().on_click(cx.listener(move |this, _, _, cx| {
-            this.write(cx, |svc| svc.delete_note(&Actor::Human, id));
-            this.reload_memory();
+        let (label, heading, effect) = if note.pending {
+            ("Discard", "Discard the suggestion?", "The agents do not suggest it again. You cannot undo this.")
+        } else {
+            ("Delete", "Delete the note?", "The agents do not get it anymore. You cannot undo this.")
+        };
+        let delete = Button::new(("note-delete", key)).label(label);
+        let delete = delete.ghost().small().on_click(cx.listener(move |this, _, window, cx| {
+            let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                this.write(cx, |svc| svc.delete_note(&Actor::Human, id));
+                this.reload_memory();
+            };
+            this.ask_delete(heading, effect, label, run, window, cx);
         }));
         let accept = note.pending.then(|| {
             let body = note.body.clone();

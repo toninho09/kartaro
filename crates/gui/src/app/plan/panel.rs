@@ -2,7 +2,7 @@
 //! of the agent.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, Hsla, div};
+use gpui::{AnyElement, Context, FontWeight, Hsla, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -85,6 +85,7 @@ impl KartaroApp {
         let at = rows.iter().position(|n| *n == i).unwrap_or(0);
         let (above, below) = (at.checked_sub(1).map(|n| rows[n]), rows.get(at + 1).copied());
         let app = cx.entity().downgrade();
+        let removed = d.clone();
         let menu =
             Button::new("plan-card-menu").icon(IconName::Ellipsis).ghost().small().tooltip("More").dropdown_menu(
                 move |mut menu, _, _| {
@@ -99,11 +100,20 @@ impl KartaroApp {
                             },
                         ));
                     }
-                    let app = app.clone();
-                    menu.item(PopupMenuItem::new("Remove the card").on_click(move |_, window, cx| {
-                        let _ = app.update(cx, |this, cx| {
-                            this.change_plan_list(i, window, cx, |items| remove_item(items, i));
-                        });
+                    let (app, removed) = (app.clone(), removed.clone());
+                    menu.item(PopupMenuItem::new("Remove the card…").on_click(move |_, window, cx| {
+                        let card = removed.clone();
+                        let run = move |this: &mut KartaroApp, window: &mut Window, cx: &mut Context<KartaroApp>| {
+                            this.change_plan_list(i, window, cx, |items| {
+                                // The agent can send a new draft while the question is open.
+                                if items.get(i) == Some(&card) {
+                                    remove_item(items, i)
+                                }
+                            });
+                        };
+                        let heading = format!("Remove card {} from the plan?", i + 1);
+                        let note = "Its text goes away. You cannot undo this.";
+                        let _ = app.update(cx, |this, cx| this.ask_delete(heading, note, "Remove", run, window, cx));
                     }))
                 },
             );

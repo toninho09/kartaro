@@ -76,7 +76,6 @@ pub(in crate::app) struct PlanPage {
     worktrees: bool,
     /// The revision whose summary of changes the user closed.
     seen: i64,
-    confirm_discard: bool,
     pub(super) focus: FocusHandle,
     pub(super) columns_scroll: ScrollHandle,
     /// The scroll position of each stage.
@@ -157,7 +156,6 @@ impl KartaroApp {
             same_agent: wf.plan_same_agent,
             worktrees: wf.concurrency == Concurrency::Worktree,
             seen: 0,
-            confirm_discard: false,
             focus: cx.focus_handle(),
             columns_scroll: ScrollHandle::new(),
             scrolls: Vec::new(),
@@ -485,17 +483,17 @@ impl KartaroApp {
         }
     }
 
-    fn discard_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = &mut self.plan_page else { return };
-        if !page.confirm_discard {
-            page.confirm_discard = true;
-            return cx.notify();
-        }
-        let id = page.id;
-        if self.write(cx, |svc| svc.discard_plan(&Actor::Human, id)) {
-            self.close_plan_page(cx);
-            self.focus_main(window, cx);
-        }
+    /// Asks, then discards the plan `id`. Its page closes.
+    pub(in crate::app) fn ask_discard_plan(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let shown = this.plan_page.as_ref().is_some_and(|p| p.id == id);
+            if this.write(cx, |svc| svc.discard_plan(&Actor::Human, id)) && shown {
+                this.close_plan_page(cx);
+                this.focus_main(window, cx);
+            }
+        };
+        let note = "The draft goes away and Kartaro creates no cards. You cannot undo this.";
+        self.ask_delete(format!("Discard plan #{id}?"), note, "Discard", run, window, cx);
     }
 
     /// Moves the selection in the stages.
@@ -587,7 +585,7 @@ impl KartaroApp {
     }
 
     fn render_plan_header(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
-        let confirm = self.plan_page.as_ref().is_some_and(|p| p.confirm_discard);
+        let id = plan.id;
         let runs = self.plan_agent_runs(plan.id, cx);
         let question = theme::question_color();
         let accent = theme::hex(theme::ACCENT);
@@ -624,10 +622,10 @@ impl KartaroApp {
             .child(div().flex_1())
             .child(
                 Button::new("plan-page-discard")
-                    .label(if confirm { "Discard the plan?" } else { "Discard" })
+                    .label("Discard")
+                    .ghost()
                     .small()
-                    .map(|b| if confirm { b.danger() } else { b.ghost() })
-                    .on_click(cx.listener(|this, _, window, cx| this.discard_plan(window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| this.ask_discard_plan(id, window, cx))),
             );
         super::super::title_bar(row).pl(px(8.)).pr(px(10.)).into_any_element()
     }

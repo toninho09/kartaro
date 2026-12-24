@@ -335,6 +335,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-159 | 2026-12-24 | Accepted | The window shows one project. A switcher at the top of the sidebar changes it, and "All projects" shows the views of all the projects. |
 | G-160 | 2026-12-24 | Accepted | The page "Conversations" of a project. These conversations are not in TERMINALS. |
 | G-161 | 2026-12-24 | Accepted | One line for the work of the agent in a conversation. Settings can show the file changes or all the details. |
+| G-162 | 2026-12-24 | Accepted | Each delete asks in a dialog. The question opens over the open dialog. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

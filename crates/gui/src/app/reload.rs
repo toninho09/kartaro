@@ -471,9 +471,6 @@ impl KartaroApp {
         self.rebuild_lanes();
         let (c, r) = self.cursor;
         self.cursor = (c, r.min(self.columns[c].len().saturating_sub(1)));
-        if self.selection.is_empty() {
-            self.confirm_delete_selection = false;
-        }
         if let Some(d) = &self.detail {
             match self.svc.task_detail(&d.task.reference) {
                 Ok(d) => self.detail = Some(Rc::new(d)),
@@ -557,9 +554,7 @@ impl KartaroApp {
         self.unread.remove(&id);
         self.discard = None;
         self.new_card = None;
-        self.confirm_delete = false;
         self.editing_comment = None;
-        self.confirm_delete_comment = None;
         self.desc_preview = desc_preview;
     }
 }
