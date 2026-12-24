@@ -36,6 +36,8 @@ pub fn request(path: &Path, request: &str) -> Reply {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
     use crate::platform::ipc;
 
@@ -60,9 +62,15 @@ mod tests {
         assert_eq!(request(&path, "focus"), Reply::NoReply);
         server.join().unwrap();
         // The file of a GUI that ended does not stop a new one.
-        // macOS cannot make a socket that a child does not inherit in one step. A process that another test
-        // starts at that moment can keep the listener open, and then there is no reply.
-        let reply = request(&path, "focus");
+        // A process that another test starts at that moment has a copy of the listener until its `exec`, and
+        // then there is no reply. macOS cannot make a socket that a child does not inherit in one step, so
+        // there the process can keep the copy until its end.
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut reply = request(&path, "focus");
+        while reply == Reply::NoReply && !cfg!(target_os = "macos") && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+            reply = request(&path, "focus");
+        }
         assert!(reply == Reply::NoGui || cfg!(target_os = "macos") && reply == Reply::NoReply, "{reply:?}");
         assert!(ipc::bind(&path).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
