@@ -11,7 +11,7 @@
 <p align="center">
   <a href="#get-started"><img src="https://img.shields.io/badge/Get%20started-5%20minutes-brightgreen" alt="Get started in 5 minutes"></a>
   <a href="docs/guide.md"><img src="https://img.shields.io/badge/User%20guide-docs%2Fguide.md-blue" alt="User guide"></a>
-  <a href="https://github.com/toninho09/kartaro/releases"><img src="https://img.shields.io/badge/platform-macOS_%7C_Linux-black.svg" alt="Platform: macOS and Linux"></a>
+  <a href="https://github.com/toninho09/kartaro/releases"><img src="https://img.shields.io/badge/platform-macOS_%7C_Linux_%7C_Windows-black.svg" alt="Platform: macOS, Linux and Windows"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT_OR_Apache--2.0-lightgrey.svg" alt="License: MIT OR Apache-2.0"></a>
 </p>
 
@@ -48,7 +48,7 @@ Start with one agent and `next_task`. Add the workflow, the plans and the schedu
 - **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi, OpenCode, Command Code, Copilot CLI and Junie connect with one command. A custom CLI takes a command with `{agent}`, `{model}` and `{effort}`.
 - **A native app.** Rust and [GPUI](https://gpui.rs). A fast window, notifications, a light and a dark theme, a menu bar item on macOS, and terminals inside the window.
 
-Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS and Linux (Wayland and X11). On Linux a tray icon replaces the menu bar item, and there is no Dock badge and no global shortcut.
+Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS, Linux (Wayland and X11) and Windows. On Linux and Windows a tray icon replaces the menu bar item, and there is no Dock badge and no global shortcut.
 
 ## The flow, from the goal to the merge
 
@@ -375,7 +375,7 @@ The agents connect with MCP over stdio. `kartaro connect` registers the server i
 brew install toninho09/tap/kartaro      # macOS on Apple silicon
 ```
 
-On Linux, or without Homebrew: a binary from the [releases](https://github.com/toninho09/kartaro/releases), an AppImage, an Arch package, or from source. The steps are in the guide, [1. Install](docs/guide.md#1-install).
+On Linux, or without Homebrew: a binary from the [releases](https://github.com/toninho09/kartaro/releases), an AppImage, an Arch package, or from source. On Windows: the installer (`kartaro-<version>-x86_64-setup.exe`) from the same page, or the `.zip` file. The steps are in the guide, [1. Install](docs/guide.md#1-install).
 
 **2. Connect your agents and add a project**
 
