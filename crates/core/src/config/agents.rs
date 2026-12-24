@@ -315,7 +315,7 @@ impl RunMode {
 }
 
 /// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
-pub const RUN_AGENTS: [(&str, &str); 8] = [
+pub const RUN_AGENTS: [(&str, &str); 10] = [
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("agy", "Antigravity CLI"),
@@ -325,6 +325,8 @@ pub const RUN_AGENTS: [(&str, &str); 8] = [
     ("cursor-agent", "Cursor CLI"),
     // The short name `cmd` is the shell of Windows (P-78).
     ("commandcode", "Command Code"),
+    ("copilot", "Copilot CLI"),
+    ("junie", "Junie"),
 ];
 
 /// Claude Code with the permissions for the files, git and the tools of Kartaro (P-75).
@@ -345,10 +347,17 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
         // Without `--trust`, a headless run stops in each new folder, for example a worktree (P-46).
         ("cursor-agent", RunMode::Headless) => "cursor-agent -p --trust {prompt}",
         ("commandcode", RunMode::Headless) => "commandcode -p {prompt}",
+        ("copilot", RunMode::Terminal | RunMode::Kartaro) => "copilot -i {prompt}",
+        // A headless run cannot ask, so Copilot refuses each tool without a rule, also the board (P-86).
+        ("copilot", RunMode::Headless) => "copilot --allow-tool=kartaro -p {prompt}",
+        ("junie", RunMode::Terminal | RunMode::Kartaro) => "junie --prompt {prompt}",
+        ("junie", RunMode::Headless) => "junie --task {prompt}",
         ("claude", RunMode::Acp) => "claude-agent-acp",
         ("codex", RunMode::Acp) => "codex-acp",
         ("pi", RunMode::Acp) => "pi-acp",
         ("gemini", RunMode::Acp) => "gemini --acp",
+        ("copilot", RunMode::Acp) => "copilot --acp",
+        ("junie", RunMode::Acp) => "junie --acp=true",
         ("agy" | "opencode" | "cursor-agent" | "commandcode", RunMode::Acp) => return format!("{bin} acp"),
         (_, RunMode::Acp) => "",
         _ => return format!("{bin} {{prompt}}"),

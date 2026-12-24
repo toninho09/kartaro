@@ -507,7 +507,7 @@ fn connect_on(exe: &str, path: &str) -> Result<(Vec<String>, usize)> {
     }
     if lines.is_empty() {
         bail!(
-            "no agent CLI found (claude, codex, agy, gemini, pi, opencode, cursor-agent, commandcode). Register `{exe} mcp` as a stdio MCP server by hand"
+            "no agent CLI found (claude, codex, agy, gemini, pi, opencode, cursor-agent, commandcode, copilot, junie). Register `{exe} mcp` as a stdio MCP server by hand"
         );
     }
     Ok((lines, failed))

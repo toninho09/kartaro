@@ -20,6 +20,11 @@ fn the_commands_start_and_continue_a_conversation() {
     assert_eq!(resume("cursor-agent", Kartaro).unwrap(), "cursor-agent --resume ID {prompt}");
     assert_eq!(start("gemini", Headless).unwrap(), "gemini --session-id ID -p {prompt}");
     assert_eq!(resume("gemini", Headless).unwrap(), "gemini --resume ID -p {prompt}");
+    assert_eq!(start("copilot", Kartaro).unwrap(), "copilot --session-id ID -i {prompt}");
+    assert_eq!(resume("copilot", Headless).unwrap(), "copilot --resume=ID --allow-tool=kartaro -p {prompt}");
+    assert_eq!(start("junie", Headless), None);
+    assert_eq!(resume("junie", Headless).unwrap(), "junie --session-id ID --task {prompt}");
+    assert_eq!(resume("junie", Kartaro).unwrap(), "junie --resume --session-id ID --prompt {prompt}");
     assert_eq!(start("commandcode", Kartaro), None);
     assert_eq!(resume("commandcode", Headless).unwrap(), "commandcode --resume ID -p {prompt}");
     assert_eq!(resume_command("commandcode", "commandcode -c {prompt}", Kartaro, "ID"), None);
@@ -88,6 +93,16 @@ fn the_effort_and_the_profile_go_into_the_command() {
         (choice("agy", "", "", "none"), Kartaro, "agy --effort none -i {prompt}"),
         (choice("pi", "", "", "off"), Kartaro, "pi --thinking off {prompt}"),
         (choice("commandcode", "", "a/b", "low"), Headless, "commandcode --model a/b --effort low -p {prompt}"),
+        (
+            choice("copilot", "rev", "gpt-6", "low"),
+            Kartaro,
+            "copilot --agent rev --model gpt-6 --reasoning-effort low -i {prompt}",
+        ),
+        (
+            choice("junie", "rev", "gpt-6", "low"),
+            Headless,
+            "junie --agent rev --model gpt-6 --effort low --task {prompt}",
+        ),
         (choice("codex", "", "", "high"), Headless, "codex exec -c model_reasoning_effort=high {prompt}"),
         (choice("opencode", "review", "", ""), Kartaro, "opencode --agent review --prompt {prompt}"),
         (choice("opencode", "review", "", "max"), Headless, "opencode run --agent review --variant max {prompt}"),
@@ -174,6 +189,10 @@ fn the_folders_come_from_the_environment() {
     assert_eq!(s.cursor, Path::new("/x/cursor/chats"));
     let s = Stores::with(|n| (n == "GEMINI_CLI_HOME").then(|| "/g".into()));
     assert_eq!(s.gemini, Path::new("/g/.gemini/tmp"));
+    let s = Stores::with(|n| (n == "COPILOT_HOME").then(|| "/p".into()));
+    assert_eq!(s.copilot, Path::new("/p/session-state"));
+    let s = Stores::with(|n| (n == "JUNIE_HOME").then(|| "/j".into()));
+    assert_eq!(s.junie, Path::new("/j/sessions"));
 }
 
 #[test]
@@ -188,7 +207,7 @@ fn find_gives_an_id_only_when_it_is_sure() {
     let now = crate::now();
     let repo = Path::new("/repo");
     // No files at all.
-    for agent in ["opencode", "agy", "codex", "claude", "gemini", "commandcode"] {
+    for agent in ["opencode", "agy", "codex", "claude", "gemini", "commandcode", "junie"] {
         assert_eq!(stores.find(agent, repo, now, &[]), None);
     }
 
@@ -252,6 +271,19 @@ fn find_gives_an_id_only_when_it_is_sure() {
     assert_eq!(stores.find("commandcode", repo, now, &[]), None);
     assert_eq!(stores.find("commandcode", repo, now, &["cc".into()]).as_deref(), Some("cc-2"));
 
+    let row = |id: &str, dir: &str, at: i64| {
+        format!("{{\"sessionId\":\"{id}\",\"projectDir\":\"{dir}\",\"createdAt\":{}}}\n", at * 1000)
+    };
+    let index = [row("old", "/repo", now - 5), row("other", "/else", now + 1), row("j", "/repo", now + 1)].concat();
+    write(stores.junie.join("index.jsonl"), &index);
+    assert_eq!(stores.find("junie", repo, now, &[]).as_deref(), Some("j"));
+    write(stores.junie.join("index.jsonl"), &(index + &row("j2", "/repo", now + 2)));
+    assert_eq!(stores.find("junie", repo, now, &[]), None);
+    write(stores.junie.join("j/events.jsonl"), "");
+    assert!(stores.last_write("junie", "j").is_some_and(|at| at >= now - 5));
+
+    write(stores.copilot.join("p/events.jsonl"), "");
+    assert!(stores.exists("copilot", "p") && !stores.exists("copilot", "k"));
     write(stores.claude.join("-repo/k.jsonl"), "");
     write(stores.pi.join("--repo--/2026_p.jsonl"), "");
     write(stores.cursor.join("hash/c/store.db"), "");

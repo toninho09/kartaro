@@ -103,6 +103,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-83 | 2026-12-23 | Accepted | The agent of a conversation can ask the human with options. "Skip permissions" never answers. Claude Code sends a summary of its thoughts. |
 | P-84 | 2026-12-23 | Accepted | The autonomy of a project: off, assisted or automatic. In an automatic project, the approval of the reviewer merges the card. |
 | P-85 | 2026-12-23 | Accepted | A plan can wait for other plans. Its cards start after those plans finish and their code is merged. |
+| P-86 | 2026-12-23 | Accepted | Copilot CLI (`copilot`) and Junie (`junie`) in "Run agent", "Connect", the workflow, the plans and the conversations. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

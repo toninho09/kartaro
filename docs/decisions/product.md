@@ -552,3 +552,10 @@
 - **Decision**: The human selects the plans that must finish before a card of a plan starts, for a draft or an approved plan. A plan can wait for many plans, also for a plan that is not approved. A discarded plan holds nothing. With worktrees, the code of those plans must also be in the base branch.
 - **Reason**: Request of the human (2026-12-23), who selected these rules. Before, only a link between cards could put plans in sequence.
 - **Consequence**: The link is between the plans, not the cards, so a new card in the first plan also holds the second plan. No tool of an agent changes it. The human can still move a waiting card by hand.
+
+## P-86 — Copilot CLI and Junie
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: Copilot CLI (`copilot`) and Junie (`junie`) are agents of Kartaro. The headless command of Copilot CLI is `copilot --allow-tool=kartaro -p {prompt}`: it permits only the tools of Kartaro. Kartaro selects the ID of a conversation of Copilot CLI. Junie selects its own, so Kartaro looks for it in `sessions/index.jsonl`. Junie has no `mcp add` command, so Kartaro writes its config file.
+- **Reason**: Request of the human (2026-12-23), who selected the headless command. A headless run cannot ask, so Copilot CLI refuses each tool without a rule. Without the rule, the agent cannot use the board. More permissions are a decision of the user, as in P-78.
+- **Consequence**: With the default command, a headless run of Copilot CLI cannot change files or run shell commands. `--brave` of Junie works only in a terminal, so "Skip permissions" does not change its headless runs: they use the settings of Junie. A usage limit of these CLIs is not known, so the run fails. The user must trust a repository in Junie one time, else its agent cannot send the code.

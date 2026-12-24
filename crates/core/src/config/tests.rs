@@ -100,6 +100,12 @@ fn commands_use_the_default_when_empty() {
     assert_eq!(cfg.command_for("opencode", RunMode::Headless), "opencode run {prompt}");
     assert_eq!(cfg.command_for("commandcode", RunMode::Kartaro), "commandcode {prompt}");
     assert_eq!(cfg.command_for("commandcode", RunMode::Headless), "commandcode -p {prompt}");
+    assert_eq!(cfg.command_for("copilot", RunMode::Kartaro), "copilot -i {prompt}");
+    assert_eq!(cfg.command_for("copilot", RunMode::Headless), "copilot --allow-tool=kartaro -p {prompt}");
+    assert_eq!(cfg.command_for("copilot", RunMode::Acp), "copilot --acp");
+    assert_eq!(cfg.command_for("junie", RunMode::Terminal), "junie --prompt {prompt}");
+    assert_eq!(cfg.command_for("junie", RunMode::Headless), "junie --task {prompt}");
+    assert_eq!(cfg.command_for("junie", RunMode::Acp), "junie --acp=true");
     assert_eq!(cfg.command_for("pi", RunMode::Terminal), "pi {prompt}");
     assert_eq!(cfg.command_for("pi", RunMode::Headless), "pi -p {prompt}");
     assert_eq!(cfg.command_for("aider", RunMode::Headless), "aider {prompt}");
@@ -415,11 +421,13 @@ fn a_trusted_agent_runs_without_permission_questions() {
         ("pi", "pi {prompt}", "pi -p {prompt}"),
         ("cursor-agent", "cursor-agent --force {prompt}", "cursor-agent --force -p --trust {prompt}"),
         ("commandcode", "commandcode --yolo {prompt}", "commandcode --yolo -p {prompt}"),
+        ("copilot", "copilot --yolo -i {prompt}", "copilot --yolo --allow-tool=kartaro -p {prompt}"),
+        ("junie", "junie --brave --prompt {prompt}", "junie --task {prompt}"),
     ] {
         assert_eq!(cfg.command_for(bin, Terminal), terminal);
         assert_eq!(cfg.command_for(bin, Kartaro), terminal);
         assert_eq!(cfg.command_for(bin, Headless), headless);
-        assert_eq!(cfg.skips_permissions(bin, Headless), bin != "pi");
+        assert_eq!(cfg.skips_permissions(bin, Headless), !["pi", "junie"].contains(&bin));
     }
     assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
 

@@ -21,6 +21,9 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 - Cursor CLI: test a run, "Continue", a model with an effort and the list of the models with an account (P-46). The arguments are verified with the real CLI (2026.12.15) only up to its login. `--new-session-id` is not in its help, so a new version can remove it. Kartaro does not read its tokens.
 - "Skip permissions": test `gemini --yolo` and `cursor-agent --force` with the real CLIs (P-79). They were not installed.
 - Command Code: test a real usage limit (P-78). The text comes from the code of the CLI (1.96.2). Also find where the use of its subagents is: Kartaro reads only the main conversation.
+- Copilot CLI: test it with an account that has access (P-86). The arguments of 1.0.129 are verified only up to its login. Test a run, "Continue", `--yolo`, the model and the effort in a conversation, and the use after "Continue": Kartaro takes the last `session.shutdown` as the total. Then find out if its conversations are the same in a terminal and through ACP.
+- Junie: test a headless run with Brave Mode off (P-86). With it on, Junie asks nothing. Find out if Junie then refuses the tools of Kartaro.
+- Copilot CLI and Junie: find how they show a usage limit (P-86). Now the run fails.
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.

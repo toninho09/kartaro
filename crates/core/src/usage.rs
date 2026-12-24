@@ -271,6 +271,8 @@ pub(crate) fn read(stores: &Stores, agent: &str, id: &str) -> Option<Usage> {
         "pi" => read_pi(&stores.file(agent, id)?),
         "codex" => read_codex(&stores.file(agent, id)?),
         "commandcode" => read_commandcode(&stores.file(agent, id)?),
+        "copilot" => read_copilot(&stores.file(agent, id)?),
+        "junie" => read_junie(&stores.file(agent, id)?),
         "opencode" => read_opencode(&stores.opencode, id).or_log("usage.read")?,
         "gemini" => read_gemini(stores, id),
         "agy" => read_agy(&stores.agy, id).or_log("usage.read")?,
@@ -377,6 +379,42 @@ fn read_commandcode(file: &Path) -> Option<Usage> {
         }
     };
     sum(lines(file).map(one)).known()
+}
+
+/// Each answer of a model, also in a subagent, has its own numbers.
+fn read_junie(file: &Path) -> Option<Usage> {
+    let answers = lines(file).map(|mut l| l["event"]["agentEvent"].take());
+    let answers = answers.filter(|e| e["kind"] == "LlmResponseMetadataEvent");
+    let one = |model: &Value| Usage {
+        input: number(model, "inputTokens"),
+        output: number(model, "outputTokens"),
+        cache_read: number(model, "cacheInputTokens"),
+        cache_write: number(model, "cacheCreateTokens"),
+        cost: model["cost"].as_f64(),
+    };
+    let models = answers.flat_map(|e| e["modelUsage"].as_array().into_iter().flatten().map(one).collect::<Vec<_>>());
+    sum(models).known()
+}
+
+/// The price of one AI credit of GitHub, in US dollars.
+const COPILOT_CREDIT: f64 = 0.01;
+
+/// Copilot CLI writes the use at the end of the process, so a process that was killed has none. The
+/// input includes the tokens of the cache.
+fn read_copilot(file: &Path) -> Option<Usage> {
+    let end = lines(file).filter(|l| l["type"] == "session.shutdown").last()?;
+    let one = |model: &Value| {
+        let usage = &model["usage"];
+        let (cache_read, cache_write) = (number(usage, "cacheReadTokens"), number(usage, "cacheWriteTokens"));
+        Usage {
+            input: (number(usage, "inputTokens") - cache_read - cache_write).max(0),
+            output: number(usage, "outputTokens"),
+            cache_read,
+            cache_write,
+            cost: model["totalNanoAiu"].as_f64().map(|nano| nano / 1e9 * COPILOT_CREDIT),
+        }
+    };
+    sum(end["data"]["modelMetrics"].as_object()?.values().map(one)).known()
 }
 
 /// The last `token_count` has the total. Not tested with a real Codex.
@@ -523,8 +561,10 @@ mod tests {
             cursor: dir.join("cursor"),
             gemini: dir.join("gemini"),
             commandcode: dir.join("commandcode"),
+            copilot: dir.join("copilot"),
+            junie: dir.join("junie"),
         };
-        for agent in ["claude", "pi", "codex", "opencode", "agy", "gemini", "commandcode"] {
+        for agent in ["claude", "pi", "codex", "opencode", "agy", "gemini", "commandcode", "copilot", "junie"] {
             assert_eq!(read(&stores, agent, "x"), None);
             assert_eq!(read(&stores, agent, ""), None);
         }
@@ -564,6 +604,17 @@ mod tests {
         let turn = r#"{"type":"message","usage":{"inputTokens":100,"outputTokens":5,"cacheReadTokens":60,"cacheWriteTokens":10,"costUsd":0.25}}"#;
         write("commandcode/repo/e.jsonl", &[r#"{"type":"session","id":"e"}"#, turn, turn].join("\n"));
         assert_eq!(read(&stores, "commandcode", "e"), usage(60, 10, 120, 20, Some(0.5)));
+
+        let answer = r#"{"kind":"SessionA2uxEvent","event":{"agentEvent":{"kind":"LlmResponseMetadataEvent","modelUsage":[{"cost":0.25,"inputTokens":10,"cacheInputTokens":4,"cacheCreateTokens":2,"outputTokens":3}]}}}"#;
+        write("junie/j/events.jsonl", &[r#"{"kind":"TaskState"}"#, answer, answer].join("\n"));
+        assert_eq!(read(&stores, "junie", "j"), usage(20, 6, 8, 4, Some(0.5)));
+
+        let start = r#"{"type":"session.start","data":{}}"#;
+        let end = r#"{"type":"session.shutdown","data":{"modelMetrics":{"a":{"usage":{"inputTokens":100,"outputTokens":5,"cacheReadTokens":60,"cacheWriteTokens":10},"totalNanoAiu":50000000000}}}}"#;
+        write("copilot/p/events.jsonl", &[start, end].join("\n"));
+        assert_eq!(read(&stores, "copilot", "p"), usage(30, 5, 60, 10, Some(0.5)));
+        write("copilot/killed/events.jsonl", start);
+        assert_eq!(read(&stores, "copilot", "killed"), None);
 
         let db = rusqlite::Connection::open(&stores.opencode).unwrap();
         db.execute_batch(

@@ -34,12 +34,15 @@ fn an_appimage_gives_its_own_file() {
 #[test]
 fn commands_for_the_clis() {
     let all = targets("/Applications/Kartaro App/kartaro");
-    assert_eq!(all.len(), 8);
+    assert_eq!(all.len(), 10);
+    assert_eq!([all[8].bin, all[9].bin], ["cursor-agent", "junie"]);
+    assert!(all[8].args.is_empty() && all[9].args.is_empty());
+    assert_eq!(all[8].command, all[9].command);
+    assert_eq!(all[8].command, r#""kartaro": {"command":"/Applications/Kartaro App/kartaro","args":["mcp"]}"#);
     assert!(all[7].args.is_empty());
-    assert_eq!(all[7].command, r#""kartaro": {"command":"/Applications/Kartaro App/kartaro","args":["mcp"]}"#);
-    assert!(all[6].args.is_empty());
+    assert_eq!(all[6].command, "copilot mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
     assert_eq!(
-        all[6].command,
+        all[7].command,
         r#""kartaro": {"type":"local","command":["/Applications/Kartaro App/kartaro","mcp"],"enabled":true}"#
     );
     assert_eq!(all[0].bin, "claude");
@@ -196,6 +199,11 @@ fn config_file_follows_the_variables() {
     let pi = target(".pi/agent/mcp.json");
     assert_eq!(config_file_with(&pi, home), Some(PathBuf::from("/h/.pi/agent/mcp.json")));
     assert_eq!(config_file_with(&pi, vars(&[("PI_CODING_AGENT_DIR", "/p")])), Some(PathBuf::from("/p/mcp.json")));
+    let copilot = target(".copilot/mcp-config.json");
+    assert_eq!(config_file_with(&copilot, vars(&[("COPILOT_HOME", "/p")])), Some("/p/mcp-config.json".into()));
+    let junie = target(".junie/mcp/mcp.json");
+    assert_eq!(config_file_with(&junie, home), Some("/h/.junie/mcp/mcp.json".into()));
+    assert_eq!(config_file_with(&junie, vars(&[("JUNIE_HOME", "/j")])), Some("/j/mcp/mcp.json".into()));
     assert_eq!(config_file_with(&claude, vars(&[])), None);
 }
 

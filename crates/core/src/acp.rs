@@ -201,7 +201,8 @@ impl<'a> Talk<'a> {
             let Some(option) = options.iter().find(|o| o["category"] == category) else {
                 return Err(End::Failed(format!("the agent cannot take the {name} {value}")));
             };
-            if option["currentValue"] == value.as_str() {
+            let value = full_value(&option["options"], value);
+            if option["currentValue"] == value {
                 continue;
             }
             let params = json!({"sessionId": self.session, "configId": option["id"], "value": value});
@@ -508,6 +509,24 @@ fn error_text(error: &Value) -> String {
     }
 }
 
+/// The value of an option with the name `name`. Junie puts the provider before the name of a model, for
+/// example `v1:12:jetbrains-ai:gpt-6`, and has the values in groups.
+fn full_value<'a>(options: &'a Value, name: &'a str) -> &'a str {
+    let list = options.as_array().into_iter().flatten();
+    let values: Vec<&str> = list
+        .flat_map(|o| o["options"].as_array().map_or(std::slice::from_ref(o), Vec::as_slice))
+        .filter_map(|o| o["value"].as_str())
+        .collect();
+    if values.contains(&name) {
+        return name;
+    }
+    let mut found = values.into_iter().filter(|v| v.strip_suffix(name).is_some_and(|start| start.ends_with(':')));
+    match (found.next(), found.next()) {
+        (Some(value), None) => value,
+        _ => name,
+    }
+}
+
 /// The cost in the last usage update of the events, in US dollars. It counts from the start of the conversation.
 pub(crate) fn last_cost(events: &Path) -> Option<f64> {
     let lines = BufReader::new(File::open(events).ok()?).lines().map_while(Result::ok);
@@ -532,7 +551,7 @@ pub fn install_hint(bin: &str) -> Option<&'static str> {
 /// `true` when the conversations of the CLI have the same ID in ACP and in its terminal. The other
 /// CLIs were not tested, so their conversations continue only in the same mode.
 pub(crate) fn shares_conversations(agent: &str) -> bool {
-    matches!(agent, "claude" | "codex" | "opencode" | "commandcode" | "agy")
+    matches!(agent, "claude" | "codex" | "opencode" | "commandcode" | "agy" | "junie")
 }
 
 /// The open permission requests in `list`.
@@ -556,6 +575,20 @@ mod tests {
         assert_eq!(text(json!({"code": 1, "message": "a", "data": {"details": "b"}})), "a: b");
         assert!(text(json!({"code": -32000, "message": "a"})).contains("sign in"));
         assert_eq!(text(json!({})), "unknown error");
+    }
+
+    #[test]
+    fn a_model_can_have_its_provider_in_the_value() {
+        let options = json!([
+            {"group": "a", "options": [{"value": "mix"}, {"value": "v1:x:gpt-6"}, {"value": "v1:x:two"}]},
+            {"group": "b", "options": [{"value": "v1:y:two"}]},
+            {"value": "plain"},
+        ]);
+        let value = |name| full_value(&options, name).to_string();
+        assert_eq!([value("gpt-6"), value("mix"), value("plain")], ["v1:x:gpt-6", "mix", "plain"]);
+        // Not sure, or not known: the agent gives the error.
+        assert_eq!([value("two"), value("pt-6")], ["two", "pt-6"]);
+        assert_eq!(full_value(&Value::Null, "a"), "a");
     }
 
     #[test]

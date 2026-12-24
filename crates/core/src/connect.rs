@@ -50,10 +50,10 @@ pub struct ConnectTarget {
     pub bin: &'static str,
     /// The name in the UI, for example `Claude Code`.
     pub name: &'static str,
-    /// The arguments after the binary that register the server. Empty for OpenCode and
-    /// Cursor CLI: Kartaro writes their config files (G-89, P-46).
+    /// The arguments after the binary that register the server. Empty for OpenCode,
+    /// Cursor CLI and Junie: Kartaro writes their config files (G-89, P-46, P-86).
     pub args: Vec<String>,
-    /// The command to copy and run in a terminal. For OpenCode and Cursor CLI, the
+    /// The command to copy and run in a terminal. For OpenCode, Cursor CLI and Junie, the
     /// JSON entry to paste.
     pub command: String,
     /// The config file of the CLI, relative to the home folder.
@@ -63,7 +63,7 @@ pub struct ConnectTarget {
 /// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi needs a version
 /// with `pi mcp` (G-99).
 pub fn targets(exe: &str) -> Vec<ConnectTarget> {
-    let specs: [(&'static str, &'static str, &'static str, &[&str]); 6] = [
+    let specs: [(&'static str, &'static str, &'static str, &[&str]); 7] = [
         ("claude", "Claude Code", ".claude.json", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
         ("codex", "Codex", ".codex/config.toml", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
         ("agy", "Antigravity CLI", ".gemini/config/mcp_config.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
@@ -75,6 +75,7 @@ pub fn targets(exe: &str) -> Vec<ConnectTarget> {
             ".commandcode/mcp.json",
             &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"],
         ),
+        ("copilot", "Copilot CLI", ".copilot/mcp-config.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
     ];
     specs
         .into_iter()
@@ -87,6 +88,7 @@ pub fn targets(exe: &str) -> Vec<ConnectTarget> {
             [
                 ("opencode", "OpenCode", ".config/opencode/opencode.json"),
                 ("cursor-agent", "Cursor CLI", ".cursor/mcp.json"),
+                ("junie", "Junie", ".junie/mcp/mcp.json"),
             ]
             .map(|(bin, name, config)| {
                 let command = format!("\"kartaro\": {}", server_entry(bin, exe).1);
@@ -105,8 +107,8 @@ fn server_entry(bin: &str, exe: &str) -> (&'static str, serde_json::Value) {
 }
 
 /// Registers the Kartaro server in `target`. `bin` is the path of the CLI and `path` the PATH
-/// for it. A CLI with arguments runs them. For OpenCode and Cursor CLI, Kartaro adds the
-/// server to the config file and keeps the other keys (G-89, P-46). The error is one short line.
+/// for it. A CLI with arguments runs them. For OpenCode, Cursor CLI and Junie, Kartaro adds
+/// the server to the config file and keeps the other keys (G-89, P-46, P-86). The error is one short line.
 pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Result<(), String> {
     if target.args.is_empty() {
         let file = config_file(target).ok_or("the config file is not known (no HOME)")?;
@@ -225,6 +227,8 @@ fn config_file_with(target: &ConnectTarget, var: impl Fn(&str) -> Option<PathBuf
         "codex" => var("CODEX_HOME").map(|d| d.join("config.toml")),
         "pi" => var("PI_CODING_AGENT_DIR").map(|d| d.join("mcp.json")),
         "opencode" => var("XDG_CONFIG_HOME").map(|d| d.join("opencode/opencode.json")),
+        "copilot" => var("COPILOT_HOME").map(|d| d.join("mcp-config.json")),
+        "junie" => var("JUNIE_HOME").map(|d| d.join("mcp/mcp.json")),
         _ => None,
     };
     custom.or_else(|| var("HOME").map(|home| home.join(target.config)))
