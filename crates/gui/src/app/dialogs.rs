@@ -583,7 +583,13 @@ impl KartaroApp {
             }
             sections = sections.child(v_flex().gap_1().child(section_label(section.title, cx)).child(list));
         }
-        v_flex().gap_2().pb_2().child(sections).into_any_element()
+        let guide = Button::new("help-guide").label("Open the guide \"Getting started\"").outline().small().on_click(
+            cx.listener(|this, _, window, cx| {
+                this.try_close_dialog(window, cx);
+                this.run_cmd(super::palette::Cmd::Guide, window, cx);
+            }),
+        );
+        v_flex().gap_3().pb_2().child(h_flex().child(guide)).child(sections).into_any_element()
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -820,7 +826,12 @@ impl KartaroApp {
                     self.skip_permissions_of(&can, cx);
                 }
                 self.hide_terminal(cx);
-                self.scope = Some(Scope::Project(p.id));
+                // The guide continues with the new project (G-155).
+                if self.scope == Some(Scope::Guide) {
+                    self.guide.project_id = Some(p.id);
+                } else {
+                    self.scope = Some(Scope::Project(p.id));
+                }
                 self.reload(cx);
                 window.close_dialog(cx);
             }
@@ -876,7 +887,7 @@ impl KartaroApp {
         let mut skip = None;
         if mode != Autonomy::Off {
             if self.config.run_agents().is_empty() {
-                notes.push("No agent CLI is installed. The agents start when you install one.".to_string());
+                notes.push("No agent CLI is connected. Connect one in Settings > Agents.".to_string());
             }
             if self.project_folder.is_none() {
                 notes.push("The agents start after you link the repository.".to_string());

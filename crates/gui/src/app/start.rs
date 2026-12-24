@@ -264,6 +264,7 @@ impl KartaroApp {
             plan_revisions: None,
             goal_form: None,
             plan_page: None,
+            guide: Default::default(),
             project_plans: Vec::new(),
             plans_view: None,
             archived_plans_open: false,
@@ -384,6 +385,16 @@ impl KartaroApp {
         if let Some(key) = &opts.project {
             app.scope = app.projects_by_key(key, cx);
         }
+        let projects = app.svc.list_projects().or_log("read.list_projects").map(|p| p.len());
+        let archived = app.svc.list_archived_projects().or_log("read.archived_projects").map(|p| p.len());
+        if let (Some(projects), Some(archived)) = (projects, archived)
+            && guide::opens_by_itself(app.config.gui.guide_open, projects + archived)
+        {
+            app.config.gui.guide_open = Some(true);
+            app.save_config(cx);
+            app.config.gui.last_view = None;
+            app.scope = Some(Scope::Guide);
+        }
         app.reload(cx);
         // The menu bar is made after the first frame, so that it does not delay the first frame.
         // `reload` makes the menu again each time that the cards change.
@@ -499,6 +510,10 @@ impl KartaroApp {
                 }
                 "agents" => {
                     this.scope = Some(Scope::Agents);
+                    this.reload(cx);
+                }
+                "guide" => {
+                    this.scope = Some(Scope::Guide);
                     this.reload(cx);
                 }
                 "plan-page" => {

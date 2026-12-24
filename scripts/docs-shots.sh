@@ -66,6 +66,7 @@ run_captures() {
         capture select --project api --select api#1,api#2
         capture quick-add --open quick-add
         capture help --project api --open help
+        capture guide --open guide
         capture my-tasks --open my-tasks
         capture palette --project api --open palette
         capture activity --project api --activity

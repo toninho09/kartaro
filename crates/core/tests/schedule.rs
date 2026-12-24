@@ -322,6 +322,8 @@ fn with_action(name: &str, body: &str, action: ScheduleAction) -> (PathBuf, Serv
     let mut config = config::Config::default();
     let command = config::AgentCommands { headless: format!("{body} #{{prompt}}"), ..Default::default() };
     config.agent_commands.insert("claude".into(), command);
+    // The tests must not start the ACP program of this computer.
+    config.agent_defaults.insert("claude".into(), config::AgentDefaults { acp: false, ..Default::default() });
     let id = save(&mut s, hourly(action)).id;
     s.run_schedule_now(&HUMAN, id).unwrap();
     (dir, s, config, id)

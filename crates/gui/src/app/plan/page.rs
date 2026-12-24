@@ -474,7 +474,8 @@ impl KartaroApp {
                     self.reload(cx);
                 }
                 self.focus_main(window, cx);
-                self.notice(format!("Created {}", cards(tasks.len())), cx);
+                let next = if self.guide_active() { ". \"Getting started\" shows how to continue" } else { "" };
+                self.notice(format!("Created {}{next}", cards(tasks.len())), cx);
             }
             Err(e) => self.error(e.to_string(), cx),
         }
@@ -664,6 +665,11 @@ impl KartaroApp {
                     .child(div().flex_1().min_w_0().text_sm().line_clamp(2).text_ellipsis().child(plan.goal.clone())),
             )
             .when(!facts.is_empty(), |d| d.child(div().text_xs().text_color(muted).child(facts.join(" · "))))
+            .when(plan.state == PlanState::Ready && self.guide_active(), |d| {
+                let text = "This is a draft. Edit a card, clear its checkbox to leave it out, or ask the agent for \
+                            changes. \"Create\" puts the cards on the board.";
+                d.child(div().text_xs().text_color(theme::hex(theme::ACCENT)).child(text))
+            })
             .into_any_element()
     }
 

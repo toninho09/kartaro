@@ -6,7 +6,7 @@ Code:
 - `crates/gui/src/lib.rs`: window start, assets, themes.
 - `crates/gui/src/app.rs`: state and the main render. `app/start.rs` (start), `navigation.rs`, `keys.rs` (shortcuts), `widgets.rs` (small shared elements).
 - `crates/gui/src/app/actions.rs` (writes), `reload.rs` (watcher and reads), `undo.rs`, `prefs.rs` (changes of `config.toml`), `filter_box.rs`, `header.rs` (header, toast, celebration), `bench.rs` (G-107).
-- `crates/gui/src/app/`: views. `sidebar.rs`, `projects.rs` (pins, groups, project search and delete, G-93), `board.rs` (the parts are in `board/`: `card.rs`, `column.rs`, `lanes.rs`), `inbox.rs` (the "Waiting for me" feed), `review.rs` (the list "To review", G-135), `detail.rs` (task dialog; the parts are in `detail/`: `agent.rs`, `attachments.rs`, `new_card.rs`, `fields.rs`, `menus.rs`, `text.rs`), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`, `answer_window.rs` (the small answer window of the menu bar item), `quick_add.rs` (the small Quick add window).
+- `crates/gui/src/app/`: views. `sidebar.rs`, `projects.rs` (pins, groups, project search and delete, G-93), `board.rs` (the parts are in `board/`: `card.rs`, `column.rs`, `lanes.rs`), `inbox.rs` (the "Waiting for me" feed), `review.rs` (the list "To review", G-135), `detail.rs` (task dialog; the parts are in `detail/`: `agent.rs`, `attachments.rs`, `new_card.rs`, `fields.rs`, `menus.rs`, `text.rs`), `dialogs.rs` (dialog frame and the "Settings" and "New project" dialogs), `settings.rs` (the body of the Settings dialog), `palette.rs`, `guide.rs` (the guide "Getting started", G-155), `answer_window.rs` (the small answer window of the menu bar item), `quick_add.rs` (the small Quick add window).
 - `crates/gui/src/theme.rs`: themes, status and priority colors, extra icons. Colors: `crates/gui/themes/kartaro.json`.
 - `crates/gui/src/platform/`: the code and the constants for one system (A-27). `macos/menubar.rs`: the menu bar item and the Dock badge. `tray.rs`: the content and the commands of the tray icon of Linux and Windows. `tray_icon.rs` of each of the two: the icon and its menu (G-101, G-127). `notify.rs` and `sound.rs` of each system post a notification and play a sound.
 - `crates/gui/src/notify.rs`, `sound.rs`: when to send a notification or play a sound, the same on all systems.
@@ -20,7 +20,7 @@ Read only the file of the area that you change.
 
 | File | Sections |
 |---|---|
-| [gui/layout.md](gui/layout.md) | Layout, Themes, Swimlanes, Colors, Tooltips, Empty state, Narrow window |
+| [gui/layout.md](gui/layout.md) | Layout, Themes, Swimlanes, Colors, Tooltips, Empty state, Getting started, Narrow window |
 | [gui/settings.md](gui/settings.md) | Dialogs, Settings, New project |
 | [gui/task-dialog.md](gui/task-dialog.md) | Task dialog, Code panel, New card dialog, Merge dialog (P-34, G-108), Revert dialog (P-77) |
 | [gui/input.md](gui/input.md) | Mouse, Selection, Keyboard, Command palette, Drag and drop, Undo, Quick add |

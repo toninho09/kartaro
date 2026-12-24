@@ -71,8 +71,8 @@ The next release has a `.zip` file for Windows x86_64. Extract it and run `karta
 
 ## 2. Set up a project
 
-1. Open the board: `kartaro`.
-2. Create the project: click "Open a repository…" on the empty board (the folder gives the name and the link), click "New project" in the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
+1. Open the board: `kartaro`. With no project, the guide "Getting started" opens. It takes you through the agent, the project and the first plan. The steps below do the same by hand.
+2. Create the project: click "Open a repository…" in the guide (the folder gives the name and the link), click "New project" in the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
 3. Link the repository: click "Choose folder…" in the New project dialog. For a project that exists, use Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
 4. Set the rules of the project in Settings → Project: "Agents can finish" (default off), "WIP limit for doing" (0 = no limit) and the visible columns.
 5. Check: `kartaro project list` shows the project with its open count and its repository.
@@ -129,7 +129,7 @@ kartaro add "Add rate limit" --tags auth,infra --priority P1 --waits-on api#3 --
 
 "Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Pi, Command Code, Copilot CLI, Junie or your custom agent (Settings → Agents) for the task: in a terminal window, in a terminal inside Kartaro (a tab of the task dialog, next to the code), in a conversation, or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. The right click on a project in the sidebar has "Run agent" too: the agent starts in the repo folder with no prompt, in a terminal window or in a terminal inside Kartaro. "Copy prompt for" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
 
-In a conversation, Kartaro shows the messages, the tools, the changed files and the permission questions of the agent, with a field for your messages. The agent can also ask you a question with options: select an answer and click "Send answer", or click "Skip". Select "Conversation" in "Run agent" or in "Opens in" of a stage, or select "Use ACP" for the agent in Settings → Agents. The conversation continues when you close the board. Some agents need one more program. Settings → Agents shows it when it is missing: click "Install", or copy the command. It needs `npm`:
+In a conversation, Kartaro shows the messages, the tools, the changed files and the permission questions of the agent, with a field for your messages. The agent can also ask you a question with options: select an answer and click "Send answer", or click "Skip". Select "Conversation" in "Run agent" or in "Opens in" of a stage, or keep "Use ACP" on for the agent in Settings → Agents (on by default; without the ACP program, the agent opens in a terminal). The conversation continues when you close the board. Some agents need one more program. Settings → Agents shows it when it is missing: click "Install", or copy the command. It needs `npm`:
 
 | Agent | Command |
 |---|---|

@@ -105,6 +105,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-85 | 2026-12-23 | Accepted | A plan can wait for other plans. Its cards start after those plans finish and their code is merged. |
 | P-86 | 2026-12-23 | Accepted | Copilot CLI (`copilot`) and Junie (`junie`) in "Run agent", "Connect", the workflow, the plans and the conversations. |
 | P-87 | 2026-12-23 | Accepted | A card whose merge also has other cards of its plan cannot revert. |
+| P-88 | 2026-12-23 | Accepted | ACP is on by default. An agent with no ACP program, or with a profile, opens in a terminal. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -324,6 +325,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-152 | 2026-12-23 | Accepted | "New project" asks how the agents work, with no first value. The page Workflow has the same choice. |
 | G-153 | 2026-12-23 | Accepted | The menu "Waits for" on the page of a plan selects the plans that must finish first. |
 | G-154 | 2026-12-23 | Accepted | The user selects the notifications by status and by kind; seven new kinds. |
+| G-155 | 2026-12-23 | Accepted | The guide "Getting started": agent, project and first plan. Only a new user sees it by itself. |
+| G-156 | 2026-12-23 | Accepted | "Run agent" shows only the connected agents until the user selects others. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

@@ -715,6 +715,7 @@ fn an_agent_continues_its_conversation() {
     s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
     let command = config::AgentCommands { terminal: "/no/claude {prompt}".into(), ..Default::default() };
     config.agent_commands.insert("claude".into(), command);
+    config.agent_defaults.insert("claude".into(), config::AgentDefaults { acp: false, ..Default::default() });
     let mut stores = session::Stores::from_env();
     stores.claude = dir.join("projects");
     let mut d = dispatcher(&dir, &nothing(), true);
@@ -1057,6 +1058,7 @@ impl Kept {
             let terminal = format!("/no/{agent} {{prompt}}");
             let command = config::AgentCommands { terminal, ..Default::default() };
             config.agent_commands.insert(agent.into(), command);
+            config.agent_defaults.insert(agent.into(), config::AgentDefaults { acp: false, ..Default::default() });
         }
         std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
         let mut stores = session::Stores::from_env();

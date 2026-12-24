@@ -57,8 +57,11 @@ impl Default for Config {
             custom_agent: String::new(),
             default_agent: String::new(),
             hidden_agents: Vec::new(),
+            shown_agents: Vec::new(),
+            unconnected_agents: Vec::new(),
             skip_permissions: Vec::new(),
             missing_agents: Vec::new(),
+            missing_adapters: Vec::new(),
             stop_grace_s: default_stop_grace_s(),
             quiet_minutes: default_quiet_minutes(),
             merge_stash_days: default_merge_stash_days(),
@@ -87,12 +90,23 @@ pub struct Config {
     /// The binaries of the agents that the lists and the commands of the board do not show (G-104).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_agents: Vec<String>,
+    /// The binaries of the agents that the user shows, also when they are not connected (G-156).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown_agents: Vec<String>,
+    /// The known CLIs that do not have the tools of the board (G-156). `find_agents` fills it. The file
+    /// does not have it.
+    #[serde(skip)]
+    pub unconnected_agents: Vec<String>,
     /// The binaries of the agents that run without permission questions (P-79). Only the human adds one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip_permissions: Vec<String>,
     /// The known CLIs that are not on the `PATH` (P-74). `find_agents` fills it. The file does not have it.
     #[serde(skip)]
     pub missing_agents: Vec<String>,
+    /// The agents whose ACP program is not on the `PATH`: they open in a terminal (P-88). `find_agents`
+    /// fills it. The file does not have it.
+    #[serde(skip)]
+    pub missing_adapters: Vec<String>,
     /// The seconds that a cancelled agent has to end, before Kartaro kills it (P-50). `stop_grace()` clamps it.
     #[serde(default = "default_stop_grace_s")]
     pub stop_grace_s: u64,

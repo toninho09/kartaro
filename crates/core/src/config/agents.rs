@@ -1,6 +1,7 @@
 //! The agent CLIs: their commands, prompts and defaults.
 
 use super::*;
+use crate::connect::ConnectState;
 use crate::workflow::{Autonomy, AutonomySetup, RuleKind, Workflow};
 
 impl Config {
@@ -14,16 +15,24 @@ impl Config {
             if self.default_agent == custom {
                 self.default_agent.clear();
             }
-            self.show_agent(custom, true);
+            self.hidden_agents.retain(|b| b != custom);
+            self.shown_agents.retain(|b| b != custom);
         }
     }
 
     /// Shows or hides an agent in the lists and the commands (G-104).
     pub fn show_agent(&mut self, bin: &str, show: bool) {
         self.hidden_agents.retain(|b| b != bin);
-        if !show {
-            self.hidden_agents.push(bin.to_string());
-        }
+        self.shown_agents.retain(|b| b != bin);
+        let list = if show { &mut self.shown_agents } else { &mut self.hidden_agents };
+        list.push(bin.to_string());
+    }
+
+    /// `true` when the lists show `bin`: the choice of the user, else only a connected agent (G-156).
+    /// The custom agent has no connection that Kartaro knows, so it shows.
+    pub fn shows_agent(&self, bin: &str) -> bool {
+        let has = |list: &[String]| list.iter().any(|b| b == bin);
+        !has(&self.hidden_agents) && (has(&self.shown_agents) || !has(&self.unconnected_agents))
     }
 
     /// Sets if `bin` runs without permission questions (P-79). The saved commands do not change.
@@ -46,15 +55,24 @@ impl Config {
         self.command_for(bin, mode).split(' ').any(|w| session::skips(bin, w))
     }
 
-    /// Looks for the known CLIs in the folders of `path` (P-74).
+    /// Looks for the known CLIs and the ACP programs in the folders of `path` (P-74, P-88), and reads
+    /// which CLIs are connected (G-156).
     pub fn find_agents(&mut self, path: &str) {
         let missing = RUN_AGENTS.iter().filter(|(bin, _)| connect::find_on_path(bin, path).is_none());
         self.missing_agents = missing.map(|(bin, _)| bin.to_string()).collect();
+        let unconnected =
+            connect::targets("kartaro").into_iter().filter(|t| connect::state(t) != ConnectState::Connected);
+        self.unconnected_agents = unconnected.map(|t| t.bin.to_string()).collect();
+        let no_adapter = |bin: &String| {
+            let command = self.template(bin, RunMode::Acp);
+            command.split(' ').next().is_none_or(|program| connect::find_on_path(program, path).is_none())
+        };
+        self.missing_adapters = self.all_agents().into_iter().map(|(bin, _)| bin).filter(no_adapter).collect();
     }
 
-    /// `all_agents` without the hidden ones (G-104), for Settings.
+    /// `all_agents` without the ones that do not show (G-104, G-156), for Settings.
     pub fn visible_agents(&self) -> Vec<(String, String)> {
-        self.all_agents().into_iter().filter(|(bin, _)| !self.hidden_agents.contains(bin)).collect()
+        self.all_agents().into_iter().filter(|(bin, _)| self.shows_agent(bin)).collect()
     }
 
     /// The agents that the menus and the commands show: `visible_agents` without the CLIs that are
@@ -109,7 +127,9 @@ impl Config {
     /// installed one (P-74), else the first visible one. A hidden agent does not count.
     pub fn default_agent(&self) -> String {
         let (visible, installed) = (self.visible_agents(), self.run_agents());
-        let saved = visible.iter().find(|(bin, _)| *bin == self.default_agent);
+        // The user selected the saved one, so it stays when it is not connected.
+        let all = self.all_agents();
+        let saved = all.iter().find(|(bin, _)| *bin == self.default_agent && !self.hidden_agents.contains(bin));
         saved
             .or(installed.first())
             .or(visible.first())
@@ -203,10 +223,17 @@ impl Config {
     /// The mode of `choice` when a stage has the mode `selected` (P-80). `None`: the default of the agent.
     pub fn run_mode(&self, choice: &AgentChoice, selected: Option<RunMode>) -> RunMode {
         selected.unwrap_or_else(|| {
-            let agent = if choice.agent.is_empty() { self.default_agent() } else { choice.agent.clone() };
-            let acp = self.agent_defaults.get(&agent).is_some_and(|d| d.acp) && self.can_talk(&agent);
-            if acp { RunMode::Acp } else { RunMode::Kartaro }
+            // A conversation cannot use a profile, so a choice with a profile opens in a terminal.
+            let choice = self.resolve(choice.clone(), RunMode::Acp);
+            let agent = &choice.agent;
+            let ready = self.can_talk(agent) && !self.missing_adapters.contains(agent);
+            if self.wants_acp(agent) && ready && choice.profile.is_empty() { RunMode::Acp } else { RunMode::Kartaro }
         })
+    }
+
+    /// "Use ACP" of `bin`. It is on until the user turns it off (P-88).
+    pub fn wants_acp(&self, bin: &str) -> bool {
+        self.agent_defaults.get(bin).is_none_or(|d| d.acp)
     }
 
     /// The mode of an agent of a schedule. It has no terminal, so the default is headless.
@@ -237,18 +264,25 @@ impl Config {
 }
 
 /// The options of one agent CLI when the user selects nothing else (P-44). An empty text: the CLI decides.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentDefaults {
     pub profile: String,
     pub model: String,
     pub effort: String,
     /// The agent opens as an ACP conversation, not in a terminal, when a stage selects no mode (P-80).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// On by default (P-88), so the file has only `false`.
+    #[serde(skip_serializing_if = "Clone::clone")]
     pub acp: bool,
     /// The models that the lists show for the custom agent. Kartaro cannot ask its CLI.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+}
+
+impl Default for AgentDefaults {
+    fn default() -> Self {
+        Self { profile: String::new(), model: String::new(), effort: String::new(), acp: true, models: Vec::new() }
+    }
 }
 
 /// An option of an agent CLI (P-44).

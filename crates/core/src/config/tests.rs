@@ -202,6 +202,8 @@ fn a_hidden_agent_is_not_in_the_lists() {
 fn an_agent_that_is_not_installed_is_not_in_the_menus() {
     let mut cfg = Config::default();
     cfg.find_agents("");
+    // The connections of this computer do not count here.
+    cfg.unconnected_agents.clear();
     assert_eq!(cfg.missing_agents.len(), RUN_AGENTS.len());
     assert!(cfg.run_agents().is_empty());
     assert_eq!(cfg.default_agent(), "claude", "with no CLI, the first visible one");
@@ -448,4 +450,54 @@ fn a_trusted_agent_runs_without_permission_questions() {
     }
     assert!(!cfg.can_skip_permissions("aider"));
     assert!(!toml::to_string(&Config::default()).unwrap().contains("skip_permissions"));
+}
+
+#[test]
+fn an_old_file_has_no_choice_for_the_guide() {
+    let mut cfg: Config = toml::from_str("[gui]\ntheme = \"dark\"\n").unwrap();
+    assert_eq!(cfg.gui.guide_open, None);
+    assert!(!toml::to_string(&cfg).unwrap().contains("guide_open"));
+    cfg.gui.guide_open = Some(false);
+    assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+}
+
+#[test]
+fn acp_is_on_until_the_user_turns_it_off() {
+    let mut cfg: Config = toml::from_str("[agent_defaults.claude]\nmodel = \"opus\"\n").unwrap();
+    let claude = AgentChoice::of("claude");
+    assert_eq!(cfg.run_mode(&claude, None), RunMode::Acp);
+    assert_eq!(cfg.run_mode(&AgentChoice::of("codex"), None), RunMode::Acp);
+    assert_eq!(cfg.run_mode(&claude, Some(RunMode::Headless)), RunMode::Headless);
+    // A conversation cannot use a profile.
+    let profile = AgentChoice { profile: "review".into(), ..claude.clone() };
+    assert_eq!(cfg.run_mode(&profile, None), RunMode::Kartaro);
+    assert!(!toml::to_string(&cfg).unwrap().contains("acp"));
+    cfg.agent_defaults.get_mut("claude").unwrap().acp = false;
+    assert_eq!(cfg.run_mode(&claude, None), RunMode::Kartaro);
+    assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+}
+
+#[test]
+fn an_agent_with_no_acp_program_opens_in_a_terminal() {
+    let mut cfg = Config::default();
+    cfg.find_agents("");
+    assert!(cfg.wants_acp("claude"));
+    assert_eq!(cfg.run_mode(&AgentChoice::of("claude"), None), RunMode::Kartaro);
+    assert_eq!(cfg.schedule_mode(&AgentChoice::of("claude"), None), RunMode::Headless);
+}
+
+#[test]
+fn only_a_connected_agent_shows_until_the_user_selects() {
+    let mut cfg = Config { unconnected_agents: vec!["claude".into(), "pi".into()], ..Default::default() };
+    cfg.custom_agent = "aider".into();
+    assert!(!cfg.shows_agent("claude") && cfg.shows_agent("codex") && cfg.shows_agent("aider"));
+    assert_eq!(cfg.default_agent(), "codex");
+    // The choice of the user is stronger than the connection.
+    cfg.show_agent("pi", true);
+    cfg.show_agent("codex", false);
+    assert!(cfg.shows_agent("pi") && !cfg.shows_agent("codex"));
+    cfg.default_agent = "claude".into();
+    assert_eq!(cfg.default_agent(), "claude");
+    let text = toml::to_string(&cfg).unwrap();
+    assert!(text.contains("shown_agents") && !text.contains("unconnected_agents"));
 }

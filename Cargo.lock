@@ -3566,7 +3566,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3578,7 +3578,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dunce",
  "jiff 1.1.1",
@@ -3595,7 +3595,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-gui"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -3620,7 +3620,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-mcp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "jiff 1.1.1",

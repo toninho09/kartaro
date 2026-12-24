@@ -20,6 +20,7 @@ mod detail;
 mod dialogs;
 mod filter_box;
 mod floating;
+mod guide;
 mod header;
 mod inbox;
 mod memory;
@@ -181,6 +182,8 @@ enum Scope {
     MyTasks,
     /// The agents of all projects (G-110).
     Agents,
+    /// "Getting started" (G-155).
+    Guide,
     /// A saved filter (G-85): the tasks that match `[[gui.views]]` item `n` in all projects.
     View(usize),
 }
@@ -294,6 +297,8 @@ pub struct KartaroApp {
     goal_form: Option<plan::GoalForm>,
     /// The plan that the main area shows in place of the board (G-113).
     plan_page: Option<plan::PlanPage>,
+    /// The project of the guide "Getting started" (G-155).
+    guide: guide::GuideState,
     /// The plans of the project of the board (P-38).
     project_plans: Vec<kartaro_core::PlanProgress>,
     /// The tab "Plans", when it is open.

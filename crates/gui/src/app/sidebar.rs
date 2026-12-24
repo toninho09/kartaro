@@ -51,6 +51,14 @@ impl KartaroApp {
         let danger = theme.danger;
         let views = self.render_view_items(cx);
         let terminals = self.render_terminal_items(cx);
+        // The guide shows its progress until the user closes it (G-155).
+        let guide_open = self.scope == Some(Scope::Guide);
+        let guide = (guide_open || self.guide_active()).then(|| {
+            let icon = Icon::new(gpui_kit_assets::IconName::Rocket).small().text_color(muted).into_any_element();
+            let count = format!("{}/{}", self.guide_done(), super::guide::STEPS);
+            nav_item("guide".into(), icon, "Getting started".into(), None, guide_open, Cmd::Guide, cx)
+                .child(div().flex_none().text_xs().text_color(muted).child(count))
+        });
         let new_terminal = plain_item("terminal-new", IconName::Plus.into(), "New terminal", cx)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.new_terminal(window, cx)));
         let theme = cx.theme();
@@ -112,6 +120,7 @@ impl KartaroApp {
                             )
                             .child(div().text_base().font_weight(FontWeight::BOLD).child("Kartaro")),
                     )
+                    .children(guide)
                     .child(nav_item(
                         "inbox".into(),
                         inbox_icon,

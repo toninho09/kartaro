@@ -84,14 +84,31 @@ A hover over some parts of the board and the task dialog shows a short text (G-4
 
 ## Empty state
 
-With no projects, the board shows "No projects yet" and two steps (G-45, G-141):
-
-1. "Connect your agents": one line for each agent CLI on the `PATH`, with its state and "Connect", as in Settings → Agents. "All agents…" opens that page. With no CLI, a text tells the user to install one.
-2. "Open a repository": "Open a repository…" opens the New project dialog and the folder dialog. The folder gives the name and the key, and "Create project" links the repository. "Project without a repository" opens only the New project dialog.
+With no projects and the guide closed, the board shows "No projects yet" with "Open a repository…", "Project without a repository" and "Open the guide" (G-155). "Open a repository…" opens the New project dialog and the folder dialog. The folder gives the name and the key (G-141).
 
 A project with no cards shows "Plan with agent…" in the Todo column (G-111).
 
 With a filter that matches no card, the board shows "No card matches the filter" and a "Clear filter" button in the center. "Clear filter" empties the search box (G-36). The same message shows in the "Waiting for me" feed when the filter matches no item.
+
+## Getting started (G-155)
+
+![Getting started](../images/guide-dark.png)
+
+`crates/gui/src/app/guide.rs`. The guide takes the place of the board and has three steps. The steps come from the data, not from the clicks:
+
+| Step | Done when |
+|---|---|
+| Connect an agent | One CLI on the `PATH` is `Connected`. Kartaro does not test the sign-in of the CLI. |
+| Create a project | The project has a repository folder that exists. |
+| Make the first plan | The project has an approved plan with cards. |
+
+- **Start**: the guide opens by itself when there is no project (also no archived project) and `[gui] guide_open` is not in `config.toml`. A user with projects does not see it.
+- **Sidebar**: "Getting started" shows the count of the steps, for example `1/3`, until "Skip the guide" or "Finish". `guide_open` saves the choice, so the guide stays after a restart.
+- **Agent**: one line for each installed CLI with "Connect", as in Settings → Agents, "Check again" and the default agent. When the step is done, only the names show.
+- **Project**: a project that you create from the guide stays in the guide. A project with no folder gets a button to its settings.
+- **Plan**: "Plan with agent…" opens the dialog of the goal. Then the step shows the state of the plan: "Show the agent", "Review the draft" or "Open the plan". The page of a draft has one line of help while the guide is open.
+- **End**: "You are ready" shows the board, "Waiting for me" and "To review".
+- **Open it again**: "Getting started" in the command palette, or the button in the dialog Keyboard shortcuts. It uses the project of the board, else the newest project.
 
 ## Narrow window
 

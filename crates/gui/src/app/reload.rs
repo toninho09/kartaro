@@ -160,7 +160,7 @@ impl KartaroApp {
                 self.svc.count_tasks(None, &query).or_log("read.count_tasks")
             }
             Some(Scope::Review) => self.svc.count_tasks(None, "status:review").or_log("read.count_tasks"),
-            None | Some(Scope::Inbox | Scope::Agents) => None,
+            None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => None,
         }
     }
 
@@ -245,12 +245,14 @@ impl KartaroApp {
             Some(Scope::Review) => Some(Scope::Review),
             Some(Scope::MyTasks) => Some(Scope::MyTasks),
             Some(Scope::Agents) => Some(Scope::Agents),
+            Some(Scope::Guide) => Some(Scope::Guide),
             Some(Scope::View(i)) if i < self.config.gui.views.len() => Some(Scope::View(i)),
             _ => self.projects.first().map(|p| Scope::Project(p.id)),
         };
         self.scope = scope;
         self.reload_agents();
         self.reload_plans();
+        self.reload_guide();
         self.reload_talks(cx);
         self.reload_schedules();
         self.check_alerts();
@@ -305,7 +307,7 @@ impl KartaroApp {
         };
         self.review_total = self.svc.count_tasks(None, "status:review").or_log("read.count_tasks").unwrap_or_default();
         self.filter_total = match scope {
-            None | Some(Scope::Agents) => 0,
+            None | Some(Scope::Agents | Scope::Guide) => 0,
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").or_log("read.count_tasks").unwrap_or(0),
             Some(Scope::Inbox) => self.inbox_count,
             Some(Scope::Review) => self.review_total,
@@ -356,7 +358,7 @@ impl KartaroApp {
         let query = self.search.read(cx).value().to_string();
         let tasks = match self.scope {
             // The feed is not a board. It has no columns.
-            None | Some(Scope::Inbox | Scope::Agents) => Ok(Vec::new()),
+            None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
             Some(Scope::Review) => self.svc.list_tasks(None, &format!("status:review {query}"), None),
             Some(Scope::MyTasks | Scope::View(_)) => match self.cross_query() {

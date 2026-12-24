@@ -62,7 +62,7 @@ impl KartaroApp {
         self.columns[self.cursor.0].get(self.cursor.1)
     }
 
-    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `review`, `my-tasks`, `agents` or `view:<name>` (G-39, G-85).
+    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `review`, `my-tasks`, `agents`, `guide` or `view:<name>` (G-39, G-85).
     pub(super) fn last_view(&self) -> String {
         match self.scope {
             Some(Scope::Project(id)) => match self.projects.iter().find(|p| p.id == id) {
@@ -73,6 +73,7 @@ impl KartaroApp {
             Some(Scope::Review) => "review".to_string(),
             Some(Scope::MyTasks) => "my-tasks".to_string(),
             Some(Scope::Agents) => "agents".to_string(),
+            Some(Scope::Guide) => "guide".to_string(),
             Some(Scope::View(i)) => {
                 self.config.gui.views.get(i).map(|v| format!("view:{}", v.name)).unwrap_or_default()
             }
@@ -87,6 +88,7 @@ impl KartaroApp {
             "review" => self.scope = Some(Scope::Review),
             "my-tasks" => self.scope = Some(Scope::MyTasks),
             "agents" => self.scope = Some(Scope::Agents),
+            "guide" if self.guide_active() => self.scope = Some(Scope::Guide),
             other => {
                 if let Some(key) = other.strip_prefix("project:")
                     && let Some(id) = self.projects.iter().find(|p| p.key == key).map(|p| p.id)

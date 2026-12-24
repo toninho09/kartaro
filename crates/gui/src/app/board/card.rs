@@ -36,7 +36,7 @@ pub(in crate::app) fn progress_text(t: &Task) -> Option<String> {
 }
 
 /// The number of a step of the empty state (G-45).
-pub(super) fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + use<> {
+pub(in crate::app) fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + use<> {
     let accent = theme::hex(theme::ACCENT);
     div()
         .size(px(24.))
@@ -55,7 +55,7 @@ pub(super) fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + use<> {
 }
 
 /// A large icon on a gradient of the accent color, in two rings, for the empty states (G-78).
-pub(super) fn hero_icon(icon: Icon) -> impl IntoElement {
+pub(in crate::app) fn hero_icon(icon: Icon) -> impl IntoElement {
     let accent = theme::hex(theme::ACCENT);
     let ring = |size: f32, alpha: f32| {
         div()

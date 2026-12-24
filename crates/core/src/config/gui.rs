@@ -273,6 +273,9 @@ pub struct GuiConfig {
     /// Close the terminal of a workflow run when its work is done (G-140).
     #[serde(default = "default_true")]
     pub close_finished_terminals: bool,
+    /// The guide "Getting started" is in the sidebar (G-155). `None` = the user never saw it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide_open: Option<bool>,
 }
 
 /// The limits and the step of the interface zoom, in percent (G-98).
@@ -338,6 +341,7 @@ impl Default for GuiConfig {
             code_font_size: default_code_font_size(),
             terminal_idle_s: default_terminal_idle_s(),
             close_finished_terminals: true,
+            guide_open: None,
         }
     }
 }

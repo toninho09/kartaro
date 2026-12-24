@@ -183,8 +183,8 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 An agent can work in a conversation through the Agent Client Protocol (P-80). `crates/core/src/acp.rs` is the client, `service_acp.rs` has the writes, `dispatch/acp.rs` is the process.
 
-- A stage has a mode: default, terminal, conversation or headless. The default is the one of the agent in `config.toml`: a terminal, or a conversation when "Use ACP" is on. "Use ACP" is off by default. A saved stage with `headless` stays headless.
-- A schedule can use default, conversation or headless. The default is a conversation only when "Use ACP" is on for the agent, else headless.
+- A stage has a mode: default, terminal, conversation or headless. The default is the one of the agent in `config.toml`: a conversation when "Use ACP" is on, else a terminal. "Use ACP" is on by default (P-88). The default is a terminal when the ACP program is not on the `PATH`, when Kartaro knows no ACP command for the agent, or when the choice has a profile. A saved stage with `headless` stays headless.
+- A schedule can use default, conversation or headless. The default is a conversation in the same cases as for a stage, else headless.
 - A Kartaro process is the client of the agent, not the board. `kartaro work` starts these runs too. A question then waits until a human opens the board.
 - When a turn ends and the card is not complete, the run waits for a message. A schedule ends with its first turn.
 - When the card is complete, the process ends after 30 s with no turn.

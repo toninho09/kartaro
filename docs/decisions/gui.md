@@ -1000,3 +1000,17 @@
 - **Decision**: The page Notifications selects the statuses (`notify_statuses`) and the kinds of the notifications. `waiting_statuses` is only for the Dock badge, the menu bar and the tray icon. New kinds: plan complete, agents with no work, schedule finished, planning failed, budget of the day, usage limit and cards in conflict. All the kinds are on at the start. The file saves the kinds that are off.
 - **Reason**: Request of the human (2026-12-23). The human wants to select the notifications and to follow the work without the board.
 - **Consequence**: An old `config.toml` copies `waiting_statuses` one time. "Plan complete" also shows when the human moves the last card, because it is a milestone. "Agents have no work" waits 30 s, because the dispatcher needs time between two cards. An automatic project makes no sound for a card in Review, also when the notifications are off.
+
+## G-155 — The guide "Getting started"
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: A page in place of the board takes a new user through three steps: connect an agent, create a project and make the first plan. It opens by itself only with no project. It stays until "Skip the guide" or "Finish", and the palette and the help open it again. This changes the steps of G-45 and G-141.
+- **Reason**: Request of the human (2026-12-23). The empty board went away with the first project, before the first plan.
+- **Consequence**: The guide ends when the cards of a plan exist. It does not test the sign-in of the agent, because a test uses tokens. `[gui] guide_open` saves the choice.
+
+## G-156 — "Run agent" shows the connected agents
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: In Settings → Agents → "Run agent", only the connected agents and the custom agent have a check at the start. The choice of the user is stronger: `hidden_agents` and `shown_agents` save it. A saved default agent stays. This changes the default of G-104.
+- **Reason**: Request of the human (2026-12-23). An agent that is not connected has no tools of the board.
+- **Consequence**: An installed agent that is not connected goes away from the menus until "Connect" or a check. A workflow rule that uses it continues to use it.

@@ -98,7 +98,7 @@ make docs-shots ONLY="board task-dark"  # board in the two themes, task only in 
 ```
 
 The names are `board`, `task`, `code`, `settings`, `waiting`, `review` (the list To review), `group` (swimlanes by priority), `filter` (the
-filter chips), `select` (the selection bar), `quick-add`, `help` (the shortcuts), `my-tasks`, `palette`, `activity`
+filter chips), `select` (the selection bar), `quick-add`, `help` (the shortcuts), `guide` (Getting started), `my-tasks`, `palette`, `activity`
 and `code-image` (an image of a code round large).
 
 The names of the team are `team-board` (a project with plans and a workflow at work), `agents` (the view Agents),

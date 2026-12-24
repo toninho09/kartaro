@@ -566,3 +566,10 @@
 - **Decision**: When the merge of a card also has other cards of its plan (P-73), Kartaro refuses the revert. This changes P-77.
 - **Reason**: Decision of the human (2026-12-23). The cards have one merge commit. The revert of one card removed the code of all the cards, but the other cards stayed in `done`.
 - **Consequence**: The human reverts such a merge with git and moves the cards by hand. A plan whose merge has only one card can still revert.
+
+## P-88 — ACP is the default
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: "Use ACP" is on for each agent until the user turns it off. An agent whose ACP program is not on the `PATH`, and a choice with a profile, open in a terminal. This changes the default of P-80.
+- **Reason**: Request of the human (2026-12-23). Claude Code, Codex and Pi need an adapter from npm. Without the fallback, the first plan of a new user fails.
+- **Consequence**: The old `config.toml` saved only `acp = true`, so an agent with ACP off in it is now on. The file now has only `acp = false`. A schedule with the default mode also uses a conversation. The terminal and headless commands of the user apply only in these modes.

@@ -126,3 +126,4 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.
 - "Send to author" and "Send to reviewer" in the card menu (2026-12-23, G-145).
 - Selection of the notifications and seven new kinds (2026-12-23, G-154): `crates/gui/src/app/alerts.rs`, Settings → Notifications.
+- Guide "Getting started" (2026-12-23, G-155): the agent, the project and the first plan, in `crates/gui/src/app/guide.rs`.
