@@ -56,6 +56,32 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 
 The job `windows` of the CI runs `make check` and gives a debug `kartaro.exe` as an artifact (A-28). To test the GUI from Linux, use the VM in [windows-vm.md](windows-vm.md).
 
+## Make a release
+
+A push of a `v*` tag publishes the release. Do these steps for each version:
+
+1. On the branch of the version, change `version` in `Cargo.toml`. `make build` then updates `Cargo.lock`. Run `make check` and commit the two files.
+2. Push the branch and open a pull request to `main` with the title `Kartaro <version>`. Wait for the workflow `check`.
+3. Test the build of the release on the branch. This run publishes nothing. It keeps its files as artifacts for 14 days:
+
+   ```sh
+   gh workflow run release.yml --ref <branch>
+   gh run list --workflow release.yml -L 1
+   ```
+
+   This step is necessary when the branch changes `release.yml`, `packaging/`, `scripts/package-linux.sh`, the toolchain or the dependencies. For other changes it is optional, because the run of the tag does the same build and publishes only when all the builds pass.
+4. Merge the pull request. If `landingpage/` changed, the merge also publishes the page, so do the next step immediately.
+5. Put the tag on the commit of the merge. The tag must agree with the version in `Cargo.toml`, else the build fails:
+
+   ```sh
+   git switch main && git pull
+   git tag -a v<version> -m "Kartaro <version>"
+   git push origin v<version>
+   ```
+
+6. When the run ends, look at the files in [Releases](https://github.com/toninho09/kartaro/releases): macOS, Linux, the AppImage, the `.zip` and the installer of Windows, the `.sha256` files and the `PKGBUILD`.
+7. Update Homebrew (T-16): in `toninho09/homebrew-tap`, open a pull request that changes `url` and `sha256` in `Formula/kartaro.rb`. The value is in the `.sha256` file of the macOS archive.
+
 ## Linux packages
 
 `scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.
