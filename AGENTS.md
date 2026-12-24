@@ -68,6 +68,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/gui_client.rs` | One request to the GUI socket. |
 | `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The conversations with an agent through ACP. `crates/gui/src/app/conversation/` is their view. |
 | `crates/core/src/merge.rs`, `service_merge.rs`, `service_revert.rs` | Merge of the branch of a card and its revert. `revert.rs` has the git code of the revert. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
+| `crates/core/src/service_approval.rs`, `crates/gui/src/app/autonomy.rs` | The automatic approval of cards and plans. The choice of the autonomy of a project. |
 | `crates/core/src/service_digest.rs`, `crates/gui/src/app/away.rs` | "While you were away". |
 | `<file>/tests.rs`, `crates/*/tests/` | Unit tests of a file with many tests (else they are at its end), integration tests. |
 | `docs/` | Documentation. `gui.md` and `business-rules.md` are indexes of the files in `docs/gui/` and `docs/business-rules/`. `docs/pending.md` lists open work. |

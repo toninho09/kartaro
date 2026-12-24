@@ -91,7 +91,7 @@ impl PromptKind {
                  problems that you confirmed in the code. Then call review_task. Use changes only when \
                  something must change before the merge: it moves the task back to todo for the author when \
                  the project permits it, else the task stays in review for the human. If nothing must change, \
-                 use approve. Do not move the task with update_task. In the comment, give the file, the line, \
+                 use approve: in some projects it merges the code with no look of a human. Do not move the task with update_task. In the comment, give the file, the line, \
                  the problem and the fix of each point, the most important first, and mark the optional ones.\n\n\
                  {project_instructions}"
             }

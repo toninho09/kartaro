@@ -581,6 +581,25 @@ CREATE INDEX acp_requests_open ON acp_requests(session_id) WHERE state <> 'done'
     r#"
 ALTER TABLE plans ADD COLUMN archived_at INTEGER;
 "#,
+    // 51: the automatic approval (P-84). `runs.auto_approve` = the approval of this review waits for its
+    // merge. `merge_queue.approved_by` is the reviewer agent, and empty for the human.
+    // `plans.auto_merge` = the plan merges when its cards are finished.
+    r#"
+ALTER TABLE runs ADD COLUMN auto_approve INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE merge_queue ADD COLUMN approved_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN auto_merge TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN auto_fixes INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE plan_merges (
+    plan_id INTEGER PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
+    target TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    branch_commit TEXT NOT NULL,
+    approved_by TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+"#,
 ];
 
 /// The version of the schema that this program writes.

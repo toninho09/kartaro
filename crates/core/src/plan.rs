@@ -198,6 +198,8 @@ pub struct PlanProgress {
     pub spent: crate::Spent,
     /// The branch of the plan, when the human can merge it and did not do it yet (P-73).
     pub merge: Option<crate::CardBranch>,
+    /// Why the automatic merge of the plan stopped (P-84). Empty = it did not stop.
+    pub merge_stopped: String,
 }
 
 impl PlanProgress {

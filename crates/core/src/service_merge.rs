@@ -140,7 +140,7 @@ fn insert_merge(
     Ok(())
 }
 
-fn save_prefs(tx: &Transaction, project_id: i64, merged: &Merged) -> Result<(), Error> {
+pub(super) fn save_prefs(tx: &Transaction, project_id: i64, merged: &Merged) -> Result<(), Error> {
     let prefs = MergePrefs { target: merged.target.clone(), kind: merged.kind };
     let prefs = serde_json::to_string(&prefs).map_err(|e| Error::Invalid(e.to_string()))?;
     tx.execute("UPDATE projects SET merge_prefs = ?1 WHERE id = ?2", params![prefs, project_id])?;
@@ -225,6 +225,15 @@ impl Service {
         Ok((check, passed.optional()?))
     }
 
+    /// The last commit of the last code round: the code that the reviewer read. `None`: no such round.
+    pub(super) fn round_commit(&self, filter: &str, id: i64) -> Result<Option<String>, Error> {
+        let sql = format!(
+            "SELECT c.sha FROM code_commits c WHERE c.round_id = (SELECT MAX(x.id) FROM code_rounds x \
+             JOIN tasks t ON t.id = x.task_id WHERE {filter}) ORDER BY c.ord DESC LIMIT 1"
+        );
+        Ok(self.conn.query_row(&sql, [id], |r| r.get(0)).optional()?)
+    }
+
     /// The last choice of the project in the merge dialog.
     pub fn merge_prefs(&self, key: &str) -> Result<MergePrefs, Error> {
         let id = find_project(&self.conn, key)?.id;
@@ -243,14 +252,24 @@ impl Service {
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot merge a card".into()));
         }
+        self.finish_approved_merge(actor, reference, merged, delete_branch)
+    }
+
+    /// `finish_merge` for the merge queue: `actor` approved the card, and can be the reviewer (P-84).
+    pub(crate) fn finish_approved_merge(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        merged: &Merged,
+        delete_branch: bool,
+    ) -> Result<Task, Error> {
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
         check_merge(&tx, &task)?;
         let ts = now();
         insert_merge(&tx, task.id, actor, merged, delete_branch, ts)?;
         save_prefs(&tx, task.project_id, merged)?;
-        let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };
-        let task = update_task_tx(&tx, actor, reference, up)?;
+        let task = service_workflow::move_by_workflow(&tx, &task, Status::Done, actor)?;
         tx.execute("DELETE FROM merge_queue WHERE task_id = ?1", [task.id])?;
         tx.commit()?;
         Ok(task)
@@ -267,6 +286,17 @@ impl Service {
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot merge a plan".into()));
         }
+        self.finish_approved_plan_merge(actor, plan_id, merged, delete_branch)
+    }
+
+    /// `finish_plan_merge` for the merge queue (P-84).
+    pub(crate) fn finish_approved_plan_merge(
+        &mut self,
+        actor: &Actor,
+        plan_id: i64,
+        merged: &Merged,
+        delete_branch: bool,
+    ) -> Result<(), Error> {
         let tx = self.write()?;
         check_plan_merge(&tx, plan_id)?;
         let ts = now();
@@ -284,6 +314,8 @@ impl Service {
         if let Some((_, project_id)) = cards.first() {
             save_prefs(&tx, *project_id, merged)?;
         }
+        tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [plan_id])?;
+        tx.execute("UPDATE plans SET auto_merge = '', auto_fixes = 0 WHERE id = ?1", [plan_id])?;
         tx.commit()?;
         Ok(())
     }

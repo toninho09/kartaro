@@ -4,6 +4,7 @@ Index: [business-rules.md](../business-rules.md).
 
 ## 8. Projects
 
+- `create_project_with` creates a project with its link and its autonomy (P-84, rule 19) in one transaction. An error creates nothing.
 - An archived project is not in `list_projects` (Service and MCP) and not in the sidebar. Its tasks stay in the database.
 - `next_task` and task lists without a project ignore the tasks of archived projects. A list of the project itself (`list_tasks` with its project) still returns its tasks.
 - `resolve_project` still returns an archived project.

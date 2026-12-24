@@ -307,6 +307,7 @@ mod tests {
             },
             working,
             reason: reason.into(),
+            approved_by: String::new(),
         };
         let queue = [q(1, "api", true, ""), q(2, "web", false, ""), q(3, "api", false, "x"), q(4, "api", false, "")];
         let text: Vec<_> = queue.iter().map(|q| queue_text(&queue, q)).collect();

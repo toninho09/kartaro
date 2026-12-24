@@ -210,10 +210,15 @@ Set a check command to stop code that fails your checks: `kartaro project check 
 
 ### Start the agents from the board
 
-A workflow starts an agent when a card moves. You write the cards and approve the result.
+A workflow starts an agent when a card moves. You write the cards and approve the result, or let the reviewer approve it.
 
 1. Right click the project → "Settings…" → "Workflow".
-   "Use recommended setup" turns on an author, a reviewer and worktrees with one click. The next steps are for your own setup.
+   Select how the agents work. You select it too when you create the project:
+   - **Off**: no agent starts by itself.
+   - **Assisted**: agents write and review the code, and you approve each card.
+   - **Automatic**: agents write, review, approve and merge. Kartaro does not push. Set a check command and a budget first. A card that cannot continue stops and notifies you.
+
+   The next steps are for your own setup.
 2. The diagram shows each agent in the column that starts it. Click "Author", select the agent and where it runs, then turn on its switch. If cards are ready, Kartaro shows how many agents start and asks you first.
 3. Turn on "Changes" to start the author again after "Request changes".
 4. Turn on "Reviewer" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Review rounds" to 1 or more.

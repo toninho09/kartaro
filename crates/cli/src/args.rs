@@ -226,6 +226,16 @@ pub(super) enum ProjectCmd {
         /// Do not link the current directory.
         #[arg(long)]
         no_link: bool,
+        /// How much the agents do: off, assisted (you approve) or auto (the reviewer approves and
+        /// Kartaro merges).
+        #[arg(long, default_value = "off", value_parser = Autonomy::parse)]
+        autonomy: Autonomy,
+    },
+    /// Change how much the agents do: off, assisted or auto.
+    Autonomy {
+        key: String,
+        #[arg(value_parser = Autonomy::parse)]
+        mode: Autonomy,
     },
     /// Link the current repo (or a remote URL) to a project.
     Link { key: String, remote: Option<String> },

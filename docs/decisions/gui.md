@@ -979,3 +979,10 @@
 - **Decision**: The list of the tab "Plans" has the field "Search plans…". The rule is `PlanProgress::matches`. It searches the plans of the open project, also the archived ones. Discarded plans and approved plans with no card stay hidden.
 - **Reason**: Request of the human (2026-12-23). The human wants to find old plans.
 - **Consequence**: There is no search in all the projects, no filter syntax and no shortcut.
+
+## G-152 — The choice of the autonomy
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: "New project" has three cards for the autonomy (P-84). None is selected, and the project needs one. "Automatic" shows its risks and a checkbox for "Skip permissions", off at the start. The page Workflow has the same cards in place of "Use recommended setup". An automatic project gives no notification for a card in Review, only for a card that stops.
+- **Reason**: Decision of the human (2026-12-23). The agents cost money and can merge code, so the choice must be clear. "Skip permissions" applies to all the projects, so it needs its own click.
+- **Consequence**: Each new project in the GUI needs one more click.

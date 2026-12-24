@@ -13,12 +13,14 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{
-    Actor, AgentChoice, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow, merge,
+    Actor, AgentChoice, Autonomy, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow,
+    merge,
 };
 
 use super::budget::Limit;
 use super::workflow_flow::{stage_icon, stage_name};
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
+use crate::app::autonomy::{autonomy_cards, autonomy_name};
 use crate::app::merge::option_menu;
 use crate::app::{AgentMenu, AgentPicked, AgentPicker, KartaroApp};
 use crate::theme;
@@ -47,8 +49,8 @@ pub(in crate::app) struct WorkflowForm {
     pub(super) limits: [Entity<InputState>; 5],
     /// The rule to turn on and the number of its cards. The user must confirm it.
     confirm: Option<(RuleKind, usize)>,
-    /// The cards that start with the recommended setup (P-75). The user must confirm it.
-    setup: Option<usize>,
+    /// The preset and the number of cards that it starts (P-84). The user must confirm it.
+    setup: Option<(Autonomy, usize)>,
 }
 
 impl WorkflowForm {
@@ -189,75 +191,81 @@ impl KartaroApp {
         self.change_workflow(|wf| wf.rule_mut(kind).enabled = on, cx);
     }
 
-    /// The saved workflow with the recommended setup (P-75).
-    fn recommended(&self, wf: Workflow) -> Workflow {
-        let author = self.config.resolve(wf.work.choice.clone(), RunMode::Kartaro).agent;
-        let installed: Vec<String> = self.config.run_agents().into_iter().map(|(bin, _)| bin).collect();
-        wf.recommended(&author, &installed)
-    }
-
-    /// "Use recommended setup". When cards are ready, the user confirms first.
-    fn use_recommended(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
-        let count = [RuleKind::Work, RuleKind::Review]
+    /// Selects a preset (P-84). When cards are ready, the user confirms first.
+    fn pick_autonomy(&mut self, mode: Autonomy, _: &mut Window, cx: &mut Context<Self>) {
+        self.workflow_form.confirm = None;
+        self.workflow_form.setup = None;
+        let Some(p) = self.edited_project() else { return };
+        let (key, saved) = (p.key.clone(), &self.workflow_form.saved);
+        if saved.autonomy(p.agents_can_finish) == Some(mode) {
+            return cx.notify();
+        }
+        // A stage that is on started its cards already.
+        let count = RuleKind::ALL
             .into_iter()
+            .filter(|kind| mode != Autonomy::Off && !saved.rule(*kind).enabled)
             .try_fold(0, |sum, kind| self.svc.count_rule_cards(&key, kind).map(|n| sum + n));
         match count {
-            Ok(0) => self.save_recommended(cx),
+            Ok(0) => self.save_autonomy(mode, cx),
             Ok(count) => {
-                self.workflow_form.setup = Some(count);
+                self.workflow_form.setup = Some((mode, count));
                 cx.notify();
             }
             Err(e) => self.error(e.to_string(), cx),
         }
     }
 
-    fn save_recommended(&mut self, cx: &mut Context<Self>) {
+    fn save_autonomy(&mut self, mode: Autonomy, cx: &mut Context<Self>) {
         self.workflow_form.setup = None;
-        self.workflow_form.confirm = None;
-        let new = self.recommended(self.workflow_form.saved.clone());
-        if self.change_workflow(|wf| *wf = new, cx) {
-            self.notice("The author and the reviewer are on", cx);
+        let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
+        let setup = self.config.autonomy_setup(mode, &self.workflow_form.saved.work.choice);
+        if self.write(cx, |svc| svc.set_autonomy(&Actor::Human, &key, &setup)) {
+            self.notice(format!("Autonomy: {}", autonomy_name(mode)), cx);
         }
+        self.reload_workflow();
+        cx.notify();
     }
 
-    /// The offer of the recommended setup, while no stage is on. Worktrees need a git repository.
-    fn setup_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The presets, the question before agents start, and the note about the permissions.
+    fn autonomy_group(&self, agents_can_finish: bool, cx: &mut Context<Self>) -> AnyElement {
         let form = &self.workflow_form;
-        let on = RuleKind::ALL.into_iter().any(|kind| form.saved.rule(kind).enabled);
-        if on || form.branches.is_empty() || self.config.run_agents().is_empty() {
-            return None;
-        }
-        let accent = theme::hex(theme::ACCENT);
-        if let Some(count) = form.setup {
+        let current = form.saved.autonomy(agents_can_finish);
+        let text = match current {
+            None => "Custom: you changed the settings below. A preset keeps your agents, prompts and budgets.",
+            Some(_) => "A preset changes the settings below. It keeps your agents, prompts and budgets.",
+        };
+        let mut group =
+            v_flex().gap_2().child(autonomy_cards(current, false, Self::pick_autonomy, cx)).child(hint(text, cx));
+        if let Some((mode, count)) = form.setup {
+            let confirm = Button::new("setup-confirm").label("Turn on").primary().small();
+            let cancel = Button::new("setup-cancel").label("Cancel").ghost().small();
             let buttons = h_flex()
                 .gap_2()
-                .child(
-                    Button::new("setup-confirm")
-                        .label("Turn on")
-                        .primary()
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.save_recommended(cx))),
-                )
-                .child(Button::new("setup-cancel").label("Cancel").ghost().small().on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.workflow_form.setup = None;
-                        cx.notify();
-                    },
-                )));
-            return Some(banner(Icon::new(Lucide::Rocket), ready_text(count), buttons, accent));
+                .child(confirm.on_click(cx.listener(move |this, _, _, cx| this.save_autonomy(mode, cx))))
+                .child(cancel.on_click(cx.listener(|this, _, _, cx| {
+                    this.workflow_form.setup = None;
+                    cx.notify();
+                })));
+            let accent = theme::hex(theme::ACCENT);
+            group = group.child(banner(Icon::new(Lucide::Rocket), ready_text(count), buttons, accent));
         }
-        let new = self.recommended(form.saved.clone());
-        let name =
-            |choice: &AgentChoice| self.agent_label(&self.config.resolve(choice.clone(), RunMode::Kartaro).agent);
-        let text = format!(
-            "{} writes the code and {} reviews it. Each card has its own worktree. You approve the result.",
-            name(&new.work.choice),
-            name(&new.review.choice)
-        );
-        let button = Button::new("setup-recommended").label("Use recommended setup").primary().small();
-        let button = button.on_click(cx.listener(|this, _, _, cx| this.use_recommended(cx)));
-        Some(banner(Icon::new(Lucide::Rocket), text, button, accent))
+        if current == Some(Autonomy::Automatic) {
+            let (can, cannot) = self.asking_agents(&form.saved);
+            if !can.is_empty() || !cannot.is_empty() {
+                let names = self.agent_names(&[can.clone(), cannot].concat());
+                let text = format!("{names} can stop to ask for permissions, and the card then waits for you.");
+                let button = (!can.is_empty()).then(|| {
+                    let label = format!("Skip permissions of {}", self.agent_names(&can));
+                    let button = Button::new("autonomy-skip").label(label).outline().small();
+                    button
+                        .tooltip("They run all commands with no question, in all the projects")
+                        .on_click(cx.listener(move |this, _, _, cx| this.skip_permissions_of(&can, cx)))
+                });
+                let buttons = h_flex().children(button);
+                group = group.child(banner(IconName::TriangleAlert.into(), text, buttons, theme::question_color()));
+            }
+        }
+        group.into_any_element()
     }
 
     /// The note of a headless stage. Kartaro can propose a command for some CLIs (P-75). An agent that
@@ -451,9 +459,7 @@ impl KartaroApp {
             RuleKind::Changes => {
                 "Starts when a card goes from Review back to Todo. Reads the comments and changes the code."
             }
-            RuleKind::Review => {
-                "Starts when a card goes to Review. Reads the code and writes a comment. You approve the card."
-            }
+            RuleKind::Review => "Starts when a card goes to Review. Reads the code and writes a comment.",
         };
         let mut items = Vec::new();
 
@@ -467,6 +473,18 @@ impl KartaroApp {
             let text = "The agent that did the work gets the changes. Kartaro closes its terminal first. \
                         Without a conversation to continue, the agent of Author starts a new one.";
             items.push(setting_row("Continue the conversation", Some(text), switch, cx));
+        }
+
+        if kind == RuleKind::Review {
+            let switch = Switch::new("auto-approve").checked(self.workflow_form.saved.auto_approve).on_click(
+                cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.change_workflow(|wf| wf.auto_approve = on, cx);
+                }),
+            );
+            let text = "When the reviewer approves, Kartaro merges the card into the base branch and moves it to Done. \
+                        It does not push. Off: you approve.";
+            items.push(setting_row("Approve automatically", Some(text), switch, cx));
         }
 
         if kind == RuleKind::Work {
@@ -639,7 +657,7 @@ impl KartaroApp {
                 "Worktrees",
                 Lucide::GitBranch,
                 Concurrency::Worktree,
-                "Each card has its own folder and branch. You merge it when you approve.",
+                "Each card has its own folder and branch. It merges when the card is approved.",
             ),
         ];
         h_flex()
@@ -732,7 +750,7 @@ impl KartaroApp {
                 theme::question_color(),
             ));
         }
-        groups.extend(self.setup_banner(cx));
+        groups.push(self.autonomy_group(p.agents_can_finish, cx));
         groups.push(self.flow_diagram(&p.key, cx));
         groups.push(self.stage_panel(cx));
         groups.push(self.routes_group(cx));

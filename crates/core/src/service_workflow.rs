@@ -55,6 +55,43 @@ pub(super) fn load_workflow(conn: &Connection, project_id: i64) -> Result<Workfl
     serde_json::from_str(&text).map_err(|e| Error::Invalid(format!("the saved workflow is not valid: {e}")))
 }
 
+fn save_workflow(tx: &Transaction, project_id: i64, mut wf: Workflow) -> Result<(), Error> {
+    let old = load_workflow(tx, project_id)?;
+    wf.review_since = if wf.review.enabled && !old.review.enabled { now() } else { old.review_since };
+    let text = serde_json::to_string(&wf).map_err(|e| Error::Invalid(e.to_string()))?;
+    tx.execute("UPDATE projects SET workflow = ?1 WHERE id = ?2", params![text, project_id])?;
+    record(tx, "project.workflow", project_id, None)
+}
+
+/// Moves a card for its reviewer. The reviewer is not the owner, so the rules of an agent move do not
+/// apply (`check_agent_move`). The limits of the card do not start again, as after a move by the human.
+pub(super) fn move_by_workflow(tx: &Transaction, task: &Task, to: Status, actor: &Actor) -> Result<Task, Error> {
+    let ts = now();
+    let owner = if to == Status::Todo { None } else { task.owner.as_deref() };
+    tx.execute(
+        "UPDATE tasks SET status = ?1, owner = ?2, lease_at = CASE WHEN ?2 IS NULL THEN NULL ELSE lease_at END, \
+         position = ?3, status_at = ?4, updated_at = ?4 WHERE id = ?5",
+        params![to.as_str(), owner, next_position(tx, task.project_id, to)?, ts, task.id],
+    )?;
+    record(tx, "task.moved", task.project_id, Some(task.id))?;
+    record_change(tx, task.id, "status", task.status.as_str(), to.as_str(), actor, ts)?;
+    if task.owner.as_deref() != owner {
+        record_change(tx, task.id, "owner", &owner_text(task.owner.as_deref()), &owner_text(owner), actor, ts)?;
+    }
+    load_task(tx, task.id)
+}
+
+/// Saves the preset of `setup`. With agents that work by themselves, an author must not finish its own
+/// card: that skips the review.
+pub(super) fn apply_autonomy(tx: &Transaction, project_id: i64, setup: &AutonomySetup, git: bool) -> Result<(), Error> {
+    save_workflow(tx, project_id, load_workflow(tx, project_id)?.with_autonomy(setup, git))?;
+    if setup.mode != Autonomy::Off {
+        tx.execute("UPDATE projects SET agents_can_finish = 0 WHERE id = ?1", [project_id])?;
+        record(tx, "project.updated", project_id, None)?;
+    }
+    Ok(())
+}
+
 /// The ID of the last status change of the task and the status before it.
 fn last_entry(conn: &Connection, task_id: i64) -> Result<(i64, Option<String>), Error> {
     Ok(conn
@@ -196,11 +233,11 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             None
         };
         // An obstacle of the card itself (P-70), also when an earlier reason hides it in `blocked`.
+        let at_limit = (resume.is_none() && count >= wf.max_runs) || card_budget.is_some();
         let held = (author && task.waiting && task.status == Status::Todo)
-            || (resume.is_none() && count >= wf.max_runs)
+            || at_limit
             || (kind == RuleKind::Review && queued.contains(&task.id))
-            || plan_busy.is_some()
-            || card_budget.is_some();
+            || plan_busy.is_some();
         let order = (task.effective_priority(), 2 - RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
         found.push((
             order,
@@ -218,6 +255,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
                 from: kept,
                 blocked,
                 held,
+                at_limit,
             },
         ));
     }
@@ -500,13 +538,29 @@ impl Service {
         wf.base_branch = wf.base_branch.trim().into();
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
-        let old = load_workflow(&tx, p.id)?;
-        wf.review_since = if wf.review.enabled && !old.review.enabled { now() } else { old.review_since };
-        let text = serde_json::to_string(&wf).map_err(|e| Error::Invalid(e.to_string()))?;
-        tx.execute("UPDATE projects SET workflow = ?1 WHERE id = ?2", params![text, p.id])?;
-        record(&tx, "project.workflow", p.id, None)?;
+        save_workflow(&tx, p.id, wf)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Applies a preset to a project (P-84). Only a human can do it.
+    pub fn set_autonomy(&mut self, actor: &Actor, key: &str, setup: &AutonomySetup) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot change the workflow".into()));
+        }
+        let git = service_project::has_git(self.repo_path(key)?.as_deref());
+        let tx = self.write()?;
+        let id = find_project(&tx, key)?.id;
+        apply_autonomy(&tx, id, setup, git)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The preset that the project has. `None`: the human changed its values.
+    pub fn autonomy(&self, key: &str) -> Result<Option<Autonomy>, Error> {
+        let project = find_project(&self.conn, key)?;
+        Ok(load_workflow(&self.conn, project.id)?.autonomy(project.agents_can_finish))
     }
 
     /// The runs of a task, newest first.
@@ -907,19 +961,11 @@ impl Service {
         }
         if verdict == Verdict::Changes && wf.changes.enabled && used < wf.review_rounds {
             // The reviewer is not the owner. The move to `todo` clears the owner for all actors.
-            let ts = now();
-            let position = next_position(&tx, task.project_id, Status::Todo)?;
-            tx.execute(
-                "UPDATE tasks SET status = 'todo', owner = NULL, lease_at = NULL, position = ?1, status_at = ?2, \
-                 updated_at = ?2 WHERE id = ?3",
-                params![position, ts, task.id],
-            )?;
-            record(&tx, "task.moved", task.project_id, Some(task.id))?;
-            record_change(&tx, task.id, "status", task.status.as_str(), Status::Todo.as_str(), actor, ts)?;
-            if task.owner.is_some() {
-                record_change(&tx, task.id, "owner", &owner_text(task.owner.as_deref()), &owner_text(None), actor, ts)?;
-            }
-            updated = load_task(&tx, task.id)?;
+            updated = move_by_workflow(&tx, &task, Status::Todo, actor)?;
+        }
+        if verdict == Verdict::Approve && wf.auto_approve {
+            // The dispatcher merges the card (P-84).
+            tx.execute("UPDATE runs SET auto_approve = 1 WHERE id = ?1", [run.id])?;
         }
         tx.commit()?;
         Ok(updated)

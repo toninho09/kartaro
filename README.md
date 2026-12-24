@@ -389,7 +389,7 @@ kartaro                            # opens the board
 
 **3. Set the team and plan**
 
-1. **Set the team.** In the board: Settings → Checkout → Workflow. Click **Use recommended setup**, or do it by hand: select "Worktrees" for the concurrency, turn on **Work** and **Review**, and select an agent for each stage (for example Claude Code for the author and Codex for the reviewer).
+1. **Set the team.** In the board: Settings → Checkout → Workflow. Click **Assisted**, or do it by hand: select "Worktrees" for the concurrency, turn on **Work** and **Review**, and select an agent for each stage (for example Claude Code for the author and Codex for the reviewer).
 2. **Plan.** Click **Plan with agent**. Write the goal: "Add Stripe payment intents to the checkout". Answer the questions of the planner, then approve the draft. The cards are in `Todo` with their dependencies.
 3. **Let the team work.** The board starts the agents. Watch the view **Agents**. When a card goes to `Awaiting human`, answer in "Waiting for me".
 4. **Review.** When a card is in `Review`, the reviewer has written its notes. Read the diff and click **Approve and merge**, or **Request changes**.

@@ -523,7 +523,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Give the verdict of your code review. Only when Kartaro started you as the reviewer. approve: the human decides next. changes: the task goes back to the author if the project permits it, else it stays in review with your comment.",
+        description = "Give the verdict of your code review. Only when Kartaro started you as the reviewer. approve: the human decides next, or Kartaro merges the task if the project is automatic. changes: the task goes back to the author if the project permits it, else it stays in review with your comment.",
         output_schema = schema_for_output::<TaskReply>()
     )]
     async fn review_task(

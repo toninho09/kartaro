@@ -1,6 +1,7 @@
 //! The projects: the list, the settings, the order and the repositories.
 
 use super::*;
+use crate::workflow::{Autonomy, AutonomySetup};
 
 pub(super) fn clean_project_key(key: &str) -> Result<String, Error> {
     let key = key.trim().to_lowercase();
@@ -21,6 +22,11 @@ pub(super) fn insert_project(tx: &Transaction, key: &str, name: &str) -> Result<
         },
     )?;
     Ok(tx.last_insert_rowid())
+}
+
+/// `true` when the project can have worktrees. A project with no folder gets its repository later.
+pub(super) fn has_git(folder: Option<&Path>) -> bool {
+    folder.is_none_or(|dir| !crate::merge::targets(dir).is_empty())
 }
 
 pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
@@ -92,14 +98,7 @@ impl Service {
 
     /// Creates a project. The key is short and used in task IDs (`api#12`).
     pub fn create_project(&mut self, key: &str, name: &str) -> Result<Project, Error> {
-        let key = clean_project_key(key)?;
-        let name = name.trim();
-        let name = if name.is_empty() { key.as_str() } else { name };
-        let tx = self.write()?;
-        let id = insert_project(&tx, &key, name)?;
-        record(&tx, "project.created", id, None)?;
-        tx.commit()?;
-        self.project(&key)
+        self.create_project_with(key, name, None, &AutonomySetup::default()).map(|(p, _)| p)
     }
 
     /// Creates a project and links a repository identity in one transaction. `path` is the local
@@ -111,27 +110,44 @@ impl Service {
         remote: &str,
         path: Option<&Path>,
     ) -> Result<(Project, String), Error> {
+        self.create_project_with(key, name, Some((remote, path)), &AutonomySetup::default())
+    }
+
+    /// Creates a project with its link and its autonomy in one transaction (P-84). Gives the project
+    /// and the identity of the link, which is empty with no link.
+    pub fn create_project_with(
+        &mut self,
+        key: &str,
+        name: &str,
+        link: Option<(&str, Option<&Path>)>,
+        setup: &AutonomySetup,
+    ) -> Result<(Project, String), Error> {
         let key = clean_project_key(key)?;
         let name = name.trim();
         let name = if name.is_empty() { key.as_str() } else { name };
-        let id = repo::normalize_remote(remote);
-        if id.is_empty() {
+        let id = link.map(|(remote, _)| repo::normalize_remote(remote)).unwrap_or_default();
+        if link.is_some() && id.is_empty() {
             return Err(Error::Invalid("the remote cannot be empty".into()));
         }
+        let git = has_git(link.and_then(|(_, path)| path));
         let tx = self.write()?;
-        let linked: Option<i64> = tx
-            .query_row("SELECT project_id FROM project_repos WHERE remote = ?1", [&id], |row| row.get(0))
-            .optional()?;
-        if linked.is_some() {
+        let linked: bool =
+            tx.query_row("SELECT EXISTS (SELECT 1 FROM project_repos WHERE remote = ?1)", [&id], |row| row.get(0))?;
+        if linked {
             return Err(Error::Forbidden(format!("{id} is already linked to another project")));
         }
         let project_id = insert_project(&tx, &key, name)?;
-        tx.execute(
-            "INSERT INTO project_repos (project_id, remote, path) VALUES (?1, ?2, ?3)",
-            params![project_id, id, path.map(|p| p.to_string_lossy().into_owned())],
-        )?;
         record(&tx, "project.created", project_id, None)?;
-        record(&tx, "project.updated", project_id, None)?;
+        if let Some((_, path)) = link {
+            tx.execute(
+                "INSERT INTO project_repos (project_id, remote, path) VALUES (?1, ?2, ?3)",
+                params![project_id, id, path.map(|p| p.to_string_lossy().into_owned())],
+            )?;
+            record(&tx, "project.updated", project_id, None)?;
+        }
+        if setup.mode != Autonomy::Off {
+            service_workflow::apply_autonomy(&tx, project_id, setup, git)?;
+        }
         let project = find_project(&tx, &key)?;
         tx.commit()?;
         Ok((project, id))

@@ -186,6 +186,53 @@ pub enum Concurrency {
     Worktree,
 }
 
+/// How much the agents do without the human (P-84). It is a preset of the workflow and is not saved:
+/// `Workflow::autonomy` finds it from the values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Autonomy {
+    /// No agent starts by itself.
+    #[default]
+    Off,
+    /// The agents write and review. The human approves.
+    Assisted,
+    /// The approval of the reviewer merges the card and moves it to `done`.
+    Automatic,
+}
+
+impl Autonomy {
+    pub const ALL: [Autonomy; 3] = [Autonomy::Off, Autonomy::Assisted, Autonomy::Automatic];
+
+    /// The value in the CLI.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Autonomy::Off => "off",
+            Autonomy::Assisted => "assisted",
+            Autonomy::Automatic => "auto",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|a| a.as_str() == s)
+            .ok_or_else(|| Error::Invalid(format!("unknown autonomy '{s}'; use off, assisted or auto")))
+    }
+}
+
+/// A preset and the installed CLIs, which give the reviewer.
+#[derive(Clone, Debug, Default)]
+pub struct AutonomySetup {
+    pub mode: Autonomy,
+    /// The CLI of the author.
+    pub author: String,
+    pub installed: Vec<String>,
+}
+
+/// The review rounds of a preset, when the project has none.
+const PRESET_ROUNDS: i64 = 3;
+/// 3 rounds use 8 runs. The others are for the merges that come back.
+const PRESET_MIN_RUNS: i64 = 12;
+
 /// The values that `Workflow::max_parallel`, `max_runs` and `review_rounds` can have.
 pub const PARALLEL_RANGE: RangeInclusive<i64> = 1..=16;
 pub const RUNS_RANGE: RangeInclusive<i64> = 1..=100;
@@ -226,6 +273,8 @@ pub struct Workflow {
     pub keep_conversation: bool,
     /// The first value of the option "same agent" of a new plan (P-72).
     pub plan_same_agent: bool,
+    /// The approval of the reviewer agent merges the card and moves it to `done` (P-84).
+    pub auto_approve: bool,
 }
 
 impl Default for Workflow {
@@ -248,25 +297,48 @@ impl Default for Workflow {
             routes: Vec::new(),
             keep_conversation: true,
             plan_same_agent: false,
+            auto_approve: false,
         }
     }
 }
 
 impl Workflow {
-    /// The recommended setup (P-75): worktrees, an author and a reviewer. `author` is the CLI of the
-    /// author. A reviewer with no agent gets another CLI of `installed`, when there is one. The other
-    /// values stay.
+    /// The preset of `setup` (P-84). It changes only the autonomy: the agents, the prompts, the budgets
+    /// and the base branch stay. `git` = the project can have worktrees.
     #[must_use]
-    pub fn recommended(mut self, author: &str, installed: &[String]) -> Self {
-        self.concurrency = Concurrency::Worktree;
-        self.work.enabled = true;
-        self.review.enabled = true;
+    pub fn with_autonomy(mut self, setup: &AutonomySetup, git: bool) -> Self {
+        let on = setup.mode != Autonomy::Off;
+        for kind in RuleKind::ALL {
+            self.rule_mut(kind).enabled = on;
+        }
+        self.auto_approve = setup.mode == Autonomy::Automatic;
+        if !on {
+            return self;
+        }
+        self.concurrency = if git { Concurrency::Worktree } else { Concurrency::Sequential };
+        if self.review_rounds == 0 {
+            self.review_rounds = PRESET_ROUNDS;
+        }
+        self.max_runs = self.max_runs.max(PRESET_MIN_RUNS);
+        // A second CLI gives a second opinion. With one CLI, the default agent does the two stages.
         if self.review.choice.agent.is_empty()
-            && let Some(other) = installed.iter().find(|bin| *bin != author)
+            && let Some(other) = setup.installed.iter().find(|bin| **bin != setup.author)
         {
             self.review.choice = AgentChoice::of(other.clone());
         }
         self
+    }
+
+    /// The preset that the values match. `None`: the human changed them ("Custom").
+    pub fn autonomy(&self, agents_can_finish: bool) -> Option<Autonomy> {
+        if !self.enabled() {
+            return Some(Autonomy::Off);
+        }
+        let all = RuleKind::ALL.into_iter().all(|k| self.rule(k).enabled);
+        if !all || self.review_rounds == 0 || agents_can_finish {
+            return None;
+        }
+        Some(if self.auto_approve { Autonomy::Automatic } else { Autonomy::Assisted })
     }
 
     pub fn rule(&self, kind: RuleKind) -> &Rule {
@@ -470,6 +542,8 @@ pub struct Candidate {
     /// The card has an obstacle of its own (P-70): it keeps its place in the start order. A limit
     /// that the project shares, as a full slot, does not set it. Only `candidates` sets this field.
     pub held: bool,
+    /// The card is at its own limit of runs or budget, so only a move by the human starts it again.
+    pub at_limit: bool,
 }
 
 impl Candidate {
@@ -488,18 +562,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_recommended_setup_keeps_the_choices_of_the_user() {
-        let bins = ["claude".to_string(), "codex".to_string()];
-        let wf = Workflow::default().recommended("claude", &bins);
-        assert!(wf.work.enabled && wf.review.enabled && !wf.changes.enabled);
-        assert_eq!((wf.concurrency, wf.work.choice.agent.as_str()), (Concurrency::Worktree, ""));
-        assert_eq!(wf.review.choice.agent, "codex");
+    fn a_preset_keeps_the_choices_of_the_user() {
+        let setup = |mode, bins: &[&str]| AutonomySetup {
+            mode,
+            author: "claude".into(),
+            installed: bins.iter().map(ToString::to_string).collect(),
+        };
+        let bins = ["claude", "codex"];
+        let wf = Workflow::default().with_autonomy(&setup(Autonomy::Automatic, &bins), true);
+        assert!(wf.work.enabled && wf.review.enabled && wf.changes.enabled && wf.auto_approve);
+        assert_eq!((wf.concurrency, wf.review_rounds, wf.max_runs), (Concurrency::Worktree, 3, 12));
+        assert_eq!((wf.work.choice.agent.as_str(), wf.review.choice.agent.as_str()), ("", "codex"));
         // One CLI does the two stages.
-        assert_eq!(Workflow::default().recommended("claude", &bins[..1]).review.choice.agent, "");
-        let mut own = Workflow { max_parallel: 4, ..Default::default() };
+        let one = Workflow::default().with_autonomy(&setup(Autonomy::Assisted, &bins[..1]), false);
+        assert_eq!((one.review.choice.agent.as_str(), one.concurrency), ("", Concurrency::Sequential));
+        let mut own = Workflow { max_parallel: 4, max_runs: 30, review_rounds: 1, day_tokens: 9, ..Default::default() };
         own.review.choice = AgentChoice::of("claude");
-        let own = own.recommended("claude", &bins);
-        assert_eq!((own.review.choice.agent.as_str(), own.max_parallel), ("claude", 4));
+        own.work.prompt = "Mine".into();
+        let own = own.with_autonomy(&setup(Autonomy::Assisted, &bins), true);
+        assert_eq!((own.review.choice.agent.as_str(), own.max_parallel, own.day_tokens), ("claude", 4, 9));
+        assert_eq!((own.work.prompt.as_str(), own.max_runs, own.review_rounds), ("Mine", 30, 1));
+        let off = own.with_autonomy(&setup(Autonomy::Off, &bins), true);
+        assert_eq!((off.enabled(), off.max_runs, off.concurrency), (false, 30, Concurrency::Worktree));
+    }
+
+    #[test]
+    fn the_values_give_the_preset() {
+        for mode in Autonomy::ALL {
+            let setup = AutonomySetup { mode, ..Default::default() };
+            let mut wf = Workflow::default().with_autonomy(&setup, true);
+            assert_eq!(wf.autonomy(false), Some(mode));
+            assert_eq!(Autonomy::parse(mode.as_str()).unwrap(), mode);
+            if mode != Autonomy::Off {
+                assert_eq!(wf.autonomy(true), None);
+                wf.changes.enabled = false;
+                assert_eq!(wf.autonomy(false), None);
+            }
+        }
+        assert!(Autonomy::parse("x").is_err());
     }
 
     #[test]

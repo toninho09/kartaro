@@ -103,6 +103,18 @@ fn add_list_move_done_comment_and_log() {
 }
 
 #[test]
+fn project_autonomy() {
+    let home = Home::new("autonomy");
+    home.ok(&["project", "add", "api", "--no-link", "--autonomy", "auto"]);
+    home.ok(&["project", "add", "web", "--no-link"]);
+    let list = home.ok(&["project", "list"]);
+    assert!(list.contains("open:0  autonomy:auto") && !list.contains("autonomy:off"), "{list}");
+    assert_eq!(home.ok(&["project", "autonomy", "web", "assisted"]), "ok");
+    assert_eq!(home.ok(&["project", "agents-can-finish", "web", "on"]), "ok");
+    assert!(home.ok(&["project", "list"]).contains("autonomy:custom"));
+}
+
+#[test]
 fn project_link_list_rename_archive_and_delete() {
     let home = Home::new("projects");
     assert_eq!(home.ok(&["project", "add", "api", "--no-link"]), "created project api");

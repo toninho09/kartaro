@@ -33,7 +33,7 @@ pub use exec::{exec, exec_schedule, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
 pub use merges::exec_merges;
-use merges::{merge_stem, next_merge};
+use merges::{approve_cards, merge_stem, next_merge, next_plan_merge};
 pub(crate) use process::alive;
 use process::{lock_file, pid_file};
 pub use process::{quiet_runs, stop_orphan, stop_schedule_orphan};
@@ -110,6 +110,10 @@ impl Dispatcher {
             if self.project.as_ref().is_some_and(|key| *key != project.key) {
                 continue;
             }
+            // `start_project` gives the error of a workflow that is not valid.
+            if svc.workflow(&project.key).is_ok_and(|wf| wf.auto_approve) {
+                tick.check("approvals", &project.key, approve_cards(svc, &project.key));
+            }
             tick.check("merge queue", &project.key, self.start_merges(svc, &project.key));
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
             tick.check("project", &project.key, result);
@@ -119,7 +123,8 @@ impl Dispatcher {
 
     /// Starts the process of the merge queue when a card can merge and no process works (P-67).
     fn start_merges(&self, svc: &Service, key: &str) -> Result<(), Error> {
-        if next_merge(svc, &self.home, key)?.is_none() || alive(&runs_dir(&self.home), &merge_stem(key)) {
+        let idle = next_merge(svc, &self.home, key)?.is_none() && next_plan_merge(svc, &self.home, key)?.is_none();
+        if idle || alive(&runs_dir(&self.home), &merge_stem(key)) {
             return Ok(());
         }
         let args = ["merge-exec".to_string(), key.to_string()];
@@ -161,6 +166,7 @@ impl Dispatcher {
         let mut busy = working
             || !svc.active_runs()?.is_empty()
             || svc.merge_queue()?.iter().any(|q| q.reason.is_empty())
+            || svc.plan_merges()?.iter().any(|q| q.reason.is_empty())
             || svc.unfinished_sessions()?.iter().any(|s| s.acp || !matches!(s.owner, SessionOwner::Plan(_)))
             || svc.finished_worktrees()?.iter().any(|(_, _, f)| f.is_dir() && !self.kept.contains(f));
         for project in svc.list_projects()? {

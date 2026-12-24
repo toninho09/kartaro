@@ -24,6 +24,8 @@ pub struct QueuedMerge {
     pub order: MergeOrder,
     /// The merge of this card works now.
     pub working: bool,
+    /// The reviewer agent that approved the card (P-84). Empty = the human.
+    pub approved_by: String,
     /// Why the card did not merge. The queue does not try it again. Empty = it waits.
     pub reason: String,
 }
@@ -36,7 +38,7 @@ const ENTRY_SQL: &str =
 pub(super) fn load_queue(conn: &Connection, tail: &str, id: i64) -> Result<Vec<QueuedMerge>, Error> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT q.id, t.id, p.key || '#' || t.number, p.key, q.target, q.kind, q.message, q.delete_branch, \
-         q.branch_commit, q.working, q.reason FROM merge_queue q JOIN tasks t ON t.id = q.task_id \
+         q.branch_commit, q.working, q.reason, q.approved_by FROM merge_queue q JOIN tasks t ON t.id = q.task_id \
          JOIN projects p ON p.id = t.project_id \
          WHERE t.status = 'review' AND q.entry = {ENTRY_SQL} AND {tail} ORDER BY q.id"
     ))?;
@@ -56,6 +58,7 @@ pub(super) fn load_queue(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Q
             },
             working: r.get(9)?,
             reason: r.get(10)?,
+            approved_by: r.get(11)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -66,6 +69,45 @@ fn need_human(actor: &Actor) -> Result<(), Error> {
         Actor::Human => Ok(()),
         Actor::Agent(_) => Err(Error::Forbidden("agents cannot merge a card".into())),
     }
+}
+
+/// Writes the approval of a card in the queue. It replaces the old one.
+pub(super) fn insert_merge_order(
+    tx: &Transaction,
+    task: &Task,
+    order: &MergeOrder,
+    approved_by: &str,
+) -> Result<(), Error> {
+    tx.execute("DELETE FROM merge_queue WHERE task_id = ?1", [task.id])?;
+    tx.execute(
+        &format!(
+            "INSERT INTO merge_queue (task_id, target, kind, message, delete_branch, branch_commit, entry, created_at, \
+             approved_by) SELECT t.id, ?2, ?3, ?4, ?5, ?6, {ENTRY_SQL}, ?7, ?8 FROM tasks t WHERE t.id = ?1"
+        ),
+        params![
+            task.id,
+            order.target,
+            order.kind.as_str(),
+            order.message.trim(),
+            order.delete_branch,
+            order.branch_commit,
+            now(),
+            approved_by
+        ],
+    )?;
+    record(tx, "merge.queued", task.project_id, Some(task.id))
+}
+
+impl QueuedMerge {
+    /// Who approved the card.
+    pub(crate) fn actor(&self) -> Actor {
+        approver(&self.approved_by)
+    }
+}
+
+/// The actor of an approval. An empty name is the human.
+pub(super) fn approver(name: &str) -> Actor {
+    if name.is_empty() { Actor::Human } else { Actor::Agent(name.into()) }
 }
 
 impl Service {
@@ -86,23 +128,7 @@ impl Service {
         if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
             return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));
         }
-        tx.execute("DELETE FROM merge_queue WHERE task_id = ?1", [task.id])?;
-        tx.execute(
-            &format!(
-                "INSERT INTO merge_queue (task_id, target, kind, message, delete_branch, branch_commit, entry, created_at) \
-                 SELECT t.id, ?2, ?3, ?4, ?5, ?6, {ENTRY_SQL}, ?7 FROM tasks t WHERE t.id = ?1"
-            ),
-            params![
-                task.id,
-                order.target,
-                order.kind.as_str(),
-                order.message.trim(),
-                order.delete_branch,
-                order.branch_commit,
-                now()
-            ],
-        )?;
-        record(&tx, "merge.queued", task.project_id, Some(task.id))?;
+        insert_merge_order(&tx, &task, order, "")?;
         tx.commit()?;
         Ok(())
     }
@@ -156,9 +182,13 @@ impl Service {
         let Some(q) = load_queue(&tx, "q.id = ?1", id)?.pop() else { return Ok(()) };
         let branch = service_merge::card_branches(&tx, &format!("t.id = {}", q.task_id))?;
         let branch = branch.get(&q.task_id).map(|b| b.branch.as_str()).unwrap_or_default();
-        record_change(&tx, q.task_id, "merge", branch, &format!("{MERGE_FAILED}{why}"), &Actor::Human, now())?;
-        let up = TaskUpdate { status: Some(Status::Todo), comment: Some(comment.into()), ..Default::default() };
-        let task = update_task_tx(&tx, &Actor::Human, &q.reference, up)?;
+        let actor = q.actor();
+        record_change(&tx, q.task_id, "merge", branch, &format!("{MERGE_FAILED}{why}"), &actor, now())?;
+        let up = TaskUpdate { comment: Some(comment.into()), ..Default::default() };
+        let task = update_task_tx(&tx, &actor, &q.reference, up)?;
+        // After an automatic approval, the return is not a move by the human. Else the limits of the card
+        // start again each time, and a check that always fails has no end (P-84).
+        let task = service_workflow::move_by_workflow(&tx, &task, Status::Todo, &actor)?;
         tx.execute("DELETE FROM merge_queue WHERE id = ?1", [id])?;
         record(&tx, "merge.failed", task.project_id, Some(task.id))?;
         tx.commit()?;

@@ -37,7 +37,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
+pub(super) fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
     load_plans(conn, "l.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no plan {id}")))
 }
 
@@ -103,6 +103,36 @@ fn new_tasks(items: &[PlanItem], status: Status) -> Result<Vec<NewTask>, Error> 
             Ok(new)
         })
         .collect()
+}
+
+/// Adds a card to an approved plan. The approval of its last merge is not valid anymore.
+pub(super) fn add_card(
+    tx: &Transaction,
+    actor: &Actor,
+    id: i64,
+    title: &str,
+    description: &str,
+) -> Result<Task, Error> {
+    let item = PlanItem { title: title.into(), description: description.into(), ..Default::default() };
+    let new = new_tasks(std::slice::from_ref(&item), Status::Todo)?.remove(0);
+    let plan = load_plan(tx, id)?;
+    if plan.state != PlanState::Approved {
+        return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+    }
+    if plan.archived {
+        return Err(Error::Invalid(format!("plan {id} is archived")));
+    }
+    let task = create_task_tx(tx, actor, &plan.project, new)?;
+    let mut items = plan.items.clone();
+    items.push(item);
+    tx.execute(
+        "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
+        params![id, items.len() as i64, task.id],
+    )?;
+    tx.execute("UPDATE plans SET items = ?1 WHERE id = ?2", params![json(&items)?, id])?;
+    tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [id])?;
+    set_state(tx, &plan, PlanState::Approved, "")?;
+    load_task(tx, task.id)
 }
 
 impl Service {
@@ -268,7 +298,8 @@ impl Service {
                 }
                 let spent = self.plan_spent(plan.id)?;
                 let merge = service_merge::open_plan_merge(&self.conn, &plan)?;
-                Ok(PlanProgress { plan, cards, spent, merge })
+                let merge_stopped = service_approval::plan_stop(&self.conn, plan.id)?;
+                Ok(PlanProgress { plan, cards, spent, merge, merge_stopped })
             })
             .collect()
     }
@@ -326,26 +357,10 @@ impl Service {
     /// Adds a card to an approved plan, for example to fix its merge (P-73). The agent of the plan does it.
     pub fn add_plan_card(&mut self, actor: &Actor, id: i64, title: &str, description: &str) -> Result<Task, Error> {
         need_human(actor)?;
-        let item = PlanItem { title: title.into(), description: description.into(), ..Default::default() };
-        let new = new_tasks(std::slice::from_ref(&item), Status::Todo)?.remove(0);
         let tx = self.write()?;
-        let plan = load_plan(&tx, id)?;
-        if plan.state != PlanState::Approved {
-            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
-        }
-        if plan.archived {
-            return Err(Error::Invalid(format!("plan {id} is archived")));
-        }
-        let task = create_task_tx(&tx, actor, &plan.project, new)?;
-        let mut items = plan.items.clone();
-        items.push(item);
-        tx.execute(
-            "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
-            params![id, items.len() as i64, task.id],
-        )?;
-        tx.execute("UPDATE plans SET items = ?1 WHERE id = ?2", params![json(&items)?, id])?;
-        set_state(&tx, &plan, PlanState::Approved, "")?;
-        let task = load_task(&tx, task.id)?;
+        let task = add_card(&tx, actor, id, title, description)?;
+        // The human looked at the plan, so its automatic merge can try again (P-84).
+        tx.execute("UPDATE plans SET auto_fixes = 0 WHERE id = ?1", [id])?;
         tx.commit()?;
         Ok(task)
     }

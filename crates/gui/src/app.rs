@@ -7,6 +7,7 @@ mod agents;
 // platform-check: allow. Only the menu of the macOS item opens this window.
 #[cfg(target_os = "macos")]
 pub(crate) mod answer_window;
+mod autonomy;
 mod away;
 mod bench;
 mod board;
@@ -345,6 +346,12 @@ pub struct KartaroApp {
     project_form: Option<(Entity<InputState>, Entity<InputState>)>,
     /// The repository folder of the "New project" dialog (G-96).
     project_folder: Option<PathBuf>,
+    /// The autonomy of the "New project" dialog (P-84). `None` = the user did not select one.
+    project_mode: Option<kartaro_core::Autonomy>,
+    /// The user permits all the commands of the agents of the new project.
+    project_skip: bool,
+    /// The cards that wait for the human in the automatic projects. `None` before the first read.
+    stalled: Option<HashSet<i64>>,
     /// The last error of the "New project" dialog.
     project_error: Option<SharedString>,
     /// The key made from the name. The key input follows the name while it shows this value.

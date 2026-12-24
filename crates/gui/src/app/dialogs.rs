@@ -6,12 +6,14 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
 
-use kartaro_core::{Status, key_from_name, repo};
+use kartaro_core::{AgentChoice, Autonomy, Status, Workflow, key_from_name, repo};
 
+use super::autonomy::autonomy_cards;
 use super::code::DIALOG_MARGIN;
 use super::{KartaroApp, NewCardForm, Scope, section_label};
 use crate::theme::px;
@@ -775,6 +777,8 @@ impl KartaroApp {
         self.discard = None;
         self.key_suggestion.clear();
         self.project_error = None;
+        self.project_mode = None;
+        self.project_skip = false;
         // `open_dialog` focuses the dialog. Focus the name input after it.
         name.update(cx, |s, cx| s.focus(window, cx));
     }
@@ -789,6 +793,11 @@ impl KartaroApp {
             self.project_error = Some("Enter a name.".into());
             return cx.notify();
         }
+        let Some(mode) = self.project_mode else {
+            self.project_error = Some("Select how the agents work.".into());
+            return cx.notify();
+        };
+        let setup = self.config.autonomy_setup(mode, &AgentChoice::default());
         // The project and its link are one write: a bad link creates no project (G-96).
         let link = match self.project_folder.clone() {
             Some(dir) => match repo::identities(&dir).into_iter().next() {
@@ -800,12 +809,16 @@ impl KartaroApp {
             },
             None => None,
         };
-        let created = self.try_write(cx, |svc| match &link {
-            Some((id, dir)) => svc.create_linked_project(&key, &name, id, Some(dir)).map(|(p, _)| p),
-            None => svc.create_project(&key, &name),
+        let created = self.try_write(cx, |svc| {
+            let link = link.as_ref().map(|(id, dir)| (id.as_str(), Some(dir.as_path())));
+            svc.create_project_with(&key, &name, link, &setup).map(|(p, _)| p)
         });
         match created {
             Ok(p) => {
+                if self.project_skip && mode == Autonomy::Automatic {
+                    let (can, _) = self.asking_agents(&Workflow::default().with_autonomy(&setup, true));
+                    self.skip_permissions_of(&can, cx);
+                }
                 self.hide_terminal(cx);
                 self.scope = Some(Scope::Project(p.id));
                 self.reload(cx);
@@ -856,18 +869,65 @@ impl KartaroApp {
         self.key_suggestion = suggestion;
     }
 
+    /// What the user must know about a preset before the project exists (P-84).
+    fn autonomy_notes(&self, mode: Autonomy, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let mut notes = Vec::new();
+        let mut skip = None;
+        if mode != Autonomy::Off {
+            if self.config.run_agents().is_empty() {
+                notes.push("No agent CLI is installed. The agents start when you install one.".to_string());
+            }
+            if self.project_folder.is_none() {
+                notes.push("The agents start after you link the repository.".to_string());
+            }
+        }
+        if mode == Autonomy::Automatic {
+            notes.push(
+                "Code merges into the base branch with no look of a human. Kartaro does not push. The cost has no \
+                 limit: set one in Settings → Budget."
+                    .to_string(),
+            );
+            let setup = self.config.autonomy_setup(mode, &AgentChoice::default());
+            let (can, cannot) = self.asking_agents(&Workflow::default().with_autonomy(&setup, true));
+            if !cannot.is_empty() {
+                let names = self.agent_names(&cannot);
+                notes.push(format!("{names} can stop to ask for permissions. Permit them in the CLI."));
+            }
+            if !can.is_empty() {
+                let label =
+                    format!("Let {} run all commands with no question, in all the projects", self.agent_names(&can));
+                skip = Some(Checkbox::new("project-skip").checked(self.project_skip).label(label).on_click(
+                    cx.listener(|this, on: &bool, _, cx| {
+                        this.project_skip = *on;
+                        cx.notify();
+                    }),
+                ));
+            }
+        }
+        v_flex()
+            .gap_1p5()
+            .pt_1()
+            .children(notes.into_iter().map(|note| div().text_xs().text_color(muted).child(note)))
+            .when_some(skip, |d, skip| {
+                let text = "Without this permission, a card can stop and wait for you.";
+                d.child(skip).child(div().text_xs().text_color(muted).child(text))
+            })
+            .into_any_element()
+    }
+
     fn render_project_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.discard.is_some() {
             return self.render_discard(cx);
         }
         let Some((name, key)) = &self.project_form else { return div().into_any_element() };
-        let theme = cx.theme();
+        let (muted_fg, danger) = (cx.theme().muted_foreground, cx.theme().danger);
         let field = |label: &'static str, help: &'static str, input: &Entity<InputState>| {
             v_flex()
                 .gap_1()
                 .child(div().text_sm().child(label))
                 .child(Input::new(input))
-                .child(div().text_xs().text_color(theme.muted_foreground).child(help))
+                .child(div().text_xs().text_color(muted_fg).child(help))
         };
         let picked = self.project_folder.as_ref().map(|dir| SharedString::from(dir.display().to_string()));
         let folder = v_flex()
@@ -882,7 +942,7 @@ impl KartaroApp {
                             .min_w_0()
                             .truncate()
                             .text_sm()
-                            .when(picked.is_none(), |d| d.text_color(theme.muted_foreground))
+                            .when(picked.is_none(), |d| d.text_color(muted_fg))
                             .child(picked.clone().unwrap_or_else(|| "No folder".into())),
                     )
                     .when(picked.is_some(), |row| {
@@ -906,7 +966,7 @@ impl KartaroApp {
             .child(
                 div()
                     .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_color(muted_fg)
                     .child("Links the repository, so the agents that start in this folder find the project."),
             );
         v_flex()
@@ -918,10 +978,26 @@ impl KartaroApp {
                 key,
             ))
             .child(folder)
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(div().text_sm().child("How the agents work"))
+                    .child(autonomy_cards(
+                        self.project_mode,
+                        true,
+                        |this, mode, _, cx| {
+                            this.project_mode = Some(mode);
+                            this.project_error = None;
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .children(self.project_mode.map(|mode| self.autonomy_notes(mode, cx))),
+            )
             .children(
                 self.project_error
                     .clone()
-                    .map(|e| div().text_sm().text_color(crate::theme::text_color(theme.danger, cx)).child(e)),
+                    .map(|e| div().text_sm().text_color(crate::theme::text_color(danger, cx)).child(e)),
             )
             .child(
                 h_flex()

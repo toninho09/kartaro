@@ -8,7 +8,30 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Rules of a project.** Each rule is on or off and has an agent, a mode (default, terminal in Kartaro, conversation or headless; P-80) and a prompt. All rules are off by default. A rule with no prompt uses the default prompt of `config.toml` at the time the agent starts (G-112). A prompt puts the instructions of the project where it has `{project_instructions}` (P-69): the line `Instructions of the project:`, a line break, and the text. When the project has no instructions, the field disappears with the blank line before it, and no title stays. A prompt with no field gets no instructions. The text of the instructions is literal, and Kartaro reads it when it makes the prompt.
 
-**Recommended setup** (P-75, `Workflow::recommended`). It selects worktrees and turns on `work` and `review`. A reviewer with no agent gets the first installed CLI that is not the author; with one CLI, the default agent does both. All the other values stay. Only a click of the human applies it.
+**Autonomy** (P-84, `Workflow::with_autonomy`, `Service::set_autonomy`). A preset of the settings of a project. Only the human selects it: when the project is created, or later. The CLI and the GUI give the installed agent CLIs.
+
+| Setting | Off | Assisted | Automatic |
+|---|---|---|---|
+| `work`, `changes`, `review` | off | on | on |
+| `auto_approve` | off | off | on |
+| `review_rounds` | stays | 3 when it is 0 | 3 when it is 0 |
+| `max_runs` | stays | 12 or more | 12 or more |
+| Concurrency | stays | worktrees | worktrees |
+| `agents_can_finish` | stays | off | off |
+
+- The agents, the models, the prompts, the budgets and the base branch stay. A reviewer with no agent gets the first installed CLI that is not the author. With one CLI, the default agent does both.
+- A linked folder with no git branch gets one agent at a time, not worktrees.
+- The preset is not saved. `Workflow::autonomy` finds it from the rules, `auto_approve`, `review_rounds` and `agents_can_finish`. Other values are "Custom".
+- "Off" stops only the starts by the workflow. "Run agent", the schedules and the agents that the human starts continue.
+
+**Automatic approval** (P-84, `crates/core/src/service_approval.rs`). With `auto_approve`, an `approve` of the reviewer finishes the card. The dispatcher does it, not the tool of the agent.
+
+- A card with its own branch goes in the merge queue (rule 20). A card with no branch, or in a plan with one agent, goes to `done`.
+- The approval is for the last commit of the last code round. Newer code does not merge, and the card stays in `review` with the reason.
+- Only an approval from after the option was turned on counts. Kartaro uses it one time: a card that the human takes out of the queue does not come back.
+- A conflict or a failed check sends the card to `todo`. This move is not a move by the human, so the limits of the card do not start again.
+- When the review rounds are used, the card stays in `review` for the human.
+- `stalled_cards` gives the cards that need the human: the reviewer still asks for changes, the run failed, or the card is at its run limit or budget.
 
 | Rule | It starts an agent for a card that is |
 |---|---|
@@ -218,7 +241,7 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
 
 **Review.** `review_task(actor, reference, verdict, comment)` needs an active `review` run on the card: `<id> has no active review run`. The reviewer does not own the card.
 
-- `approve`: the comment is saved and the card stays in `review`. A human approves.
+- `approve`: the comment is saved and the card stays in `review`. A human approves, or Kartaro does with `auto_approve` (P-84).
 - `changes`: the comment is saved. The card goes to `todo` when the `changes` rule is on and the project has review rounds left. Else it stays in `review`.
 - The rounds count from the last move by a human. The default is 0: the reviewer only comments.
 - The board shows a green badge mark on a tint of green on a card in `review` that the reviewer agent approved (G-138). An approval counts when all are true: the verdict `approve` is on the latest review run of the card; the run belongs to the present stay in `review` (`runs.entry` is the last change of the status); and no code round came after the run started. The state of the run does not matter: a headless run ends late (P-51). New code removes the mark until the reviewer gives a new verdict. `Service::agent_approvals` gives the task IDs and the agent names.

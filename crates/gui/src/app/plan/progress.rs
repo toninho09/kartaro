@@ -66,6 +66,14 @@ impl KartaroApp {
                     })
                     .children(archive),
             )
+            .when(!p.merge_stopped.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::question_color())
+                        .child(format!("The automatic merge stopped: {}", p.merge_stopped)),
+                )
+            })
             .child(progress_bar(p, cx))
             .child(
                 h_flex()

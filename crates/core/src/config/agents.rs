@@ -1,6 +1,7 @@
 //! The agent CLIs: their commands, prompts and defaults.
 
 use super::*;
+use crate::workflow::{Autonomy, AutonomySetup, RuleKind, Workflow};
 
 impl Config {
     /// Removes the custom agent and its commands (G-97). The commands of a known agent stay.
@@ -176,6 +177,27 @@ impl Config {
             return template;
         }
         session::with_skip(bin, &template).unwrap_or(template)
+    }
+
+    /// A preset with the CLIs of this computer (P-84). `author` is the agent of the stage `work`.
+    pub fn autonomy_setup(&self, mode: Autonomy, author: &AgentChoice) -> AutonomySetup {
+        let author = if author.agent.is_empty() { self.default_agent() } else { author.agent.clone() };
+        AutonomySetup { mode, author, installed: self.run_agents().into_iter().map(|(bin, _)| bin).collect() }
+    }
+
+    /// The agents of the stages of `wf` that can stop to ask for a permission (P-84). Pi has no permissions.
+    pub fn asking_agents(&self, wf: &Workflow) -> Vec<String> {
+        let mut found = Vec::new();
+        for kind in RuleKind::ALL {
+            let choice = &wf.rule(wf.agent_rule(kind)).choice;
+            let mode = self.run_mode(choice, wf.rule(kind).mode);
+            let agent = self.resolve(choice.clone(), mode).agent;
+            let skips = self.skip_permissions.contains(&agent) || self.skips_permissions(&agent, mode);
+            if agent != "pi" && !skips && !found.contains(&agent) {
+                found.push(agent);
+            }
+        }
+        found
     }
 
     /// The mode of `choice` when a stage has the mode `selected` (P-80). `None`: the default of the agent.

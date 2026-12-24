@@ -23,7 +23,8 @@ impl KartaroApp {
         if self.bench_poll {
             eprintln!("kartaro: change seen at {} us", unix_us());
         }
-        // The tasks that a human moved in another process (the CLI). Their moves do not sound.
+        // The tasks that a human moved in another process (the CLI), and the ones that need no human. Their
+        // moves do not sound.
         let mut human_moved = Vec::new();
         match self.svc.events_since(self.cursor_seq) {
             Ok(Some(events)) => {
@@ -33,6 +34,10 @@ impl KartaroApp {
                         if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) {
                             notify::send(format!("{} did not merge", t.reference), t.title);
                         }
+                        continue;
+                    }
+                    if ev.kind == "plan.merge_failed" && self.config.gui.notifications {
+                        notify::send("A plan did not merge".to_string(), "Open its page to see the reason".to_string());
                         continue;
                     }
                     if ev.kind != "task.moved" {
@@ -46,6 +51,14 @@ impl KartaroApp {
                     if !self.config.gui.notifications || !self.config.gui.waiting_statuses.contains(&t.status) {
                         continue;
                     }
+                    // The reviewer approves this card. `notify_stalled` tells when it needs the human (P-84).
+                    let automatic = t.status == Status::Review
+                        && !t.human
+                        && self.svc.auto_approves(&t.project).or_log("read.workflow").unwrap_or_default();
+                    if automatic {
+                        human_moved.push(t.reference);
+                        continue;
+                    }
                     let body = if t.status == Status::AwaitingHuman {
                         self.first_question(&t.reference, t.title.clone())
                     } else {
@@ -57,12 +70,28 @@ impl KartaroApp {
             Ok(None) => self.cursor_seq = self.svc.last_seq().or_log("read.last_seq").unwrap_or(self.cursor_seq),
             Err(e) => self.error(e.to_string(), cx),
         }
+        self.notify_stalled();
         let reload = Instant::now();
         self.reload_changed(cx);
         self.check_sounds(&human_moved);
         if self.bench_poll {
             eprintln!("kartaro: reload {:.2} ms", ms(reload.elapsed()));
         }
+    }
+
+    /// Tells the human about the cards of the automatic projects that stopped (P-84).
+    fn notify_stalled(&mut self) {
+        let Some(cards) = self.svc.stalled_cards().or_log("read.stalled_cards") else { return };
+        if let Some(old) = &self.stalled
+            && self.config.gui.notifications
+        {
+            for (id, reason) in cards.iter().filter(|(id, _)| !old.contains(*id)) {
+                if let Some(Some(t)) = self.svc.task_by_id(*id).or_log("read.task") {
+                    notify::send(format!("{} stopped", t.reference), format!("{}: {reason}", t.title));
+                }
+            }
+        }
+        self.stalled = Some(cards.into_keys().collect());
     }
 
     /// The open tasks as the sound comparison sees them (G-42).
