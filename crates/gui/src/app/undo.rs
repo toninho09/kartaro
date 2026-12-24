@@ -197,6 +197,7 @@ pub(super) mod tests {
             created_by: "human".into(),
             tags: vec!["a".into()],
             waits_on: Vec::new(),
+            waits_on_plans: Vec::new(),
             parent: None,
             children: (0, 0),
             last_log: None,

@@ -252,6 +252,9 @@ pub struct Task {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on: Vec<String>,
+    /// The plans that hold the plan of the task: they are not finished (P-85).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_on_plans: Vec<i64>,
     /// The checklist steps of the task.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
@@ -261,7 +264,7 @@ pub struct Task {
     /// The subtasks: the finished count and the total (P-30). (0, 0) for a task with no subtasks.
     #[serde(skip)]
     pub children: (i64, i64),
-    /// `true` when a task in `waits_on` or a subtask is not finished.
+    /// `true` when a task in `waits_on`, a subtask or a plan in `waits_on_plans` is not finished.
     pub waiting: bool,
     pub comments: i64,
     pub created_at: i64,
@@ -291,6 +294,11 @@ pub fn lease_expired(lease_at: i64, now: i64) -> bool {
 }
 
 impl Task {
+    /// The open plans that the plan of the task waits for: `plan #14, plan #15`. Empty: none.
+    pub fn plans_text(&self) -> String {
+        self.waits_on_plans.iter().map(|id| format!("plan #{id}")).collect::<Vec<_>>().join(", ")
+    }
+
     pub fn effective_priority(&self) -> u8 {
         self.priority.unwrap_or(DEFAULT_PRIORITY)
     }

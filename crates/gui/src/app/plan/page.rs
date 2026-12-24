@@ -752,7 +752,9 @@ impl KartaroApp {
             ));
         }
         let starts = page.starts_agents && page.status == Status::Todo && first > 0;
-        if starts {
+        if let Some(plans) = plan.held_by() {
+            hints.push(format!("The cards start after plan {plans}."));
+        } else if starts {
             hints.push(format!("The workflow can start agents for the {} of stage 1.", cards(first)));
         }
         let targets =
@@ -801,6 +803,7 @@ impl KartaroApp {
             .child(div().flex_none().child(section_label("Create in", cx)))
             .child(targets.flex_none())
             .child(same_agent)
+            .child(self.plan_waits_menu(plan, cx))
             .child(
                 div()
                     .flex_1()

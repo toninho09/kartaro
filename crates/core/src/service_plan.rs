@@ -1,16 +1,26 @@
 //! The business rules of the plans (P-35).
 
 use super::*;
+use crate::filter::open_plan_sql;
 use crate::plan::{
-    Draft, Plan, PlanContext, PlanItem, PlanProgress, PlanState, check_draft, check_items, check_summary, match_items,
+    Draft, Plan, PlanContext, PlanItem, PlanProgress, PlanState, PlanWait, check_draft, check_items, check_summary,
+    match_items,
 };
+
+/// The plans that the plan `l` waits for: `14:1 15:0`. 1 = the plan is not finished (P-85).
+const WAITS: &str = concat!(
+    "(SELECT group_concat(d.waits_on_id || ':' || (SELECT ",
+    open_plan_sql!(),
+    " FROM plans l WHERE l.id = d.waits_on_id), ' ') \
+     FROM (SELECT waits_on_id FROM plan_deps WHERE plan_id = l.id ORDER BY waits_on_id) d)"
+);
 
 fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
                 l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE s.plan_id = l.id AND s.closed = 0 AND s.session <> '' \
-                AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL \
+                AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS} \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -32,6 +42,15 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
             can_continue: r.get(16)?,
             same_agent: r.get(17)?,
             archived: r.get(18)?,
+            waits_on: r
+                .get::<_, Option<String>>(19)?
+                .unwrap_or_default()
+                .split(' ')
+                .filter_map(|wait| {
+                    let (id, open) = wait.split_once(':')?;
+                    Some(PlanWait { id: id.parse().ok()?, open: open == "1" })
+                })
+                .collect(),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -52,6 +71,22 @@ pub(super) fn load_plan_context(conn: &Connection, task_id: i64) -> Result<Optio
     let Plan { goal, summary, items, .. } = load_plan(conn, id)?;
     let branch = service_merge::plan_branch(conn, id)?.map(|b| b.branch);
     Ok(Some(PlanContext { id, goal, summary, position: position as usize, total: items.len(), branch }))
+}
+
+/// `true` when the plan `from` waits on the plan `to` or on one of its cards, also through other plans
+/// and cards (P-85).
+fn plan_reaches(conn: &Connection, from: i64, to: i64) -> Result<bool, Error> {
+    let mut goals: HashSet<i64> = column(conn, "SELECT id FROM tasks WHERE plan_id = ?1", to)?.into_iter().collect();
+    goals.insert(-to);
+    let mut seen = HashSet::from([-from]);
+    let mut queue = VecDeque::from([-from]);
+    while let Some(node) = queue.pop_front() {
+        if goals.contains(&node) {
+            return Ok(true);
+        }
+        queue.extend(waits_of(conn, node, 0)?.into_iter().filter(|n| seen.insert(*n)));
+    }
+    Ok(false)
 }
 
 fn need_human(actor: &Actor) -> Result<(), Error> {
@@ -365,6 +400,44 @@ impl Service {
         Ok(task)
     }
 
+    /// Selects the plans that must finish before a card of the plan `id` starts (P-85). It replaces the
+    /// last selection. A card that works already continues.
+    pub fn set_plan_waits(&mut self, actor: &Actor, id: i64, waits_on: &[i64]) -> Result<Plan, Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if plan.archived {
+            return Err(Error::Invalid(format!("plan {id} is archived")));
+        }
+        if plan.state == PlanState::Discarded {
+            return Err(Error::Invalid(format!("plan {id} is discarded")));
+        }
+        for wait in waits_on {
+            if *wait == id {
+                return Err(Error::Invalid("a plan cannot wait on itself".into()));
+            }
+            let other = load_plan(&tx, *wait)?;
+            if other.project != plan.project {
+                return Err(Error::Invalid(format!("plan {wait} is in another project")));
+            }
+            if other.state == PlanState::Discarded {
+                return Err(Error::Invalid(format!("plan {wait} is discarded")));
+            }
+            if plan_reaches(&tx, *wait, id)? {
+                return Err(Error::Invalid(format!("plan {wait} already waits on plan {id}")));
+            }
+        }
+        tx.execute("DELETE FROM plan_deps WHERE plan_id = ?1", [id])?;
+        for wait in waits_on {
+            tx.execute("INSERT OR IGNORE INTO plan_deps (plan_id, waits_on_id) VALUES (?1, ?2)", [id, *wait])?;
+        }
+        tx.execute("UPDATE plans SET updated_at = ?1 WHERE id = ?2", [now(), id])?;
+        record(&tx, "plan.changed", find_project(&tx, &plan.project)?.id, None)?;
+        let plan = load_plan(&tx, id)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
     pub fn discard_plan(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         need_human(actor)?;
         self.move_plan(id, &[PlanState::Planning, PlanState::Ready, PlanState::Failed], PlanState::Discarded, "")
@@ -429,6 +502,10 @@ impl Service {
         let plan = load_plan(&tx, id)?;
         if !from.contains(&plan.state) {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        // A discarded plan holds no plan and waits for none (P-85).
+        if to == PlanState::Discarded {
+            tx.execute("DELETE FROM plan_deps WHERE plan_id = ?1 OR waits_on_id = ?1", [id])?;
         }
         set_state(&tx, &plan, to, reason)?;
         tx.commit()?;

@@ -100,20 +100,25 @@ impl KartaroApp {
     }
 
     /// The "Waits on" field. The IDs are links to the tasks. With `waiting`, a warning shows under it.
-    pub(super) fn waits_field(&self, refs: &[String], waiting: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn waits_field(&self, t: Option<&Task>, cx: &mut Context<Self>) -> AnyElement {
+        let refs = t.map_or(&[][..], |t| &t.waits_on);
+        let note = t.filter(|t| t.waiting).map(|t| match t.plans_text() {
+            plans if plans.is_empty() => "Waits on tasks or subtasks that are not finished".to_string(),
+            plans => format!("Waits on {plans}"),
+        });
         v_flex()
             .w_full()
             .gap_1()
             .child(Input::new(&self.waits_input).small())
             .when(!refs.is_empty(), |d| d.child(ref_links(refs.iter().map(|r| (r.as_str(), None)), cx)))
-            .when(waiting, |d| {
+            .when_some(note, |d, note| {
                 d.child(
                     h_flex()
                         .gap_1()
                         .text_xs()
                         .text_color(theme::text_color(cx.theme().warning, cx))
                         .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall())
-                        .child("Waits on tasks or subtasks that are not finished"),
+                        .child(note),
                 )
             })
             .into_any_element()

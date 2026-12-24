@@ -600,6 +600,15 @@ CREATE TABLE plan_merges (
     created_at INTEGER NOT NULL
 );
 "#,
+    // 52: the plans that a plan waits for (P-85).
+    r#"
+CREATE TABLE plan_deps (
+    plan_id     INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    waits_on_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    PRIMARY KEY (plan_id, waits_on_id)
+);
+CREATE INDEX plan_deps_waits_on ON plan_deps(waits_on_id);
+"#,
 ];
 
 /// The version of the schema that this program writes.

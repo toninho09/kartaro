@@ -973,11 +973,13 @@ impl Service {
 
     /// The dependencies of a task that are finished, for the branch check of the worktrees.
     /// A dependency in the same plan with one agent is not in the list: both cards have one branch (P-73).
+    /// The cards of the plans that the plan of the task waits for are also dependencies (P-85).
     pub fn finished_dependencies(&self, task_id: i64) -> Result<Vec<Dependency>, Error> {
         let plan = same_agent_plan(&self.conn, task_id)?;
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id, p.key, t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
-             WHERE (t.id IN (SELECT waits_on_id FROM task_deps WHERE task_id = ?1) OR t.parent_id = ?1) \
+             WHERE (t.id IN (SELECT waits_on_id FROM task_deps WHERE task_id = ?1) OR t.parent_id = ?1 \
+             OR t.plan_id IN (SELECT d.waits_on_id FROM tasks c JOIN plan_deps d ON d.plan_id = c.plan_id WHERE c.id = ?1)) \
              AND t.status IN ('done', 'archived') AND t.project_id = (SELECT project_id FROM tasks WHERE id = ?1)",
         )?;
         let rows = stmt.query_map([task_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;

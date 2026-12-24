@@ -98,6 +98,10 @@ pub fn task_line(t: &Task) -> String {
         let state = if t.waiting { "waiting" } else { "ready" };
         let _ = write!(s, "  waits_on:{} ({state})", t.waits_on.join(","));
     }
+    if !t.waits_on_plans.is_empty() {
+        let list: Vec<_> = t.waits_on_plans.iter().map(i64::to_string).collect();
+        let _ = write!(s, "  waits_on_plans:{} (waiting)", list.join(","));
+    }
     if let Some(p) = &t.parent {
         let _ = write!(s, "  parent:{p}");
     }
@@ -366,6 +370,9 @@ pub fn unsent_changes(p: &Plan) -> bool {
 /// The draft of a plan for its agent. The numbers are the positions for `was`.
 pub fn plan(p: &Plan) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
+    if let Some(plans) = p.held_by() {
+        let _ = write!(s, "\nwaits for plans: {plans}");
+    }
     let draft = sent_draft(p);
     if !draft.summary.trim().is_empty() {
         let _ = write!(s, "\ndecisions: {}", draft.summary.trim());

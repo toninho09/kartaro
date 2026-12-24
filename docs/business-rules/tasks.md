@@ -53,6 +53,7 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 
 - A task waits while one of its `waits_on` tasks is not finished (`done`/`archived`).
 - A parent task also waits while one of its subtasks is not finished (rule 18, P-30).
+- A task of a plan also waits while a plan that its plan waits for is not finished (rule 21, P-85). `Task.waits_on_plans` has those plans.
 - `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
 - The rule also applies when one `update_task` adds a dependency and moves the task to `doing`. The write fails and nothing changes.
 - The GUI dims waiting cards.

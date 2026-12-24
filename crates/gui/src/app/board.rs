@@ -396,6 +396,7 @@ mod tests {
             created_by: "human".into(),
             tags: tags.iter().map(|t| t.to_string()).collect(),
             waits_on: Vec::new(),
+            waits_on_plans: Vec::new(),
             steps: Vec::new(),
             parent: None,
             children: (0, 0),

@@ -62,10 +62,12 @@ impl Service {
     }
 
     /// The tasks whose `waiting` or count of subtasks can change when the task `id` changes:
-    /// the tasks that wait on it, and its parent.
+    /// the tasks that wait on it, its parent, and the cards of the plans that wait for its plan (P-85).
     pub fn linked_tasks(&self, id: i64) -> Result<Vec<i64>, Error> {
         let sql = "SELECT task_id FROM task_deps WHERE waits_on_id = ?1
-                   UNION SELECT parent_id FROM tasks WHERE id = ?1 AND parent_id IS NOT NULL";
+                   UNION SELECT parent_id FROM tasks WHERE id = ?1 AND parent_id IS NOT NULL
+                   UNION SELECT w.id FROM tasks t JOIN plan_deps d ON d.waits_on_id = t.plan_id
+                         JOIN tasks w ON w.plan_id = d.plan_id WHERE t.id = ?1";
         column(&self.conn, sql, id)
     }
 

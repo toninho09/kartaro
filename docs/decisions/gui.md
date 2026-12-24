@@ -986,3 +986,10 @@
 - **Decision**: "New project" has three cards for the autonomy (P-84). None is selected, and the project needs one. "Automatic" shows its risks and a checkbox for "Skip permissions", off at the start. The page Workflow has the same cards in place of "Use recommended setup". An automatic project gives no notification for a card in Review, only for a card that stops.
 - **Reason**: Decision of the human (2026-12-23). The agents cost money and can merge code, so the choice must be clear. "Skip permissions" applies to all the projects, so it needs its own click.
 - **Consequence**: Each new project in the GUI needs one more click.
+
+## G-153 — The menu "Waits for" of a plan
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The footer of a draft and the top row of the progress page have the same menu with the open plans of the project (P-85). Each click saves at once. A finished plan shows only when it is selected.
+- **Reason**: The human wants to select the plans before and after the approval (2026-12-23).
+- **Consequence**: The menu closes after each click. A selection that makes a cycle shows an error and changes nothing.

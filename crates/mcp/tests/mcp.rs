@@ -1134,6 +1134,19 @@ async fn propose_plan_sends_a_draft() {
     assert!(out.contains("g… (get_plan") && !out.contains("decisions"), "{out}");
     assert_eq!(data["task"]["plan"].get("branch"), None);
 
+    // A plan that waits for another plan holds its cards (P-85).
+    svc.set_plan_waits(&Actor::Human, long.id, &[plan.id]).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#2"})).await;
+    assert!(out.contains(&format!("waits_on_plans:{} (waiting)", plan.id)), "{out}");
+    assert_eq!((&data["task"]["waits_on_plans"], &data["task"]["waiting"]), (&json!([plan.id]), &json!(true)));
+    let (_, out, data) = call_full(&client, "get_plan", json!({"plan": long.id})).await;
+    assert!(out.contains(&format!("\nwaits for plans: #{}", plan.id)), "{out}");
+    assert_eq!(data["waits_on_plans"], json!([plan.id]));
+    let doing = json!({"id": "api#2", "status": "doing", "waits_on": []});
+    let (e, out) = call(&client, "update_task", doing).await;
+    assert!(e && out.contains(&format!("api#2 waits on plan #{}", plan.id)), "{out}");
+    svc.set_plan_waits(&Actor::Human, long.id, &[]).unwrap();
+
     // The branch of a plan with one agent has the code of all its cards (P-73).
     let one = svc.start_plan(&Actor::Human, "api", "One", AgentChoice::of("claude")).unwrap();
     svc.propose_plan(&Actor::Agent("claude".into()), one.id, None, &items).unwrap();

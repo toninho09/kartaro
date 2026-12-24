@@ -6,7 +6,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
-use kartaro_core::{PlanProgress, PlanState, Task, age, now};
+use kartaro_core::{PlanProgress, PlanState, Status, Task, age, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
 use super::list::{plan_number, progress_bar};
@@ -14,6 +14,16 @@ use super::page::badge;
 use super::stages::STAGE_W;
 use crate::theme;
 use crate::theme::px;
+
+/// The cards and the plans that hold the card. `None` after its start: they do not stop it any more.
+fn waits_text(t: &Task) -> Option<String> {
+    if !t.waiting || !matches!(t.status, Status::Backlog | Status::Todo) {
+        return None;
+    }
+    let plans = t.waits_on_plans.iter().map(|id| format!("plan #{id}"));
+    let waits: Vec<_> = t.waits_on.iter().cloned().chain(plans).collect();
+    (!waits.is_empty()).then(|| format!("Waits for {}", waits.join(", ")))
+}
 
 impl KartaroApp {
     pub(super) fn render_plan_progress(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
@@ -23,6 +33,7 @@ impl KartaroApp {
         let question = theme::question_color();
         let summary = p.plan.summary.trim().to_string();
         let archive = (p.plan.state == PlanState::Approved).then(|| self.archive_button(p, true, cx));
+        let waits = (!p.plan.archived && !p.finished()).then(|| self.plan_waits_menu(&p.plan, cx));
         let top = v_flex()
             .id("plan-progress-top")
             .flex_none()
@@ -64,6 +75,7 @@ impl KartaroApp {
                                 .on_click(cx.listener(move |this, _, window, cx| this.open_plan_merge(id, window, cx))),
                         )
                     })
+                    .children(waits)
                     .children(archive),
             )
             .when(!p.merge_stopped.is_empty(), |d| {
@@ -197,10 +209,8 @@ impl KartaroApp {
         let accent = theme::hex(theme::ACCENT);
         let finished = t.status.finished();
         let need = self.needs_user(t);
-        // Why the card does not move: the workflow says it, else the cards that it waits for.
-        let blocked = self.run_waiting.get(&t.id).cloned().or_else(|| {
-            (!finished && t.waiting && !t.waits_on.is_empty()).then(|| format!("Waits for {}", t.waits_on.join(", ")))
-        });
+        // Why the card does not move: the workflow says it, else the cards and plans that it waits for.
+        let blocked = self.run_waiting.get(&t.id).cloned().or_else(|| waits_text(t));
         let agent = self.board_runs.get(&t.id).map(|r| r.choice.agent.clone()).or_else(|| t.owner.clone());
         let reference = t.reference.clone();
         v_flex()
@@ -251,5 +261,23 @@ impl KartaroApp {
             .children(need.map(|why| h_flex().child(badge(why, theme::question_color(), cx))))
             .children(blocked.map(|text| div().text_xs().text_color(muted).line_clamp(2).text_ellipsis().child(text)))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::undo::tests::task;
+
+    #[test]
+    fn only_a_card_that_did_not_start_shows_what_it_waits_for() {
+        let mut t = task();
+        assert_eq!(waits_text(&t), None);
+        (t.waiting, t.waits_on, t.waits_on_plans) = (true, vec!["api#3".into()], vec![2]);
+        for status in Status::ALL {
+            t.status = status;
+            let shown = matches!(status, Status::Backlog | Status::Todo);
+            assert_eq!(waits_text(&t), shown.then(|| "Waits for api#3, plan #2".to_string()), "{status:?}");
+        }
     }
 }

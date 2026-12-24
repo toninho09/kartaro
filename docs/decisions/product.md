@@ -545,3 +545,10 @@
 - **Decision**: A project is "Off", "Assisted" or "Automatic". This is a preset of its settings, and it is not saved: other values are "Custom". In an automatic project, the approval of the reviewer agent puts the card in the merge queue and moves it to `done`. A plan with one agent merges after its last card. Kartaro does not push. The CLI creates a project with "Off" by default. This changes P-32, P-34, P-67 and P-73, where only a human approves and merges, and replaces "Use recommended setup" of P-75.
 - **Reason**: Request of the human (2026-12-23), who approved the rules. A user must select one time how much the agents do, not many settings.
 - **Consequence**: No tool of an agent merges: the dispatcher reads the verdict. A return after an automatic merge does not start the limits of the card again, and a plan gets at most 3 cards to fix its merge. Thus a check that always fails has an end. When the reviewer still asks for changes after the rounds, the card waits for the human. The preset sets no budget and never turns on "Skip permissions" by itself. An approval from before the change of the preset waits for the human.
+
+## P-85 — A plan waits for other plans
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The human selects the plans that must finish before a card of a plan starts, for a draft or an approved plan. A plan can wait for many plans, also for a plan that is not approved. A discarded plan holds nothing. With worktrees, the code of those plans must also be in the base branch.
+- **Reason**: Request of the human (2026-12-23), who selected these rules. Before, only a link between cards could put plans in sequence.
+- **Consequence**: The link is between the plans, not the cards, so a new card in the first plan also holds the second plan. No tool of an agent changes it. The human can still move a waiting card by hand.

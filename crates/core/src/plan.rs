@@ -173,6 +173,16 @@ pub struct Plan {
     pub same_agent: bool,
     /// The human archived the plan (P-82). Its state stays `approved`.
     pub archived: bool,
+    /// The plans that must finish before a card of this plan starts (P-85).
+    pub waits_on: Vec<PlanWait>,
+}
+
+/// A plan that another plan waits for (P-85).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanWait {
+    pub id: i64,
+    /// The plan is not finished, so it holds the cards of the other plan.
+    pub open: bool,
 }
 
 /// What a card shows of its plan (P-37).
@@ -247,6 +257,12 @@ pub enum Change {
 }
 
 impl Plan {
+    /// The plans that hold this plan now: `#14, #15`. `None`: no plan holds it (P-85).
+    pub fn held_by(&self) -> Option<String> {
+        let open: Vec<_> = self.waits_on.iter().filter(|w| w.open).map(|w| format!("#{}", w.id)).collect();
+        (!open.is_empty()).then(|| open.join(", "))
+    }
+
     /// The draft of the agent with no change of the human.
     pub fn agent_draft(&self) -> Draft {
         let items = self.items.iter().enumerate();

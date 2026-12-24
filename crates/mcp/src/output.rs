@@ -144,7 +144,10 @@ pub struct TaskOut {
     pub human_only: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on: Vec<String>,
-    /// `true` when a task in `waits_on` or a subtask is not finished.
+    /// The open plans that the plan of the task waits for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_on_plans: Vec<i64>,
+    /// `true` when a task in `waits_on`, a subtask or a plan is not finished.
     #[serde(skip_serializing_if = "is_false")]
     pub waiting: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,6 +172,7 @@ impl From<&Task> for TaskOut {
             owner: t.owner.clone(),
             human_only: t.human,
             waits_on: t.waits_on.clone(),
+            waits_on_plans: t.waits_on_plans.clone(),
             waiting: t.waiting,
             parent: t.parent.clone(),
             subtask_count: (total > 0).then_some(Progress { done, total }),
@@ -674,6 +678,9 @@ pub struct PlanOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub human_comment: Option<String>,
+    /// The open plans that must finish before a task of this plan starts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_on_plans: Vec<i64>,
     pub tasks: Vec<PlanTaskOut>,
     /// The human has changes that they did not send yet.
     #[serde(skip_serializing_if = "is_false")]
@@ -693,6 +700,7 @@ impl From<&Plan> for PlanOut {
             decisions_changed_by_human: decisions.is_some() && draft.summary != p.summary,
             decisions,
             human_comment: filled(&draft.notes),
+            waits_on_plans: p.waits_on.iter().filter(|w| w.open).map(|w| w.id).collect(),
             tasks: tasks
                 .map(|(i, d)| PlanTaskOut {
                     position: i + 1,

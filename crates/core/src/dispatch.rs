@@ -489,9 +489,12 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
     }
     // The base is the same for all the cards: one check of it, like `checked_candidates`.
     let base_error = repo.as_ref().and_then(|repo| worktree::base_error(repo, &base));
+    let mut found = Unmerged::default();
     for c in queue.iter().filter(|c| !c.held) {
         let waits_merge = match (&repo, &base_error, c.concurrency) {
-            (Some(repo), None, Concurrency::Worktree) => unmerged_dependency(svc, repo, &base, c.task_id)?.is_some(),
+            (Some(repo), None, Concurrency::Worktree) => {
+                unmerged_dependency(svc, repo, &base, c.task_id, &mut found)?.is_some()
+            }
             _ => false,
         };
         if !waits_merge {
@@ -516,21 +519,32 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
     let Some(repo) = svc.repo_path(key)? else { return Ok(list) };
     let base = svc.workflow(key)?.base_branch;
     let error = worktree::base_error(&repo, &base);
+    let mut found = Unmerged::default();
     for c in list.iter_mut().filter(|c| ready(c)) {
         c.blocked = error.clone();
         if error.is_some() {
             continue;
         }
-        if let Some(text) = unmerged_dependency(svc, &repo, &base, c.task_id)? {
+        if let Some(text) = unmerged_dependency(svc, &repo, &base, c.task_id, &mut found)? {
             c.blocked = Some(text);
         }
     }
     Ok(list)
 }
 
+/// The results of `worktree::unmerged` in one pass, by worktree name, merge commit and target. All the
+/// cards of a plan can wait for all the cards of another plan (P-85), and each check runs git.
+type Unmerged = HashMap<(String, Option<String>, String), Option<String>>;
+
 /// The first dependency of the card whose code is not in the base branch, for worktrees (P-67).
 /// The caller checks the folder and the base branch first.
-fn unmerged_dependency(svc: &Service, repo: &Path, base: &str, task_id: i64) -> Result<Option<String>, Error> {
+fn unmerged_dependency(
+    svc: &Service,
+    repo: &Path,
+    base: &str,
+    task_id: i64,
+    found: &mut Unmerged,
+) -> Result<Option<String>, Error> {
     let dependencies = svc.finished_dependencies(task_id)?;
     if dependencies.is_empty() {
         return Ok(None);
@@ -540,11 +554,15 @@ fn unmerged_dependency(svc: &Service, repo: &Path, base: &str, task_id: i64) -> 
     let plan = plan.filter(|branch| merge::branch_commit(repo, branch).is_some());
     for d in dependencies {
         let merge = svc.last_merge(&d.project, d.number)?;
-        if let Some(branch) = worktree::unmerged(repo, &d.name, merge.as_ref(), base) {
+        let mut unmerged = |target: &str| {
+            let key = (d.name.clone(), merge.as_ref().map(|m| m.commit.clone()), target.to_string());
+            found.entry(key).or_insert_with(|| worktree::unmerged(repo, &d.name, merge.as_ref(), target)).clone()
+        };
+        if let Some(branch) = unmerged(base) {
             return Ok(Some(format!("merge {branch} first")));
         }
         if let Some(plan) = &plan
-            && worktree::unmerged(repo, &d.name, merge.as_ref(), plan).is_some()
+            && unmerged(plan).is_some()
         {
             let base = if base.is_empty() { "the base branch" } else { base };
             return Ok(Some(format!("merge {base} into {plan} first")));

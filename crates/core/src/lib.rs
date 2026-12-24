@@ -34,7 +34,7 @@ pub mod workflow;
 pub mod worktree;
 
 pub use model::*;
-pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState};
+pub use plan::{Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState, PlanWait};
 pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
 pub use service::{
     AcpRequest, AcpRequestKind, CardBranch, CardMerge, CardRevert, CheckCommand, Cleanup, Digest, DigestItem,

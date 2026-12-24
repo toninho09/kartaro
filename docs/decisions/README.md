@@ -102,6 +102,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-82 | 2026-12-23 | Accepted | The human can archive an approved plan with all its cards. Unarchive brings back only the plan. |
 | P-83 | 2026-12-23 | Accepted | The agent of a conversation can ask the human with options. "Skip permissions" never answers. Claude Code sends a summary of its thoughts. |
 | P-84 | 2026-12-23 | Accepted | The autonomy of a project: off, assisted or automatic. In an automatic project, the approval of the reviewer merges the card. |
+| P-85 | 2026-12-23 | Accepted | A plan can wait for other plans. Its cards start after those plans finish and their code is merged. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -319,6 +320,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-150 | 2026-12-23 | Accepted | "Archive" of a plan opens a warning; the archived plans are in a closed section "Archived" of the tab "Plans". |
 | G-151 | 2026-12-23 | Accepted | The tab "Plans" has a search of the plans of the project, also the archived ones. |
 | G-152 | 2026-12-23 | Accepted | "New project" asks how the agents work, with no first value. The page Workflow has the same choice. |
+| G-153 | 2026-12-23 | Accepted | The menu "Waits for" on the page of a plan selects the plans that must finish first. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

@@ -496,3 +496,109 @@ fn the_search_finds_a_plan_by_number_and_text() {
         assert!(!found(&s, query), "{query}");
     }
 }
+
+/// A plan with one card for each title. The human approved it.
+fn approved(s: &mut Service, titles: &[&str]) -> (i64, Vec<Task>) {
+    let id = s.start_plan(&Actor::Human, "api", titles[0], AgentChoice::of("claude")).unwrap().id;
+    (id, approve(s, id, titles))
+}
+
+fn approve(s: &mut Service, id: i64, titles: &[&str]) -> Vec<Task> {
+    let items: Vec<PlanItem> = titles.iter().map(|t| item(t, &[])).collect();
+    s.propose_plan(&agent(), id, None, &items).unwrap();
+    s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap()
+}
+
+fn set_status(s: &mut Service, reference: &str, status: Status) {
+    s.update_task(&Actor::Human, reference, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
+}
+
+#[test]
+fn a_plan_waits_until_the_other_plans_finish() {
+    let mut s = setup();
+    let project = s.project("api").unwrap().id;
+    let draft = s.start_plan(&Actor::Human, "api", "first", AgentChoice::of("claude")).unwrap().id;
+    let (other, other_cards) = approved(&mut s, &["other"]);
+    let next = s.start_plan(&Actor::Human, "api", "next", AgentChoice::of("claude")).unwrap().id;
+    assert!(matches!(s.set_plan_waits(&agent(), next, &[draft]), Err(Error::Forbidden(_))));
+    // The selection of a draft holds its cards from their start.
+    let plan = s.set_plan_waits(&Actor::Human, next, &[other, draft, draft]).unwrap();
+    assert_eq!(plan.waits_on, [PlanWait { id: draft, open: true }, PlanWait { id: other, open: true }]);
+    assert_eq!(plan.held_by(), Some(format!("#{draft}, #{other}")));
+    let card = approve(&mut s, next, &["b"]).remove(0);
+    assert!(card.waiting);
+    assert_eq!(card.waits_on_plans, [draft, other]);
+
+    set_status(&mut s, &other_cards[0].reference, Status::Done);
+    assert_eq!(s.linked_tasks(other_cards[0].id).unwrap(), [card.id]);
+    assert_eq!(s.task(&card.reference).unwrap().waits_on_plans, [draft]);
+    assert!(s.next_task("claude", project, "").unwrap().is_none());
+    // A write that also changes `waits_on` keeps the rule.
+    let up = TaskUpdate { status: Some(Status::Doing), waits_on: Some(vec![]), ..Default::default() };
+    let error = s.update_task(&agent(), &card.reference, up).unwrap_err().to_string();
+    assert_eq!(error, format!("{} waits on plan #{draft}", card.reference));
+
+    let first = approve(&mut s, draft, &["a", "deleted"]);
+    set_status(&mut s, &first[0].reference, Status::Done);
+    assert_eq!(s.list_tasks(Some(project), "is:waiting", None).unwrap().len(), 1);
+    s.delete_task(&Actor::Human, &first[1].reference).unwrap();
+    assert!(!s.task(&card.reference).unwrap().waiting);
+    assert_eq!(s.plan(next).unwrap().held_by(), None);
+    // A new card in the finished plan holds the other plan again. The archive frees it.
+    s.add_plan_card(&Actor::Human, draft, "fix", "").unwrap();
+    assert!(s.task(&card.reference).unwrap().waiting);
+    s.archive_plan(&Actor::Human, draft).unwrap();
+    assert_eq!(s.next_task("claude", project, "").unwrap().unwrap().reference, card.reference);
+}
+
+#[test]
+fn a_discarded_plan_holds_no_plan() {
+    let mut s = setup();
+    let draft = s.start_plan(&Actor::Human, "api", "a", AgentChoice::of("claude")).unwrap().id;
+    let (next, cards) = approved(&mut s, &["b"]);
+    s.set_plan_waits(&Actor::Human, next, &[draft]).unwrap();
+    assert!(s.task(&cards[0].reference).unwrap().waiting);
+    s.discard_plan(&Actor::Human, draft).unwrap();
+    assert!(!s.task(&cards[0].reference).unwrap().waiting);
+    assert!(s.plan(next).unwrap().waits_on.is_empty());
+    let mut error = |id, waits: &[i64]| s.set_plan_waits(&Actor::Human, id, waits).unwrap_err().to_string();
+    assert_eq!(error(next, &[draft]), format!("plan {draft} is discarded"));
+    assert_eq!(error(draft, &[next]), format!("plan {draft} is discarded"));
+    assert_eq!(error(next, &[next]), "a plan cannot wait on itself");
+    assert_eq!(error(next, &[99]), "no plan 99");
+    s.create_project("web", "Web").unwrap();
+    let web = s.start_plan(&Actor::Human, "web", "w", AgentChoice::of("claude")).unwrap().id;
+    let text = s.set_plan_waits(&Actor::Human, next, &[web]).unwrap_err().to_string();
+    assert_eq!(text, format!("plan {web} is in another project"));
+    s.archive_plan(&Actor::Human, next).unwrap();
+    let text = s.set_plan_waits(&Actor::Human, next, &[]).unwrap_err().to_string();
+    assert_eq!(text, format!("plan {next} is archived"));
+}
+
+#[test]
+fn plans_and_cards_cannot_wait_in_a_cycle() {
+    let mut s = setup();
+    let (a, a_cards) = approved(&mut s, &["a"]);
+    let (b, b_cards) = approved(&mut s, &["b"]);
+    let c = s.start_plan(&Actor::Human, "api", "c", AgentChoice::of("claude")).unwrap().id;
+    s.set_plan_waits(&Actor::Human, b, &[a]).unwrap();
+    s.set_plan_waits(&Actor::Human, c, &[b]).unwrap();
+    let mut error = |id, wait| s.set_plan_waits(&Actor::Human, id, &[wait]).unwrap_err().to_string();
+    assert_eq!(error(a, b), format!("plan {b} already waits on plan {a}"));
+    assert_eq!(error(a, c), format!("plan {c} already waits on plan {a}"));
+
+    // A card of the first plan cannot wait on a card of the plan that waits for it.
+    let (first, second) = (a_cards[0].reference.clone(), b_cards[0].reference.clone());
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    let text = s.update_task(&Actor::Human, &first, waits(&second)).unwrap_err().to_string();
+    assert_eq!(text, format!("plan {a} already waits on {first}"));
+    // Also when the card waits first and the plan is selected later.
+    s.set_plan_waits(&Actor::Human, b, &[]).unwrap();
+    s.update_task(&Actor::Human, &first, waits(&second)).unwrap();
+    let text = s.set_plan_waits(&Actor::Human, b, &[a]).unwrap_err().to_string();
+    assert_eq!(text, format!("plan {a} already waits on plan {b}"));
+    s.set_plan_waits(&Actor::Human, a, &[b]).unwrap();
+    // A task out of the plans can wait on both.
+    let new = NewTask { title: "x".into(), waits_on: vec![first, second], ..Default::default() };
+    s.create_task(&Actor::Human, "api", new).unwrap();
+}

@@ -266,6 +266,7 @@ impl KartaroApp {
                     .gap_2()
                     .child(plan_number(id, cx))
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(goal))
+                    .children(p.plan.held_by().map(|plans| badge(format!("Waits for {plans}"), muted, cx)))
                     .children(mark.map(|(text, color)| badge(text, color, cx)))
                     .children(p.spent.cost_text().map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
                     .child(

@@ -402,6 +402,9 @@ pub(super) fn card(
                             if !t.waits_on.is_empty() {
                                 parts.push(format!("Waits on {}", t.waits_on.join(", ")));
                             }
+                            if !t.waits_on_plans.is_empty() {
+                                parts.push(format!("Waits on {}", t.plans_text()));
+                            }
                             if t.children.0 < t.children.1 {
                                 parts.push("Waits on its subtasks".to_string());
                             }

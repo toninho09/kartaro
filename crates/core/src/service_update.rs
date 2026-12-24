@@ -270,7 +270,9 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
             let mut moved = task.clone();
             if let Some(ids) = &dep_ids {
                 moved.waits_on = open_refs(tx, ids)?;
-                moved.waiting = !moved.waits_on.is_empty() || moved.children.0 < moved.children.1;
+                moved.waiting = !moved.waits_on.is_empty()
+                    || !moved.waits_on_plans.is_empty()
+                    || moved.children.0 < moved.children.1;
             }
             check_agent_move(tx, &moved, me, status)?;
         }

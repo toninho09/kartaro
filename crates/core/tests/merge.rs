@@ -788,3 +788,45 @@ fn a_card_of_a_plan_needs_its_dependency_in_the_branch_of_the_plan() {
     assert_eq!((next.reference.as_str(), next.folder.map(PathBuf::from)), ("api#4", Some(plan)));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_plan_waits_for_the_merge_of_the_other_plan() {
+    for same_agent in [true, false] {
+        let (dir, repo) = repo(&format!("plan-waits-{same_agent}"));
+        let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+        s.create_project("api", "API").unwrap();
+        s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+        let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+        let wf =
+            Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
+        s.set_workflow(&Actor::Human, "api", wf).unwrap();
+        let mut plan = |title: &str| {
+            let id = s.start_plan(&Actor::Human, "api", title, AgentChoice::of("claude")).unwrap().id;
+            let items = [PlanItem { title: title.into(), ..Default::default() }];
+            s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+            s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, same_agent).unwrap();
+            id
+        };
+        let (first, second) = (plan("a"), plan("b"));
+        s.set_plan_waits(&Actor::Human, second, &[first]).unwrap();
+        let config = config::Config::default();
+        let blocked = |s: &Service| {
+            let list = dispatch::queue(s, "api", &config).unwrap();
+            let id = s.task("api#2").unwrap().id;
+            list.into_iter().find(|c| c.task_id == id).unwrap().blocked
+        };
+        assert_eq!(blocked(&s), Some(format!("api#2 waits on plan #{first}")));
+
+        let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+        let (run, _) = d.tick(&mut s, &config).started.remove(0);
+        assert_eq!(run.reference, "api#1");
+        commit(Path::new(run.folder.as_ref().unwrap()), "b", "one\n");
+        s.end_run(run.id, "").unwrap();
+        s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
+        let branch = run.branch.unwrap();
+        assert_eq!(blocked(&s), Some(format!("merge {branch} first")));
+        merge::merge(&repo, &branch, "main", MergeKind::Merge, "one").unwrap();
+        assert_eq!(blocked(&s), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

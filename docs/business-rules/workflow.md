@@ -51,7 +51,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 |---|---|
 | The project is paused | `the project is paused` |
 | The project has no folder | `link the repository folder first` |
-| The card waits on other cards | The list of the cards |
+| The card waits on other cards, or its plan waits on another plan (P-85) | `<id> waits on <ids>` or `<id> waits on plan #<n>` |
 | The card used all its runs since the last move by a human | `run limit (<n>/<max>); move the card to start again` |
 | The card is at its budget (P-55) | `card budget ($5.10/$5.00); move the card to start again` |
 | The project is at its budget of the day (P-55) | `day budget (2.2M/2.0M tokens)` |

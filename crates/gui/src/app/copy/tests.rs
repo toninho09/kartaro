@@ -18,6 +18,7 @@ fn task() -> Task {
         created_by: "human".into(),
         tags: vec!["auth".into(), "bug".into()],
         waits_on: vec!["api#3".into()],
+        waits_on_plans: vec![14],
         parent: None,
         children: (0, 0),
         last_log: None,
@@ -69,7 +70,7 @@ fn markdown_without_comments() {
     };
     assert_eq!(
         task_markdown(&detail),
-        "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\n\n## Description\n\nUsers see a timeout.\n"
+        "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\nWaits on: plan #14\n\n## Description\n\nUsers see a timeout.\n"
     );
 }
 
@@ -80,6 +81,7 @@ fn markdown_skips_empty_fields() {
     t.owner = None;
     t.tags = Vec::new();
     t.waits_on = Vec::new();
+    t.waits_on_plans.clear();
     t.description = "  ".into();
     let detail = TaskDetail {
         task: t,
@@ -118,7 +120,7 @@ fn markdown_with_comments() {
     };
     assert_eq!(
         task_markdown(&detail),
-        "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\n\n## Description\n\nUsers see a timeout.\n\n## Comments\n\n- claude · 1970-01-01 00:00 UTC: Hello\n- human · 1970-01-01 01:01 UTC: Hi\n"
+        "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\nWaits on: plan #14\n\n## Description\n\nUsers see a timeout.\n\n## Comments\n\n- claude · 1970-01-01 00:00 UTC: Hello\n- human · 1970-01-01 01:01 UTC: Hi\n"
     );
 }
 
@@ -164,7 +166,7 @@ fn markdown_marks_the_answer_of_each_question() {
     };
     assert_eq!(
         task_markdown(&detail),
-        "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\n\n## Description\n\nUsers see a timeout.\n\n## Comments\n\n- pi · 1970-01-01 00:00 UTC: \n  - Auth: Which?\n    - [x] a\n    - [ ] b\n- human · 1970-01-01 00:01 UTC: Answer: a\n- pi · 1970-01-01 00:02 UTC: \n  - Auth: Which?\n    - [ ] a\n    - [ ] b\n"
+        "# Fix login\n\napi#12 · Doing · P1 · claude\nTags: auth, bug\nWaits on: api#3\nWaits on: plan #14\n\n## Description\n\nUsers see a timeout.\n\n## Comments\n\n- pi · 1970-01-01 00:00 UTC: \n  - Auth: Which?\n    - [x] a\n    - [ ] b\n- human · 1970-01-01 00:01 UTC: Answer: a\n- pi · 1970-01-01 00:02 UTC: \n  - Auth: Which?\n    - [ ] a\n    - [ ] b\n"
     );
 }
 

@@ -122,6 +122,11 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - `archived` is a finished status. Thus a card outside the plan that waits on a card of an archived plan can start. The workflow cancels a review run of a moved card. It does not stop the process of an author that already works.
 - Unarchive brings back only the plan. The cards stay in `archived`, because Kartaro does not keep their old statuses.
 - `project_plans` also returns the archived plans.
+- **A plan waits for other plans** (P-85). The table `plan_deps` has the plans that the human selected with `set_plan_waits`, for a draft or an approved plan. No agent starts a card of the plan before all those plans finish: the cards wait as with `waits_on` (rule 6).
+  - The plans are in the same project and can have any state, but not `discarded`. A plan that is not approved holds the other plan. A discarded plan leaves `plan_deps`.
+  - A plan is finished when all its cards are in `done` or `archived`. With worktrees, the workflow also waits until their code is in the base branch (rule 20).
+  - A new or reopened card in the first plan holds the other plan again. A card that works already continues.
+  - Plans, cards and subtasks cannot wait for each other in a cycle.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 
 | Cause | Error text |
@@ -136,4 +141,8 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 | Archive a plan that is archived | `plan <n> is already archived` |
 | Archive a plan that is not approved | `plan <n> is <state>; only an approved plan can be archived` |
 | Unarchive a plan that is not archived | `plan <n> is not archived` |
-| Add a card to an archived plan | `plan <n> is archived` |
+| Add a card to an archived plan, or change the plans that it waits for | `plan <n> is archived` |
+| Select a discarded plan, or change its selection | `plan <n> is discarded` |
+| A plan waits for itself | `a plan cannot wait on itself` |
+| A plan waits for a plan of another project | `plan <n> is in another project` |
+| The plans or their cards wait for each other | `plan <n> already waits on plan <m>` |
