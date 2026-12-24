@@ -183,7 +183,7 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
     static STARTS: AtomicU32 = AtomicU32::new(1);
     let start = STARTS.fetch_add(1, Ordering::Relaxed);
     let stem = format!("{}-{}-{start}", req.reference.replace('#', "-"), crate::now());
-    let script = platform::script_path(req.runs, &stem);
+    let script = platform::new_script_path(req.runs, &stem);
     let log = (req.mode == RunMode::Headless).then(|| req.runs.join(format!("{stem}.log")));
     std::fs::write(&script, script_text(req, log.as_deref())).map_err(io)?;
     platform::make_executable(&script).map_err(io)?;

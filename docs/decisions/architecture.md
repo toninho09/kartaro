@@ -182,6 +182,7 @@
   - The user selects the shell in `[windows] shell`: `git-bash` (default) or `powershell`. The agents and the check commands use it. `cmd.exe` is not an option, because a prompt with more than one line does not pass.
   - PowerShell must be 7.3 or later. The older versions change the quotes in the arguments of a program.
   - When the selected shell does not exist, the start gives an error. Kartaro does not use the other shell.
+  - Each start writes the script of the agent for the selected shell, also "Continue" and "Try again" (2026-12-24). An agent that works keeps its script when the user selects the other shell.
   - "Stop" ends all the processes of an agent at once. Windows cannot ask a process without a window to end.
   - The GUI socket stays a Unix socket (`gui.sock`). Windows 10 1803 and later have them.
   - A double click starts Kartaro again without a console window. The hidden console stays, so `git` opens no window.

@@ -137,6 +137,7 @@ fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -
     let reason = match &end {
         End::Stopped if timer.over() => timer.reason(),
         End::Stopped => "the agent was stopped".into(),
+        End::Closed if finished(svc) => "the conversation closed after the end of the work".into(),
         End::Closed => "the conversation closed and the agent did not finish the card".into(),
         End::Failed(e) => e.clone(),
     };

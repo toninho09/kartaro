@@ -274,7 +274,7 @@ impl Dispatcher {
             terminal: config.gui.terminal_app,
             session: None,
         };
-        std::fs::write(platform::script_path(&runs, &run_stem(run.id)), platform::script_text(&request, None))
+        std::fs::write(platform::new_script_path(&runs, &run_stem(run.id)), platform::script_text(&request, None))
             .map_err(io)?;
         if run.in_background() {
             self.spawn(&program.1).map_err(io)?;
@@ -326,7 +326,7 @@ impl Dispatcher {
             terminal: config.gui.terminal_app,
             session: None,
         };
-        std::fs::write(platform::script_path(&runs, &schedule_stem(run.id)), platform::script_text(&request, None))
+        std::fs::write(platform::new_script_path(&runs, &schedule_stem(run.id)), platform::script_text(&request, None))
             .map_err(io)?;
         self.spawn(&args).map_err(io)
     }

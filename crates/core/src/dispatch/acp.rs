@@ -92,7 +92,7 @@ pub(super) fn prepare(
         terminal: config.gui.terminal_app,
         session: None,
     };
-    std::fs::write(platform::script_path(&runs, &stem), platform::script_text(&request, None)).map_err(io)?;
+    std::fs::write(platform::new_script_path(&runs, &stem), platform::script_text(&request, None)).map_err(io)?;
     svc.session(s.id)
 }
 

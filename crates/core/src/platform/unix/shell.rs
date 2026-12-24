@@ -23,6 +23,11 @@ pub(crate) fn script_path(runs: &Path, stem: &str) -> PathBuf {
     runs.join(format!("{stem}.sh"))
 }
 
+/// The path to write the script of a new start.
+pub(crate) fn new_script_path(runs: &Path, stem: &str) -> PathBuf {
+    script_path(runs, stem)
+}
+
 /// The program that runs `script`, and its arguments.
 pub fn script_program(script: &Path) -> (String, Vec<String>) {
     ("/bin/sh".to_string(), vec![script.to_string_lossy().to_string()])

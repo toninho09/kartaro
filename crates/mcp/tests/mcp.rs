@@ -1293,10 +1293,12 @@ async fn a_conversation_has_the_question_tools() {
     let task = svc.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
     // `true` is the program of the conversation, so no agent starts.
     let mut config = kartaro_core::config::Config::default();
-    let command = kartaro_core::config::AgentCommands { acp: "true".into(), ..Default::default() };
+    let program = kartaro_core::platform::posix_program("true");
+    let acp = program.to_string_lossy().into_owned();
+    let command = kartaro_core::config::AgentCommands { acp, ..Default::default() };
     config.agent_commands.insert("fake".into(), command);
     let (owner, choice) = (kartaro_core::SessionOwner::Task(task.id), kartaro_core::AgentChoice::of("fake"));
-    let (home, exe) = (db.parent().unwrap().join(format!("kartaro-chat-{}", std::process::id())), "true".as_ref());
+    let (home, exe) = (db.parent().unwrap().join(format!("kartaro-chat-{}", std::process::id())), program.as_path());
     std::fs::create_dir_all(&home).unwrap();
     let talk =
         kartaro_core::dispatch::start_talk(&mut svc, &home, exe, &config, owner, &choice, &home, "hi", false).unwrap();

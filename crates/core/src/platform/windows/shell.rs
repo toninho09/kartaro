@@ -148,6 +148,14 @@ pub(crate) fn script_path(runs: &Path, stem: &str) -> PathBuf {
     }
 }
 
+/// The path to write the script of a new start. It has the selected shell, so the script of the start before
+/// goes away when it has the other one.
+pub(crate) fn new_script_path(runs: &Path, stem: &str) -> PathBuf {
+    let [own, other] = if powershell() { ["ps1", "sh"] } else { ["sh", "ps1"] };
+    let _ = std::fs::remove_file(runs.join(format!("{stem}.{other}")));
+    runs.join(format!("{stem}.{own}"))
+}
+
 /// The program that runs `script`, and its arguments.
 pub fn script_program(script: &Path) -> (String, Vec<String>) {
     let is_powershell = script.extension().is_some_and(|e| e == "ps1");
@@ -303,6 +311,9 @@ mod tests {
             let other = own.with_extension(if name == "powershell" { "sh" } else { "ps1" });
             std::fs::write(&other, "").unwrap();
             assert_eq!(script_path(&dir, "run-1"), other);
+            // A new start of the same run uses the selected shell.
+            assert_eq!(new_script_path(&dir, "run-1"), own);
+            assert_eq!(script_path(&dir, "run-1"), own);
             std::fs::remove_dir_all(&dir).unwrap();
         });
     }

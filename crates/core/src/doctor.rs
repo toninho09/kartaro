@@ -331,7 +331,9 @@ mod tests {
         assert!(Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().unwrap().success());
         let file = dir.join("kartaro.db");
         let mut s = Service::open(&file).unwrap();
-        let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+        // Without a choice, the rule uses an agent that this computer has.
+        let choice = AgentChoice::of("claude");
+        let work = Rule { enabled: true, mode: Some(RunMode::Headless), choice, ..Default::default() };
         for (key, base) in [("good", ""), ("base", "gone"), ("empty", "")] {
             s.create_project(key, key).unwrap();
             // The agent of `work` does the changes, so the agent that is not installed does not matter (P-63).
