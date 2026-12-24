@@ -32,6 +32,11 @@ pub fn events_path(home: &Path, session: i64) -> PathBuf {
     crate::dispatch::runs_dir(home).join(format!("acp-{session}.jsonl"))
 }
 
+/// The end of the first message to an agent with the tools in its own settings. It can have another question
+/// tool, which fails in a conversation. The conversation does not show this text.
+const ASK_HINT: &str = "To ask the human a question in this conversation, use only the Kartaro tool `ask_in_chat`. \
+    Other question tools do not work here. Decisions about a task still use `ask_human`.";
+
 /// What the process needs to know at its start. It is in a file next to the script.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Job {
@@ -222,11 +227,12 @@ impl<'a> Talk<'a> {
 
     fn turns(&mut self, context: &str, prompt: &str) -> Result<End, End> {
         let mut context = context;
+        let mut hint = if self.asks == Asks::Env { ASK_HINT } else { "" };
         let mut message = Some(prompt.to_string()).filter(|p| !p.is_empty());
         let mut idle = Instant::now();
         loop {
             if let Some(text) = message.take() {
-                self.turn(std::mem::take(&mut context), &text)?;
+                self.turn(std::mem::take(&mut context), &text, std::mem::take(&mut hint))?;
                 idle = Instant::now();
             }
             self.svc.set_talk_turn(self.row, "idle").map_err(failed)?;
@@ -258,13 +264,17 @@ impl<'a> Talk<'a> {
         }
     }
 
-    /// One prompt and its answer. The agent gets `context` before `text`.
-    fn turn(&mut self, context: &str, text: &str) -> Result<(), End> {
+    /// One prompt and its answer. The agent gets `context` before `text` and `hint` after it. The
+    /// conversation does not show `hint`.
+    fn turn(&mut self, context: &str, text: &str, hint: &str) -> Result<(), End> {
         self.svc.set_talk_turn(self.row, "working").map_err(failed)?;
         let mut full = text.to_string();
         if !context.is_empty() {
             self.event(json!({"kind": "context", "text": context}));
             full = format!("{context}\n\n{text}");
+        }
+        if !hint.is_empty() {
+            full = format!("{full}\n\n{hint}");
         }
         self.event(json!({"kind": "user", "text": text}));
         self.prompting = true;

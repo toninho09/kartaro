@@ -519,8 +519,12 @@ fn only_pi_gets_the_name_of_the_question_tool() {
     for (agent, named) in [("pi", true), ("fake", false)] {
         let mut b = Board::new(&format!("hint-{agent}"));
         let (id, process) = b.talk_with(agent, "hello", false);
-        b.wait_text(id, r#""kind":"user""#);
-        assert_eq!(b.events(id).contains("`ask_in_chat`"), named, "{agent}");
+        // The test agent finds "ask" in the text about the tool, and then asks for a permission.
+        b.wait(id, "answer", |b, s| s.turn == "idle" || !b.svc.acp_requests(id).unwrap().is_empty());
+        assert_eq!(!b.svc.acp_requests(id).unwrap().is_empty(), named, "{agent}");
+        // The human sees only the message.
+        let events = b.events(id);
+        assert!(events.contains(r#""kind":"user","text":"hello""#) && !events.contains("ask_in_chat"), "{events}");
         b.close(id, process);
     }
 }

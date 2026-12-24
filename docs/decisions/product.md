@@ -540,6 +540,7 @@
 - **Decision**: The agent of an ACP conversation can ask the human with options. The question stays in the conversation; `ask_human` stays for the decisions about the task. Each agent has one way to ask: the form of ACP (Claude Code), the tools of Kartaro (M-36), or a permission with only `allow_once` options (Command Code). "Skip permissions" never answers a question. Claude Code sends a summary of its thoughts, except when the user set `CLAUDE_CODE_THINKING_DISPLAY`.
 - **Reason**: Request of the human (2026-12-23), who approved the rules. Before, Claude Code had no question tool in a conversation, and "Skip permissions" selected the first answer of a question of Command Code. Codex also has the form, but it ends its turn before the answer, so it uses the tools.
 - **Consequence**: The wait for an answer does not use the time limit. The prompt of Pi names `ask_in_chat`, because an extension of Pi can have a question tool that fails in a conversation. A form of another MCP server also shows in a conversation with Claude Code.
+- **Change** (2026-12-24): The conversation does not show the text about `ask_in_chat` that Pi gets. The human saw it at the end of their own message. The text is not in the system prompt, because `pi-acp` has no documented way to add to it.
 
 ## P-84 — The autonomy of a project
 

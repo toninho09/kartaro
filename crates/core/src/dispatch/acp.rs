@@ -6,11 +6,6 @@ use crate::acp::{self, Asks, End, Job, Limits, Talk};
 /// The variable of `claude-agent-acp` for the text of the thinking.
 const THINKING: &str = "CLAUDE_CODE_THINKING_DISPLAY";
 
-/// The end of the first prompt of an agent with the tools in its own settings. It can have another question
-/// tool, which fails in a conversation.
-const ASK_HINT: &str = "To ask the human a question in this conversation, use only the Kartaro tool `ask_in_chat`. \
-    Other question tools do not work here. Decisions about a task still use `ask_human`.";
-
 /// The name of the files of a conversation that has no run: "Run agent", a plan and a chat.
 pub(super) fn talk_stem(session: i64) -> String {
     format!("acp-{session}")
@@ -98,11 +93,7 @@ fn write_files(
     std::fs::create_dir_all(&runs).map_err(io)?;
     let stem = stem_of(s);
     let skip = config.skip_permissions.iter().any(|b| b == agent);
-    let mut prompt = prompt.to_string();
-    if !prompt.is_empty() && Asks::of(agent) == Asks::Env {
-        prompt = format!("{prompt}\n\n{ASK_HINT}");
-    }
-    let job = Job { prompt, context: context.to_string(), choice: choice.clone(), skip };
+    let job = Job { prompt: prompt.to_string(), context: context.to_string(), choice: choice.clone(), skip };
     let job = serde_json::to_string(&job).map_err(|e| Error::Invalid(e.to_string()))?;
     std::fs::write(runs.join(format!("{stem}.json")), job).map_err(io)?;
     let request = RunRequest {

@@ -199,7 +199,7 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
   - "Skip permissions" never answers a question. The first answer is the only valid one. The human can also skip the question. "Stop turn" and the end of the conversation cancel it.
   - Claude Code sends a form of ACP. A form with a field that Kartaro cannot show gets an error.
   - Codex, OpenCode, Antigravity CLI, Gemini CLI, Cursor CLI, Copilot CLI, Junie and the custom agent get the MCP server `kartaro-chat` (M-36) at each start of the conversation. Kartaro permits the tools of this server with no question.
-  - Pi does not use the MCP servers of the client. Its process gets `KARTARO_TALK`, and the registered `kartaro mcp` then has the same tools. Kartaro adds a text to the prompt that starts the process: use only `ask_in_chat` for a question in the conversation. Without it, Pi can select the question tool of an extension, which fails outside a terminal.
+  - Pi does not use the MCP servers of the client. Its process gets `KARTARO_TALK`, and the registered `kartaro mcp` then has the same tools. Kartaro adds a text to the first message that the process gets: use only `ask_in_chat` for a question in the conversation. The conversation does not show this text. Without it, Pi can select the question tool of an extension, which fails outside a terminal.
   - Command Code sends a question as a permission. A permission with 2 or more options, all `allow_once`, is a question.
 - **Thoughts** (P-83). Kartaro sets `CLAUDE_CODE_THINKING_DISPLAY=summarized` for Claude Code, when the user did not set it. Claude Code sends a thought only when the model thinks.
 - Kartaro sets the model and the effort with the options of the agent. Junie puts the provider before the model (`v1:12:jetbrains-ai:<model>`), so Kartaro finds the value that ends with the name. A profile does not work in a conversation: the start fails.
@@ -211,7 +211,7 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
 The human can talk with an agent in a project with no card. `service_chat.rs` has the rules, `start_chat` and `continue_chat` in `dispatch/acp.rs` start the process.
 
 - Only an agent with ACP can do it. An agent with a profile, or with no ACP program, gives an error, and Kartaro saves nothing.
-- The agent works in the repository folder of the project. It gets only the message of the human. Pi also gets the text about questions (P-83).
+- The agent works in the repository folder of the project. It gets only the message of the human. Pi also gets the text about questions, which the conversation does not show (P-83).
 - For each new conversation, the human can also send the instructions and the accepted notes of the memory of the project. The option is off at the start. The agent gets this text one time, before the first message. A later change of the instructions or the memory does not go to the conversation. A project with none of them adds nothing.
 - The first line of the first message is the title, with a maximum of 80 characters.
 - A project can have more than one open conversation at the same time.
