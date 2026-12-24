@@ -142,6 +142,10 @@ The images of `docs/images` have a width of 1400 px. `scripts/docs-shots.sh` res
 the capture has 2800 px and up to 4.8 MB, too heavy for a page of GitHub. The capture of the quick-add window is
 smaller (840 px), so the script does not resample it.
 
+At its end, `make docs-shots` runs `scripts/landing-images.sh`: each `assets/img/<name>.webp` in `landingpage/index.html` is a WebP copy of
+`docs/images/<name>.png` (T-24). `make landing-images` does only this step. It needs ImageMagick, also on macOS. To add a screenshot to the
+page, write its name in `index.html`. The image for the shared links (`preview.png`) is not a screenshot of the app: make it by hand.
+
 - The `screenshot` cargo feature (`crates/gui`, `crates/cli`) enables `gpui/test-support`, because `Window::render_to_image` is only in that feature. On Linux it also adds `x11rb`. Do not use it for releases.
 - The first build with the feature compiles GPUI again (about 2 minutes). Cargo keeps both builds, so later builds are fast.
 - `scripts/docs-shots.sh` holds the sample data of the project `api`. `scripts/docs-team-seed.py` makes the data of the team in the project `checkout`: the plans, the runs of the workflow, the schedules, the conversations with their cost and a small git repository with two branches for the code rounds. Change them when the docs need other states.

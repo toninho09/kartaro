@@ -5,8 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kartaro: lead a team of AI agents from one board</title>
 <meta name="description" content="Plan with an agent, give each card to the right one, have a second agent read every diff, and approve the merge. A native board for macOS and Linux.">
-<meta name="theme-color" content="#6b76d8">
+<meta name="theme-color" content="#5e6ad2">
 <link rel="canonical" href="https://toninho09.github.io/kartaro/">
+<link rel="alternate" hreflang="en" href="https://toninho09.github.io/kartaro/">
+<link rel="alternate" hreflang="pt-BR" href="https://toninho09.github.io/kartaro/?lang=pt">
+<link rel="alternate" hreflang="x-default" href="https://toninho09.github.io/kartaro/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://toninho09.github.io/kartaro/">
 <meta property="og:title" content="Kartaro: lead a team of AI agents from one board">
@@ -17,7 +20,9 @@
 <meta property="og:image:alt" content="The three columns of the board: Agents at work, Waiting for you and Merged">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/img/icon.png">
+<link rel="preload" href="assets/fonts/sofia-sans-extra-condensed.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
+<noscript><style>.bars, .find, .lang, .modes, .desk, .tabs, #copy { display: none; }</style></noscript>
 </head>
 <body>
 
@@ -31,6 +36,9 @@
   <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
+  <symbol id="i-find" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.6-4.6"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
 </svg>
 
 <a class="skip" href="#main" data-i18n="skip">Skip to the content</a>
@@ -46,7 +54,9 @@
       <a href="#limits" data-i18n="nav.limits">Control</a>
       <a href="#agents" data-i18n="nav.agents">Agents</a>
       <a href="#price" data-i18n="nav.price">Price</a>
+      <a href="https://github.com/toninho09/kartaro">GitHub</a>
     </div>
+    <button type="button" class="find" id="find" aria-haspopup="dialog" aria-label="Open the command palette" data-i18n-aria="pal.open"><svg aria-hidden="true"><use href="#i-find"/></svg><kbd id="find-key">Ctrl K</kbd></button>
     <div class="lang" role="group" aria-label="Language / Idioma">
       <button type="button" data-lang="en">EN</button>
       <button type="button" data-lang="pt">PT</button>
@@ -62,7 +72,7 @@
         <a class="btn btn-white" href="#install" data-i18n="hero.cta">Install Kartaro</a>
         <a class="btn btn-line" href="#card" data-i18n="hero.cta2">Follow one card</a>
       </div>
-      <p class="hero-note" data-i18n="hero.note">Free and open source. macOS and Linux.</p>
+      <p class="hero-note" data-i18n="hero.note">Free and <a href="https://github.com/toninho09/kartaro">open source</a>. macOS and Linux. Windows is experimental.</p>
     </div>
 
     <div class="bars" id="demo" role="group" aria-label="Interactive demo of the board" data-i18n-aria="demo.aria">
@@ -87,6 +97,23 @@
 
 <main id="main">
 
+  <section class="real" id="board">
+    <div class="wrap">
+      <div class="real-head">
+        <h2 class="big" data-i18n="real.h2">And this is the real one.</h2>
+        <p class="lead" data-i18n="real.p">One card for each piece of work. You see who owns it, the step it is on, what it cost and what it waits for. Drag the bar to change the theme.</p>
+      </div>
+      <div class="compare" id="compare">
+        <img src="assets/img/team-board-dark.webp" width="1400" height="860" alt="The board of the project Checkout: the columns Backlog, Todo, Doing, Awaiting human and Review, with the agent, the tags and the progress on each card" data-i18n-alt="real.alt">
+        <img class="compare-light" src="assets/img/team-board-light.webp" width="1400" height="860" alt="">
+        <span class="compare-tag" data-i18n="real.dark" aria-hidden="true">Dark</span>
+        <span class="compare-tag compare-tag-light" data-i18n="real.light" aria-hidden="true">Light</span>
+        <i class="compare-bar" aria-hidden="true"></i>
+        <input type="range" min="0" max="100" step="0.5" value="62" id="compare-range" aria-label="How much of the board shows the dark theme" data-i18n-aria="real.aria">
+      </div>
+    </div>
+  </section>
+
   <section class="alone">
     <div class="wrap alone-grid">
       <div>
@@ -110,7 +137,7 @@
   <div class="trip" id="card">
     <div class="trip-lane" aria-hidden="true">
       <div class="lane-bar" id="lane">
-        <div class="lane-state" data-stage="plan">
+        <div class="lane-state on" data-stage="plan">
           <p class="lane-status"><svg><use href="#i-backlog"/></svg><span data-i18n="lane.plan">Draft</span></p>
           <div class="card">
             <p class="card-id">checkout#13 <b class="tag tag-new" data-i18n="lane.new">New</b></p>
@@ -158,7 +185,7 @@
       <div class="wrap"><div class="leg-body">
         <h2 class="big" data-i18n="plan.h2">The plan comes before the code.</h2>
         <p class="lead" data-i18n="plan.p">Write the goal. An agent reads the repository, asks what it does not know, and sends a draft: cards in stages, with their dependencies. No card exists until you approve.</p>
-        <img src="assets/img/plan.webp" width="1400" height="860" alt="The page of a plan: stages with cards, and the changes that the agent made to one card" data-i18n-alt="plan.alt">
+        <img style="--focus:40%" src="assets/img/plan-dark.webp" width="1400" height="860" alt="The page of a plan: stages with cards, and the changes that the agent made to one card" data-i18n-alt="plan.alt">
         <ul class="facts">
           <li data-i18n="plan.f1"><b>Edit the draft.</b> Add, change, reorder or leave out a card. A new draft keeps your changes.</li>
           <li data-i18n="plan.f2"><b>Decide once.</b> Each agent reads the decisions of the plan with its card.</li>
@@ -171,7 +198,7 @@
       <div class="wrap"><div class="leg-body">
         <h2 class="big" data-i18n="doing.h2">Each card gets an agent and its own worktree.</h2>
         <p class="lead" data-i18n="doing.p">When a card is ready, Kartaro starts its agent. One view shows who works, on what, and the last line that each one wrote.</p>
-        <img src="assets/img/agents.webp" width="1400" height="860" loading="lazy" alt="The view Agents: the cards that need attention, the runs at work and the recent runs" data-i18n-alt="doing.alt">
+        <img style="--focus:70%" src="assets/img/agents-dark.webp" width="1400" height="860" loading="lazy" alt="The view Agents: the cards that need attention, the runs at work and the recent runs" data-i18n-alt="doing.alt">
         <ul class="facts">
           <li data-i18n="doing.f1"><b>Up to 16 in parallel.</b> Separate folders and branches, so nobody steps on another change.</li>
           <li data-i18n="doing.f2"><b>The right agent for the card.</b> Send <code>frontend</code> to Codex and each P0 to Claude Opus.</li>
@@ -184,12 +211,19 @@
       <div class="wrap"><div class="leg-body">
         <h2 class="big" data-i18n="human.h2">An agent with a doubt asks you.</h2>
         <p class="lead" data-i18n="human.p">The card stops and shows its questions, with options to pick. You answer, and the same agent continues in the same conversation.</p>
-        <img src="assets/img/waiting.webp" width="1400" height="860" loading="lazy" alt="The feed Waiting for me: two plans to open and a question with two options" data-i18n-alt="human.alt">
+        <img style="--focus:72%" src="assets/img/waiting-dark.webp" width="1400" height="860" loading="lazy" alt="The feed Waiting for me: two plans to open and a question with two options" data-i18n-alt="human.alt">
         <ul class="facts">
           <li data-i18n="human.f1"><b>One feed.</b> The questions and the plans of all your projects in one place.</li>
           <li data-i18n="human.f2"><b>It finds you.</b> A notification and a counter in the menu bar or the tray.</li>
           <li data-i18n="human.f3"><b>Answer once.</b> Save the answer to the memory of the project. The next agents read it.</li>
         </ul>
+        <div class="memory">
+          <p class="memory-head"><b>memory of checkout</b> <span id="memory-from" data-i18n="mem.example">An example</span></p>
+          <ul id="memory-list" aria-live="polite">
+            <li data-i18n="mem.old">Use <code>api.acme.dev</code> for the tests. Never run them against production.</li>
+            <li class="is-new" data-i18n="mem.new">When two tabs add the same item, add the quantities.</li>
+          </ul>
+        </div>
       </div></div>
     </section>
 
@@ -197,7 +231,7 @@
       <div class="wrap"><div class="leg-body">
         <h2 class="big" data-i18n="review.h2">A second agent reads every diff before you do.</h2>
         <p class="lead" data-i18n="review.p">The reviewer writes notes on the lines and sends the card back to its author. When your turn comes, the notes are already there, next to the code.</p>
-        <img src="assets/img/team-code.webp" width="1400" height="860" loading="lazy" alt="The code panel: the diff, the notes of the reviewer agent and the buttons Request changes and Approve" data-i18n-alt="review.alt">
+        <img style="--focus:100%" src="assets/img/team-code-dark.webp" width="1400" height="860" loading="lazy" alt="The code panel: the diff, the notes of the reviewer agent and the buttons Request changes and Approve" data-i18n-alt="review.alt">
         <ul class="facts">
           <li data-i18n="review.f1"><b>Tests first.</b> With a check command, code that fails does not get to review.</li>
           <li data-i18n="review.f2"><b>Merge from the card.</b> A merge commit or a squash, to the branch that you select.</li>
@@ -208,9 +242,19 @@
 
     <section class="leg leg-done" data-leg="done">
       <div class="wrap"><div class="leg-body">
-        <h2 class="big" data-i18n="done.h2">Merged, with the receipt.</h2>
-        <p class="lead" data-i18n="done.p">Time, tokens and cost stay on each card. Costs adds them up by day, agent, plan and source, so the invoice at the end of the month is old news.</p>
-        <img src="assets/img/costs.webp" width="1400" height="860" loading="lazy" alt="The tab Costs: the total of 30 days, one bar for each day, and the cost by source and by agent" data-i18n-alt="done.alt">
+        <div class="done-head">
+          <div>
+            <h2 class="big" data-i18n="done.h2">Merged, with the receipt.</h2>
+            <p class="lead" data-i18n="done.p">Time, tokens and cost stay on each card. Costs adds them up by day, agent, plan and source, so the invoice at the end of the month is old news.</p>
+          </div>
+          <div class="receipt" id="receipt">
+            <p class="receipt-top"><svg viewBox="0 0 44 38" aria-hidden="true"><rect width="8" height="30" rx="4"/><rect x="18" width="8" height="18" rx="4"/><rect x="36" width="8" height="37" rx="4"/></svg><b>checkout</b><span data-i18n="rec.today">Merged today</span></p>
+            <ul id="receipt-rows"><li><span>#5 Add the 3DS challenge</span><b>$0.31</b></li><li><span>#4 Sign Stripe webhooks</span><b>$0.27</b></li><li><span>#3 Create the intents endpoint</span><b>$0.38</b></li><li><span>#2 Wrap the Stripe client</span><b>$0.33</b></li></ul>
+            <p class="receipt-total"><span data-i18n="rec.total">Total</span><b id="receipt-total">$1.29</b></p>
+            <p class="receipt-you" id="receipt-you" data-i18n="rec.none">Approve a card in the board at the top, and it prints here.</p>
+          </div>
+        </div>
+        <img style="--focus:72%" src="assets/img/costs-dark.webp" width="1400" height="860" loading="lazy" alt="The tab Costs: the total of 30 days, one bar for each day, and the cost by source and by agent" data-i18n-alt="done.alt">
         <ul class="facts">
           <li data-i18n="done.f1"><b>Find the expensive work.</b> The ten cards with the highest cost are one click away.</li>
           <li data-i18n="done.f2"><b>In a script too.</b> <code>kartaro costs</code> prints the same tables.</li>
@@ -230,7 +274,7 @@
           <label><input type="radio" name="mode" value="assisted" checked><span data-i18n="ctl.assisted">Assisted</span></label>
           <label><input type="radio" name="mode" value="auto"><span data-i18n="ctl.auto">Automatic</span></label>
         </div>
-        <p class="mode-text" id="mode-text" aria-live="polite"></p>
+        <p class="mode-text" id="mode-text" aria-live="polite">Agents start, write and review. Each card stops in Review until you approve it.</p>
       </div>
       <div class="desk" id="desk">
         <div class="desk-side" aria-hidden="true"><span data-i18n="ctl.agents">Agents</span><span data-i18n="ctl.you">You</span></div>
@@ -253,6 +297,89 @@
     </div>
   </section>
 
+  <section class="mcp" id="mcp">
+    <div class="wrap">
+      <div class="agents-head">
+        <h2 class="big" data-i18n="mcp.h2">The same card, seen by the agent.</h2>
+        <p class="lead" data-i18n="mcp.p">You drag cards. The agents call tools. The two sides write to the same board, so what an agent does is on your screen a moment later.</p>
+      </div>
+      <div class="modes mcp-steps" role="radiogroup" aria-label="Step" data-i18n-aria="mcp.aria">
+        <label><input type="radio" name="mcp" value="take" checked><span data-i18n="mcp.s1">Takes it</span></label>
+        <label><input type="radio" name="mcp" value="ask"><span data-i18n="mcp.s2">Asks you</span></label>
+        <label><input type="radio" name="mcp" value="send"><span data-i18n="mcp.s3">Sends it</span></label>
+      </div>
+      <div class="mcp-grid">
+        <div class="mcp-you">
+          <h3 data-i18n="mcp.you">What you see</h3>
+          <div class="stack">
+            <div data-step="take">
+              <p class="lane-status"><svg aria-hidden="true"><use href="#i-doing"/></svg><span data-i18n="lane.doing">Doing</span></p>
+              <div class="card">
+                <p class="card-id">checkout#31 <b class="who who-cx">CX</b></p>
+                <p class="card-title" data-i18n="mcp.title">Add a retry to the Stripe webhook sender</p>
+                <p class="card-meta" data-i18n="mcp.m1">codex took the card just now.</p>
+              </div>
+            </div>
+            <div data-step="ask">
+              <p class="lane-status"><svg aria-hidden="true"><use href="#i-human"/></svg><span data-i18n="lane.human">Awaiting human</span></p>
+              <div class="card is-ask">
+                <p class="card-id">checkout#31 <b class="who who-cx">CX</b></p>
+                <p class="card-title" data-i18n="mcp.title">Add a retry to the Stripe webhook sender</p>
+                <p class="card-meta strong" data-i18n="mcp.m2">Which backoff do we use between the 3 retries?</p>
+                <p class="picks"><span class="picked">1s, 4s, 16s</span><span>10s, 1m, 10m</span></p>
+              </div>
+            </div>
+            <div data-step="send">
+              <p class="lane-status"><svg aria-hidden="true"><use href="#i-review"/></svg><span data-i18n="lane.review">Review</span></p>
+              <div class="card is-review">
+                <p class="card-id">checkout#31 <b class="who who-cx">CX</b></p>
+                <p class="card-title" data-i18n="mcp.title">Add a retry to the Stripe webhook sender</p>
+                <p class="card-meta strong" data-i18n="mcp.m3">1 commit. Ready to read.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="mcp-agent">
+          <h3 data-i18n="mcp.agent">What the agent reads</h3>
+          <div class="stack" tabindex="0" role="region" aria-label="What the agent reads" data-i18n-aria="mcp.agent">
+<pre data-step="take"><code><b>next_task</b> { project: "checkout" }
+
+<i>→</i> checkout#31 [doing] P1 Add a retry to the Stripe
+  webhook sender  tags:infra,payments  owner:codex
+
+  The sender drops a webhook when Stripe answers 5xx.
+  Retry 3 times with a backoff.
+
+  <u>memory of checkout (decisions of the human; follow them):</u>
+  - Use `api.acme.dev` for the tests. Never run the
+    tests against production.</code></pre>
+<pre data-step="ask"><code><b>ask_human</b> { id: "checkout#31", questions: [
+  { header: "Backoff",
+    question: "Which backoff do we use between the 3 retries?",
+    options: [{ label: "1s, 4s, 16s" },
+              { label: "10s, 1m, 10m" }] }] }
+
+<i>→</i> checkout#31 answered by human:
+  1. [Backoff] Which backoff do we use between
+     the 3 retries? <u>→ 1s, 4s, 16s</u></code></pre>
+<pre data-step="send"><code><b>update_task</b> { id: "checkout#31", status: "review",
+  comment: "Done. `cargo test` passes.",
+  code: { commits: ["93ba57c"] } }
+
+<i>→</i> checkout#31 <u>[review]</u> P1 Add a retry to the Stripe
+  webhook sender  tags:infra,payments  owner:codex
+  comments:2</code></pre>
+          </div>
+        </div>
+      </div>
+      <ul class="facts">
+        <li data-i18n="mcp.f1"><b>One card, one owner.</b> Two agents never get the same card, even when they ask at the same moment.</li>
+        <li data-i18n="mcp.f2"><b>The rules answer.</b> <code>error: checkout#31 belongs to codex</code>. The agent reads why, and does something else.</li>
+        <li data-i18n="mcp.f3"><b>No workflow? Fine.</b> Tell any connected agent: “Take the next task in Kartaro”.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="agents" id="agents">
     <div class="wrap">
       <div class="agents-head">
@@ -264,6 +391,7 @@
           <thead><tr><th scope="col" data-i18n="ag.c1">Agent</th><th scope="col" data-i18n="ag.c2">Time</th><th scope="col" data-i18n="ag.c3">Tokens</th><th scope="col" data-i18n="ag.c4">Cost</th></tr></thead>
           <tbody id="agent-rows"></tbody>
         </table>
+        <noscript>Claude Code, Codex, Gemini CLI, Copilot CLI, Cursor CLI, OpenCode, Junie, Pi, Command Code, Antigravity CLI.</noscript>
       </div>
       <p class="table-note" data-i18n="ag.note">The columns show what Kartaro can read from each CLI. Where there is no cost, the run limit and the time limit still apply.</p>
     </div>
@@ -286,7 +414,7 @@
         </div>
         <div class="rest-bar">
           <h3 data-i18n="rest.c">Under your fingers</h3>
-          <p data-i18n="rest.c1"><b>Command palette</b> <kbd>Ctrl K</kbd> for each action. Undo with <kbd>Ctrl Z</kbd>.</p>
+          <p data-i18n="rest.c1"><b>Command palette</b> <kbd>Ctrl K</kbd> for each action. It works on this page too.</p>
           <p data-i18n="rest.c2"><b>Search syntax</b> <code>tag:ux priority:&lt;=P1</code> in the board, the CLI and MCP.</p>
           <p data-i18n="rest.c3"><b>Terminals</b> Open a shell or an agent in the window, next to the board.</p>
           <p data-i18n="rest.c4"><b>Conversations</b> Ask an agent about the code, with no card.</p>
@@ -294,7 +422,7 @@
         </div>
       </div>
       <figure class="calendar">
-        <img src="assets/img/schedules-month.webp" width="1400" height="860" loading="lazy" alt="The calendar of the schedules, with the result of each start" data-i18n-alt="rest.alt">
+        <img style="--focus:100%" src="assets/img/schedules-month-dark.webp" width="1400" height="860" loading="lazy" alt="The calendar of the schedules, with the result of each start" data-i18n-alt="rest.alt">
         <figcaption data-i18n="rest.cap">The month of a project: each start of an agent, with its result.</figcaption>
       </figure>
     </div>
@@ -327,7 +455,7 @@
     </div>
   </section>
 
-  <section class="faq">
+  <section class="faq" id="faq">
     <div class="wrap faq-grid">
       <h2 class="big" data-i18n="faq.h2">Before you hire</h2>
       <div>
@@ -352,11 +480,23 @@
         <div class="tabs" role="tablist" aria-label="System" data-i18n-aria="in.aria">
           <button type="button" role="tab" id="t-mac" aria-controls="setup-code" aria-selected="true" data-os="mac">macOS</button>
           <button type="button" role="tab" id="t-linux" aria-controls="setup-code" aria-selected="false" tabindex="-1" data-os="linux">Linux</button>
+          <button type="button" role="tab" id="t-win" aria-controls="setup-code" aria-selected="false" tabindex="-1" data-os="windows">Windows</button>
           <button type="button" role="tab" id="t-src" aria-controls="setup-code" aria-selected="false" tabindex="-1" data-os="source" data-i18n="in.source">Source</button>
         </div>
-        <div role="tabpanel" id="setup-code" aria-labelledby="t-mac" tabindex="0"><pre><code id="code"></code></pre></div>
+        <div role="tabpanel" id="setup-code" aria-labelledby="t-mac" tabindex="0"><pre><code id="code"><span class="c"># install</span>
+brew install toninho09/tap/kartaro
+
+<span class="c"># find your agents and connect them</span>
+kartaro connect
+
+<span class="c"># add your repository</span>
+cd ~/code/checkout
+kartaro project add checkout
+
+<span class="c"># open the board</span>
+kartaro</code></pre></div>
         <div class="setup-foot">
-          <p id="setup-note"></p>
+          <p id="setup-note">For Apple silicon. For Linux and Windows, read the user guide.</p>
           <button type="button" class="btn btn-indigo btn-small" id="copy" data-i18n="in.copy">Copy</button>
         </div>
       </div>
@@ -376,6 +516,17 @@
     <p data-i18n="foot.lic">MIT or Apache 2.0</p>
   </div>
 </footer>
+
+<dialog class="palette" id="palette" aria-label="Command palette" data-i18n-aria="pal.name">
+  <input type="text" id="palette-input" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Type a command" aria-label="Type a command" data-i18n-placeholder="pal.type" data-i18n-aria="pal.type">
+  <ul id="palette-list" role="listbox" aria-label="Commands" data-i18n-aria="pal.list"></ul>
+  <p class="palette-none" id="palette-none" role="status" hidden data-i18n="pal.none">No command matches.</p>
+</dialog>
+
+<dialog class="viewer" id="viewer" aria-label="Screenshot" data-i18n-aria="view.name">
+  <button type="button" class="viewer-close" id="viewer-close" aria-label="Close" data-i18n-aria="view.close"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+  <div class="viewer-scroll" id="viewer-scroll" tabindex="0"><img id="viewer-img" alt=""></div>
+</dialog>
 
 <script src="i18n.js"></script>
 <script src="main.js"></script>

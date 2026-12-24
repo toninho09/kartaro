@@ -138,7 +138,7 @@
 - **Date**: 2026-12-24 · **Status**: Accepted
 - **Decision**: `landingpage/` has the landing page: HTML, CSS and JavaScript with no build and no dependency. The page has English and Portuguese. The English text is in `index.html` and the Portuguese text is in `i18n.js`. The fonts (SIL Open Font License) and the images are in `landingpage/assets/`. `.github/workflows/pages.yml` publishes the folder to GitHub Pages (`https://toninho09.github.io/kartaro/`) when it changes on `main`.
 - **Reason**: The human asked for a landing page (2026-12-24). A page with no build opens from the disk and works on each static host.
-- **Consequence**: The screenshots are WebP copies of `docs/images/*-dark.png`. `make docs-shots` does not update them. A change of a text needs the two languages. The page can tell only about features that are in the release of `main`. A new address needs a change of the `canonical` and `og:` tags in `index.html`.
+- **Consequence**: The screenshots are WebP copies of `docs/images/*.png`; `make docs-shots` updates them (T-24). A change of a text needs the two languages. The page can tell only about features that are in the release of `main`. A new address needs a change of the `canonical` and `og:` tags in `index.html`.
 
 ## T-22 — Windows installer
 
@@ -146,3 +146,17 @@
 - **Decision**: The release has `kartaro-<version>-x86_64-setup.exe` and its `.sha256` file. Inno Setup 6 makes it from `packaging/windows/kartaro.iss`, with the files of the `.zip`, which stays. It installs in `%LOCALAPPDATA%\Programs\Kartaro` for one user. It adds a Start menu shortcut, the folder to the `PATH` of the user (an option, on at the start) and a desktop shortcut (an option, off at the start). `release.yml` installs, runs and removes it before the upload.
 - **Reason**: The human asked for an installer (2026-12-24). The runner `windows-2025` has Inno Setup. An installation for one user needs no administrator. The path does not change with the version, so the MCP configuration of the agents stays correct after an update.
 - **Consequence**: The installer has no signature, so Windows SmartScreen can show a warning. The uninstaller does not delete `.kartaro` and does not remove Kartaro from the configuration of the agent CLIs. An open Kartaro, or an agent with `kartaro mcp`, locks the file `kartaro.exe`. The installer then asks to close it. The uninstaller asks the user to quit it and removes nothing before that; with no window it stops with the exit code 1.
+
+## T-23 — The landing page uses the demo of the visitor, and has a command palette
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The page shows the real board with a bar between the dark and the light theme. The answers and the approvals of the visitor in the demo come back as notes of the memory and as lines of a receipt. A section shows one card as the human sees it and as the agent reads it (MCP). `Ctrl K` opens a command palette, which is also the menu on a small screen. A click on a screenshot opens it large. The address accepts `?lang=pt` and `?lang=en`, and the address wins over the saved language.
+- **Reason**: The human asked for a review of the page, with freedom to add to it (2026-12-24). The page did not show the board, and a screenshot was too small to read on a phone.
+- **Consequence**: The two images of the board (`team-board-dark`, `team-board-light`) must have the same size. The MCP text comes from "Examples" in `docs/mcp.md`: when the reply format changes, change the page too. The install command for Linux reads the last release from the GitHub API, so the name of the file must continue to end with `linux-gnu.tar.gz`. `preview.png` is a capture of the first screen: make it again when the hero changes.
+
+## T-24 — `make docs-shots` updates the images of the landing page
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: `scripts/landing-images.sh` reads the names of the images in `landingpage/index.html` and makes `landingpage/assets/img/<name>.webp` from `docs/images/<name>.png`. `make docs-shots` runs it at its end, and `make landing-images` runs only this step. The files of the page have the names of `docs/images`, with the theme.
+- **Reason**: The human asked for it (2026-12-24). The copies by hand became old when the GUI changed. With the same names there is no second list of images.
+- **Consequence**: `make docs-shots` needs ImageMagick on macOS too, because `sips` does not write WebP. A name in `index.html` with no PNG in `docs/images` is an error. `preview.png` is a capture of the page, not of the app, so it stays manual.

@@ -15,7 +15,7 @@ CARGO_SHORT := --quiet --message-format short
 # macOS (3.81) ignores `.SHELLFLAGS`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots coverage clean
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots landing-images coverage clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -91,8 +91,12 @@ shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a
 # Option for `make docs-shots`: names of the images, separated by spaces.
 ONLY ?=
 
-docs-shots: ## Make the screenshots in docs/images from sample data (ONLY="board task-dark" makes only those images)
+docs-shots: ## Make the screenshots in docs/images and landingpage from sample data (ONLY="board task-dark" makes only those images)
 	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) $(X11) scripts/docs-shots.sh target/debug/kartaro docs/images $(ONLY)
+	@scripts/landing-images.sh
+
+landing-images: ## Copy the screenshots of docs/images that the landing page uses
+	@scripts/landing-images.sh
 
 clean: ## Remove the build folder
 	@cargo clean --quiet && echo "clean: ok"
