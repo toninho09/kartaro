@@ -8,6 +8,7 @@ use kartaro_core::config::MenuBarFormat;
 
 use crate::app::KartaroApp;
 use crate::app::palette::Cmd;
+use crate::app::windows::{self, HandOver};
 use crate::platform;
 use crate::platform::tray_icon::TrayIcon;
 
@@ -145,7 +146,7 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
     if cmd == MenuCmd::Quit {
         // The question about running terminals is in the board window (G-87).
         show(cx);
-        return close_main(cx);
+        return quit_main(cx);
     }
     show(cx);
     close_popup(cx);
@@ -164,8 +165,24 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
 }
 
 /// The close button quits the app, also with the tray icon: many Linux desktops show no tray, and
-/// GPUI cannot hide a window there. With running terminals, the board window asks first (G-87).
+/// GPUI cannot hide a window there. With an extra window open, that window becomes the main one (G-158).
 pub fn close_main(cx: &mut App) {
+    match windows::hand_over(cx) {
+        HandOver::Alone => quit_main(cx),
+        HandOver::Busy => {}
+        HandOver::To(next) => {
+            // The small window belongs to the old main window.
+            close_popup(cx);
+            if cx.has_global::<MenuBar>() {
+                let bar = cx.global_mut::<MenuBar>();
+                (bar.app, bar.main) = (next.app, next.window);
+            }
+        }
+    }
+}
+
+/// Quits the app. With running terminals, the board window asks first (G-87).
+fn quit_main(cx: &mut App) {
     let Some(bar) = cx.try_global::<MenuBar>() else {
         return cx.quit();
     };

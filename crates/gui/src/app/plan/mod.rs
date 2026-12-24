@@ -51,6 +51,11 @@ impl KartaroApp {
     /// Opens the agent of the plan in a terminal, on the page of the plan. With `resume`, the agent
     /// continues its conversation.
     fn run_plan(&mut self, plan: &Plan, prompt: PromptKind, resume: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The main window has the agents and the pages of the plans (G-158).
+        let of = plan.clone();
+        if self.in_main(cx, move |app, window, cx| app.run_plan(&of, prompt, resume, window, cx)) {
+            return;
+        }
         let started = self.start_plan_agent(plan, prompt, resume, cx);
         match started {
             Ok(Some(id)) => self.show_terminal(id, window, cx),
@@ -155,6 +160,10 @@ impl KartaroApp {
     /// Marks the plans whose terminal ended. At the start of the app no terminal exists, so the
     /// plans of the last run fail.
     pub(in crate::app) fn fail_stopped_plans(&mut self, cx: &mut Context<Self>) {
+        // An extra window does not know the terminals of the plans.
+        if self.is_extra() {
+            return;
+        }
         let mut running: Vec<i64> =
             self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()).filter_map(|t| t.plan).collect();
         // A plan whose terminal is closing keeps its running mark until all its processes end

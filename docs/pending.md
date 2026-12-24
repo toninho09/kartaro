@@ -9,6 +9,7 @@ Items marked **Decision** need an answer from the project owner before work star
 
 Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
+- Extra board windows (G-158): open them again at the next start. Show the terminals of the main window in the "Agents" view and in "Waiting for me" of an extra window. Test them on macOS: hide the main window while an extra window is open. **missing**.
 - Show `propose_plan` and `review_task` only to the agents that Kartaro starts for them (about 500 tokens). First test if each agent CLI gives its environment to the MCP server. **Decision**.
 - Structured content (M-29): test it with Gemini CLI, OpenCode, Pi and Cursor CLI. `get_task` is verified with Claude Code and Codex 0.179.0, and `list_tasks` with the code mode of Codex. `ask_human` and the memory are verified only with the `rmcp` client.
 - Changes in the conversation of the author (P-61): test it with a real CLI. Move a card from review to todo while its terminal is open: the terminal must close, and a new one must continue the conversation. Test it headless too.

@@ -330,6 +330,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-155 | 2026-12-23 | Accepted | The guide "Getting started": agent, project and first plan. Only a new user sees it by itself. |
 | G-156 | 2026-12-23 | Accepted | "Run agent" shows only the connected agents until the user selects others. |
 | G-157 | 2026-12-24 | Accepted | The header button is "Plan with agent". Its arrow has "New card". Changes G-143. |
+| G-158 | 2026-12-24 | Accepted | More than one board window in one process. The main window owns the terminals, the plans and the notifications. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

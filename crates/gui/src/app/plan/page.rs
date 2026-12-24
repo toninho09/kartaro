@@ -108,6 +108,10 @@ impl PlanPage {
 impl KartaroApp {
     /// Shows the page of the plan `id` in place of the board.
     pub(in crate::app) fn open_plan(&mut self, id: i64, tab: PlanTab, window: &mut Window, cx: &mut Context<Self>) {
+        // The main window has the agents and the pages of the plans (G-158).
+        if self.in_main(cx, move |app, window, cx| app.open_plan(id, tab, window, cx)) {
+            return;
+        }
         if self.plan_page.as_ref().is_some_and(|p| p.id == id) {
             self.terminal_open = None;
             return self.select_plan_tab(tab, window, cx);

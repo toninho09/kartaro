@@ -2,6 +2,14 @@
 
 Index: [gui.md](../gui.md).
 
+## Board windows
+
+"Open in new window" in the project menu opens the project in an extra board window (G-158). "New window" in the command palette opens the current view. Each window has its own view, filter, dialogs and Undo. A change in one window, or of an agent, shows in all the windows. The settings are the same in all the windows. The title of an extra window has the name of its project.
+
+The main window has the terminals and the pages of the plans. An action of an extra window that needs one of them runs in the main window, and that window comes to the front. The conversations show in each window. The main window sends the notifications and the sounds, and it replies to `kartaro open`, to `focus` and to the tray icon.
+
+The close button closes only its window. On Linux and Windows, when the main window closes and another window is open, the newest of the others becomes the main window: it gets the terminals, the tray icon and the notifications, and the agents continue to work. The app quits with the last window, and it asks first when terminals run. "Quit Kartaro" ends all the windows. On macOS, the close button hides the main window (G-15). A window with a merge or a revert in progress stays open until the end of that work. The extra windows do not open again at the next start.
+
 ## Floating window
 
 The floating window follows one card in a window of 320×400 px that stays above the other apps (G-48). Open it with "Open in floating window" in the "…" menu of the task dialog, or with the command palette command "Open in floating window" for the selected card. It shows the title, the status, the owner, the age of the last change, and the last 20 comments and log lines in time order. The list updates with each sync of the board and after each change from the GUI. A click on the title shows the card dialog in the board. "×" or Escape closes the window. There is one window: opening another card replaces its content. The window opens at its last position, also after a restart (`[gui] floating_x`, `floating_y`). The first time it opens at the center of the display. On Wayland the desktop selects the position.

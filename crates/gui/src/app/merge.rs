@@ -310,6 +310,7 @@ impl KartaroApp {
         };
         form.checks = command.is_some();
         form.busy = true;
+        self.git_work += 1;
         form.failed = None;
         form.stop = Arc::default();
         form.started = Instant::now();
@@ -352,6 +353,7 @@ impl KartaroApp {
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.git_work -= 1;
                 this.finish_merge((of, &reference), &run, result, delete, window, cx)
             });
         })

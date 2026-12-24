@@ -59,6 +59,8 @@ pub(crate) enum Cmd {
     Help,
     Undo,
     Floating,
+    /// Open another board window with the current view (G-158).
+    NewWindow,
 }
 
 impl Cmd {
@@ -95,6 +97,7 @@ impl Cmd {
             Cmd::Help => IconName::Info.into(),
             Cmd::Undo => IconName::Undo2.into(),
             Cmd::Floating => IconName::Maximize.into(),
+            Cmd::NewWindow => gpui_kit_assets::IconName::AppWindow.into(),
         }
     }
 
@@ -248,6 +251,7 @@ impl KartaroApp {
             Cmd::Settings => self.open_settings(window, cx),
             Cmd::Help => self.open_help(window, cx),
             Cmd::Undo => self.undo(window, cx),
+            Cmd::NewWindow => self.open_board_window(self.last_view(), window, cx),
             Cmd::Floating => {
                 if let Some((r, _)) = selected {
                     self.open_floating(&r, cx);
@@ -353,6 +357,7 @@ impl KartaroApp {
         for choice in ThemeChoice::ALL {
             app.push((format!("Theme: {}", theme::label(choice)), Cmd::Theme(choice)));
         }
+        app.push(("New window".into(), Cmd::NewWindow));
         app.push(("Settings".into(), Cmd::Settings));
         app.push(("Getting started".into(), Cmd::Guide));
         app.push(("Keyboard shortcuts".into(), Cmd::Help));

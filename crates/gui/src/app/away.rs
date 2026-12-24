@@ -81,6 +81,10 @@ impl KartaroApp {
 
     /// A key or the mouse in the main window.
     pub(super) fn board_used(&mut self, cx: &mut Context<Self>) {
+        // A use of an extra window is a use of the board.
+        if let Some(main) = self.main_app() {
+            return main.update(cx, |main, cx| main.board_used(cx));
+        }
         let now = now();
         if self.away.times.seen == now {
             return;

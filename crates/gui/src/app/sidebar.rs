@@ -368,7 +368,11 @@ fn project_menu(
         this.open_rename_project(key.to_string(), name.clone(), window, cx)
     });
     let settings = project_action(&app, &key, |this, key, window, cx| this.open_project_settings(key, window, cx));
+    let new_window = project_action(&app, &key, |this, key, window, cx| {
+        this.open_board_window(format!("project:{key}"), window, cx)
+    });
     menu = menu
+        .item(PopupMenuItem::new("Open in new window").on_click(new_window))
         .item(PopupMenuItem::new("Settings…").on_click(settings))
         .item(PopupMenuItem::new("Rename…").on_click(rename));
 

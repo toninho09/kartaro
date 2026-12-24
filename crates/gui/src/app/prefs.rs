@@ -15,6 +15,7 @@ impl KartaroApp {
         if let Err(e) = config::save(&db::home_dir(), &self.config) {
             self.error(e.to_string(), cx);
         }
+        self.share_config(cx);
     }
 
     /// Sets the zoom of the interface, in the limits, and saves it in `config.toml` (G-98).
@@ -27,11 +28,15 @@ impl KartaroApp {
         self.save_config(cx);
         theme::set_zoom(percent, self.config.gui.code_font_size(), cx);
         set_terminal_prefs(&self.config.gui, cx);
-        // The lists of the grouped board keep the height of a card.
+        self.reset_lanes();
+        cx.notify();
+    }
+
+    /// Makes the lists of the grouped board again: they keep the height of a card.
+    pub(super) fn reset_lanes(&mut self) {
         self.lane_scrolls = Self::new_lane_scrolls();
         self.lanes.iter_mut().for_each(Vec::clear);
         self.rebuild_lanes();
-        cx.notify();
     }
 
     pub(super) fn zoom_in(&mut self, cx: &mut Context<Self>) {
@@ -63,6 +68,9 @@ impl KartaroApp {
     /// Sets the menu bar item and the Dock badge from the cards and the counters in memory,
     /// and the terminals that rang the bell (G-88).
     pub(super) fn update_menubar(&self, cx: &mut Context<Self>) {
+        if self.is_extra() {
+            return;
+        }
         let bells = self.bell_terminals(cx);
         let gui = &self.config.gui;
         let look =

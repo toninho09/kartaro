@@ -63,7 +63,7 @@ impl KartaroApp {
                         human_moved.push(t.reference);
                         continue;
                     }
-                    if !self.config.gui.notifies_status(t.status) {
+                    if self.is_extra() || !self.config.gui.notifies_status(t.status) {
                         continue;
                     }
                     let body = if t.status == Status::AwaitingHuman {
@@ -88,6 +88,9 @@ impl KartaroApp {
 
     /// Tells the human about the cards of the automatic projects that stopped (P-84).
     fn notify_stalled(&mut self) {
+        if self.is_extra() {
+            return;
+        }
         let Some(cards) = self.svc.stalled_cards().or_log("read.stalled_cards") else { return };
         if let Some(old) = &self.stalled {
             for (id, reason) in cards.iter().filter(|(id, _)| !old.contains(*id)) {
@@ -116,7 +119,7 @@ impl KartaroApp {
 
     /// Plays the system sounds of the events of the last sound check (G-42).
     pub(super) fn play_sounds(&self, events: Vec<sound::SoundEvent>) {
-        if !self.config.gui.sounds {
+        if self.is_extra() || !self.config.gui.sounds {
             return;
         }
         for event in events {

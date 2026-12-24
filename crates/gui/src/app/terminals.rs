@@ -2,6 +2,7 @@
 //! sidebar items with the state of each terminal (G-88), the header and the confirmation at quit.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -52,14 +53,30 @@ pub(super) enum TerminalConfirm {
     Close(u64),
 }
 
+/// A new ID for a terminal or a conversation. A terminal can go to another window (G-158), so all the
+/// windows use one counter.
+pub(super) fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl KartaroApp {
     /// Opens a terminal with the login shell. It starts in the repo folder of the current
     /// project, else in the home folder.
     pub(super) fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let repo = self.project().and_then(|p| self.svc.repo_path(&p.key).or_log("read.repo_path").flatten());
         let cwd = repo.unwrap_or_else(|| platform::user_home().unwrap_or_else(platform::root_dir));
+        let folder = cwd.clone();
+        // The main window has the terminals (G-158).
+        if self.in_main(cx, move |app, window, cx| app.new_terminal_in(&folder, window, cx)) {
+            return;
+        }
+        self.new_terminal_in(&cwd, window, cx);
+    }
+
+    fn new_terminal_in(&mut self, cwd: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let title = cwd.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Terminal".into());
-        if let Some(id) = self.start_terminal(title, &cwd, None, None, cx) {
+        if let Some(id) = self.start_terminal(title, cwd, None, None, cx) {
             self.show_terminal(id, window, cx);
         }
     }
@@ -75,7 +92,7 @@ impl KartaroApp {
         agent: Option<(String, Option<String>)>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        let id = self.next_terminal;
+        let id = next_id();
         let started = match terminal::start(id, title, cwd, program) {
             Ok(started) => started,
             Err(e) => {
@@ -83,7 +100,6 @@ impl KartaroApp {
                 return None;
             }
         };
-        self.next_terminal += 1;
         let session = cx.new(|cx| {
             let mut session = TerminalSession::new(started, cx);
             if let Some((project, reference)) = agent {
@@ -92,17 +108,21 @@ impl KartaroApp {
             }
             session
         });
-        // A change of state updates the sidebar, "Waiting for me" and the Dock badge (G-88).
-        // The subscription ends with the session.
-        cx.subscribe(&session, |this, _, _: &TerminalEvent, cx| {
+        self.watch_terminal(&session, cx);
+        self.terminals.push(session);
+        self.reload_terminal_tasks(cx);
+        Some(id)
+    }
+
+    /// A change of state updates the sidebar, "Waiting for me" and the Dock badge (G-88).
+    /// The subscription ends with the session or with the window.
+    pub(super) fn watch_terminal(&self, session: &Entity<TerminalSession>, cx: &mut Context<Self>) {
+        cx.subscribe(session, |this, _, _: &TerminalEvent, cx| {
             this.update_menubar(cx);
             this.fail_stopped_plans(cx);
             cx.notify();
         })
         .detach();
-        self.terminals.push(session);
-        self.reload_terminal_tasks(cx);
-        Some(id)
     }
 
     /// Reads the status of the tasks of the terminals of "Run agent" (G-88). `reload_counts`
@@ -353,11 +373,11 @@ impl KartaroApp {
             }
             let _ = tx.send_blocking(());
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             if done.recv().await.is_err() {
                 return;
             }
-            let _ = this.update(cx, |this, cx| {
+            super::windows::update_main(cx, |this, cx| {
                 plan_wait_ends(&mut this.plan_finishing, id);
                 this.fail_stopped_plans(cx);
                 cx.notify();
@@ -368,6 +388,9 @@ impl KartaroApp {
 
     /// cmd-q and "Quit Kartaro": with running terminals, ask first (G-87).
     pub(crate) fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(cx, |app, window, cx| app.request_quit(window, cx)) {
+            return;
+        }
         if self.running_terminals(cx) == 0 {
             return cx.quit();
         }

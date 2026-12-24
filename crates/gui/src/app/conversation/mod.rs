@@ -216,8 +216,7 @@ impl KartaroApp {
     }
 
     fn add_talk(&mut self, session: AgentSession, cx: &mut Context<Self>) -> u64 {
-        let id = self.next_terminal;
-        self.next_terminal += 1;
+        let id = super::terminals::next_id();
         let app = cx.weak_entity();
         self.talks.push(cx.new(|cx| Conversation::new(id, session, app, cx)));
         id

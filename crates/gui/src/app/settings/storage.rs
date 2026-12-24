@@ -46,13 +46,13 @@ fn cleanup_text(c: &Cleanup) -> String {
 impl KartaroApp {
     /// Warns when the data folder is larger than the limit, at the start and each day.
     pub(in crate::app) fn start_storage_check(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             loop {
                 let used = cx.background_spawn(async {
                     Service::open(&db::default_db_path()).map(|svc| svc.storage_use(false).counted())
                 });
                 let used = used.await.unwrap_or(0);
-                let shown = this.update(cx, |this, cx| {
+                let shown = crate::app::windows::update_main(cx, |this, cx| {
                     let limit = this.config.storage_limit_mb;
                     if limit > 0 && used > limit * 1024 * 1024 {
                         let text = format!(
@@ -63,7 +63,7 @@ impl KartaroApp {
                         this.notice(text, cx);
                     }
                 });
-                if shown.is_err() {
+                if shown.is_none() {
                     break;
                 }
                 cx.background_executor().timer(LOOK).await;

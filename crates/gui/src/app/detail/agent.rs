@@ -39,6 +39,19 @@ impl KartaroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The main window has the terminals (G-158).
+        if mode == config::RunMode::Kartaro && self.is_extra() {
+            let (task, name) = match target {
+                RunTarget::Task(reference) => (true, reference.to_string()),
+                RunTarget::Project(key) => (false, key.to_string()),
+            };
+            let bin = bin.to_string();
+            self.in_main(cx, move |app, window, cx| {
+                let target = if task { RunTarget::Task(&name) } else { RunTarget::Project(&name) };
+                app.run_agent(target, &bin, mode, window, cx);
+            });
+            return;
+        }
         let (project, reference, task) = match target {
             RunTarget::Task(reference) => match self.svc.task(reference) {
                 Ok(t) => (t.project, Some(reference), Some(t.id)),
@@ -183,6 +196,12 @@ impl KartaroApp {
 
     /// Opens the last conversation of "Run agent" again, in a terminal of the task dialog (P-45).
     fn continue_agent(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // A conversation shows in each window. A terminal shows only in the main window (G-158).
+        let acp = self.detail.as_ref().and_then(|d| d.conversation.as_ref()).is_some_and(|s| s.acp);
+        let task = reference.to_string();
+        if !acp && self.in_main(cx, move |app, window, cx| app.continue_agent(&task, window, cx)) {
+            return;
+        }
         match self.start_conversation(reference, cx) {
             Ok(Some(id)) => self.show_task_terminal(reference, id, window, cx),
             // `start_terminal` shows its error.
@@ -248,7 +267,20 @@ impl KartaroApp {
         let reference = d.task.reference.clone();
         let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == s.id && t.running()).map(|t| t.id);
         let terminal = self.conversation_terminal(s.id, cx).or(talk);
-        let (state, button) = if let Some(id) = terminal {
+        let conversation = s.id;
+        let in_main = self.main_app().is_some_and(|m| m.read(cx).conversation_terminal(conversation, cx).is_some());
+        let (state, button) = if in_main {
+            let show = cx.listener(move |this, _, _, cx| {
+                let reference = reference.clone();
+                this.in_main(cx, move |app, window, cx| {
+                    if let Some(id) = app.conversation_terminal(conversation, cx) {
+                        app.show_task_terminal(&reference, id, window, cx);
+                    }
+                });
+            });
+            let tip = "The agent runs in the main window";
+            ("running", Some(Button::new("agent-show-main").label("Show terminal").tooltip(tip).on_click(show)))
+        } else if let Some(id) = terminal {
             let show = cx.listener(move |this, _, window, cx| this.show_task_terminal(&reference, id, window, cx));
             let button = Button::new("agent-show")
                 .label(if s.acp { "Show conversation" } else { "Show terminal" })

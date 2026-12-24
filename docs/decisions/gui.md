@@ -1021,3 +1021,10 @@
 - **Decision**: The split button of the header opens the goal dialog of the plan. Its arrow opens a menu with "New card". This changes the order of G-143.
 - **Reason**: Request of the human (2026-12-24).
 - **Consequence**: A new card from the header needs two clicks. `n` and the "+" of a column still open the New card dialog directly.
+
+## G-158 — More than one board window in one process
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: "Open in new window" in the project menu and "New window" in the palette open an extra board window. It has its own view, filter, dialogs, Undo and database connection. The main window owns the work of the process: the dispatcher, the terminals, the pages of the plans, the socket, the tray icon, the notifications and the sounds. An action of an extra window that needs a terminal or the page of a plan runs in the main window, and that window comes to the front. A conversation (ACP) shows in each window. A change of `config.toml` goes to all the windows.
+- **Reason**: The human wants to see two projects at the same time. Two processes on one board (G-77) use the same socket and the same `config.toml`, and can send each notification two times. One database for each project (against A-02) removes the views of all projects.
+- **Consequence**: G-65 and G-77 do not change: a second `kartaro` shows the main window. On Linux and Windows, the close button of the main window makes the newest extra window the main one, because the human does not want all the windows to close. The terminals, the state of the notifications and the floating window go to it, and the loops of the process look for the main window at each step. The app quits with the last window. A window that runs a merge or a revert does not close, because it saves the result of the git command. An extra window does not open again at the next start. Code: `crates/gui/src/app/windows.rs`.

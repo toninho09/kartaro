@@ -131,6 +131,7 @@ impl KartaroApp {
         let message = form.message.read(cx).value().to_string();
         let reason = form.reason.read(cx).value().to_string();
         self.reverting.insert(reference.clone());
+        self.git_work += 1;
         cx.notify();
         let (name, merge_id) = (reference.clone(), card.merge_id);
         let work = cx
@@ -139,6 +140,7 @@ impl KartaroApp {
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.git_work -= 1;
                 this.reverting.remove(&reference);
                 let saved = match result {
                     Ok(done) => {

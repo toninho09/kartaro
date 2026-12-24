@@ -43,6 +43,7 @@ mod terminals;
 mod undo;
 mod views;
 mod window_buttons;
+pub(crate) mod windows;
 mod workflow;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -146,7 +147,7 @@ fn title_bar_height() -> gpui::Pixels {
 fn title_bar(content: impl IntoElement) -> TitleBar {
     TitleBar::new()
         .h(title_bar_height())
-        .on_close_window(|_, _, cx| cx.defer(crate::menubar::close_main))
+        .on_close_window(|_, window, cx| windows::close(window, cx))
         // On Windows the bar is a caption: the system moves the window on a press and takes the release.
         // A control prevents the default on its press, so the press stops here and the click completes.
         .child(div().flex().flex_1().h_full().min_w_0().items_center().child(content).on_mouse_down(
@@ -212,6 +213,10 @@ impl GroupBy {
 
 pub struct KartaroApp {
     svc: Service,
+    /// The main window, when this window is an extra one (G-158). `None` in the main window.
+    main: Option<windows::BoardWindow>,
+    /// The title that an extra window shows.
+    window_title: String,
     projects: Vec<Project>,
     /// The agent names of the board (`Service::agents`). The reload reads them (G-46).
     agent_names: Vec<String>,
@@ -504,8 +509,8 @@ pub struct KartaroApp {
     terminal_open: Option<u64>,
     /// The conversations with the ACP agents (P-80). They use the IDs of the terminals.
     talks: Vec<Entity<conversation::Conversation>>,
-    /// The ID of the next terminal.
-    next_terminal: u64,
+    /// The merges and the reverts that this window started and that did not end.
+    git_work: usize,
     /// The terminal that the rename dialog changes and its name field.
     terminal_rename: Option<u64>,
     terminal_name_input: Entity<InputState>,
@@ -528,6 +533,7 @@ impl KartaroApp {
 
 impl Render for KartaroApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_window_title(window);
         self.narrow = f32::from(window.viewport_size().width) / theme::zoom() < NARROW_W;
         let render_started = Instant::now();
         if let Some(started) = self.started.take() {
