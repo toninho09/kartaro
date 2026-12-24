@@ -302,6 +302,7 @@ What an agent cannot do:
 | Move, tag or delete many cards | Cmd-click or Shift-click the cards, or press `x`. The selection bar of the header has the actions. |
 | Undo | `cmd-z` undoes the last change of a card. It does not revert code. |
 | Revert the code of a finished card | Open a card in Done that Kartaro merged → "Revert…". Kartaro adds a revert commit and moves the card to Backlog. It does not push. |
+| Revert the code of a finished plan | Open a plan with one agent that Kartaro merged → "Revert plan…". Kartaro adds one revert commit and moves all its cards to Backlog. It does not push. |
 | Run a command | `cmd-k` opens the palette: move, release, pause, theme, Settings, and more. |
 | Keep a task visible | "…" → "Open in floating window": a small window that stays above the other apps. |
 | Open a task from a terminal or an agent | `kartaro open <id>`. The command starts the GUI when it is not running. |

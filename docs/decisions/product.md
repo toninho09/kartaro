@@ -565,7 +565,7 @@
 
 ## P-87 — No revert for a merge with many cards
 
-- **Date**: 2026-12-23 · **Status**: Accepted
+- **Date**: 2026-12-23 · **Status**: Changed by P-94
 - **Decision**: When the merge of a card also has other cards of its plan (P-73), Kartaro refuses the revert. This changes P-77.
 - **Reason**: Decision of the human (2026-12-23). The cards have one merge commit. The revert of one card removed the code of all the cards, but the other cards stayed in `done`.
 - **Consequence**: The human reverts such a merge with git and moves the cards by hand. A plan whose merge has only one card can still revert.
@@ -611,3 +611,10 @@
 - **Decision**: Kartaro reads the state of the open requests. A merge moves the card to Done. For a failed CI, a request for changes or a conflict, the project selects: show it and wait (default), or send the card to the agent.
 - **Reason**: Decision of the human (2026-12-24).
 - **Consequence**: With no human, the agent gets only the comments of people who can push, because a comment can try to give orders. Each problem goes one time, and the limits of the card stay.
+
+## P-94 — Revert of a plan
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes P-87)
+- **Decision**: A human can revert a plan with one agent when all its cards are finished. One commit reverts all the merges of the plan that are not reverted. All the cards of the plan go to `backlog`, also the cards with no code and the archived cards. An archived plan comes back. Kartaro does not push and does not run the check command.
+- **Reason**: Decision of the human (2026-12-24). Without this, the human reverts with git and moves each card by hand. A plan can have many merges, because a card can come after the first merge.
+- **Consequence**: A conflict in one merge stops all the revert, and nothing changes. A plan with many agents has no such revert: each card reverts alone (P-77). When the plan has many merges, the commit message always has one line `This reverts commit <sha>.` for each merge, because a second try after a crash looks for these lines.

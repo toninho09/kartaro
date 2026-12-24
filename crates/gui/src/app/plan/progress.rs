@@ -75,6 +75,20 @@ impl KartaroApp {
                                 .on_click(cx.listener(move |this, _, window, cx| this.open_plan_merge(id, window, cx))),
                         )
                     })
+                    .when(p.revertable, |d| {
+                        let id = p.plan.id;
+                        d.child(
+                            Button::new("plan-revert")
+                                .label("Revert plan…")
+                                .icon(Lucide::Undo2)
+                                .ghost()
+                                .xsmall()
+                                .tooltip("Remove the code of all the cards from the target branch")
+                                .on_click(
+                                    cx.listener(move |this, _, window, cx| this.open_plan_revert(id, window, cx)),
+                                ),
+                        )
+                    })
                     .children(waits)
                     .children(archive),
             )

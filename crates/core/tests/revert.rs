@@ -54,12 +54,12 @@ fn the_revert_of_a_merge_and_of_a_squash() {
         let (dir, repo, m) = merged(name, kind);
         // A later commit in another file stays.
         commit(&repo, "local", "mine\n");
-        let p = revert::preview(&repo, &m, "main").unwrap();
+        let p = revert::preview(&repo, std::slice::from_ref(&m), "main").unwrap();
         assert_eq!((p.files, p.added, p.removed, p.reverted, p.conflicts.len()), (1, 1, 1, false, 0));
         assert_eq!(p.target_commit, git(&repo, &["rev-parse", "main"]));
-        let msg = revert::message("Title", "api#1", &m);
+        let msg = revert::message("Title", "api#1", std::slice::from_ref(&m));
         assert_eq!(msg, format!("Revert \"Title (api#1)\"\n\nThis reverts commit {m}."));
-        let done = revert::revert(&repo, &m, "main", &msg).unwrap();
+        let done = revert::revert(&repo, std::slice::from_ref(&m), "main", &msg).unwrap();
         assert_eq!((done.target.as_str(), done.commit.as_str()), ("main", git(&repo, &["rev-parse", "main"]).as_str()));
         // One parent: the tip of the target before the revert.
         assert_eq!(git(&repo, &["rev-list", "--parents", "-1", "main"]).split(' ').count(), 2);
@@ -67,10 +67,10 @@ fn the_revert_of_a_merge_and_of_a_squash() {
         assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "one\n");
         assert_eq!(std::fs::read_to_string(repo.join("local")).unwrap(), "mine\n");
         // The code is gone: a second revert makes no commit.
-        let again = revert::revert(&repo, &m, "main", "x").unwrap();
+        let again = revert::revert(&repo, std::slice::from_ref(&m), "main", "x").unwrap();
         assert_eq!(again.commit, done.commit);
         assert_eq!(git(&repo, &["rev-parse", "main"]), done.commit);
-        assert!(revert::preview(&repo, &m, "main").unwrap().reverted);
+        assert!(revert::preview(&repo, std::slice::from_ref(&m), "main").unwrap().reverted);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -80,7 +80,7 @@ fn a_target_that_is_not_open_moves_with_update_ref() {
     let (dir, repo, m) = merged("target", MergeKind::Merge);
     git(&repo, &["checkout", "-q", "-b", "other"]);
     // `main` is open in no folder now: `update-ref` moves it, with the reflog text of a revert.
-    let done = revert::revert(&repo, &m, "main", "rv").unwrap();
+    let done = revert::revert(&repo, std::slice::from_ref(&m), "main", "rv").unwrap();
     assert_eq!(git(&repo, &["rev-parse", "main"]), done.commit);
     assert!(git(&repo, &["reflog", "show", "main", "--format=%gs"]).starts_with("kartaro: revert"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -96,7 +96,7 @@ fn a_target_open_in_a_folder_changes_its_files() {
     git(&repo, &["checkout", "-q", "-b", "work"]);
     commit(&repo, "a", "two\n");
     let m = merge::merge(&repo, "work", "main", MergeKind::Merge, "Title (api#1)").unwrap().commit;
-    let done = revert::revert(&repo, &m, "main", "rv").unwrap();
+    let done = revert::revert(&repo, std::slice::from_ref(&m), "main", "rv").unwrap();
     assert_eq!(git(&repo, &["rev-parse", "main"]), done.commit);
     assert_eq!(std::fs::read_to_string(folder.join("a")).unwrap(), "one\n");
     let _ = std::fs::remove_dir_all(&dir);
@@ -109,7 +109,7 @@ fn a_local_change_in_the_same_file_changes_nothing() {
     let before = git(&repo, &["rev-parse", "main"]);
     std::fs::write(repo.join("a"), "mine\n").unwrap();
     assert!(merge::has_changes(&repo));
-    let e = revert::revert(&repo, &m, "main", "rv").unwrap_err().to_string();
+    let e = revert::revert(&repo, std::slice::from_ref(&m), "main", "rv").unwrap_err().to_string();
     assert!(e.starts_with("main is open in"), "{e}");
     assert_eq!(git(&repo, &["rev-parse", "main"]), before);
     assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "mine\n");
@@ -121,9 +121,9 @@ fn a_conflict_changes_nothing() {
     let (dir, repo, m) = merged("conflict", MergeKind::Merge);
     commit(&repo, "a", "three\n");
     let before = git(&repo, &["rev-parse", "main"]);
-    let p = revert::preview(&repo, &m, "main").unwrap();
+    let p = revert::preview(&repo, std::slice::from_ref(&m), "main").unwrap();
     assert_eq!((p.conflicts.as_slice(), p.reverted), (&["a".to_string()][..], false));
-    assert!(revert::revert(&repo, &m, "main", "rv").is_err());
+    assert!(revert::revert(&repo, std::slice::from_ref(&m), "main", "rv").is_err());
     assert_eq!(git(&repo, &["rev-parse", "main"]), before);
     assert_eq!(git(&repo, &["status", "--porcelain"]), "");
     let _ = std::fs::remove_dir_all(&dir);
@@ -135,10 +135,10 @@ fn a_commit_that_is_not_in_the_target() {
     git(&repo, &["checkout", "-q", "-b", "side"]);
     commit(&repo, "x", "x\n");
     let side = git(&repo, &["rev-parse", "side"]);
-    let e = revert::preview(&repo, &side, "main").unwrap_err().to_string();
+    let e = revert::preview(&repo, std::slice::from_ref(&side), "main").unwrap_err().to_string();
     assert_eq!(e, format!("{} is not in main", &side[..7]));
-    assert!(revert::revert(&repo, &side, "main", "rv").is_err());
-    let e = revert::preview(&repo, &m, "nothing").unwrap_err().to_string();
+    assert!(revert::revert(&repo, std::slice::from_ref(&side), "main", "rv").is_err());
+    let e = revert::preview(&repo, std::slice::from_ref(&m), "nothing").unwrap_err().to_string();
     assert_eq!(e, "no branch nothing");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -265,8 +265,8 @@ fn a_squash_reverts_the_card_and_the_next_code_merges_again() {
         ("kartaro/api-1", "main", merged.commit.as_str())
     );
     assert_eq!((card.older, card.dependents), (0, vec!["api#2".to_string()]));
-    let msg = revert::message("a", "api#1", &card.commit);
-    let done = revert::revert(&repo, &card.commit, "main", &msg).unwrap();
+    let msg = revert::message("a", "api#1", std::slice::from_ref(&card.commit));
+    let done = revert::revert(&repo, std::slice::from_ref(&card.commit), "main", &msg).unwrap();
     let e =
         s.finish_revert(&Actor::Agent("claude".into()), "api#1", card.merge_id, &done, None).unwrap_err().to_string();
     assert_eq!(e, "agents cannot revert a card");
@@ -304,7 +304,7 @@ fn the_next_work_start_on_a_new_branch_from_the_base() {
         to_review(&mut s);
         s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
         let card = s.can_revert("api#1").unwrap();
-        let done = revert::revert(&repo, &card.commit, "main", "rv").unwrap();
+        let done = revert::revert(&repo, std::slice::from_ref(&card.commit), "main", "rv").unwrap();
         // The old branch stays under its new name, and the next work starts at the base.
         revert::set_aside(&repo, "kartaro/api-1", &card.commit).unwrap();
         s.finish_revert(&Actor::Human, "api#1", card.merge_id, &done, None).unwrap();
@@ -326,4 +326,198 @@ fn the_next_work_start_on_a_new_branch_from_the_base() {
         assert!(again.merge_id > card.merge_id);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// `main` has two merges that change the same line. Returns the merge commits, newest first.
+fn two_merges(name: &str, kind: MergeKind) -> (PathBuf, PathBuf, Vec<String>) {
+    let (dir, repo, first) = merged(name, kind);
+    git(&repo, &["checkout", "-q", "-B", "work"]);
+    commit(&repo, "a", "three\n");
+    git(&repo, &["checkout", "-q", "main"]);
+    let second = merge::merge(&repo, "work", "main", kind, "Again").unwrap().commit;
+    (dir, repo, vec![second, first])
+}
+
+#[test]
+fn many_merges_revert_with_one_commit() {
+    for (name, kind) in [("many-merge", MergeKind::Merge), ("many-squash", MergeKind::Squash)] {
+        let (dir, repo, commits) = two_merges(name, kind);
+        let before = git(&repo, &["rev-parse", "main"]);
+        let p = revert::preview(&repo, &commits, "main").unwrap();
+        assert_eq!((p.files, p.added, p.removed, p.reverted, p.conflicts.len()), (1, 1, 1, false, 0));
+        // The user removed the lines with the commits: the revert adds them.
+        let done = revert::revert(&repo, &commits, "main", "my text").unwrap();
+        assert_eq!(git(&repo, &["rev-parse", "main^"]), before);
+        assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "one\n");
+        let text = format!("my text\n\nThis reverts commit {}.\nThis reverts commit {}.", commits[0], commits[1]);
+        assert_eq!(git(&repo, &["log", "-1", "--format=%B"]), text);
+        // A second try after a crash makes no commit and shows no conflict.
+        assert_eq!(revert::revert(&repo, &commits, "main", "my text").unwrap(), done);
+        assert_eq!(git(&repo, &["rev-parse", "main"]), done.commit);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_conflict_in_an_older_merge_changes_nothing() {
+    let (dir, repo, first) = merged("older", MergeKind::Merge);
+    commit(&repo, "a", "mine\n");
+    git(&repo, &["checkout", "-q", "-B", "work"]);
+    commit(&repo, "b", "b\n");
+    git(&repo, &["checkout", "-q", "main"]);
+    let second = merge::merge(&repo, "work", "main", MergeKind::Merge, "Again").unwrap().commit;
+    let before = git(&repo, &["rev-parse", "main"]);
+    let commits = [second, first];
+    assert_eq!(revert::preview(&repo, &commits, "main").unwrap().conflicts, ["a"]);
+    let e = revert::revert(&repo, &commits, "main", "rv").unwrap_err().to_string();
+    assert_eq!(e, format!("main has a conflict with the revert of {}, {}", &commits[0][..7], &commits[1][..7]));
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn to(status: Status) -> TaskUpdate {
+    TaskUpdate { status: Some(status), ..Default::default() }
+}
+
+/// An approved plan with the cards `a` and `b`.
+fn plan(s: &mut Service, same_agent: bool) -> i64 {
+    let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = ["a", "b"].map(|t| PlanItem { title: t.into(), ..Default::default() });
+    s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, same_agent).unwrap();
+    id
+}
+
+/// The agent of the workflow works on the next card and commits `text` in the file `a`.
+fn work(s: &mut Service, d: &mut dispatch::Dispatcher, text: &str) -> String {
+    let run = d.tick(s, &config::Config::default()).started.remove(0).0;
+    commit(Path::new(run.folder.as_ref().unwrap()), "a", text);
+    s.end_run(run.id, "").unwrap();
+    s.update_task(&Actor::Human, &run.reference, to(Status::Done)).unwrap();
+    run.reference
+}
+
+fn merge_plan(s: &mut Service, repo: &Path, id: i64) -> merge::Merged {
+    let branch = s.can_merge_plan(id).unwrap().branch;
+    let merged = merge::merge(repo, &branch, "main", MergeKind::Merge, "The plan").unwrap();
+    s.finish_plan_merge(&Actor::Human, id, &merged, true).unwrap();
+    merged
+}
+
+fn plan_error(s: &Service, id: i64) -> String {
+    s.can_revert_plan(id).unwrap_err().to_string()
+}
+
+#[test]
+fn a_plan_reverts_all_its_merges_and_starts_again() {
+    let (dir, repo) = repo("plan");
+    let mut s = service(&dir, &repo);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    let id = plan(&mut s, true);
+    let after = NewTask { title: "after".into(), waits_on: vec!["api#1".into()], ..Default::default() };
+    s.create_task(&Actor::Human, "api", after).unwrap();
+    let next = plan(&mut s, true);
+    s.set_plan_waits(&Actor::Human, next, &[id]).unwrap();
+    let project = s.project("api").unwrap().id;
+    let revertable =
+        |s: &Service| s.project_plans(project).unwrap().into_iter().find(|p| p.plan.id == id).unwrap().revertable;
+
+    assert_eq!(plan_error(&s, id), format!("plan {id} has 2 cards that are not finished"));
+    assert_eq!(work(&mut s, &mut d, "two\n"), "api#1");
+    // The second card has no code.
+    s.update_task(&Actor::Human, "api#2", to(Status::Done)).unwrap();
+    assert_eq!(plan_error(&s, id), format!("plan {id} has no merge to revert"));
+    assert!(!revertable(&s));
+    // The other cards do not start in this test.
+    s.update_task(&Actor::Human, "api#3", to(Status::Backlog)).unwrap();
+    for r in ["api#4", "api#5"] {
+        s.update_task(&Actor::Human, r, to(Status::Backlog)).unwrap();
+    }
+    let first = merge_plan(&mut s, &repo, id);
+    // A card after the first merge makes a second merge in the same line.
+    let fix = s.add_plan_card(&Actor::Human, id, "fix", "").unwrap();
+    assert!(!revertable(&s));
+    assert_eq!(work(&mut s, &mut d, "three\n"), fix.reference);
+    let second = merge_plan(&mut s, &repo, id);
+    s.archive_plan(&Actor::Human, id).unwrap();
+    assert!(revertable(&s));
+
+    let plan = s.can_revert_plan(id).unwrap();
+    assert_eq!(plan.commits, [second.commit, first.commit]);
+    assert_eq!((plan.branch.as_str(), plan.target.as_str()), (format!("kartaro/api-plan{id}").as_str(), "main"));
+    assert_eq!((plan.cards, plan.archived_cards, plan.archived), (3, 3, true));
+    assert_eq!(plan.dependents, ["api#3".to_string(), format!("plan #{next}")]);
+
+    // The folder of the plan closes before the revert.
+    d.tick(&mut s, &config::Config::default());
+    revert::check_closed(&repo, &plan.branch, "the plan").unwrap();
+    let done = revert::revert(&repo, &plan.commits, &plan.target, "rv").unwrap();
+    revert::set_aside(&repo, &plan.branch, &plan.commits[0]).unwrap();
+    let agent = Actor::Agent("claude".into());
+    let e = s.finish_plan_revert(&agent, id, &plan.merge_ids, &done, None).unwrap_err().to_string();
+    assert_eq!(e, "agents cannot revert a plan");
+    let e = s.finish_plan_revert(&Actor::Human, id, &plan.merge_ids[1..], &done, None).unwrap_err().to_string();
+    assert_eq!(e, format!("the merges of plan {id} changed; try again"));
+    s.finish_plan_revert(&Actor::Human, id, &plan.merge_ids, &done, Some("the reason".into())).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "one\n");
+    assert!(!s.plan(id).unwrap().archived);
+    for (r, code) in [("api#1", true), ("api#2", false), (fix.reference.as_str(), true)] {
+        let detail = s.task_detail(r).unwrap();
+        assert_eq!(detail.task.status, Status::Backlog, "{r}");
+        assert_eq!(detail.comment_list.last().unwrap().body, "the reason");
+        assert_eq!(detail.changes.iter().any(|c| c.field == "revert"), code, "{r}");
+    }
+    assert!(s.last_merge("api", 1).unwrap().is_none());
+    assert!(s.old_branches().unwrap().is_empty());
+    assert!(!revertable(&s));
+
+    // The next work starts on a new branch from the base, and it can revert again.
+    s.update_task(&Actor::Human, "api#2", to(Status::Done)).unwrap();
+    s.update_task(&Actor::Human, &fix.reference, to(Status::Done)).unwrap();
+    assert_eq!(plan_error(&s, id), format!("plan {id} has 1 cards that are not finished"));
+    s.update_task(&Actor::Human, "api#1", to(Status::Todo)).unwrap();
+    assert_eq!(work(&mut s, &mut d, "four\n"), "api#1");
+    assert_eq!(plan_error(&s, id), format!("plan {id} has no merge to revert"));
+    let third = merge_plan(&mut s, &repo, id);
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "four\n");
+    assert_eq!(s.can_revert_plan(id).unwrap().commits, [third.commit]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_errors_of_the_revert_of_a_plan() {
+    let (dir, repo) = repo("plan-errors");
+    let mut s = service(&dir, &repo);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    let id = plan(&mut s, true);
+    work(&mut s, &mut d, "two\n");
+    work(&mut s, &mut d, "three\n");
+    merge_plan(&mut s, &repo, id);
+    assert_eq!(s.can_revert_plan(id).unwrap().commits.len(), 1);
+
+    // The second merge goes to another branch.
+    git(&repo, &["branch", "other"]);
+    s.add_plan_card(&Actor::Human, id, "fix", "").unwrap();
+    work(&mut s, &mut d, "four\n");
+    let branch = s.can_merge_plan(id).unwrap().branch;
+    let merged = merge::merge(&repo, &branch, "other", MergeKind::Merge, "The plan").unwrap();
+    s.finish_plan_merge(&Actor::Human, id, &merged, false).unwrap();
+    assert_eq!(plan_error(&s, id), format!("the merges of plan {id} have different targets; revert them with git"));
+
+    // The rows that another process writes.
+    let db = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    db.execute(
+        "INSERT INTO plan_merges (plan_id, target, kind, message, branch_commit, approved_by, created_at) \
+         VALUES (?1, 'main', 'merge', '', '', 'claude', 0)",
+        [id],
+    )
+    .unwrap();
+    assert_eq!(plan_error(&s, id), format!("plan {id} waits for its automatic merge"));
+    db.execute("DELETE FROM plan_merges", []).unwrap();
+    db.execute("UPDATE merges SET on_server = 1", []).unwrap();
+    assert_eq!(plan_error(&s, id), format!("the server merged plan {id}; revert it there: the git server"));
+
+    let many = plan(&mut s, false);
+    assert_eq!(plan_error(&s, many), format!("plan {many} has no single branch; revert its cards"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -104,13 +104,14 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-84 | 2026-12-23 | Accepted | The autonomy of a project: off, assisted or automatic. In an automatic project, the approval of the reviewer merges the card. |
 | P-85 | 2026-12-23 | Accepted | A plan can wait for other plans. Its cards start after those plans finish and their code is merged. |
 | P-86 | 2026-12-23 | Accepted | Copilot CLI (`copilot`) and Junie (`junie`) in "Run agent", "Connect", the workflow, the plans and the conversations. |
-| P-87 | 2026-12-23 | Accepted | A card whose merge also has other cards of its plan cannot revert. |
+| P-87 | 2026-12-23 | Changed | A card whose merge also has other cards of its plan cannot revert. |
 | P-88 | 2026-12-23 | Accepted | ACP is on by default. An agent with no ACP program, or with a profile, opens in a terminal. |
 | P-89 | 2026-12-24 | Accepted | Conversations with an agent in a project, with no card. |
 | P-90 | 2026-12-24 | Accepted | GitHub and GitLab, also on the server of a company, through `gh` and `glab`. Kartaro saves no token. |
 | P-91 | 2026-12-24 | Accepted | The human imports issues as cards in Backlog. No synchronization. |
 | P-92 | 2026-12-24 | Accepted | A project can merge with a pull request or a merge request. Only the human pushes. |
 | P-93 | 2026-12-24 | Accepted | Kartaro follows the request. The project selects if a problem goes to the agent by itself. |
+| P-94 | 2026-12-24 | Accepted | A human can revert all the merges of a plan with one agent, with one commit. All its cards go to `backlog`. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -343,6 +344,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-163 | 2026-12-24 | Accepted | The page "Git server" of the project settings. |
 | G-164 | 2026-12-24 | Accepted | The dialog of a pull request and its mark on the card. |
 | G-165 | 2026-12-24 | Accepted | The dialog "Import issues". |
+| G-166 | 2026-12-24 | Accepted | The page of a plan that can revert has "Revert plan…", with the dialog of the card revert. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

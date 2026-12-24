@@ -222,6 +222,8 @@ pub struct PlanProgress {
     pub merge: Option<crate::CardBranch>,
     /// Why the automatic merge of the plan stopped (P-84). Empty = it did not stop.
     pub merge_stopped: String,
+    /// The human can revert the merges of the plan (P-94).
+    pub revertable: bool,
 }
 
 impl PlanProgress {

@@ -72,8 +72,8 @@ pub(super) fn plan_branch(conn: &Connection, plan_id: i64) -> Result<Option<Card
     Ok(conn.prepare_cached(sql)?.query_row([plan_id], row).optional()?)
 }
 
-/// Gives the branch of a plan that can merge: all its cards are finished and no agent works (P-73).
-pub(super) fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBranch, Error> {
+/// An error when a card of the plan is not finished or has an agent at work.
+pub(super) fn check_plan_finished(conn: &Connection, plan_id: i64) -> Result<(), Error> {
     let open: i64 = conn.query_row(
         "SELECT count(*) FROM tasks WHERE plan_id = ?1 AND status NOT IN ('done', 'archived')",
         [plan_id],
@@ -93,6 +93,12 @@ pub(super) fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBr
     if active {
         return Err(Error::Invalid(format!("an agent still works on plan {plan_id}")));
     }
+    Ok(())
+}
+
+/// Gives the branch of a plan that can merge: all its cards are finished and no agent works (P-73).
+pub(super) fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBranch, Error> {
+    check_plan_finished(conn, plan_id)?;
     plan_branch(conn, plan_id)?.ok_or_else(|| Error::Invalid(format!("plan {plan_id} has no branch")))
 }
 

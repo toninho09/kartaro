@@ -22,7 +22,7 @@ Read only the file of the area that you change.
 |---|---|
 | [gui/layout.md](gui/layout.md) | Layout, Themes, Swimlanes, Colors, Tooltips, Empty state, Getting started, Narrow window |
 | [gui/settings.md](gui/settings.md) | Dialogs, Settings, New project |
-| [gui/task-dialog.md](gui/task-dialog.md) | Task dialog, Code panel, New card dialog, Merge dialog (P-34, G-108), Pull request dialog (P-92, G-164), Revert dialog (P-77) |
+| [gui/task-dialog.md](gui/task-dialog.md) | Task dialog, Code panel, New card dialog, Merge dialog (P-34, G-108), Pull request dialog (P-92, G-164), Revert dialog (P-77, P-94) |
 | [gui/input.md](gui/input.md) | Mouse, Selection, Keyboard, Command palette, Drag and drop, Undo, Quick add |
 | [gui/agents.md](gui/agents.md) | Workflow, Terminals, Sync with agents, Agents view (G-110), Plan with an agent (P-35, G-113), Memory of a project (P-43), Costs of a project (P-52, G-123), Schedules of a project (P-47, G-118, G-119) |
 | [gui/system.md](gui/system.md) | Floating window, Activity, Notifications, Sounds and celebration, Linux, Windows, Menu bar and Dock, Orders from the CLI, Screenshots, Start time |

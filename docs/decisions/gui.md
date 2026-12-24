@@ -1087,3 +1087,10 @@
 - **Decision**: A list with filters and pages. An issue with a card shows the card and cannot be selected. A project with no known git server does not show "Import issues…".
 - **Reason**: A large project has too many issues to import all. The integration is optional (request of the human).
 - **Consequence**: The dialog reads the server only when it is open.
+
+## G-166 — "Revert plan…" on the page of a plan
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The page of a plan that can revert (P-94) has "Revert plan…" in the top row. It opens the dialog of G-147 with the data of the plan. There is no shortcut, palette command or button in the list. The target `plan-revert` of `--open` shows the dialog in a screenshot.
+- **Reason**: The same as G-147: a revert changes code, so it starts only from the open plan and shows its effect first.
+- **Consequence**: The card dialog of such a plan still has no "Revert…".

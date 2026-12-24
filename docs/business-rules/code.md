@@ -99,9 +99,29 @@ A card in `review` with a branch of the workflow can merge when a human approves
 | The card has no merge | `Kartaro did not merge <id>` |
 | The last merge has `new_commit = 0` | `the merge of <id> has no commit to revert` |
 | The last merge is reverted | `<id> is already reverted` |
-| The merge also has other cards of its plan (P-73, P-87) | `the merge of <id> also has other cards of its plan; revert it with git` |
+| The merge also has other cards of its plan (P-73, P-87) | `the merge of <id> also has other cards of its plan; revert the plan` |
 | An agent reverts | `agents cannot revert a card` |
 | The merge is not the last merge any more | `the last merge of <id> changed; try again` |
+
+**Revert of a plan** (P-94). The same files have the rules and the git code.
+
+- A human can revert a plan with one agent when all its cards are in `done` or `archived` and no agent works on them. `can_revert_plan` gives the merges, the branch, the target, the commits, the counts of cards, and the cards and plans that wait on the plan (`dependents`). Kartaro does not change the dependents.
+- `revert::revert` undoes all the merges that are not reverted, newest first, and adds one commit. With a conflict in one merge, nothing changes. It does not push, and the check command does not run.
+- With many merges, the commit message always has the line `This reverts commit <sha>.` for each merge. After a crash, Kartaro finds these lines in the last commit of the target and makes no second commit.
+- The old branch gets the name `kartaro/<key>-plan<id>-reverted-<first 7 characters of the newest merge commit>`.
+- `finish_plan_revert` checks the rules again. In one transaction, it saves `revert_commit` on all the merges, keeps the branches, adds the history line to the cards with code, and moves all the cards to `backlog` with the comment. It also removes the automatic merge (P-84) and brings back an archived plan.
+
+| Cause | Error text |
+|---|---|
+| The plan has many agents | `plan <n> has no single branch; revert its cards` |
+| A card is not finished | `plan <n> has <x> cards that are not finished` |
+| An agent works | `an agent still works on plan <n>` |
+| The plan waits for its automatic merge | `plan <n> waits for its automatic merge` |
+| No merge with a new commit, or all are reverted | `plan <n> has no merge to revert` |
+| The server made a merge | `the server merged plan <n>; revert it there: <url>` |
+| The merges have different targets | `the merges of plan <n> have different targets; revert them with git` |
+| The merges changed | `the merges of plan <n> changed; try again` |
+| An agent reverts | `agents cannot revert a plan` |
 
 ### Pull request or merge request (P-92, P-93)
 

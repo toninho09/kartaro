@@ -108,7 +108,7 @@ fn set_state(tx: &Transaction, plan: &Plan, state: PlanState, reason: &str) -> R
 }
 
 /// Sets or clears the archive time of a plan and records the event.
-fn set_archived(tx: &Transaction, plan: &Plan, at: Option<i64>) -> Result<(), Error> {
+pub(super) fn set_archived(tx: &Transaction, plan: &Plan, at: Option<i64>) -> Result<(), Error> {
     tx.execute("UPDATE plans SET archived_at = ?1, updated_at = ?2 WHERE id = ?3", params![at, now(), plan.id])?;
     record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)
 }
@@ -355,7 +355,8 @@ impl Service {
                 let spent = self.plan_spent(plan.id)?;
                 let merge = service_merge::open_plan_merge(&self.conn, &plan)?;
                 let merge_stopped = service_approval::plan_stop(&self.conn, plan.id)?;
-                Ok(PlanProgress { plan, cards, spent, merge, merge_stopped })
+                let revertable = plan.same_agent && service_revert::check_plan_revert(&self.conn, &plan).is_ok();
+                Ok(PlanProgress { plan, cards, spent, merge, merge_stopped, revertable })
             })
             .collect()
     }

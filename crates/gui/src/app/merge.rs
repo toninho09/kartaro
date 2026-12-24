@@ -28,7 +28,7 @@ use crate::theme::px;
 
 const MERGE_W: f32 = 520.;
 /// The part of the goal of a plan in the commit message.
-const PLAN_TITLE_CHARS: usize = 72;
+pub(super) const PLAN_TITLE_CHARS: usize = 72;
 /// The conflict files that the dialog shows.
 const CONFLICTS_SHOWN: usize = 8;
 

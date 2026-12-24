@@ -286,7 +286,7 @@ fn a_plan_merges_when_its_last_card_is_done() {
     assert!(p.merge.is_none() && p.merge_stopped.is_empty());
     // The two cards have one merge: a revert of one card removes the code of the other.
     let e = b.s.can_revert("api#1").unwrap_err().to_string();
-    assert_eq!(e, "the merge of api#1 also has other cards of its plan; revert it with git");
+    assert_eq!(e, "the merge of api#1 also has other cards of its plan; revert the plan");
 }
 
 #[test]

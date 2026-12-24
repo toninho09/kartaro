@@ -93,7 +93,7 @@ pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
 pub use service_request::{CardRequest, RequestOf, RequestStart};
-pub use service_revert::CardRevert;
+pub use service_revert::{CardRevert, PlanRevert};
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_workflow::limit_text;
 

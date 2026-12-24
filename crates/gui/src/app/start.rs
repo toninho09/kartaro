@@ -587,6 +587,13 @@ impl KartaroApp {
                         this.show_plans(Some(plan.plan.id), cx);
                     }
                 }
+                // The revert dialog of the first plan that can revert.
+                "plan-revert" => {
+                    if let Some(id) = this.project_plans.iter().find(|p| p.revertable).map(|p| p.plan.id) {
+                        this.show_plans(Some(id), cx);
+                        this.open_plan_revert(id, window, cx);
+                    }
+                }
                 reference => {
                     let _ = this.open_reference(reference, window, cx);
                 }

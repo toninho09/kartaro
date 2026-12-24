@@ -96,7 +96,7 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
 |---|---|
 | `crates/core/tests/service.rs` | Rules 1–7, concurrent claim (8 threads, one winner), owner rules, dependencies, events, `task_by_id`. |
 | `crates/core/tests/merge.rs` | Rule 20: merge, squash, conflict, base branch, deletion of the branch. |
-| `crates/core/tests/revert.rs` | The revert of a merge and of a squash, conflict, open target, rename of the branch. |
+| `crates/core/tests/revert.rs` | The revert of a merge and of a squash, conflict, open target, rename of the branch, a plan with many merges. |
 | `crates/core/tests/workflow.rs` | Rule 19: starts, limits, reviews, cancel, worktrees. |
 | `crates/core/tests/backup.rs` | Daily copies, restore with an open connection, damaged database. |
 | `crates/core/tests/journal.rs`, `crates/mcp/tests/journal.rs` | The service log of a process: writes, errors, panics, tool calls, no text of a card. |
