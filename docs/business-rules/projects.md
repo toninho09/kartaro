@@ -70,7 +70,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 `clean_up(actor, days)` deletes old content (P-53). Only the human can do it: `agents cannot clean up`. `cleanup_preview(days)` gives the same numbers and deletes nothing.
 
 - **Cards**: the cards in `archived` for more than `days` days, in all the projects, with their subtasks, comments, code rounds and files. A card stays when a subtask is not old or not archived, when a run is active, when its worktree exists, when its merged branch waits for the delete, or when its parent or a card that waits on it is not finished.
-- **Files**: the files in `files/` that no card uses, and the scripts, logs, locks and conversation events in `runs/` of the agents that ended. A file that changed in the last hour stays.
+- **Files**: the files in `files/` that no card uses, and the scripts, logs, locks and conversation events in `runs/` of the agents that ended. A file that changed in the last hour stays. The files of a conversation of a project stay until the human deletes the conversation (P-89).
 - **Events**: the last 5,000 stay. Then `VACUUM` gives the space of the database back.
 - The costs of a project stay (P-52). The deleted cards stay in the daily backups for up to 7 days. The files of the attachments are in no backup.
 

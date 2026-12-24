@@ -14,7 +14,7 @@ use crate::config::{self, Config, RunMode};
 use crate::journal::{self, OrLog};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
-use crate::service::limit_text;
+use crate::service::{check_message, limit_text};
 use crate::session::{self, SessionOwner, Stores};
 use crate::workflow::open_text;
 use crate::{
@@ -28,7 +28,7 @@ mod logs;
 mod merges;
 mod process;
 
-pub use acp::{exec_talk, start_talk};
+pub use acp::{continue_chat, exec_talk, start_chat, start_talk};
 pub use exec::{exec, exec_schedule, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
@@ -394,7 +394,7 @@ fn spawn(exe: &Path, home: &Path, args: &[String]) -> std::io::Result<()> {
 /// Saves the end of a conversation whose process ended, or its use until now.
 fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<(), Error> {
     let runs = &runs_dir(home);
-    if s.acp && matches!(s.owner, SessionOwner::Task(_) | SessionOwner::Plan(_)) {
+    if s.acp && matches!(s.owner, SessionOwner::Task(_) | SessionOwner::Plan(_) | SessionOwner::Chat(_)) {
         // A new process needs a moment to take its lock.
         if !alive(runs, &acp::talk_stem(s.id)) && crate::now() - s.started_at > TALK_START_SECS {
             acp::finish(svc, home, s, None)?;
@@ -418,7 +418,8 @@ fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<()
             }
             return Ok(());
         }
-        SessionOwner::Plan(_) => return Ok(()),
+        // A chat always uses ACP.
+        SessionOwner::Plan(_) | SessionOwner::Chat(_) => return Ok(()),
     };
     let run = svc.run(id)?;
     let end = run.ended_at.filter(|end| *end >= s.started_at);

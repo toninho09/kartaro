@@ -90,6 +90,17 @@ pub enum TalkAnswer {
     Timeout,
 }
 
+/// Returns an error when the human cannot send `text`.
+pub(crate) fn check_message(text: &str) -> Result<(), Error> {
+    if text.trim().is_empty() {
+        return Err(Error::Invalid("the message cannot be empty".into()));
+    }
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(Error::Invalid("message is larger than 16 KiB".into()));
+    }
+    Ok(())
+}
+
 fn check_open(tx: &Transaction, session: i64) -> Result<(), Error> {
     let open: Option<bool> = tx
         .query_row("SELECT acp = 1 AND ended_at IS NULL FROM agent_sessions WHERE id = ?1", [session], |r| r.get(0))
@@ -114,11 +125,8 @@ impl Service {
         if matches!(kind, AcpRequestKind::Permission | AcpRequestKind::Question) {
             return Err(Error::Invalid("only the agent asks for a permission or an answer".into()));
         }
-        if kind == AcpRequestKind::Message && text.is_empty() {
-            return Err(Error::Invalid("the message cannot be empty".into()));
-        }
-        if text.len() > MAX_TEXT_BYTES {
-            return Err(Error::Invalid("message is larger than 16 KiB".into()));
+        if kind == AcpRequestKind::Message {
+            check_message(text)?;
         }
         let tx = self.write()?;
         check_open(&tx, session)?;

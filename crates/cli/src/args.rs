@@ -12,7 +12,7 @@ pub(super) struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "PATH")]
     pub(super) screenshot: Option<std::path::PathBuf>,
-    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `palette`, `terminal` (a new terminal), `talk` (the first open ACP conversation), or `<task>@<path>` to show the image `path` of the code round large.
+    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `chats` (a new conversation), `chat` (the last conversation of the project), `palette`, `terminal` (a new terminal), `talk` (the first open ACP conversation), or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
     pub(super) open: Option<String>,

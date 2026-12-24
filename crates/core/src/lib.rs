@@ -40,8 +40,9 @@ pub use plan::{
 pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
 pub use service::{
     AcpRequest, AcpRequestKind, CardBranch, CardMerge, CardRevert, CheckCommand, Cleanup, Digest, DigestItem,
-    LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MergeOrder, Note, OldBranch, QueuedMerge,
-    ReviewHistory, ReviewNote, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, review_note,
+    LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE, MergeOrder, Note, OldBranch,
+    QueuedMerge, ReviewHistory, ReviewNote, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text,
+    review_note,
 };
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};

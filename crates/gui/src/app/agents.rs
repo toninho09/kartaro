@@ -313,7 +313,7 @@ impl KartaroApp {
                 icon: super::terminals::state_icon(t.state(), ("agent-talk-state", id), cx),
                 agent: t.session.agent.clone(),
                 reference: t.reference.clone(),
-                title: String::new(),
+                title: if t.chat() { t.title.clone() } else { String::new() },
                 project: t.project.clone().unwrap_or_default(),
                 label: "conversation".into(),
                 time: age(t.session.started_at, now),

@@ -233,13 +233,19 @@ impl KartaroApp {
         self.plans_view = None;
         self.leave_schedules();
         self.leave_costs();
+        self.leave_chats();
         self.close_plan_page(cx);
         self.sync_terminal_visible(cx);
     }
 
+    /// The terminal or the conversation in the main area, also on the page of a plan or on "Conversations".
+    pub(super) fn main_terminal(&self, cx: &gpui::App) -> Option<u64> {
+        self.terminal_open.or(self.plan_terminal(cx)).or(self.chat_talk(cx))
+    }
+
     /// Sets `visible` of each terminal: the main area or the task dialog shows it (G-88, G-90).
     pub(super) fn sync_terminal_visible(&mut self, cx: &mut Context<Self>) {
-        let (main, dialog) = (self.terminal_open.or(self.plan_terminal(cx)), self.dialog_terminal(cx));
+        let (main, dialog) = (self.main_terminal(cx), self.dialog_terminal(cx));
         self.sync_talks_visible(main, dialog, cx);
         for t in &self.terminals {
             t.update(cx, |s, cx| {
@@ -566,7 +572,7 @@ impl KartaroApp {
             }
             let (id, title) = (s.id, s.title.to_string());
             let state = self.terminal_state(s, cx);
-            let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
+            let open = self.main_terminal(cx) == Some(id);
             let unseen = s.unseen() && !open && s.running();
             let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r));
             let tooltip = self.terminal_tooltip(s, state);
@@ -612,13 +618,14 @@ impl KartaroApp {
         }
         for talk in &self.talks {
             let t = talk.read(cx);
-            if !self.lists_terminal(t.project.as_deref()) {
+            // The conversations with no card are on their own page (G-160).
+            if t.chat() || !self.lists_terminal(t.project.as_deref()) {
                 continue;
             }
             let (id, state) = (t.id, t.state());
             let (title, tip) = (t.title.clone(), t.state_text());
             let project = t.project.clone().filter(|_| self.current.is_none());
-            let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
+            let open = self.main_terminal(cx) == Some(id);
             let mark = state_icon(state, ("talk-state", id), cx);
             let project = project.and_then(|k| self.projects.iter().find(|p| p.key == k));
             let project_mark = project.map(|p| super::sidebar::project_mark(p, 16.));

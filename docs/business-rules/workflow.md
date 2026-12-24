@@ -205,7 +205,21 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
 - Kartaro sets the model and the effort with the options of the agent. Junie puts the provider before the model (`v1:12:jetbrains-ai:<model>`), so Kartaro finds the value that ends with the name. A profile does not work in a conversation: the start fails.
 - Claude Code, Codex, OpenCode, Command Code, Antigravity CLI and Junie use the same conversations in a terminal and through ACP, so "Continue" can change the mode. The other agents continue only in the mode of the start.
 - Claude Code, Codex and Pi need one more program: `claude-agent-acp`, `codex-acp` and `pi-acp`. Kartaro installs it only when the human clicks "Install" in Settings → Agents (P-81). The error of a start shows the command.
-- "Run agent" on a project has no conversation, because it has no card.
+
+### Conversations of a project (P-89)
+
+The human can talk with an agent in a project with no card. `service_chat.rs` has the rules, `start_chat` and `continue_chat` in `dispatch/acp.rs` start the process.
+
+- Only an agent with ACP can do it. An agent with a profile, or with no ACP program, gives an error, and Kartaro saves nothing.
+- The agent works in the repository folder of the project. It gets only the message of the human. Pi also gets the text about questions (P-83).
+- For each new conversation, the human can also send the instructions and the accepted notes of the memory of the project. The option is off at the start. The agent gets this text one time, before the first message. A later change of the instructions or the memory does not go to the conversation. A project with none of them adds nothing.
+- The first line of the first message is the title, with a maximum of 80 characters.
+- A project can have more than one open conversation at the same time.
+- The process stays open until the human ends the conversation. It does not need the board.
+- A message to an ended conversation starts the agent again, with the same conversation, model and effort.
+- The conversation stays until the human deletes it. Only the human can delete it, and only after its end. The text goes away and the cost stays.
+- The end of an answer does not count in "Waiting for me". A permission and a question count.
+- The cost has the source "Conversations". It counts in the budget of the day, but the budget does not stop the conversation, because the human started it.
 
 **Skip the permissions** (P-79). `skip_permissions` in `config.toml` has the CLIs that the human trusts. `Config::command_for` adds the option of the CLI to its terminal and headless commands, in all the projects: "Run agent", the workflow, the plans, the schedules and "Continue". The list is empty by default, and only a human changes it.
 

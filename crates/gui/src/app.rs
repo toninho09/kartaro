@@ -12,6 +12,7 @@ mod autonomy;
 mod away;
 mod bench;
 mod board;
+mod chats;
 mod code;
 mod conversation;
 mod copy;
@@ -326,6 +327,8 @@ pub struct KartaroApp {
     schedule_form: Option<schedules::ScheduleForm>,
     /// The tab "Costs" (P-52).
     costs: costs::CostsView,
+    /// The page "Conversations" (P-89).
+    chats: chats::ChatsView,
     /// The use of the agents of each card, by task ID.
     card_costs: HashMap<i64, kartaro_core::Spent>,
     /// What the notifications know from the last reads (G-154).
@@ -584,6 +587,7 @@ impl Render for KartaroApp {
         // An open terminal or an open plan takes the place of the board (G-87, G-113).
         let main = self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx));
         let main = main.or_else(|| self.render_plans(cx)).or_else(|| self.render_schedules(window, cx));
+        let main = main.or_else(|| self.render_chats(cx));
         let main = match main.or_else(|| self.render_costs(cx)) {
             Some(terminal) => terminal,
             None => {

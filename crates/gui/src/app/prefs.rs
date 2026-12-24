@@ -1,7 +1,7 @@
 //! The changes of `config.toml`: zoom, theme, columns, menu bar and shortcuts.
 
 use gpui::{Context, Keystroke, Window};
-use kartaro_core::config::{self, MenuBarFormat, NotificationKind, ThemeChoice};
+use kartaro_core::config::{self, MenuBarFormat, NotificationKind, TalkDetail, ThemeChoice};
 use kartaro_core::journal;
 use kartaro_core::{Status, db};
 
@@ -62,6 +62,14 @@ impl KartaroApp {
         self.config.gui.menubar_format = format;
         self.save_config(cx);
         self.update_menubar(cx);
+        cx.notify();
+    }
+
+    /// Sets how much of the work of the agents the conversations show (G-161).
+    pub(super) fn set_talk_detail(&mut self, detail: TalkDetail, cx: &mut Context<Self>) {
+        self.config.gui.talk_detail = detail;
+        self.save_config(cx);
+        self.reload_talks(cx);
         cx.notify();
     }
 

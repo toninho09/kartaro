@@ -87,6 +87,15 @@ pub fn answer_note(question: &Question, answer: &Answer) -> String {
     if short.is_empty() { answer } else { format!("{short}…\n{answer}") }
 }
 
+/// What an agent does with the memory.
+pub const MEMORY_RULE: &str = "decisions of the human; follow them";
+
+/// The memory of a project, for an agent (P-43).
+pub fn memory_text(key: &str, notes: &[Note]) -> String {
+    let notes: String = notes.iter().map(|n| format!("\n- {}", n.body.replace('\n', "\n  "))).collect();
+    format!("memory of {key} ({MEMORY_RULE}):{notes}")
+}
+
 impl Service {
     /// The accepted notes of a project, oldest first.
     pub fn memory(&self, key: &str) -> Result<Vec<Note>, Error> {

@@ -328,6 +328,7 @@
 - **Decision**: Settings → Storage deletes the cards that are archived for more than 30, 90 or 180 days, the files that no card uses, and the scripts and logs of the agents that ended. The human sees the numbers first and clicks two times. Above a size limit (default 1 GB), Kartaro shows a message and deletes nothing.
 - **Reason**: Decision of the human (2026-12-22). Nothing removed the files in `runs/`, and the archived cards had no end.
 - **Consequence**: The worktrees do not count for the limit, because the cleanup cannot remove them. The files of deleted attachments are in no backup.
+- **Changed by**: P-89 (the cleanup keeps the conversations of a project).
 
 ## P-54 — Search: `OR`, ages, cost and runs
 
@@ -517,6 +518,7 @@
 - **Decision**: An agent can work in a terminal, in a conversation (Agent Client Protocol) or headless. Each agent has a default, and each stage can change it. The terminal stays the default. A Kartaro process is the client, not the board. The text of the conversation is in a JSON Lines file, and the messages and the answers of the human are in the database. The client is synchronous code with `serde_json`, with no ACP crate. Kartaro does not install the adapters.
 - **Reason**: Request of the human (2026-12-23), who approved the rules. A process outside the board keeps the agent at work when the board closes, and uses the locks, the stop and the time limit of the runs. A file prevents one database write for each piece of text.
 - **Consequence**: The permission questions show in the board. A headless run still cannot ask. Claude Code, Codex and Pi need an adapter from npm. A profile does not work in a conversation. "Run agent" on a project has no conversation.
+- **Changed by**: P-89 (a project has its own conversations).
 
 ## P-81 — "Install" for the ACP adapters
 
@@ -573,3 +575,10 @@
 - **Decision**: "Use ACP" is on for each agent until the user turns it off. An agent whose ACP program is not on the `PATH`, and a choice with a profile, open in a terminal. This changes the default of P-80.
 - **Reason**: Request of the human (2026-12-23). Claude Code, Codex and Pi need an adapter from npm. Without the fallback, the first plan of a new user fails.
 - **Consequence**: The old `config.toml` saved only `acp = true`, so an agent with ACP off in it is now on. The file now has only `acp = false`. A schedule with the default mode also uses a conversation. The terminal and headless commands of the user apply only in these modes.
+
+## P-89 — Conversations of a project
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes P-53 and P-80)
+- **Decision**: The human can talk with an agent in a project with no card. The agent works through ACP in the repository folder and gets only the message of the human. A checkbox for each new conversation also sends the instructions and the memory of the project, and it is off at the start. The conversation stays until the human deletes it, and its cost stays after that. The end of an answer sends a notification, but does not count in "Waiting for me". A message to an ended conversation continues it.
+- **Reason**: Request of the human (2026-12-24), who selected these rules. A question about the code does not need a card.
+- **Consequence**: The row in `agent_sessions` is the conversation, with the kind `chat` and a title. There is no new table. An agent with no ACP uses "Run agent" in a terminal. Without the checkbox, the agent does not know the instructions and the memory of the project. The text goes one time, before the first message, because the conversation of the agent keeps it. The cost has the source "Conversations". The budget of the day counts it and does not stop it.

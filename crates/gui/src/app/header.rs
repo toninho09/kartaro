@@ -135,6 +135,9 @@ impl KartaroApp {
         let (icon, color, title): (Icon, gpui::Hsla, SharedString) = match self.scope {
             Some(Scope::Project(_)) if self.plans_open() => (Lucide::ListOrdered.into(), accent, "Plans".into()),
             Some(Scope::Project(_)) if self.schedules_open() => (IconName::Calendar.into(), accent, "Schedules".into()),
+            Some(Scope::Project(_)) if self.chats_open() => {
+                (Lucide::MessageSquare.into(), accent, "Conversations".into())
+            }
             Some(Scope::Project(_)) if self.costs_open() => (Lucide::Coins.into(), accent, "Costs".into()),
             Some(Scope::Project(_)) => (Lucide::Kanban.into(), accent, "Board".into()),
             Some(Scope::Inbox) => (IconName::Inbox.into(), theme::question_color(), "Waiting for me".into()),
@@ -150,6 +153,7 @@ impl KartaroApp {
         };
         let mark = view_mark(icon, color);
         let (plans, schedules, costs) = (self.plans_open(), self.schedules_open(), self.costs_open());
+        let chats = self.chats_open();
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
         let query = self.search.read(cx).value().to_string();
@@ -202,6 +206,7 @@ impl KartaroApp {
                     && !plans
                     && !schedules
                     && !costs
+                    && !chats
                     && !matches!(self.scope, Some(Scope::Agents | Scope::Guide)),
                 |d| {
                     d.child(

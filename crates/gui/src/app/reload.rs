@@ -250,6 +250,7 @@ impl KartaroApp {
         self.reload_agents();
         self.reload_plans();
         self.reload_guide();
+        self.reload_chats();
         self.reload_talks(cx);
         self.reload_schedules();
         self.check_alerts();

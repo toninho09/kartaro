@@ -22,6 +22,8 @@ pub enum SessionOwner {
     Task(i64),
     /// The agent that a schedule started (P-52).
     Schedule(i64),
+    /// A conversation of a project with no card (P-89). The value is the ID of the conversation itself.
+    Chat(i64),
 }
 
 /// One conversation of an agent CLI.
@@ -29,6 +31,10 @@ pub enum SessionOwner {
 pub struct AgentSession {
     pub id: i64,
     pub owner: SessionOwner,
+    /// The key of the project.
+    pub project: String,
+    /// The first line of the first message of a `Chat`. Else empty.
+    pub title: String,
     /// The CLI, for example `claude`.
     pub agent: String,
     /// The ID that the CLI knows. Empty: not known, so the agent cannot continue.

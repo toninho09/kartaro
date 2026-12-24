@@ -1,9 +1,11 @@
 //! The content of an ACP conversation (P-80): the lines of its event file become the items of the view.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::Path;
 
+use kartaro_core::config::TalkDetail;
 use kartaro_core::{Answer, Question};
 use serde_json::Value;
 
@@ -13,6 +15,8 @@ const MAX_TEXT: usize = 20_000;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Item {
     User(String),
+    /// The text of the project that the agent got before the first message (P-89).
+    Context(String),
     Agent(String),
     Thought(String),
     Tool(Tool),
@@ -32,7 +36,11 @@ pub(super) enum Item {
 pub(super) struct Tool {
     pub id: String,
     pub title: String,
+    /// The kind of ACP, for example `read` or `execute`. Empty: the agent did not tell it.
+    pub kind: String,
     pub status: String,
+    /// The files of the call, when the agent tells them.
+    pub files: Vec<String>,
     pub input: String,
     pub parts: Vec<Part>,
 }
@@ -59,6 +67,7 @@ impl Log {
         let text = || event["text"].as_str().unwrap_or_default().to_string();
         match event["kind"].as_str()? {
             "user" => self.push(Item::User(text())),
+            "context" => self.push(Item::Context(text())),
             "error" => self.push(Item::Note(text())),
             "turn" => match event["reason"].as_str()? {
                 "end_turn" => None,
@@ -74,6 +83,34 @@ impl Log {
             "update" => self.update(&event["update"]),
             _ => None,
         }
+    }
+
+    /// The items around `ix` that are tool calls or thoughts with nothing between them.
+    pub fn work(&self, ix: usize) -> Option<Range<usize>> {
+        self.run(ix, |item| matches!(item, Item::Tool(_) | Item::Thought(_)))
+    }
+
+    /// The items that show as one line with `ix` (G-161). `None`: the item shows itself.
+    pub fn group(&self, ix: usize, detail: TalkDetail) -> Option<Range<usize>> {
+        let range = self.run(ix, |item| match item {
+            Item::Thought(_) => detail != TalkDetail::Full,
+            Item::Tool(tool) => match detail {
+                TalkDetail::Summary => true,
+                TalkDetail::Changes => !tool.has_diff(),
+                TalkDetail::Full => false,
+            },
+            _ => false,
+        })?;
+        // A thought has its own line already.
+        self.items[range.clone()].iter().any(|i| matches!(i, Item::Tool(_))).then_some(range)
+    }
+
+    /// The items around `ix` that all pass `test`.
+    fn run(&self, ix: usize, test: impl Fn(&Item) -> bool) -> Option<Range<usize>> {
+        self.items.get(ix).filter(|i| test(i))?;
+        let before = self.items[..ix].iter().rev().take_while(|i| test(i)).count();
+        let after = self.items[ix..].iter().take_while(|i| test(i)).count();
+        Some(ix - before..ix + after)
     }
 
     fn push(&mut self, item: Item) -> Option<usize> {
@@ -136,11 +173,81 @@ impl Log {
     }
 }
 
+/// The words for one kind of work in the line of a group: the text before the number, one, more than one.
+const WORK: [(&str, &str, &str); 6] = [
+    ("Read", "file", "files"),
+    ("Did", "search", "searches"),
+    ("Opened", "web page", "web pages"),
+    ("Ran", "command", "commands"),
+    ("Changed", "file", "files"),
+    ("Used", "tool", "tools"),
+];
+
+/// The line of a group, for example `Read 5 files · Ran 2 commands`. A file counts one time. A call that
+/// failed does not count, because the agent usually tries again.
+pub(super) fn summary(items: &[Item]) -> String {
+    let tools = || items.iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
+    let mut counts = [0; WORK.len()];
+    let mut seen = HashSet::new();
+    for tool in tools().filter(|t| t.status != "failed") {
+        let work = tool.work();
+        let files = tool.changed_files();
+        if files.is_empty() || !matches!(work, 0 | 4) {
+            counts[work] += 1;
+        } else {
+            counts[work] += files.into_iter().filter(|f| seen.insert((work, *f))).count();
+        }
+    }
+    if counts.iter().all(|n| *n == 0) {
+        counts[WORK.len() - 1] = tools().count();
+    }
+    let parts = WORK.iter().zip(counts).filter(|(_, n)| *n > 0);
+    let parts = parts.map(|((verb, one, more), n)| format!("{verb} {n} {}", if n == 1 { one } else { more }));
+    parts.collect::<Vec<_>>().join(" · ")
+}
+
 impl Tool {
+    /// `true` when the call shows the changes of a file.
+    pub fn has_diff(&self) -> bool {
+        self.parts.iter().any(|p| matches!(p, Part::Diff { .. }))
+    }
+
+    /// `true` when the call did not end.
+    pub fn open(&self) -> bool {
+        matches!(self.status.as_str(), "pending" | "in_progress")
+    }
+
+    /// The index in `WORK`.
+    fn work(&self) -> usize {
+        match self.kind.as_str() {
+            _ if self.has_diff() => 4,
+            "read" => 0,
+            "search" => 1,
+            "fetch" => 2,
+            "execute" => 3,
+            "edit" | "delete" | "move" => 4,
+            _ => 5,
+        }
+    }
+
+    /// The files of the diffs, else the files that the agent told.
+    fn changed_files(&self) -> Vec<&str> {
+        let diffs =
+            self.parts.iter().filter_map(|p| if let Part::Diff { path, .. } = p { Some(path.as_str()) } else { None });
+        let diffs: Vec<&str> = diffs.collect();
+        if diffs.is_empty() { self.files.iter().map(String::as_str).collect() } else { diffs }
+    }
+
     /// The tool call of a permission request or of an update. A field that is not there does not change.
     pub fn change(&mut self, update: &Value) {
         if let Some(title) = update["title"].as_str() {
             self.title = title.into();
+        }
+        if let Some(kind) = update["kind"].as_str() {
+            self.kind = kind.into();
+        }
+        if let Some(files) = update["locations"].as_array().filter(|l| !l.is_empty()) {
+            self.files = files.iter().filter_map(|l| Some(l["path"].as_str()?.to_string())).collect();
         }
         if let Some(status) = update["status"].as_str() {
             self.status = status.into();
@@ -241,6 +348,84 @@ mod tests {
             chunk("agent_message_chunk", "lo"),
         ]);
         assert_eq!(log.items, [Item::Thought("Hm".into()), Item::Agent("Hello".into())]);
+    }
+
+    fn call(id: &str, kind: &str, file: &str) -> Value {
+        let locations = if file.is_empty() { json!([]) } else { json!([{"path": file}]) };
+        json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": kind, "status": "completed", "locations": locations})
+    }
+
+    fn edit(id: &str, file: &str) -> Value {
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": id,
+            "content": [{"type": "diff", "path": file, "oldText": "a", "newText": "b"}]})
+    }
+
+    fn text(kind: &str) -> Value {
+        json!({"sessionUpdate": kind, "content": {"type": "text", "text": "Hm"}})
+    }
+
+    #[test]
+    fn the_summary_counts_each_kind_of_work() {
+        let one = ["read", "search", "fetch", "execute", "delete", "other"].map(|k| call(k, k, ""));
+        let one = log(&one);
+        assert_eq!(
+            summary(&one.items),
+            "Read 1 file · Did 1 search · Opened 1 web page · Ran 1 command · Changed 1 file · Used 1 tool"
+        );
+        let more = ["read", "search", "fetch", "execute", "move", ""];
+        let more: Vec<Value> = (0..12).map(|n| call(&n.to_string(), more[n % 6], "")).collect();
+        assert_eq!(
+            summary(&log(&more).items),
+            "Read 2 files · Did 2 searches · Opened 2 web pages · Ran 2 commands · Changed 2 files · Used 2 tools"
+        );
+    }
+
+    #[test]
+    fn the_summary_counts_a_file_one_time_and_no_failed_call() {
+        let failed = |id: &str| json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "failed"});
+        let log_of = log(&[
+            call("a", "read", "x.rs"),
+            call("b", "read", "x.rs"),
+            call("c", "edit", "x.rs"),
+            edit("c", "x.rs"),
+            call("d", "other", ""),
+            edit("d", "x.rs"),
+            call("e", "execute", ""),
+            failed("e"),
+        ]);
+        assert_eq!(summary(&log_of.items), "Read 1 file · Changed 1 file");
+        // The line is never empty.
+        assert_eq!(summary(&log(&[call("a", "execute", ""), failed("a")]).items), "Used 1 tool");
+    }
+
+    #[test]
+    fn a_group_has_the_work_between_two_messages() {
+        let log = log(&[
+            text("agent_message_chunk"),
+            text("agent_thought_chunk"),
+            call("a", "read", ""),
+            call("b", "edit", ""),
+            // The changes come later.
+            edit("b", "x.rs"),
+            call("c", "execute", ""),
+            text("agent_message_chunk"),
+            text("agent_thought_chunk"),
+        ]);
+        let groups = |detail| (0..log.items.len()).map(|ix| log.group(ix, detail)).collect::<Vec<_>>();
+        let all = Some(1..5);
+        assert_eq!(groups(TalkDetail::Summary), [None, all.clone(), all.clone(), all.clone(), all, None, None]);
+        let (first, last) = (Some(1..3), Some(4..5));
+        assert_eq!(groups(TalkDetail::Changes), [None, first.clone(), first, None, last, None, None]);
+        assert_eq!(groups(TalkDetail::Full), vec![None; 7]);
+        assert_eq!((log.work(3), log.work(6), log.work(0), log.work(9)), (Some(1..5), Some(6..7), None, None));
+    }
+
+    #[test]
+    fn the_context_of_the_project_is_not_a_part_of_the_message() {
+        let mut log = Log::default();
+        log.apply(&json!({"kind": "context", "text": "Use tabs."}));
+        log.apply(&json!({"kind": "user", "text": "Hello"}));
+        assert_eq!(log.items, [Item::Context("Use tabs.".into()), Item::User("Hello".into())]);
     }
 
     #[test]

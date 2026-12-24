@@ -18,7 +18,7 @@ use super::navigation::Place;
 use super::palette::Cmd;
 use super::projects::Section;
 use super::sidebar::{nav_item, plain_item, project_mark};
-use super::{KartaroApp, count_pill, tooltip_text};
+use super::{KartaroApp, Scope, count_pill, tooltip_text};
 use crate::theme;
 use crate::theme::px;
 
@@ -412,6 +412,14 @@ fn project_menu(
 
     let plan = project_action(&app, &key, |this, key, window, cx| this.open_plan_goal(key, window, cx));
     menu = menu.item(PopupMenuItem::new("Plan with agent…").on_click(plan));
+    let chat = project_action(&app, &key, |this, key, window, cx| {
+        if let Some(id) = this.projects.iter().find(|p| p.key == key).map(|p| p.id) {
+            this.switcher_open = false;
+            this.open_view(Scope::Project(id), cx);
+            this.show_chats(None, window, cx);
+        }
+    });
+    menu = menu.item(PopupMenuItem::new("New conversation…").on_click(chat));
 
     // "Run agent" (G-91): the agent starts in the repo folder with no prompt. A headless run needs
     // a prompt, so the menu has only the terminal modes.

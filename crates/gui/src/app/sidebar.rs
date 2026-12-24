@@ -113,7 +113,7 @@ impl KartaroApp {
         self.scope == Some(scope) && self.terminal_open.is_none() && self.plan_page.is_none()
     }
 
-    /// The pages of the project: Board, Plans, Schedules and Costs. "All projects" has none.
+    /// The pages of the project: Board, Plans, Conversations, Schedules and Costs. "All projects" has none.
     fn render_page_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some((id, cards)) = self.project().map(|p| (p.id, p.open_tasks.max(0) as usize)) else {
             return Vec::new();
@@ -121,11 +121,12 @@ impl KartaroApp {
         let shown = self.shows(Scope::Project(id));
         let (plans, schedules, costs) =
             (shown && self.plans_open(), shown && self.schedules_open(), shown && self.costs_open());
+        let chats = shown && self.chats_open();
         let plan_page = self.plan_page.is_some() && self.terminal_open.is_none();
-        let board = shown && !plans && !schedules && !costs;
+        let board = shown && !plans && !schedules && !costs && !chats;
         let muted = cx.theme().muted_foreground;
         let count = |n: usize| (n > 0).then_some((n, muted));
-        let rows: [PageRow; 4] = [
+        let rows: [PageRow; 5] = [
             ("page-board", "Board", Lucide::Kanban.into(), count(cards), board, Cmd::Project(id)),
             (
                 "page-plans",
@@ -134,6 +135,14 @@ impl KartaroApp {
                 count(self.open_plans()),
                 plans || plan_page,
                 Cmd::Plans,
+            ),
+            (
+                "page-chats",
+                "Conversations",
+                Lucide::MessageSquare.into(),
+                count(self.chats_running()),
+                chats,
+                Cmd::Chats,
             ),
             (
                 "page-schedules",

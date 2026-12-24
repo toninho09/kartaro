@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::config::{self, RunMode};
 use kartaro_core::{
-    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, Answer, NewTask, Question, QuestionOption, RunState,
-    Service, SessionOwner, TalkAnswer, TalkQuestion, acp, dispatch,
+    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, Answer, CostKind, NewTask, Question, QuestionOption,
+    RunState, Service, SessionOwner, TalkAnswer, TalkQuestion, acp, dispatch,
 };
 
 /// The agent. The text of the prompt selects what it does. Kartaro writes the ID first in a request.
@@ -523,4 +523,210 @@ fn only_pi_gets_the_name_of_the_question_tool() {
         assert_eq!(b.events(id).contains("`ask_in_chat`"), named, "{agent}");
         b.close(id, process);
     }
+}
+
+impl Board {
+    fn start_chat(&mut self, choice: &AgentChoice, text: &str) -> Result<i64, kartaro_core::Error> {
+        let exe = Path::new("true");
+        dispatch::start_chat(&mut self.svc, &self.dir, exe, &self.config, "api", choice, &self.dir, false, text)
+    }
+
+    fn chat(&mut self, text: &str) -> (i64, JoinHandle<()>) {
+        let id = self.start_chat(&AgentChoice::of("fake"), text).unwrap();
+        (id, self.exec(id))
+    }
+
+    fn continue_chat(&mut self, id: i64, text: &str) -> Result<(), kartaro_core::Error> {
+        dispatch::continue_chat(&mut self.svc, &self.dir, Path::new("true"), &self.config, id, text)
+    }
+
+    fn chat_ids(&self) -> Vec<i64> {
+        self.svc.chats("api").unwrap().iter().map(|s| s.id).collect()
+    }
+
+    /// The names of the files of the conversation `id`.
+    fn files(&self, id: i64) -> Vec<String> {
+        let names = std::fs::read_dir(self.dir.join("runs")).unwrap();
+        let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.filter(|n| n.starts_with(&format!("acp-{id}."))).collect()
+    }
+}
+
+#[test]
+fn a_chat_needs_no_card_and_continues_with_its_history() {
+    let mut b = Board::new("chat");
+    let choice = AgentChoice { model: "b".into(), ..AgentChoice::of("fake") };
+    let id = b.start_chat(&choice, " first line \nmore").unwrap();
+    let process = b.exec(id);
+    b.wait_text(id, "hello");
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    let s = b.svc.session(id).unwrap();
+    assert_eq!((s.owner, s.project.as_str(), s.title.as_str()), (SessionOwner::Chat(id), "api", "first line"));
+    assert!(s.acp && s.running);
+    // The agent gets only the text of the human.
+    assert!(b.events(id).contains(r#""text":"first line \nmore""#), "{}", b.events(id));
+    assert!(b.continue_chat(id, "too early").unwrap_err().to_string().contains("open already"));
+    b.close(id, process);
+
+    assert!(b.continue_chat(id, "  ").is_err());
+    b.continue_chat(id, "again").unwrap();
+    let job = std::fs::read_to_string(b.dir.join(format!("runs/acp-{id}.json"))).unwrap();
+    assert!(job.contains(r#""model":"b""#), "{job}");
+    // The message goes to the same conversation. This agent has no model after `session/load`.
+    b.exec(id).join().unwrap();
+    assert!(b.events(id).contains("first line"));
+    assert_eq!(b.chat_ids(), [id]);
+}
+
+#[test]
+fn a_chat_can_get_the_instructions_and_the_memory_one_time() {
+    let mut b = Board::new("chat-context");
+    let (exe, choice) = (Path::new("true"), AgentChoice::of("fake"));
+    // A project with no instructions and no memory adds nothing.
+    let id = dispatch::start_chat(&mut b.svc, &b.dir, exe, &b.config, "api", &choice, &b.dir, true, "zero").unwrap();
+    let job = |b: &Board, id: i64| std::fs::read_to_string(b.dir.join(format!("runs/acp-{id}.json"))).unwrap();
+    assert!(job(&b, id).contains(r#""context":"""#));
+
+    b.svc.set_project_instructions(&Actor::Human, "api", "Say which file.").unwrap();
+    b.svc.add_note(&Actor::Human, "api", "No new crates").unwrap();
+    b.svc.add_note(&Actor::Agent("fake".into()), "api", "A suggestion").unwrap();
+    let id = dispatch::start_chat(&mut b.svc, &b.dir, exe, &b.config, "api", &choice, &b.dir, true, "one").unwrap();
+    let process = b.exec(id);
+    // The test agent finds "which" in the instructions.
+    b.wait_text(id, "server of");
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    let events = b.events(id);
+    let context = events.lines().find(|l| l.contains(r#""kind":"context""#)).unwrap();
+    assert!(context.contains("Instructions of the project:\\nSay which file.\\n\\nmemory of api"), "{context}");
+    assert!(context.contains("- No new crates") && !context.contains("A suggestion"), "{context}");
+    // The message of the human stays as it is.
+    assert!(events.contains(r#""kind":"user","text":"one""#), "{events}");
+    b.close(id, process);
+
+    // The agent has the context already.
+    b.continue_chat(id, "two").unwrap();
+    assert!(job(&b, id).contains(r#""context":"""#));
+    let process = b.exec(id);
+    b.wait_text(id, "\"two\"");
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    assert_eq!(b.events(id).matches(r#""kind":"context""#).count(), 1);
+}
+
+#[test]
+fn a_chat_continues_in_the_same_conversation() {
+    let mut b = Board::new("chat-again");
+    let (id, process) = b.chat("one");
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    // Without the job, the agent starts with its defaults.
+    std::fs::remove_file(b.dir.join(format!("runs/acp-{id}.json"))).unwrap();
+    b.continue_chat(id, "two").unwrap();
+    let process = b.exec(id);
+    b.wait_text(id, r#""text":"two""#);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle" && s.session == "talk-1");
+    assert!(b.events(id).contains(r#""text":"one""#) && !b.events(id).contains("an old message"));
+    b.close(id, process);
+}
+
+#[test]
+fn two_chats_stay_open_together() {
+    let mut b = Board::new("chats");
+    let (first, one) = b.chat("one");
+    let (second, two) = b.chat("two");
+    for id in [first, second] {
+        b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    }
+    b.svc.send_acp(first, AcpRequestKind::Message, "more").unwrap();
+    b.wait_text(first, r#""text":"more""#);
+    assert_eq!(b.chat_ids(), [second, first]);
+    b.close(first, one);
+    assert!(b.svc.session(second).unwrap().running);
+    b.close(second, two);
+}
+
+#[test]
+fn a_chat_that_cannot_start_leaves_no_conversation() {
+    let mut b = Board::new("chat-start");
+    let error = b.start_chat(&AgentChoice::of("other"), "hi").unwrap_err().to_string();
+    assert!(error.contains("no ACP command"), "{error}");
+    assert!(b.start_chat(&AgentChoice::of("fake"), " ").is_err());
+    assert!(b.start_chat(&AgentChoice::of("fake"), &"x".repeat(17 * 1024)).is_err());
+    assert!(b.chat_ids().is_empty());
+
+    // An agent that failed before it gave an ID starts a new conversation in the same row.
+    let bad = AgentChoice { effort: "high".into(), ..AgentChoice::of("fake") };
+    let exe = Path::new("/no/such/kartaro");
+    let failed = dispatch::start_chat(&mut b.svc, &b.dir, exe, &b.config, "api", &bad, &b.dir, false, "hi");
+    assert!(failed.unwrap_err().to_string().contains("cannot start the agent"));
+    let chats = b.svc.chats("api").unwrap();
+    assert!(!chats[0].running && chats[0].session.is_empty());
+    let id = chats[0].id;
+    std::fs::remove_file(b.dir.join(format!("runs/acp-{id}.json"))).unwrap();
+    b.continue_chat(id, "again").unwrap();
+    let process = b.exec(id);
+    b.wait_text(id, "hello");
+    b.close(id, process);
+
+    // The files of the process cannot be written.
+    std::fs::remove_dir_all(b.dir.join("runs")).unwrap();
+    std::fs::write(b.dir.join("runs"), "").unwrap();
+    assert!(b.continue_chat(id, "again").is_err());
+    assert!(!b.svc.session(id).unwrap().running);
+}
+
+#[test]
+fn the_human_deletes_a_chat_and_its_cost_stays() {
+    let mut b = Board::new("chat-delete");
+    let (id, process) = b.chat("one");
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    assert!(b.svc.delete_chat(&Actor::Human, id).unwrap_err().to_string().contains("end it first"));
+    b.close(id, process);
+    assert!(b.svc.delete_chat(&Actor::Agent("fake".into()), id).is_err());
+    assert!(!b.files(id).is_empty());
+    b.svc.delete_chat(&Actor::Human, id).unwrap();
+    assert!(b.files(id).is_empty() && b.chat_ids().is_empty());
+    assert!(b.svc.delete_chat(&Actor::Human, id).is_err());
+    assert!(b.continue_chat(id, "again").is_err());
+    let costs = b.svc.project_costs("api", None, &jiff::tz::TimeZone::UTC).unwrap();
+    assert_eq!(costs.kinds.len(), 1);
+    assert_eq!((costs.kinds[0].0, costs.kinds[0].1.cost), (CostKind::Chat, Some(0.5)));
+
+    // The conversation of a card is not a chat.
+    let (id, process) = b.talk("card", false);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    assert!(b.svc.delete_chat(&Actor::Human, id).is_err());
+}
+
+#[test]
+fn a_chat_ends_with_its_project() {
+    let mut b = Board::new("chat-project");
+    let id = b.start_chat(&AgentChoice::of("fake"), "one").unwrap();
+    let dir = b.dir.clone();
+    let process = std::thread::spawn(move || {
+        let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+        // The row is gone, so the process cannot save its end.
+        dispatch::exec_talk(&mut svc, &dir, id).is_err()
+    });
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.svc.delete_project(&Actor::Human, "api", true).unwrap();
+    assert!(process.join().unwrap());
+}
+
+#[test]
+fn the_dispatcher_ends_a_chat_whose_process_died() {
+    let mut b = Board::new("chat-dead");
+    // `true` ends at once, so no process has the lock of the conversation.
+    let id = b.start_chat(&AgentChoice::of("fake"), "one").unwrap();
+    let tick = |b: &mut Board| {
+        dispatch::Dispatcher::new(b.dir.clone(), "true".into(), false, None).tick(&mut b.svc, &b.config);
+    };
+    tick(&mut b);
+    assert!(b.svc.session(id).unwrap().running, "a new process needs a moment");
+    let db = rusqlite::Connection::open(b.dir.join("kartaro.db")).unwrap();
+    db.execute("UPDATE agent_sessions SET started_at = started_at - 60", []).unwrap();
+    tick(&mut b);
+    assert!(!b.svc.session(id).unwrap().running);
+    assert_eq!(b.chat_ids(), [id]);
 }

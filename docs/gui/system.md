@@ -36,7 +36,7 @@ Settings → Notifications → "Notifications" turns them all off (`[gui] notifi
 | `plan_complete` | All the cards of an approved plan are finished and one or more are in `done`. Also when the user moves the last card. |
 | `agents_idle` | The agents of the workflow worked in a project, and for 30 s it has no agent at work or in the queue, no card that can start and no merge in the queue. A paused project sends nothing. |
 | `schedule_done` | The agent of a schedule ended with no error. A schedule that only creates a card sends nothing. |
-| `conversation_waiting` | A conversation needs a permission, an answer or a message. |
+| `conversation_waiting` | A conversation needs a permission, an answer or a message, or the agent answered in a conversation of a project (P-89). |
 | `card_stopped` | A card of an automatic project stopped (P-84). |
 | `agent_failed`, `agent_quiet` | A run failed (G-103), or it is quiet (P-57). |
 | `merge_failed` | A card or a plan did not merge. |
@@ -108,7 +108,7 @@ For `open <reference>`, the GUI shows the board window when it is hidden (G-15),
 Builds with the `screenshot` feature can save a PNG of the window. On macOS, GPUI draws the frame to an image (`Window::render_to_image`), so the screen recording permission is not necessary. On Linux, `crates/gui/src/x11_shot.rs` reads the window from the X server (T-18).
 
 - `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
-- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|plan|plan-page|plan-progress|plans|costs|schedules|schedules-month|schedules-week|schedule|agents|new-project|help|quick-add|my-tasks|waiting|review|switcher|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
+- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|plan|plan-page|plan-progress|plans|costs|chats|chat|schedules|schedules-month|schedules-week|schedule|agents|new-project|help|quick-add|my-tasks|waiting|review|switcher|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
 - `make shot`, `make docs-shots`: see [development.md](../development.md#screenshots).
 
 ## Start time

@@ -47,6 +47,32 @@ pub enum MenuBarFormat {
     Number,
 }
 
+/// How much of the work of an agent a conversation shows (G-161).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TalkDetail {
+    /// One line for the tool calls, the changed files and the thoughts that follow each other.
+    #[default]
+    Summary,
+    /// The same line. The changed files show their changes.
+    Changes,
+    /// Each tool call, changed file and thought.
+    Full,
+}
+
+impl TalkDetail {
+    pub const ALL: [TalkDetail; 3] = [TalkDetail::Summary, TalkDetail::Changes, TalkDetail::Full];
+
+    /// The text of the button in Settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            TalkDetail::Summary => "Summary",
+            TalkDetail::Changes => "Summary and file changes",
+            TalkDetail::Full => "All details",
+        }
+    }
+}
+
 impl MenuBarFormat {
     pub const ALL: [MenuBarFormat; 3] = [MenuBarFormat::Code, MenuBarFormat::Name, MenuBarFormat::Number];
 
@@ -191,6 +217,9 @@ pub struct GuiConfig {
     /// that has cards (G-75).
     #[serde(default)]
     pub menubar_format: MenuBarFormat,
+    /// How much of the work of an agent a conversation shows (G-161).
+    #[serde(default)]
+    pub talk_detail: TalkDetail,
     /// The search query of the "My tasks" view.
     #[serde(default = "default_my_tasks_query")]
     pub my_tasks_query: String,
@@ -317,6 +346,7 @@ impl Default for GuiConfig {
             theme: ThemeChoice::default(),
             waiting_statuses: default_waiting_statuses(),
             menubar_format: MenuBarFormat::default(),
+            talk_detail: TalkDetail::default(),
             my_tasks_query: default_my_tasks_query(),
             quick_add_shortcut: None,
             columns: HashMap::new(),

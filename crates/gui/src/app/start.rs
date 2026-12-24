@@ -281,6 +281,7 @@ impl KartaroApp {
             schedules: Default::default(),
             schedule_form: None,
             costs: Default::default(),
+            chats: Default::default(),
             card_costs: HashMap::new(),
             alerts: Default::default(),
             failed_runs: None,
@@ -494,6 +495,13 @@ impl KartaroApp {
                 }
                 "schedules" => this.show_schedules(cx),
                 "costs" => this.show_costs(cx),
+                "chats" => this.show_chats(None, window, cx),
+                // The last conversation of the project.
+                "chat" => {
+                    let key = this.project().map(|p| p.key.clone());
+                    let last = key.and_then(|key| this.svc.chats(&key).ok()?.first().map(|s| s.id));
+                    this.show_chats(last, window, cx);
+                }
                 "plans" => this.show_plans(None, cx),
                 "schedules-month" => {
                     this.show_schedules(cx);

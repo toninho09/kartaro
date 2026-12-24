@@ -48,6 +48,8 @@ pub(crate) enum Cmd {
     Plan,
     /// The tab "Plans" of the current project (P-38).
     Plans,
+    /// The page "Conversations" of the current project, with the fields of a new one (P-89).
+    Chats,
     /// The tab "Schedules" of the current project (P-47).
     Schedules,
     NewSchedule,
@@ -88,6 +90,7 @@ impl Cmd {
             Cmd::RunAgent(..) => IconName::Bot.into(),
             Cmd::Terminal(_) | Cmd::NewTerminal => gpui_kit_assets::IconName::SquareTerminal.into(),
             Cmd::Plans => gpui_kit_assets::IconName::ListOrdered.into(),
+            Cmd::Chats => gpui_kit_assets::IconName::MessageSquare.into(),
             Cmd::Schedules | Cmd::NewSchedule => IconName::Calendar.into(),
             Cmd::Costs => gpui_kit_assets::IconName::Coins.into(),
             Cmd::Plan => gpui_kit_assets::IconName::ListOrdered.into(),
@@ -201,6 +204,7 @@ impl KartaroApp {
                 self.hide_terminal(cx);
                 self.show_plans(None, cx);
             }
+            Cmd::Chats => self.show_chats(None, window, cx),
             Cmd::Schedules => {
                 self.hide_terminal(cx);
                 self.show_schedules(cx);
@@ -331,6 +335,8 @@ impl KartaroApp {
         if let Some(p) = self.project() {
             project.push((format!("Plans of {}", p.name), Cmd::Plans));
             project.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
+            project.push((format!("Conversations of {}", p.name), Cmd::Chats));
+            project.push((format!("New conversation in {}", p.name), Cmd::Chats));
             project.push((format!("Schedules of {}", p.name), Cmd::Schedules));
             project.push((format!("Costs of {}", p.name), Cmd::Costs));
             project.push((format!("New schedule in {}", p.name), Cmd::NewSchedule));

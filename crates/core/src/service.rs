@@ -39,6 +39,8 @@ mod service_acp;
 mod service_approval;
 #[path = "service_attachment.rs"]
 mod service_attachment;
+#[path = "service_chat.rs"]
+mod service_chat;
 #[path = "service_code.rs"]
 mod service_code;
 #[path = "service_comment.rs"]
@@ -69,6 +71,7 @@ mod service_session;
 mod service_storage;
 #[path = "service_workflow.rs"]
 mod service_workflow;
+pub(crate) use service_acp::check_message;
 pub use service_acp::{AcpRequest, AcpRequestKind, TalkAnswer, TalkQuestion};
 pub(crate) use service_approval::PlanMerge;
 pub(crate) use service_attachment::guess_mime;
@@ -78,7 +81,8 @@ use service_comment::*;
 pub use service_digest::{Digest, DigestItem};
 use service_event::*;
 pub use service_memory::{
-    MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note, ReviewHistory, ReviewNote, answer_note, review_note,
+    MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE, Note, ReviewHistory, ReviewNote, answer_note,
+    memory_text, review_note,
 };
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 use service_project::*;

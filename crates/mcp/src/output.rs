@@ -569,7 +569,7 @@ impl MemoryOut {
         MemoryOut {
             project: key.into(),
             notes: notes.iter().map(|n| n.body.clone()).collect(),
-            message: (!notes.is_empty()).then(|| format::MEMORY_RULE.into()),
+            message: (!notes.is_empty()).then(|| kartaro_core::MEMORY_RULE.into()),
         }
     }
 }

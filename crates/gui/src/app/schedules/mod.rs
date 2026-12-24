@@ -86,6 +86,7 @@ impl KartaroApp {
         self.show_own_board(cx);
         self.plans_view = None;
         self.leave_costs();
+        self.leave_chats();
         self.schedules.open = Some(project);
         // The board and its selection are not on the screen.
         self.selection.clear();

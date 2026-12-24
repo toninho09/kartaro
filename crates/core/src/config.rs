@@ -19,7 +19,7 @@ pub use agents::{
 };
 pub use gui::{
     CODE_FONT_SIZES, GuiConfig, MenuBarFormat, NotificationKind, ProjectGroup, SavedView, TERMINAL_FONT_SIZES,
-    TERMINAL_IDLE_SECONDS, TerminalApp, ThemeChoice, ZOOM_STEP, ZOOMS,
+    TERMINAL_IDLE_SECONDS, TalkDetail, TerminalApp, ThemeChoice, ZOOM_STEP, ZOOMS,
 };
 
 const FILE: &str = "config.toml";

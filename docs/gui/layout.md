@@ -20,7 +20,7 @@ Index: [gui.md](../gui.md).
 - **Sidebar** (220 px, G-159): it shows one project. From the top:
   - The **project switcher**: the mark and the name of the project. The mark is a square with a gradient of the project color, with the icon of the project or the first letter of its key. A paused project shows a `Pause` icon. The count in the question color is the number of things that wait for you in the **other** projects: open questions, plans, notes of the memory and terminals that rang the bell.
   - "Getting started", until the user closes the guide (G-155).
-  - The pages of the project: "Board" with the count of the open cards, "Plans" with the plans that are not finished, "Schedules" with the schedules that are on, and "Costs".
+  - The pages of the project: "Board" with the count of the open cards, "Plans" with the plans that are not finished, "Conversations" with the conversations whose agent runs (G-160), "Schedules" with the schedules that are on, and "Costs".
   - "Waiting for me" with the count of what waits for you in the question color (G-64), "To review" with the cards in Review (G-135), "My tasks" and "Agents" (G-110). In a project they show only that project.
   - FILTERS: one item for each saved filter with its count (G-85).
   - TERMINALS: the open terminals of the project and "New terminal" (G-87).

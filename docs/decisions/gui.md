@@ -1045,3 +1045,17 @@
 - **Decision**: The top of the sidebar is a project switcher, and the rest of the sidebar is of that project: Board, Plans, Schedules, Costs, "Waiting for me", "To review", "My tasks", "Agents", the saved filters and the terminals. "All projects" is an item of the switcher and shows the same views for all the projects. The app opens the board of the last project. A change of project always opens the board. The count of the switcher has only what stops an agent in the other projects. The cards in Review show only in the rows of the switcher. `p` opens the switcher and `ctrl-1` to `ctrl-9` (`cmd` on macOS) open a project. "Project settings" is separate from Settings.
 - **Reason**: Request of the human (2026-12-24). The old sidebar had the views of all projects, the projects and the terminals at the same level, so all the projects looked open at the same time.
 - **Consequence**: The tray icon, the menu bar, the Dock badge and the notifications continue to show all the projects. A card of another project opens in its dialog, and the project does not change. A terminal of another project changes the project. `[gui] last_view` has only `project:<key>`, and `[gui.activity_seen]` has the read time of each project. The digest "While you were away" is in "Waiting for me" of "All projects". On Linux and Windows, `ctrl-1` to `ctrl-9` go to the shell in a terminal. The switcher is a panel, not a `Popover`, because it must stay open with a menu or a drag.
+
+## G-160 — The page "Conversations"
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes G-159)
+- **Decision**: The sidebar of a project has the page "Conversations" below "Plans" (P-89). The list is on the left, and the conversation or a new one is on the right. These conversations are not in TERMINALS. The count is the number of conversations whose agent runs.
+- **Reason**: Decision of the human (2026-12-24). The conversations stay after their end, and TERMINALS has only what is open.
+- **Consequence**: "Open" in "Waiting for me", "Agents" and the palette goes to this page. The page uses the same view as the conversation of a card.
+
+## G-161 — One line for the work of the agent
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes the view of P-80)
+- **Decision**: In a conversation, the tools, the changed files and the thoughts between two messages show as one line with a count for each kind of work. A click opens the details. Settings → Appearance has "Summary" (the default), "Summary and file changes" and "All details", for all the conversations. The request for a permission does not change.
+- **Reason**: Decision of the human (2026-12-24). People who are not technical also use the conversations. An agent made 3 to 11 tool calls between two messages, and they took more space than the text.
+- **Consequence**: The file of events does not change, so old conversations have the line too. The text uses the `kind` of ACP. A tool that failed shows only in the details, because the agent usually tries again.

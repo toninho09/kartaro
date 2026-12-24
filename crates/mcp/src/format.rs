@@ -2,7 +2,7 @@
 
 use kartaro_core::{
     Answer, CodeRound, Comment, CommentKind, Draft, Note, Plan, ReviewHistory, Run, RunState, Status, TalkAnswer, Task,
-    TaskDetail, age, lease_expired, now, size_text,
+    TaskDetail, age, lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -31,19 +31,12 @@ pub fn logged(reference: &str) -> String {
     format!("logged {reference}")
 }
 
-/// What an agent does with the memory.
-pub const MEMORY_RULE: &str = "decisions of the human; follow them";
-
 /// The memory of a project (P-43).
 pub fn memory(key: &str, notes: &[Note]) -> String {
     if notes.is_empty() {
         return format!("the memory of {key} is empty");
     }
-    let mut s = format!("memory of {key} ({MEMORY_RULE}):");
-    for note in notes {
-        let _ = write!(s, "\n- {}", note.body.replace('\n', "\n  "));
-    }
-    s
+    memory_text(key, notes)
 }
 
 /// What the reviewer does with the notes of the earlier reviews (P-65).

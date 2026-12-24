@@ -609,6 +609,10 @@ CREATE TABLE plan_deps (
 );
 CREATE INDEX plan_deps_waits_on ON plan_deps(waits_on_id);
 "#,
+    // 53: the conversations of a project with no card (P-89). The row of `kind = 'chat'` has no owner.
+    r#"
+ALTER TABLE agent_sessions ADD COLUMN title TEXT NOT NULL DEFAULT '';
+"#,
 ];
 
 /// The version of the schema that this program writes.

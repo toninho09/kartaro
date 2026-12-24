@@ -192,7 +192,7 @@ Each conversation of an agent has a time, tokens and a cost. Kartaro reads them 
   <img src="docs/images/costs-light.png" alt="The tab Costs of the project Checkout: the total cost, time, tokens and conversations for 30 days, one bar for each day, the cost by source, by agent, by plan and the cards with the highest cost">
 </picture>
 
-- The tab **Costs** of a project: the total for 7 days, 30 days or all the time, one bar for each day, the cost **by source** (the workflow, the plans, "Run agent", the schedules), **by agent**, **by plan**, and the 10 cards with the highest cost. A click opens the plan or the card.
+- The tab **Costs** of a project: the total for 7 days, 30 days or all the time, one bar for each day, the cost **by source** (the workflow, the plans, "Run agent", the conversations, the schedules), **by agent**, **by plan**, and the 10 cards with the highest cost. A click opens the plan or the card.
 - Each card shows its cost on the board. The page of a plan shows the cost of the plan and of each card.
 - The view **Agents** shows the use of each agent CLI: the cards, how many came back from review, the time, the tokens and the cost.
 - `kartaro costs` prints the same tables in a terminal, for a report or a script.

@@ -124,7 +124,7 @@ impl KartaroApp {
         }
     }
 
-    /// Shows the board of the current project under its pages Plans, Schedules and Costs.
+    /// Shows the board of the current project under its pages Plans, Conversations, Schedules and Costs.
     pub(super) fn show_own_board(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.current
             && self.scope != Some(Scope::Project(id))
@@ -240,6 +240,8 @@ impl KartaroApp {
         } else if self.terminal_open.is_none() {
             self.leave_schedules();
             self.leave_costs();
+            self.leave_chats();
+            self.sync_terminal_visible(cx);
         }
         self.focus_main(window, cx);
         cx.notify();

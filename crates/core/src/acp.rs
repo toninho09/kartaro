@@ -36,6 +36,9 @@ pub fn events_path(home: &Path, session: i64) -> PathBuf {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Job {
     pub prompt: String,
+    /// The text before the first prompt (P-89). The view of the conversation shows it apart. Empty = none.
+    #[serde(default)]
+    pub context: String,
     pub choice: AgentChoice,
     /// Kartaro permits each request one time (P-79).
     pub skip: bool,
@@ -141,7 +144,10 @@ impl<'a> Talk<'a> {
 
     /// Starts or continues the conversation `old`, sends the prompt and waits for its end.
     pub(crate) fn run(&mut self, job: &Job, old: &str, folder: &Path) -> End {
-        let end = self.open(&job.choice, old, folder).and_then(|()| self.turns(&job.prompt)).unwrap_or_else(|end| end);
+        let end = self
+            .open(&job.choice, old, folder)
+            .and_then(|()| self.turns(&job.context, &job.prompt))
+            .unwrap_or_else(|end| end);
         if let End::Failed(text) = &end {
             self.event(json!({"kind": "error", "text": text}));
         }
@@ -214,12 +220,13 @@ impl<'a> Talk<'a> {
         Ok(())
     }
 
-    fn turns(&mut self, prompt: &str) -> Result<End, End> {
+    fn turns(&mut self, context: &str, prompt: &str) -> Result<End, End> {
+        let mut context = context;
         let mut message = Some(prompt.to_string()).filter(|p| !p.is_empty());
         let mut idle = Instant::now();
         loop {
             if let Some(text) = message.take() {
-                self.turn(&text)?;
+                self.turn(std::mem::take(&mut context), &text)?;
                 idle = Instant::now();
             }
             self.svc.set_talk_turn(self.row, "idle").map_err(failed)?;
@@ -251,12 +258,17 @@ impl<'a> Talk<'a> {
         }
     }
 
-    /// One prompt and its answer.
-    fn turn(&mut self, text: &str) -> Result<(), End> {
+    /// One prompt and its answer. The agent gets `context` before `text`.
+    fn turn(&mut self, context: &str, text: &str) -> Result<(), End> {
         self.svc.set_talk_turn(self.row, "working").map_err(failed)?;
+        let mut full = text.to_string();
+        if !context.is_empty() {
+            self.event(json!({"kind": "context", "text": context}));
+            full = format!("{context}\n\n{text}");
+        }
         self.event(json!({"kind": "user", "text": text}));
         self.prompting = true;
-        let prompt = json!([{"type": "text", "text": text}]);
+        let prompt = json!([{"type": "text", "text": full}]);
         let result = self.call("session/prompt", json!({"sessionId": self.session, "prompt": prompt}));
         self.prompting = false;
         // Nothing waits for these answers anymore.

@@ -98,6 +98,7 @@ From 2 characters, the group "Cards" shows up to 8 cards of all the projects tha
 - Move project up / Move project down (the current project, in its section of the switcher).
 - Plan with agent in `<project>` (P-35).
 - Plans of `<project>` (P-38), and Settings of `<project>` (G-102).
+- Conversations of `<project>`, and New conversation in `<project>` (P-89).
 - Schedules of `<project>`, and New schedule in `<project>` (P-47).
 - New card.
 - Undo last change.

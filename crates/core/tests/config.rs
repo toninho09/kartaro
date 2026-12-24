@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use kartaro_core::Status;
-use kartaro_core::config::{self, Config, GuiConfig, MenuBarFormat, NotificationKind, ThemeChoice};
+use kartaro_core::config::{self, Config, GuiConfig, MenuBarFormat, NotificationKind, TalkDetail, ThemeChoice};
 use std::path::PathBuf;
 
 /// A new empty folder for one test.
@@ -129,6 +129,17 @@ fn unknown_waiting_status_is_an_error() {
     std::fs::write(config::path(&d), "[gui]\nwaiting_statuses = [\"later\"]\n").unwrap();
     assert!(config::load(&d).is_err());
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn talk_detail_is_summary_by_default() {
+    assert_eq!(Config::default().gui.talk_detail, TalkDetail::Summary);
+    let read = |text: &str| toml::from_str::<Config>(text).unwrap().gui.talk_detail;
+    assert_eq!(read("[gui]\n"), TalkDetail::Summary);
+    assert_eq!(read("[gui]\ntalk_detail = \"changes\"\n"), TalkDetail::Changes);
+    assert_eq!(read("[gui]\ntalk_detail = \"full\"\n"), TalkDetail::Full);
+    let labels = TalkDetail::ALL.map(TalkDetail::label);
+    assert_eq!(labels, ["Summary", "Summary and file changes", "All details"]);
 }
 
 #[test]

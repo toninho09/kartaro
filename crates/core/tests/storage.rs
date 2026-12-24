@@ -123,6 +123,14 @@ fn deletes_free_files_and_the_files_of_ended_agents() {
     let free = home.old_file("files/free.png");
     let ended = [home.old_file("runs/run-1.log"), home.old_file("runs/run-1.sh"), home.old_file("runs/session-3.pid")];
     let waiting = home.old_file("runs/run-7.log");
+    // The human deletes the conversations of a project (P-89).
+    home.sql(
+        "INSERT INTO agent_sessions (id, project_id, kind, agent, session, folder, closed, created_at, started_at, ended_at, acp)
+         SELECT 5, id, 'chat', 'claude', 'a', '', 0, 0, 0, 1, 1 FROM projects;
+         INSERT INTO agent_sessions (id, project_id, kind, agent, session, folder, closed, created_at, started_at, ended_at, acp)
+         SELECT 6, id, 'chat', 'claude', 'b', '', 1, 0, 0, 1, 1 FROM projects;",
+    );
+    let (chat, deleted) = (home.old_file("runs/acp-5.jsonl"), home.old_file("runs/acp-6.jsonl"));
     // One new file keeps all the files of its agent.
     let working = home.old_file("runs/api-2-1.sh");
     std::fs::write(home.0.join("runs/api-2-1.log"), "x").unwrap();
@@ -150,7 +158,8 @@ fn deletes_free_files_and_the_files_of_ended_agents() {
     assert!(still_there);
     assert!(!free.exists());
     assert!(ended.iter().all(|f| !f.exists()));
-    assert!([waiting, working, fresh, locked].iter().all(|f| f.exists()));
+    assert!(!deleted.exists());
+    assert!([waiting, working, fresh, locked, chat].iter().all(|f| f.exists()));
     assert!(svc.task(&task).is_ok());
 }
 
