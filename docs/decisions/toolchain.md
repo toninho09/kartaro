@@ -139,3 +139,10 @@
 - **Decision**: `landingpage/` has the landing page: HTML, CSS and JavaScript with no build and no dependency. The page has English and Portuguese. The English text is in `index.html` and the Portuguese text is in `i18n.js`. The fonts (SIL Open Font License) and the images are in `landingpage/assets/`. `.github/workflows/pages.yml` publishes the folder to GitHub Pages (`https://toninho09.github.io/kartaro/`) when it changes on `main`.
 - **Reason**: The human asked for a landing page (2026-12-24). A page with no build opens from the disk and works on each static host.
 - **Consequence**: The screenshots are WebP copies of `docs/images/*-dark.png`. `make docs-shots` does not update them. A change of a text needs the two languages. The page can tell only about features that are in the release of `main`. A new address needs a change of the `canonical` and `og:` tags in `index.html`.
+
+## T-22 — Windows installer
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The release has `kartaro-<version>-x86_64-setup.exe` and its `.sha256` file. Inno Setup 6 makes it from `packaging/windows/kartaro.iss`, with the files of the `.zip`, which stays. It installs in `%LOCALAPPDATA%\Programs\Kartaro` for one user. It adds a Start menu shortcut, the folder to the `PATH` of the user (an option, on at the start) and a desktop shortcut (an option, off at the start). `release.yml` installs, runs and removes it before the upload.
+- **Reason**: The human asked for an installer (2026-12-24). The runner `windows-2025` has Inno Setup. An installation for one user needs no administrator. The path does not change with the version, so the MCP configuration of the agents stays correct after an update.
+- **Consequence**: The installer has no signature, so Windows SmartScreen can show a warning. The uninstaller does not delete `.kartaro` and does not remove Kartaro from the configuration of the agent CLIs. An open Kartaro, or an agent with `kartaro mcp`, locks the file `kartaro.exe`. The installer then asks to close it. The uninstaller asks the user to quit it and removes nothing before that; with no window it stops with the exit code 1.

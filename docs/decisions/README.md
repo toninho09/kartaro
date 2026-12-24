@@ -357,3 +357,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-19 | 2026-12-22 | Accepted | Small docs by area and a context budget for the agents. |
 | T-20 | 2026-12-23 | Accepted | `make docs-shots ONLY=` makes only the named screenshots. |
 | T-21 | 2026-12-24 | Accepted | The landing page is static files in `landingpage/`, with no build. |
+| T-22 | 2026-12-24 | Accepted | The Windows installer uses Inno Setup and installs for one user. |

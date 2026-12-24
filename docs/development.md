@@ -60,6 +60,10 @@ The job `windows` of the CI runs `make check` and gives a debug `kartaro.exe` as
 
 `scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.
 
+## Windows installer
+
+`packaging/windows/kartaro.iss` is the script of the installer (T-22). `release.yml` compiles it with the Inno Setup 6 of the runner, then installs, runs and removes Kartaro. `kartaro.ico` comes from `packaging/linux/kartaro.png`. To test a change on Linux, install Inno Setup in a new Wine prefix and run `ISCC.exe` with the options at the top of the script.
+
 ## Tests
 
 | File | Covers |

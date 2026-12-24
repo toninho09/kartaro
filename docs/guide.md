@@ -55,7 +55,16 @@ The binary needs a Vulkan driver and the libraries `libxkbcommon-x11`, `libxcb`,
 
 ### Windows (experimental)
 
-The next release has a `.zip` file for Windows x86_64. Extract it and run `kartaro.exe`. The file has no signature, so Windows can show a warning at the first start. You can also build Kartaro from source.
+Download `kartaro-<version>-x86_64-setup.exe` from [Releases](https://github.com/toninho09/kartaro/releases) (from version 0.6.0) and open it. It installs Kartaro for your user, without an administrator, and adds a shortcut to the Start menu and `kartaro` to the `PATH`. Open a new terminal to use the command.
+
+The installer has no signature. If Windows shows "Windows protected your PC", click "More info", then "Run anyway". The `.sha256` file lets you check the download first.
+
+- To update, open the installer of the new version. If Kartaro is open, the installer asks to close it. Your settings and your board stay.
+- To remove Kartaro, quit it from its tray icon, stop the agents that use it, then use Settings → Apps of Windows. The folder `.kartaro` with your data stays.
+- Without an installation: download the `.zip` file, extract it and run `kartaro.exe`. You can also build Kartaro from source.
+
+Before the first run:
+
 
 - Install [Git for Windows](https://git-scm.com/download/win). Kartaro runs the agents and the check commands in its Git Bash.
 - To use PowerShell, install PowerShell 7.3 or later and select it in Settings → Agents → **Shell**. Windows PowerShell 5.1 is not sufficient. The check command of each project must then work in PowerShell.
