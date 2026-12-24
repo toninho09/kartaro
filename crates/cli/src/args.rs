@@ -53,7 +53,11 @@ pub(super) enum Cmd {
     /// Check the data, git, the agent CLIs and the projects. It changes nothing.
     Doctor,
     /// Run the MCP server on stdio (agents start this).
-    Mcp,
+    Mcp {
+        /// The ACP conversation of the agent. The server then has only its question tools (P-83).
+        #[arg(long, hide = true)]
+        talk: Option<i64>,
+    },
     /// Add a task.
     Add {
         title: String,

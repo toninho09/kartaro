@@ -10,7 +10,7 @@ use std::time::Duration;
 use kartaro_core::{
     Actor, AgentChoice, Answer, LineNote, LineRef, NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Workflow,
 };
-use kartaro_mcp::KartaroMcp;
+use kartaro_mcp::{Chat, KartaroMcp};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
 use serde_json::{Value, json};
@@ -1269,4 +1269,61 @@ async fn tool_schemas_and_unknown_fields() {
     assert!(e && out.contains("use status review"), "{out}");
 
     client.cancel().await.unwrap();
+}
+
+/// The question tools of a conversation (P-83).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversation_has_the_question_tools() {
+    let db = temp_db("chat");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let task = svc.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    // `true` is the program of the conversation, so no agent starts.
+    let mut config = kartaro_core::config::Config::default();
+    let command = kartaro_core::config::AgentCommands { acp: "true".into(), ..Default::default() };
+    config.agent_commands.insert("fake".into(), command);
+    let (owner, choice) = (kartaro_core::SessionOwner::Task(task.id), kartaro_core::AgentChoice::of("fake"));
+    let (home, exe) = (db.parent().unwrap().join(format!("kartaro-chat-{}", std::process::id())), "true".as_ref());
+    std::fs::create_dir_all(&home).unwrap();
+    let talk =
+        kartaro_core::dispatch::start_talk(&mut svc, &home, exe, &config, owner, &choice, &home, "hi", false).unwrap();
+
+    let connect = async |chat| {
+        let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap().with_chat(chat);
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+        let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+        info.serve(b).await.unwrap()
+    };
+    let both = connect(Some(Chat::Also(talk))).await;
+    assert_eq!(both.list_all_tools().await.unwrap().len(), 18);
+    both.cancel().await.unwrap();
+    let client = connect(Some(Chat::Only(talk))).await;
+    let mut tools: Vec<_> = client.list_all_tools().await.unwrap().into_iter().map(|t| t.name).collect();
+    tools.sort();
+    assert_eq!(tools, ["ask_in_chat", "wait_for_chat_answer"]);
+
+    let ask =
+        json!({"questions": [{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}], "timeout_s": 1});
+    let (e, out, data) = call_full(&client, "ask_in_chat", ask.clone()).await;
+    assert!(!e && out.contains("no answer after 1s") && data["outcome"] == "timeout", "{out}");
+    let id = data["question"].as_i64().unwrap();
+    assert_eq!(svc.task("api#1").unwrap().status, task.status, "the card does not change");
+    let answer = Answer { selected: vec!["B".into()], other: Some("fast".into()) };
+    svc.answer_question(id, &[answer]).unwrap();
+    let (e, out, data) = call_full(&client, "wait_for_chat_answer", json!({"question": id})).await;
+    assert!(!e && out == format!("question {id} answered:\n1. Which? → B; other: fast"), "{out}");
+    assert_eq!(data["answers"][0]["selected"], json!(["B"]));
+
+    let (_, _, data) = call_full(&client, "ask_in_chat", ask).await;
+    let id = data["question"].as_i64().unwrap();
+    svc.decline_question(id).unwrap();
+    let (e, out, data) = call_full(&client, "wait_for_chat_answer", json!({"question": id})).await;
+    assert!(!e && out.contains("did not answer") && data["outcome"] == "declined", "{out}");
+    let (e, _) = call(&client, "ask_in_chat", json!({"questions": []})).await;
+    assert!(e);
+    let (e, _) = call(&client, "wait_for_chat_answer", json!({"question": 999})).await;
+    assert!(e);
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
 }

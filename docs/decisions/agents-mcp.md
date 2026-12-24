@@ -223,3 +223,10 @@
 - **Date**: 2026-12-23 · **Status**: Accepted
 - **Decision**: The tool description of `get_task` says that the argument is `id`, shows the call `{"id": "api#12"}`, and says that there is no `task` argument. The description of the `id` parameter says the same. A call with a wrong argument name stays an error. There is no serde alias. The default prompts do not change (M-31).
 - **Reason**: Agents of the workflow pass `task` instead of `id`, and each call fails with `unknown field \`task\``. Request of the human (2026-12-23).
+
+## M-36 — The question tools of a conversation
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: `ask_in_chat` and `wait_for_chat_answer` show only in a server for one ACP conversation: `kartaro mcp --talk <id>`, or `KARTARO_TALK` for Pi. The other servers do not change.
+- **Reason**: The number of the conversation in the command tells which conversation asks. Not all the agents pass their variables to an MCP server. An agent must not see the same tool two times (P-83), and the other sessions must not pay for tools that they cannot use (M-30).
+- **Consequence**: The server instructions are different for each type of server, so `get_info` is written by hand.

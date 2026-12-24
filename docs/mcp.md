@@ -128,6 +128,18 @@ comments:
 
 A note on many lines (`50-52`) quotes all its code lines, at most 50.
 
+### Questions in a conversation
+
+Only the agent of an ACP conversation has these tools (P-83, M-36). The question shows in the conversation, not on the card, and the status of the card does not change.
+
+| Tool | Arguments | Reply |
+|---|---|---|
+| `ask_in_chat` | `questions` (1–4, as in `ask_human`), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, or a text that says that the human skipped the question, that it is cancelled, or that the time is over. |
+| `wait_for_chat_answer` | `question` (the number in the reply of `ask_in_chat`), `timeout_s?` | The answer of this question, after a call that ended without it. |
+
+- `kartaro mcp --talk <id>` has only these two tools. Kartaro gives this server to the agent with the name `kartaro-chat`.
+- With the variable `KARTARO_TALK=<id>`, `kartaro mcp` has these tools and all the others. Kartaro sets it only for Pi.
+
 ## Structured output
 
 Each tool declares an `outputSchema`. Each reply has two forms of the same data (M-29):
@@ -146,6 +158,7 @@ Each tool declares an `outputSchema`. Each reply has two forms of the same data 
 | `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `tasks`, `unsent_changes?` |
 | `propose_plan` | `plan`, `task_count`, `message` |
 | `ask_human`, `wait_for_decision` | `id`, `outcome` (`answered`, `timeout`, `left`, `no_question`), `answered_by?`, `answers?` (`header?`, `question`, `selected`, `other?`), `message?` |
+| `ask_in_chat`, `wait_for_chat_answer` | `question`, `outcome` (`answered`, `declined`, `cancelled`, `timeout`), `answers?`, `message?` |
 | `wait_for_tasks` | `tasks`: `id`, `from`, `to?`, `timeout?` |
 | `remember` | `project`, `message` |
 | `log` | `id`, `message` |

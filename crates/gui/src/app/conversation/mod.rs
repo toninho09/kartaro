@@ -19,6 +19,7 @@ use kartaro_core::{AgentSession, SessionOwner, Status, db};
 
 use super::KartaroApp;
 use super::plan::PlanTab;
+use super::question::AnswerForm;
 use super::terminals::TerminalState;
 use crate::notify;
 use crate::theme::px;
@@ -36,8 +37,10 @@ pub(in crate::app) struct Conversation {
     pub reference: Option<String>,
     pub project: Option<String>,
     status: Option<Status>,
-    /// The messages and the permission requests that are open.
+    /// The messages, the permission requests and the questions that are open.
     requests: Vec<AcpRequest>,
+    /// The forms of the open questions. They stay, so the text that the human typed stays too.
+    forms: Vec<Entity<AnswerForm>>,
     app: WeakEntity<KartaroApp>,
     visible: bool,
     log: Log,
@@ -63,6 +66,7 @@ impl Conversation {
             project: None,
             status: None,
             requests: Vec::new(),
+            forms: Vec::new(),
             app,
             visible: false,
             log: Log::default(),
@@ -116,7 +120,7 @@ impl Conversation {
     pub fn state(&self) -> TerminalState {
         if !self.running() {
             TerminalState::Exited(0)
-        } else if acp::permissions(&self.requests).next().is_some() {
+        } else if self.requests.iter().any(AcpRequest::waits) {
             TerminalState::Asks
         } else if self.session.turn != "idle" {
             TerminalState::Working
@@ -137,6 +141,7 @@ impl Conversation {
     pub fn state_text(&self) -> &'static str {
         match self.state() {
             TerminalState::Exited(_) => "The conversation ended",
+            TerminalState::Asks if acp::questions(&self.requests).next().is_some() => "Asks a question",
             TerminalState::Asks => "Waits for your permission",
             TerminalState::Bell => "Waits for your message",
             TerminalState::Working => "Working",

@@ -5,8 +5,8 @@
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
 
 use kartaro_core::{
-    Comment, CommentKind, Note, Plan, Project, Question, ReviewHistory, Status, Step, Task, TaskChange, TaskDetail,
-    WaitEnd, WorkLogEntry, now,
+    Answer, Comment, CommentKind, Note, Plan, Project, Question, ReviewHistory, Status, Step, TalkAnswer, Task,
+    TaskChange, TaskDetail, WaitEnd, WorkLogEntry, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -347,8 +347,8 @@ pub struct AnswerOut {
     pub other: Option<String>,
 }
 
-fn answers(question: &Comment, answer: &Comment) -> Vec<AnswerOut> {
-    let pairs = question.questions.iter().zip(&answer.answers);
+fn answers(questions: &[Question], answers: &[Answer]) -> Vec<AnswerOut> {
+    let pairs = questions.iter().zip(answers);
     pairs
         .map(|(q, a)| AnswerOut {
             header: filled(&q.header),
@@ -399,7 +399,7 @@ pub struct CommentOut {
 impl CommentOut {
     fn new(c: &Comment, all: &[Comment]) -> Self {
         let question = (c.kind == CommentKind::Answer).then(|| kartaro_core::question_of(all, c.id)).flatten();
-        let answers = question.map(|q| answers(q, c)).unwrap_or_default();
+        let answers = question.map(|q| answers(&q.questions, &c.answers)).unwrap_or_default();
         let questions: Vec<QuestionOut> = c.questions.iter().map(QuestionOut::from).collect();
         let body = (answers.is_empty() && questions.is_empty()).then(|| c.body.trim().to_string());
         CommentOut {
@@ -724,6 +724,43 @@ pub enum Outcome {
 }
 
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatOutcome {
+    Answered,
+    Declined,
+    Cancelled,
+    Timeout,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ChatOut {
+    /// The number of the question, for wait_for_chat_answer.
+    pub question: i64,
+    pub outcome: ChatOutcome,
+    /// One answer for each question, in the same order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<AnswerOut>,
+    /// What happened when there is no answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub message: Option<String>,
+}
+
+impl ChatOut {
+    /// `text` is the text reply of the same `end`.
+    pub fn new(question: i64, end: &TalkAnswer, text: &str) -> Self {
+        let (outcome, answers) = match end {
+            TalkAnswer::Answered(q, a) => (ChatOutcome::Answered, answers(q, a)),
+            TalkAnswer::Declined => (ChatOutcome::Declined, Vec::new()),
+            TalkAnswer::Cancelled => (ChatOutcome::Cancelled, Vec::new()),
+            TalkAnswer::Timeout => (ChatOutcome::Timeout, Vec::new()),
+        };
+        let message = answers.is_empty().then(|| text.to_string());
+        ChatOut { question, outcome, answers, message }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
 pub struct DecisionOut {
     pub id: String,
     /// `timeout`: the task still waits. `left`: the task left `awaiting_human` without an answer.
@@ -757,7 +794,7 @@ impl DecisionOut {
         };
         if let WaitEnd::Answer(question, answer) = end {
             out.answered_by = Some(answer.author.clone());
-            out.answers = answers(question, answer);
+            out.answers = answers(&question.questions, &answer.answers);
             if out.answers.is_empty() {
                 out.message = filled(&answer.body);
             }

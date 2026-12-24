@@ -8,12 +8,13 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::acp;
-use kartaro_core::{AcpRequest, AcpRequestKind};
+use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion};
 
 use super::Conversation;
 use super::events::{Item, Part, Tool};
 use crate::app::KartaroApp;
 use crate::app::detail::markdown;
+use crate::app::question::{AnswerForm, answered_question};
 use crate::app::terminals::{TerminalState, state_icon};
 use crate::theme;
 use crate::theme::px;
@@ -37,6 +38,8 @@ impl Render for Conversation {
                 .size_full()
                 .into_any_element()
         };
+        self.sync_forms(window, cx);
+        let questions: Vec<AnyElement> = self.forms.iter().map(|f| render_form(f, cx)).collect();
         let requests: Vec<AnyElement> =
             acp::permissions(&self.requests).map(|r| self.render_permission(r, cx)).collect();
         v_flex()
@@ -44,11 +47,25 @@ impl Render for Conversation {
             .bg(cx.theme().background)
             .child(div().flex_1().min_h_0().child(body))
             .children(requests)
+            .children(questions)
             .children(self.running().then(|| self.render_input(&input, cx)))
     }
 }
 
 impl Conversation {
+    /// Makes one form for each open question.
+    fn sync_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open: Vec<(i64, TalkQuestion)> =
+            acp::questions(&self.requests).filter_map(|r| Some((r.id, r.question()?))).collect();
+        self.forms.retain(|f| open.iter().any(|(id, _)| f.read(cx).id == *id));
+        for (id, ask) in open {
+            if !self.forms.iter().any(|f| f.read(cx).id == id) {
+                let app = self.app.clone();
+                self.forms.push(cx.new(|cx| AnswerForm::for_talk(app, id, ask, window, cx)));
+            }
+        }
+    }
+
     fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextareaState> {
         if let Some(input) = &self.input {
             return input.clone();
@@ -76,6 +93,19 @@ impl Conversation {
         let theme = cx.theme();
         let (muted, border, radius) = (theme.muted_foreground, theme.border, theme.radius_lg);
         let content = match item {
+            Item::Question { state, questions, answers } => {
+                let note = match state.as_str() {
+                    "declined" => Some("You did not answer."),
+                    "cancelled" => Some("The question was cancelled."),
+                    _ => None,
+                };
+                let rows = questions.iter().enumerate().map(|(n, q)| {
+                    let id = gpui::SharedString::from(format!("talk-q-{ix}-{n}"));
+                    answered_question(q, answers.get(n), id, self.app.clone(), cx)
+                });
+                let note = note.map(|n| div().text_xs().text_color(muted).child(n));
+                v_flex().gap_2().children(rows).children(note).into_any_element()
+            }
             Item::User(text) => div()
                 .px_3()
                 .py_2()
@@ -268,6 +298,22 @@ impl Conversation {
             )
             .into_any_element()
     }
+}
+
+fn render_form(form: &Entity<AnswerForm>, cx: &App) -> AnyElement {
+    let body = div()
+        .id(("talk-question", form.entity_id()))
+        .w_full()
+        .max_w(px(TEXT_W))
+        .max_h(px(420.))
+        .overflow_y_scroll()
+        .mx_auto()
+        .p_3()
+        .rounded(cx.theme().radius_lg)
+        .border_1()
+        .border_color(theme::question_color())
+        .child(form.clone());
+    div().flex_none().px_4().py_1p5().child(body).into_any_element()
 }
 
 fn status_icon(status: &str, cx: &App) -> Icon {

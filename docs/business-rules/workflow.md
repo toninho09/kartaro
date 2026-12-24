@@ -163,8 +163,15 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
 - A Kartaro process is the client of the agent, not the board. `kartaro work` starts these runs too. A question then waits until a human opens the board.
 - When a turn ends and the card is not complete, the run waits for a message. A schedule ends with its first turn.
 - When the card is complete, the process ends after 30 s with no turn.
-- The time limit does not count the time that the agent waits for a permission or a message.
+- The time limit does not count the time that the agent waits for a permission, an answer or a message.
 - An answer to a permission is valid one time. With "Skip permissions", Kartaro selects the option `allow_once`, never `allow_always`. When there is no such option, it asks the human.
+- **Questions** (P-83). The agent can ask the human in the conversation. The question does not go to the card and does not change its status. Decisions about the task use `ask_human`.
+  - "Skip permissions" never answers a question. The first answer is the only valid one. The human can also skip the question. "Stop turn" and the end of the conversation cancel it.
+  - Claude Code sends a form of ACP. A form with a field that Kartaro cannot show gets an error.
+  - Codex, OpenCode, Antigravity CLI, Gemini CLI, Cursor CLI and the custom agent get the MCP server `kartaro-chat` (M-36) at each start of the conversation. Kartaro permits the tools of this server with no question.
+  - Pi does not use the MCP servers of the client. Its process gets `KARTARO_TALK`, and the registered `kartaro mcp` then has the same tools. Kartaro adds a text to the prompt that starts the process: use only `ask_in_chat` for a question in the conversation. Without it, Pi can select the question tool of an extension, which fails outside a terminal.
+  - Command Code sends a question as a permission. A permission with 2 or more options, all `allow_once`, is a question.
+- **Thoughts** (P-83). Kartaro sets `CLAUDE_CODE_THINKING_DISPLAY=summarized` for Claude Code, when the user did not set it. Claude Code sends a thought only when the model thinks.
 - Kartaro sets the model and the effort with the options of the agent. A profile does not work in a conversation: the start fails.
 - Claude Code, Codex, OpenCode, Command Code and Antigravity CLI use the same conversations in a terminal and through ACP, so "Continue" can change the mode. The other agents continue only in the mode of the start.
 - Claude Code, Codex and Pi need one more program: `claude-agent-acp`, `codex-acp` and `pi-acp`. Kartaro installs it only when the human clicks "Install" in Settings → Agents (P-81). The error of a start shows the command.

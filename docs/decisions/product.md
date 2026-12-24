@@ -531,3 +531,10 @@
 - **Decision**: The human can archive any approved plan, also one with open cards. The archive moves all its cards to `archived`. Unarchive brings back only the plan. Drafts and failed plans have no archive; they keep "Discard". Agents cannot archive plans. An archived plan gets no new card, and "Merge plan" stays for its branch.
 - **Reason**: Request of the human (2026-12-23). Finished and abandoned plans must not stay in the tab "Plans".
 - **Consequence**: The cards stay in `archived` after unarchive, because Kartaro does not keep their old statuses. A card outside the plan that waits on an archived card can start. A process of an author that already works continues.
+
+## P-83 — Questions and thoughts in the conversations
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The agent of an ACP conversation can ask the human with options. The question stays in the conversation; `ask_human` stays for the decisions about the task. Each agent has one way to ask: the form of ACP (Claude Code), the tools of Kartaro (M-36), or a permission with only `allow_once` options (Command Code). "Skip permissions" never answers a question. Claude Code sends a summary of its thoughts, except when the user set `CLAUDE_CODE_THINKING_DISPLAY`.
+- **Reason**: Request of the human (2026-12-23), who approved the rules. Before, Claude Code had no question tool in a conversation, and "Skip permissions" selected the first answer of a question of Command Code. Codex also has the form, but it ends its turn before the answer, so it uses the tools.
+- **Consequence**: The wait for an answer does not use the time limit. The prompt of Pi names `ask_in_chat`, because an extension of Pi can have a question tool that fails in a conversation. A form of another MCP server also shows in a conversation with Claude Code.

@@ -248,3 +248,58 @@ fn last_output_reads_the_end_of_the_log() {
     assert_eq!(last_output(&dir, 1).as_deref(), Some("end"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The time of an open question does not count (P-83).
+#[cfg(unix)]
+#[test]
+fn a_question_stops_the_time_of_a_conversation() {
+    const AGENT: &str = r#"while IFS= read -r line; do
+  id=${line#*\"id\":}; id=${id%%,*}
+  case "$line" in
+    *'"initialize"'*) echo "{\"id\":$id,\"result\":{\"protocolVersion\":1}}" ;;
+    *'"session/new"'*) echo "{\"id\":$id,\"result\":{\"sessionId\":\"s\"}}" ;;
+    *'"session/prompt"'*) echo '{"id":"q","method":"session/request_permission","params":{"toolCall":{"title":"Which?"},"options":[{"optionId":"a","name":"A","kind":"allow_once"},{"optionId":"b","name":"B","kind":"allow_once"}]}}' ;;
+  esac
+done
+"#;
+    let dir = std::env::temp_dir().join(format!("kartaro-question-limit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("agent.sh"), AGENT).unwrap();
+    let mut config = Config::default();
+    let acp = format!("/bin/sh {}", dir.join("agent.sh").display());
+    config.agent_commands.insert("fake".into(), crate::config::AgentCommands { acp, ..Default::default() });
+    let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let choice = crate::AgentChoice::of("fake");
+    let work = crate::Rule { enabled: true, mode: Some(RunMode::Acp), prompt: "go".into(), choice };
+    svc.set_workflow(&Actor::Human, "api", crate::Workflow { work, ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let id = Dispatcher::new(dir.clone(), "true".into(), false, None).tick(&mut svc, &config).started[0].0.id;
+
+    let process = std::thread::spawn({
+        let dir = dir.clone();
+        move || {
+            let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+            exec_run(&mut svc, &dir, id, Duration::from_millis(1500)).unwrap();
+        }
+    });
+    let start = Instant::now();
+    let question = loop {
+        let session = svc.last_session(SessionOwner::Run(id)).unwrap().unwrap().id;
+        if let Some(r) = svc.acp_requests(session).unwrap().first() {
+            break r.id;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "no question");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(svc.run(id).unwrap().state, RunState::Running);
+    // The agent does nothing after the answer, so the limit ends it.
+    svc.answer_question(question, &[crate::Answer { selected: vec!["A".into()], other: None }]).unwrap();
+    process.join().unwrap();
+    let run = svc.run(id).unwrap();
+    assert_eq!((run.state, run.reason.as_str()), (RunState::Failed, "stopped after 0 min (time limit)"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

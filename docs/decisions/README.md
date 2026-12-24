@@ -100,6 +100,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-80 | 2026-12-23 | Accepted | Conversations with the agents through ACP: a default for each agent, a mode for each stage, the terminal stays the default. |
 | P-81 | 2026-12-23 | Accepted | Settings shows the npm command of a missing ACP adapter, with "Copy command" and "Install". |
 | P-82 | 2026-12-23 | Accepted | The human can archive an approved plan with all its cards. Unarchive brings back only the plan. |
+| P-83 | 2026-12-23 | Accepted | The agent of a conversation can ask the human with options. "Skip permissions" never answers. Claude Code sends a summary of its thoughts. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -135,6 +136,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-33 | 2026-12-23 | Accepted | The default review prompt says what `changes` does (exception to M-31). |
 | M-34 | 2026-12-23 | Accepted | The default prompts of the author end with the move to `review` (exception to M-31). |
 | M-35 | 2026-12-23 | Accepted | The description of `get_task` and its `id` parameter name the argument; no alias. |
+| M-36 | 2026-12-23 | Accepted | `ask_in_chat` and `wait_for_chat_answer` show only in the MCP server of a conversation. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

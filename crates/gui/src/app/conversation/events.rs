@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use kartaro_core::{Answer, Question};
 use serde_json::Value;
 
 /// The longest text of a tool call that the view keeps.
@@ -19,6 +20,12 @@ pub(super) enum Item {
     Plan(Vec<(String, String)>),
     /// The end of a turn that is not normal, or an error.
     Note(String),
+    /// A question of the agent with its answers (P-83).
+    Question {
+        state: String,
+        questions: Vec<Question>,
+        answers: Vec<Answer>,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,6 +65,12 @@ impl Log {
                 "cancelled" => self.push(Item::Note("You stopped the turn.".into())),
                 reason => self.push(Item::Note(format!("The turn ended: {}.", reason.replace('_', " ")))),
             },
+            "question" => {
+                let questions = serde_json::from_value(event["questions"].clone()).ok()?;
+                let answers = serde_json::from_value(event["answers"].clone()).unwrap_or_default();
+                let state = event["state"].as_str().unwrap_or_default().to_string();
+                self.push(Item::Question { state, questions, answers })
+            }
             "update" => self.update(&event["update"]),
             _ => None,
         }
@@ -257,6 +270,16 @@ mod tests {
         assert_eq!(log.apply(&json!({"kind": "turn", "reason": "end_turn"})), None);
         log.apply(&json!({"kind": "turn", "reason": "max_tokens"}));
         assert_eq!(log.items, [Item::Note("The turn ended: max tokens.".into())]);
+    }
+
+    #[test]
+    fn a_question_keeps_its_answer() {
+        let mut log = Log::default();
+        let question = json!({"question": "Which?", "options": [{"label": "A"}]});
+        log.apply(&json!({"kind": "question", "state": "answered", "questions": [question],
+            "answers": [{"selected": ["A"]}]}));
+        let [Item::Question { state, questions, answers }] = log.items.as_slice() else { panic!("{:?}", log.items) };
+        assert_eq!((state.as_str(), questions.len(), &answers[0].selected[0]), ("answered", 1, &"A".to_string()));
     }
 
     #[test]

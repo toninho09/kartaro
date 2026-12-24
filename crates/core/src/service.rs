@@ -67,7 +67,7 @@ mod service_session;
 mod service_storage;
 #[path = "service_workflow.rs"]
 mod service_workflow;
-pub use service_acp::{AcpRequest, AcpRequestKind};
+pub use service_acp::{AcpRequest, AcpRequestKind, TalkAnswer, TalkQuestion};
 pub(crate) use service_attachment::guess_mime;
 use service_attachment::*;
 use service_code::*;

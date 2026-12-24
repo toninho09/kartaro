@@ -2,6 +2,8 @@
 //! agent, one JSON value for each line. The messages stay `serde_json` values, because the agents
 //! send fields and updates that the schema does not have.
 
+mod form;
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -12,8 +14,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+pub(crate) use form::Asks;
+use form::Form;
+
 use crate::journal::OrLog;
-use crate::{AcpRequest, AcpRequestKind, AgentChoice, Error, Service, platform};
+use crate::{AcpRequest, AcpRequestKind, AgentChoice, Answer, Error, Service, TalkQuestion, connect, db, platform};
 
 /// The time between two looks at the database.
 const POLL: Duration = Duration::from_millis(250);
@@ -46,6 +51,14 @@ pub(crate) enum End {
     Failed(String),
 }
 
+/// A request of the agent that waits for the human.
+enum Asked {
+    Permission,
+    Form(Form),
+    /// A permission request with a question: its parameters.
+    Choice(Value),
+}
+
 /// How the owner of a conversation limits it.
 pub(crate) struct Limits<'a> {
     /// Stops the agent at once. The value is `true` while the agent waits for the human.
@@ -76,8 +89,9 @@ pub(crate) struct Talk<'a> {
     limits: Limits<'a>,
     skip: bool,
     next: i64,
-    /// The open permission requests: the row and the ID of the JSON-RPC request.
-    asked: HashMap<i64, Value>,
+    asks: Asks,
+    /// The open requests of the agent: the row and the ID of the JSON-RPC request.
+    asked: HashMap<i64, (Value, Asked)>,
     /// `session/load` sends the old messages again.
     replay: bool,
     prompting: bool,
@@ -116,6 +130,7 @@ impl<'a> Talk<'a> {
             limits,
             skip,
             next: 0,
+            asks: Asks::Server,
             asked: HashMap::new(),
             replay: false,
             prompting: false,
@@ -137,13 +152,22 @@ impl<'a> Talk<'a> {
 
     fn open(&mut self, choice: &AgentChoice, old: &str, folder: &Path) -> Result<(), End> {
         let client = json!({"name": "kartaro", "title": "Kartaro", "version": env!("CARGO_PKG_VERSION")});
-        let init = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": client});
+        self.asks = Asks::of(&choice.agent);
+        let able = if self.asks == Asks::Form { json!({"elicitation": {"form": {}}}) } else { json!({}) };
+        let init = json!({"protocolVersion": 1, "clientCapabilities": able, "clientInfo": client});
         let agent = self.call("initialize", init)?;
         if agent["protocolVersion"] != 1 {
             return Err(End::Failed(format!("the agent has version {} of ACP, not 1", agent["protocolVersion"])));
         }
-        // The agent has the MCP server of Kartaro in its own settings.
-        let mut params = json!({"cwd": folder, "mcpServers": []});
+        // The agent has the MCP server of Kartaro in its own settings. This one has only the questions.
+        let mut servers = Vec::new();
+        if self.asks == Asks::Server {
+            let exe = connect::kartaro_exe().map_err(|e| End::Failed(e.to_string()))?;
+            let env = json!([{"name": "KARTARO_HOME", "value": db::home_dir()}]);
+            let args = ["mcp".to_string(), "--talk".into(), self.row.to_string()];
+            servers.push(json!({"name": form::SERVER, "command": exe, "args": args, "env": env}));
+        }
+        let mut params = json!({"cwd": folder, "mcpServers": servers});
         let mut opened = if old.is_empty() {
             let new = self.call("session/new", params)?;
             self.session = new["sessionId"].as_str().unwrap_or_default().to_string();
@@ -204,6 +228,10 @@ impl<'a> Talk<'a> {
                     AcpRequestKind::Message if message.is_none() => message = Some(r.body),
                     // The next turn takes it.
                     AcpRequestKind::Message => continue,
+                    AcpRequestKind::Question => {
+                        self.settle(&r, true)?;
+                        continue;
+                    }
                     AcpRequestKind::Close => close = true,
                     // The turn ended already.
                     AcpRequestKind::Cancel | AcpRequestKind::Permission => {}
@@ -230,9 +258,15 @@ impl<'a> Talk<'a> {
         let prompt = json!([{"type": "text", "text": text}]);
         let result = self.call("session/prompt", json!({"sessionId": self.session, "prompt": prompt}));
         self.prompting = false;
-        for (row, _) in std::mem::take(&mut self.asked) {
-            self.svc.close_acp_request(row).map_err(failed)?;
+        // Nothing waits for these answers anymore.
+        for r in self.svc.acp_requests(self.row).map_err(failed)? {
+            match r.kind {
+                AcpRequestKind::Permission => self.svc.close_acp_request(r.id).map_err(failed)?,
+                AcpRequestKind::Question => self.settle(&r, true)?,
+                _ => {}
+            }
         }
+        self.asked.clear();
         match result {
             Ok(end) => self.event(json!({"kind": "turn", "reason": end["stopReason"]})),
             Err(End::Failed(e)) if !self.limits.fail && !self.died => {
@@ -293,6 +327,10 @@ impl<'a> Talk<'a> {
                 self.event(json!({"kind": "update", "update": message["params"]["update"]}));
             }
             ("session/request_permission", Some(id)) => self.ask(id.clone(), &message["params"])?,
+            ("elicitation/create", Some(id)) if self.asks == Asks::Form => {
+                self.ask_form(id.clone(), &message["params"])?;
+            }
+            ("$/cancel_request", None) => self.withdraw(&message["params"]["requestId"])?,
             (_, Some(id)) => {
                 let error = json!({"code": -32601, "message": format!("Kartaro has no method {method}")});
                 self.send(json!({"id": id, "error": error}))?;
@@ -304,31 +342,34 @@ impl<'a> Talk<'a> {
 
     /// Reads what the human did while the agent works.
     fn poll(&mut self) -> Result<(), End> {
-        let waits = !self.prompting || !self.asked.is_empty();
+        let requests = self.svc.acp_requests(self.row).map_err(failed)?;
+        let waits = !self.prompting || requests.iter().any(AcpRequest::waits);
         if (self.limits.stop)(self.svc, waits) {
             return Err(End::Stopped);
         }
         if !self.prompting {
             return Ok(());
         }
-        for r in self.svc.acp_requests(self.row).map_err(failed)? {
+        for r in requests {
             match r.kind {
                 // The next turn sends it.
                 AcpRequestKind::Message => {}
                 AcpRequestKind::Close => return Err(End::Closed),
                 AcpRequestKind::Cancel => {
                     self.send(json!({"method": "session/cancel", "params": {"sessionId": self.session}}))?;
-                    for (row, id) in std::mem::take(&mut self.asked) {
-                        self.send(json!({"id": id, "result": {"outcome": {"outcome": "cancelled"}}}))?;
-                        self.svc.close_acp_request(row).map_err(failed)?;
+                    for open in self.svc.acp_requests(self.row).map_err(failed)? {
+                        self.cancel(&open)?;
                     }
                     self.svc.close_acp_request(r.id).map_err(failed)?;
+                    // The other rows of the list are not current now.
+                    return Ok(());
                 }
+                AcpRequestKind::Question => self.settle(&r, false)?,
                 AcpRequestKind::Permission => {
                     if r.answer.is_empty() {
                         continue;
                     }
-                    if let Some(id) = self.asked.remove(&r.id) {
+                    if let Some((id, _)) = self.asked.remove(&r.id) {
                         self.permit(id, &r.answer)?;
                     }
                     self.svc.close_acp_request(r.id).map_err(failed)?;
@@ -338,22 +379,104 @@ impl<'a> Talk<'a> {
         Ok(())
     }
 
+    /// Cancels a permission request or a question of the agent.
+    fn cancel(&mut self, r: &AcpRequest) -> Result<(), End> {
+        match r.kind {
+            AcpRequestKind::Question => self.settle(r, true),
+            AcpRequestKind::Permission => {
+                if let Some((id, _)) = self.asked.remove(&r.id) {
+                    self.send(cancelled(&id))?;
+                }
+                self.svc.close_acp_request(r.id).map_err(failed)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The agent does not wait for the request `id` anymore.
+    fn withdraw(&mut self, id: &Value) -> Result<(), End> {
+        let Some(row) = self.asked.iter().find(|(_, (asked, _))| asked == id).map(|(row, _)| *row) else {
+            return Ok(());
+        };
+        let list = self.svc.acp_requests(self.row).map_err(failed)?;
+        list.iter().find(|r| r.id == row).map_or(Ok(()), |r| self.cancel(r))
+    }
+
+    /// Gives the answer of a question to the agent and keeps it in the events. A question with no answer
+    /// stays open, unless `end`. The MCP server of a question tool reads the answer from the database.
+    fn settle(&mut self, r: &AcpRequest, end: bool) -> Result<(), End> {
+        if r.waits() && !end {
+            return Ok(());
+        }
+        let answers: Option<Vec<Answer>> = serde_json::from_str(&r.answer).ok();
+        let state = match answers.as_deref() {
+            None => "cancelled",
+            Some([]) => "declined",
+            Some(_) => "answered",
+        };
+        let answers = answers.unwrap_or_default();
+        if let Some((id, asked)) = self.asked.remove(&r.id) {
+            let reply = match &asked {
+                Asked::Form(form) if state == "answered" => json!({"id": id, "result": form.result(&answers)}),
+                Asked::Form(_) => {
+                    json!({"id": id, "result": {"action": if state == "declined" { "decline" } else { "cancel" }}})
+                }
+                Asked::Choice(params) => match form::chosen(params, &answers) {
+                    Some(option) => selected(&id, &option),
+                    None => cancelled(&id),
+                },
+                Asked::Permission => cancelled(&id),
+            };
+            // At the end of a turn the agent can be gone.
+            let sent = self.send(reply);
+            if !end {
+                sent?;
+            }
+        }
+        let questions = r.question().unwrap_or_default().questions;
+        self.event(json!({"kind": "question", "state": state, "questions": questions, "answers": answers}));
+        self.svc.close_acp_request(r.id).map_err(failed)
+    }
+
     /// The agent asks for a permission.
     fn ask(&mut self, id: Value, params: &Value) -> Result<(), End> {
+        // "Skip permissions" must not answer a question, so this comes first.
+        if let Some(question) = form::choice(params) {
+            return self.save_question(id, &question, Asked::Choice(params.clone()));
+        }
         let once = || params["options"].as_array()?.iter().find(|o| o["kind"] == "allow_once")?["optionId"].as_str();
-        if self.skip
+        if (self.skip || form::own_tool(params))
             && let Some(option) = once()
         {
             return self.permit(id, option);
         }
         let body = json!({"toolCall": params["toolCall"], "options": params["options"]});
         let row = self.svc.ask_permission(self.row, &body.to_string()).map_err(failed)?;
-        self.asked.insert(row, id);
+        self.asked.insert(row, (id, Asked::Permission));
         Ok(())
     }
 
+    /// The agent asks with a form.
+    fn ask_form(&mut self, id: Value, params: &Value) -> Result<(), End> {
+        match form::read(params) {
+            Ok((question, form)) => self.save_question(id, &question, Asked::Form(form)),
+            Err(e) => self.send(json!({"id": id, "error": {"code": -32602, "message": e}})),
+        }
+    }
+
+    fn save_question(&mut self, id: Value, question: &TalkQuestion, asked: Asked) -> Result<(), End> {
+        match self.svc.ask_question(self.row, question) {
+            Ok(row) => {
+                self.asked.insert(row, (id, asked));
+                Ok(())
+            }
+            Err(Error::Invalid(e)) => self.send(json!({"id": id, "error": {"code": -32602, "message": e}})),
+            Err(e) => Err(failed(e)),
+        }
+    }
+
     fn permit(&mut self, id: Value, option: &str) -> Result<(), End> {
-        self.send(json!({"id": id, "result": {"outcome": {"outcome": "selected", "optionId": option}}}))
+        self.send(selected(&id, option))
     }
 
     /// Adds a line to the events. The GUI reads the file while it grows.
@@ -361,6 +484,15 @@ impl<'a> Talk<'a> {
         event["at"] = crate::now().into();
         writeln!(self.events, "{event}").or_log("acp.events");
     }
+}
+
+/// The answer to a permission request.
+fn selected(id: &Value, option: &str) -> Value {
+    json!({"id": id, "result": {"outcome": {"outcome": "selected", "optionId": option}}})
+}
+
+fn cancelled(id: &Value) -> Value {
+    json!({"id": id, "result": {"outcome": {"outcome": "cancelled"}}})
 }
 
 fn failed(e: Error) -> End {
@@ -406,6 +538,11 @@ pub(crate) fn shares_conversations(agent: &str) -> bool {
 /// The open permission requests in `list`.
 pub fn permissions(list: &[AcpRequest]) -> impl Iterator<Item = &AcpRequest> {
     list.iter().filter(|r| r.kind == AcpRequestKind::Permission && r.answer.is_empty())
+}
+
+/// The open questions in `list`.
+pub fn questions(list: &[AcpRequest]) -> impl Iterator<Item = &AcpRequest> {
+    list.iter().filter(|r| r.kind == AcpRequestKind::Question && r.answer.is_empty())
 }
 
 #[cfg(test)]

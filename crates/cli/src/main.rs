@@ -47,7 +47,7 @@ fn main() -> Result<()> {
     if !matches!(cli.command, Some(Cmd::Doctor)) {
         let source = match cli.command {
             None => "gui",
-            Some(Cmd::Mcp) => "mcp",
+            Some(Cmd::Mcp { .. }) => "mcp",
             Some(_) => "cli",
         };
         journal::init(&home, source, config.log_level);
@@ -90,12 +90,14 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
             }
             kartaro_gui::run(svc, opts)
         }
-        Some(Cmd::Mcp) => {
+        Some(Cmd::Mcp { talk }) => {
             // The event table stays small also when only agents use the database (rule 7).
             let mut svc = Service::open(&path)?;
             svc.prune_events().or_log("events.prune");
             start_backups(path.clone());
-            kartaro_mcp::serve_stdio(path)?
+            // Pi gets no server from ACP. Its own server knows the conversation from the variable.
+            let env = || std::env::var("KARTARO_TALK").ok()?.parse().ok().map(kartaro_mcp::Chat::Also);
+            kartaro_mcp::serve_stdio(path, talk.map(kartaro_mcp::Chat::Only).or_else(env))?
         }
         // The restore does not open the database first: the database can be damaged.
         Some(Cmd::Restore { name }) => restore(&path, name.as_deref())?,
@@ -226,7 +228,7 @@ fn current_identity() -> Result<String> {
 
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        Cmd::Mcp | Cmd::Doctor | Cmd::Restore { .. } => unreachable!(),
+        Cmd::Mcp { .. } | Cmd::Doctor | Cmd::Restore { .. } => unreachable!(),
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {

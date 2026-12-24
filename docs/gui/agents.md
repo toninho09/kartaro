@@ -57,9 +57,10 @@ The sidebar section TERMINALS has one item for each open terminal and "New termi
 - A conversation has an item in TERMINALS and a tab in the task dialog, as a terminal has. On the page of a plan it takes the place of the terminal.
 - It shows your messages, the text of the agent, its thoughts (closed), its tools, its steps and its errors. A click on a tool opens its input and output. A changed file shows its diff at once.
 - When the agent asks for a permission, a card above the message field has one button for each option of the agent.
+- When the agent asks a question (P-83), the same place shows the answer form of the cards. "Skip" gives no answer, and the agent continues. The field "Other answer..." does not show when the agent accepts only its options. The answered question stays in the conversation.
 - `enter` sends the message, `shift-enter` makes a new line. A message during a turn waits for the end of the turn. "Stop turn" stops the work, and the conversation stays open. "End conversation" stops the agent.
 - The text below the field shows how much of the context is full, when the agent tells it.
-- A conversation that waits for a permission or a message counts in "Waiting for me" and in the Dock badge, and sends one notification. After a card is complete, it does not wait for you.
+- A conversation that waits for a permission, an answer or a message counts in "Waiting for me" and in the Dock badge, and sends one notification. After a card is complete, it does not wait for you.
 - The agent does not stop when the board closes. The conversation shows again at the next start.
 - The view reads only the new bytes of the file, each 150 ms, while it shows.
 - `--screenshot --open talk` shows the first open conversation (`make shot OPEN=talk`).

@@ -12,8 +12,14 @@ use crate::KartaroMcp;
 const MAX_SHOWN_CHARS: u64 = 1000;
 
 /// The tools with their small schemas.
-pub static ROUTER: LazyLock<ToolRouter<KartaroMcp>> = LazyLock::new(|| {
-    let mut router = KartaroMcp::tool_router();
+pub static ROUTER: LazyLock<ToolRouter<KartaroMcp>> = LazyLock::new(|| small_tools(KartaroMcp::tool_router()));
+/// The question tools of a conversation (P-83).
+pub static CHAT: LazyLock<ToolRouter<KartaroMcp>> = LazyLock::new(|| small_tools(KartaroMcp::chat_router()));
+/// The tools of the board and of a conversation.
+pub static ALL: LazyLock<ToolRouter<KartaroMcp>> =
+    LazyLock::new(|| small_tools(KartaroMcp::tool_router() + KartaroMcp::chat_router()));
+
+fn small_tools(mut router: ToolRouter<KartaroMcp>) -> ToolRouter<KartaroMcp> {
     for route in router.map.values_mut() {
         let tool = &mut route.attr;
         small_root(Arc::make_mut(&mut tool.input_schema));
@@ -22,7 +28,7 @@ pub static ROUTER: LazyLock<ToolRouter<KartaroMcp>> = LazyLock::new(|| {
         }
     }
     router
-});
+}
 
 fn small_root(root: &mut JsonObject) {
     root.remove("$schema");

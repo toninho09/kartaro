@@ -101,4 +101,4 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 - In GPUI, a scroll list in a flex column needs `.min_h_0()`. Without it, the list renders all rows (start time went from 0.3 s to 4 s).
 - After a GUI change, run `make shot` and look at the PNG. A build that passes can still show a wrong layout.
 - `cx.theme()` borrows `cx`. Call the `render_*` helpers before you take the theme.
-- The `#[tool_handler]` `instructions` value must be a string literal.
+- The MCP server has a hand-written `get_info`, because the instructions of a conversation are different (M-36). A `#[tool_handler]` `instructions` value must be a string literal.

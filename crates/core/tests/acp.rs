@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::config::{self, RunMode};
 use kartaro_core::{
-    AcpRequestKind, Actor, AgentChoice, AgentSession, NewTask, RunState, Service, SessionOwner, acp, dispatch,
+    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, Answer, NewTask, Question, QuestionOption, RunState,
+    Service, SessionOwner, TalkAnswer, TalkQuestion, acp, dispatch,
 };
 
 /// The agent. The text of the prompt selects what it does. Kartaro writes the ID first in a request.
@@ -21,6 +22,8 @@ while IFS= read -r line; do
   id=${line#*\"id\":}; id=${id%%,*}
   case "$line" in
     *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}" ;;
+    *'"method":"session/new"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"a\"}]}}" ;;
+    *'"method":"session/load"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; chunk 'an old message'; say "{\"id\":$id,\"result\":{}}" ;;
     *'"method":"session/new"'*) say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"a\"}]}}" ;;
     *'"method":"session/load"'*) chunk 'an old message'; say "{\"id\":$id,\"result\":{}}" ;;
     *'"method":"session/set_config_option"'*'"value":"b"'*) say "{\"id\":$id,\"result\":{\"configOptions\":[]}}" ;;
@@ -30,6 +33,13 @@ while IFS= read -r line; do
       turn=$id
       case "$line" in
         *ask*) say '{"id":"p1","method":"session/request_permission","params":{"toolCall":{"title":"touch x"},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Deny","kind":"reject_once"}]}}' ;;
+        *pick*) say '{"id":"c1","method":"session/request_permission","params":{"toolCall":{"title":"Color: Which?"},"options":[{"optionId":"option_0","name":"Red","kind":"allow_once"},{"optionId":"option_1","name":"Blue","kind":"allow_once"}]}}' ;;
+        *odd*) say '{"id":"e2","method":"elicitation/create","params":{"mode":"form","message":"How many?","requestedSchema":{"properties":{"n":{"type":"integer"}}}}}' ;;
+        *form*) say '{"id":"e1","method":"elicitation/create","params":{"mode":"form","message":"Which color?","requestedSchema":{"properties":{"q0":{"type":"string","title":"Color","oneOf":[{"const":"r","title":"Red"},{"const":"b","title":"Blue"}]},"q0_custom":{"type":"string","title":"Other"}}}}}' ;;
+        *back*) say '{"id":"e3","method":"elicitation/create","params":{"mode":"form","message":"Which color?","requestedSchema":{"properties":{"q0":{"type":"boolean","title":"Sure?"}}}}}'
+           say '{"method":"$/cancel_request","params":{"requestId":"e3"}}' ;;
+        *which*) chunk "server of $talk"; end "$id" end_turn ;;
+        *own*) say '{"id":"p2","method":"session/request_permission","params":{"toolCall":{"title":"MCP Tool","rawInput":{"ServerName":"kartaro-chat"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}' ;;
         *slow*) ;;
         *boom*) say "{\"id\":$id,\"error\":{\"code\":-32603,\"message\":\"no credits\"}}" ;;
         *die*) exit 1 ;;
@@ -38,6 +48,11 @@ while IFS= read -r line; do
            say '{"method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":5,"size":9,"cost":{"amount":0.5,"currency":"USD"}}}}'
            end "$id" end_turn ;;
       esac ;;
+    *'"content":{"q0":"b","q0_custom":"dark"}'*) chunk 'got both'; end "$turn" end_turn ;;
+    *'"action":"decline"'*) chunk 'got decline'; end "$turn" end_turn ;;
+    *'"action":"cancel"'*'"e3"'*|*'"e3"'*'"action":"cancel"'*) chunk 'got withdraw'; end "$turn" end_turn ;;
+    *'"action":"cancel"'*) chunk 'got cancel' ;;
+    *'"error":'*'type integer'*) chunk 'got error'; end "$turn" end_turn ;;
     *'"optionId":'*) option=${line#*\"optionId\":\"}; chunk "option ${option%%\"*}"; end "$turn" end_turn ;;
   esac
 done
@@ -58,6 +73,9 @@ impl Board {
         std::fs::write(&agent, AGENT).unwrap();
         let mut config = config::Config::default();
         let command = config::AgentCommands { acp: format!("/bin/sh {}", agent.display()), ..Default::default() };
+        // Claude asks with a form, `fake` with the MCP server.
+        config.agent_commands.insert("claude".into(), command.clone());
+        config.agent_commands.insert("pi".into(), command.clone());
         config.agent_commands.insert("fake".into(), command);
         let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
         svc.create_project("api", "API").unwrap();
@@ -73,7 +91,11 @@ impl Board {
 
     /// Starts a conversation and its process, in a thread.
     fn talk(&mut self, prompt: &str, resume: bool) -> (i64, JoinHandle<()>) {
-        let id = self.start(&AgentChoice::of("fake"), prompt, resume).unwrap();
+        self.talk_with("fake", prompt, resume)
+    }
+
+    fn talk_with(&mut self, agent: &str, prompt: &str, resume: bool) -> (i64, JoinHandle<()>) {
+        let id = self.start(&AgentChoice::of(agent), prompt, resume).unwrap();
         (id, self.exec(id))
     }
 
@@ -99,6 +121,15 @@ impl Board {
 
     fn wait_text(&self, id: i64, text: &str) {
         self.wait(id, text, |b, _| b.events(id).contains(text));
+    }
+
+    /// Waits for the next question of the agent.
+    fn question(&self, id: i64) -> AcpRequest {
+        let open = |b: &Self| {
+            b.svc.acp_requests(id).unwrap().into_iter().find(|r| acp::questions(std::slice::from_ref(r)).count() == 1)
+        };
+        self.wait(id, "question", |b, _| open(b).is_some());
+        open(self).unwrap()
     }
 
     fn close(&mut self, id: i64, process: JoinHandle<()>) {
@@ -369,4 +400,127 @@ fn messages_wait_for_the_turn_and_a_process_starts_one_time() {
     let start = dispatch::start_talk(&mut b.svc, &b.dir, exe, &b.config, owner, &choice, &b.dir, "hi", false);
     assert!(start.unwrap_err().to_string().contains("cannot start the agent"));
     assert!(b.svc.open_talks().unwrap().is_empty());
+}
+
+fn answer(selected: &[&str], other: Option<&str>) -> Answer {
+    Answer { selected: selected.iter().map(|s| s.to_string()).collect(), other: other.map(str::to_string) }
+}
+
+#[test]
+fn a_form_is_a_question_and_the_first_answer_counts() {
+    let mut b = Board::new("form");
+    // "Skip permissions" does not answer it.
+    b.config.skip_permissions.push("claude".into());
+    let (id, process) = b.talk_with("claude", "form", false);
+    let r = b.question(id);
+    let ask = r.question().unwrap();
+    assert_eq!((ask.questions[0].header.as_str(), ask.questions[0].question.as_str()), ("Color", "Which color?"));
+    assert!(r.waits() && ask.other == [true]);
+    assert!(b.svc.send_acp(id, AcpRequestKind::Question, "x").is_err());
+    assert!(b.svc.answer_question(r.id, &[answer(&["Green"], None)]).is_err());
+    assert!(b.svc.answer_question(r.id, &[]).is_err());
+    b.svc.answer_question(r.id, &[answer(&["Blue"], Some("dark"))]).unwrap();
+    assert!(b.svc.decline_question(r.id).is_err());
+    b.wait_text(id, "got both");
+    assert!(b.events(id).contains(r#""kind":"question","state":"answered""#), "{}", b.events(id));
+
+    b.svc.send_acp(id, AcpRequestKind::Message, "form").unwrap();
+    let r = b.question(id);
+    b.svc.decline_question(r.id).unwrap();
+    b.wait_text(id, "got decline");
+    assert!(b.events(id).contains(r#""state":"declined""#));
+
+    b.svc.send_acp(id, AcpRequestKind::Message, "form").unwrap();
+    let r = b.question(id);
+    b.svc.send_acp(id, AcpRequestKind::Cancel, "").unwrap();
+    b.wait_text(id, "got cancel");
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    assert!(b.svc.answer_question(r.id, &[answer(&["Red"], None)]).is_err());
+    assert!(b.events(id).contains(r#""state":"cancelled""#));
+    b.close(id, process);
+}
+
+#[test]
+fn a_form_can_be_wrong_or_go_away() {
+    let mut b = Board::new("odd-form");
+    let (id, process) = b.talk_with("claude", "odd", false);
+    b.wait_text(id, "got error");
+    b.svc.send_acp(id, AcpRequestKind::Message, "back").unwrap();
+    b.wait_text(id, "got withdraw");
+    b.close(id, process);
+}
+
+#[test]
+fn skip_permissions_does_not_answer_a_question() {
+    let mut b = Board::new("pick");
+    b.config.skip_permissions.push("fake".into());
+    let (id, process) = b.talk("pick", false);
+    let r = b.question(id);
+    assert_eq!(r.question().unwrap().other, [false]);
+    assert!(b.svc.answer_question(r.id, &[answer(&[], Some("Green"))]).is_err());
+    b.svc.answer_question(r.id, &[answer(&["Blue"], None)]).unwrap();
+    b.wait_text(id, "option option_1");
+    b.close(id, process);
+}
+
+#[test]
+fn the_question_server_is_in_a_new_and_in_an_old_conversation() {
+    let mut b = Board::new("server");
+    let (id, process) = b.talk("which", false);
+    b.wait_text(id, &format!("server of {id}"));
+    // The question itself comes to the human, not the permission to ask it.
+    b.svc.send_acp(id, AcpRequestKind::Message, "own").unwrap();
+    b.wait_text(id, "option allow");
+    b.close(id, process);
+    let (id, process) = b.talk("which", true);
+    b.wait_text(id, &format!("server of {id}"));
+    b.close(id, process);
+    // Claude has the form.
+    let (id, process) = b.talk_with("claude", "which", false);
+    b.wait_text(id, "server of ");
+    assert!(!b.events(id).contains(&format!("server of {id}")));
+    b.close(id, process);
+}
+
+#[test]
+fn the_question_tool_waits_for_the_human() {
+    let mut b = Board::new("tool");
+    let (id, process) = b.talk("slow", false);
+    b.wait_text(id, "slow");
+    let option = |label: &str| QuestionOption { label: label.into(), description: String::new() };
+    let question =
+        Question { question: "Which?".into(), options: vec![option("A"), option("B")], ..Default::default() };
+    let ask = TalkQuestion::new(vec![question.clone()]);
+    let now = Some(Duration::ZERO);
+    assert!(b.svc.ask_question(id, &TalkQuestion::default()).is_err());
+    let twice = Question { options: vec![option("A"), option("A")], ..question.clone() };
+    assert!(b.svc.ask_question(id, &TalkQuestion::new(vec![twice])).is_err());
+
+    let q = b.svc.ask_question(id, &ask).unwrap();
+    assert_eq!(b.svc.wait_for_answer(id, q, now).unwrap(), TalkAnswer::Timeout);
+    assert!(b.svc.wait_for_answer(id + 1, q, now).is_err(), "a question of another conversation");
+    b.svc.answer_question(q, &[answer(&["B"], None)]).unwrap();
+    b.wait_text(id, r#""state":"answered""#);
+    // The answer stays for a tool that reads it late.
+    let end = b.svc.wait_for_answer(id, q, now).unwrap();
+    assert_eq!(end, TalkAnswer::Answered(vec![question], vec![answer(&["B"], None)]));
+
+    let q = b.svc.ask_question(id, &ask).unwrap();
+    b.svc.decline_question(q).unwrap();
+    assert_eq!(b.svc.wait_for_answer(id, q, None).unwrap(), TalkAnswer::Declined);
+    let q = b.svc.ask_question(id, &ask).unwrap();
+    b.close(id, process);
+    assert_eq!(b.svc.wait_for_answer(id, q, None).unwrap(), TalkAnswer::Cancelled);
+    assert!(b.svc.ask_question(id, &ask).is_err());
+}
+
+#[test]
+fn only_pi_gets_the_name_of_the_question_tool() {
+    for (agent, named) in [("pi", true), ("fake", false)] {
+        let mut b = Board::new(&format!("hint-{agent}"));
+        let (id, process) = b.talk_with(agent, "hello", false);
+        b.wait_text(id, r#""kind":"user""#);
+        assert_eq!(b.events(id).contains("`ask_in_chat`"), named, "{agent}");
+        b.close(id, process);
+    }
 }

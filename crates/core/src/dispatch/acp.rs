@@ -1,7 +1,15 @@
 //! The process of an ACP conversation (P-80): the start of its files, the agent and the end.
 
 use super::*;
-use crate::acp::{self, End, Job, Limits, Talk};
+use crate::acp::{self, Asks, End, Job, Limits, Talk};
+
+/// The variable of `claude-agent-acp` for the text of the thinking.
+const THINKING: &str = "CLAUDE_CODE_THINKING_DISPLAY";
+
+/// The end of the first prompt of an agent with the tools in its own settings. It can have another question
+/// tool, which fails in a conversation.
+const ASK_HINT: &str = "To ask the human a question in this conversation, use only the Kartaro tool `ask_in_chat`. \
+    Other question tools do not work here. Decisions about a task still use `ask_human`.";
 
 /// The name of the files of a conversation that has no run: "Run agent" and a plan.
 pub(super) fn talk_stem(session: i64) -> String {
@@ -65,7 +73,11 @@ pub(super) fn prepare(
     }
     let stem = stem_of(&s);
     let skip = config.skip_permissions.iter().any(|b| b == agent);
-    let job = Job { prompt: prompt.to_string(), choice: choice.clone(), skip };
+    let mut prompt = prompt.to_string();
+    if !prompt.is_empty() && Asks::of(agent) == Asks::Env {
+        prompt = format!("{prompt}\n\n{ASK_HINT}");
+    }
+    let job = Job { prompt, choice: choice.clone(), skip };
     let job = serde_json::to_string(&job).map_err(|e| Error::Invalid(e.to_string()))?;
     std::fs::write(runs.join(format!("{stem}.json")), job).map_err(io)?;
     let request = RunRequest {
@@ -133,6 +145,15 @@ pub(super) fn talk(svc: &mut Service, home: &Path, owner: SessionOwner, limits: 
         let (program, args) = platform::script_program(&script);
         let mut command = Command::new(program);
         command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(platform::open_log(&errors)?);
+        // An agent can start `kartaro` with the variable of its own conversation, so it never stays.
+        command.env_remove("KARTARO_TALK");
+        if Asks::of(&s.agent) == Asks::Env {
+            command.env("KARTARO_TALK", s.id.to_string());
+        }
+        // Claude gives no text of its thinking without this. The value of the user stays.
+        if s.agent == "claude" && std::env::var_os(THINKING).is_none() {
+            command.env(THINKING, "summarized");
+        }
         Ok((serde_json::from_str(&job)?, platform::spawn_tree(&mut command)?))
     };
     let (job, mut child) = match start() {
