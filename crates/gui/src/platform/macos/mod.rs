@@ -27,7 +27,8 @@ pub(crate) const CTRL_SHIFT_CLIPBOARD: bool = false;
 /// The label of the button that shows a folder.
 pub(crate) const OPEN_FOLDER: &str = "Open in Finder";
 /// The help of "Statuses that wait for you".
-pub(crate) const WAITING_HELP: &str = "The notifications, the Dock badge and the menu bar counters use this list. The sidebar count and the feed count the open questions.";
+pub(crate) const WAITING_HELP: &str =
+    "The Dock badge and the menu bar counters use this list. The sidebar count and the feed count the open questions.";
 /// `true` when the menu bar item has text counters.
 pub(crate) const HAS_MENU_BAR: bool = true;
 /// `true` when the icon of the app can show a count.

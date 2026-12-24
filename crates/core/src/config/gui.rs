@@ -68,6 +68,70 @@ impl MenuBarFormat {
     }
 }
 
+/// An event that sends a notification of the system (G-154). The status changes of the cards are not
+/// here: `GuiConfig::notify_statuses` selects them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationKind {
+    PlanReady,
+    PlanComplete,
+    AgentsIdle,
+    ScheduleDone,
+    ConversationWaiting,
+    CardStopped,
+    AgentFailed,
+    AgentQuiet,
+    MergeFailed,
+    ScheduleFailed,
+    PlanFailed,
+    DayBudget,
+    UsageLimit,
+    CardConflict,
+}
+
+impl NotificationKind {
+    /// The kinds that tell about the progress, in the order of Settings.
+    pub const PROGRESS: [Self; 5] =
+        [Self::PlanReady, Self::PlanComplete, Self::AgentsIdle, Self::ScheduleDone, Self::ConversationWaiting];
+
+    /// The kinds that tell about a problem, in the order of Settings.
+    pub const PROBLEMS: [Self; 9] = [
+        Self::CardStopped,
+        Self::AgentFailed,
+        Self::AgentQuiet,
+        Self::MergeFailed,
+        Self::ScheduleFailed,
+        Self::PlanFailed,
+        Self::DayBudget,
+        Self::UsageLimit,
+        Self::CardConflict,
+    ];
+
+    /// The label and the hint of the switch in Settings.
+    pub fn text(self) -> (&'static str, &'static str) {
+        match self {
+            Self::PlanReady => ("Plan ready", "The draft of a plan waits for your review."),
+            Self::PlanComplete => ("Plan complete", "All the cards of an approved plan are finished."),
+            Self::AgentsIdle => ("Agents have no work", "The agents of a project stopped and no card can start."),
+            Self::ScheduleDone => ("Schedule finished", "The agent of a schedule ended with no error."),
+            Self::ConversationWaiting => {
+                ("Conversation waits for you", "An agent needs a permission, an answer or a message.")
+            }
+            Self::CardStopped => ("Card stopped", "A card of an automatic project cannot continue without you."),
+            Self::AgentFailed => ("Agent failed", "The run of an agent on a card failed."),
+            Self::AgentQuiet => ("Quiet agent", "An agent shows no activity for some time."),
+            Self::MergeFailed => ("Merge failed", "The merge queue did not merge a card or a plan."),
+            Self::ScheduleFailed => ("Schedule failed", "The agent of a schedule failed."),
+            Self::PlanFailed => ("Planning failed", "The agent stopped before it sent a plan."),
+            Self::DayBudget => ("Daily budget reached", "No agent of the project starts again today."),
+            Self::UsageLimit => {
+                ("Usage limit", "An agent CLI is at its usage limit. The text gives the time of the restart.")
+            }
+            Self::CardConflict => ("Cards in conflict", "Two open cards change the same files."),
+        }
+    }
+}
+
 /// The terminal app of "Run agent" in terminal mode (G-86).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -120,8 +184,7 @@ fn default_true() -> bool {
 pub struct GuiConfig {
     #[serde(default)]
     pub theme: ThemeChoice,
-    /// The statuses that wait for the user. The menu bar, the Dock badge,
-    /// the notifications and the "Waiting for me" view use this list.
+    /// The statuses that wait for the user. The menu bar, the tray icon and the Dock badge use this list.
     #[serde(default = "default_waiting_statuses")]
     pub waiting_statuses: Vec<Status>,
     /// The text of the counters of the menu bar item, one for each status of `waiting_statuses`
@@ -179,9 +242,16 @@ pub struct GuiConfig {
     /// The project groups, in sidebar order (G-93).
     #[serde(default)]
     pub groups: Vec<ProjectGroup>,
-    /// Post a notification when a card goes to a status that waits for the user (G-94).
+    /// Post the notifications of the system (G-94). `false` stops all the kinds.
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// A card that goes to one of these statuses sends a notification (G-154). A file without the key
+    /// uses `waiting_statuses`: `config::read` copies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify_statuses: Option<Vec<Status>>,
+    /// The kinds that the user turned off (G-154). A new kind is thus on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted_notifications: Vec<NotificationKind>,
     /// Show the count of the waiting cards on the Dock icon (G-94).
     #[serde(default = "default_true")]
     pub dock_badge: bool,
@@ -259,6 +329,8 @@ impl Default for GuiConfig {
             pinned: Vec::new(),
             groups: Vec::new(),
             notifications: true,
+            notify_statuses: Some(default_waiting_statuses()),
+            muted_notifications: Vec::new(),
             dock_badge: true,
             menubar_counters: true,
             zoom: default_zoom(),
@@ -271,6 +343,21 @@ impl Default for GuiConfig {
 }
 
 impl GuiConfig {
+    /// `true` when the user wants the notifications of `kind` (G-154).
+    pub fn notifies(&self, kind: NotificationKind) -> bool {
+        self.notifications && !self.muted_notifications.contains(&kind)
+    }
+
+    /// The statuses that send a notification (G-154).
+    pub fn notify_statuses(&self) -> &[Status] {
+        self.notify_statuses.as_deref().unwrap_or(&self.waiting_statuses)
+    }
+
+    /// `true` when a card that goes to `status` sends a notification (G-154).
+    pub fn notifies_status(&self, status: Status) -> bool {
+        self.notifications && self.notify_statuses().contains(&status)
+    }
+
     /// The search query that finds the cards that wait for the user, or
     /// `None` when no status waits.
     pub fn waiting_query(&self) -> Option<String> {

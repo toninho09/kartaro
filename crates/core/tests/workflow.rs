@@ -1014,6 +1014,7 @@ fn a_budget_stops_the_new_runs() {
     mv(&mut s, &Actor::Human, "api#1", Status::Todo);
     assert_eq!(first(&s).unwrap().2, None);
 
+    assert!(s.over_day_budget().unwrap().is_empty());
     // The budget of the day counts all the cards of the project, and only today.
     spend(&dir, &a, now() - 3 * 86_400, 100., 9_000_000);
     s.set_workflow(&Actor::Human, "api", Workflow { card_cost_cents: 0, day_tokens: 201, ..wf.clone() }).unwrap();
@@ -1025,6 +1026,7 @@ fn a_budget_stops_the_new_runs() {
     spend(&dir, &a, now(), 0., 2_000);
     assert_eq!(first(&s).unwrap().2.unwrap(), "day budget (2.2k/201 tokens)");
     assert_eq!(s.schedule_blocked("api").unwrap().unwrap(), "day budget (2.2k/201 tokens)");
+    assert_eq!(s.over_day_budget().unwrap()["api"], "day budget (2.2k/201 tokens)");
     let bad = Workflow { day_cost_cents: -1, ..wf };
     assert!(s.set_workflow(&Actor::Human, "api", bad).is_err());
     let _ = std::fs::remove_dir_all(&dir);
@@ -1961,4 +1963,23 @@ fn a_card_waits_for_the_agent_of_its_plan() {
     assert_eq!(why(&s, &r[1]), Some(busy));
     s.settle_runs(|_| false).unwrap();
     assert_eq!(why(&s, &r[1]), None);
+}
+
+#[test]
+fn a_project_has_work_while_an_agent_works_or_can_start() {
+    let mut s = setup(all_on());
+    assert!(!s.has_agent_work("api").unwrap());
+    add(&mut s, "a");
+    assert!(s.has_agent_work("api").unwrap(), "the card can start");
+    assert!(s.working_projects().unwrap().is_empty());
+    s.set_paused(&Actor::Human, "api", true).unwrap();
+    assert!(!s.has_agent_work("api").unwrap(), "the project is paused");
+    s.set_paused(&Actor::Human, "api", false).unwrap();
+    let run = claim(&mut s);
+    assert_eq!(s.working_projects().unwrap(), ["api"]);
+    assert!(s.has_agent_work("api").unwrap());
+    s.end_run(run.id, "exit 1").unwrap();
+    assert!(s.working_projects().unwrap().is_empty() && !s.has_agent_work("api").unwrap());
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert!(s.has_agent_work("api").unwrap(), "the run is in the queue");
 }

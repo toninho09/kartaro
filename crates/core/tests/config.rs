@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use kartaro_core::Status;
-use kartaro_core::config::{self, Config, GuiConfig, MenuBarFormat, ThemeChoice};
+use kartaro_core::config::{self, Config, GuiConfig, MenuBarFormat, NotificationKind, ThemeChoice};
 use std::path::PathBuf;
 
 /// A new empty folder for one test.
@@ -223,4 +223,32 @@ fn unreadable_file_moves_to_bad() {
 fn theme_names() {
     assert_eq!(ThemeChoice::parse("light"), Some(ThemeChoice::Light));
     assert_eq!(ThemeChoice::parse("x"), None);
+}
+
+#[test]
+fn the_user_selects_the_notifications() {
+    let dir = dir("notifications");
+    std::fs::create_dir_all(&dir).unwrap();
+    let load = |text: &str| {
+        std::fs::write(config::path(&dir), text).unwrap();
+        config::read(&dir).unwrap().gui
+    };
+    // An old file keeps its statuses. Then the two lists are independent.
+    let mut gui = load("[gui]\nwaiting_statuses = [\"todo\"]\n");
+    gui.waiting_statuses.clear();
+    assert!(gui.notifies_status(Status::Todo) && !gui.notifies_status(Status::Review));
+    assert!(load("[gui]\nnotify_statuses = []\n").notify_statuses().is_empty());
+    // All the kinds are on, also the ones that are not in the file.
+    let kinds = || NotificationKind::PROGRESS.into_iter().chain(NotificationKind::PROBLEMS);
+    assert!(kinds().all(|k| GuiConfig::default().notifies(k) && !k.text().0.is_empty()));
+
+    gui.muted_notifications = vec![NotificationKind::PlanComplete];
+    config::save(&dir, &Config { gui, ..Config::default() }).unwrap();
+    let mut gui = config::read(&dir).unwrap().gui;
+    assert!(!gui.notifies(NotificationKind::PlanComplete) && gui.notifies(NotificationKind::PlanReady));
+    assert!(gui.notifies_status(Status::Todo));
+    // The main switch stops all.
+    gui.notifications = false;
+    assert!(!kinds().any(|k| gui.notifies(k)) && !gui.notifies_status(Status::Todo));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

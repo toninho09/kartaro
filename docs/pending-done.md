@@ -125,3 +125,4 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - The code for one operating system in `platform` modules (2026-12-22, A-27): `crates/core/src/platform/`, `crates/gui/src/platform/`, `gui_client.rs`, `make platform-check`.
 - `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass.
 - "Send to author" and "Send to reviewer" in the card menu (2026-12-23, G-145).
+- Selection of the notifications and seven new kinds (2026-12-23, G-154): `crates/gui/src/app/alerts.rs`, Settings → Notifications.

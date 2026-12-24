@@ -336,7 +336,7 @@ fn notification_and_terminal_settings() {
     assert_eq!(cfg.gui.code_font_size(), 13.);
     assert_eq!(GuiConfig::default().code_font_size(), 13.);
     assert_eq!(cfg.gui.terminal_idle().as_secs(), 5);
-    assert_eq!(cfg.gui, GuiConfig { theme: ThemeChoice::Dark, ..GuiConfig::default() });
+    assert_eq!(cfg.gui, GuiConfig { theme: ThemeChoice::Dark, notify_statuses: None, ..GuiConfig::default() });
     // A bad hand edit is clamped.
     let mut gui = GuiConfig { zoom: 999, terminal_font_size: 99., terminal_idle_s: 0, ..GuiConfig::default() };
     assert_eq!(gui.zoom(), 200);

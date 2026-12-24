@@ -177,6 +177,18 @@ pub struct Plan {
     pub waits_on: Vec<PlanWait>,
 }
 
+/// A plan with no more work (G-154).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinishedPlan {
+    pub id: i64,
+    /// The project key.
+    pub project: String,
+    pub goal: String,
+    pub cards: i64,
+    /// The plan or its project is archived.
+    pub archived: bool,
+}
+
 /// A plan that another plan waits for (P-85).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanWait {

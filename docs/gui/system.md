@@ -16,14 +16,31 @@ The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or 
 
 ## Notifications
 
-When the event feed shows a task that moved to a status in `[gui] waiting_statuses` (default: `awaiting_human`, `review`), the GUI sends a system notification. For `awaiting_human`, the title is "<id> asks you" and the text is the first open question. For `review`, the title is "<id> is ready for review" and the text is the title of the task. For each other status, the title is "<id> is <status>" and the text is the title of the task.
+When the event feed shows a task that moved to a status in `[gui] notify_statuses` (default: `awaiting_human`, `review`, G-154), the GUI sends a system notification. For `awaiting_human`, the title is "<id> asks you" and the text is the first open question. For `review`, the title is "<id> is ready for review" and the text is the title of the task. For each other status, the title is "<id> is <status>" and the text is the title of the task.
 The GUI does not notify about changes that the user made in the same window.
 In an automatic project (P-84), a card that goes to Review gives no notification and no sound. A card that stops, or a plan that does not merge, gives one with the reason.
 
-Settings → Notifications → "Notifications" turns them off (`[gui] notifications`, G-94).
-A click on the notification does not open the task (G-26). The binary has no app bundle; `UNUserNotificationCenter` needs a bundle identifier and aborts without one. Use the menu bar item to open a task.
+Settings → Notifications → "Notifications" turns them all off (`[gui] notifications`, G-94). The groups below it select the statuses and the kinds (G-154). `[gui] muted_notifications` has the kinds that are off:
 
-A run of the workflow that fails also sends a notification, with the reason (G-103).
+| Kind | When |
+|---|---|
+| `plan_ready` | An agent sent a draft of a plan. |
+| `plan_complete` | All the cards of an approved plan are finished and one or more are in `done`. Also when the user moves the last card. |
+| `agents_idle` | The agents of the workflow worked in a project, and for 30 s it has no agent at work or in the queue, no card that can start and no merge in the queue. A paused project sends nothing. |
+| `schedule_done` | The agent of a schedule ended with no error. A schedule that only creates a card sends nothing. |
+| `conversation_waiting` | A conversation needs a permission, an answer or a message. |
+| `card_stopped` | A card of an automatic project stopped (P-84). |
+| `agent_failed`, `agent_quiet` | A run failed (G-103), or it is quiet (P-57). |
+| `merge_failed` | A card or a plan did not merge. |
+| `schedule_failed` | The agent of a schedule failed. |
+| `plan_failed` | The agent stopped before it sent a plan. |
+| `day_budget` | A project reached its budget of today (P-55). One time for each project and day. |
+| `usage_limit` | A run waits for the usage limit of its CLI (P-56). One time for each CLI and time. |
+| `card_conflict` | Two cards change the same files (P-59). One time for each pair, until the GUI stops. |
+
+The GUI must be open. Its first read of the board sends nothing.
+
+A click on the notification does not open the task (G-26). The binary has no app bundle; `UNUserNotificationCenter` needs a bundle identifier and aborts without one. Use the menu bar item to open a task.
 
 ## Sounds and celebration
 

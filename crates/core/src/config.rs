@@ -18,8 +18,8 @@ pub use agents::{
     fill_prompt,
 };
 pub use gui::{
-    CODE_FONT_SIZES, GuiConfig, MenuBarFormat, ProjectGroup, SavedView, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS,
-    TerminalApp, ThemeChoice, ZOOM_STEP, ZOOMS,
+    CODE_FONT_SIZES, GuiConfig, MenuBarFormat, NotificationKind, ProjectGroup, SavedView, TERMINAL_FONT_SIZES,
+    TERMINAL_IDLE_SECONDS, TerminalApp, ThemeChoice, ZOOM_STEP, ZOOMS,
 };
 
 const FILE: &str = "config.toml";
@@ -208,6 +208,10 @@ pub fn read(dir: &Path) -> Result<Config, String> {
     let mut config: Config = toml::from_str(&text).map_err(|e| e.to_string())?;
     for view in &mut config.gui.views {
         view.query = rename_closed(&view.query);
+    }
+    // From here the two lists are independent (G-154).
+    if config.gui.notify_statuses.is_none() {
+        config.gui.notify_statuses = Some(config.gui.waiting_statuses.clone());
     }
     Ok(config)
 }

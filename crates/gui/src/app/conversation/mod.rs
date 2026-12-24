@@ -13,6 +13,7 @@ use gpui::{Context, Entity, ListAlignment, ListState, Task, WeakEntity, Window};
 use gpui_component::WindowExt;
 use gpui_component::input::TextareaState;
 use kartaro_core::acp;
+use kartaro_core::config::NotificationKind;
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{AcpRequest, AcpRequestKind};
 use kartaro_core::{AgentSession, SessionOwner, Status, db};
@@ -21,7 +22,6 @@ use super::KartaroApp;
 use super::plan::PlanTab;
 use super::question::AnswerForm;
 use super::terminals::TerminalState;
-use crate::notify;
 use crate::theme::px;
 use events::Log;
 
@@ -203,8 +203,8 @@ impl KartaroApp {
                 cx.notify();
                 (before, t.needs_human(), (t.title.clone(), t.state_text()))
             });
-            if new && !before && self.config.gui.notifications {
-                notify::send(text.0, text.1.to_string());
+            if new && !before {
+                self.notify_if(NotificationKind::ConversationWaiting, text.0, text.1.to_string());
             }
         }
         let shown = (self.terminal_open.or(self.plan_terminal(cx)), self.dialog_terminal(cx));

@@ -639,6 +639,46 @@ impl Service {
         Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
     }
 
+    /// The keys of the projects with an agent of the workflow that works now (G-154).
+    pub fn working_projects(&self) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT p.key FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id \
+             WHERE r.state IN ('starting', 'running') AND NOT p.archived",
+        )?;
+        Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    }
+
+    /// `true` while an agent of the project works or can start without the human: a run or an agent of a
+    /// schedule that works or is in the queue, a card that can start now, or a merge that waits (G-154).
+    pub fn has_agent_work(&self, key: &str) -> Result<bool, Error> {
+        let project = find_project(&self.conn, key)?;
+        let open: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id \
+             WHERE t.project_id = ?1 AND r.state IN ('queued', 'starting', 'running')) \
+             OR EXISTS (SELECT 1 FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
+             WHERE s.project_id = ?1 AND r.state IN ('queued', 'starting', 'running')) \
+             OR EXISTS (SELECT 1 FROM plan_merges q JOIN plans l ON l.id = q.plan_id \
+             WHERE l.project_id = ?1 AND q.reason = '')",
+            [project.id],
+            |r| r.get(0),
+        )?;
+        Ok(open
+            || !service_queue::load_queue(&self.conn, "t.project_id = ?1 AND q.reason = ''", project.id)?.is_empty()
+            || self.run_candidates(key)?.iter().any(|c| c.blocked.is_none()))
+    }
+
+    /// The projects that are over their budget of today, with the reason (P-55).
+    pub fn over_day_budget(&self) -> Result<HashMap<String, String>, Error> {
+        let mut found = HashMap::new();
+        for project in self.list_projects()? {
+            let wf = load_workflow(&self.conn, project.id)?;
+            if let Some(reason) = service_session::day_budget(&self.conn, project.id, &wf)? {
+                found.insert(project.key, reason);
+            }
+        }
+        Ok(found)
+    }
+
     /// The cards that the workflow of the project can start, also the blocked ones.
     pub fn run_candidates(&self, key: &str) -> Result<Vec<Candidate>, Error> {
         let project = find_project(&self.conn, key)?;

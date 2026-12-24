@@ -273,6 +273,7 @@ impl KartaroApp {
             schedule_form: None,
             costs: Default::default(),
             card_costs: HashMap::new(),
+            alerts: Default::default(),
             failed_runs: None,
             title_input,
             tags_input,

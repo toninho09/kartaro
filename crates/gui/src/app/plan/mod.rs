@@ -19,14 +19,13 @@ use gpui::{AnyElement, Context, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::RunMode;
+use kartaro_core::config::{NotificationKind, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
 use kartaro_core::{Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, plan, run};
 
 use super::KartaroApp;
-use crate::notify;
 use crate::theme;
 use crate::theme::px;
 
@@ -188,15 +187,20 @@ impl KartaroApp {
     pub(in crate::app) fn reload_plans(&mut self) {
         let Some(plans) = self.svc.open_plans().or_log("read.open_plans") else { return };
         let revisions: HashMap<i64, i64> = plans.iter().map(|p| (p.id, p.revision)).collect();
-        if let Some(old) = self.plan_revisions.replace(revisions)
-            && self.config.gui.notifications
-        {
+        if let Some(old) = self.plan_revisions.replace(revisions) {
             for p in plans.iter().filter(|p| p.revision > old.get(&p.id).copied().unwrap_or(0)) {
-                notify::send(
+                self.notify_if(
+                    NotificationKind::PlanReady,
                     format!("The plan for {} is ready", p.project),
                     format!("{} cards to review", p.items.len()),
                 );
             }
+        }
+        let failed = || plans.iter().filter(|p| p.state == PlanState::Failed);
+        let new = self.alerts.failed_plans.update(failed().map(|p| p.id));
+        for p in failed().filter(|p| new.contains(&p.id)) {
+            let title = format!("The planning for {} failed", p.project);
+            self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
         }
         self.plans = plans;
         self.project_plans = match self.scope {

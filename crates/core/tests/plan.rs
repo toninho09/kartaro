@@ -602,3 +602,19 @@ fn plans_and_cards_cannot_wait_in_a_cycle() {
     let new = NewTask { title: "x".into(), waits_on: vec![first, second], ..Default::default() };
     s.create_task(&Actor::Human, "api", new).unwrap();
 }
+
+#[test]
+fn a_plan_is_finished_when_a_card_is_done_and_none_is_open() {
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["a", "b"]);
+    set_status(&mut s, &cards[0].reference, Status::Archived);
+    assert!(s.finished_plans().unwrap().is_empty());
+    set_status(&mut s, &cards[1].reference, Status::Archived);
+    assert!(s.finished_plans().unwrap().is_empty(), "no card is done");
+    set_status(&mut s, &cards[1].reference, Status::Done);
+    let mut plan = FinishedPlan { id, project: "api".into(), goal: "a".into(), cards: 2, archived: false };
+    assert_eq!(s.finished_plans().unwrap(), [plan.clone()]);
+    s.archive_project("api", true).unwrap();
+    plan.archived = true;
+    assert_eq!(s.finished_plans().unwrap(), [plan]);
+}

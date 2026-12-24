@@ -993,3 +993,10 @@
 - **Decision**: The footer of a draft and the top row of the progress page have the same menu with the open plans of the project (P-85). Each click saves at once. A finished plan shows only when it is selected.
 - **Reason**: The human wants to select the plans before and after the approval (2026-12-23).
 - **Consequence**: The menu closes after each click. A selection that makes a cycle shows an error and changes nothing.
+
+## G-154 — The selection of the notifications
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: The page Notifications selects the statuses (`notify_statuses`) and the kinds of the notifications. `waiting_statuses` is only for the Dock badge, the menu bar and the tray icon. New kinds: plan complete, agents with no work, schedule finished, planning failed, budget of the day, usage limit and cards in conflict. All the kinds are on at the start. The file saves the kinds that are off.
+- **Reason**: Request of the human (2026-12-23). The human wants to select the notifications and to follow the work without the board.
+- **Consequence**: An old `config.toml` copies `waiting_statuses` one time. "Plan complete" also shows when the human moves the last card, because it is a milestone. "Agents have no work" waits 30 s, because the dispatcher needs time between two cards. An automatic project makes no sound for a card in Review, also when the notifications are off.

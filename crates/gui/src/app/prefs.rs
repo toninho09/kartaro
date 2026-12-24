@@ -1,7 +1,7 @@
 //! The changes of `config.toml`: zoom, theme, columns, menu bar and shortcuts.
 
 use gpui::{Context, Keystroke, Window};
-use kartaro_core::config::{self, MenuBarFormat, ThemeChoice};
+use kartaro_core::config::{self, MenuBarFormat, NotificationKind, ThemeChoice};
 use kartaro_core::journal;
 use kartaro_core::{Status, db};
 
@@ -98,6 +98,26 @@ impl KartaroApp {
             None => clicked.push(status.index()),
         }
         self.set_waiting_statuses(&clicked, cx);
+    }
+
+    /// Adds or removes `status` from the statuses that send a notification (G-154).
+    pub(super) fn toggle_notify_status(&mut self, status: Status, cx: &mut Context<Self>) {
+        let old = self.config.gui.notify_statuses();
+        let new = Status::ALL.into_iter().filter(|s| old.contains(s) != (*s == status)).collect();
+        self.config.gui.notify_statuses = Some(new);
+        self.save_config(cx);
+        cx.notify();
+    }
+
+    /// Turns one kind of notification on or off (G-154).
+    pub(super) fn set_notification(&mut self, kind: NotificationKind, on: bool, cx: &mut Context<Self>) {
+        let muted = &mut self.config.gui.muted_notifications;
+        muted.retain(|k| *k != kind);
+        if !on {
+            muted.push(kind);
+        }
+        self.save_config(cx);
+        cx.notify();
     }
 
     /// Saves the "My tasks" query in `config.toml` and reloads the board.

@@ -7,7 +7,8 @@ use gpui_component::input::Input;
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config::{
-    self, CODE_FONT_SIZES, GuiConfig, MenuBarFormat, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS, ThemeChoice, ZOOMS,
+    self, CODE_FONT_SIZES, GuiConfig, MenuBarFormat, NotificationKind, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS,
+    ThemeChoice, ZOOMS,
 };
 use kartaro_core::{Status, backup, db};
 
@@ -311,7 +312,7 @@ impl KartaroApp {
                 Some(self.switch_row(
                     "notifications",
                     "Notifications",
-                    "Post a notification when an agent moves a card to a status that waits for you.",
+                    "Turn all the notifications on or off. The groups below select them.",
                     |g| &mut g.notifications,
                     cx,
                 )),
@@ -339,6 +340,20 @@ impl KartaroApp {
             .flatten(),
             cx,
         );
+        let on = self.config.gui.notifications;
+        let mut statuses = h_flex().flex_wrap().gap_1();
+        for (i, status) in Status::ALL.into_iter().enumerate() {
+            let picked = self.config.gui.notify_statuses().contains(&status);
+            statuses = statuses.child(
+                choice(("notify-status", i), status.label(), picked)
+                    .disabled(!on)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_notify_status(status, cx))),
+            );
+        }
+        let help = "An agent moves a card to one of these statuses. Your own moves send nothing.";
+        let cards = rows([setting_block("Cards that move to", Some(help), statuses, cx)], cx);
+        let progress = rows(NotificationKind::PROGRESS.map(|kind| self.notification_row(kind, cx)), cx);
+        let problems = rows(NotificationKind::PROBLEMS.map(|kind| self.notification_row(kind, cx)), cx);
         let menubar = rows(
             [
                 self.switch_row(
@@ -358,6 +373,19 @@ impl KartaroApp {
             [
                 Some(settings_group(IconName::Inbox.into(), "Waiting for me", waiting, cx)),
                 Some(settings_group(IconName::Bell.into(), "Alerts", alerts, cx)),
+                Some(settings_group(Icon::new(gpui_kit_assets::IconName::Kanban), "Notify me about cards", cards, cx)),
+                Some(settings_group(
+                    Icon::new(gpui_kit_assets::IconName::CircleCheck),
+                    "Notify me about progress",
+                    progress,
+                    cx,
+                )),
+                Some(settings_group(
+                    Icon::new(gpui_kit_assets::IconName::TriangleAlert),
+                    "Notify me about problems",
+                    problems,
+                    cx,
+                )),
                 menubar,
             ]
             .into_iter()
@@ -409,6 +437,17 @@ impl KartaroApp {
         let switch = Switch::new(id)
             .checked(on)
             .on_click(cx.listener(move |this, value: &bool, _, cx| this.set_switch(field, *value, cx)));
+        setting_row(label, Some(hint), switch, cx)
+    }
+
+    /// The switch of one kind of notification (G-154).
+    fn notification_row(&self, kind: NotificationKind, cx: &mut Context<Self>) -> AnyElement {
+        let (label, hint) = kind.text();
+        let gui = &self.config.gui;
+        let switch = Switch::new(label)
+            .checked(!gui.muted_notifications.contains(&kind))
+            .disabled(!gui.notifications)
+            .on_click(cx.listener(move |this, on: &bool, _, cx| this.set_notification(kind, *on, cx)));
         setting_row(label, Some(hint), switch, cx)
     }
 

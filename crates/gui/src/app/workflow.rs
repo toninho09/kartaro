@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, SharedString, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::{Config, RunMode};
+use kartaro_core::config::{Config, NotificationKind, RunMode};
 use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
 use kartaro_core::journal::{self, OrLog};
@@ -19,7 +19,7 @@ use kartaro_core::{
 };
 
 use super::{KartaroApp, section_label, tooltip_text};
-use crate::{notify, theme};
+use crate::theme;
 
 /// The shortest time between two steps. It collects the writes that come together.
 const LOOK: Duration = Duration::from_secs(1);
@@ -186,6 +186,9 @@ impl KartaroApp {
                             errors,
                         })) => {
                             let quiet = quiet.unwrap_or_else(|| this.quiet_runs.clone());
+                            if let Some(conflicts) = &conflicts {
+                                this.warn_conflicts(conflicts);
+                            }
                             let conflicts = conflicts.unwrap_or_else(|| this.conflicts.clone());
                             for conversation in &close {
                                 this.close_conversation(conversation, cx);
@@ -264,25 +267,23 @@ impl KartaroApp {
         self.merge_queue = self.svc.merge_queue().or_log("read.merge_queue").unwrap_or_default();
         let Some(runs) = self.svc.board_runs().or_log("read.board_runs") else { return };
         let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
-        if let Some(old) = self.failed_runs.replace(failed)
-            && self.config.gui.notifications
-        {
+        if let Some(old) = self.failed_runs.replace(failed) {
             for run in runs.iter().filter(|r| r.state == RunState::Failed && !old.contains(&r.id)) {
-                notify::send(format!("{} failed on {}", run.choice.agent, run.reference), run.reason.clone());
+                let title = format!("{} failed on {}", run.choice.agent, run.reference);
+                self.notify_if(NotificationKind::AgentFailed, title, run.reason.clone());
             }
         }
+        self.warn_limits(&runs);
         self.board_runs = runs.into_iter().map(|r| (r.task_id, r)).collect();
     }
 
     /// Sends a notification for each run that is quiet now and was not at the last step (P-57).
     fn warn_quiet(&self, quiet: &HashMap<i64, i64>) {
-        if !self.config.gui.notifications {
-            return;
-        }
         for run in self.board_runs.values().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
             if let Some(since) = quiet.get(&run.id) {
                 let title = format!("{} is quiet on {}", run.choice.agent, run.reference);
-                notify::send(title, format!("No activity for {}", age(*since, now())));
+                let body = format!("No activity for {}", age(*since, now()));
+                self.notify_if(NotificationKind::AgentQuiet, title, body);
             }
         }
     }

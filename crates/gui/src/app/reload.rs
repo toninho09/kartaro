@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{Context, Window};
+use kartaro_core::config::NotificationKind;
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{Status, Task, TaskDetail, TaskState, now};
 
@@ -17,6 +18,7 @@ impl KartaroApp {
         let Some(dv) = self.svc.data_version().or_log("read.data_version") else { return };
         if dv == self.data_version {
             self.poll_lease_sound();
+            self.poll_idle();
             return;
         }
         self.data_version = dv;
@@ -30,14 +32,19 @@ impl KartaroApp {
             Ok(Some(events)) => {
                 for ev in &events {
                     self.cursor_seq = self.cursor_seq.max(ev.seq);
-                    if ev.kind == "merge.failed" && self.config.gui.notifications {
+                    if ev.kind == "merge.failed" {
                         if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) {
-                            notify::send(format!("{} did not merge", t.reference), t.title);
+                            let title = format!("{} did not merge", t.reference);
+                            self.notify_if(NotificationKind::MergeFailed, title, t.title);
                         }
                         continue;
                     }
-                    if ev.kind == "plan.merge_failed" && self.config.gui.notifications {
-                        notify::send("A plan did not merge".to_string(), "Open its page to see the reason".to_string());
+                    if ev.kind == "plan.merge_failed" {
+                        self.notify_if(
+                            NotificationKind::MergeFailed,
+                            "A plan did not merge".into(),
+                            "Open its page to see the reason".into(),
+                        );
                         continue;
                     }
                     if ev.kind != "task.moved" {
@@ -48,15 +55,15 @@ impl KartaroApp {
                         human_moved.push(t.reference);
                         continue;
                     }
-                    if !self.config.gui.notifications || !self.config.gui.waiting_statuses.contains(&t.status) {
-                        continue;
-                    }
                     // The reviewer approves this card. `notify_stalled` tells when it needs the human (P-84).
                     let automatic = t.status == Status::Review
                         && !t.human
                         && self.svc.auto_approves(&t.project).or_log("read.workflow").unwrap_or_default();
                     if automatic {
                         human_moved.push(t.reference);
+                        continue;
+                    }
+                    if !self.config.gui.notifies_status(t.status) {
                         continue;
                     }
                     let body = if t.status == Status::AwaitingHuman {
@@ -82,12 +89,11 @@ impl KartaroApp {
     /// Tells the human about the cards of the automatic projects that stopped (P-84).
     fn notify_stalled(&mut self) {
         let Some(cards) = self.svc.stalled_cards().or_log("read.stalled_cards") else { return };
-        if let Some(old) = &self.stalled
-            && self.config.gui.notifications
-        {
+        if let Some(old) = &self.stalled {
             for (id, reason) in cards.iter().filter(|(id, _)| !old.contains(*id)) {
                 if let Some(Some(t)) = self.svc.task_by_id(*id).or_log("read.task") {
-                    notify::send(format!("{} stopped", t.reference), format!("{}: {reason}", t.title));
+                    let title = format!("{} stopped", t.reference);
+                    self.notify_if(NotificationKind::CardStopped, title, format!("{}: {reason}", t.title));
                 }
             }
         }
@@ -247,6 +253,7 @@ impl KartaroApp {
         self.reload_plans();
         self.reload_talks(cx);
         self.reload_schedules();
+        self.check_alerts();
         self.reload_costs();
         self.reload_away();
         self.reload_pending_notes();

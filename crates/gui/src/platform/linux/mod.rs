@@ -30,7 +30,7 @@ pub(crate) const CTRL_SHIFT_CLIPBOARD: bool = true;
 pub(crate) const OPEN_FOLDER: &str = "Open folder";
 /// The help of "Statuses that wait for you".
 pub(crate) const WAITING_HELP: &str =
-    "The notifications use this list. The sidebar count and the feed count the open questions.";
+    "The tray icon uses this list. The sidebar count and the feed count the open questions.";
 /// `true` when the menu bar item has text counters.
 pub(crate) const HAS_MENU_BAR: bool = false;
 /// `true` when the icon of the app can show a count.

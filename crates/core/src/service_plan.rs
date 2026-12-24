@@ -3,8 +3,8 @@
 use super::*;
 use crate::filter::open_plan_sql;
 use crate::plan::{
-    Draft, Plan, PlanContext, PlanItem, PlanProgress, PlanState, PlanWait, check_draft, check_items, check_summary,
-    match_items,
+    Draft, FinishedPlan, Plan, PlanContext, PlanItem, PlanProgress, PlanState, PlanWait, check_draft, check_items,
+    check_summary, match_items,
 };
 
 /// The plans that the plan `l` waits for: `14:1 15:0`. 1 = the plan is not finished (P-85).
@@ -308,6 +308,27 @@ impl Service {
             "l.id > ?1 AND l.state IN ('planning','ready','failed') AND p.archived = 0 ORDER BY l.id DESC",
             0,
         )
+    }
+
+    /// The approved plans with all their cards finished, oldest first (G-154). A plan needs a card in
+    /// `done`: a plan with only archived cards is not complete.
+    pub fn finished_plans(&self) -> Result<Vec<FinishedPlan>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT l.id, p.key, l.goal, count(*), l.archived_at IS NOT NULL OR p.archived \
+             FROM plans l JOIN projects p ON p.id = l.project_id JOIN tasks t ON t.plan_id = l.id \
+             WHERE l.state = 'approved' GROUP BY l.id \
+             HAVING sum(t.status NOT IN ('done', 'archived')) = 0 AND sum(t.status = 'done') > 0 ORDER BY l.id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(FinishedPlan {
+                id: r.get(0)?,
+                project: r.get(1)?,
+                goal: r.get(2)?,
+                cards: r.get(3)?,
+                archived: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The plans of a project with their cards, newest first (P-38). A discarded plan is not in the

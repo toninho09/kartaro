@@ -4,6 +4,7 @@ mod actions;
 mod activity;
 mod agent_picker;
 mod agents;
+mod alerts;
 // platform-check: allow. Only the menu of the macOS item opens this window.
 #[cfg(target_os = "macos")]
 pub(crate) mod answer_window;
@@ -310,6 +311,8 @@ pub struct KartaroApp {
     costs: costs::CostsView,
     /// The use of the agents of each card, by task ID.
     card_costs: HashMap<i64, kartaro_core::Spent>,
+    /// What the notifications know from the last reads (G-154).
+    alerts: alerts::Alerts,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
     title_input: Entity<InputState>,

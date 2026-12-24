@@ -322,6 +322,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-151 | 2026-12-23 | Accepted | The tab "Plans" has a search of the plans of the project, also the archived ones. |
 | G-152 | 2026-12-23 | Accepted | "New project" asks how the agents work, with no first value. The page Workflow has the same choice. |
 | G-153 | 2026-12-23 | Accepted | The menu "Waits for" on the page of a plan selects the plans that must finish first. |
+| G-154 | 2026-12-23 | Accepted | The user selects the notifications by status and by kind; seven new kinds. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
