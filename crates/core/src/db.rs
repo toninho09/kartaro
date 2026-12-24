@@ -613,6 +613,52 @@ CREATE INDEX plan_deps_waits_on ON plan_deps(waits_on_id);
     r#"
 ALTER TABLE agent_sessions ADD COLUMN title TEXT NOT NULL DEFAULT '';
 "#,
+    // 54: the git server of a project (P-90), the issues of the cards (P-91) and the pull requests (P-92).
+    // A row of `requests` has a card or a plan. `problems` has the open problems, and `handled` the ones
+    // that an agent got. `synced` = the local target has the merge.
+    r#"
+ALTER TABLE projects ADD COLUMN forge TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE issue_links (
+    task_id    INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    host       TEXT NOT NULL,
+    path       TEXT NOT NULL COLLATE NOCASE,
+    number     INTEGER NOT NULL,
+    url        TEXT NOT NULL,
+    UNIQUE (project_id, host, path, number)
+);
+CREATE TABLE requests (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id    INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    task_id       INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    plan_id       INTEGER REFERENCES plans(id) ON DELETE CASCADE,
+    host          TEXT NOT NULL,
+    path          TEXT NOT NULL,
+    number        INTEGER NOT NULL,
+    url           TEXT NOT NULL,
+    branch        TEXT NOT NULL,
+    remote        TEXT NOT NULL,
+    remote_branch TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    pushed        TEXT NOT NULL,
+    squash        INTEGER NOT NULL,
+    state         TEXT NOT NULL DEFAULT 'open',
+    ci            TEXT NOT NULL DEFAULT 'unknown',
+    review        TEXT NOT NULL DEFAULT 'unknown',
+    conflict      INTEGER NOT NULL DEFAULT 0,
+    problems      TEXT NOT NULL DEFAULT '',
+    handled       TEXT NOT NULL DEFAULT '',
+    synced        INTEGER NOT NULL DEFAULT 0,
+    error         TEXT NOT NULL DEFAULT '',
+    fails         INTEGER NOT NULL DEFAULT 0,
+    next_check_at INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,
+    CHECK ((task_id IS NULL) <> (plan_id IS NULL))
+);
+CREATE INDEX requests_task ON requests(task_id, id);
+CREATE INDEX requests_plan ON requests(plan_id, id);
+ALTER TABLE merges ADD COLUMN on_server INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The version of the schema that this program writes.

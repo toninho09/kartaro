@@ -1066,3 +1066,24 @@
 - **Decision**: Each control that deletes saved data opens a question with "Cancel" and "Delete", "Remove", "Discard" or "Restore". The question tells what goes away. It opens over the open dialog, and that dialog keeps its fields.
 - **Reason**: Decision of the human (2026-12-24). Some controls deleted with one click, for example an attachment, a note, a saved filter or a prompt. Other controls used a second click on the same button.
 - **Consequence**: `ask_delete` in `crates/gui/src/app/dialogs.rs` is the only question for a delete. The delete of a project still asks for its key (G-93), and "Archive" of a plan or a column keeps its own dialog. A control that Undo reverts ("Remove tag"), or that changes only a field that is not saved, does not ask. `Enter` deletes nothing.
+
+## G-163 — The page Git server
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The project settings have a page for the server, the test of the connection and the merge options.
+- **Reason**: P-90 to P-93 need settings for each project.
+- **Consequence**: The page shows the options of a request only when the project uses requests.
+
+## G-164 — The dialog of a pull request
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: "Approve" opens a dialog with the title and the text before the push. The card has a mark with the number and the state.
+- **Reason**: People out of the board see the text, so the human reads it first.
+- **Consequence**: The dialog is different from the merge dialog, which stays for the local merge.
+
+## G-165 — The dialog Import issues
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: A list with filters and pages. An issue with a card shows the card and cannot be selected. A project with no known git server does not show "Import issues…".
+- **Reason**: A large project has too many issues to import all. The integration is optional (request of the human).
+- **Consequence**: The dialog reads the server only when it is open.

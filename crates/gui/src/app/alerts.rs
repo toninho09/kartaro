@@ -24,6 +24,8 @@ pub(super) struct Alerts {
     budgets: Seen<String>,
     limits: Seen<String>,
     conflicts: Seen<(String, String)>,
+    /// The ID of a pull request and its problems (P-93).
+    pub(super) requests: Seen<(i64, String)>,
     idle: Idle,
 }
 

@@ -89,7 +89,14 @@ impl Service {
         let spent = self.run_spent(task.id)?;
         let total_spent = self.card_spent(task.id)?;
         let conversation = self.last_session(crate::SessionOwner::Task(task.id))?;
+        let issue = self.issue_link(task.id)?;
+        let mut request = self.request(crate::RequestOf::Card(task.id))?;
+        if let (None, Some(plan)) = (&request, &plan) {
+            request = self.request(crate::RequestOf::Plan(plan.id))?;
+        }
         Ok(TaskDetail {
+            issue,
+            request,
             task,
             comment_list,
             blocks,

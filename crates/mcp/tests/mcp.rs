@@ -1359,3 +1359,58 @@ async fn a_conversation_has_the_question_tools() {
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_task_shows_the_issue_and_the_pull_request() {
+    use kartaro_core::forge::{Delivery, ForgeKind, ForgeSettings, Issue};
+    let db = temp_db("pull-request");
+    let repo = db.with_file_name("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    let concurrency = kartaro_core::Concurrency::Worktree;
+    svc.set_workflow(&Actor::Human, "api", Workflow { work, concurrency, ..Default::default() }).unwrap();
+    let forge = ForgeSettings {
+        kind: Some(ForgeKind::GitLab),
+        host: "git.acme.com".into(),
+        path: "group/api".into(),
+        delivery: Delivery::Request,
+        ..Default::default()
+    };
+    svc.set_forge(&Actor::Human, "api", forge.clone()).unwrap();
+    let issue = Issue { number: 7, title: "Fix".into(), url: "https://x/issues/7".into(), ..Default::default() };
+    let card = svc.import_issue(&Actor::Human, "api", &forge, &issue).unwrap().task;
+
+    let to = |status| TaskUpdate { status: Some(status), ..Default::default() };
+    svc.update_task(&Actor::Human, "api#1", to(Status::Todo)).unwrap();
+    let home = db.parent().unwrap().to_path_buf();
+    let program = kartaro_core::platform::posix_program("true");
+    let mut d = kartaro_core::dispatch::Dispatcher::new(home, program, true, None);
+    let run = d.tick(&mut svc, &kartaro_core::config::Config::default()).started.remove(0).0;
+    let folder = PathBuf::from(run.folder.unwrap());
+    git(&folder, &["-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "--allow-empty", "-m", "two"]);
+    svc.update_task(&Actor::Human, "api#1", to(Status::Review)).unwrap();
+    svc.settle_runs(|_| false).unwrap();
+    let opened = kartaro_core::request::Opened { number: 5, url: "https://x/5".into(), pushed: "a".repeat(40) };
+    let of = kartaro_core::RequestOf::Card(card.id);
+    assert!(svc.save_request(&Actor::Agent("x".into()), of, "main", false, &opened).is_err());
+    svc.save_request(&Actor::Human, of, "main", false, &opened).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("author", "1"));
+    let client = info.serve(b).await.unwrap();
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e && out.contains("\nissue: https://x/issues/7\n"), "{out}");
+    assert!(out.contains("\npull request: https://x/5 (open). The human pushes: do not push."), "{out}");
+    assert_eq!(data["task"]["issue"], "https://x/issues/7");
+    assert_eq!(
+        (&data["task"]["pull_request"]["url"], &data["task"]["pull_request"]["state"]),
+        (&json!("https://x/5"), &json!("open"))
+    );
+}

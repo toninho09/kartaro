@@ -403,6 +403,12 @@ pub struct TaskDetail {
     pub subtasks: Vec<Task>,
     /// The runs of the workflow, newest first (P-32).
     pub runs: Vec<crate::Run>,
+    /// The issue that made the task (P-91).
+    #[serde(skip)]
+    pub issue: Option<crate::IssueLink>,
+    /// The last pull request of the task, or of its plan (P-92).
+    #[serde(skip)]
+    pub request: Option<crate::CardRequest>,
     /// The plan that made the task (P-37).
     pub plan: Option<crate::plan::PlanContext>,
     /// The time and the tokens of each run, by the ID of the run (P-40).

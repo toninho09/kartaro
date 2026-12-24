@@ -103,6 +103,34 @@ A card in `review` with a branch of the workflow can merge when a human approves
 | An agent reverts | `agents cannot revert a card` |
 | The merge is not the last merge any more | `the last merge of <id> changed; try again` |
 
+### Pull request or merge request (P-92, P-93)
+
+A project can merge on its git server ([rule 26](projects.md#26-git-server-of-a-project)). `crates/core/src/service_request.rs` has the rules, `request.rs` the push, and `dispatch/requests.rs` the follow-up.
+
+- Only the human opens a request and pushes, also in an automatic project. No MCP tool does it. The local merge, the merge queue and the automatic approval of code are off in this project. The card waits in `review`.
+- The check command runs on the merged code first. The human can push after a failed check.
+- The push never uses force. A message of the server, for example about the branch name, shows in full.
+- Kartaro looks for an open request of the branch before it makes a new one. Thus a second try after a crash makes no duplicate.
+- The text has the description of the card and `Closes #<n>` for each issue. It has no comment and no work log.
+- After the request opens, the card stays in `review` or goes to `done`, as the project selects. The cards that wait for it start only after the merge.
+- A plan with one agent has one request for all its cards.
+- When the card comes back to `review` with new commits, the human pushes again to the same request.
+
+A process looks at the open requests each 60 s, and less often after an error (at most 15 minutes).
+
+| The server tells | Kartaro |
+|---|---|
+| Merged | Fetches the target, moves the local branch only with a fast-forward, saves the merge and moves the card to `done`. |
+| Merged, but the local target has other commits | The card goes to `done`. The local branch does not change, and the next cards wait: `merge <target> from the server first`. |
+| Closed with no merge | Marks the card. The human decides. |
+| The CI failed, a person asks for changes, or there is a conflict | Marks the card. The human sends it to the agent, or Kartaro does it when the project selects "Send to the agent". Each problem goes one time. |
+
+- The comment for the agent has the open review comments with their files and lines, the failed jobs and the end of their logs. When Kartaro sends it by itself, it has only the comments of the people who can push. The text tells that it is external content.
+- This automatic move does not start the run limits and the budget of the card again.
+- Before the agent works again, Kartaro brings the commits that other people pushed to the branch, with a fast-forward.
+- On GitLab, an open thread of a member with the role Developer or higher is a request for changes.
+- A merge on the server cannot revert in Kartaro. The error has the link of the request.
+
 ## 21. Plan with an agent
 
 A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/core/src/service_plan.rs` has the rules.

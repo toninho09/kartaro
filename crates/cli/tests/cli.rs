@@ -694,3 +694,48 @@ fn project_link_uses_the_current_folder() {
     home.ok_in(&folder, &["add", "Card"]);
     assert!(home.ok_in(&folder, &["list"]).contains("api#1"));
 }
+
+/// macOS takes the PATH from the login shell, so the false `glab` works only on Linux.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_git_server_and_its_issues() {
+    let home = Home::new("forge");
+    home.ok(&["project", "add", "api", "--no-link"]);
+    assert_eq!(home.ok(&["project", "forge", "api"]), "kind not set  host:not set  path:not set");
+    assert!(home.error(&["issues", "list", "-p", "api"]).contains("select GitHub or GitLab"));
+    assert!(home.error(&["project", "forge", "api", "--kind", "svn"]).contains("use github or gitlab"));
+
+    let program = home.dir.join("glab");
+    let script = r#"#!/bin/sh
+case "$4" in
+  user) echo '{"username":"ana"}';;
+  projects/g%2Fp) echo '{"path_with_namespace":"g/p","default_branch":"main","permissions":{"project_access":{"access_level":20}}}';;
+  */issues/7) echo '{"iid":7,"title":"Fix login","web_url":"https://x/7","labels":["bug"]}';;
+  */issues/8) printf '{"iid":8,"title":"Long","web_url":"https://x/8","description":"%070000d"}' 0;;
+  */issues\?*) printf '['; i=1; while [ $i -lt 50 ]; do printf '{"iid":%d,"title":"T"},' $i; i=$((i+1)); done; echo '{"iid":50,"title":"T","labels":["bug"]}]';;
+esac
+"#;
+    std::fs::write(&program, script).unwrap();
+    kartaro_core::platform::make_executable(&program).unwrap();
+    let path = format!("{}:{}", home.dir.display(), std::env::var("PATH").unwrap());
+    let run = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+        let out = command.args(args).env("KARTARO_HOME", &home.dir).env("PATH", &path).output().unwrap();
+        assert!(out.status.success(), "kartaro {args:?} failed: {}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    let set = ["project", "forge", "api", "--kind", "gitlab", "--host", "git.acme.com:8443", "--path", "g/p"];
+    assert_eq!(run(&set), "GitLab  host:git.acme.com:8443  path:g/p");
+    let args = ["--delivery", "request", "--on-open", "done", "--on-problem", "agent", "--branch", "f/{number}"];
+    let out = run(&[&["project", "forge", "api", "--test"], args.as_slice()].concat());
+    assert!(out.contains("merges with MRs  on-open:done  on-problem:agent  branch:f/{number}"), "{out}");
+    assert!(out.ends_with("connected as ana to g/p  default branch:main  cannot push"), "{out}");
+    let args = ["--delivery", "local", "--on-open", "review", "--on-problem", "ask"];
+    assert!(!run(&[&["project", "forge", "api"], args.as_slice()].concat()).contains("merges with"));
+
+    assert_eq!(run(&["issues", "import", "7", "-p", "api"]), "api#1 [backlog] Fix login  tags:bug");
+    assert!(run(&["issues", "import", "8", "-p", "api"]).ends_with("(the text is cut)"));
+    let list = run(&["issues", "list", "-p", "api"]);
+    assert!(list.contains("#7 T  -> api#1") && list.contains("#50 T  [bug]"), "{list}");
+    run(&["request-exec", "api"]);
+}

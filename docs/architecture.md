@@ -35,6 +35,8 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/merge_check.rs` | The check of the merged code before a merge (P-42). |
 | `crates/core/src/usage.rs` | The tokens and the cost from the files of the CLIs (P-40). |
 | `crates/core/src/service_queue.rs`, `dispatch/merges.rs` | The merge queue and its process (P-67). |
+| `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`, and the import of issues (P-90, P-91). |
+| `crates/core/src/request.rs`, `service_request.rs`, `dispatch/requests.rs` | The pull requests: the push, the rules and the follow-up (P-92, P-93). |
 | `crates/core/src/service_digest.rs` | What happened while the human was away (P-68). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
 | `crates/core/src/revert.rs` | The git revert of a merge of a card. |

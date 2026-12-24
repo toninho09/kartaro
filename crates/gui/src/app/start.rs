@@ -262,6 +262,12 @@ impl KartaroApp {
             agent_approvals: HashMap::new(),
             merge_form: None,
             revert_form: None,
+            request_form: None,
+            issues_form: None,
+            server_form: settings::ServerForm::new(window, cx),
+            request_projects: HashMap::new(),
+            requests: HashMap::new(),
+            sending_requests: HashSet::new(),
             reverting: HashSet::new(),
             revertable: false,
             queue_form: None,
@@ -475,11 +481,12 @@ impl KartaroApp {
                     this.settings_page = settings::SettingsPage::Log;
                     this.open_settings(window, cx);
                 }
-                "workflow" | "budget" => {
+                "workflow" | "budget" | "git-server" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_project_settings(&key, window, cx);
                         this.settings_page = match target.as_str() {
                             "budget" => settings::SettingsPage::Budget,
+                            "git-server" => settings::SettingsPage::Server,
                             _ => settings::SettingsPage::Workflow,
                         };
                     }
@@ -487,6 +494,17 @@ impl KartaroApp {
                 "plan" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_plan_goal(&key, window, cx);
+                    }
+                }
+                "issues" => {
+                    if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
+                        this.open_issues(&key, window, cx);
+                    }
+                }
+                // The pull request of the first card in review that has a branch.
+                "request" => {
+                    if let Some(id) = this.review_branches.keys().min().copied() {
+                        this.open_request(kartaro_core::RequestOf::Card(id), window, cx);
                     }
                 }
                 "schedules" => this.show_schedules(cx),

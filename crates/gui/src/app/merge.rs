@@ -18,7 +18,7 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::{
-    Actor, CardBranch, CheckCommand, Concurrency, MergeOrder, RuleKind, Service, Status, TaskUpdate, db,
+    Actor, CardBranch, CheckCommand, Concurrency, MergeOrder, RequestOf, RuleKind, Service, Status, TaskUpdate, db,
 };
 
 use super::dialogs::{DialogSpec, PendingDiscard};
@@ -168,6 +168,9 @@ impl KartaroApp {
 
     pub(super) fn open_merge(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
+        if self.request_name(&task.project).is_some() {
+            return self.open_request(RequestOf::Card(task.id), window, cx);
+        }
         let Some(card) =
             self.svc.review_branches().or_log("read.review_branches").and_then(|mut list| list.remove(&task.id))
         else {
@@ -185,6 +188,10 @@ impl KartaroApp {
 
     /// Opens the dialog for the branch of a plan whose cards are all finished (P-73).
     pub(super) fn open_plan_merge(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.svc.plan(id).map(|p| p.project).unwrap_or_default();
+        if self.request_name(&project).is_some() {
+            return self.open_request(RequestOf::Plan(id), window, cx);
+        }
         let plan = match self.svc.plan(id).and_then(|plan| Ok((plan, self.svc.can_merge_plan(id)?))) {
             Ok(found) => found,
             Err(e) => return self.error(e.to_string(), cx),

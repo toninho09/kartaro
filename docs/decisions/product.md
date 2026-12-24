@@ -583,3 +583,31 @@
 - **Decision**: The human can talk with an agent in a project with no card. The agent works through ACP in the repository folder and gets only the message of the human. A checkbox for each new conversation also sends the instructions and the memory of the project, and it is off at the start. The conversation stays until the human deletes it, and its cost stays after that. The end of an answer sends a notification, but does not count in "Waiting for me". A message to an ended conversation continues it.
 - **Reason**: Request of the human (2026-12-24), who selected these rules. A question about the code does not need a card.
 - **Consequence**: The row in `agent_sessions` is the conversation, with the kind `chat` and a title. There is no new table. An agent with no ACP uses "Run agent" in a terminal. Without the checkbox, the agent does not know the instructions and the memory of the project. The text goes one time, before the first message, because the conversation of the agent keeps it. The cost has the source "Conversations". The budget of the day counts it and does not stop it.
+
+## P-90 — The git server of a project
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: A project can use GitHub or GitLab, also on the server of a company. Kartaro calls `gh api` and `glab api` and saves no token.
+- **Reason**: Request of the human (2026-12-24). The CLI already has SSO, the keychain, the proxy and the certificates of a company.
+- **Consequence**: The user installs and logs in to the CLI. A GitLab in a subfolder of a URL does not work.
+
+## P-91 — Cards from issues
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The human selects the issues to import. Each makes a card in Backlog, one time. The card is a copy with no synchronization.
+- **Reason**: Decision of the human (2026-12-24).
+- **Consequence**: The text of an issue is external, so the card tells the agent not to follow orders in it that are not about the task. The server closes the issue with the merge.
+
+## P-92 — Pull requests and merge requests
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes P-34, P-67, P-77 and P-84)
+- **Decision**: A project can merge on its git server. Only the human opens the request and pushes, also in an automatic project and also for new commits. The project selects if the card stays in Review (default) or goes to Done when the request opens.
+- **Reason**: Decision of the human (2026-12-24). In a company, the main branch is protected.
+- **Consequence**: The local merge, the merge queue and the revert are not for these cards. The cards that wait start only after the real merge.
+
+## P-93 — Follow-up of a request
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: Kartaro reads the state of the open requests. A merge moves the card to Done. For a failed CI, a request for changes or a conflict, the project selects: show it and wait (default), or send the card to the agent.
+- **Reason**: Decision of the human (2026-12-24).
+- **Consequence**: With no human, the agent gets only the comments of people who can push, because a comment can try to give orders. Each problem goes one time, and the limits of the card stay.

@@ -85,3 +85,20 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - **To review**: the cards in `review` that an agent moved there.
 - **Cost**: the conversations that started in the range.
 - The moves of the human are not in the digest. The GUI selects the range: an absence is 30 minutes or more.
+
+## 26. Git server of a project
+
+`crates/core/src/forge.rs` talks with GitHub and GitLab, also on the server of a company (P-90). `service_forge.rs` has the rules.
+
+- Kartaro calls `gh api` or `glab api`. The CLI has the login, so Kartaro saves no token. `glab` gets the host in `GITLAB_HOST`, because its option `--hostname` refuses a port.
+- Only the human changes the settings: `projects.forge`. The host and the path come from the git remote when they are empty. The kind is known for `github.com` and `gitlab.com`; for another host the human selects it.
+- The host of the API can be different from the host of SSH, and it can have a port. The path can have subgroups. A GitLab in a subfolder of a URL does not work.
+- The branch on the server has a template with `{number}` and an optional `{key}`, for example `feature/{key}-{number}`.
+- A change between the local merge and the requests clears the merge queue and the automatic approvals of the project.
+
+**Issues** (P-91). The human selects open issues and Kartaro makes one card for each, in `backlog`.
+
+- The card has the title, the link, the text and the labels as tags. A text that is too long is cut, and the human sees it.
+- The text of an issue comes from other people. The card tells the agent that it is external content.
+- The card is a copy. A later change of the issue does not change it. The same issue cannot make two cards in a project.
+- Kartaro does not close the issue. The server does it when the request merges into the default branch.

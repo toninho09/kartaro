@@ -306,6 +306,8 @@ impl KartaroApp {
         self.group_edit = None;
         self.merge_form = None;
         self.revert_form = None;
+        self.request_form = None;
+        self.issues_form = None;
         self.queue_form = None;
         self.goal_form = None;
         self.schedule_form = None;
@@ -679,6 +681,7 @@ impl KartaroApp {
         self.refresh_command_inputs(window, cx);
         self.refresh_workflow_inputs(window, cx);
         self.refresh_memory_inputs(window, cx);
+        self.refresh_server_inputs(window, cx);
         if let Some(name) = self.edited_project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }

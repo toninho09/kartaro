@@ -9,6 +9,7 @@ use rusqlite::Connection;
 
 use crate::config::{self, Config, RUN_AGENTS};
 use crate::connect::{self, ConnectState};
+use crate::forge::{Client, ForgeSettings};
 use crate::{RuleKind, StorageUse, Workflow, backup, db, platform, session, worktree};
 
 /// The oldest git that can merge a card, and the oldest one for the changes since the last round
@@ -182,7 +183,37 @@ fn agents(path: &str, list: &mut Vec<Finding>) {
     }
 }
 
+/// The CLI and the login for each git server that a project uses (P-90).
+fn git_servers(conn: &Connection, path: &str, list: &mut Vec<Finding>) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("SELECT DISTINCT forge FROM projects WHERE archived = 0 AND forge <> '{}'")?;
+    let rows: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let mut seen = std::collections::BTreeSet::new();
+    for forge in rows.iter().filter_map(|text| serde_json::from_str::<ForgeSettings>(text).ok()) {
+        let Some(kind) = forge.kind.filter(|_| !forge.host.is_empty()) else { continue };
+        if !seen.insert(forge.host.clone()) {
+            continue;
+        }
+        let name = format!("git server {}", forge.host);
+        list.push(match connect::find_on_path(kind.bin(), path) {
+            None => found(
+                Level::Error,
+                &name,
+                format!("{} is not installed", kind.bin()),
+                &format!("install {}", kind.bin()),
+            ),
+            Some(program) => match Client::with_program(&forge, program).and_then(|c| c.test()) {
+                Ok(c) => found(Level::Ok, &name, format!("connected as {}", c.user), ""),
+                Err(e) => {
+                    found(Level::Error, &name, e.to_string(), "test the connection in the settings of the project")
+                }
+            },
+        });
+    }
+    Ok(())
+}
+
 fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Finding>) -> rusqlite::Result<()> {
+    git_servers(conn, path, list)?;
     let mut stmt = conn.prepare("SELECT id, key, workflow FROM projects WHERE archived = 0 ORDER BY key")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
     for row in rows {
@@ -369,6 +400,35 @@ mod tests {
         assert!(get(&list, "backup").detail.contains("5 days old"));
         assert_eq!(get(&list, "storage").level, Level::Warn);
         assert_eq!([Level::Ok, Level::Warn, Level::Error].map(Level::as_str), ["ok", "warn", "error"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn it_connects_to_the_git_servers() {
+        use crate::forge::ForgeKind;
+        let dir = home("server");
+        let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+        for (key, host) in [("a", "git.acme.com"), ("b", "git.acme.com"), ("c", "other.com")] {
+            s.create_project(key, key).unwrap();
+            let kind = Some(ForgeKind::GitLab);
+            let forge = ForgeSettings { kind, host: host.into(), path: "g/p".into(), ..Default::default() };
+            s.set_forge(&Actor::Human, key, forge).unwrap();
+        }
+        let list = run(&dir, "");
+        assert_eq!(list.iter().filter(|f| f.name.starts_with("git server")).count(), 2, "{list:?}");
+        assert_eq!(get(&list, "git server other.com").detail, "glab is not installed");
+
+        let program = dir.join("glab");
+        let script = "#!/bin/sh\n[ \"$GITLAB_HOST\" = git.acme.com ] || exit 1\necho '{\"username\":\"ana\"}'\n";
+        // A child writes the file. A fork of another test could keep a file of this process open, and then
+        // the script does not start ("Text file busy").
+        std::fs::write(dir.join("text"), script).unwrap();
+        assert!(Command::new("cp").arg(dir.join("text")).arg(&program).status().unwrap().success());
+        platform::make_executable(&program).unwrap();
+        let list = run(&dir, &dir.display().to_string());
+        assert_eq!(get(&list, "git server git.acme.com").detail, "connected as ana");
+        assert_eq!(get(&list, "git server other.com").level, Level::Error);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

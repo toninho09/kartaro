@@ -27,6 +27,7 @@ mod exec;
 mod logs;
 mod merges;
 mod process;
+mod requests;
 
 pub use acp::{continue_chat, exec_talk, start_chat, start_talk};
 pub use exec::{exec, exec_schedule, stop_grace};
@@ -37,6 +38,8 @@ use merges::{approve_cards, merge_stem, next_merge, next_plan_merge};
 pub(crate) use process::alive;
 use process::{lock_file, pid_file};
 pub use process::{quiet_runs, stop_orphan, stop_schedule_orphan};
+use requests::request_stem;
+pub use requests::{exec_requests, look_at_request, update_from_server};
 
 /// The time between two looks at the old entries of `git stash`.
 const STASH_INTERVAL: Duration = Duration::from_secs(3600);
@@ -115,6 +118,7 @@ impl Dispatcher {
                 tick.check("approvals", &project.key, approve_cards(svc, &project.key));
             }
             tick.check("merge queue", &project.key, self.start_merges(svc, &project.key));
+            tick.check("pull requests", &project.key, self.start_requests(svc, &project.key));
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
             tick.check("project", &project.key, result);
         }
@@ -129,6 +133,15 @@ impl Dispatcher {
         }
         let args = ["merge-exec".to_string(), key.to_string()];
         self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot start the merge queue: {e}")))
+    }
+
+    /// Starts the process that looks at the pull requests, when one is due (P-93).
+    fn start_requests(&self, svc: &Service, key: &str) -> Result<(), Error> {
+        if svc.due_requests(key)?.is_empty() || alive(&runs_dir(&self.home), &request_stem(key)) {
+            return Ok(());
+        }
+        let args = ["request-exec".to_string(), key.to_string()];
+        self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot look at the pull requests: {e}")))
     }
 
     /// Starts the schedules and the cards of one project that are ready.

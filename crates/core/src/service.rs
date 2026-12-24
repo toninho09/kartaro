@@ -49,6 +49,8 @@ mod service_comment;
 mod service_digest;
 #[path = "service_event.rs"]
 mod service_event;
+#[path = "service_forge.rs"]
+mod service_forge;
 #[path = "service_memory.rs"]
 mod service_memory;
 #[path = "service_merge.rs"]
@@ -61,6 +63,8 @@ mod service_project;
 mod service_question;
 #[path = "service_queue.rs"]
 mod service_queue;
+#[path = "service_request.rs"]
+mod service_request;
 #[path = "service_revert.rs"]
 mod service_revert;
 #[path = "service_schedule.rs"]
@@ -80,6 +84,7 @@ use service_code::*;
 use service_comment::*;
 pub use service_digest::{Digest, DigestItem};
 use service_event::*;
+pub use service_forge::{ImportedIssue, IssueLink};
 pub use service_memory::{
     MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE, Note, ReviewHistory, ReviewNote, answer_note,
     memory_text, review_note,
@@ -87,6 +92,7 @@ pub use service_memory::{
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
+pub use service_request::{CardRequest, RequestOf, RequestStart};
 pub use service_revert::CardRevert;
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_workflow::limit_text;

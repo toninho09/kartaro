@@ -387,6 +387,7 @@ impl KartaroApp {
             .child(self.attachments_section(&d.attachments, cx))
             .child(self.properties_section(&d.task, properties.into_any_element(), cx))
             .children(self.queue_section(d.task.id, cx))
+            .children(self.request_section(d.task.id, d.plan.as_ref().map(|p| p.id), cx))
             .children(self.runs_section(&d, cx))
             .children(self.conversation_section(&d, cx))
             .child(
@@ -510,7 +511,7 @@ impl KartaroApp {
         if review {
             let approve_ref = t.reference.clone();
             let changes_ref = t.reference.clone();
-            let branch = self.review_branches.contains_key(&t.id);
+            let approve = self.approve_label(&t.project, t.id);
             actions = actions
                 .child(
                     Button::new("request-changes-task")
@@ -526,7 +527,7 @@ impl KartaroApp {
                 .child(
                     Button::new("approve-task")
                         .icon(IconName::Check)
-                        .label(if branch { "Approve and merge…" } else { "Approve" })
+                        .label(approve)
                         .primary()
                         .small()
                         .tooltip("Shift+A")

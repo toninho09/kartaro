@@ -79,6 +79,19 @@ pub fn run(r: &Request, stop: &dyn Fn() -> bool, allowed: impl Fn() -> Result<()
     Err(Error::Invalid(format!("{} changed during the check; try again", r.target)))
 }
 
+/// Runs the check on the merge of the branch and its target, and changes no branch. It is for a merge on
+/// the server (P-92). `None`: the human stopped the check.
+pub fn only_check(r: &Request, stop: &dyn Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
+    let passed = || CheckOutcome { name: "check", passed: true, exit: Some(0), ..Default::default() };
+    let Some((command, limit)) = &r.check else { return Ok(Some(passed())) };
+    let mut lock = Lock::take(&r.home, &r.reference)?;
+    let p = merge::prepare(&r.repo, &r.card.branch, &r.target, r.kind, &r.message)?;
+    if p.done() || r.force || (p.same_code && r.passed.as_ref() == Some(&p.merged.branch_commit)) {
+        return Ok(Some(passed()));
+    }
+    lock.check(r, &p.merged.commit, command, *limit, stop)
+}
+
 /// The worktree that the check can use: it is at the branch of the card and has no changes.
 pub fn usable(card: &CardBranch) -> Option<&Path> {
     let folder = card.folder.as_deref().filter(|f| f.is_dir())?;

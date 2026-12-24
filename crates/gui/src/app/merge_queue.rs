@@ -84,6 +84,7 @@ impl KartaroApp {
     pub(super) fn can_queue_selection(&self) -> bool {
         self.columns[Status::Review.index()]
             .iter()
+            .filter(|t| self.request_name(&t.project).is_none())
             .any(|t| self.selection.contains(&t.id) && self.review_branches.contains_key(&t.id))
     }
 

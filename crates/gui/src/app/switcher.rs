@@ -376,6 +376,11 @@ fn project_menu(
         let id = this.projects.iter().find(|p| p.key == key).map(|p| p.id);
         this.open_board_window(Place { project: id, view: "board".into() }, window, cx)
     });
+    // Only a project with a git server has issues (G-165).
+    if app.upgrade().is_some_and(|a| a.read(cx).has_git_server(&key)) {
+        let issues = project_action(&app, &key, |this, key, window, cx| this.open_issues(key, window, cx));
+        menu = menu.item(PopupMenuItem::new("Import issues…").on_click(issues));
+    }
     menu = menu
         .item(PopupMenuItem::new("Open in new window").on_click(new_window))
         .item(PopupMenuItem::new("Settings…").on_click(settings))

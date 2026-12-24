@@ -153,6 +153,9 @@ pub fn shown_run(d: &TaskDetail) -> Option<&Run> {
 }
 
 /// The task line, the description and the comments.
+/// What an agent must know about a pull request (P-92).
+pub const REQUEST: &str = "The human pushes: do not push.";
+
 pub fn task_detail(d: &TaskDetail) -> String {
     let now = now();
     let mut s = task_line(&d.task);
@@ -166,6 +169,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
         if !run.reason.is_empty() {
             let _ = write!(s, " ({})", run.reason);
         }
+    }
+    if let Some(i) = &d.issue {
+        let _ = write!(s, "\nissue: {}", i.url);
+    }
+    if let Some(r) = &d.request {
+        let _ = write!(s, "\npull request: {} ({}). {REQUEST}", r.url, r.text());
     }
     if let Some(p) = &d.plan {
         let _ = write!(s, "\nplan {} · task {} of {}. {PLAN_CONTEXT}", p.id, p.position, p.total);

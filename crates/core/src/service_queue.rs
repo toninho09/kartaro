@@ -124,6 +124,7 @@ impl Service {
         }
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
+        service_merge::need_local(&tx, task.project_id)?;
         service_merge::check_merge(&tx, &task)?;
         if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
             return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));

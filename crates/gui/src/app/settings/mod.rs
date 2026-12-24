@@ -1,6 +1,6 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `budget`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
+//! `agents`, `budget`, `server` (Git server), `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
 mod budget;
@@ -10,6 +10,7 @@ mod log;
 mod memory;
 mod project;
 mod prompts;
+mod server;
 mod storage;
 mod workflow;
 mod workflow_flow;
@@ -22,6 +23,7 @@ use kartaro_core::journal::OrLog;
 
 pub(in crate::app) use agents::{AgentRow, CommandInputs};
 pub(in crate::app) use log::LogView;
+pub(in crate::app) use server::ServerForm;
 pub(in crate::app) use storage::StorageView;
 pub(in crate::app) use workflow::WorkflowForm;
 
@@ -49,6 +51,7 @@ pub(in crate::app) enum SettingsPage {
     Project,
     Workflow,
     Budget,
+    Server,
     Memory,
     Columns,
     Archived,
@@ -69,6 +72,7 @@ impl SettingsPage {
             Self::Project => "Project",
             Self::Workflow => "Workflow",
             Self::Budget => "Budget",
+            Self::Server => "Git server",
             Self::Memory => "Memory",
             Self::Columns => "Columns",
             Self::Archived => "Archived projects",
@@ -89,6 +93,7 @@ impl SettingsPage {
             Self::Project => IconName::Folder.into(),
             Self::Workflow => Icon::new(gpui_kit_assets::IconName::Workflow),
             Self::Budget => Icon::new(gpui_kit_assets::IconName::Wallet),
+            Self::Server => Icon::new(gpui_kit_assets::IconName::Server),
             Self::Memory => Icon::new(gpui_kit_assets::IconName::BookOpen),
             Self::Columns => Icon::new(gpui_kit_assets::IconName::Kanban),
             Self::Archived => Icon::new(gpui_kit_assets::IconName::Archive),
@@ -98,11 +103,11 @@ impl SettingsPage {
 
 impl KartaroApp {
     /// The pages of Settings now. Archived projects needs an archived project. The settings dialog of a
-    /// project has only its five pages (G-102, G-159).
+    /// project has only its six pages (G-102, G-159, G-163).
     pub(in crate::app) fn settings_pages(&self) -> Vec<SettingsPage> {
         use SettingsPage::*;
         if self.project_edit_key.is_some() {
-            return vec![Project, Workflow, Budget, Memory, Columns];
+            return vec![Project, Workflow, Budget, Server, Memory, Columns];
         }
         let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Log, Sidebar];
         if !self.archived_projects.is_empty() {
@@ -127,6 +132,7 @@ impl KartaroApp {
             SettingsPage::Project => self.render_project_page(cx),
             SettingsPage::Workflow => self.render_workflow_page(cx),
             SettingsPage::Budget => self.render_budget_page(cx),
+            SettingsPage::Server => self.render_server_page(cx),
             SettingsPage::Memory => self.render_memory_page(cx),
             SettingsPage::Columns => self.render_columns_page(cx),
             SettingsPage::Archived => self.render_archived_page(cx),

@@ -243,6 +243,16 @@ A workflow starts an agent when a card moves. You write the cards and approve th
    Settings → Agents → "Defaults" has the agent, the model and the effort for the plans, the workflows and "Run agent" when you select nothing else.
 7. When you approve a card with a branch, select the target and the type of merge. To merge many cards, select them and click "Merge": Kartaro merges them one after the other. With a conflict, nothing changes, and you can send the card back to the agent.
 
+To merge with a pull request (GitHub) or a merge request (GitLab), also on the server of your company:
+
+1. Install `gh` or `glab` and log in: `gh auth login --hostname <host>` or `glab auth login --hostname <host>`.
+2. Open the project settings → "Git server". Select the kind, write the host and the path, then click "Save and test the connection".
+3. In "Approved code", select "Pull or merge request".
+4. Approve a card: Kartaro shows the title and the text, then pushes the branch and opens the request. Only you push.
+5. When the CI fails or a person asks for changes, click "Send to agent" in the card. When the agent is ready, click "Push changes…". After the merge on the server, the card goes to Done.
+
+To make cards from issues, right click the project → "Import issues…".
+
 To change the text that the agents get, for all the projects, open Settings → Prompts.
 
 To give instructions for one project, write them in Settings → Project → "Instructions" and click "Save". The default prompts for new work, changes, reviews and plans include them. A prompt that you changed before gets them only when you add `{project_instructions}` to it.

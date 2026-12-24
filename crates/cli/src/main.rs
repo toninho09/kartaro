@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use kartaro_core::config::ThemeChoice;
+use kartaro_core::forge::{Delivery, ForgeKind, ForgeSettings, OnOpen, OnProblem};
 use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
@@ -31,9 +32,10 @@ macro_rules! out {
 }
 
 mod args;
+mod forge;
 mod watch;
 
-use args::{Cli, Cmd, DevCmd, OnOff, ProjectCmd};
+use args::{Cli, Cmd, DevCmd, IssuesCmd, OnOff, ProjectCmd};
 use watch::watch;
 
 fn main() -> Result<()> {
@@ -249,6 +251,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
         Cmd::MergeExec { key } => dispatch::exec_merges(svc, &db::home_dir(), &key)?,
+        Cmd::RequestExec { key } => dispatch::exec_requests(svc, &db::home_dir(), &key)?,
         Cmd::AcpExec { id } => dispatch::exec_talk(svc, &db::home_dir(), id)?,
         Cmd::ScheduleExec { id } => dispatch::exec_schedule(svc, &db::home_dir(), id)?,
         Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
@@ -282,6 +285,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 out!("  {}  {}{cost}", q.label(), q.text());
             }
         }
+        Cmd::Issues { command } => forge::issues(command, svc)?,
         Cmd::Move { id, status, comment } => {
             let up = TaskUpdate { status: Some(Status::parse(&status)?), comment, ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
@@ -381,6 +385,30 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             let setup = autonomy_setup(mode, &svc.workflow(&key)?.work.choice)?;
             svc.set_autonomy(&Actor::Human, &key, &setup)?;
             out!("ok");
+        }
+        ProjectCmd::Forge { key, kind, host, path, delivery, on_open, on_problem, branch, test } => {
+            let change = |s: &mut ForgeSettings| {
+                s.host = host.clone().unwrap_or(std::mem::take(&mut s.host));
+                s.path = path.clone().unwrap_or(std::mem::take(&mut s.path));
+                s.kind = kind.or(s.kind).or_else(|| ForgeKind::of_host(&s.host));
+                s.branch_template = branch.clone().unwrap_or(std::mem::take(&mut s.branch_template));
+                match delivery.as_deref() {
+                    Some("request") => s.delivery = Delivery::Request,
+                    Some(_) => s.delivery = Delivery::Local,
+                    None => {}
+                }
+                match on_open.as_deref() {
+                    Some("done") => s.on_open = OnOpen::Done,
+                    Some(_) => s.on_open = OnOpen::Review,
+                    None => {}
+                }
+                match on_problem.as_deref() {
+                    Some("agent") => s.on_problem = OnProblem::Agent,
+                    Some(_) => s.on_problem = OnProblem::Ask,
+                    None => {}
+                }
+            };
+            forge::settings(svc, &key, change, test)?
         }
         ProjectCmd::Link { key, remote } => {
             // The current folder is the repo folder only when the link uses its identity (A-21).

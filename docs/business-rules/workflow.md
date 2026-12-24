@@ -34,6 +34,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - A card with its own branch goes in the merge queue (rule 20). A card with no branch, or in a plan with one agent, goes to `done`.
 - The approval is for the last commit of the last code round. Newer code does not merge, and the card stays in `review` with the reason.
 - Only an approval from after the option was turned on counts. Kartaro uses it one time: a card that the human takes out of the queue does not come back. When the human turns the option off, the approvals of the reviewer that did not merge yet leave the merge queue and wait for the human, also when the option comes back. The approvals of the human stay in the queue, and a merge that stopped keeps its reason.
+- In a project that merges on its git server, the approval does not push. The card waits in `review` for the human (P-92).
 - A conflict or a failed check sends the card to `todo`. This move is not a move by the human, so the limits of the card do not start again.
 - When the review rounds are used, the card stays in `review` for the human.
 - `stalled_cards` gives the cards that need the human: the reviewer still asks for changes, the run failed, or the card is at its run limit or budget.

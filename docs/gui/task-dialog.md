@@ -77,6 +77,18 @@ Git runs on a background thread. The base branch is in Settings of the project �
 - The task dialog shows the same text with "Remove from queue".
 - A notification tells when a card did not merge.
 
+## Pull request dialog (P-92, G-164)
+
+`crates/gui/src/app/request.rs`. In a project that merges on its git server, "Approve" of a card with a branch is "Approve and open PR…" (GitHub) or "Approve and open MR…" (GitLab). After the request opens, it is "Push changes…".
+
+- The branch on the server, the target, and the summary of the changes or the conflict.
+- "Title", "Text", "Draft" and, on GitLab, "Squash the commits". The text starts with the template of the repository, the description of the card and `Closes #<n>`.
+- A warning when the target is not the default branch: the issue can stay open.
+- After a failed check: the end of the output and "Push anyway".
+- The card shows an icon with `#12` or `!12`. It is orange when there is a problem. The tooltip has the state.
+- The task dialog has the section "Pull request" or "Merge request": the state, "Send to agent" when there is a new problem, "Refresh" and "Open in the browser".
+- The page of a plan with one agent opens the same dialog.
+
 ## Revert dialog (P-77)
 
 `crates/gui/src/app/revert.rs`. "Revert…" of a card in `done` opens a dialog. Edited fields of the task dialog ask "Discard changes?" first.

@@ -455,6 +455,13 @@ pub struct TaskFull {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "WorkflowOut")]
     pub workflow: Option<WorkflowOut>,
+    /// The URL of the issue that made the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub issue: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "RequestOut")]
+    pub pull_request: Option<RequestOut>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "PlanContextOut")]
     pub plan: Option<PlanContextOut>,
@@ -482,6 +489,15 @@ pub struct TaskFull {
     pub log: Vec<LogOut>,
 }
 
+/// The pull request or the merge request of a task.
+#[derive(Serialize, JsonSchema)]
+pub struct RequestOut {
+    pub url: String,
+    /// For example `CI failed, changes requested`.
+    pub state: String,
+    pub message: String,
+}
+
 impl From<&TaskDetail> for TaskFull {
     fn from(d: &TaskDetail) -> Self {
         let blocks = d.blocks.iter();
@@ -497,6 +513,12 @@ impl From<&TaskDetail> for TaskFull {
                 agent: run.choice.agent.clone(),
                 state: run.state.as_str().into(),
                 reason: filled(&run.reason),
+            }),
+            issue: d.issue.as_ref().map(|i| i.url.clone()),
+            pull_request: d.request.as_ref().map(|r| RequestOut {
+                url: r.url.clone(),
+                state: r.text(),
+                message: format::REQUEST.into(),
             }),
             plan: d.plan.as_ref().map(|p| {
                 let (goal, goal_cut) = format::goal_start(&p.goal);

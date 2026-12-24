@@ -85,6 +85,8 @@ pub fn unmerged(repo: &Path, name: &str, merge: Option<&CardMerge>, base: &str) 
         Some(m) if is_ancestor(repo, &m.commit, &base) => None,
         // The commit left its target: the user changed the history, so the merge tells nothing.
         Some(m) if is_ancestor(repo, &m.commit, &format!("refs/heads/{}", m.target)) => Some(m.target.clone()),
+        // The server merged it, and the local branch does not have it yet (P-93).
+        Some(m) if m.on_server => Some(format!("{} from the server", m.target)),
         _ => tip.map(|_| branch),
     }
 }

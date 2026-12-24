@@ -113,6 +113,7 @@ pub enum NotificationKind {
     DayBudget,
     UsageLimit,
     CardConflict,
+    RequestProblem,
 }
 
 impl NotificationKind {
@@ -121,7 +122,7 @@ impl NotificationKind {
         [Self::PlanReady, Self::PlanComplete, Self::AgentsIdle, Self::ScheduleDone, Self::ConversationWaiting];
 
     /// The kinds that tell about a problem, in the order of Settings.
-    pub const PROBLEMS: [Self; 9] = [
+    pub const PROBLEMS: [Self; 10] = [
         Self::CardStopped,
         Self::AgentFailed,
         Self::AgentQuiet,
@@ -131,6 +132,7 @@ impl NotificationKind {
         Self::DayBudget,
         Self::UsageLimit,
         Self::CardConflict,
+        Self::RequestProblem,
     ];
 
     /// The label and the hint of the switch in Settings.
@@ -154,6 +156,9 @@ impl NotificationKind {
                 ("Usage limit", "An agent CLI is at its usage limit. The text gives the time of the restart.")
             }
             Self::CardConflict => ("Cards in conflict", "Two open cards change the same files."),
+            Self::RequestProblem => {
+                ("Pull request needs you", "The CI failed, a person asks for changes, or the server closed it.")
+            }
         }
     }
 }

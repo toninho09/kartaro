@@ -17,6 +17,9 @@ Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is
 | `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. Without `remote`, the link also saves the folder of the repo for "Run agent" (A-21). |
 | `kartaro project check <key> <command> [--timeout <s>]` | Set the check command of a project (P-29). An agent move to `review` must pass it. An empty command removes the check. `--timeout`: 1 to 3600 seconds, default 300. |
 | `kartaro project setup <key> <command> [--timeout <s>]` | Set the command that prepares each new worktree (P-64). An empty command removes it. `--timeout`: 1 to 3600 seconds, default 600. |
+| `kartaro project forge <key> [options]` | Show or change the git server of a project (P-90). `--kind github\|gitlab`, `--host <host[:port]>`, `--path <group/repo>`, `--delivery local\|request`, `--on-open review\|done`, `--on-problem ask\|agent`, `--branch <template>`. `--test` connects to the server. |
+| `kartaro issues list [text] [-p <key>] [--label <l>] [--assignee <user>] [--milestone <m>] [--page <n>]` | List the open issues of the git server. An issue with a card shows the card (P-91). |
+| `kartaro issues import <numbers> [-p <key>]` | Make a card in `backlog` from each issue. |
 | `kartaro project list` | List projects, open counts, the autonomy when it is not `off`, the check command, the setup command and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`archived`. |
 | `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |

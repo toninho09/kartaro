@@ -48,6 +48,10 @@ fn check_revert(conn: &Connection, reference: &str) -> Result<(Task, CardRevert)
     let Some((merge_id, branch, target, commit, new_commit, revert_commit)) = row else {
         return Err(Error::Invalid(format!("Kartaro did not merge {}", task.reference)));
     };
+    if let Some(url) = service_request::server_merge(conn, merge_id)? {
+        let text = format!("the server merged {}; revert it there: {url}", task.reference);
+        return Err(Error::Invalid(text));
+    }
     if !new_commit {
         return Err(Error::Invalid(format!("the merge of {} has no commit to revert", task.reference)));
     }

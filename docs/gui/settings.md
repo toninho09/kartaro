@@ -51,12 +51,17 @@ Sidebar "Settings" or the palette command "Settings" opens it (G-94). The dialog
   - **Repositories**: the linked repositories and "Link repository folder…".
   - **Archive and delete**: "Archive" (the project leaves the project switcher and the lists; the tasks stay) and "Delete project…", which opens the delete dialog of G-93 (type the key to confirm; the tasks go away too).
 - **Budget** (project settings, G-124, `settings/budget.rs`): the cost and the tokens of a card and of a day (P-55), and the time of an agent (P-57). Type a value, then press `Enter` or leave the field: dollars with cents (`0.25` or `0,25`), tokens (`250k`, `1.5M`) and minutes. An empty field is no limit.
+- **Git server** (project settings, G-163, `settings/server.rs`): the kind (GitHub or GitLab), the host and the path of the repository, with "Save and test the connection". "Approved code" selects "Local merge" or "Pull or merge request". With a request: the column of the card after it opens, what happens with a problem, the git remote, the name of the branch on the server, and the options draft, squash and delete the branch. See [rule 26](../business-rules/projects.md#26-git-server-of-a-project).
 - **Memory** (project settings, P-43): the suggestions of the agents with "Accept", "Edit" and "Discard", and the notes of the project. "Discard" and "Delete" ask first (G-162). See [rule 22](../business-rules/projects.md#22-memory-of-a-project).
 - **Workflow** (project settings, G-103, G-105): the rules that start agents when cards move ([rule 19](../business-rules/workflow.md#19-workflow)). See [Workflow](agents.md#workflow).
 - **Columns** (project settings): one checkbox for each of the 7 statuses and up/down arrows for the visible columns. A checked column is visible; the list order is the board order. A board keeps at least one visible column: the checkbox of the last visible column is disabled. A hidden column shows as a thin strip on the board (G-30). Each change saves `[gui.columns]` in `config.toml` for the project. The full default order removes the project key.
 - **Archived projects** (when a project is archived): each line shows the name and an "Unarchive" button.
 
 ![Settings](../images/settings-light.png)
+
+### Import issues (G-165)
+
+`crates/gui/src/app/issues.rs`. "Import issues…" is in the menu of a project and in the palette, only when Kartaro knows the git server of the project: from its settings, or from a remote on `github.com` or `gitlab.com`. The dialog lists the open issues of the git server, page by page, with the filters "Search", "Label", "Assignee" and "Milestone". A click on an issue shows its text. An issue that has a card shows the ID of the card. "Import" makes the cards in Backlog (P-91).
 
 ### New project
 

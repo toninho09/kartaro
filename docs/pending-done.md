@@ -128,3 +128,4 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - Selection of the notifications and seven new kinds (2026-12-23, G-154): `crates/gui/src/app/alerts.rs`, Settings → Notifications.
 - Guide "Getting started" (2026-12-23, G-155): the agent, the project and the first plan, in `crates/gui/src/app/guide.rs`.
 - The project in the center of the GUI (2026-12-24, G-159): the project switcher, "All projects" and the views of one project, in `crates/gui/src/app/switcher.rs`.
+- Issues and pull requests of GitHub and GitLab (2026-12-24, P-90 to P-93, G-163 to G-165): `forge.rs`, `request.rs`, `service_request.rs`, migration 54.

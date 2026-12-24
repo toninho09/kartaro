@@ -55,6 +55,8 @@ pub(crate) enum Cmd {
     NewSchedule,
     /// The tab "Costs" of the current project (P-52).
     Costs,
+    /// The dialog "Import issues" of the current project (P-91).
+    Issues,
     NewCard,
     Release,
     ToggleHuman,
@@ -92,6 +94,7 @@ impl Cmd {
             Cmd::Plans => gpui_kit_assets::IconName::ListOrdered.into(),
             Cmd::Chats => gpui_kit_assets::IconName::MessageSquare.into(),
             Cmd::Schedules | Cmd::NewSchedule => IconName::Calendar.into(),
+            Cmd::Issues => gpui_kit_assets::IconName::Download.into(),
             Cmd::Costs => gpui_kit_assets::IconName::Coins.into(),
             Cmd::Plan => gpui_kit_assets::IconName::ListOrdered.into(),
             Cmd::NewCard => IconName::Plus.into(),
@@ -135,6 +138,8 @@ pub(super) struct PaletteState {
     pub selected: usize,
     /// The reference and the title of the cards that match the text.
     cards: Vec<(String, String)>,
+    /// The current project has a git server with issues (G-165).
+    issues: bool,
     scroll: ScrollHandle,
     _sub: Subscription,
 }
@@ -212,6 +217,11 @@ impl KartaroApp {
             Cmd::Costs => {
                 self.hide_terminal(cx);
                 self.show_costs(cx);
+            }
+            Cmd::Issues => {
+                if let Some(key) = self.project().map(|p| p.key.clone()) {
+                    self.open_issues(&key, window, cx);
+                }
             }
             Cmd::NewSchedule => self.open_schedule(None, None, window, cx),
             Cmd::NewCard => self.open_new_card(Status::Todo, None, window, cx),
@@ -339,6 +349,9 @@ impl KartaroApp {
             project.push((format!("New conversation in {}", p.name), Cmd::Chats));
             project.push((format!("Schedules of {}", p.name), Cmd::Schedules));
             project.push((format!("Costs of {}", p.name), Cmd::Costs));
+            if self.palette.as_ref().is_some_and(|palette| palette.issues) {
+                project.push((format!("Import issues in {}", p.name), Cmd::Issues));
+            }
             project.push((format!("New schedule in {}", p.name), Cmd::NewSchedule));
             project.push((format!("Settings of {}", p.name), Cmd::ProjectSettings));
             let state = if p.agents_can_finish { "on" } else { "off" };
@@ -445,8 +458,15 @@ impl KartaroApp {
             }
             _ => {}
         });
-        self.palette =
-            Some(PaletteState { input, selected: 0, cards: Vec::new(), scroll: ScrollHandle::new(), _sub: sub });
+        let issues = self.project().is_some_and(|p| self.has_git_server(&p.key));
+        self.palette = Some(PaletteState {
+            input,
+            selected: 0,
+            cards: Vec::new(),
+            issues,
+            scroll: ScrollHandle::new(),
+            _sub: sub,
+        });
         cx.notify();
     }
 

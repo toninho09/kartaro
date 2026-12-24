@@ -12,6 +12,7 @@ pub mod diff;
 pub mod dispatch;
 pub mod doctor;
 pub mod filter;
+pub mod forge;
 pub mod gui_client;
 pub mod journal;
 pub mod merge;
@@ -23,6 +24,7 @@ pub mod platform;
 pub mod prompts;
 mod quota;
 pub mod repo;
+pub mod request;
 pub mod revert;
 pub mod run;
 pub mod schedule;
@@ -39,10 +41,10 @@ pub use plan::{
 };
 pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
 pub use service::{
-    AcpRequest, AcpRequestKind, CardBranch, CardMerge, CardRevert, CheckCommand, Cleanup, Digest, DigestItem,
-    LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE, MergeOrder, Note, OldBranch,
-    QueuedMerge, ReviewHistory, ReviewNote, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text,
-    review_note,
+    AcpRequest, AcpRequestKind, CardBranch, CardMerge, CardRequest, CardRevert, CheckCommand, Cleanup, Digest,
+    DigestItem, ImportedIssue, IssueLink, LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE,
+    MergeOrder, Note, OldBranch, QueuedMerge, RequestOf, RequestStart, ReviewHistory, ReviewNote, Service, StorageUse,
+    TalkAnswer, TalkQuestion, answer_note, memory_text, review_note,
 };
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};

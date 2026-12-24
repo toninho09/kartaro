@@ -112,6 +112,7 @@ impl Service {
         let project = find_project(&self.conn, key)?.id;
         let valid = self.agent_approvals()?;
         let mut branches = self.review_branches()?;
+        let on_server = service_merge::need_local(&self.conn, project).is_err();
         let mut stmt = self.conn.prepare_cached(
             "SELECT r.id, r.task_id, r.agent FROM runs r JOIN tasks t ON t.id = r.task_id \
              WHERE t.project_id = ?1 AND r.auto_approve = 1 AND NOT EXISTS (SELECT 1 FROM runs x \
@@ -126,6 +127,10 @@ impl Service {
             let task = load_task(&self.conn, task_id)?;
             let commit = self.round_commit("t.id = ?1", task_id)?;
             let (reference, title, branch) = (task.reference, task.title, branches.remove(&task_id));
+            // Only the human pushes (P-92): the card waits in review.
+            if on_server && branch.is_some() {
+                continue;
+            }
             found.push(AutoApproval { run_id, reference, title, agent, branch, commit });
         }
         Ok(found)
@@ -162,11 +167,15 @@ impl Service {
         if !self.workflow(key)?.auto_approve {
             return Ok(Vec::new());
         }
+        let project = find_project(&self.conn, key)?.id;
+        if service_merge::need_local(&self.conn, project).is_err() {
+            return Ok(Vec::new());
+        }
         let ids: Vec<i64> = column(
             &self.conn,
             "SELECT l.id FROM plans l WHERE l.project_id = ?1 AND l.auto_merge <> '' AND l.archived_at IS NULL \
              AND NOT EXISTS (SELECT 1 FROM plan_merges q WHERE q.plan_id = l.id) ORDER BY l.id",
-            find_project(&self.conn, key)?.id,
+            project,
         )?;
         let mut found = Vec::new();
         for id in ids {

@@ -24,6 +24,7 @@ mod floating;
 mod guide;
 mod header;
 mod inbox;
+mod issues;
 mod memory;
 mod merge;
 mod merge_queue;
@@ -34,6 +35,7 @@ mod projects;
 pub(crate) mod question;
 pub(crate) mod quick_add;
 mod reload;
+mod request;
 mod revert;
 mod review;
 mod schedules;
@@ -293,6 +295,15 @@ pub struct KartaroApp {
     agent_approvals: HashMap<i64, String>,
     merge_form: Option<merge::MergeForm>,
     revert_form: Option<revert::RevertForm>,
+    request_form: Option<request::RequestForm>,
+    issues_form: Option<issues::IssuesForm>,
+    server_form: settings::ServerForm,
+    /// The projects that merge on their git server, with "PR" or "MR" (P-92).
+    request_projects: HashMap<String, &'static str>,
+    /// The last pull request of each card and plan.
+    requests: HashMap<kartaro_core::RequestOf, kartaro_core::CardRequest>,
+    /// The requests whose problems go to the agent now.
+    sending_requests: HashSet<i64>,
     /// The cards with a revert in progress. A dialog that closed does not stop the revert.
     reverting: HashSet<String>,
     /// The card of the task dialog can be reverted. A load or a reload of the card reads it.

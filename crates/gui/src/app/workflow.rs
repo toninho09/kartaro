@@ -273,6 +273,7 @@ impl KartaroApp {
         self.review_branches = self.svc.review_branches().or_log("read.review_branches").unwrap_or_default();
         self.agent_approvals = self.svc.agent_approvals().or_log("read.agent_approvals").unwrap_or_default();
         self.merge_queue = self.svc.merge_queue().or_log("read.merge_queue").unwrap_or_default();
+        self.reload_requests();
         let Some(runs) = self.svc.board_runs().or_log("read.board_runs") else { return };
         let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
         if let Some(old) = self.failed_runs.replace(failed) {
