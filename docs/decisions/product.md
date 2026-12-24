@@ -492,7 +492,7 @@
 
 ## P-77 — Revert of a merged card
 
-- **Date**: 2026-12-23 · **Status**: Accepted
+- **Date**: 2026-12-23 · **Status**: Changed by P-87
 - **Decision**: A human can revert the last merge of a card in `done`. Kartaro adds one revert commit to the target branch, renames the old branch `kartaro/<key>-<n>` to `kartaro/<key>-<n>-reverted-<first 7 characters of the merge commit>`, and moves the card to `backlog` with an optional reason as a comment. Only cards that Kartaro merged with a new commit can revert. Merges saved before migration 48 cannot revert. The project check command does not run on a revert. Only the last merge is reverted. The dialog warns about older merges and lists the cards that wait on the card; those cards do not change. The revert never rewrites history and never pushes. Only the GUI does a revert; there is no MCP tool, CLI command or batch revert. The order is the git revert commit, the rename of the old branch, then the database. Each step can run again after a crash.
 - **Reason**: Decision of the human (2026-12-23). A card moved out of Done kept its code in the target branch. The old branch must get another name because git sees it as merged, and a new merge of it brings no code.
 - **Consequence**: The target branch gets one more commit. A dependent card waits again after the revert. Undo, drag and "Move to…" still change only the status. The card goes to Backlog, so no agent starts.
@@ -559,3 +559,10 @@
 - **Decision**: Copilot CLI (`copilot`) and Junie (`junie`) are agents of Kartaro. The headless command of Copilot CLI is `copilot --allow-tool=kartaro -p {prompt}`: it permits only the tools of Kartaro. Kartaro selects the ID of a conversation of Copilot CLI. Junie selects its own, so Kartaro looks for it in `sessions/index.jsonl`. Junie has no `mcp add` command, so Kartaro writes its config file.
 - **Reason**: Request of the human (2026-12-23), who selected the headless command. A headless run cannot ask, so Copilot CLI refuses each tool without a rule. Without the rule, the agent cannot use the board. More permissions are a decision of the user, as in P-78.
 - **Consequence**: With the default command, a headless run of Copilot CLI cannot change files or run shell commands. `--brave` of Junie works only in a terminal, so "Skip permissions" does not change its headless runs: they use the settings of Junie. A usage limit of these CLIs is not known, so the run fails. The user must trust a repository in Junie one time, else its agent cannot send the code.
+
+## P-87 — No revert for a merge with many cards
+
+- **Date**: 2026-12-23 · **Status**: Accepted
+- **Decision**: When the merge of a card also has other cards of its plan (P-73), Kartaro refuses the revert. This changes P-77.
+- **Reason**: Decision of the human (2026-12-23). The cards have one merge commit. The revert of one card removed the code of all the cards, but the other cards stayed in `done`.
+- **Consequence**: The human reverts such a merge with git and moves the cards by hand. A plan whose merge has only one card can still revert.

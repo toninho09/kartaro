@@ -79,6 +79,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 **Automatic merge of a plan** (P-84). The table `plan_merges` has the plans that wait. The same process merges them, after the cards.
 
 - A plan with one agent merges when all its cards are finished and Kartaro approved one of them.
+- The archive of a plan (P-82) stops its automatic merge. It does not come back with the plan: the human merges the branch.
 - A conflict or a failed check adds a card to the plan. After 3 such cards, the merge stops and the page of the plan shows the reason. A new card of the human starts the count again.
 - Another error, for example a commit after the last review, stops the merge. The human can merge the plan or add a card.
 
@@ -98,6 +99,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 | The card has no merge | `Kartaro did not merge <id>` |
 | The last merge has `new_commit = 0` | `the merge of <id> has no commit to revert` |
 | The last merge is reverted | `<id> is already reverted` |
+| The merge also has other cards of its plan (P-73, P-87) | `the merge of <id> also has other cards of its plan; revert it with git` |
 | An agent reverts | `agents cannot revert a card` |
 | The merge is not the last merge any more | `the last merge of <id> changed; try again` |
 

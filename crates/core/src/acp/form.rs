@@ -59,18 +59,23 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().trim().to_string()
 }
 
+/// The label of a value with no title. The value can be a number.
+fn value_label(value: &Value) -> String {
+    if value.is_string() { text(value) } else { value.to_string() }
+}
+
 /// The options of a field, with their descriptions.
 fn options(schema: &Value) -> Vec<(QuestionOption, Value)> {
     let titled = schema["oneOf"].as_array().or(schema["anyOf"].as_array());
     if let Some(list) = titled {
         let option = |o: &Value| {
             let value = o["const"].clone();
-            let label = Some(text(&o["title"])).filter(|t| !t.is_empty()).unwrap_or_else(|| text(&value));
+            let label = Some(text(&o["title"])).filter(|t| !t.is_empty()).unwrap_or_else(|| value_label(&value));
             (QuestionOption { label, description: text(&o["description"]) }, value)
         };
         return list.iter().map(option).collect();
     }
-    let plain = |v: &Value| (QuestionOption { label: text(v), description: String::new() }, v.clone());
+    let plain = |v: &Value| (QuestionOption { label: value_label(v), description: String::new() }, v.clone());
     schema["enum"].as_array().map(|list| list.iter().map(plain).collect()).unwrap_or_default()
 }
 
@@ -181,8 +186,13 @@ pub(super) fn chosen(params: &Value, answers: &[Answer]) -> Option<String> {
 }
 
 /// `true` for the permission to call the question tools of Kartaro. The human sees the question itself.
+/// The agent writes the input, so a call that says that it runs a command or changes a file does not get this permission.
 pub(super) fn own_tool(params: &Value) -> bool {
-    params["toolCall"]["rawInput"]["ServerName"] == SERVER
+    let call = &params["toolCall"];
+    let input = &call["rawInput"];
+    let acts = matches!(call["kind"].as_str(), Some("execute" | "edit" | "delete" | "move" | "fetch"))
+        || ["command", "CommandLine"].iter().any(|key| !input[*key].is_null());
+    input["ServerName"] == SERVER && !acts
 }
 
 #[cfg(test)]
@@ -225,12 +235,31 @@ mod tests {
     }
 
     #[test]
+    fn a_number_with_no_title_is_its_own_label() {
+        let params = json!({"message": "a", "requestedSchema": {"properties": {
+            "n": {"type": "array", "items": {"anyOf": [{"const": 1}, {"const": 2}]}}}}});
+        let (ask, form) = read(&params).unwrap();
+        assert_eq!(ask.questions[0].options[1].label, "2");
+        assert_eq!(form.result(&[answer(&["2"], None)])["content"], json!({"n": [2]}));
+    }
+
+    #[test]
     fn a_form_that_kartaro_cannot_show_is_an_error() {
         let fields = |f: Value| read(&json!({"message": "a", "requestedSchema": {"properties": f}}));
         assert!(fields(json!({"n": {"type": "integer"}})).unwrap_err().contains("type integer"));
         assert!(fields(json!({"n": {"type": "array"}})).is_err());
         assert!(fields(json!({})).is_err());
         assert!(read(&json!({"mode": "url", "url": "x"})).is_err());
+    }
+
+    #[test]
+    fn only_a_question_tool_is_an_own_tool() {
+        let own = |call: Value| own_tool(&json!({"toolCall": call}));
+        assert!(own(json!({"rawInput": {"ServerName": SERVER}})));
+        assert!(own(json!({"kind": "other", "rawInput": {"ServerName": SERVER}})));
+        assert!(!own(json!({"rawInput": {"ServerName": "other"}})));
+        assert!(!own(json!({"kind": "execute", "rawInput": {"ServerName": SERVER}})));
+        assert!(!own(json!({"rawInput": {"ServerName": SERVER, "CommandLine": "ls"}})));
     }
 
     #[test]

@@ -28,7 +28,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 - A card with its own branch goes in the merge queue (rule 20). A card with no branch, or in a plan with one agent, goes to `done`.
 - The approval is for the last commit of the last code round. Newer code does not merge, and the card stays in `review` with the reason.
-- Only an approval from after the option was turned on counts. Kartaro uses it one time: a card that the human takes out of the queue does not come back.
+- Only an approval from after the option was turned on counts. Kartaro uses it one time: a card that the human takes out of the queue does not come back. When the human turns the option off, the approvals of the reviewer that did not merge yet leave the merge queue and wait for the human, also when the option comes back. The approvals of the human stay in the queue, and a merge that stopped keeps its reason.
 - A conflict or a failed check sends the card to `todo`. This move is not a move by the human, so the limits of the card do not start again.
 - When the review rounds are used, the card stays in `review` for the human.
 - `stalled_cards` gives the cards that need the human: the reviewer still asks for changes, the run failed, or the card is at its run limit or budget.
@@ -60,7 +60,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | The project is at its WIP limit (`work` and `changes`) | `WIP limit (<doing>/<limit>)` |
 | Worktrees: the code of a dependency is not in the base branch | `merge <branch> first` |
 | Worktrees: the base branch was deleted | `the base branch <name> does not exist` |
-| One agent does the plan, and another card of the plan has a run (P-72) | `waits for <id>: one agent does the plan` |
+| One agent does the plan, and another card of the plan has a run (P-72) | `waits for <id>: one agent does the plan`. A run in the queue of a card that waits on other cards does not hold the plan. |
 | One agent does the plan, and the run of another card failed in `doing` (P-72) | `waits for <id>: its agent failed` |
 | Worktrees: a dependency is in the base branch and not in the branch of the plan (P-73) | `merge <base> into <branch> first` |
 | The conversation to continue is open (P-61) | `waits for the terminal of claude to close` |

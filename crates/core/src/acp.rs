@@ -446,7 +446,7 @@ impl<'a> Talk<'a> {
             return self.save_question(id, &question, Asked::Choice(params.clone()));
         }
         let once = || params["options"].as_array()?.iter().find(|o| o["kind"] == "allow_once")?["optionId"].as_str();
-        if (self.skip || form::own_tool(params))
+        if (self.skip || self.asks == Asks::Server && form::own_tool(params))
             && let Some(option) = once()
         {
             return self.permit(id, option);

@@ -445,7 +445,9 @@ fn delete_old_branch(svc: &mut Service, old: &OldBranch) -> Result<(), Error> {
     if merge::open_in(&repo, &old.branch).is_some() {
         return Ok(());
     }
-    if !merge::delete_branch(&repo, &old.branch, &old.commit) {
+    // The cards of a plan can have one branch, so an earlier card can delete it.
+    let exists = merge::branch_commit(&repo, &old.branch).is_some();
+    if exists && !merge::delete_branch(&repo, &old.branch, &old.commit) {
         // For example, the branch has a new commit.
         journal::warn("branch.delete", &old.project, format!("{} stays", old.branch));
     }

@@ -284,6 +284,9 @@ fn a_plan_merges_when_its_last_card_is_done() {
     assert_eq!(git(&b.repo, &["log", "-1", "--format=%s"]), format!("goal (plan {id})"));
     let p = progress(&b);
     assert!(p.merge.is_none() && p.merge_stopped.is_empty());
+    // The two cards have one merge: a revert of one card removes the code of the other.
+    let e = b.s.can_revert("api#1").unwrap_err().to_string();
+    assert_eq!(e, "the merge of api#1 also has other cards of its plan; revert it with git");
 }
 
 #[test]
@@ -320,4 +323,94 @@ fn a_plan_with_late_code_stops() {
     b.merge();
     assert!(progress(&b).merge_stopped.contains("merge the plan again"));
     assert!(!b.repo.join("f1").exists());
+}
+
+#[test]
+fn an_approval_does_not_come_back_with_the_preset() {
+    let mut b = Bench::new("again", Autonomy::Automatic);
+    let r = b.card("a");
+    b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    // The dispatcher did not see the approval before the human changed the preset.
+    b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Assisted)).unwrap();
+    b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Automatic)).unwrap();
+    b.merge();
+    assert_eq!(b.status(&r), Status::Review);
+    assert!(b.s.merge_queue().unwrap().is_empty());
+}
+
+#[test]
+fn an_archived_plan_does_not_merge_by_itself() {
+    let mut b = Bench::new("plan-archive", Autonomy::Automatic);
+    let id = plan(&mut b);
+    approve(&mut b, "api#1", "f1", "x\n");
+    b.work("api#2", "f2", "x\n");
+    b.verdict("api#2", Verdict::Approve);
+    // The plan is in the queue when the human archives it.
+    b.tick();
+    assert_eq!(b.status("api#2"), Status::Done);
+    b.s.archive_plan(&Actor::Human, id).unwrap();
+    b.merge();
+    assert!(!b.repo.join("f1").exists());
+    // The plan comes back, but the human merges it.
+    b.s.unarchive_plan(&Actor::Human, id).unwrap();
+    b.merge();
+    assert!(!b.repo.join("f1").exists());
+    assert!(b.s.can_merge_plan(id).is_ok());
+}
+
+#[test]
+fn a_sent_card_that_waits_does_not_hold_its_plan() {
+    let mut b = Bench::new("plan-send", Autonomy::Automatic);
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [("a", vec![]), ("b", vec![1])].map(|(t, waits_on)| PlanItem {
+        title: t.into(),
+        waits_on,
+        ..Default::default()
+    });
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    assert!(b.s.task("api#2").unwrap().waiting);
+    b.s.send_to_agent(&Actor::Human, "api#2", RuleKind::Work, &Config::default()).unwrap();
+    b.tick();
+    assert!(b.last_run("api#1").state.active());
+    assert_eq!(b.last_run("api#2").state, RunState::Queued);
+}
+
+#[test]
+fn a_queued_approval_of_the_agent_ends_with_the_preset() {
+    let mut b = Bench::new("queued", Autonomy::Automatic);
+    let (mine, r) = (b.card("mine"), b.card("a"));
+    b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    b.tick();
+    assert_eq!(b.s.merge_queue().unwrap().len(), 1);
+    // The human approves another card.
+    b.work(&mine, "g", "x\n");
+    let branch = format!("kartaro/{}", mine.replace('#', "-"));
+    let order = MergeOrder {
+        target: "main".into(),
+        kind: merge::MergeKind::Merge,
+        message: "mine".into(),
+        delete_branch: false,
+        branch_commit: git(&b.repo, &["rev-parse", &branch]),
+    };
+    b.s.queue_merge(&Actor::Human, &mine, &order).unwrap();
+    b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Off)).unwrap();
+    dispatch::exec_merges(&mut b.s, &b.dir, "api").unwrap();
+    assert_eq!((b.status(&mine), b.status(&r)), (Status::Done, Status::Review));
+    assert!(!b.repo.join("f").exists() && b.repo.join("g").exists());
+}
+
+#[test]
+fn a_queued_plan_ends_with_the_preset() {
+    let mut b = Bench::new("queued-plan", Autonomy::Automatic);
+    let id = plan(&mut b);
+    approve(&mut b, "api#1", "f1", "x\n");
+    b.work("api#2", "f2", "x\n");
+    b.verdict("api#2", Verdict::Approve);
+    b.tick();
+    b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Off)).unwrap();
+    b.merge();
+    assert!(!b.repo.join("f1").exists() && b.s.can_merge_plan(id).is_ok());
 }

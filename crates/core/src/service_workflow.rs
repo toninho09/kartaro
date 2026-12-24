@@ -60,6 +60,25 @@ fn save_workflow(tx: &Transaction, project_id: i64, mut wf: Workflow) -> Result<
     wf.review_since = if wf.review.enabled && !old.review.enabled { now() } else { old.review_since };
     let text = serde_json::to_string(&wf).map_err(|e| Error::Invalid(e.to_string()))?;
     tx.execute("UPDATE projects SET workflow = ?1 WHERE id = ?2", params![text, project_id])?;
+    if old.auto_approve && !wf.auto_approve {
+        // An approval from before the change waits for the human, also when the option comes back (P-84).
+        tx.execute(
+            "UPDATE runs SET auto_approve = 0 WHERE auto_approve = 1 \
+             AND task_id IN (SELECT id FROM tasks WHERE project_id = ?1)",
+            [project_id],
+        )?;
+        tx.execute("UPDATE plans SET auto_merge = '' WHERE project_id = ?1", [project_id])?;
+        // An approval of the human stays in the queue. A merge that stopped keeps its reason.
+        tx.execute(
+            "DELETE FROM merge_queue WHERE approved_by <> '' AND reason = '' \
+             AND task_id IN (SELECT id FROM tasks WHERE project_id = ?1)",
+            [project_id],
+        )?;
+        tx.execute(
+            "DELETE FROM plan_merges WHERE reason = '' AND plan_id IN (SELECT id FROM plans WHERE project_id = ?1)",
+            [project_id],
+        )?;
+    }
     record(tx, "project.workflow", project_id, None)
 }
 
@@ -361,7 +380,11 @@ fn plan_busy(conn: &Connection, plan_id: i64, task_id: i64, resume: Option<&Run>
     for r in runs.iter().filter(|r| r.task_id != task_id) {
         let waits = match r.state {
             RunState::Starting | RunState::Running | RunState::Waiting => true,
-            RunState::Queued => resume.is_none_or(|own| r.id < own.id),
+            // A card that waits on other cards cannot start, so it must not hold them.
+            RunState::Queued if resume.is_none_or(|own| r.id < own.id) => {
+                let task = load_task(conn, r.task_id)?;
+                !(task.waiting && task.status == Status::Todo)
+            }
             RunState::Failed if resume.is_none() => {
                 matches!(load_task(conn, r.task_id)?.status, Status::Doing | Status::AwaitingHuman)
             }

@@ -94,7 +94,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-74 | 2026-12-23 | Accepted | The default agent is the first installed CLI, and the menus show only the installed CLIs. |
 | P-75 | 2026-12-23 | Accepted | One click for the recommended workflow, and one for the headless permissions of Claude Code. |
 | P-76 | 2026-12-23 | Accepted | The approval of a plan closes its terminals, and the use of the planner enters the cost of the plan. |
-| P-77 | 2026-12-23 | Accepted | A human can revert the last merge of a card in `done`; Kartaro adds a revert commit, renames the old branch and moves the card to `backlog`. |
+| P-77 | 2026-12-23 | Changed | A human can revert the last merge of a card in `done`; Kartaro adds a revert commit, renames the old branch and moves the card to `backlog`. |
 | P-78 | 2026-12-23 | Accepted | Command Code (`commandcode`) in "Run agent", "Connect", the workflow and the plans. |
 | P-79 | 2026-12-23 | Accepted | "Skip permissions": one checkbox for each agent, for the terminal and headless, off by default. |
 | P-80 | 2026-12-23 | Accepted | Conversations with the agents through ACP: a default for each agent, a mode for each stage, the terminal stays the default. |
@@ -104,6 +104,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-84 | 2026-12-23 | Accepted | The autonomy of a project: off, assisted or automatic. In an automatic project, the approval of the reviewer merges the card. |
 | P-85 | 2026-12-23 | Accepted | A plan can wait for other plans. Its cards start after those plans finish and their code is merged. |
 | P-86 | 2026-12-23 | Accepted | Copilot CLI (`copilot`) and Junie (`junie`) in "Run agent", "Connect", the workflow, the plans and the conversations. |
+| P-87 | 2026-12-23 | Accepted | A card whose merge also has other cards of its plan cannot revert. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

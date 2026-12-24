@@ -499,6 +499,13 @@ impl KartaroApp {
             input.update(cx, |s, cx| s.set_value(text.unwrap_or_default(), window, cx));
             input
         };
+        // The install continues when Settings opens again.
+        let installing: Vec<String> = self
+            .command_inputs
+            .iter()
+            .filter(|c| c.install_result.as_deref() == Some(INSTALLING))
+            .map(|c| c.bin.clone())
+            .collect();
         self.command_inputs = self
             .config
             .all_agents()
@@ -514,7 +521,7 @@ impl KartaroApp {
                     // A command of the user can have a different program.
                     install: kartaro_core::acp::install_hint(&bin)
                         .filter(|_| missing && command == config::default_command(&bin, RunMode::Acp)),
-                    install_result: None,
+                    install_result: installing.contains(&bin).then(|| INSTALLING.into()),
                     bin,
                 }
             })

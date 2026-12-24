@@ -298,7 +298,7 @@ pub enum RunMode {
 }
 
 impl RunMode {
-    /// The mode of a saved text. An unknown text is a terminal, as before the modes had names.
+    /// The mode of a saved text. An unknown text is a terminal in Kartaro, as before the modes had names.
     pub(crate) fn parse(text: &str) -> Self {
         let all = [RunMode::Terminal, RunMode::Headless, RunMode::Acp];
         all.into_iter().find(|m| m.as_str() == text).unwrap_or(RunMode::Kartaro)

@@ -197,9 +197,10 @@ pub(super) enum Cmd {
     /// The process of one run of the workflow. Kartaro starts it.
     #[command(hide = true)]
     RunExec { id: i64 },
-    /// The process of one agent of a schedule. Kartaro starts it.
+    /// The process of an ACP conversation with no run. Kartaro starts it.
     #[command(hide = true)]
     AcpExec { id: i64 },
+    /// The process of one agent of a schedule. Kartaro starts it.
     #[command(hide = true)]
     ScheduleExec { id: i64 },
     /// The process of the merge queue of a project. Kartaro starts it.

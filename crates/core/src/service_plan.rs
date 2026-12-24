@@ -485,6 +485,9 @@ impl Service {
             let up = TaskUpdate { status: Some(Status::Archived), ..Default::default() };
             update_task_tx(&tx, actor, &reference, up)?;
         }
+        // The archive finishes the cards with no approval, so only the human merges the branch now.
+        tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [id])?;
+        tx.execute("UPDATE plans SET auto_merge = '' WHERE id = ?1", [id])?;
         set_archived(&tx, &plan, Some(now()))?;
         tx.commit()?;
         Ok(())

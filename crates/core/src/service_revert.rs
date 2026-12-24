@@ -54,6 +54,16 @@ fn check_revert(conn: &Connection, reference: &str) -> Result<(Task, CardRevert)
     if !revert_commit.is_empty() {
         return Err(Error::Invalid(format!("{} is already reverted", task.reference)));
     }
+    // The cards of a plan with one agent have one merge (P-73). A merge with no new commit adds no code.
+    let shared: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM merges WHERE merge_commit = ?1 AND task_id <> ?2 AND new_commit = 1)",
+        params![commit, task.id],
+        |r| r.get(0),
+    )?;
+    if shared {
+        let text = format!("the merge of {} also has other cards of its plan; revert it with git", task.reference);
+        return Err(Error::Invalid(text));
+    }
     let older: i64 = conn.query_row(
         "SELECT count(*) FROM merges WHERE task_id = ?1 AND id < ?2 AND new_commit = 1 AND revert_commit = ''",
         params![task.id, merge_id],
