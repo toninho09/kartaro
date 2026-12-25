@@ -160,7 +160,7 @@ async fn an_agent_in_the_sandbox_works_on_the_board_through_the_socket() {
     assert_eq!(detail.attachments.len(), 1);
     assert_eq!(fs::read(&detail.attachments[0].file).unwrap(), b"picture");
 
-    // The agent ends during a call.
+    // The agent ends.
     second.cancel().await.unwrap();
     client.cancel().await.unwrap();
 }
@@ -244,8 +244,16 @@ fn the_server_opens_no_path_and_ends_with_the_sandbox() {
 
     // A client that goes away in the middle of a wait.
     let mut stream = UnixStream::connect(&socket).unwrap();
-    writeln!(stream, "board").unwrap();
-    drop(stream);
+    let mut replies = BufReader::new(stream.try_clone().unwrap()).lines();
+    writeln!(stream, "board\n{}", initialize()).unwrap();
+    replies.next().unwrap().unwrap();
+    writeln!(stream, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
+    let wait = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "wait_for_tasks", "arguments": {"ids": ["api#1"], "timeout_s": 0}}});
+    writeln!(stream, "{wait}").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    stream.shutdown(std::net::Shutdown::Both).unwrap();
+    drop((stream, replies));
     sandbox.kill().unwrap();
     sandbox.wait().unwrap();
     assert!(server.wait().unwrap().success());
