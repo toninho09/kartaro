@@ -65,16 +65,18 @@ pub fn ensure(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(PathB
                 folder.display()
             )));
         }
+        lock(repo, &folder);
         return Ok((folder, branch));
     }
     std::fs::create_dir_all(root).map_err(|e| Error::Invalid(format!("cannot make {}: {e}", root.display())))?;
     // Git keeps the entry of a folder that the user deleted.
+    unlock(repo, &folder);
     run(repo, &["worktree", "prune"])?;
     let path = folder.to_string_lossy();
     if has_branch(repo, &branch) {
-        run(repo, &["worktree", "add", &path, &branch])?;
+        run(repo, &["worktree", "add", "--lock", &path, &branch])?;
     } else {
-        run(repo, &["worktree", "add", "-b", &branch, &path, &base_ref(base)])?;
+        run(repo, &["worktree", "add", "--lock", "-b", &branch, &path, &base_ref(base)])?;
     }
     Ok((folder, branch))
 }
@@ -123,11 +125,26 @@ pub fn unmerged(repo: &Path, name: &str, merge: Option<&CardMerge>, base: &str) 
     }
 }
 
+/// A lock keeps `git worktree prune` away from the git data of the worktree. A sandbox does not show the
+/// folders of the other worktrees, so a `prune` of its agent would remove them (M-43). An error means that
+/// the worktree has a lock already.
+fn lock(repo: &Path, folder: &Path) {
+    let _ = run(repo, &["worktree", "lock", &folder.to_string_lossy()]);
+}
+
+/// An error means that the worktree has no lock, or that there is no worktree.
+pub(crate) fn unlock(repo: &Path, folder: &Path) {
+    let _ = run(repo, &["worktree", "unlock", &folder.to_string_lossy()]);
+}
+
 /// Removes the worktree. Git refuses when it has changes without a commit. The branch stays.
 pub fn remove(folder: &Path) -> Result<(), Error> {
     let main = git(folder, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .ok_or_else(|| Error::Invalid(format!("{} is not a git worktree", folder.display())))?;
+    let main = Path::new(main.trim());
     // The git config of the user can hide the new files from this check.
     let config = "status.showUntrackedFiles=normal";
-    run(Path::new(main.trim()), &["-c", config, "worktree", "remove", &folder.to_string_lossy()]).map(|_| ())
+    unlock(main, folder);
+    let removed = run(main, &["-c", config, "worktree", "remove", &folder.to_string_lossy()]).map(|_| ());
+    removed.inspect_err(|_| lock(main, folder))
 }

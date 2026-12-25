@@ -655,6 +655,29 @@ fn remove_path(list: &mut Vec<String>, path: &str, home: &Path) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_extra_folder_in_the_data_folder_is_not_writable() {
+        if let Err(why) = platform::sandbox_ready() {
+            assert!(why.contains("bwrap") || why.contains("sandbox"), "{why}");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("kartaro-extra-{}", std::process::id()));
+        for folder in ["data/extra", "run", "other"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        let mut svc = Service::open_in_memory().unwrap();
+        svc.create_project("api", "API").unwrap();
+        let write = ["data", "data/extra", "other"].map(|f| root.join(f).display().to_string()).to_vec();
+        let change = SandboxChange { on: Some(true), write, ..Default::default() };
+        svc.set_sandbox(&Actor::Human, "api", &change).unwrap();
+        let policy = svc.sandbox_policy("api", &root.join("run"), "claude", &root.join("data")).unwrap().unwrap();
+        assert!(policy.writable.contains(&root.join("other")));
+        assert!(!policy.writable.iter().any(|p| p.starts_with(root.join("data"))), "{:?}", policy.writable);
+        assert_eq!(policy.private, Some(root.join("data")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     fn change(sandbox: &mut SandboxSettings, f: impl FnOnce(&mut SandboxChange)) -> Result<(), Error> {
         let mut change = SandboxChange::default();
         f(&mut change);

@@ -176,8 +176,10 @@ impl Lock {
         self.write(&format!("{}\n{}\n{branch}\n{commit}", r.repo.display(), dir.display()))?;
         let path = dir.to_string_lossy();
         let ready = if branch.is_empty() {
+            // Locked like the worktrees of the cards (M-43).
+            worktree::unlock(&r.repo, &dir);
             git(&r.repo, &["worktree", "prune"])
-                .and_then(|_| git(&r.repo, &["worktree", "add", "-q", "--detach", &path, commit]))
+                .and_then(|_| git(&r.repo, &["worktree", "add", "-q", "--lock", "--detach", &path, commit]))
         } else {
             git(&dir, &["checkout", "-q", "--no-overwrite-ignore", "--detach", commit])
         };
@@ -232,7 +234,8 @@ fn restore(repo: &Path, dir: &Path, branch: &str, commit: &str) -> Result<Option
         return Ok(None);
     }
     if branch.is_empty() {
-        return git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]).map(|_| None);
+        // The second `--force` removes a locked worktree.
+        return git(repo, &["worktree", "remove", "--force", "--force", &dir.to_string_lossy()]).map(|_| None);
     }
     if merge::has_changes(dir) {
         git(dir, &["stash", "push", "-q", "-u", "-m", STASH])?;

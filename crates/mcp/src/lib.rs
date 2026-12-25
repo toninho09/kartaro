@@ -17,10 +17,9 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::acp::TalkTools;
 use kartaro_core::{
-    Actor, Attachment, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS,
-    MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status,
-    Step, TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions, parse_priority, plan::MAX_SUMMARY_BYTES,
-    repo,
+    Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
+    MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step,
+    TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions, parse_priority, plan::MAX_SUMMARY_BYTES, repo,
 };
 use kartaro_core::{gui_client, journal};
 use output::{
@@ -42,6 +41,7 @@ pub use format::{task_detail, task_line};
 pub use socket::{SOCKET_VAR, Sandbox, relay, serve_sandbox, socket_path};
 
 mod args;
+mod share;
 
 pub use args::{
     AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, GetPlanArgs, IdArg, ListArgs, LogArgs, MemoryArgs,
@@ -49,6 +49,7 @@ pub use args::{
     UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
 };
 use args::{FileArg, plan_item};
+use share::Copies;
 
 /// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
 const MAX_WAIT_S: u64 = 300;
@@ -80,7 +81,7 @@ pub struct KartaroMcp {
     /// The only project of an agent in a sandbox (M-42).
     scope: Option<String>,
     /// The folder of the copies of the attachments, and its path in the sandbox (M-43).
-    copies: Option<(PathBuf, PathBuf)>,
+    copies: Option<Copies>,
 }
 
 /// The conversation of this server and the tools that it adds.
@@ -196,21 +197,7 @@ impl KartaroMcp {
 
     /// Puts a copy of each attachment that a reply names in `folder`, which the sandbox shows at `shown`.
     fn sharing(self, folder: PathBuf, shown: PathBuf) -> KartaroMcp {
-        KartaroMcp { copies: Some((folder, shown)), ..self }
-    }
-
-    /// The sandbox hides the data folder, so the agent reads a copy of each attachment.
-    fn share(&self, attachments: &mut [Attachment]) {
-        let Some((folder, shown)) = &self.copies else { return };
-        for attachment in attachments {
-            let file = PathBuf::from(&attachment.file);
-            let Some(name) = file.file_name() else { continue };
-            let copy = folder.join(name);
-            // With no copy, the agent cannot open the file, but it gets the card.
-            if copy.exists() || std::fs::copy(&file, &copy).is_ok() {
-                attachment.file = shown.join(name).to_string_lossy().into_owned();
-            }
-        }
+        KartaroMcp { copies: Some(Copies { folder, shown }), ..self }
     }
 
     /// A separate connection for a wait, with the same limit.
@@ -255,8 +242,7 @@ impl KartaroMcp {
     /// The reply with a full task. The first task of a project in this connection also has the memory of the
     /// project (P-43).
     fn detail(&self, svc: &Service, reference: &str) -> Result<Reply<DetailOut>, Error> {
-        let mut d = svc.task_detail(reference)?;
-        self.share(&mut d.attachments);
+        let d = svc.task_detail(reference)?;
         let mut text = format::task_detail(&d);
         let mut memory = None;
         let mut seen = self.remembered.lock().unwrap_or_else(|p| p.into_inner());
@@ -808,7 +794,10 @@ impl rmcp::ServerHandler for KartaroMcp {
         let (tool, target) = (format!("mcp.{}", request.name), call_target(request.arguments.as_ref()));
         let agent = agent_name(&context.peer).unwrap_or_else(|_| "agent".into());
         let start = Instant::now();
-        let result = self.router().call(ToolCallContext::new(self, request, context)).await;
+        let mut result = self.router().call(ToolCallContext::new(self, request, context)).await;
+        if let (Some(copies), Ok(CallToolResponse::Complete(reply))) = (&self.copies, &mut result) {
+            copies.apply(&self.svc.lock().unwrap_or_else(|p| p.into_inner()), reply);
+        }
         let failure = match &result {
             Ok(CallToolResponse::Complete(r)) if r.is_error == Some(true) => Some(
                 r.content.iter().filter_map(|c| c.as_text()).map(|t| t.text.as_str()).collect::<Vec<_>>().join(" "),

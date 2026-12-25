@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use kartaro_core::config::{AgentCommands, Config, RunMode};
 use kartaro_core::dispatch::Dispatcher;
 use kartaro_core::platform::sandbox_ready;
+use kartaro_core::worktree;
 use kartaro_core::{
     Actor, AgentChoice, Concurrency, NewTask, Rule, Run, RunState, SandboxChange, Service, Status, Workflow,
 };
@@ -203,11 +204,39 @@ fn an_agent_does_its_card_and_does_not_see_the_data_folder() {
     let replies = fs::read_to_string(folder.join("replies")).unwrap();
     assert!(!result.contains("read ") && !result.contains("wrote ") && !result.contains("listed"), "{result}");
     assert!(result.contains("the sandbox hides the data folder of Kartaro"), "{result}");
-    assert!(
-        result.ends_with(".kartaro-sandbox\nworktrees\nthe attachment\ncommitted\n")
-            || result.contains("worktrees\nthe attachment\ncommitted\n"),
-        "{result}\n{replies}"
-    );
+    assert!(result.contains("worktrees\nthe attachment\ncommitted\n"), "{result}\n{replies}");
     assert_eq!(setup.svc.task("api#1").unwrap().status, Status::Review, "{replies}");
     assert!(fs::read(data.join("config.toml")).unwrap().is_empty());
+}
+
+/// Waits for a worktree that the test makes after its start, then removes the entries of git with no folder.
+const PRUNE: &str = "touch up; while [ ! -e go ]; do sleep 0.05; done; git worktree prune -v; touch done\n";
+
+#[test]
+fn a_prune_in_the_sandbox_keeps_a_worktree_that_comes_later() {
+    let Some(mut setup) = Setup::new("prune", RunMode::Headless, "") else { return };
+    let (repo, data) = (setup.root.join("repo"), setup.root.join("home"));
+    fs::write(repo.join("agent.sh"), PRUNE).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let mut git = Command::new("git");
+        git.current_dir(dir).args(["-c", "user.name=a", "-c", "user.email=a@a"]).args(args);
+        assert!(git.status().unwrap().success(), "git {args:?}");
+    };
+    git(&repo, &["checkout", "-qb", "main"]);
+    git(&repo, &["add", "agent.sh"]);
+    git(&repo, &["commit", "-qm", "a"]);
+    let mut workflow = setup.svc.workflow("api").unwrap();
+    workflow.concurrency = Concurrency::Worktree;
+    setup.svc.set_workflow(&Actor::Human, "api", workflow).unwrap();
+
+    let id = setup.dispatcher().tick(&mut setup.svc, &setup.config).started[0].0.id;
+    let run = setup.wait(id, |run| run.folder.as_ref().is_some_and(|f| Path::new(f).join("up").exists()));
+    let folder = PathBuf::from(run.folder.unwrap());
+    let (later, _) = worktree::ensure(&repo, &data.join("worktrees"), "later", "main").unwrap();
+    fs::write(folder.join("go"), "").unwrap();
+    setup.wait(id, |_| folder.join("done").exists());
+    git(&later, &["status", "--short"]);
+    // Kartaro still removes its locked worktree.
+    worktree::remove(&later).unwrap();
+    assert!(!later.exists());
 }
