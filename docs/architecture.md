@@ -106,7 +106,7 @@ Open:
 - Linux: the abstract sockets (for example the one of X11) stay visible, because the sandbox uses the network of the host. A service on `localhost` stays open too.
 - Other sockets of the system that a group of the user can open, for example libvirt or LXD, and the varlink sockets in `/run/systemd`.
 - A protected file that does not exist can be made. A protected file that is a symbolic link: only its target is protected.
-- `~/.claude.json` stays writable, because Claude Code writes it. It can name MCP servers, which run later. The plugins, commands, agents and skills of the CLIs, the other programs in the caches (for example `~/.rustup` and `~/.npm`) stay writable.
+- `~/.claude.json` stays writable, because Claude Code writes it. It can name MCP servers, which run later. The commands, agents and skills of the CLIs, the plugins of Claude Code and Codex, the other programs in the caches (for example `~/.rustup` and `~/.npm`) stay writable.
 
 
 Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`. Kartaro does not change the sandbox of Codex: a Codex agent commits only when its command turns it off (`--sandbox danger-full-access`), with or without the sandbox of Kartaro.
