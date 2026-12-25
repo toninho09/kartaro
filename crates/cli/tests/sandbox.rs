@@ -302,3 +302,25 @@ fn only_the_keyring_clis_get_the_session_bus() {
         assert!(command.env("DBUS_SESSION_BUS_ADDRESS", "x").status().unwrap().success(), "{agent}");
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_writable_folder_does_not_show_the_data_folder_in_it() {
+    let Some(setup) = Setup::new("data") else { return };
+    let home = setup.path("home");
+    let data = setup.path("extra/data");
+    fs::create_dir_all(data.join("worktrees")).unwrap();
+    fs::write(data.join("kartaro.db"), "secret").unwrap();
+    setup.git("repo", &["worktree", "add", "-q", "../extra/data/worktrees/a", "-b", "a"]);
+    let var = |name: &str| (name == "HOME").then(|| home.clone());
+    let extra = [setup.path("extra")];
+    let mut policy = policy_with(var, &data.join("worktrees/a"), "claude", &extra, &[], &[]).unwrap();
+    policy.hide_data(&data).unwrap();
+    let file = setup.path("data.json");
+    fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+    let script = r#"cd "$ROOT/extra/data" && test ! -e kartaro.db && ! touch new && ! touch worktrees/new && touch worktrees/a/new && touch ../new"#;
+    command.arg("sandbox-exec").arg(file).args(["--", "sh", "-c", script]);
+    command.env("KARTARO_HOME", setup.path("board")).env("ROOT", &setup.root);
+    assert!(command.status().unwrap().success());
+}

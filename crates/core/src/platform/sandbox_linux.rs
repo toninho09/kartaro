@@ -77,6 +77,21 @@ pub(crate) fn sandbox_command(policy: &Policy, command: &[OsString]) -> io::Resu
     Ok(shell)
 }
 
+/// The agent can rename a normal folder that has a read-only mount in it, and then make a new one with its
+/// own files. A mount point cannot move. So each folder between a folder of `writable` and a protected path
+/// is a writable mount too. `writable` and the result are on the same side of the data folder: a folder
+/// outside it must not show what is in it. macOS refuses the move in its profile.
+fn pinned(policy: &Policy, writable: &[PathBuf], inside: bool) -> Vec<PathBuf> {
+    let data = policy.private.as_deref();
+    let skipped = |folder: &Path| {
+        data.is_some_and(|data| folder.starts_with(data) != inside || folder == data)
+            || policy.read_only.iter().any(|r| folder.starts_with(r))
+            || !writable.iter().any(|w| folder != w && folder.starts_with(w))
+    };
+    let folders = policy.read_only.iter().flat_map(|path| path.ancestors().skip(1));
+    folders.filter(|folder| !skipped(folder)).map(Path::to_path_buf).collect()
+}
+
 /// The order is important: a later mount covers an earlier one.
 fn arguments(policy: &Policy) -> Vec<OsString> {
     let mut args: Vec<OsString> = BASE.iter().map(OsString::from).collect();
@@ -99,7 +114,12 @@ fn arguments(policy: &Policy) -> Vec<OsString> {
             add(&["--tmpfs".as_ref(), data.as_ref()]);
             add(&["--symlink".as_ref(), "hidden".as_ref(), mark.as_ref()]);
         }
-        for path in policy.writable.iter().filter(|p| private(p) == inside) {
+        let mut writable: Vec<PathBuf> = policy.writable.iter().filter(|p| private(p) == inside).cloned().collect();
+        writable.extend(pinned(policy, &writable, inside));
+        // A folder comes before the folders in it, so its mount does not cover theirs.
+        writable.sort();
+        writable.dedup();
+        for path in &writable {
             add(&["--bind".as_ref(), path.as_ref(), path.as_ref()]);
         }
         for path in policy.read_only.iter().filter(|p| private(p) == inside) {
