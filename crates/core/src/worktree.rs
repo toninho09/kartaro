@@ -28,7 +28,7 @@ pub fn base_error(repo: &Path, base: &str) -> Option<String> {
 }
 
 /// The git folder that all the worktrees of a repository share.
-fn git_dir(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn git_dir(dir: &Path) -> Option<PathBuf> {
     let path = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
     std::fs::canonicalize(path.trim()).ok()
 }

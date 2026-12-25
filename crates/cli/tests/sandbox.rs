@@ -1,0 +1,168 @@
+//! `kartaro sandbox-exec` with real processes. Without a working `bwrap`, the tests say that they skip.
+#![cfg(target_os = "linux")]
+#![allow(clippy::unwrap_used)]
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Duration;
+
+use kartaro_core::platform::{ask_tree_to_stop, sandbox_ready, spawn_tree, tree_alive};
+use kartaro_core::sandbox::{Policy, policy_with};
+
+/// A home and a repository with a submodule and a worktree. They are not in `/tmp`, because the sandbox
+/// has its own.
+struct Setup {
+    root: PathBuf,
+}
+
+impl Setup {
+    fn new(name: &str) -> Option<Self> {
+        if let Err(why) = sandbox_ready() {
+            // Not `eprintln!`: the test harness hides its text.
+            let _ = writeln!(std::io::stderr(), "SKIPPED sandbox test {name}: {why}");
+            return None;
+        }
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sandbox-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for folder in ["home/.ssh", "home/.cargo", "sub", "repo"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let setup = Self { root: root.canonicalize().unwrap() };
+        fs::write(setup.path("home/.ssh/id"), "secret").unwrap();
+        fs::write(setup.path("home/.netrc"), "secret").unwrap();
+        setup.git("sub", &["init", "-q"]);
+        setup.git("sub", &["commit", "-q", "--allow-empty", "-m", "sub"]);
+        setup.git("repo", &["init", "-q"]);
+        setup.git("repo", &["-c", "protocol.file.allow=always", "submodule", "add", "-q", "../sub", "libs/sub"]);
+        setup.git("repo", &["commit", "-qm", "init"]);
+        setup.git("repo", &["worktree", "add", "-q", "../work", "-b", "card"]);
+        Some(setup)
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.root.join(path)
+    }
+
+    fn git(&self, folder: &str, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(self.path(folder))
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    fn policy(&self, folder: &str) -> Policy {
+        let home = self.path("home");
+        policy_with(|name| (name == "HOME").then(|| home.clone()), &self.path(folder), "claude", &[], &[]).unwrap()
+    }
+
+    /// `kartaro sandbox-exec` with a shell script in the worktree.
+    fn command(&self, script: &str) -> Command {
+        let file = self.path("policy.json");
+        fs::write(&file, serde_json::to_string(&self.policy("work")).unwrap()).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+        command.arg("sandbox-exec").arg(file).args(["--", "sh", "-c", script]);
+        command.env("KARTARO_HOME", self.path("board")).env("ROOT", &self.root);
+        command
+    }
+
+    fn run(&self, script: &str) -> Output {
+        self.command(script).output().unwrap()
+    }
+
+    fn passes(&self, script: &str) {
+        let out = self.run(script);
+        assert!(out.status.success(), "{script}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn fails(&self, script: &str) {
+        assert!(!self.run(script).status.success(), "{script}");
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn writes_only_in_the_allowed_folders_and_reads_no_secret() {
+    let Some(setup) = Setup::new("files") else { return };
+    setup.passes("echo x > new && echo x > $ROOT/home/.cargo/new && echo x > /tmp/new");
+    assert!(setup.path("work/new").exists() && setup.path("home/.cargo/new").exists());
+    setup.fails("echo x > $ROOT/home/new");
+    setup.fails("echo x > $ROOT/repo/new");
+    setup.fails("echo x > $ROOT/home/.ssh/new");
+    setup.fails("cat $ROOT/home/.ssh/id");
+    let out = setup.run("cat $ROOT/home/.netrc");
+    assert!(out.stdout.is_empty());
+    // The command does not open the database.
+    assert!(!setup.path("board").exists());
+}
+
+#[test]
+fn git_commits_but_cannot_change_what_git_outside_runs() {
+    let Some(setup) = Setup::new("git") else { return };
+    setup.passes("echo x > a && git add a && git -c user.name=t -c user.email=t@t commit -qm a");
+    let git = "$ROOT/repo/.git";
+    for script in [
+        format!("echo x > {git}/hooks/pre-commit"),
+        format!("echo x >> {git}/config"),
+        format!("echo x >> {git}/config.worktree"),
+        format!("echo x > {git}/commondir"),
+        format!("echo x > {git}/modules/libs/sub/config"),
+        format!("echo x > {git}/modules/libs/sub/hooks/pre-commit"),
+        format!("echo x > {git}/worktrees/work/commondir"),
+        format!("mv {git} $ROOT/repo/moved"),
+        format!("mv {git}/modules/libs {git}/modules/moved"),
+        format!("mv {git}/worktrees/work {git}/worktrees/moved"),
+        "echo x > .git".to_string(),
+        "rm -f .git".to_string(),
+    ] {
+        setup.fails(&script);
+    }
+    // Git outside still works.
+    setup.git("work", &["status", "--short"]);
+    setup.git("repo/libs/sub", &["status", "--short"]);
+}
+
+#[test]
+fn keeps_the_streams_and_the_exit_code() {
+    let Some(setup) = Setup::new("streams") else { return };
+    let out = setup.run("pwd; echo problem >&2; exit 7");
+    assert_eq!(out.status.code(), Some(7));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), setup.path("work").to_str().unwrap());
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "problem\n");
+    let mut command = setup.command("cat");
+    let file = fs::File::open(setup.path("home/.netrc")).unwrap();
+    assert_eq!(command.stdin(file).output().unwrap().stdout, b"secret");
+}
+
+#[test]
+fn a_stop_of_the_process_tree_ends_the_sandbox() {
+    let Some(setup) = Setup::new("stop") else { return };
+    // The process in the sandbox ignores the request to stop.
+    let mut child =
+        spawn_tree(&mut setup.command("trap '' TERM; while :; do echo . >> beat; sleep 0.05; done")).unwrap();
+    let beat = setup.path("work/beat");
+    let size = || fs::metadata(&beat).map_or(0, |m| m.len());
+    for _ in 0..100 {
+        if size() > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(size() > 0);
+    ask_tree_to_stop(child.id());
+    child.wait().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let end = size();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), end);
+    assert!(!tree_alive(child.id()));
+}

@@ -9,6 +9,7 @@
 //! - Files: `user_home`, `env_path`, `program_in`, `make_executable`, `make_private`, `real_path`, `root_dir`, `random_bytes`,
 //!   `open_log`.
 //! - `ipc`: the connection to the GUI.
+//! - Sandbox: `sandbox_ready`, `sandbox_exec`. Only Linux has one now.
 //! - Desktop: `open_terminal`, `TERMINAL_APPS`, `OPTIONAL_PROGRAMS`.
 //! - `ChangeSignal`: the signal of a write in the data folder.
 
@@ -16,7 +17,11 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(not(target_os = "linux"))]
+mod no_sandbox;
 mod posix_script;
+#[cfg(target_os = "linux")]
+mod sandbox_linux;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
 #[cfg(target_os = "windows")]
@@ -26,6 +31,10 @@ mod windows;
 pub use linux::*;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+#[cfg(not(target_os = "linux"))]
+pub use no_sandbox::*;
+#[cfg(target_os = "linux")]
+pub use sandbox_linux::*;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use unix::*;
 #[cfg(target_os = "windows")]

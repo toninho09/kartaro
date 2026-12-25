@@ -30,6 +30,15 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
 - `is:mine` and `owner:me` work in the MCP tools only (`replace_mine` in `crates/mcp/src/lib.rs`). The GUI and the CLI do not replace them. This needs a rule: the GUI is the human, and the CLI has no agent name.
 
+## Sandbox
+
+Open points of the first sandbox (A-35). Nothing uses it yet.
+
+- The sockets of the user (D-Bus, systemd, Docker) stay open, so a process can ask a service outside the sandbox to run a command.
+- The agent can write in the folders of the CLI and of the caches: their settings, hooks and programs run later with no sandbox.
+- A hooks folder in the work tree (`core.hooksPath`) and the `.git` file of a submodule in the work tree stay writable.
+- `~/.cargo/credentials.toml` and `~/.npmrc` can have tokens. They are not in the list of secrets.
+
 ## Missing
 
 No missing items.

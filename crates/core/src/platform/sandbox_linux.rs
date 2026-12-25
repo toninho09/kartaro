@@ -1,0 +1,88 @@
+//! The sandbox of Linux: a `Policy` as the arguments of `bwrap` (bubblewrap). The network stays open.
+
+use std::ffi::OsString;
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
+
+use crate::sandbox::Policy;
+
+/// The start of each sandbox: all the disk is read only, and `/dev` and `/proc` are new. The new PID
+/// namespace hides the other processes, and no process stays when `bwrap` ends.
+const BASE: &[&str] =
+    &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid", "--die-with-parent"];
+
+/// An error with the reason when this computer cannot make a sandbox. It runs a real one, because `bwrap`
+/// can exist while the system refuses the user namespaces.
+pub fn sandbox_ready() -> Result<(), String> {
+    ready("bwrap")
+}
+
+fn ready(bwrap: &str) -> Result<(), String> {
+    let out = Command::new(bwrap).args(BASE).arg("true").stdin(Stdio::null()).output();
+    match out {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => Err(format!("bwrap cannot make a sandbox: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err("bwrap is not installed (package bubblewrap)".into()),
+        Err(e) => Err(format!("cannot run bwrap: {e}")),
+    }
+}
+
+/// Replaces this process with `command` in the sandbox of `policy`. The standard streams, the terminal, the
+/// process group and the exit code stay. It returns only when `bwrap` cannot start.
+pub fn sandbox_exec(policy: &Policy, command: &[OsString]) -> io::Error {
+    Command::new("bwrap").args(arguments(policy)).arg("--").args(command).exec()
+}
+
+/// The order is important: a later mount covers an earlier one.
+fn arguments(policy: &Policy) -> Vec<OsString> {
+    let mut args: Vec<OsString> = BASE.iter().map(OsString::from).collect();
+    let mut add = |words: &[&std::ffi::OsStr]| args.extend(words.iter().map(|w| w.to_os_string()));
+    add(&["--tmpfs".as_ref(), "/tmp".as_ref()]);
+    for path in &policy.writable {
+        add(&["--bind".as_ref(), path.as_ref(), path.as_ref()]);
+    }
+    for path in &policy.read_only {
+        add(&["--ro-bind".as_ref(), path.as_ref(), path.as_ref()]);
+    }
+    for path in &policy.hidden {
+        if path.is_dir() {
+            add(&["--tmpfs".as_ref(), path.as_ref(), "--remount-ro".as_ref(), path.as_ref()]);
+        } else {
+            add(&["--ro-bind".as_ref(), "/dev/null".as_ref(), path.as_ref()]);
+        }
+    }
+    add(&["--chdir".as_ref(), policy.dir.as_ref()]);
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_later_mount_covers_an_earlier_one() {
+        let policy = Policy {
+            writable: vec!["/w".into()],
+            read_only: vec!["/w/r".into()],
+            hidden: vec!["/".into(), "/w/file".into()],
+            dir: "/w".into(),
+        };
+        let text = arguments(&policy).join(std::ffi::OsStr::new(" ")).to_string_lossy().into_owned();
+        let end = "--tmpfs /tmp --bind /w /w --ro-bind /w/r /w/r --tmpfs / --remount-ro / \
+                   --ro-bind /dev/null /w/file --chdir /w";
+        assert!(text.starts_with("--ro-bind / / ") && text.ends_with(end), "{text}");
+    }
+
+    #[test]
+    fn ready_gives_the_reason_of_a_failure() {
+        // `true` and `false` stand for a `bwrap` that works and one that the system refuses.
+        assert_eq!(ready("true"), Ok(()));
+        assert_eq!(ready("false"), Err("bwrap cannot make a sandbox: ".into()));
+        assert_eq!(ready("/no/such/bwrap"), Err("bwrap is not installed (package bubblewrap)".into()));
+        assert!(ready("/").unwrap_err().starts_with("cannot run bwrap: "));
+        if let Err(why) = sandbox_ready() {
+            assert!(why.contains("bwrap"), "{why}");
+        }
+    }
+}

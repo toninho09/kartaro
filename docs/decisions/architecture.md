@@ -230,3 +230,17 @@
 - **Decision**: When a new version of Kartaro must migrate a database that has data, it first makes the copy `backups/before-update-<time>-v<schema version>.db`. The last 3 of these copies stay. The copy runs in the transaction of the first migration, so two processes that start together make one copy. An error of the copy goes to the log and does not stop the update.
 - **Reason**: The daily copy starts after the migrations. After an update, the newest copy with the old schema could be some days old, or not exist.
 - **Consequence**: An old Kartaro cannot open a migrated database. To go back, install the old version and run `kartaro restore before-update-…`. The first start after an update takes the time of one copy. The content of deleted cards can stay in these copies for more than 7 days.
+
+## A-35: The sandbox of the agents on Linux
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The policy is a type of core with no system code. The hidden command `kartaro sandbox-exec` turns into `bwrap`. When a protected file of git does not exist, Kartaro makes it: an empty `hooks` folder, an empty `config.worktree`, `commondir` with `.`. A protected file that is a symbolic link is an error.
+- **Reason**: A mount cannot protect a file that does not exist: the agent can make it, and git outside the sandbox reads it. Git works the same with these files. The agent can replace a symbolic link.
+- **Consequence**: The first sandbox of a repository adds these files to its git folder. An agent cannot change the config of the repository, so `git branch --set-upstream-to` and `git remote add` fail in the sandbox.
+
+## A-36: The sandbox keeps the terminal session
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: `bwrap` runs without `--new-session`.
+- **Reason**: A new session breaks the job control and the resize of an agent in a terminal, and takes the agent out of the process group that a stop signals.
+- **Consequence**: A process in the sandbox can use `TIOCSTI` to type in the terminal, when the system permits it (`dev.tty.legacy_tiocsti` = 1, or a kernel before 6.2). Only an agent that attacks does this. Look at it again for the barrier against such an agent (seccomp).

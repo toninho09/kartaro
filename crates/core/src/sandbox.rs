@@ -1,0 +1,321 @@
+//! The policy of the sandbox of an agent: what it can write, only read, or not read. All the other files
+//! are read only. `platform` turns the policy into the sandbox of the system.
+//!
+//! It protects against accidents, not against an agent that attacks: the agent can still write the database.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::Error;
+use crate::platform::{env_path, real_path};
+use crate::worktree::git_dir;
+
+/// The secrets in the home folder that an agent cannot read.
+pub const SECRETS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".config/gh",
+    ".config/glab-cli",
+    ".kube",
+    ".docker/config.json",
+    ".netrc",
+    ".git-credentials",
+];
+
+/// The caches of the toolchains in the home folder.
+const CACHES: &[&str] =
+    &[".cargo", ".rustup", ".npm", ".cache", ".bun", ".gradle", ".m2", "go/pkg", ".local/share/pnpm"];
+
+/// The variables that move a cache.
+const CACHE_VARIABLES: &[&str] = &["CARGO_HOME", "RUSTUP_HOME", "XDG_CACHE_HOME"];
+
+/// All the paths are absolute, with no symbolic link, and exist.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Policy {
+    pub writable: Vec<PathBuf>,
+    /// These stay read only also in a writable folder.
+    pub read_only: Vec<PathBuf>,
+    /// The agent cannot read these.
+    pub hidden: Vec<PathBuf>,
+    /// The working folder.
+    pub dir: PathBuf,
+}
+
+impl Policy {
+    /// Reads the JSON file that `sandbox-exec` gets.
+    pub fn read(file: &Path) -> Result<Self, Error> {
+        let invalid = |e: String| Error::Invalid(format!("cannot read the sandbox policy {}: {e}", file.display()));
+        let text = fs::read_to_string(file).map_err(|e| invalid(e.to_string()))?;
+        serde_json::from_str(&text).map_err(|e| invalid(e.to_string()))
+    }
+}
+
+/// The policy of an agent of the CLI `agent` that works in `run_dir`. `writable` and `hidden` are added to
+/// the defaults. In a git repository, it makes the protected files of git that do not exist.
+pub fn policy(run_dir: &Path, agent: &str, writable: &[PathBuf], hidden: &[PathBuf]) -> Result<Policy, Error> {
+    policy_with(env_path, run_dir, agent, writable, hidden)
+}
+
+/// `policy` with the environment `var`.
+pub fn policy_with(
+    var: impl Fn(&str) -> Option<PathBuf>,
+    run_dir: &Path,
+    agent: &str,
+    writable: &[PathBuf],
+    hidden: &[PathBuf],
+) -> Result<Policy, Error> {
+    let home = var("HOME").ok_or_else(|| Error::Invalid("the sandbox needs HOME".into()))?;
+    let dir = real_path(run_dir).map_err(|e| cannot(run_dir, e))?;
+    let mut policy = Policy { dir: dir.clone(), ..Policy::default() };
+
+    policy.writable.push(dir.clone());
+    let state = state_folders(&var, &home, agent);
+    let caches = CACHES.iter().map(|c| home.join(c)).chain(CACHE_VARIABLES.iter().filter_map(|v| var(v)));
+    // A path that does not exist is not an error.
+    policy
+        .writable
+        .extend(state.into_iter().chain(caches).chain(writable.iter().cloned()).filter_map(|p| real_path(&p).ok()));
+    let secrets = SECRETS.iter().map(|s| home.join(s)).chain(hidden.iter().cloned());
+    policy.hidden.extend(secrets.filter_map(|p| real_path(&p).ok()));
+
+    protect_git(&dir, &mut policy)?;
+
+    // A folder comes before the folders in it, so its mount does not cover theirs.
+    for list in [&mut policy.writable, &mut policy.read_only, &mut policy.hidden] {
+        list.sort();
+        list.dedup();
+    }
+    Ok(policy)
+}
+
+/// Where the CLI keeps its login, settings and conversations. See `session::Stores` and `connect`.
+fn state_folders(var: &impl Fn(&str) -> Option<PathBuf>, home: &Path, agent: &str) -> Vec<PathBuf> {
+    let dir = |name: &str, default: &str| var(name).unwrap_or_else(|| home.join(default));
+    match agent {
+        "claude" => {
+            let mut list = vec![dir("CLAUDE_CONFIG_DIR", ".claude"), home.join(".local/state/claude")];
+            if var("CLAUDE_CONFIG_DIR").is_none() {
+                list.push(home.join(".claude.json"));
+            }
+            list
+        }
+        "codex" => vec![dir("CODEX_HOME", ".codex")],
+        "pi" => vec![dir("PI_CODING_AGENT_DIR", ".pi/agent")],
+        "opencode" => vec![
+            dir("XDG_DATA_HOME", ".local/share").join("opencode"),
+            dir("XDG_CONFIG_HOME", ".config").join("opencode"),
+            home.join(".local/state/opencode"),
+        ],
+        "agy" => vec![home.join(".gemini")],
+        "gemini" => vec![var("GEMINI_CLI_HOME").unwrap_or_else(|| home.to_path_buf()).join(".gemini")],
+        "cursor-agent" => vec![
+            home.join(".cursor"),
+            dir("XDG_CONFIG_HOME", ".config").join("cursor"),
+            dir("CURSOR_CONFIG_DIR", ".cursor"),
+        ],
+        "commandcode" => vec![home.join(".commandcode")],
+        "copilot" => vec![dir("COPILOT_HOME", ".copilot")],
+        "junie" => vec![dir("JUNIE_HOME", ".junie")],
+        _ => Vec::new(),
+    }
+}
+
+/// Git outside the sandbox runs the hooks and reads the configuration of the repository. The agent writes
+/// in the common git folder, but not in these files.
+fn protect_git(dir: &Path, policy: &mut Policy) -> Result<(), Error> {
+    let link = dir.join(".git");
+    let Some(common) = git_dir(dir) else {
+        return match link.exists() {
+            true => Err(Error::Invalid(format!("the sandbox cannot read the git repository in {}", dir.display()))),
+            false => Ok(()),
+        };
+    };
+    // The `.git` file of a worktree or a submodule says where git is.
+    if link.is_file() {
+        policy.read_only.push(link);
+    }
+    protect_repository(&common, policy)?;
+    for worktree in folders(&common.join("worktrees"))? {
+        // A folder with a mount in it can move. A mount point cannot.
+        policy.writable.extend([common.join("worktrees"), worktree.clone()]);
+        protect(&worktree.join("commondir"), ".\n", policy)?;
+        protect(&worktree.join("config.worktree"), "", policy)?;
+        protect_modules(&worktree.join("modules"), policy)?;
+    }
+    Ok(())
+}
+
+/// A git folder: the common one or the one of a submodule.
+fn protect_repository(git: &Path, policy: &mut Policy) -> Result<(), Error> {
+    policy.writable.push(git.to_path_buf());
+    let hooks = git.join("hooks");
+    // The agent must not make the folder later.
+    if !hooks.exists() {
+        fs::create_dir(&hooks).map_err(|e| cannot(&hooks, e))?;
+    }
+    protect(&hooks, "", policy)?;
+    protect(&git.join("config"), "", policy)?;
+    protect(&git.join("config.worktree"), "", policy)?;
+    // `.` is the folder itself. With no file, the agent can make one that sends git to another folder.
+    protect(&git.join("commondir"), ".\n", policy)?;
+    protect_modules(&git.join("modules"), policy)
+}
+
+/// The name of a submodule can have `/`, and a submodule can have submodules.
+fn protect_modules(modules: &Path, policy: &mut Policy) -> Result<(), Error> {
+    let list = folders(modules)?;
+    if !list.is_empty() {
+        policy.writable.push(modules.to_path_buf());
+    }
+    for folder in list {
+        if folder.join("HEAD").exists() {
+            protect_repository(&folder, policy)?;
+        } else {
+            policy.writable.push(folder.clone());
+            protect_modules(&folder, policy)?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes `path` read only. A file that does not exist gets `content`. A symbolic link is an error: the
+/// agent can replace the link.
+fn protect(path: &Path, content: &str, policy: &mut Policy) -> Result<(), Error> {
+    match fs::symlink_metadata(path) {
+        Ok(data) if data.is_symlink() => {
+            return Err(Error::Invalid(format!("the sandbox cannot protect the symbolic link {}", path.display())));
+        }
+        Ok(_) => {}
+        Err(_) => fs::write(path, content).map_err(|e| cannot(path, e))?,
+    }
+    policy.read_only.push(path.to_path_buf());
+    Ok(())
+}
+
+/// The folders in `dir`. No folder `dir` gives none.
+fn folders(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(cannot(dir, e)),
+    };
+    let mut list = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| cannot(dir, e))?;
+        if entry.file_type().map_err(|e| cannot(dir, e))?.is_dir() {
+            list.push(entry.path());
+        }
+    }
+    Ok(list)
+}
+
+fn cannot(path: &Path, e: std::io::Error) -> Error {
+    Error::Invalid(format!("the sandbox cannot use {}: {e}", path.display()))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kartaro-sandbox-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch folder");
+        dir.canonicalize().expect("scratch folder")
+    }
+
+    fn build(home: &Path, dir: &Path, agent: &str) -> Result<Policy, Error> {
+        policy_with(|name| (name == "HOME").then(|| home.to_path_buf()), dir, agent, &[], &[])
+    }
+
+    #[test]
+    fn defaults_hide_the_secrets_and_skip_what_does_not_exist() {
+        let root = scratch("defaults");
+        let (home, run) = (root.join("home"), root.join("run"));
+        for folder in ["home/.cargo", "home/.codex", "home/keys", "run", "extra"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        // A secret that is a link: the sandbox hides its target.
+        symlink(home.join("keys"), home.join(".ssh")).unwrap();
+        let policy = policy_with(
+            |name| (name == "HOME").then(|| home.clone()),
+            &run,
+            "codex",
+            &[root.join("extra"), root.join("no")],
+            &[root.join("extra")],
+        )
+        .unwrap();
+        assert_eq!(policy.writable, [root.join("extra"), home.join(".cargo"), home.join(".codex"), run.clone()]);
+        assert_eq!(policy.hidden, [root.join("extra"), home.join("keys")]);
+        assert!(policy.read_only.is_empty() && policy.dir == run);
+        let file = root.join("policy.json");
+        fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();
+        assert_eq!(Policy::read(&file).unwrap(), policy);
+        assert!(Policy::read(&root.join("no")).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn each_cli_has_its_state_folder() {
+        let root = scratch("state");
+        let agents = [
+            ("claude", ".claude"),
+            ("codex", ".codex"),
+            ("pi", ".pi/agent"),
+            ("opencode", ".config/opencode"),
+            ("agy", ".gemini"),
+            ("gemini", ".gemini"),
+            ("cursor-agent", ".cursor"),
+            ("commandcode", ".commandcode"),
+            ("copilot", ".copilot"),
+            ("junie", ".junie"),
+        ];
+        for (agent, folder) in agents {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            assert!(build(&root, &root, agent).unwrap().writable.contains(&root.join(folder)), "{agent}");
+        }
+        assert_eq!(build(&root, &root, "other").unwrap().writable, [root.as_path()]);
+        assert!(build(&root, &root.join("no"), "other").is_err());
+        assert!(policy_with(|_| None, &root, "other", &[], &[]).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn protects_git_and_refuses_what_it_cannot_protect() {
+        let root = scratch("git");
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let init = Command::new("git").current_dir(&repo).args(["init", "-q", "--template="]).status().unwrap();
+        assert!(init.success());
+        // A submodule with `/` in its name, and a worktree.
+        let module = repo.join(".git/modules/libs/sub");
+        fs::create_dir_all(&module).unwrap();
+        fs::write(module.join("HEAD"), "").unwrap();
+        fs::create_dir_all(repo.join(".git/worktrees/card")).unwrap();
+        let policy = build(&root, &repo, "other").unwrap();
+        let git = repo.join(".git");
+        for path in
+            ["hooks", "config", "config.worktree", "commondir", "modules/libs/sub/config", "worktrees/card/commondir"]
+        {
+            assert!(policy.read_only.contains(&git.join(path)), "{path}");
+        }
+        for path in ["", "modules", "modules/libs", "modules/libs/sub", "worktrees", "worktrees/card"] {
+            assert!(policy.writable.contains(&git.join(path)), "{path}");
+        }
+        fs::remove_dir(git.join("hooks")).unwrap();
+        symlink(&root, git.join("hooks")).unwrap();
+        assert!(build(&root, &repo, "other").unwrap_err().to_string().contains("symbolic link"));
+        // A `.git` that git cannot read.
+        let broken = root.join("broken");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join(".git"), "gitdir: /no/such/folder").unwrap();
+        assert!(build(&root, &broken, "other").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+}

@@ -26,6 +26,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/service.rs` | `Service`: all reads and writes. This file has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. |
 | `crates/core/src/service_project.rs`, `service_question.rs`, `service_attachment.rs`, `service_code.rs`, `service_comment.rs`, `service_event.rs` | The other parts of the board: projects, questions, attachments, code rounds, comments and work log, events. |
 | `crates/core/src/journal.rs` | The service log (A-29). |
+| `crates/core/src/sandbox.rs` | The policy of the sandbox of an agent (A-35). |
 | `crates/core/src/workflow.rs`, `service_workflow.rs` | Types and rules of the workflow (P-32). |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Types and rules of the plans of agents (P-35). |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs: start, continue, find the ID (P-39). |
@@ -56,6 +57,28 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 - The names tell what the caller wants, for example `kill_tree`, not how the system does it.
 - `platform` has no business rules.
 - `windows/` is experimental (A-28). A process tree is a job object. A different Kartaro process has no handle of the job, so it follows the parents of the processes. `posix_script.rs` has the script that `unix/` and Git Bash share.
+
+## Sandbox
+
+No agent uses the sandbox yet. It protects against accidents, not against an agent that attacks.
+
+`kartaro sandbox-exec <policy.json> -- <command>` (hidden command) reads the policy and becomes `bwrap` with the command (A-35). It does not open the database, the config or the log. The streams, the terminal, the process group and the exit code stay.
+
+`sandbox::policy` makes the `Policy` from the folder of the run, the agent CLI and the extra lists:
+
+| List | Content |
+|---|---|
+| `writable` | The folder of the run, the common git folder, the state folders of the CLI, the caches of the toolchains, the extra folders. |
+| `read_only` | In the common git folder, its submodules and its worktrees: `hooks`, `config`, `config.worktree`, `commondir`. The `.git` file of the folder of the run. |
+| `hidden` | The secrets (`sandbox::SECRETS`) and the extra paths. |
+
+- A path that does not exist is not in the lists. A symbolic link is replaced by its target.
+- The function makes the protected files of git that do not exist: an empty `hooks` folder, an empty `config.worktree`, and `commondir` with `.`.
+- A protected file of git that is a symbolic link is an error.
+- On Linux (`platform/sandbox_linux.rs`), all the disk is read only, `/dev`, `/proc` and `/tmp` are new, and the process has its own PID namespace. The network stays open.
+- `sandbox_ready` makes a real sandbox to check `bwrap`. macOS and Windows have no sandbox yet.
+
+Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`.
 
 ## Processes
 

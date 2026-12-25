@@ -1,5 +1,6 @@
 //! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
 
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -11,6 +12,7 @@ use kartaro_core::config::ThemeChoice;
 use kartaro_core::forge::{Delivery, ForgeKind, ForgeSettings, OnOpen, OnProblem};
 use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::journal::{self, OrLog};
+use kartaro_core::sandbox::Policy;
 use kartaro_core::{
     Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service,
     Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch, doctor, parse_priority, repo,
@@ -42,6 +44,10 @@ fn main() -> Result<()> {
     let started = Instant::now();
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    // Before the config and the log: this process only becomes the command of the agent.
+    if let Some(Cmd::SandboxExec { policy, command }) = &cli.command {
+        return sandbox_exec(policy, command);
+    }
     let home = db::home_dir();
     // The board shows an error of the config.
     let config = config::read(&home).unwrap_or_default();
@@ -58,6 +64,12 @@ fn main() -> Result<()> {
         journal::info("start", "", matches.subcommand_name().unwrap_or("board"));
     }
     start(cli, started).inspect_err(|e| journal::error("exit", "", format!("{e:#}")))
+}
+
+/// Becomes `command` in the sandbox. It returns only when the sandbox cannot start.
+fn sandbox_exec(policy: &Path, command: &[OsString]) -> Result<()> {
+    let policy = Policy::read(policy)?;
+    Err(kartaro_core::platform::sandbox_exec(&policy, command).into())
 }
 
 /// Runs the command. No command opens the board.
@@ -233,7 +245,7 @@ fn current_identity() -> Result<String> {
 
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        Cmd::Mcp { .. } | Cmd::Doctor | Cmd::Restore { .. } => unreachable!(),
+        Cmd::Mcp { .. } | Cmd::Doctor | Cmd::Restore { .. } | Cmd::SandboxExec { .. } => unreachable!(),
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {

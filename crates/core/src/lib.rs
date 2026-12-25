@@ -28,6 +28,7 @@ pub mod repo;
 pub mod request;
 pub mod revert;
 pub mod run;
+pub mod sandbox;
 pub mod schedule;
 mod service;
 pub mod session;

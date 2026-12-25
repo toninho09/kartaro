@@ -222,6 +222,13 @@ pub(super) enum Cmd {
     /// Saves the end of a conversation of "Run agent". The script of the run calls it.
     #[command(hide = true)]
     SessionEnd { id: i64 },
+    /// Runs a command in the sandbox of a policy file. It does not open the database.
+    #[command(hide = true)]
+    SandboxExec {
+        policy: PathBuf,
+        #[arg(last = true, required = true)]
+        command: Vec<OsString>,
+    },
     /// Developer tools.
     #[command(hide = true)]
     Dev {
