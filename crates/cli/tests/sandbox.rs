@@ -57,7 +57,10 @@ impl Setup {
 
     fn policy(&self, folder: &str) -> Policy {
         let home = self.path("home");
-        policy_with(|name| (name == "HOME").then(|| home.clone()), &self.path(folder), "claude", &[], &[]).unwrap()
+        // `.ssh` is a default secret: the added folder is in a hidden folder.
+        fs::create_dir_all(home.join(".ssh/more")).unwrap();
+        let hidden = [home.join(".ssh/more")];
+        policy_with(|name| (name == "HOME").then(|| home.clone()), &self.path(folder), "claude", &[], &hidden).unwrap()
     }
 
     /// `kartaro sandbox-exec` with a shell script in the worktree.

@@ -88,6 +88,8 @@ pub fn policy_with(
         list.sort();
         list.dedup();
     }
+    // A hidden folder hides what is in it. `bwrap` cannot mount in a hidden folder.
+    policy.hidden.dedup_by(|path, folder| path.starts_with(folder));
     Ok(policy)
 }
 
@@ -137,15 +139,7 @@ fn protect_git(dir: &Path, policy: &mut Policy) -> Result<(), Error> {
     if link.is_file() {
         policy.read_only.push(link);
     }
-    protect_repository(&common, policy)?;
-    for worktree in folders(&common.join("worktrees"))? {
-        // A folder with a mount in it can move. A mount point cannot.
-        policy.writable.extend([common.join("worktrees"), worktree.clone()]);
-        protect(&worktree.join("commondir"), ".\n", policy)?;
-        protect(&worktree.join("config.worktree"), "", policy)?;
-        protect_modules(&worktree.join("modules"), policy)?;
-    }
-    Ok(())
+    protect_repository(&common, policy)
 }
 
 /// A git folder: the common one or the one of a submodule.
@@ -161,6 +155,13 @@ fn protect_repository(git: &Path, policy: &mut Policy) -> Result<(), Error> {
     protect(&git.join("config.worktree"), "", policy)?;
     // `.` is the folder itself. With no file, the agent can make one that sends git to another folder.
     protect(&git.join("commondir"), ".\n", policy)?;
+    for worktree in folders(&git.join("worktrees"))? {
+        // A folder with a mount in it can move. A mount point cannot.
+        policy.writable.extend([git.join("worktrees"), worktree.clone()]);
+        protect(&worktree.join("commondir"), ".\n", policy)?;
+        protect(&worktree.join("config.worktree"), "", policy)?;
+        protect_modules(&worktree.join("modules"), policy)?;
+    }
     protect_modules(&git.join("modules"), policy)
 }
 
@@ -238,7 +239,7 @@ mod tests {
     fn defaults_hide_the_secrets_and_skip_what_does_not_exist() {
         let root = scratch("defaults");
         let (home, run) = (root.join("home"), root.join("run"));
-        for folder in ["home/.cargo", "home/.codex", "home/keys", "run", "extra"] {
+        for folder in ["home/.cargo", "home/.codex/auth", "home/keys/deep", "run", "extra"] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
         // A secret that is a link: the sandbox hides its target.
@@ -248,11 +249,12 @@ mod tests {
             &run,
             "codex",
             &[root.join("extra"), root.join("no")],
-            &[root.join("extra")],
+            // A folder and what is in it: only the folder stays.
+            &[root.join("extra"), home.join("keys/deep"), home.join(".codex"), home.join(".codex/auth")],
         )
         .unwrap();
         assert_eq!(policy.writable, [root.join("extra"), home.join(".cargo"), home.join(".codex"), run.clone()]);
-        assert_eq!(policy.hidden, [root.join("extra"), home.join("keys")]);
+        assert_eq!(policy.hidden, [root.join("extra"), home.join(".codex"), home.join("keys")]);
         assert!(policy.read_only.is_empty() && policy.dir == run);
         let file = root.join("policy.json");
         fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();
@@ -298,11 +300,15 @@ mod tests {
         fs::create_dir_all(&module).unwrap();
         fs::write(module.join("HEAD"), "").unwrap();
         fs::create_dir_all(repo.join(".git/worktrees/card")).unwrap();
+        fs::create_dir_all(module.join("worktrees/other")).unwrap();
         let policy = build(&root, &repo, "other").unwrap();
         let git = repo.join(".git");
         for path in
             ["hooks", "config", "config.worktree", "commondir", "modules/libs/sub/config", "worktrees/card/commondir"]
         {
+            assert!(policy.read_only.contains(&git.join(path)), "{path}");
+        }
+        for path in ["modules/libs/sub/worktrees/other/commondir", "modules/libs/sub/worktrees/other/config.worktree"] {
             assert!(policy.read_only.contains(&git.join(path)), "{path}");
         }
         for path in ["", "modules", "modules/libs", "modules/libs/sub", "worktrees", "worktrees/card"] {

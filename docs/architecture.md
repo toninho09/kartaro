@@ -69,10 +69,10 @@ No agent uses the sandbox yet. It protects against accidents, not against an age
 | List | Content |
 |---|---|
 | `writable` | The folder of the run, the common git folder, the state folders of the CLI, the caches of the toolchains, the extra folders. |
-| `read_only` | In the common git folder, its submodules and its worktrees: `hooks`, `config`, `config.worktree`, `commondir`. The `.git` file of the folder of the run. |
+| `read_only` | In the common git folder, its submodules and the worktrees of all of them: `hooks`, `config`, `config.worktree`, `commondir`. The `.git` file of the folder of the run. |
 | `hidden` | The secrets (`sandbox::SECRETS`) and the extra paths. |
 
-- A path that does not exist is not in the lists. A symbolic link is replaced by its target.
+- A path that does not exist is not in the lists. A symbolic link is replaced by its target. A hidden path in a hidden folder is not in the list: the folder hides it.
 - The function makes the protected files of git that do not exist: an empty `hooks` folder, an empty `config.worktree`, and `commondir` with `.`.
 - A protected file of git that is a symbolic link is an error.
 - On Linux (`platform/sandbox_linux.rs`), all the disk is read only, `/dev`, `/proc` and `/tmp` are new, and the process has its own PID namespace. The network stays open.
