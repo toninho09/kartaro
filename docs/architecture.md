@@ -62,7 +62,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 
 No agent uses the sandbox yet. It protects against accidents, not against an agent that attacks.
 
-`kartaro sandbox-exec <policy.json> -- <command>` (hidden command) reads the policy and becomes `bwrap` with the command (A-35). It does not open the database, the config or the log. The streams, the terminal, the process group and the exit code stay.
+`kartaro sandbox-exec <policy.json> -- <command>` (hidden command) reads the policy and becomes the sandbox of the system with the command: `bwrap` on Linux (A-35), `sandbox-exec` on macOS (A-37). It does not open the database, the config or the log. The streams, the terminal, the process group and the exit code stay.
 
 `sandbox::policy` makes the `Policy` from the folder of the run, the agent CLI and the extra lists:
 
@@ -76,7 +76,8 @@ No agent uses the sandbox yet. It protects against accidents, not against an age
 - The function makes the protected files of git that do not exist: an empty `hooks` folder, an empty `config.worktree`, and `commondir` with `.`.
 - A protected file of git that is a symbolic link is an error.
 - On Linux (`platform/sandbox_linux.rs`), all the disk is read only, `/dev`, `/proc` and `/tmp` are new, and the process has its own PID namespace. The network stays open.
-- `sandbox_ready` makes a real sandbox to check `bwrap`. macOS and Windows have no sandbox yet.
+- On macOS, `platform/seatbelt.rs` makes the profile and `platform/sandbox_macos.rs` runs it with `/usr/bin/sandbox-exec -p`. All is permitted, then writes are denied, except in the writable lists, `/private/tmp`, `TMPDIR` and the terminal devices. There is no own `/tmp` and no PID namespace. The writable folders and the folders above a protected path cannot be moved or removed. The network and the Keychain stay open.
+- `sandbox_ready` makes a real sandbox to check that the system permits it. Windows has no sandbox.
 
 Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`.
 

@@ -200,6 +200,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-34 | 2026-12-25 | Accepted | A copy of the database before the migrations of an update, 3 copies. |
 | A-35 | 2026-12-25 | Accepted | Sandbox on Linux: policy in core, `kartaro sandbox-exec` with `bwrap`, missing git files are made. |
 | A-36 | 2026-12-25 | Accepted | The sandbox keeps the terminal session (no `--new-session`). |
+| A-37 | 2026-12-25 | Accepted | Sandbox on macOS: an SBPL profile with `sandbox-exec`; the Keychain stays open. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

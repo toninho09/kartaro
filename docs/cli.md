@@ -157,6 +157,6 @@ All commands use `$KARTARO_HOME/kartaro.db`, or `~/.kartaro/kartaro.db` when `KA
 
 `crates/cli/tests/cli.rs` runs the binary (`env!("CARGO_BIN_EXE_kartaro")`) with `KARTARO_HOME` on a temporary folder. Each test makes its own folder, so the tests run in parallel. The tests cover `project add`, `link`, `list`, `rename`, `agents-can-finish`, `archive` and `delete`, `add`, `list`, `move`, `done`, `comment`, `log`, `export --json` and `--md`, the default project of a linked git repository, and the messages of the errors.
 
-`crates/cli/tests/sandbox.rs` runs `kartaro sandbox-exec` with real processes, on Linux. When `bwrap` cannot make a sandbox, these tests say that they skip.
+`crates/cli/tests/sandbox.rs` runs `kartaro sandbox-exec` with real processes, on Linux and macOS. When the system cannot make a sandbox, these tests say that they skip.
 
 `make test-cli` runs the tests of the CLI. `make check` runs them too (see [development.md](development.md#tests)).

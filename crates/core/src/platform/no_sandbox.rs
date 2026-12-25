@@ -1,4 +1,4 @@
-//! The systems with no sandbox yet.
+//! The systems with no sandbox.
 
 use std::ffi::OsString;
 use std::io;

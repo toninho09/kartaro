@@ -32,9 +32,10 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 ## Sandbox
 
-Open points of the first sandbox (A-35). Nothing uses it yet.
+Open points of the first sandbox (A-35, A-37). Nothing uses it yet.
 
-- A stop kills the process in the sandbox at once: `bwrap` ends on TERM, and `--die-with-parent` sends KILL. The agent CLI cannot save its state. Solve this before the agents use the sandbox.
+- macOS is not tested on a real Mac with the real CLIs. Test Claude Code and Codex in `sandbox-exec`: edit and commit, the login (Keychain, also the renewal of a token), an interactive terminal, and the folders that they need to write (for example in `~/Library`). The own sandbox of Codex possibly cannot start in another one.
+- On Linux, a stop kills the process in the sandbox at once: `bwrap` ends on TERM, and `--die-with-parent` sends KILL. The agent CLI cannot save its state. Solve this before the agents use the sandbox.
 - The sockets of the user (D-Bus, systemd, Docker) stay open, so a process can ask a service outside the sandbox to run a command.
 - The agent can write in the folders of the CLI and of the caches: their settings, hooks and programs run later with no sandbox.
 - A hooks folder in the work tree (`core.hooksPath`) and the `.git` file of a submodule in the work tree stay writable.

@@ -244,3 +244,10 @@
 - **Decision**: `bwrap` runs without `--new-session`.
 - **Reason**: A new session breaks the job control and the resize of an agent in a terminal, and takes the agent out of the process group that a stop signals.
 - **Consequence**: A process in the sandbox can use `TIOCSTI` to type in the terminal, when the system permits it (`dev.tty.legacy_tiocsti` = 1, or a kernel before 6.2). Only an agent that attacks does this. Look at it again for the barrier against such an agent (seccomp).
+
+## A-37: The sandbox of the agents on macOS uses `sandbox-exec`
+
+- **Date**: 2026-12-25 · **Status**: Accepted (the human chose `sandbox-exec`)
+- **Decision**: Kartaro makes an SBPL profile from the policy and runs `/usr/bin/sandbox-exec -p`. It does not block the Keychain.
+- **Reason**: It is part of macOS and needs no signed app. Some agent CLIs keep their login in the Keychain.
+- **Consequence**: Apple marks `sandbox-exec` as deprecated: a new macOS can remove it or change the profile language. Then `sandbox_ready` gives the reason. An agent can read the Keychain items that the system gives to its CLI. As on Linux, a process in the sandbox can use `TIOCSTI` (A-36).

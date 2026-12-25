@@ -1,5 +1,6 @@
-//! `kartaro sandbox-exec` with real processes. Without a working `bwrap`, the tests say that they skip.
-#![cfg(target_os = "linux")]
+//! `kartaro sandbox-exec` with real processes. Without a working sandbox, the tests say
+//! that they skip.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
@@ -8,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
-use kartaro_core::platform::{ask_tree_to_stop, sandbox_ready, spawn_tree, tree_alive};
+use kartaro_core::platform::{ask_tree_to_stop, kill_tree, sandbox_ready, spawn_tree, tree_alive};
 use kartaro_core::sandbox::{Policy, policy_with};
 
-/// A home and a repository with a submodule and a worktree. They are not in `/tmp`, because the sandbox
-/// has its own.
+/// A home and a repository with a submodule and a worktree. They are not in `/tmp`: the sandbox of Linux
+/// has its own, and the one of macOS lets the command write there.
 struct Setup {
     root: PathBuf,
 }
@@ -96,7 +97,7 @@ impl Drop for Setup {
 #[test]
 fn writes_only_in_the_allowed_folders_and_reads_no_secret() {
     let Some(setup) = Setup::new("files") else { return };
-    setup.passes("echo x > new && echo x > $ROOT/home/.cargo/new && echo x > /tmp/new");
+    setup.passes("echo x > new && echo x > $ROOT/home/.cargo/new && echo x > /tmp/kartaro-sandbox-$$ && rm /tmp/kartaro-sandbox-$$");
     assert!(setup.path("work/new").exists() && setup.path("home/.cargo/new").exists());
     setup.fails("echo x > $ROOT/home/new");
     setup.fails("echo x > $ROOT/repo/new");
@@ -162,6 +163,10 @@ fn a_stop_of_the_process_tree_ends_the_sandbox() {
     }
     assert!(size() > 0);
     ask_tree_to_stop(child.id());
+    // macOS has no process above the command that ends it: the kill of the tree does.
+    if cfg!(target_os = "macos") {
+        kill_tree(child.id());
+    }
     child.wait().unwrap();
     std::thread::sleep(Duration::from_millis(300));
     let end = size();
