@@ -12,7 +12,7 @@ use kartaro_core::config::ThemeChoice;
 use kartaro_core::forge::{Delivery, ForgeKind, ForgeSettings, OnOpen, OnProblem};
 use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::sandbox::{Policy, SECRETS};
+use kartaro_core::sandbox::{KEYRING, Policy, SECRETS};
 use kartaro_core::{
     Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts,
     SandboxChange, Service, Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch, doctor,
@@ -559,8 +559,13 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             out!("hidden secrets: {}", list(&hidden));
             out!("allowed secrets: {}", list(&allowed));
             out!("A change applies to the next start of an agent. An agent that runs does not change.");
-            if sandbox.on && uses_agy(svc, &key)? {
-                out!("{AGY_SANDBOX}");
+            let open_bus = if sandbox.on { keyring_agents(svc, &key)? } else { Vec::new() };
+            if !open_bus.is_empty() {
+                out!(
+                    "Warning: this project uses {}. To log in, it gets the session D-Bus, so in the sandbox it can \
+                     still run commands outside, for example with systemd.",
+                    open_bus.join(", ")
+                );
             }
         }
         ProjectCmd::Rename { key, name } => {
@@ -579,14 +584,12 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
     Ok(())
 }
 
-const AGY_SANDBOX: &str = "Warning: this project uses agy. agy gets the session D-Bus to log in, so in the sandbox it can \
-                           still run commands outside, for example with systemd.";
-
-/// `true` when the default agent or an agent of the workflow is `agy`.
-fn uses_agy(svc: &Service, key: &str) -> Result<bool> {
+/// The default agent and the agents of the workflow that get the session D-Bus in the sandbox (A-42).
+fn keyring_agents(svc: &Service, key: &str) -> Result<Vec<&'static str>> {
     let workflow = serde_json::to_string(&svc.workflow(key)?)?;
     let default = config::load(&db::home_dir())?.default_agent();
-    Ok(default == "agy" || workflow.contains(r#""agent":"agy""#))
+    let used = |agent: &&str| default == *agent || workflow.contains(&format!(r#""agent":"{agent}""#));
+    Ok(KEYRING.iter().copied().filter(used).collect())
 }
 
 fn export(svc: &Service, md: bool) -> Result<()> {

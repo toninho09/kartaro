@@ -200,10 +200,15 @@ fn a_stop_lets_the_command_save_and_a_kill_ends_the_sandbox() {
 fn closes_the_ways_to_the_system() {
     let Some(setup) = Setup::new("ways") else { return };
     let home = setup.path("home");
+    let folders = [".gemini/antigravity-cli/bin", ".copilot/hooks", ".commandcode/mods", ".junie/versions"];
+    for folder in folders {
+        fs::create_dir_all(home.join(folder)).unwrap();
+    }
     for folder in ["home/runtime", "home/.claude/hooks", "home/.cargo/bin"] {
         fs::create_dir_all(setup.path(folder)).unwrap();
     }
-    for file in ["home/.claude/settings.json", "home/.cargo/config.toml", "home/.claude.json"] {
+    let settings = "home/.gemini/antigravity-cli/settings.json";
+    for file in ["home/.claude/settings.json", "home/.cargo/config.toml", "home/.claude.json", settings] {
         fs::write(setup.path(file), "{}").unwrap();
     }
     let _socket = std::os::unix::net::UnixListener::bind(setup.path("home/runtime/bus")).unwrap();
@@ -231,6 +236,23 @@ fn closes_the_ways_to_the_system() {
     for file in [".claude/settings.json", ".claude/hooks/run", ".cargo/bin/cargo", ".cargo/config.toml"] {
         assert!(!passes(&format!(r#"echo a > "$ROOT/home/{file}""#)), "{file}");
     }
+    // The other CLIs. `home` has no state folder of them unless the policy is theirs.
+    for (agent, file) in [
+        ("agy", ".gemini/antigravity-cli/settings.json"),
+        ("agy", ".gemini/antigravity-cli/bin/agentapi"),
+        ("copilot", ".copilot/hooks/run"),
+        ("commandcode", ".commandcode/mods/a.ts"),
+        ("junie", ".junie/versions/junie"),
+    ] {
+        let policy = policy_with(var, &setup.path("work"), agent, &[], &[], &[]).unwrap();
+        let other = setup.path("other.json");
+        fs::write(&other, serde_json::to_string(&policy).unwrap()).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+        let script = format!(r#"echo a > "$ROOT/home/{file}""#);
+        command.arg("sandbox-exec").arg(other).args(["--", "sh", "-c", &script]);
+        command.env("KARTARO_HOME", setup.path("board")).env("ROOT", &setup.root);
+        assert!(!command.status().unwrap().success(), "{file}");
+    }
     assert_eq!(fs::read_to_string(setup.path("home/.claude/settings.json")).unwrap(), "{}");
     // The services of this computer. A machine with no service has nothing to prove.
     for (program, args) in [("systemd-run", "--user --wait true"), ("docker", "version")] {
@@ -243,7 +265,7 @@ fn closes_the_ways_to_the_system() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn only_agy_gets_the_session_bus() {
+fn only_the_keyring_clis_get_the_session_bus() {
     let Some(setup) = Setup::new("bus") else { return };
     let home = setup.path("home");
     fs::create_dir_all(home.join("runtime")).unwrap();
@@ -255,13 +277,9 @@ fn only_agy_gets_the_session_bus() {
         "XDG_RUNTIME_DIR" => Some(home.join("runtime")),
         _ => None,
     };
-    for (agent, script) in [
-        (
-            "agy",
-            r#"test -S "$ROOT/home/runtime/bus" && test ! -e "$ROOT/home/runtime/other" && test -n "$DBUS_SESSION_BUS_ADDRESS" && ! touch "$ROOT/home/runtime/new""#,
-        ),
-        ("claude", r#"test ! -e "$ROOT/home/runtime/bus" && test -z "$DBUS_SESSION_BUS_ADDRESS""#),
-    ] {
+    let open = r#"test -S "$ROOT/home/runtime/bus" && test ! -e "$ROOT/home/runtime/other" && test -n "$DBUS_SESSION_BUS_ADDRESS" && ! touch "$ROOT/home/runtime/new""#;
+    let closed = r#"test ! -e "$ROOT/home/runtime/bus" && test -z "$DBUS_SESSION_BUS_ADDRESS""#;
+    for (agent, script) in [("agy", open), ("copilot", open), ("junie", open), ("claude", closed)] {
         let policy = policy_with(var, &setup.path("work"), agent, &[], &[], &[]).unwrap();
         let file = setup.path("bus.json");
         fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();

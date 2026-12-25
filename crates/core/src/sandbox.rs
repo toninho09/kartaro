@@ -34,6 +34,9 @@ const CACHES: &[&str] =
 /// The variables that move a cache.
 const CACHE_VARIABLES: &[&str] = &["CARGO_HOME", "RUSTUP_HOME", "XDG_CACHE_HOME"];
 
+/// The CLIs that keep their login in the keyring.
+pub const KEYRING: &[&str] = &["agy", "copilot", "junie"];
+
 /// The files in the home folder that a CLI or a toolchain runs, or reads to run a command, also in a later
 /// run with no sandbox. They stay read only also in a writable folder. A variable can move the first part:
 /// the second field. `~/.claude.json` is not here, because Claude Code writes it.
@@ -51,6 +54,19 @@ const PERSISTENT: &[(&str, Option<&str>, &str)] = &[
     (".config", Some("XDG_CONFIG_HOME"), "opencode/plugin"),
     (".config", Some("XDG_CONFIG_HOME"), "opencode/plugins"),
     (".gemini", None, "settings.json"),
+    (".gemini", None, "antigravity-cli/settings.json"),
+    (".gemini", None, "antigravity-cli/bin"),
+    (".gemini", None, "config/mcp_config.json"),
+    (".gemini", None, "config/plugins"),
+    (".copilot", Some("COPILOT_HOME"), "settings.json"),
+    (".copilot", Some("COPILOT_HOME"), "mcp-config.json"),
+    (".copilot", Some("COPILOT_HOME"), "hooks"),
+    (".copilot", Some("COPILOT_HOME"), "installed-plugins"),
+    (".commandcode", None, "mcp.json"),
+    (".commandcode", None, "mods"),
+    (".junie", Some("JUNIE_HOME"), "settings.json"),
+    (".junie", Some("JUNIE_HOME"), "mcp"),
+    (".junie", Some("JUNIE_HOME"), "versions"),
     (".cargo", Some("CARGO_HOME"), "bin"),
     (".cargo", Some("CARGO_HOME"), "config.toml"),
     (".cargo", Some("CARGO_HOME"), "config"),
@@ -170,19 +186,17 @@ pub fn policy_with(
         .iter()
         .map(|(folder, variable, file)| variable.and_then(&var).unwrap_or_else(|| home.join(folder)).join(file));
     policy.read_only.extend(persistent.filter_map(|p| real_path(&p).ok()));
-    // Antigravity CLI reads its login from the keyring, through the session D-Bus (A-42). Copilot can log in
-    // to its own API with `GH_TOKEN`.
-    let kept = match agent {
-        "agy" => "DBUS_SESSION_BUS_ADDRESS",
-        "copilot" => "GH_TOKEN",
-        _ => "",
-    };
-    if agent == "agy" {
+    // These CLIs read their login from the keyring, through the session D-Bus (A-42).
+    let keyring = KEYRING.contains(&agent);
+    if keyring {
         policy.shown.extend(session_bus(&var, &home).iter().filter_map(|p| real_path(p).ok()));
         policy.shown.sort();
         policy.shown.dedup();
     }
-    let unset = UNSET.iter().filter(|name| **name != kept);
+    // Copilot can also log in to its own API with `GH_TOKEN`.
+    let kept =
+        |name: &str| (keyring && name == "DBUS_SESSION_BUS_ADDRESS") || (agent == "copilot" && name == "GH_TOKEN");
+    let unset = UNSET.iter().filter(|name| !kept(name));
     policy.unset = unset.map(|name| name.to_string()).collect();
 
     protect_git(&dir, &mut policy)?;
