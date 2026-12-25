@@ -265,3 +265,9 @@
 2026-12-25. Accepted.
 
 `kartaro sandbox-exec` starts `kartaro mcp-serve` outside the sandbox. `kartaro mcp` inside only relays stdio to its Unix socket, so the sandbox needs no write access to the database. The folder, so the project, and the ACP conversation come from the start of the agent (`Policy::talk`). The server opens no path that the client sends: the relay reads the attachments in the sandbox and sends their bytes. When `KARTARO_HOME` in the sandbox is not the data folder of the server, `kartaro mcp` does not use the socket, so a test there does not change the real board. Linux puts the socket in the new `/dev` of the sandbox, where no other user can write; other sandboxes do not see it. macOS has one `/tmp`, so the profile denies the sockets `kartaro-mcp-*` except its own.
+
+## M-42 — The agent in a sandbox uses only its project
+
+2026-12-25. Accepted.
+
+`Policy::project` gives the project of the agent to `kartaro mcp-serve`, which calls `Service::restrict`. The limit is in a temporary table of the connection, and the functions of `Service` that find a project, a card or a plan read it. So a new tool that uses them has the limit too. A test of the MCP server fails until a new tool has a line in it. Without a project in the policy, the server takes the project of the folder, and it refuses the connection when there is none.

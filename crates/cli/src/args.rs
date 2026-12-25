@@ -71,6 +71,8 @@ pub(super) enum Cmd {
         sandbox: u32,
         #[arg(long)]
         talk: Option<i64>,
+        #[arg(long)]
+        project: Option<String>,
     },
     /// Add a task.
     Add {

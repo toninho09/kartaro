@@ -49,14 +49,15 @@ fn main() -> Result<()> {
         return sandbox_exec(policy, command);
     }
     // Before the log too: the server writes nothing until the agent uses it.
-    if let Some(Cmd::McpServe { sandbox, talk }) = cli.command {
+    if let Some(Cmd::McpServe { sandbox, talk, project }) = cli.command {
         let (home, db) = (db::home_dir(), db::default_db_path());
         let first_use = move || {
             let level = config::read(&home).unwrap_or_default().log_level;
             journal::init(&home, "mcp", level);
             journal::log_panics();
         };
-        return kartaro_mcp::serve_sandbox(db, sandbox, talk, std::io::stdout(), first_use);
+        let identity = kartaro_mcp::Sandbox { pid: sandbox, talk, project };
+        return kartaro_mcp::serve_sandbox(db, identity, std::io::stdout(), first_use);
     }
     // In a sandbox, the database is outside: `mcp` only relays its messages.
     if let Some(Cmd::Mcp { talk }) = &cli.command
@@ -98,6 +99,9 @@ fn start_mcp_server(policy: &Policy) -> Result<PathBuf> {
     server.args(["mcp-serve", "--sandbox", &std::process::id().to_string()]);
     if let Some(talk) = policy.talk {
         server.args(["--talk", &talk.to_string()]);
+    }
+    if !policy.project.is_empty() {
+        server.args(["--project", &policy.project]);
     }
     server.current_dir(&policy.dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = kartaro_core::platform::spawn_tree(&mut server).context("cannot start the MCP server")?;

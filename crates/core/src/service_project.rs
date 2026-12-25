@@ -69,6 +69,7 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
 pub(super) fn find_project(conn: &Connection, key: &str) -> Result<Project, Error> {
     // The keys are in lower case (create_project).
     let key = key.trim().to_lowercase();
+    check_scope(conn, Some(&key))?;
     conn.query_row(&format!("SELECT {PROJECT_COLUMNS} FROM projects p WHERE p.key = ?1"), [&key], project_row)
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("no project '{key}'")))
@@ -79,7 +80,11 @@ pub(super) fn list_projects(conn: &Connection, include_archived: bool) -> Result
     let sql = format!("SELECT {PROJECT_COLUMNS} FROM projects p {where_sql} ORDER BY p.position, p.id");
     let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map([], project_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut projects = rows.collect::<Result<Vec<_>, _>>()?;
+    if let Some(own) = scope(conn)? {
+        projects.retain(|p| p.key == own);
+    }
+    Ok(projects)
 }
 
 /// `true` when the project links to at least one repository.
@@ -280,8 +285,9 @@ impl Service {
         let full = |list: &[String]| list.iter().map(|p| full_path(p, &home)).collect::<Vec<_>>();
         let mut writable = full(&settings.writable);
         writable.push(data.to_path_buf());
+        let project = self.project(key)?.key;
         sandbox::policy(run_dir, agent, &writable, &full(&settings.hidden), &settings.allowed)
-            .map(Some)
+            .map(|policy| Some(Policy { project, ..policy }))
             .map_err(|e| cannot(e.to_string()))
     }
 
@@ -539,6 +545,10 @@ impl Service {
 
     /// Finds the project of a directory by its git remotes, then by its path.
     pub fn resolve_project(&self, dir: &Path) -> Result<Option<Project>, Error> {
+        // With a limit, the folder does not select the project: the agent can change the folder.
+        if let Some(own) = scope(&self.conn)? {
+            return self.project(&own).map(Some);
+        }
         for id in repo::identities(dir) {
             let key: Option<String> = self
                 .conn

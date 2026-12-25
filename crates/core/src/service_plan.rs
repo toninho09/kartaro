@@ -60,7 +60,9 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
 }
 
 pub(super) fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
-    load_plans(conn, "l.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no plan {id}")))
+    let plan = load_plans(conn, "l.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no plan {id}")))?;
+    check_scope(conn, Some(&plan.project))?;
+    Ok(plan)
 }
 
 /// What the card `task_id` shows of its plan. `None`: no plan made the card.

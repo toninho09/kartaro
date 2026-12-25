@@ -80,6 +80,7 @@ mod tests {
         let policy = Policy {
             socket: Some("/tmp/s/mcp.sock".into()),
             talk: None,
+            project: String::new(),
             writable: vec!["/w".into()],
             read_only: vec!["/w/r".into()],
             hidden: vec!["/".into(), "/w/file".into()],

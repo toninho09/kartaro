@@ -330,3 +330,24 @@ fn mcp_with_another_data_folder_does_not_use_the_server() {
     sandbox.wait().unwrap();
     assert!(server.wait().unwrap().success());
 }
+
+#[test]
+fn the_server_has_the_project_of_the_policy() {
+    let setup = Setup::new("project");
+    setup.svc().create_project("web", "Web").unwrap();
+    let mut sandbox = sleeper();
+    // The folder is linked to `api`, but the start of the agent says `web`.
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+    command.args(["mcp-serve", "--sandbox", &sandbox.id().to_string(), "--project", "web"]);
+    command.current_dir(setup.path("repo")).env("KARTARO_HOME", setup.path("board"));
+    let mut server = command.stdout(Stdio::piped()).spawn().unwrap();
+    let mut socket = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut socket).unwrap();
+    let get = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "get_task", "arguments": {"id": "api#1"}}});
+    let reply = talk_to(Path::new(socket.trim()), "board", &[get])[0].to_string();
+    assert!(reply.contains("can only use the project web"), "{reply}");
+    sandbox.kill().unwrap();
+    sandbox.wait().unwrap();
+    assert!(server.wait().unwrap().success());
+}

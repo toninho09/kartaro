@@ -21,6 +21,8 @@ use crate::{Error, db, repo};
 mod service_query;
 #[path = "service_rows.rs"]
 mod service_rows;
+#[path = "service_scope.rs"]
+mod service_scope;
 #[path = "service_update.rs"]
 mod service_update;
 
@@ -94,6 +96,7 @@ use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
 pub use service_request::{CardRequest, RequestOf, RequestStart};
 pub use service_revert::{CardRevert, PlanRevert};
+use service_scope::*;
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_workflow::limit_text;
 
@@ -241,6 +244,7 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
 fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     let (key, number) = parse_reference(reference)?;
     let key = key.trim().to_lowercase();
+    check_scope(conn, Some(&key))?;
     conn.query_row(
         "SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.key = ?1 AND t.number = ?2",
         params![key, number],
@@ -483,7 +487,9 @@ impl Service {
 
     pub fn open(path: &Path) -> Result<Service, Error> {
         let files = db::files_dir(path);
-        Ok(Service { conn: db::open(path)?, files, own_files: false })
+        let conn = db::open(path)?;
+        conn.execute_batch(service_scope::SCOPE_TABLE)?;
+        Ok(Service { conn, files, own_files: false })
     }
 
     /// A service with a database in memory. The `files/` directory is temporary and goes away
@@ -495,7 +501,9 @@ impl Service {
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        Ok(Service { conn: db::open_in_memory()?, files, own_files: true })
+        let conn = db::open_in_memory()?;
+        conn.execute_batch(service_scope::SCOPE_TABLE)?;
+        Ok(Service { conn, files, own_files: true })
     }
 
     pub fn create_task(&mut self, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {

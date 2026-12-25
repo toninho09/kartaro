@@ -45,6 +45,10 @@ pub struct Policy {
     /// The ACP conversation of the agent. The MCP server outside the sandbox gets it from here (M-41).
     #[serde(default)]
     pub talk: Option<i64>,
+    /// The project of the agent. The MCP server outside the sandbox is limited to it (M-42). Empty: the
+    /// project of the folder.
+    #[serde(default)]
+    pub project: String,
     /// The socket of this server, from `kartaro sandbox-exec`. It is not in the file.
     #[serde(skip)]
     pub socket: Option<PathBuf>,

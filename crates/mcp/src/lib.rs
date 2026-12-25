@@ -6,6 +6,8 @@
 mod format;
 mod output;
 mod schema;
+#[cfg(test)]
+mod scope_tests;
 mod socket;
 
 use std::collections::HashSet;
@@ -36,7 +38,7 @@ use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
 pub use format::{task_detail, task_line};
-pub use socket::{SOCKET_VAR, relay, serve_sandbox, socket_path};
+pub use socket::{SOCKET_VAR, Sandbox, relay, serve_sandbox, socket_path};
 
 mod args;
 
@@ -74,6 +76,8 @@ pub struct KartaroMcp {
     chat: Option<Talk>,
     /// The agent is in a sandbox, and this server is not: it opens no path that the agent sends.
     remote: bool,
+    /// The only project of an agent in a sandbox (M-42).
+    scope: Option<String>,
 }
 
 /// The conversation of this server and the tools that it adds.
@@ -157,6 +161,7 @@ impl KartaroMcp {
             remembered: Arc::default(),
             chat: None,
             remote: false,
+            scope: None,
         })
     }
 
@@ -170,9 +175,28 @@ impl KartaroMcp {
         Ok(KartaroMcp { chat: Some(Talk { chat, tools, router }), ..self })
     }
 
-    /// The server for an agent in a sandbox (M-41).
-    fn outside_sandbox(self) -> KartaroMcp {
-        KartaroMcp { remote: true, ..self }
+    /// The server for an agent in a sandbox (M-41), limited to `project`, else to the project of the
+    /// folder (M-42).
+    fn sandboxed(self, project: Option<&str>) -> Result<KartaroMcp, Error> {
+        let key = {
+            let mut svc = self.svc.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let key = match project {
+                Some(key) => key.to_string(),
+                None => self.project(&svc, None)?.key,
+            };
+            svc.restrict(&key)?;
+            key
+        };
+        Ok(KartaroMcp { remote: true, scope: Some(key), ..self })
+    }
+
+    /// A separate connection for a wait, with the same limit.
+    fn connection(path: &Path, scope: Option<&str>) -> Result<Service, String> {
+        let mut svc = Service::open(path).map_err(err)?;
+        if let Some(key) = scope {
+            svc.restrict(key).map_err(err)?;
+        }
+        Ok(svc)
     }
 
     fn router(&self) -> &ToolRouter<KartaroMcp> {
@@ -189,8 +213,9 @@ impl KartaroMcp {
     /// Waits for the answer in the conversation, like `wait`.
     async fn wait_chat(&self, question: i64, timeout_s: Option<u64>) -> ToolResult<ChatOut> {
         let (session, limit, path) = (self.chat_id()?, wait_time(timeout_s), self.db_path.clone());
+        let scope = self.scope.clone();
         let end = tokio::task::spawn_blocking(move || {
-            Service::open(&path).map_err(err)?.wait_for_answer(session, question, limit).map_err(err)
+            Self::connection(&path, scope.as_deref())?.wait_for_answer(session, question, limit).map_err(err)
         })
         .await
         .map_err(|e| format!("error: {e}"))??;
@@ -232,8 +257,9 @@ impl KartaroMcp {
         let limit = wait_time(timeout_s);
         let path = self.db_path.clone();
         let reference = id.clone();
+        let scope = self.scope.clone();
         let end = tokio::task::spawn_blocking(move || -> Result<WaitEnd, String> {
-            Service::open(&path).map_err(err)?.wait_for_decision(&reference, limit).map_err(err)
+            Self::connection(&path, scope.as_deref())?.wait_for_decision(&reference, limit).map_err(err)
         })
         .await
         .map_err(|e| format!("error: {e}"))??;
@@ -256,9 +282,9 @@ impl KartaroMcp {
             return Err("give at least one task ID".into());
         }
         let limit = wait_time(timeout_s);
-        let path = self.db_path.clone();
+        let (path, scope) = (self.db_path.clone(), self.scope.clone());
         let results = tokio::task::spawn_blocking(move || -> Result<Vec<(String, Status, Option<Status>)>, String> {
-            let svc = Service::open(&path).map_err(err)?;
+            let svc = Self::connection(&path, scope.as_deref())?;
             let mut waiting = Vec::new();
             let mut checkpoints = Vec::new();
             for id in &ids {
@@ -328,6 +354,8 @@ impl KartaroMcp {
         // The socket read blocks. It runs on a thread, so the other tools continue.
         let path = kartaro_core::db::gui_socket_path();
         let reference = tokio::task::spawn_blocking(move || gui_focus_at(&path)).await.unwrap_or(None);
+        // The human can have a card of another project open.
+        let reference = self.with(|svc| Ok(reference.filter(|r| svc.can_use(r))))?;
         Ok(Reply::new(format::focus(reference.as_deref()), FocusOut { id: reference }))
     }
 
