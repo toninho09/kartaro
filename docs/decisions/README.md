@@ -203,6 +203,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-37 | 2026-12-25 | Accepted | Sandbox on macOS: an SBPL profile with `sandbox-exec`; the Keychain stays open. |
 | A-38 | 2026-12-25 | Accepted | The sandbox choice of a project is JSON in `projects.sandbox`; only a human changes it. |
 | A-39 | 2026-12-25 | Accepted | `Service::sandbox_policy` gives the sandbox of each start; only the command of the agent is in it. |
+| A-40 | 2026-12-25 | Accepted | The Linux sandbox ignores HUP, INT and TERM in `bwrap`, so a stop reaches the agent. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

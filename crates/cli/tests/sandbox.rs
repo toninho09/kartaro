@@ -149,25 +149,36 @@ fn keeps_the_streams_and_the_exit_code() {
 }
 
 #[test]
-fn a_stop_of_the_process_tree_ends_the_sandbox() {
+fn a_stop_lets_the_command_save_and_a_kill_ends_the_sandbox() {
     let Some(setup) = Setup::new("stop") else { return };
-    // The process in the sandbox ignores the request to stop.
-    let mut child =
-        spawn_tree(&mut setup.command("trap '' TERM; while :; do echo . >> beat; sleep 0.05; done")).unwrap();
     let beat = setup.path("work/beat");
     let size = || fs::metadata(&beat).map_or(0, |m| m.len());
-    for _ in 0..100 {
-        if size() > 0 {
-            break;
+    let start = |on_stop: &str| {
+        let _ = fs::remove_file(&beat);
+        let script = format!("trap '{on_stop}' TERM; while :; do echo . >> beat; sleep 0.05; done");
+        let child = spawn_tree(&mut setup.command(&script)).unwrap();
+        for _ in 0..100 {
+            if size() > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(size() > 0);
+        assert!(size() > 0);
+        child
+    };
+
+    // The command gets the request to stop, and it has time to save.
+    let mut child = start("sleep 0.3; echo x > saved; exit");
     ask_tree_to_stop(child.id());
-    // macOS has no process above the command that ends it: the kill of the tree does.
-    if cfg!(target_os = "macos") {
-        kill_tree(child.id());
-    }
+    child.wait().unwrap();
+    assert!(setup.path("work/saved").exists());
+
+    // The command ignores the request, so only the kill ends it.
+    let mut child = start("");
+    ask_tree_to_stop(child.id());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(tree_alive(child.id()));
+    kill_tree(child.id());
     child.wait().unwrap();
     std::thread::sleep(Duration::from_millis(300));
     let end = size();

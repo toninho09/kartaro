@@ -18,8 +18,14 @@ pub fn sandbox_ready() -> Result<(), String> {
     ready("bwrap")
 }
 
+/// A stop sends these signals to the whole process group. `bwrap` ends on them and then kills all in the
+/// sandbox, so the agent cannot save its state. Thus `bwrap` ignores them, and `env` sets them back for the
+/// command. A kill of the group still ends the sandbox.
+const IGNORE: &str = "trap '' HUP INT TERM; exec bwrap \"$@\"";
+const RESTORE: &[&str] = &["env", "--default-signal=HUP,INT,TERM"];
+
 fn ready(bwrap: &str) -> Result<(), String> {
-    let out = Command::new(bwrap).args(BASE).arg("true").stdin(Stdio::null()).output();
+    let out = Command::new(bwrap).args(BASE).args(RESTORE).arg("true").stdin(Stdio::null()).output();
     match out {
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => Err(format!("bwrap cannot make a sandbox: {}", String::from_utf8_lossy(&out.stderr).trim())),
@@ -29,9 +35,10 @@ fn ready(bwrap: &str) -> Result<(), String> {
 }
 
 /// Replaces this process with `command` in the sandbox of `policy`. The standard streams, the terminal, the
-/// process group and the exit code stay. It returns only when `bwrap` cannot start.
+/// process group and the exit code stay. It returns only when the shell that starts `bwrap` cannot start.
 pub fn sandbox_exec(policy: &Policy, command: &[OsString]) -> io::Error {
-    Command::new("bwrap").args(arguments(policy)).arg("--").args(command).exec()
+    let mut shell = Command::new("/bin/sh");
+    shell.args(["-c", IGNORE, "sh"]).args(arguments(policy)).arg("--").args(RESTORE).args(command).exec()
 }
 
 /// The order is important: a later mount covers an earlier one.

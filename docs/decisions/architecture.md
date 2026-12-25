@@ -266,3 +266,11 @@
 - **Decision**: `Service::sandbox_policy` decides the sandbox of each start of an agent. `RunRequest` has the field `sandbox`, thus a new start point must give it. The command of the agent runs through `/bin/sh -c` in the sandbox. The data folder of Kartaro is writable.
 - **Reason**: One place cannot forget a rule. The shell keeps the variables, quotes and operators of the command of the user. `kartaro mcp` writes the database, its `-wal` and its `-shm`.
 - **Consequence**: The sandbox does not protect the database. The second phase of the plan changes this.
+
+## A-40: A stop reaches the agent in the Linux sandbox
+
+- **Date**: 2026-12-25
+- **Status**: Accepted
+- **Decision**: `bwrap` starts from a shell that ignores HUP, INT and TERM. In the sandbox, `env --default-signal` sets them back for the command. The human decided to solve this before the agents use the sandbox.
+- **Reason**: A `bwrap` that ends on TERM kills all in the sandbox at once, so the agent CLI cannot save its state. The shell and `env` need no new dependency.
+- **Consequence**: The Linux sandbox needs GNU `env` 8.31 or later. `sandbox_ready` checks it, and the agent does not start without it.
