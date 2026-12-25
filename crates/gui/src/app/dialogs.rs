@@ -825,9 +825,10 @@ impl KartaroApp {
         if !self.prepare_dialog(PendingDiscard::NewCard(status, parent.clone()), window, cx) {
             return;
         }
-        for input in [&self.title_input, &self.tags_input, &self.waits_input] {
+        for input in [&self.tags_input, &self.waits_input] {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }
+        self.title_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.description.update(cx, |s, cx| s.set_value("", window, cx));
         self.desc_preview = false;
         let spec = DialogSpec {

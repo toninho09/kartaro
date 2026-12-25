@@ -682,7 +682,6 @@ impl KartaroApp {
     fn sync_detail_fields(&mut self, t: &Task, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut base) = self.detail_baseline.clone() else { return };
         let mut fields = [
-            (&self.title_input, &mut base.title, t.title.clone()),
             (&self.tags_input, &mut base.tags, t.tags.join(", ")),
             (&self.waits_input, &mut base.waits, t.waits_on.join(", ")),
             (&self.parent_input, &mut base.parent, t.parent.clone().unwrap_or_default()),
@@ -692,6 +691,10 @@ impl KartaroApp {
                 input.update(cx, |s, cx| s.set_value(new.clone(), window, cx));
                 **base = new.clone();
             }
+        }
+        if base.title != t.title && self.title_input.read(cx).value().as_str() == base.title {
+            self.title_input.update(cx, |s, cx| s.set_value(t.title.clone(), window, cx));
+            base.title = t.title.clone();
         }
         if base.description != t.description && self.description.read(cx).value().as_str() == base.description {
             self.description.update(cx, |s, cx| s.set_value(t.description.clone(), window, cx));
@@ -791,15 +794,16 @@ impl KartaroApp {
             }))
             .child(
                 div()
+                    // A `Textarea` keeps its inner padding. This margin aligns the title with the other rows.
+                    .mx(px(-12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     // The default line has the height of the text, so the font of Windows loses the end of a "g".
                     .child(
-                        Input::new(&self.title_input)
+                        Textarea::new(&self.title_input)
                             .appearance(false)
                             .large()
                             .text_xl()
-                            .line_height(gpui::relative(1.4))
-                            .px_0(),
+                            .line_height(gpui::relative(1.4)),
                     ),
             )
             .child(

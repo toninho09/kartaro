@@ -8,6 +8,7 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{Actor, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
 
 use super::undo::UndoEntry;
+use super::widgets::one_line;
 use super::{KartaroApp, Scope, list_value, split_list};
 
 impl KartaroApp {
@@ -60,6 +61,15 @@ impl KartaroApp {
         }
     }
 
+    /// `Enter` in a field of a card: creates the new card, or saves the open card.
+    pub(super) fn submit_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_card.is_some() {
+            self.create_card(window, cx);
+        } else {
+            self.save_detail(cx);
+        }
+    }
+
     /// Creates the card of the "New card" dialog, selects it and closes the dialog.
     pub(super) fn create_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(n) = &self.new_card else { return };
@@ -68,7 +78,7 @@ impl KartaroApp {
         let Some(key) = parent_key.or_else(|| self.project().map(|p| p.key.clone())) else {
             return self.error("select a project first", cx);
         };
-        let title = self.title_input.read(cx).value().trim().to_string();
+        let title = one_line(&self.title_input.read(cx).value());
         let new = NewTask {
             title,
             description: self.description.read(cx).value().to_string(),
@@ -136,7 +146,7 @@ impl KartaroApp {
         let description = self.description.read(cx).value().to_string();
         let up = TaskUpdate {
             parent: (base.parent != parent).then(|| Some(parent).filter(|p| !p.is_empty())),
-            title: (base.title != title).then_some(title),
+            title: (base.title != title).then(|| one_line(&title)),
             description: (base.description != description).then_some(description),
             tags: (split_list(&base.tags) != tags).then_some(tags),
             waits_on: (split_list(&base.waits) != waits).then_some(waits),

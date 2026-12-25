@@ -22,6 +22,11 @@ pub(crate) fn plain_title(title: &str) -> String {
     }
 }
 
+/// The text of a title field on one line. The field wraps, so a paste can put line breaks in it.
+pub(super) fn one_line(text: &str) -> String {
+    text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// A small muted label above a group of fields.
 pub(super) fn section_label(text: &'static str, cx: &gpui::App) -> impl IntoElement + use<> {
     div().text_xs().font_weight(FontWeight::MEDIUM).text_color(cx.theme().muted_foreground).child(text)
@@ -146,7 +151,14 @@ pub(crate) fn tooltip_text(text: impl Into<SharedString>) -> impl Fn(&mut Window
 
 #[cfg(test)]
 mod tests {
-    use super::plain_title;
+    use super::{one_line, plain_title};
+
+    #[test]
+    fn one_line_joins_the_lines() {
+        assert_eq!(one_line(" Fix the\r\n\n  login \n"), "Fix the login");
+        assert_eq!(one_line("a  b"), "a  b");
+        assert_eq!(one_line(" \n "), "");
+    }
 
     #[test]
     fn plain_title_removes_only_pairs() {

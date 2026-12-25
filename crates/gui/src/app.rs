@@ -347,7 +347,8 @@ pub struct KartaroApp {
     alerts: alerts::Alerts,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
-    title_input: Entity<InputState>,
+    /// The title wraps, so a long title shows in full.
+    title_input: Entity<TextareaState>,
     tags_input: Entity<InputState>,
     /// The agent of the open card (P-41).
     card_picker: Entity<AgentPicker>,

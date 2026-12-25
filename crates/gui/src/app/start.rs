@@ -46,7 +46,8 @@ impl KartaroApp {
                 .placeholder("For example: Write the docs in English. Run make check before you finish.")
         });
         let workflow_form = settings::WorkflowForm::new(window, cx);
-        let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
+        let title_input =
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
         let card_picker = AgentPicker::new(AgentMenu::OrEmpty("By the workflow"), window, cx);
         cx.subscribe_in(&card_picker, window, |this, _, AgentPicked(choice), _, cx| {
@@ -146,14 +147,15 @@ impl KartaroApp {
                 }
             }),
         ];
-        for input in [&title_input, &tags_input, &waits_input, &parent_input] {
+        subs.push(cx.subscribe_in(&title_input, window, |this, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { shift: false, .. } = ev {
+                this.submit_card(window, cx);
+            }
+        }));
+        for input in [&tags_input, &waits_input, &parent_input] {
             subs.push(cx.subscribe_in(input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
-                    if this.new_card.is_some() {
-                        this.create_card(window, cx);
-                    } else {
-                        this.save_detail(cx);
-                    }
+                    this.submit_card(window, cx);
                 }
             }));
         }
