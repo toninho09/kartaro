@@ -3573,7 +3573,9 @@ dependencies = [
  "kartaro-core",
  "kartaro-gui",
  "kartaro-mcp",
+ "rmcp",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

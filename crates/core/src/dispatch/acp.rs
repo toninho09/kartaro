@@ -102,6 +102,7 @@ fn write_files(
     let job = serde_json::to_string(&job).map_err(|e| Error::Invalid(e.to_string()))?;
     std::fs::write(runs.join(format!("{stem}.json")), job).map_err(io)?;
     let sandbox = svc.sandbox_policy(&s.project, &s.folder, agent, home)?;
+    let sandbox = sandbox.map(|policy| crate::sandbox::Policy { talk: Some(s.id), ..policy });
     let request = RunRequest {
         reference: "",
         bin: agent,

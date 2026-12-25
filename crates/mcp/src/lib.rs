@@ -6,6 +6,7 @@
 mod format;
 mod output;
 mod schema;
+mod socket;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -35,15 +36,16 @@ use rmcp::{Peer, RoleServer, ServiceExt, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
 pub use format::{task_detail, task_line};
+pub use socket::{SOCKET_VAR, relay, serve_sandbox, socket_path};
 
 mod args;
 
-use args::plan_item;
 pub use args::{
     AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, GetPlanArgs, IdArg, ListArgs, LogArgs, MemoryArgs,
     NextArgs, OptionArg, PlanArgs, PlanTaskArg, QuestionArg, RememberArgs, ReviewArgs, StartPlanArgs, StepArg,
     UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
 };
+use args::{FileArg, plan_item};
 
 /// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
 const MAX_WAIT_S: u64 = 300;
@@ -70,6 +72,8 @@ pub struct KartaroMcp {
     /// The projects whose memory this connection got already (P-43).
     remembered: Arc<Mutex<HashSet<i64>>>,
     chat: Option<Talk>,
+    /// The agent is in a sandbox, and this server is not: it opens no path that the agent sends.
+    remote: bool,
 }
 
 /// The conversation of this server and the tools that it adds.
@@ -146,7 +150,14 @@ impl KartaroMcp {
         let mut svc = Service::open(&db_path)?;
         // Save the folder of the agent as the repo folder of its project, for "Run agent" (A-21).
         svc.remember_repo_path(&cwd)?;
-        Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)), remembered: Arc::default(), chat: None })
+        Ok(KartaroMcp {
+            db_path,
+            cwd,
+            svc: Arc::new(Mutex::new(svc)),
+            remembered: Arc::default(),
+            chat: None,
+            remote: false,
+        })
     }
 
     /// The same server with the tools of a conversation.
@@ -157,6 +168,11 @@ impl KartaroMcp {
         let tools = TalkTools::of(&session);
         let router = Arc::new(schema::talk_router(matches!(chat, Chat::Also(_)), tools));
         Ok(KartaroMcp { chat: Some(Talk { chat, tools, router }), ..self })
+    }
+
+    /// The server for an agent in a sandbox (M-37).
+    fn outside_sandbox(self) -> KartaroMcp {
+        KartaroMcp { remote: true, ..self }
     }
 
     fn router(&self) -> &ToolRouter<KartaroMcp> {
@@ -508,6 +524,17 @@ impl KartaroMcp {
                 Some(CodeChange::Round(snap))
             }
         };
+        // Before the check and the write: a refused call changes nothing.
+        if self.remote && args.attachments.as_ref().is_some_and(|paths| !paths.is_empty()) {
+            return Err("error: this server is outside the sandbox and opens no file path".into());
+        }
+        let sent = args
+            .files
+            .unwrap_or_default()
+            .into_iter()
+            .map(FileArg::read)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(err)?;
         let mut up = TaskUpdate { code, ..up };
         // The check of the project runs before the lock (P-29). A failure does not move the card.
         if let Some((command, timeout)) = self.with(|svc| svc.check_for(&actor, &args.id, &up))? {
@@ -522,13 +549,14 @@ impl KartaroMcp {
             up.check = Some(outcome.secs);
         }
         // The service lock does not wait for the disk: read the files before the lock. The check can make them.
-        let files = args
+        let mut files = args
             .attachments
             .unwrap_or_default()
             .into_iter()
             .map(|p| Service::read_attachment(Path::new(&p)))
             .collect::<Result<Vec<_>, _>>()
             .map_err(err)?;
+        files.extend(sent);
         self.with(|svc| {
             // The change and the files go in one transaction. A bad change changes nothing.
             let task = svc.update_task_with_files(&actor, &args.id, up, &files)?;

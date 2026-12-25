@@ -12,6 +12,10 @@ use crate::sandbox::Policy;
 /// this option would then kill the agent before it can save its state.
 const BASE: &[&str] = &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid"];
 
+/// The path of the MCP socket in the sandbox. `/dev` is new there, and only root can write the real one,
+/// so no other user can put a socket at this path.
+pub const SANDBOX_SOCKET: Option<&str> = Some("/dev/kartaro-mcp.sock");
+
 /// An error with the reason when this computer cannot make a sandbox. It runs a real one, because `bwrap`
 /// can exist while the system refuses the user namespaces.
 pub fn sandbox_ready() -> Result<(), String> {
@@ -46,6 +50,10 @@ fn arguments(policy: &Policy) -> Vec<OsString> {
     let mut args: Vec<OsString> = BASE.iter().map(OsString::from).collect();
     let mut add = |words: &[&std::ffi::OsStr]| args.extend(words.iter().map(|w| w.to_os_string()));
     add(&["--tmpfs".as_ref(), "/tmp".as_ref()]);
+    if let (Some(socket), Some(inside)) = (&policy.socket, SANDBOX_SOCKET) {
+        add(&["--bind".as_ref(), socket.as_ref(), inside.as_ref()]);
+        add(&["--setenv".as_ref(), "KARTARO_MCP_SOCKET".as_ref(), inside.as_ref()]);
+    }
     for path in &policy.writable {
         add(&["--bind".as_ref(), path.as_ref(), path.as_ref()]);
     }
@@ -70,13 +78,16 @@ mod tests {
     #[test]
     fn a_later_mount_covers_an_earlier_one() {
         let policy = Policy {
+            socket: Some("/tmp/s/mcp.sock".into()),
+            talk: None,
             writable: vec!["/w".into()],
             read_only: vec!["/w/r".into()],
             hidden: vec!["/".into(), "/w/file".into()],
             dir: "/w".into(),
         };
         let text = arguments(&policy).join(std::ffi::OsStr::new(" ")).to_string_lossy().into_owned();
-        let end = "--tmpfs /tmp --bind /w /w --ro-bind /w/r /w/r --tmpfs / --remount-ro / \
+        let end = "--tmpfs /tmp --bind /tmp/s/mcp.sock /dev/kartaro-mcp.sock --setenv KARTARO_MCP_SOCKET \
+                   /dev/kartaro-mcp.sock --bind /w /w --ro-bind /w/r /w/r --tmpfs / --remount-ro / \
                    --ro-bind /dev/null /w/file --chdir /w";
         assert!(text.starts_with("--ro-bind / / ") && text.ends_with(end), "{text}");
     }

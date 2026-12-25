@@ -165,6 +165,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-38 | 2026-12-24 | Accepted | `task` is an alias of `id` in the MCP tools of a card. |
 | M-39 | 2026-12-24 | Accepted | The number of a question in a conversation is optional. |
 | M-40 | 2026-12-25 | Accepted | `start_plan` opens a plan in a conversation of a project. Each operation has one tool. |
+| M-41 | 2026-12-25 | Accepted | The MCP server of an agent in the sandbox runs outside it, on a socket. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

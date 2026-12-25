@@ -1,7 +1,7 @@
 //! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -48,6 +48,22 @@ fn main() -> Result<()> {
     if let Some(Cmd::SandboxExec { policy, command }) = &cli.command {
         return sandbox_exec(policy, command);
     }
+    // Before the log too: the server writes nothing until the agent uses it.
+    if let Some(Cmd::McpServe { sandbox, talk }) = cli.command {
+        let (home, db) = (db::home_dir(), db::default_db_path());
+        let first_use = move || {
+            let level = config::read(&home).unwrap_or_default().log_level;
+            journal::init(&home, "mcp", level);
+            journal::log_panics();
+        };
+        return kartaro_mcp::serve_sandbox(db, sandbox, talk, std::io::stdout(), first_use);
+    }
+    // In a sandbox, the database is outside: `mcp` only relays its messages.
+    if let Some(Cmd::Mcp { talk }) = &cli.command
+        && let Some(socket) = kartaro_mcp::socket_path()
+    {
+        return kartaro_mcp::relay(&socket, talk.is_some());
+    }
     let home = db::home_dir();
     // The board shows an error of the config.
     let config = config::read(&home).unwrap_or_default();
@@ -68,8 +84,34 @@ fn main() -> Result<()> {
 
 /// Becomes `command` in the sandbox. It returns only when the sandbox cannot start.
 fn sandbox_exec(policy: &Path, command: &[OsString]) -> Result<()> {
-    let policy = Policy::read(policy)?;
+    let mut policy = Policy::read(policy)?;
+    policy.socket = Some(start_mcp_server(&policy)?);
     Err(kartaro_core::platform::sandbox_exec(&policy, command).into())
+}
+
+/// Starts `kartaro mcp-serve` for this sandbox and returns its socket. The server has its own process
+/// tree, so a stop of the agent does not end it: it ends when the sandbox ends, and removes its folder.
+fn start_mcp_server(policy: &Policy) -> Result<PathBuf> {
+    let mut server = Command::new(std::env::current_exe()?);
+    // This process becomes the sandbox, so its ID stays.
+    server.args(["mcp-serve", "--sandbox", &std::process::id().to_string()]);
+    if let Some(talk) = policy.talk {
+        server.args(["--talk", &talk.to_string()]);
+    }
+    server.current_dir(&policy.dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = kartaro_core::platform::spawn_tree(&mut server).context("cannot start the MCP server")?;
+    let mut socket = String::new();
+    if let Some(out) = child.stdout.take() {
+        BufReader::new(out).read_line(&mut socket)?;
+    }
+    if socket.trim().is_empty() {
+        let mut why = String::new();
+        if let Some(mut errors) = child.stderr.take() {
+            errors.read_to_string(&mut why)?;
+        }
+        bail!("cannot start the MCP server of the sandbox: {}", why.trim());
+    }
+    Ok(socket.trim().into())
 }
 
 /// Runs the command. No command opens the board.
@@ -245,7 +287,9 @@ fn current_identity() -> Result<String> {
 
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        Cmd::Mcp { .. } | Cmd::Doctor | Cmd::Restore { .. } | Cmd::SandboxExec { .. } => unreachable!(),
+        Cmd::Mcp { .. } | Cmd::McpServe { .. } | Cmd::Doctor | Cmd::Restore { .. } | Cmd::SandboxExec { .. } => {
+            unreachable!()
+        }
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {

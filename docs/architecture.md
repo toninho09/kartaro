@@ -64,7 +64,7 @@ With the choice of the project on (business rules §28), each start of an agent 
 
 The sandbox protects against accidents, not against an agent that attacks.
 
-`kartaro sandbox-exec <policy.json> -- <command>` (hidden command) reads the policy and becomes the sandbox of the system with the command: `bwrap` on Linux (A-35), `sandbox-exec` on macOS (A-37). It does not open the database, the config or the log. The streams, the terminal, the process group and the exit code stay.
+`kartaro sandbox-exec <policy.json> -- <command>` (hidden command) reads the policy and becomes the sandbox of the system with the command: `bwrap` on Linux (A-35), `sandbox-exec` on macOS (A-37). It does not open the database, the config or the log. First it starts `kartaro mcp-serve` for the MCP of the agent (M-41). The streams, the terminal, the process group and the exit code stay.
 
 `sandbox::policy` makes the `Policy` from the folder of the run, the agent CLI and the extra lists:
 
@@ -79,6 +79,7 @@ The sandbox protects against accidents, not against an agent that attacks.
 - A protected file of git that is a symbolic link is an error.
 - On Linux (`platform/sandbox_linux.rs`), all the disk is read only, `/dev`, `/proc` and `/tmp` are new, and the process has its own PID namespace. The network stays open. `bwrap` ignores HUP, INT and TERM, and `env --default-signal` sets them back for the command (A-40). Thus a stop lets the agent save its state, and the KILL of the process group after the grace time ends the sandbox. `bwrap` runs without `--die-with-parent`, because the stop ends the script, its parent, at once.
 - On macOS, `platform/seatbelt.rs` makes the profile and `platform/sandbox_macos.rs` runs it with `/usr/bin/sandbox-exec -p`. All is permitted, then writes are denied, except in the writable lists, `/private/tmp`, `TMPDIR` and the terminal devices. There is no own `/tmp` and no PID namespace. The writable folders and the folders above a protected path cannot be moved or removed. The network and the Keychain stay open.
+- The MCP server of an agent in the sandbox is outside (M-41). `mcp-serve` listens on `/tmp/kartaro-mcp-<random>/mcp.sock` and ends when the sandbox ends. Linux binds the socket to `/dev/kartaro-mcp.sock`. macOS keeps the path and denies the sockets of the other sandboxes. `KARTARO_MCP_SOCKET` has the path. `kartaro mcp` with this socket only relays its messages (`crates/mcp/src/socket.rs`).
 - `sandbox_ready` makes a real sandbox to check that the system permits it. Windows has no sandbox.
 
 Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`. Kartaro does not change the sandbox of Codex: a Codex agent commits only when its command turns it off (`--sandbox danger-full-access`), with or without the sandbox of Kartaro.
@@ -97,8 +98,8 @@ Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.c
 ```
 
 - `kartaro` with no command opens the GUI.
-- Each agent CLI starts its own `kartaro mcp` process.
-- There is no server process. The GUI can be closed. Agents still work.
+- Each agent CLI starts its own `kartaro mcp` process. In the sandbox, this process only relays to `kartaro mcp-serve` (M-41).
+- There is no permanent server process. The GUI can be closed. Agents still work.
 - Set `KARTARO_HOME` to use a different data folder.
 
 ## IPC

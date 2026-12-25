@@ -34,6 +34,13 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
     for path in fixed {
         rules.push(format!("(deny file-write-unlink (literal {}))", text(path)?));
     }
+    if let Some(socket) = &policy.socket {
+        // The agent connects to its own MCP server, and not to the server of another agent (M-37).
+        rules.push(
+            r##"(deny network-outbound (remote unix-socket (path-regex #"^/private/tmp/kartaro-mcp-")))"##.into(),
+        );
+        rules.push(format!("(allow network-outbound (remote unix-socket (path-literal {})))", text(socket)?));
+    }
     Ok(rules.join("\n"))
 }
 
@@ -54,6 +61,7 @@ mod tests {
             read_only: vec!["/w/git/hooks".into()],
             hidden: vec!["/home/.ssh".into(), "/tmp/a/b/key".into()],
             dir: "/w".into(),
+            ..Policy::default()
         };
         let profile = profile(&policy, &["/tmp".into()]).unwrap();
         let expected = [
@@ -73,6 +81,11 @@ mod tests {
             r#"(deny file-write-unlink (literal "/w/git"))"#,
         ];
         assert_eq!(profile.lines().collect::<Vec<_>>(), expected);
+        let with_socket = Policy { socket: Some("/private/tmp/kartaro-mcp-1/mcp.sock".into()), ..policy };
+        let with_socket = super::profile(&with_socket, &["/tmp".into()]).unwrap();
+        let last =
+            r#"(allow network-outbound (remote unix-socket (path-literal "/private/tmp/kartaro-mcp-1/mcp.sock")))"#;
+        assert_eq!(with_socket.lines().last(), Some(last));
     }
 
     #[test]

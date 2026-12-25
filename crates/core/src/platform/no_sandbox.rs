@@ -7,6 +7,9 @@ use crate::sandbox::Policy;
 
 const NOT_AVAILABLE: &str = "the sandbox is not available on this system";
 
+/// There is no sandbox, so there is no socket in one.
+pub const SANDBOX_SOCKET: Option<&str> = None;
+
 /// Always an error: there is no sandbox.
 pub fn sandbox_ready() -> Result<(), String> {
     Err(NOT_AVAILABLE.into())

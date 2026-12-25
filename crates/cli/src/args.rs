@@ -63,6 +63,15 @@ pub(super) enum Cmd {
         #[arg(long, hide = true)]
         talk: Option<i64>,
     },
+    /// Serve the MCP of an agent in a sandbox, outside of it (`sandbox-exec` starts it).
+    #[command(hide = true)]
+    McpServe {
+        /// The process of the sandbox. The server ends with it.
+        #[arg(long)]
+        sandbox: u32,
+        #[arg(long)]
+        talk: Option<i64>,
+    },
     /// Add a task.
     Add {
         title: String,

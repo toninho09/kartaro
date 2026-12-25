@@ -12,6 +12,9 @@ use crate::sandbox::Policy;
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
+/// macOS cannot give the socket another path in the sandbox: only the variable gives it.
+pub const SANDBOX_SOCKET: Option<&str> = None;
+
 /// An error with the reason when this computer cannot make a sandbox. It runs a real one.
 pub fn sandbox_ready() -> Result<(), String> {
     let out = Command::new(SANDBOX_EXEC)
@@ -31,9 +34,17 @@ pub fn sandbox_exec(policy: &Policy, command: &[OsString]) -> io::Error {
     // `/tmp` and `TMPDIR` go through links to `/private`.
     let temp: Vec<PathBuf> =
         [Some("/tmp".into()), env_path("TMPDIR")].into_iter().flatten().filter_map(|p| real_path(&p).ok()).collect();
+    // The rules name real paths.
+    let socket = policy.socket.as_ref().and_then(|path| real_path(path).ok());
+    let policy = &Policy { socket, ..policy.clone() };
     match seatbelt::profile(policy, &temp) {
         Ok(profile) => {
-            Command::new(SANDBOX_EXEC).args(["-p", &profile, "--"]).args(command).current_dir(&policy.dir).exec()
+            let mut sandbox = Command::new(SANDBOX_EXEC);
+            sandbox.args(["-p", &profile, "--"]).args(command).current_dir(&policy.dir);
+            if let Some(socket) = &policy.socket {
+                sandbox.env("KARTARO_MCP_SOCKET", socket);
+            }
+            sandbox.exec()
         }
         Err(why) => io::Error::new(io::ErrorKind::InvalidInput, why),
     }

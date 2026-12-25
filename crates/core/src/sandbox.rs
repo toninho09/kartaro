@@ -42,6 +42,12 @@ pub struct Policy {
     pub hidden: Vec<PathBuf>,
     /// The working folder.
     pub dir: PathBuf,
+    /// The ACP conversation of the agent. The MCP server outside the sandbox gets it from here (M-37).
+    #[serde(default)]
+    pub talk: Option<i64>,
+    /// The socket of this server, from `kartaro sandbox-exec`. It is not in the file.
+    #[serde(skip)]
+    pub socket: Option<PathBuf>,
 }
 
 impl Policy {

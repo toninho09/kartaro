@@ -259,3 +259,9 @@
 - **Decision**: `start_plan` takes only the goal. It gives the plan number and the text of the prompt "Plan". The draft always goes through `propose_plan` with a number. Only a conversation of a project has `start_plan`. The server `kartaro-chat` has the question tools only for an agent that asks with them, so Claude Code and Command Code get only `start_plan`.
 - **Reason**: An agent with two tools for one operation can select the wrong one. A `propose_plan` with an optional number can create a second plan when the agent forgets the number.
 - **Consequence**: A new plan needs two calls. A test compares the exact tools of each type of conversation.
+
+## M-41 — The MCP of an agent in the sandbox runs outside it
+
+2026-12-25. Accepted.
+
+`kartaro sandbox-exec` starts `kartaro mcp-serve` outside the sandbox. `kartaro mcp` inside only relays stdio to its Unix socket, so the sandbox needs no write access to the database. The folder, so the project, and the ACP conversation come from the start of the agent (`Policy::talk`). The server opens no path that the client sends: the relay reads the attachments in the sandbox and sends their bytes. Linux puts the socket in the new `/dev` of the sandbox, where no other user can write; other sandboxes do not see it. macOS has one `/tmp`, so the profile denies the sockets `kartaro-mcp-*` except its own.

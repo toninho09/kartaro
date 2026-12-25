@@ -17,6 +17,10 @@ clap = { version = "4.6", features = ["derive"] }
 serde_json.workspace = true
 anyhow.workspace = true
 
+[dev-dependencies]
+rmcp = { version = "3.16", default-features = false, features = ["client"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time"] }
+
 [features]
 # Adds `--screenshot`, `--open` and cmd-shift-s in the GUI. For development and docs only.
 screenshot = ["kartaro-gui/screenshot"]
