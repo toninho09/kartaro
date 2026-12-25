@@ -279,6 +279,7 @@ impl Dispatcher {
             Some(command) => command,
             None => session::prepare(svc, owner, agent, &template, run.mode, &folder, resume)?,
         };
+        let sandbox = svc.sandbox_policy(&run.project, &folder, agent, &self.home)?;
         let request = RunRequest {
             reference: &run.reference,
             bin: agent,
@@ -290,9 +291,9 @@ impl Dispatcher {
             exe: &self.exe,
             terminal: config.gui.terminal_app,
             session: None,
+            sandbox: sandbox.as_ref(),
         };
-        std::fs::write(platform::new_script_path(&runs, &run_stem(run.id)), platform::script_text(&request, None))
-            .map_err(io)?;
+        run::write_script(&request, &platform::new_script_path(&runs, &run_stem(run.id)), None).map_err(io)?;
         if run.in_background() {
             self.spawn(&program.1).map_err(io)?;
         }
@@ -336,6 +337,7 @@ impl Dispatcher {
         let agent = &run.choice.agent;
         let template = session::with_choice(&config.command_for(agent, mode), &run.choice)?;
         let template = session::prepare(svc, SessionOwner::Schedule(run.id), agent, &template, mode, &repo, false)?;
+        let sandbox = svc.sandbox_policy(&run.project, &repo, agent, &self.home)?;
         let request = RunRequest {
             reference: &run.project,
             bin: agent,
@@ -347,9 +349,9 @@ impl Dispatcher {
             exe: &self.exe,
             terminal: config.gui.terminal_app,
             session: None,
+            sandbox: sandbox.as_ref(),
         };
-        std::fs::write(platform::new_script_path(&runs, &schedule_stem(run.id)), platform::script_text(&request, None))
-            .map_err(io)?;
+        run::write_script(&request, &platform::new_script_path(&runs, &schedule_stem(run.id)), None).map_err(io)?;
         self.spawn(&args).map_err(io)
     }
 

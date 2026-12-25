@@ -93,6 +93,11 @@ impl KartaroApp {
             })
             .unwrap_or_default();
         let runs = kartaro_core::db::home_dir().join("runs");
+        let data = kartaro_core::db::home_dir();
+        let sandbox = match self.svc.sandbox_policy(&project, &repo, bin, &data) {
+            Ok(sandbox) => sandbox,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         // The task can continue this conversation later (P-45).
         let (template, saved) = match task.map(SessionOwner::Task) {
             None => (template, None),
@@ -115,6 +120,7 @@ impl KartaroApp {
             exe: &exe,
             terminal: self.config.gui.terminal_app,
             session: saved,
+            sandbox: sandbox.as_ref(),
         };
         match run::start(&request) {
             Ok(started) if mode == config::RunMode::Kartaro => {
@@ -219,6 +225,8 @@ impl KartaroApp {
             return self.start_task_talk(task.id, &s.agent, &s.folder, "", true, cx);
         }
         let choice = self.config.resolve(AgentChoice::of(&s.agent), mode);
+        let data = kartaro_core::db::home_dir();
+        let sandbox = self.svc.sandbox_policy(&task.project, &s.folder, &s.agent, &data)?;
         let template = session::with_choice(&self.config.command_for(&s.agent, mode), &choice)?;
         let template = session::continue_task(&mut self.svc, &s, &template)?;
         let request = run::RunRequest {
@@ -232,6 +240,7 @@ impl KartaroApp {
             exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
             terminal: self.config.gui.terminal_app,
             session: Some(s.id),
+            sandbox: sandbox.as_ref(),
         };
         let started = run::start(&request).inspect_err(|_| {
             session::end(&mut self.svc, s.id).or_log("conversation.end");

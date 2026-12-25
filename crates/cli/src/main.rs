@@ -493,7 +493,7 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             let (allowed, hidden): (Vec<_>, Vec<_>) = secrets.partition(|s| sandbox.allowed.contains(s));
             out!("hidden secrets: {}", list(&hidden));
             out!("allowed secrets: {}", list(&allowed));
-            out!("This choice has no effect yet: the agents do not use the sandbox.");
+            out!("A change applies to the next start of an agent. An agent that runs does not change.");
         }
         ProjectCmd::Rename { key, name } => {
             svc.rename_project(&key, &name)?;

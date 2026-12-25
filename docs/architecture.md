@@ -60,7 +60,9 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 
 ## Sandbox
 
-No agent uses the sandbox yet. It protects against accidents, not against an agent that attacks.
+With the choice of the project on (business rules §28), each start of an agent gets its `Policy` from `Service::sandbox_policy`, and puts it in `RunRequest::sandbox` (A-39). `run::write_script` saves it as `<script>.policy` in `<home>/runs`, and the script runs only the command of the agent in the sandbox: `kartaro sandbox-exec <script>.policy -- /bin/sh -c '<command>'`. The `cd`, `kartaro log` and `session-end` stay outside.
+
+The sandbox protects against accidents, not against an agent that attacks.
 
 `kartaro sandbox-exec <policy.json> -- <command>` (hidden command) reads the policy and becomes the sandbox of the system with the command: `bwrap` on Linux (A-35), `sandbox-exec` on macOS (A-37). It does not open the database, the config or the log. The streams, the terminal, the process group and the exit code stay.
 
@@ -79,7 +81,7 @@ No agent uses the sandbox yet. It protects against accidents, not against an age
 - On macOS, `platform/seatbelt.rs` makes the profile and `platform/sandbox_macos.rs` runs it with `/usr/bin/sandbox-exec -p`. All is permitted, then writes are denied, except in the writable lists, `/private/tmp`, `TMPDIR` and the terminal devices. There is no own `/tmp` and no PID namespace. The writable folders and the folders above a protected path cannot be moved or removed. The network and the Keychain stay open.
 - `sandbox_ready` makes a real sandbox to check that the system permits it. Windows has no sandbox.
 
-Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`.
+Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`. Kartaro does not change the sandbox of Codex: a Codex agent commits only when its command turns it off (`--sandbox danger-full-access`), with or without the sandbox of Kartaro.
 
 ## Processes
 

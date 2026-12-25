@@ -167,13 +167,14 @@ pub fn script_program(script: &Path) -> (String, Vec<String>) {
     (shell_program(is_powershell).to_string_lossy().into_owned(), args)
 }
 
-/// The text of the script that runs the agent.
-pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
+/// The text of the script that runs the agent. Windows has no sandbox: `Service::sandbox_policy` refuses
+/// the start.
+pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>, _policy: Option<&Path>) -> String {
     if powershell() {
         return powershell_text(req, log);
     }
     // `$$` of Git Bash is not the process ID of Windows.
-    let text = posix_script::text(req, log, None, "\"$(cat /proc/$$/winpid)\"");
+    let text = posix_script::text(req, log, None, "\"$(cat /proc/$$/winpid)\"", None);
     if !req.prompt.starts_with('/') {
         return text;
     }
@@ -288,7 +289,7 @@ mod tests {
                     session: Some(i as i64),
                 };
                 let script = script_path(&dir, &format!("s{i}"));
-                std::fs::write(&script, script_text(&request, None)).unwrap();
+                std::fs::write(&script, script_text(&request, None, None)).unwrap();
                 let (program, args) = script_program(&script);
                 let out = Command::new(program).args(args).output().unwrap();
                 let read = ["config", "--file", "values", "--get", "kartaro.prompt"];

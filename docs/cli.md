@@ -20,7 +20,7 @@ Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is
 | `kartaro project forge <key> [options]` | Show or change the git server of a project (P-90). `--kind github\|gitlab`, `--host <host[:port]>`, `--path <group/repo>`, `--delivery local\|request`, `--on-open review\|done`, `--on-problem ask\|agent`, `--branch <template>`. `--test` connects to the server. |
 | `kartaro issues list [text] [-p <key>] [--label <l>] [--assignee <user>] [--milestone <m>] [--page <n>]` | List the open issues of the git server. An issue with a card shows the card (P-91). |
 | `kartaro issues import <numbers> [-p <key>]` | Make a card in `backlog` from each issue. |
-| `kartaro project sandbox <key> [on\|off]` | Show or change the sandbox of the agents (A-38). `--write` and `--no-write` change the extra writable folders. `--hide` and `--unhide` change the hidden paths; `--unhide ~/.ssh` lets the agents read a default secret. Each option can repeat. The agents do not use the sandbox yet. |
+| `kartaro project sandbox <key> [on\|off]` | Show or change the sandbox of the agents (A-38). `--write` and `--no-write` change the extra writable folders. `--hide` and `--unhide` change the hidden paths; `--unhide ~/.ssh` lets the agents read a default secret. Each option can repeat. A change applies to the next start of an agent. |
 | `kartaro project list` | List projects, open counts, the autonomy when it is not `off`, the check command, the setup command and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`archived`. |
 | `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |

@@ -14,8 +14,15 @@ pub(crate) fn quote(word: &str) -> String {
 }
 
 /// The text of the script that runs the agent. `path` is the PATH for the agent; `None` keeps the PATH of
-/// the process. `pid` is the shell text that gives the process ID of the script.
-pub(crate) fn text(req: &RunRequest, log: Option<&Path>, path: Option<&str>, pid: &str) -> String {
+/// the process. `pid` is the shell text that gives the process ID of the script. With the file `policy`,
+/// the command of the agent, and only it, runs in the sandbox.
+pub(crate) fn text(
+    req: &RunRequest,
+    log: Option<&Path>,
+    path: Option<&str>,
+    pid: &str,
+    policy: Option<&Path>,
+) -> String {
     let mut text = String::from("#!/bin/sh\n");
     if let Some(path) = path {
         text += &format!("export PATH={}\n", quote(path));
@@ -30,7 +37,16 @@ pub(crate) fn text(req: &RunRequest, log: Option<&Path>, path: Option<&str>, pid
     if let Some(file) = &pid_file {
         text += &format!("echo {pid} > {file}\n");
     }
-    let command = command_line(req.template, req.prompt);
+    let mut command = command_line(req.template, req.prompt);
+    if let Some(policy) = policy {
+        // A shell in the sandbox reads the command, so its variables, quotes and operators work as before.
+        command = format!(
+            "{} sandbox-exec {} -- /bin/sh -c {}",
+            quote(&req.exe.to_string_lossy()),
+            quote(&policy.to_string_lossy()),
+            quote(&command)
+        );
+    }
     match log {
         None => text += &format!("{command}\n"),
         Some(log) => {

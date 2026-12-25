@@ -165,7 +165,7 @@ fn project_sandbox_shows_and_changes_the_choice() {
     home.ok(&["project", "add", "api", "--no-link"]);
     let shown = home.ok(&["project", "sandbox", "api"]);
     assert!(shown.starts_with("sandbox: off\nwrite: -\nhide: -\nhidden secrets: ~/.ssh"), "{shown}");
-    assert!(shown.contains("no effect yet"));
+    assert!(shown.contains("applies to the next start"));
     let options = ["--write", "/srv/data", "--hide", "/srv/key", "--unhide", "~/.ssh"];
     let shown = home.ok(&[&["project", "sandbox", "api", "on"][..], &options].concat());
     assert!(shown.starts_with("sandbox: on\nwrite: /srv/data\nhide: /srv/key\n"), "{shown}");

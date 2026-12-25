@@ -54,9 +54,15 @@ impl Policy {
 }
 
 /// The policy of an agent of the CLI `agent` that works in `run_dir`. `writable` and `hidden` are added to
-/// the defaults. In a git repository, it makes the protected files of git that do not exist.
-pub fn policy(run_dir: &Path, agent: &str, writable: &[PathBuf], hidden: &[PathBuf]) -> Result<Policy, Error> {
-    policy_with(env_path, run_dir, agent, writable, hidden)
+/// the defaults. `allowed` removes default secrets, each one as `~/` and an entry of `SECRETS`. In a git repository, it makes the protected files of git that do not exist.
+pub fn policy(
+    run_dir: &Path,
+    agent: &str,
+    writable: &[PathBuf],
+    hidden: &[PathBuf],
+    allowed: &[String],
+) -> Result<Policy, Error> {
+    policy_with(env_path, run_dir, agent, writable, hidden, allowed)
 }
 
 /// `policy` with the environment `var`.
@@ -66,6 +72,7 @@ pub fn policy_with(
     agent: &str,
     writable: &[PathBuf],
     hidden: &[PathBuf],
+    allowed: &[String],
 ) -> Result<Policy, Error> {
     let home = var("HOME").ok_or_else(|| Error::Invalid("the sandbox needs HOME".into()))?;
     let dir = real_path(run_dir).map_err(|e| cannot(run_dir, e))?;
@@ -78,7 +85,8 @@ pub fn policy_with(
     policy
         .writable
         .extend(state.into_iter().chain(caches).chain(writable.iter().cloned()).filter_map(|p| real_path(&p).ok()));
-    let secrets = SECRETS.iter().map(|s| home.join(s)).chain(hidden.iter().cloned());
+    let secrets = SECRETS.iter().filter(|s| !allowed.contains(&format!("~/{s}"))).map(|s| home.join(s));
+    let secrets = secrets.chain(hidden.iter().cloned());
     policy.hidden.extend(secrets.filter_map(|p| real_path(&p).ok()));
 
     protect_git(&dir, &mut policy)?;
@@ -232,7 +240,7 @@ mod tests {
     }
 
     fn build(home: &Path, dir: &Path, agent: &str) -> Result<Policy, Error> {
-        policy_with(|name| (name == "HOME").then(|| home.to_path_buf()), dir, agent, &[], &[])
+        policy_with(|name| (name == "HOME").then(|| home.to_path_buf()), dir, agent, &[], &[], &[])
     }
 
     #[test]
@@ -251,11 +259,15 @@ mod tests {
             &[root.join("extra"), root.join("no")],
             // A folder and what is in it: only the folder stays.
             &[root.join("extra"), home.join("keys/deep"), home.join(".codex"), home.join(".codex/auth")],
+            &[],
         )
         .unwrap();
         assert_eq!(policy.writable, [root.join("extra"), home.join(".cargo"), home.join(".codex"), run.clone()]);
         assert_eq!(policy.hidden, [root.join("extra"), home.join(".codex"), home.join("keys")]);
         assert!(policy.read_only.is_empty() && policy.dir == run);
+        let var = |name: &str| (name == "HOME").then(|| home.clone());
+        let allowed = policy_with(var, &run, "other", &[], &[], &["~/.ssh".into()]).unwrap();
+        assert!(allowed.hidden.is_empty());
         let file = root.join("policy.json");
         fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();
         assert_eq!(Policy::read(&file).unwrap(), policy);
@@ -284,7 +296,7 @@ mod tests {
         }
         assert_eq!(build(&root, &root, "other").unwrap().writable, [root.as_path()]);
         assert!(build(&root, &root.join("no"), "other").is_err());
-        assert!(policy_with(|_| None, &root, "other", &[], &[]).is_err());
+        assert!(policy_with(|_| None, &root, "other", &[], &[], &[]).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

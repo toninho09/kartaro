@@ -42,7 +42,10 @@ pub(super) fn prepare(
     }
     let s = svc.last_session(owner)?.ok_or_else(|| Error::NotFound("no conversation".into()))?;
     svc.mark_acp(s.id)?;
-    write_files(home, exe, config, &s, choice, "", prompt)?;
+    // A refused start, for example by the sandbox, must not leave an open conversation.
+    if let Err(e) = write_files(svc, home, exe, config, &s, choice, "", prompt) {
+        cancel_start(svc, &s, e)?;
+    }
     // The human also sees the messages before the change of the owner.
     if let Some(from) = old.map(|id| acp::events_path(home, id)).filter(|f| f.is_file()) {
         std::fs::copy(from, acp::events_path(home, s.id)).map_err(start_error)?;
@@ -78,7 +81,9 @@ fn check_command(config: &Config, choice: &AgentChoice) -> Result<(), Error> {
 }
 
 /// Writes the script and the job of the process of the conversation `s`.
+#[allow(clippy::too_many_arguments)]
 fn write_files(
+    svc: &Service,
     home: &Path,
     exe: &Path,
     config: &Config,
@@ -96,6 +101,7 @@ fn write_files(
     let job = Job { prompt: prompt.to_string(), context: context.to_string(), choice: choice.clone(), skip };
     let job = serde_json::to_string(&job).map_err(|e| Error::Invalid(e.to_string()))?;
     std::fs::write(runs.join(format!("{stem}.json")), job).map_err(io)?;
+    let sandbox = svc.sandbox_policy(&s.project, &s.folder, agent, home)?;
     let request = RunRequest {
         reference: "",
         bin: agent,
@@ -107,8 +113,9 @@ fn write_files(
         exe,
         terminal: config.gui.terminal_app,
         session: None,
+        sandbox: sandbox.as_ref(),
     };
-    std::fs::write(platform::new_script_path(&runs, &stem), platform::script_text(&request, None)).map_err(io)
+    run::write_script(&request, &platform::new_script_path(&runs, &stem), None).map_err(io)
 }
 
 fn stem_of(s: &AgentSession) -> String {
@@ -225,7 +232,7 @@ fn launch_chat(
     message: &str,
 ) -> Result<(), Error> {
     let s = svc.session(id)?;
-    match write_files(home, exe, config, &s, choice, context, message) {
+    match write_files(svc, home, exe, config, &s, choice, context, message) {
         Ok(()) => spawn_talk(svc, home, exe, &s),
         Err(e) => cancel_start(svc, &s, e),
     }

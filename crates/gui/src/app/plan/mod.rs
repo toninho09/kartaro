@@ -122,6 +122,8 @@ impl KartaroApp {
             .map_err(|e| e.to_string())?;
             return Ok(self.talk_of_session(id, cx));
         }
+        let sandbox =
+            self.svc.sandbox_policy(&plan.project, &repo, agent, &db::home_dir()).map_err(|e| e.to_string())?;
         let template =
             session::with_choice(&self.config.command_for(agent, mode), &plan.choice).map_err(|e| e.to_string())?;
         let owner = SessionOwner::Plan(plan.id);
@@ -139,6 +141,7 @@ impl KartaroApp {
             exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
             terminal: self.config.gui.terminal_app,
             session: None,
+            sandbox: sandbox.as_ref(),
         };
         let started = run::start(&request).map_err(|e| e.to_string())?;
         let program = kartaro_core::platform::script_program(&started.script);

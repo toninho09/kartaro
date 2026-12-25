@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::Error;
 use crate::config::{RunMode, TerminalApp};
 use crate::platform::{self, quote, script_text};
+use crate::sandbox::Policy;
 
 /// One start of an agent.
 pub struct RunRequest<'a> {
@@ -31,6 +32,8 @@ pub struct RunRequest<'a> {
     pub terminal: TerminalApp,
     /// The conversation of "Run agent" (P-45). The script saves its end.
     pub session: Option<i64>,
+    /// The sandbox of the agent, from `Service::sandbox_policy`. Only the command of the agent is in it.
+    pub sandbox: Option<&'a Policy>,
 }
 
 /// The files of a start.
@@ -172,6 +175,16 @@ pub fn headless_agents(runs: &Path) -> Vec<HeadlessAgent> {
 /// Writes the script and starts it. A Kartaro run only writes the script. A terminal run opens a window of `req.terminal`; when the
 /// terminal app does not open, the function gives an error. A headless run starts in its own
 /// process tree, so it continues after the GUI quits.
+/// Writes the script of an agent and, next to it, the policy of its sandbox. The cleanup of the old files
+/// removes both, because they have the same name.
+pub(crate) fn write_script(req: &RunRequest, script: &Path, log: Option<&Path>) -> std::io::Result<()> {
+    let policy = req.sandbox.map(|policy| (script.with_extension("policy"), policy));
+    if let Some((file, policy)) = &policy {
+        std::fs::write(file, serde_json::to_string(policy)?)?;
+    }
+    std::fs::write(script, script_text(req, log, policy.as_ref().map(|(file, _)| file.as_path())))
+}
+
 pub fn start(req: &RunRequest) -> Result<Started, Error> {
     if req.mode == RunMode::Headless && req.prompt.is_empty() {
         return Err(Error::Invalid("a headless run needs a prompt".into()));
@@ -185,7 +198,7 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
     let stem = format!("{}-{}-{start}", req.reference.replace('#', "-"), crate::now());
     let script = platform::new_script_path(req.runs, &stem);
     let log = (req.mode == RunMode::Headless).then(|| req.runs.join(format!("{stem}.log")));
-    std::fs::write(&script, script_text(req, log.as_deref())).map_err(io)?;
+    write_script(req, &script, log.as_deref()).map_err(io)?;
     platform::make_executable(&script).map_err(io)?;
     match req.mode {
         RunMode::Kartaro | RunMode::Acp => {}
@@ -245,7 +258,28 @@ mod tests {
             exe: Path::new("/Applications/Kartaro.app/Contents/MacOS/kartaro"),
             terminal: TerminalApp::Terminal,
             session: None,
+            sandbox: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_script_puts_only_the_command_of_the_agent_in_the_sandbox() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-sandbox-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let policy = Policy { dir: dir.clone(), ..Policy::default() };
+        let script = dir.join("run-1.sh");
+        let mut req = request(RunMode::Headless, &dir, &dir);
+        (req.template, req.prompt, req.sandbox) = ("A=1 claude -p {prompt}", "go", Some(&policy));
+        write_script(&req, &script, Some(&dir.join("run-1.log"))).unwrap();
+        let file = dir.join("run-1.policy");
+        assert_eq!(Policy::read(&file).unwrap(), policy);
+        let text = std::fs::read_to_string(&script).unwrap();
+        let line = text.lines().find(|line| line.contains("sandbox-exec")).unwrap();
+        assert!(line.contains(&format!("sandbox-exec {} -- /bin/sh -c ", quote(&file.to_string_lossy()))), "{line}");
+        assert!(line.contains("A=1 claude -p") && line.contains("< /dev/null > "), "{line}");
+        assert_eq!(text.matches("sandbox-exec").count(), 1, "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // `platform/windows/shell.rs` has the tests of the scripts of Windows.
@@ -254,9 +288,9 @@ mod tests {
     fn the_script_saves_the_end_of_a_conversation() {
         let dir = Path::new("/r");
         let mut req = request(RunMode::Kartaro, dir, dir);
-        assert!(!script_text(&req, None).contains(".pid"));
+        assert!(!script_text(&req, None, None).contains(".pid"));
         req.session = Some(7);
-        let text = script_text(&req, None);
+        let text = script_text(&req, None, None);
         assert!(text.contains("echo $$ > /r/session-7.pid\nclaude -p "), "{text}");
         assert!(text.ends_with("/kartaro session-end 7 > /dev/null 2>&1\n"), "{text}");
         // Not `contains`: the PATH of macOS has a folder with the name `bootstrap`.
@@ -352,11 +386,11 @@ mod tests {
     fn script_of_both_modes() {
         let repo = Path::new("/Users/me/My Project");
         let runs = Path::new("/tmp/runs");
-        let text = script_text(&request(RunMode::Terminal, repo, runs), None);
+        let text = script_text(&request(RunMode::Terminal, repo, runs), None, None);
         assert!(text.contains("cd '/Users/me/My Project' || exit 1\n"), "{text}");
         assert!(text.ends_with("claude -p 'Work on api#3 in Kartaro. Don'\\''t wait.'\n"), "{text}");
         let log = Path::new("/tmp/runs/api-3-1.log");
-        let text = script_text(&request(RunMode::Headless, repo, runs), Some(log));
+        let text = script_text(&request(RunMode::Headless, repo, runs), Some(log), None);
         assert!(text.contains("< /dev/null > /tmp/runs/api-3-1.log 2>&1\ncode=$?\n"), "{text}");
         assert!(
             text.ends_with(

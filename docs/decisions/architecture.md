@@ -258,3 +258,11 @@
 - **Decision**: `projects.sandbox` keeps `on`, the extra writable folders, the extra hidden paths and the default secrets that the human allows. Only a human changes it. A path is absolute or starts with `~`, and has no `..`. A writable path cannot be `/`, the home or a folder above the home.
 - **Reason**: One column is sufficient for one value that changes as a whole. A folder above the home contains all the home.
 - **Consequence**: The lists keep `~`, so they are correct when the home folder moves.
+
+## A-39: One function gives the sandbox of each start
+
+- **Date**: 2026-12-25
+- **Status**: Accepted
+- **Decision**: `Service::sandbox_policy` decides the sandbox of each start of an agent. `RunRequest` has the field `sandbox`, thus a new start point must give it. The command of the agent runs through `/bin/sh -c` in the sandbox. The data folder of Kartaro is writable.
+- **Reason**: One place cannot forget a rule. The shell keeps the variables, quotes and operators of the command of the user. `kartaro mcp` writes the database, its `-wal` and its `-shm`.
+- **Consequence**: The sandbox does not protect the database. The second phase of the plan changes this.
