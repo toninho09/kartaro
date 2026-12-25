@@ -132,3 +132,4 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - Issues and pull requests of GitHub and GitLab (2026-12-24, P-90 to P-93, G-163 to G-165): `forge.rs`, `request.rs`, `service_request.rs`, migration 54.
 - Toolchain `stable` (2026-12-25, T-25): Rust 1.101 is released.
 - A stop reaches the agent in the Linux sandbox (2026-12-25, A-40): `platform/sandbox_linux.rs`.
+- The check and setup commands run in the sandbox of the project (2026-12-25, A-41): `check.rs`, `ProjectSandbox`.

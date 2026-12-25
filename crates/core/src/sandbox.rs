@@ -1,7 +1,9 @@
 //! The policy of the sandbox of an agent: what it can write, only read, or not read. All the other files
 //! are read only. `platform` turns the policy into the sandbox of the system.
 //!
-//! It protects against accidents, not yet against an agent that attacks: the check command runs outside.
+//! The check and setup commands of a project use the same policy (A-41).
+//!
+//! It protects against accidents, not yet against an agent that attacks.
 
 use std::fs;
 use std::path::{Path, PathBuf};
