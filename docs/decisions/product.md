@@ -695,3 +695,10 @@
 - **Decision**: The agent of a conversation of a project can start a plan, only when the human asks. A conversation has one open plan at a time. "Ask for changes" goes to the conversation, and starts it again when it ended. Only the human approves or discards the plan. This changes P-35.
 - **Reason**: Request of the human (2026-12-25). A different agent did not know what the human and the first agent discussed.
 - **Consequence**: The agent learns the approval or the discard with the next message of the human, because a message at once costs a turn. The approval does not end the conversation, and its cost stays in "Conversations". When the conversation ends before the first draft, the plan is `failed`. After the delete of the conversation, a new planner does the changes.
+
+## P-106: First commit of a new project
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: In the dialog "New project", the user can start the repository of a folder with no git or no commits. Kartaro never runs `git init` or a commit without a click. For a folder with files, the user sees the list and confirms it. A folder with no files gets an empty commit with no confirmation. A git error shows in the dialog, and the user can make the project without git. The home, the root of a disk and a folder with another repository in it are refused. Suspect files get an alert that does not stop the commit. Kartaro makes no `.gitignore`, changes no git config, adds no remote and does not push.
+- **Reason**: Request of the human (2026-12-25). Worktrees need a repository with a commit.
+- **Consequence**: The core has the rules (business rules, 27). CLI, MCP, Settings and `kartaro doctor` do not change.

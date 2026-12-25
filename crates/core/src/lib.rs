@@ -12,6 +12,7 @@ pub mod diff;
 pub mod dispatch;
 pub mod doctor;
 pub mod filter;
+pub mod first_commit;
 pub mod forge;
 pub mod gui_client;
 pub mod journal;

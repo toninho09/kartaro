@@ -104,3 +104,15 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - The text of an issue comes from other people. The card tells the agent that it is external content.
 - The card is a copy. A later change of the issue does not change it. The same issue cannot make two cards in a project.
 - Kartaro does not close the issue. The server does it when the request merges into the default branch.
+
+## 27. First commit of a folder
+
+`crates/core/src/first_commit.rs` has the rules (P-106). The dialog of a new project uses them.
+
+- `folder_state` gives `NoRepository`, `NoCommits` or `Ready`. A subfolder of a repository with commits is `Ready`. When git is not installed, the error is `git is not installed; install git and try again`.
+- `preview` gives the root that gets the commit, its files and the alerts. It obeys `.gitignore`. It does not make `.git` and does not change the index. In a repository with no commits, the root is the root of the repository and the list also has the files of the index.
+- `start` gets the list that the user confirmed. It runs `git init` when there is no repository, and makes the commit `Initial commit`. With no files, the commit is empty. A file of the index is committed as the index has it.
+- `preview` and `start` fail and change nothing when: the repository has commits; the root is the home of the user or the root of a disk (real paths); another repository is in the folder and `.gitignore` does not ignore it. The error gives the path of the inner repository.
+- `start` also fails with no change when git has no name or email of the user, or when the list of files is not the confirmed list.
+- When the commit fails after `git init`, nothing is deleted. The folder is then `NoCommits`, and the user can try again.
+- Alerts do not stop the commit: a possible secret (`.env`, `.env.*` but not `.env.example`, `.env.sample` and `.env.template`, `*.pem`, `*.key`, `id_rsa`, `id_ed25519`), a file larger than 10 MB, and one alert with the number of files for each `node_modules` or `target` folder. The files in these folders get no other alert.

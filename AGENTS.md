@@ -71,6 +71,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/gui_client.rs` | One request to the GUI socket. |
 | `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The conversations with an agent through ACP. `crates/gui/src/app/conversation/` is their view. |
 | `crates/core/src/service_chat.rs` | The conversations of a project, with no card. |
+| `crates/core/src/first_commit.rs` | The git state of a folder and its first commit, for a new project. |
 | `crates/core/src/merge.rs`, `service_merge.rs`, `service_revert.rs` | Merge of the branch of a card and its revert. `revert.rs` has the git code of the revert. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
 | `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`. The issues. `crates/gui/src/app/issues.rs` is their dialog. |
 | `crates/core/src/request.rs`, `service_request.rs`, `dispatch/requests.rs` | The pull requests and merge requests of the cards. `crates/gui/src/app/request.rs` is their dialog. |

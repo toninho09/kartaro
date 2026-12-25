@@ -123,6 +123,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-103 | 2026-12-25 | Accepted | The merge of the request of a plan closes its cards "Fix …". |
 | P-104 | 2026-12-25 | Accepted | The workflow waits for the open terminal of the author. |
 | P-105 | 2026-12-25 | Accepted | The agent of a conversation can start a plan. The changes go to the conversation. |
+| P-106 | 2026-12-25 | Accepted | Kartaro can make the first commit of a folder, only after a click of the user. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
