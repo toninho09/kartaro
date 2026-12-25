@@ -141,18 +141,6 @@ fn project_link_list_rename_archive_and_delete() {
     assert!(home.ok(&["project", "list"]).contains("  check:\"make check\" (60 s)  "));
     assert!(home.error(&["project", "check", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
     home.ok(&["project", "check", "api", ""]);
-    // The sandbox (A-38).
-    let shown = home.ok(&["project", "sandbox", "api"]);
-    assert!(shown.starts_with("sandbox: off\nwrite: -\nhide: -\nhidden secrets: ~/.ssh"), "{shown}");
-    assert!(shown.contains("no effect yet"));
-    let options = ["--write", "/srv/data", "--hide", "/srv/key", "--unhide", "~/.ssh"];
-    let shown = home.ok(&[&["project", "sandbox", "api", "on"][..], &options].concat());
-    assert!(shown.starts_with("sandbox: on\nwrite: /srv/data\nhide: /srv/key\n"), "{shown}");
-    assert!(shown.contains("allowed secrets: ~/.ssh\n"), "{shown}");
-    let shown = home.ok(&["project", "sandbox", "api", "off", "--no-write", "/srv/data"]);
-    assert!(shown.starts_with("sandbox: off\nwrite: -\n"), "{shown}");
-    assert!(home.error(&["project", "sandbox", "api", "--write", "/"]).contains("cannot let the agents write"));
-
     // The setup of the worktrees (P-64).
     home.ok(&["project", "setup", "api", "npm ci", "--timeout", "90"]);
     assert!(home.ok(&["project", "list"]).contains("  setup:\"npm ci\" (90 s)  "));
@@ -167,6 +155,24 @@ fn project_link_list_rename_archive_and_delete() {
     assert!(home.error(&["project", "delete", "api"]).contains("delete the tasks first"));
     home.ok(&["project", "delete", "api", "--force"]);
     assert_eq!(home.ok(&["project", "list"]), "");
+}
+
+// The paths are of Unix. Windows has no sandbox.
+#[cfg(unix)]
+#[test]
+fn project_sandbox_shows_and_changes_the_choice() {
+    let home = Home::new("sandbox");
+    home.ok(&["project", "add", "api", "--no-link"]);
+    let shown = home.ok(&["project", "sandbox", "api"]);
+    assert!(shown.starts_with("sandbox: off\nwrite: -\nhide: -\nhidden secrets: ~/.ssh"), "{shown}");
+    assert!(shown.contains("no effect yet"));
+    let options = ["--write", "/srv/data", "--hide", "/srv/key", "--unhide", "~/.ssh"];
+    let shown = home.ok(&[&["project", "sandbox", "api", "on"][..], &options].concat());
+    assert!(shown.starts_with("sandbox: on\nwrite: /srv/data\nhide: /srv/key\n"), "{shown}");
+    assert!(shown.contains("allowed secrets: ~/.ssh\n"), "{shown}");
+    let shown = home.ok(&["project", "sandbox", "api", "off", "--no-write", "/srv/data"]);
+    assert!(shown.starts_with("sandbox: off\nwrite: -\n"), "{shown}");
+    assert!(home.error(&["project", "sandbox", "api", "--write", "/"]).contains("cannot let the agents write"));
 }
 
 #[test]

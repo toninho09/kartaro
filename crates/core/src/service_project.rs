@@ -616,7 +616,7 @@ fn remove_path(list: &mut Vec<String>, path: &str, home: &Path) -> bool {
     list.len() < len
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -626,7 +626,6 @@ mod tests {
         change_sandbox(sandbox, &change, Path::new("/home/u"))
     }
 
-    #[cfg(unix)]
     #[test]
     fn keeps_the_lists_and_the_exceptions() {
         let mut s = SandboxSettings::default();
@@ -653,7 +652,6 @@ mod tests {
         assert_eq!(s.writable, ["/srv/data"]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn refuses_bad_paths() {
         let mut s = SandboxSettings::default();
