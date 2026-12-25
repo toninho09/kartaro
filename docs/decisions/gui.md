@@ -120,7 +120,7 @@
 
 ## G-18 — The GUI checks every 50 ms
 
-- **Date**: 2026-12-19 · **Status**: Accepted (changes G-05)
+- **Date**: 2026-12-19 · **Status**: Changed (changes G-05; A-24 replaces the interval)
 - **Decision**: The timer of the GUI checks `data_version` every 50 ms (`POLL` in `crates/gui/src/app.rs`).
 - **Reason**: An agent change then shows in 43–51 ms on average (p95 52–66 ms), against 73–86 ms with 100 ms. The idle CPU of the GUI stays at 0.4–0.5 %.
 - **Consequence**: The target "agent change visible < 250 ms" is met (T-01). The MCP server keeps its interval of 100 ms for `wait_for_decision`.

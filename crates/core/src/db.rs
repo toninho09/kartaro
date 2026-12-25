@@ -4,6 +4,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};
 
 use crate::Error;
+use crate::backup;
 use crate::journal::OrLog;
 
 /// Each entry is one migration. The index + 1 is the `user_version` after it runs.
@@ -708,6 +709,7 @@ pub fn gui_socket_path() -> PathBuf {
 }
 
 /// Opens the database, sets the PRAGMAs and runs the migrations.
+/// Before the migrations of an update, it makes a copy of the database (A-34).
 pub fn open(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::Invalid(format!("cannot create {}: {e}", dir.display())))?;
@@ -718,7 +720,18 @@ pub fn open(path: &Path) -> Result<Connection, Error> {
     }
     let mut conn = Connection::open(path)?;
     configure(&conn)?;
-    migrate(&mut conn)?;
+    migrate(&mut conn, |version| {
+        // An error does not stop the update, as for the daily copy.
+        backup::before_update(path, version).or_log("backup.update");
+    })?;
+    Ok(conn)
+}
+
+/// Opens a work copy of the database and runs the migrations. It makes no backup.
+pub(crate) fn open_work_copy(path: &Path) -> Result<Connection, Error> {
+    let mut conn = Connection::open(path)?;
+    configure(&conn)?;
+    migrate(&mut conn, |_| ())?;
     Ok(conn)
 }
 
@@ -726,7 +739,7 @@ pub fn open(path: &Path) -> Result<Connection, Error> {
 pub fn open_in_memory() -> Result<Connection, Error> {
     let mut conn = Connection::open_in_memory()?;
     configure(&conn)?;
-    migrate(&mut conn)?;
+    migrate(&mut conn, |_| ())?;
     Ok(conn)
 }
 
@@ -742,7 +755,9 @@ fn configure(conn: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-fn migrate(conn: &mut Connection) -> Result<(), Error> {
+/// `before_update` gets the old version, one time, before the first migration of a database with data.
+fn migrate(conn: &mut Connection, before_update: impl FnOnce(usize)) -> Result<(), Error> {
+    let mut before_update = Some(before_update);
     // Each migration is one IMMEDIATE transaction, and the read of the version is in it.
     // Two processes that start together do not run the same migration.
     loop {
@@ -755,6 +770,12 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         }
         if version == MIGRATIONS.len() {
             return Ok(());
+        }
+        // The transaction has the write lock, so no other process migrates or writes during the copy.
+        if let Some(before_update) = before_update.take()
+            && version > 0
+        {
+            before_update(version);
         }
         tx.execute_batch(MIGRATIONS[version])?;
         tx.pragma_update(None, "user_version", (version + 1) as i64)?;

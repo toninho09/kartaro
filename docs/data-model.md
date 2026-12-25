@@ -1,6 +1,6 @@
 # Data model
 
-The database is `~/.kartaro/kartaro.db` (or `$KARTARO_HOME/kartaro.db`). The daily copies are in `backups/` next to it (A-22).
+The database is `~/.kartaro/kartaro.db` (or `$KARTARO_HOME/kartaro.db`). The daily copies (A-22) and the copies from before an update (A-34) are in `backups/` next to it.
 
 ## PRAGMAs
 

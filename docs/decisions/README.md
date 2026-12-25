@@ -197,6 +197,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-31 | 2026-12-22 | Accepted | The large source files are in smaller modules. |
 | A-32 | 2026-12-24 | Accepted | Kartaro protects the files of the user from the git config and from its own processes. |
 | A-33 | 2026-12-25 | Accepted | Only the user can open the data folder. |
+| A-34 | 2026-12-25 | Accepted | A copy of the database before the migrations of an update, 3 copies. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -214,7 +215,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-15 | 2026-12-19 | Changed | Menu bar item with the count and a menu, Dock badge, close button hides the board window. |
 | G-16 | 2026-12-19 | Accepted | The statuses that wait for the user are in `[gui] waiting_statuses`. |
 | G-17 | 2026-12-19 | Accepted | Small answer window from the menu bar item. |
-| G-18 | 2026-12-19 | Accepted | The GUI checks `data_version` every 50 ms. |
+| G-18 | 2026-12-19 | Changed (A-24) | The GUI checks `data_version` every 50 ms. |
 | G-19 | 2026-12-19 | Accepted | The menu bar reads 20 cards and a count. |
 | G-20 | 2026-12-19 | Accepted | The task dialog shows "Blocks". The dependency IDs are links. |
 | G-21 | 2026-12-19 | Accepted | Reorder projects by drag in the sidebar and with palette commands. |

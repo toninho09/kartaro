@@ -223,3 +223,10 @@
 - **Decision**: Kartaro sets the mode of the data folder to 0700 at the open of the database.
 - **Reason**: The conversations, the logs and the attachments can have secrets.
 - **Consequence**: Only the folder of `KARTARO_HOME` or `~/.kartaro` changes. On Windows, the profile folder is already private. The human can change this decision later.
+
+## A-34 — A copy of the database before an update
+
+- **Date**: 2026-12-25 · **Status**: Accepted (completes A-22)
+- **Decision**: When a new version of Kartaro must migrate a database that has data, it first makes the copy `backups/before-update-<time>-v<schema version>.db`. The last 3 of these copies stay. The copy runs in the transaction of the first migration, so two processes that start together make one copy. An error of the copy goes to the log and does not stop the update.
+- **Reason**: The daily copy starts after the migrations. After an update, the newest copy with the old schema could be some days old, or not exist.
+- **Consequence**: An old Kartaro cannot open a migrated database. To go back, install the old version and run `kartaro restore before-update-…`. The first start after an update takes the time of one copy. The content of deleted cards can stay in these copies for more than 7 days.

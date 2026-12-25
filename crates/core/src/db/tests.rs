@@ -14,7 +14,7 @@ fn migration_2_converts_old_options() {
                       (1, 'human', 'human', 'answer', 'yes', NULL, 0);"#,
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let data: Vec<Option<String>> = conn
         .prepare("SELECT data FROM comments ORDER BY id")
         .unwrap()
@@ -43,7 +43,7 @@ fn migration_42_keeps_a_saved_workflow_without_a_limit() {
         let sql = "INSERT INTO projects (key, name, position, workflow) VALUES (?1, 'x', ?1, ?2)";
         conn.execute(sql, rusqlite::params![i as i64, text]).unwrap();
     }
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let mut stmt = conn.prepare("SELECT workflow FROM projects ORDER BY id").unwrap();
     let texts: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
     let minutes: Vec<_> =
@@ -63,7 +63,7 @@ fn migration_3_fills_status_at() {
                VALUES (1, 1, 'old', 'doing', 1, 'human', 0, 123);"#,
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let status_at: i64 = conn.query_row("SELECT status_at FROM tasks WHERE id = 1", [], |r| r.get(0)).unwrap();
     assert_eq!(status_at, 123);
 }
@@ -81,7 +81,7 @@ fn migration_19_keeps_only_the_file_name() {
                (3, NULL, 'plain.txt', 'plain.txt', 'text/plain', 3, 0);"#,
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let files: Vec<String> = conn
         .prepare("SELECT file FROM attachments ORDER BY id")
         .unwrap()
@@ -103,7 +103,7 @@ fn migration_22_keeps_line_notes_on_one_line() {
              VALUES (1, 'human', 'human', 'note', 'hi', 0, 'a.rs', 7, 'new');",
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let start: Option<i64> = conn.query_row("SELECT start_line FROM comments", [], |r| r.get(0)).unwrap();
     assert_eq!(start, None);
 }
@@ -120,7 +120,7 @@ fn migration_23_keeps_projects_and_tasks() {
              VALUES (1, 1, 'old', 'todo', 1, 'human', 0, 0);",
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let (command, timeout): (String, i64) = conn
         .query_row("SELECT check_command, check_timeout_s FROM projects", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap();
@@ -144,7 +144,7 @@ fn migration_24_renames_closed_to_archived() {
              VALUES (1, 'status', 'done', 'closed', 'human', 'human', 0);",
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let status: String = conn.query_row("SELECT status FROM tasks", [], |r| r.get(0)).unwrap();
     assert_eq!(status, "archived");
     let new_value: String = conn.query_row("SELECT new_value FROM task_changes", [], |r| r.get(0)).unwrap();
@@ -163,7 +163,7 @@ fn migration_21_adds_code_rounds_and_keeps_comments() {
         "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at) VALUES (1, 'human', 'human', 'note', 'hi', 0);",
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let (body, path): (String, Option<String>) =
         conn.query_row("SELECT body, path FROM comments", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!((body.as_str(), path), ("hi", None));
@@ -182,7 +182,7 @@ fn migration_5_adds_edited_at() {
                VALUES (1, 'human', 'human', 'note', 'hi', 0);"#,
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let edited_at: Option<i64> =
         conn.query_row("SELECT edited_at FROM comments WHERE id = 1", [], |r| r.get(0)).unwrap();
     assert_eq!(edited_at, None);
@@ -199,7 +199,7 @@ fn migration_37_adds_schedules_and_keeps_tasks() {
              VALUES (1, 1, 'a', 'todo', 1, 'human', 0, 0);",
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let count =
         |table: &str| -> i64 { conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap() };
     assert_eq!((count("tasks"), count("schedules"), count("schedule_runs")), (1, 0, 0));
@@ -219,7 +219,7 @@ fn migration_39_gives_a_conversation_its_project() {
              VALUES (3, NULL, 1, 'pi', 's', '/', 7, 7, 0.5), (4, 5, NULL, 'pi', 't', '/', 8, 8, NULL);",
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let mut stmt = conn.prepare("SELECT id, project_id, kind, cost FROM agent_sessions ORDER BY id").unwrap();
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
     let rows: Vec<(i64, i64, String, Option<f64>)> = rows.map(Result::unwrap).collect();
@@ -238,7 +238,7 @@ fn migration_38_gives_an_interval_a_start() {
                     (1, 'c', '{}', '{"once":9}', 9, 1, 0, 7, 7);"#,
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let mut rows = conn.prepare("SELECT timing FROM schedules ORDER BY id").unwrap();
     let timings: Vec<crate::Timing> = rows
         .query_map([], |r| r.get::<_, String>(0))
@@ -262,7 +262,7 @@ fn migration_48_keeps_an_old_merge() {
            VALUES (1, 'work', 'abc', 'main', 'def', 'merge', 1, 0);"#,
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let row = conn
         .query_row("SELECT new_commit, revert_commit FROM merges", [], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
@@ -282,7 +282,7 @@ fn migration_53_keeps_an_old_conversation() {
            VALUES (1, 'plan', 'claude', 'abc', '/repo', 0, 0);"#,
     )
     .unwrap();
-    migrate(&mut conn).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
     let title: String = conn.query_row("SELECT title FROM agent_sessions", [], |r| r.get(0)).unwrap();
     assert_eq!(title, "");
 }
@@ -292,7 +292,67 @@ fn a_newer_database_is_an_error_and_does_not_change() {
     let mut conn = open_in_memory().unwrap();
     let newer = MIGRATIONS.len() as i64 + 1;
     conn.pragma_update(None, "user_version", newer).unwrap();
-    let error = migrate(&mut conn).unwrap_err().to_string();
+    let error = migrate(&mut conn, |_| ()).unwrap_err().to_string();
     assert!(error.contains(&format!("database version {newer} is newer than this kartaro")), "{error}");
     assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), newer);
+}
+
+#[test]
+fn an_update_copies_the_database_before_the_migrations() {
+    let home = std::env::temp_dir().join(format!("kartaro-update-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let path = home.join("kartaro.db");
+    // A new database has nothing to copy.
+    drop(open(&path).unwrap());
+    assert!(backup::list(&path).unwrap().is_empty());
+    std::fs::remove_file(&path).unwrap();
+
+    let conn = Connection::open(&path).unwrap();
+    for sql in &MIGRATIONS[..41] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.pragma_update(None, "user_version", 41).unwrap();
+    conn.execute("INSERT INTO projects (key, name, position) VALUES ('api', 'x', 1)", []).unwrap();
+    drop(conn);
+    std::fs::create_dir_all(backup::dir(&path)).unwrap();
+    for day in 1..=3 {
+        std::fs::write(backup::dir(&path).join(format!("before-update-2020010{day}-000000-v9.db")), "old").unwrap();
+    }
+
+    drop(open(&path).unwrap());
+    let names = backup::list(&path).unwrap();
+    assert_eq!(names.len(), backup::KEEP_UPDATES);
+    assert_eq!(names[0], "before-update-20200102-000000-v9");
+    let name = names.last().unwrap();
+    assert!(name.ends_with("-v41"), "{name}");
+    let copy = Connection::open(backup::dir(&path).join(format!("{name}.db"))).unwrap();
+    let version: i64 = copy.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    let projects: i64 = copy.query_row("SELECT count(*) FROM projects", [], |r| r.get(0)).unwrap();
+    assert_eq!((version, projects), (41, 1));
+    drop(copy);
+
+    // No migration, no new copy. A restore of the old copy makes no copy in `backups/backups`.
+    drop(open(&path).unwrap());
+    assert_eq!(backup::list(&path).unwrap(), names);
+    backup::restore(&path, name).unwrap();
+    assert!(!backup::dir(&path).join("backups").exists());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_failed_copy_does_not_stop_an_update() {
+    let home = std::env::temp_dir().join(format!("kartaro-update-fail-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let path = home.join("kartaro.db");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(MIGRATIONS[0]).unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    drop(conn);
+    std::fs::write(backup::dir(&path), "a file, not a folder").unwrap();
+    let conn = open(&path).unwrap();
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(version as usize, schema_version());
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&home);
 }

@@ -22,7 +22,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 |---|---|
 | `crates/core/src/model.rs` | `Status`, `Actor`, `Project`, `Task`, `Comment`, `Event`, `NewTask`, `TaskUpdate`, ID helpers. `model/`: `question.rs`, `code.rs`, `activity.rs`, `time.rs` (dates). |
 | `crates/core/src/db.rs` | Data folder, connection, PRAGMAs, migrations. |
-| `crates/core/src/backup.rs` | Daily copies of the database and the restore (A-22). |
+| `crates/core/src/backup.rs` | Daily copies of the database, the copies from before an update (A-34) and the restore (A-22). |
 | `crates/core/src/service.rs` | `Service`: all reads and writes. This file has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. |
 | `crates/core/src/service_project.rs`, `service_question.rs`, `service_attachment.rs`, `service_code.rs`, `service_comment.rs`, `service_event.rs` | The other parts of the board: projects, questions, attachments, code rounds, comments and work log, events. |
 | `crates/core/src/journal.rs` | The service log (A-29). |
@@ -105,7 +105,7 @@ A future share mode can serve this feed over HTTP. No other change is necessary 
 
 ## Backup
 
-The GUI and `kartaro mcp` make one copy of the database each day in `backups/` and keep 7 (A-22). A restore writes the copy in the live database and leaves one event, `database.restored`, with a `seq` above all cursors. So `events_since` returns `None` and each reader reads everything again. The copies do not contain `files/`.
+The GUI and `kartaro mcp` make one copy of the database each day in `backups/` and keep 7 (A-22). Before the migrations of an update, `db::open` makes the copy `before-update-<time>-v<schema version>.db` and keeps 3 (A-34). A restore writes the copy in the live database and leaves one event, `database.restored`, with a `seq` above all cursors. So `events_since` returns `None` and each reader reads everything again. The copies do not contain `files/`.
 
 ## Service log
 

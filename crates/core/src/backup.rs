@@ -1,4 +1,4 @@
-//! The daily copies of the database and the restore of a copy (A-22).
+//! The daily copies of the database, the copies from before an update (A-34) and the restore of a copy (A-22).
 //! The copies are in `backups/` next to the database. They do not contain `files/`.
 
 use std::ffi::OsString;
@@ -13,6 +13,10 @@ use crate::{Error, civil_time, db, journal, now};
 pub const KEEP: usize = 7;
 /// The start of the name of a daily copy: `kartaro-YYYY-MM-DD.db`.
 const DAILY: &str = "kartaro-";
+/// The number of copies from before an update that stay.
+pub const KEEP_UPDATES: usize = 3;
+/// The start of the name of a copy from before an update: `before-update-YYYYMMDD-HHMMSS-v<version>.db`.
+const UPDATE: &str = "before-update-";
 
 /// The result of a restore.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,7 +32,8 @@ pub fn dir(db_path: &Path) -> PathBuf {
     db_path.with_file_name("backups")
 }
 
-/// The names of the copies, oldest first: the daily copies, then the copies from before a restore.
+/// The names of the copies, oldest first: the daily copies, then the copies from before a restore
+/// and from before an update.
 pub fn list(db_path: &Path) -> Result<Vec<String>, Error> {
     let dir = dir(db_path);
     let entries = match std::fs::read_dir(&dir) {
@@ -52,12 +57,29 @@ pub fn daily(db_path: &Path) -> Result<Option<PathBuf>, Error> {
         return Ok(None);
     }
     copy(db_path, &target)?;
-    let names: Vec<String> = list(db_path)?.into_iter().filter(|name| name.starts_with(DAILY)).collect();
-    for name in &names[..names.len().saturating_sub(KEEP)] {
-        journal::remove_file(&dir(db_path).join(format!("{name}.db")));
-    }
+    remove_old(db_path, DAILY, KEEP)?;
     journal::info("backup.daily", "", target.display());
     Ok(Some(target))
+}
+
+/// Copies the database before the migrations of an update. `version` is its schema version.
+/// Then it removes the old copies of this type.
+pub(crate) fn before_update(db_path: &Path, version: usize) -> Result<(), Error> {
+    let (y, mo, d, h, mi, s) = civil_time(now());
+    let target = dir(db_path).join(format!("{UPDATE}{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}-v{version}.db"));
+    copy(db_path, &target)?;
+    remove_old(db_path, UPDATE, KEEP_UPDATES)?;
+    journal::info("backup.update", "", target.display());
+    Ok(())
+}
+
+/// Keeps the last `keep` copies whose name starts with `prefix`.
+fn remove_old(db_path: &Path, prefix: &str, keep: usize) -> Result<(), Error> {
+    let names: Vec<String> = list(db_path)?.into_iter().filter(|name| name.starts_with(prefix)).collect();
+    for name in &names[..names.len().saturating_sub(keep)] {
+        journal::remove_file(&dir(db_path).join(format!("{name}.db")));
+    }
+    Ok(())
 }
 
 /// Puts the copy `name` (a name of `list`) in the database at `db_path`.
@@ -79,7 +101,7 @@ pub fn restore(db_path: &Path, name: &str) -> Result<Restored, Error> {
 fn restore_from(db_path: &Path, source: &Path, work: &Path) -> Result<Restored, Error> {
     std::fs::copy(source, work).map_err(|e| io_error("read", source, e))?;
     // An old copy gets the new migrations here.
-    let copy_conn = db::open(work)?;
+    let copy_conn = db::open_work_copy(work)?;
     let check: String = copy_conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
     if check != "ok" {
         return Err(Error::Invalid(format!("the backup is damaged: {check}")));
