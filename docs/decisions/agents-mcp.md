@@ -245,3 +245,17 @@
 - **Decision**: The tools that take the `id` of a card also accept it as `task`: `get_task`, `log`, `update_task`, `review_task`, `ask_human` and `wait_for_decision`. The schemas, the descriptions and the prompts name only `id`. A call with the two names is an error. This changes M-35.
 - **Reason**: Request of the human (2026-12-24). Agents still pass `task`, and each wrong call costs one more turn.
 - **Consequence**: A client that checks the arguments with the schema before the call can still refuse `task`.
+
+## M-39 — The number of a question in a conversation is optional
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: `wait_for_chat_answer` without `question` waits for the last question of the conversation. `wait_for_tasks` gives an error when the human deletes one of its tasks.
+- **Reason**: A client that ends `ask_in_chat` before the reply does not know the number. A deleted task never changes its status, so the wait had no end.
+- **Consequence**: The schema of `wait_for_chat_answer` has no required argument.
+
+## M-40 — `start_plan` opens a plan, and each operation has one tool
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: `start_plan` takes only the goal. It gives the plan number and the text of the prompt "Plan". The draft always goes through `propose_plan` with a number. Only a conversation of a project has `start_plan`. The server `kartaro-chat` has the question tools only for an agent that asks with them, so Claude Code and Command Code get only `start_plan`.
+- **Reason**: An agent with two tools for one operation can select the wrong one. A `propose_plan` with an optional number can create a second plan when the agent forgets the number.
+- **Consequence**: A new plan needs two calls. A test compares the exact tools of each type of conversation.

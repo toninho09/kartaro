@@ -2,15 +2,23 @@
 
 Index: [gui.md](../gui.md).
 
+## Board windows
+
+"Open in new window" in the project menu opens the project in an extra board window (G-158). "New window" in the command palette opens the current view. Each window has its own view, filter, dialogs and Undo. A change in one window, or of an agent, shows in all the windows. The settings are the same in all the windows. The title of an extra window has the name of its project.
+
+The main window has the terminals and the pages of the plans. An action of an extra window that needs one of them runs in the main window, and that window comes to the front. The conversations show in each window. The main window sends the notifications and the sounds, and it replies to `kartaro open`, to `focus` and to the tray icon.
+
+The close button closes only its window. On Linux and Windows, when the main window closes and another window is open, the newest of the others becomes the main window: it gets the terminals, the tray icon and the notifications, and the agents continue to work. The app quits with the last window, and it asks first when terminals run or a text is not saved. A window with a text that is not saved also asks before it closes (G-171). "Quit Kartaro" ends all the windows. On macOS, the close button hides the main window (G-15). A window with a merge or a revert in progress stays open until the end of that work. The extra windows do not open again at the next start.
+
 ## Floating window
 
 The floating window follows one card in a window of 320×400 px that stays above the other apps (G-48). Open it with "Open in floating window" in the "…" menu of the task dialog, or with the command palette command "Open in floating window" for the selected card. It shows the title, the status, the owner, the age of the last change, and the last 20 comments and log lines in time order. The list updates with each sync of the board and after each change from the GUI. A click on the title shows the card dialog in the board. "×" or Escape closes the window. There is one window: opening another card replaces its content. The window opens at its last position, also after a restart (`[gui] floating_x`, `floating_y`). The first time it opens at the center of the display. On Wayland the desktop selects the position.
 
 ## Activity
 
-The bell in the header, to the right of `⌘K`, opens the activity panel (G-44). It shows the unread count. The items are the recent agent activity of all projects: changes from `task_changes` with `actor_kind = 'agent'` and comments with `author_kind = 'agent'`. Changes of the user do not show. The panel shows the last 100 items, newest first, for example `pi moved api#12 Todo→Doing`, `codex commented on api#7` or `pi asks you on api#9`. The age is at the right of the line and stays visible when the line is cut.
+The bell in the header, to the right of `⌘K`, opens the activity panel (G-44). It shows the unread count. The items are the recent agent activity of the open project, or of all projects in "All projects" (G-159): changes from `task_changes` with `actor_kind = 'agent'` and comments with `author_kind = 'agent'`. Changes of the user do not show. The panel shows the last 100 items, newest first, for example `pi moved api#12 Todo→Doing`, `codex commented on api#7` or `pi asks you on api#9`. The age is at the right of the line and stays visible when the line is cut.
 
-The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or `review`). A click on an item opens the task dialog of that task. A click outside the panel closes it (G-54). Opening and closing the panel (the bell, a click on an item or a click outside) mark all items as read and save the time in `[gui] activity_seen_at` in `config.toml`. `make shot ACTIVITY=1` shows the open panel.
+The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or `review`). A click on an item opens the task dialog of that task. A click outside the panel closes it (G-54). Opening and closing the panel (the bell, a click on an item or a click outside) mark the items of the project as read. `config.toml` saves the time for each project in `[gui.activity_seen]`. In "All projects" they mark all items as read and save the time in `[gui] activity_seen_at`. `make shot ACTIVITY=1` shows the open panel.
 
 ![Activity panel](../images/activity-light.png)
 
@@ -28,15 +36,16 @@ Settings → Notifications → "Notifications" turns them all off (`[gui] notifi
 | `plan_complete` | All the cards of an approved plan are finished and one or more are in `done`. Also when the user moves the last card. |
 | `agents_idle` | The agents of the workflow worked in a project, and for 30 s it has no agent at work or in the queue, no card that can start and no merge in the queue. A paused project sends nothing. |
 | `schedule_done` | The agent of a schedule ended with no error. A schedule that only creates a card sends nothing. |
-| `conversation_waiting` | A conversation needs a permission, an answer or a message. |
+| `conversation_waiting` | A conversation needs a permission, an answer or a message, or the agent answered in a conversation of a project (P-89). |
 | `card_stopped` | A card of an automatic project stopped (P-84). |
 | `agent_failed`, `agent_quiet` | A run failed (G-103), or it is quiet (P-57). |
 | `merge_failed` | A card or a plan did not merge. |
 | `schedule_failed` | The agent of a schedule failed. |
 | `plan_failed` | The agent stopped before it sent a plan. |
 | `day_budget` | A project reached its budget of today (P-55). One time for each project and day. |
-| `usage_limit` | A run waits for the usage limit of its CLI (P-56). One time for each CLI and time. |
+| `usage_limit` | The CLI of a run is at its usage limit (P-56). The run waits, or the reserve agent continues it (P-95). One time for each CLI and time. |
 | `card_conflict` | Two cards change the same files (P-59). One time for each pair, until the GUI stops. |
+| `request_problem` | The CI of a pull request failed, a person asks for changes, there is a conflict, or the server closed it (P-93). One time for each problem. |
 
 The GUI must be open. Its first read of the board sends nothing.
 
@@ -100,7 +109,7 @@ For `open <reference>`, the GUI shows the board window when it is hidden (G-15),
 Builds with the `screenshot` feature can save a PNG of the window. On macOS, GPUI draws the frame to an image (`Window::render_to_image`), so the screen recording permission is not necessary. On Linux, `crates/gui/src/x11_shot.rs` reads the window from the X server (T-18).
 
 - `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
-- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|plan|plan-page|plan-progress|plans|costs|schedules|schedules-month|schedules-week|schedule|agents|new-project|help|quick-add|my-tasks|waiting|review|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
+- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|git-server|issues|request|plan|plan-page|plan-progress|plan-revert|plans|costs|chats|chat|schedules|schedules-month|schedules-week|schedule|agents|new-project|help|quick-add|my-tasks|waiting|review|switcher|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
 - `make shot`, `make docs-shots`: see [development.md](../development.md#screenshots).
 
 ## Start time

@@ -8,7 +8,7 @@ use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config::{
     self, CODE_FONT_SIZES, GuiConfig, MenuBarFormat, NotificationKind, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS,
-    ThemeChoice, ZOOMS,
+    TalkDetail, ThemeChoice, ZOOMS,
 };
 use kartaro_core::{Status, backup, db};
 
@@ -275,7 +275,21 @@ impl KartaroApp {
             ],
             cx,
         );
-        page([settings_group(IconName::Palette.into(), "Appearance", content, cx)])
+        let mut details = h_flex().flex_wrap().gap_1();
+        for (i, detail) in TalkDetail::ALL.into_iter().enumerate() {
+            let picked = self.config.gui.talk_detail == detail;
+            details = details.child(
+                choice(("talk-detail", i), detail.label(), picked)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_talk_detail(detail, cx))),
+            );
+        }
+        let help = "The summary shows the work between two messages in one line, for example \u{201c}Read 5 files · \
+                    Ran 2 commands\u{201d}. Click the line to see the details.";
+        let talks = rows([setting_block("Work of the agent", Some(help), details, cx)], cx);
+        page([
+            settings_group(IconName::Palette.into(), "Appearance", content, cx),
+            settings_group(Icon::new(gpui_kit_assets::IconName::MessageSquare), "Conversations", talks, cx),
+        ])
     }
 
     pub(super) fn render_notifications_page(&self, cx: &mut Context<Self>) -> AnyElement {

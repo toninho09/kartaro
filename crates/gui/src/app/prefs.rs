@@ -1,7 +1,7 @@
 //! The changes of `config.toml`: zoom, theme, columns, menu bar and shortcuts.
 
 use gpui::{Context, Keystroke, Window};
-use kartaro_core::config::{self, MenuBarFormat, NotificationKind, ThemeChoice};
+use kartaro_core::config::{self, MenuBarFormat, NotificationKind, TalkDetail, ThemeChoice};
 use kartaro_core::journal;
 use kartaro_core::{Status, db};
 
@@ -15,6 +15,7 @@ impl KartaroApp {
         if let Err(e) = config::save(&db::home_dir(), &self.config) {
             self.error(e.to_string(), cx);
         }
+        self.share_config(cx);
     }
 
     /// Sets the zoom of the interface, in the limits, and saves it in `config.toml` (G-98).
@@ -27,11 +28,15 @@ impl KartaroApp {
         self.save_config(cx);
         theme::set_zoom(percent, self.config.gui.code_font_size(), cx);
         set_terminal_prefs(&self.config.gui, cx);
-        // The lists of the grouped board keep the height of a card.
+        self.reset_lanes();
+        cx.notify();
+    }
+
+    /// Makes the lists of the grouped board again: they keep the height of a card.
+    pub(super) fn reset_lanes(&mut self) {
         self.lane_scrolls = Self::new_lane_scrolls();
         self.lanes.iter_mut().for_each(Vec::clear);
         self.rebuild_lanes();
-        cx.notify();
     }
 
     pub(super) fn zoom_in(&mut self, cx: &mut Context<Self>) {
@@ -60,10 +65,21 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Sets how much of the work of the agents the conversations show (G-161).
+    pub(super) fn set_talk_detail(&mut self, detail: TalkDetail, cx: &mut Context<Self>) {
+        self.config.gui.talk_detail = detail;
+        self.save_config(cx);
+        self.reload_talks(cx);
+        cx.notify();
+    }
+
     /// Sets the menu bar item and the Dock badge from the cards and the counters in memory,
     /// and the terminals that rang the bell (G-88).
     pub(super) fn update_menubar(&self, cx: &mut Context<Self>) {
-        let bells = self.bell_terminals(cx);
+        if self.is_extra() {
+            return;
+        }
+        let bells: Vec<_> = self.bell_terminals(cx).into_iter().map(|b| (b.id, b.title)).collect();
         let gui = &self.config.gui;
         let look =
             crate::menubar::Look { format: gui.menubar_format, counters: gui.menubar_counters, badge: gui.dock_badge };
@@ -145,13 +161,7 @@ impl KartaroApp {
             self.config.gui.columns.insert(key.to_string(), list);
         }
         self.save_config(cx);
-        let (visible, _) = self.board_columns();
-        if !visible.iter().any(|s| s.index() == self.cursor.0)
-            && let Some(status) = visible.first()
-        {
-            self.cursor.0 = status.index();
-            self.cursor.1 = self.cursor.1.min(self.columns[self.cursor.0].len().saturating_sub(1));
-        }
+        self.show_cursor();
         cx.notify();
     }
 

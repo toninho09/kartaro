@@ -47,6 +47,32 @@ pub enum MenuBarFormat {
     Number,
 }
 
+/// How much of the work of an agent a conversation shows (G-161).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TalkDetail {
+    /// One line for the tool calls, the changed files and the thoughts that follow each other.
+    #[default]
+    Summary,
+    /// The same line. The changed files show their changes.
+    Changes,
+    /// Each tool call, changed file and thought.
+    Full,
+}
+
+impl TalkDetail {
+    pub const ALL: [TalkDetail; 3] = [TalkDetail::Summary, TalkDetail::Changes, TalkDetail::Full];
+
+    /// The text of the button in Settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            TalkDetail::Summary => "Summary",
+            TalkDetail::Changes => "Summary and file changes",
+            TalkDetail::Full => "All details",
+        }
+    }
+}
+
 impl MenuBarFormat {
     pub const ALL: [MenuBarFormat; 3] = [MenuBarFormat::Code, MenuBarFormat::Name, MenuBarFormat::Number];
 
@@ -87,6 +113,7 @@ pub enum NotificationKind {
     DayBudget,
     UsageLimit,
     CardConflict,
+    RequestProblem,
 }
 
 impl NotificationKind {
@@ -95,7 +122,7 @@ impl NotificationKind {
         [Self::PlanReady, Self::PlanComplete, Self::AgentsIdle, Self::ScheduleDone, Self::ConversationWaiting];
 
     /// The kinds that tell about a problem, in the order of Settings.
-    pub const PROBLEMS: [Self; 9] = [
+    pub const PROBLEMS: [Self; 10] = [
         Self::CardStopped,
         Self::AgentFailed,
         Self::AgentQuiet,
@@ -105,6 +132,7 @@ impl NotificationKind {
         Self::DayBudget,
         Self::UsageLimit,
         Self::CardConflict,
+        Self::RequestProblem,
     ];
 
     /// The label and the hint of the switch in Settings.
@@ -128,6 +156,9 @@ impl NotificationKind {
                 ("Usage limit", "An agent CLI is at its usage limit. The text gives the time of the restart.")
             }
             Self::CardConflict => ("Cards in conflict", "Two open cards change the same files."),
+            Self::RequestProblem => {
+                ("Pull request needs you", "The CI failed, a person asks for changes, or the server closed it.")
+            }
         }
     }
 }
@@ -191,6 +222,9 @@ pub struct GuiConfig {
     /// that has cards (G-75).
     #[serde(default)]
     pub menubar_format: MenuBarFormat,
+    /// How much of the work of an agent a conversation shows (G-161).
+    #[serde(default)]
+    pub talk_detail: TalkDetail,
     /// The search query of the "My tasks" view.
     #[serde(default = "default_my_tasks_query")]
     pub my_tasks_query: String,
@@ -218,7 +252,7 @@ pub struct GuiConfig {
     pub floating_x: Option<f32>,
     #[serde(default)]
     pub floating_y: Option<f32>,
-    /// The view of the last run: `project:<key>`, `waiting` or `my-tasks` (G-39).
+    /// The project of the last run: `project:<key>` (G-39, G-159). Old versions also wrote other views.
     #[serde(default)]
     pub last_view: Option<String>,
     /// Play a system sound when an agent asks a question, sends a card to review or a lease expires (G-42).
@@ -230,6 +264,10 @@ pub struct GuiConfig {
     /// The time the user last opened the activity bell. `None` = never opened (G-44).
     #[serde(default)]
     pub activity_seen_at: Option<i64>,
+    /// The time the user last opened the activity bell of a project, by its key (G-159). A project
+    /// that is not in the map uses `activity_seen_at`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub activity_seen: BTreeMap<String, i64>,
     /// The terminal app of "Run agent" (G-86).
     #[serde(default)]
     pub terminal_app: TerminalApp,
@@ -313,6 +351,7 @@ impl Default for GuiConfig {
             theme: ThemeChoice::default(),
             waiting_statuses: default_waiting_statuses(),
             menubar_format: MenuBarFormat::default(),
+            talk_detail: TalkDetail::default(),
             my_tasks_query: default_my_tasks_query(),
             quick_add_shortcut: None,
             columns: HashMap::new(),
@@ -327,6 +366,7 @@ impl Default for GuiConfig {
             sounds: false,
             celebrations: false,
             activity_seen_at: None,
+            activity_seen: BTreeMap::new(),
             terminal_app: TerminalApp::default(),
             views: Vec::new(),
             pinned: Vec::new(),
@@ -480,6 +520,24 @@ impl GuiConfig {
         self.groups.iter().find(|g| g.projects.iter().any(|k| k == key)).map(|g| g.name.as_str())
     }
 
+    /// The time that the user last saw the activity of the project `key` (G-159).
+    pub fn activity_seen(&self, key: &str) -> Option<i64> {
+        self.activity_seen.get(key).copied().max(self.activity_seen_at)
+    }
+
+    /// Marks the activity as seen at `time`: of the project `key`, or of all the projects when `None`.
+    pub fn see_activity(&mut self, key: Option<&str>, time: i64) {
+        match key {
+            Some(key) => {
+                self.activity_seen.insert(key.to_string(), time);
+            }
+            None => {
+                self.activity_seen_at = Some(time);
+                self.activity_seen.clear();
+            }
+        }
+    }
+
     pub fn is_pinned(&self, key: &str) -> bool {
         self.pinned.iter().any(|k| k == key)
     }
@@ -493,11 +551,12 @@ impl GuiConfig {
         }
     }
 
-    /// Removes the project `key` from the pins, the groups and the columns (after a delete).
+    /// Removes the project `key` from the pins, the groups, the columns and the activity times (after a delete).
     pub fn forget_project(&mut self, key: &str) {
         self.pinned.retain(|k| k != key);
         self.set_group(key, None);
         self.columns.remove(key);
+        self.activity_seen.remove(key);
     }
 
     /// The visible columns of the project `key`, in order. `None` gives `Status::ALL`.

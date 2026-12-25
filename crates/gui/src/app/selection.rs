@@ -12,7 +12,7 @@ use kartaro_core::journal;
 use kartaro_core::{Status, TaskUpdate};
 
 use super::KartaroApp;
-use super::dialogs::DialogSpec;
+use super::dialogs::{DialogSpec, cards_text};
 
 const TAG_W: f32 = 400.;
 
@@ -28,7 +28,6 @@ impl KartaroApp {
             return;
         }
         self.selection.clear();
-        self.confirm_delete_selection = false;
         cx.notify();
     }
 
@@ -39,7 +38,6 @@ impl KartaroApp {
         } else {
             self.selection.push(id);
         }
-        self.confirm_delete_selection = false;
         cx.notify();
     }
 
@@ -55,7 +53,6 @@ impl KartaroApp {
         let Some(last) = self.columns[col].len().checked_sub(1) else { return };
         let (lo, hi) = (anchor.min(row).min(last), anchor.max(row).min(last));
         self.selection = self.columns[col][lo..=hi].iter().map(|t| t.id).collect();
-        self.confirm_delete_selection = false;
         cx.notify();
     }
 
@@ -81,7 +78,6 @@ impl KartaroApp {
         if group && self.selection.len() > 1 {
             self.move_selected(status, before, cx);
             self.selection.clear();
-            self.confirm_delete_selection = false;
             cx.notify();
         } else {
             self.clear_selection(cx);
@@ -121,6 +117,7 @@ impl KartaroApp {
         }
         if let Some(row) = self.columns[col].iter().position(|t| t.reference == first) {
             self.cursor = (col, row);
+            self.show_cursor();
         }
     }
 
@@ -128,7 +125,6 @@ impl KartaroApp {
     fn move_selected_to(&mut self, status: Status, cx: &mut Context<Self>) {
         self.move_selected(status, None, cx);
         self.selection.clear();
-        self.confirm_delete_selection = false;
         cx.notify();
     }
 
@@ -142,23 +138,24 @@ impl KartaroApp {
         });
     }
 
-    /// The first click asks for a second click. The second click deletes the selected cards.
-    pub(super) fn batch_delete_clicked(&mut self, cx: &mut Context<Self>) {
-        if self.selection.is_empty() {
+    /// Asks, then deletes the cards that are selected now.
+    fn ask_delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let references = self.selected_references();
+        if references.is_empty() {
             return;
         }
-        if !self.confirm_delete_selection {
-            self.confirm_delete_selection = true;
-            return cx.notify();
-        }
-        self.confirm_delete_selection = false;
-        self.batch(cx, |this, cx| {
-            for reference in this.selected_references() {
-                this.write(cx, |svc| svc.delete_task(&kartaro_core::Actor::Human, &reference));
-            }
-        });
-        self.selection.clear();
-        cx.notify();
+        let heading = format!("Delete {}?", cards_text(references.len()));
+        let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            this.batch(cx, |this, cx| {
+                for reference in references {
+                    this.write(cx, |svc| svc.delete_task(&kartaro_core::Actor::Human, &reference));
+                }
+            });
+            this.selection.clear();
+            cx.notify();
+        };
+        let note = "Their subtasks, comments and files go away too. You cannot undo this.";
+        self.ask_delete(heading, note, "Delete", run, window, cx);
     }
 
     /// Opens the dialog that adds or removes one tag on the selected cards.
@@ -232,8 +229,6 @@ impl KartaroApp {
     /// The selection bar of the header: count, Move to, Tag, Priority, Delete and Clear.
     pub(super) fn render_selection_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let n = self.selection.len();
-        let delete_label =
-            if self.confirm_delete_selection { format!("Click again to delete {n}") } else { "Delete".to_string() };
         h_flex()
             .gap_2()
             .items_center()
@@ -260,11 +255,11 @@ impl KartaroApp {
             })
             .child(
                 Button::new("selection-delete")
-                    .label(delete_label)
+                    .label("Delete")
                     .danger()
-                    .when(!self.confirm_delete_selection, |b| b.ghost())
+                    .ghost()
                     .small()
-                    .on_click(cx.listener(|this, _, _, cx| this.batch_delete_clicked(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_delete_selection(window, cx))),
             )
             .child(
                 Button::new("selection-clear")

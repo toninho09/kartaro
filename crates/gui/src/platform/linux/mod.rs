@@ -23,7 +23,10 @@ pub(crate) const PALETTE_KEY: &str = "Ctrl+K";
 /// The label of the shortcut of Undo.
 pub(crate) const UNDO_KEY: &str = "Ctrl+Z";
 /// The shortcuts of the app that go to the shell in a terminal (G-95).
-pub(crate) const SHELL_KEYS: &[&str] = &["ctrl-c", "ctrl-k", "ctrl-q", "ctrl-z", "ctrl-/"];
+pub(crate) const SHELL_KEYS: &[&str] = &[
+    "ctrl-c", "ctrl-k", "ctrl-q", "ctrl-z", "ctrl-/", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6",
+    "ctrl-7", "ctrl-8", "ctrl-9",
+];
 /// `true` when ctrl-shift-c and ctrl-shift-v copy and paste in a terminal (G-95).
 pub(crate) const CTRL_SHIFT_CLIPBOARD: bool = true;
 /// The label of the button that shows a folder.

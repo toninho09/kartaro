@@ -140,29 +140,47 @@ fn changes_return(conn: &Connection, wf: &Workflow, runs: &[Run], task_id: i64) 
     Ok(wf.changes.enabled && used < wf.review_rounds)
 }
 
-/// The runs with no end, so their slots are not free. A queued run has no slot, unless it waits for
-/// a usage limit in the shared folder (`Run::holds_folder`). The agents of the schedules use the
-/// same slots (P-47).
+/// The slots that are not free: `busy_slots`, and the queued runs that hold the shared folder
+/// (`Run::holds_folder`, P-99). A card for a human cannot start, so its run holds nothing.
 pub(super) fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
+    let holders: i64 = conn.query_row(
+        "SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
+         WHERE t.project_id = ?1 AND t.human_only = 0 AND r.state = 'queued' AND r.stopping = 0 AND r.branch IS NULL \
+         AND (r.resume_at IS NOT NULL OR (r.folder IS NOT NULL AND t.status = 'doing'))",
+        [project_id],
+        |r| r.get(0),
+    )?;
+    Ok(busy_slots(conn, project_id)? + holders)
+}
+
+/// The runs that work or wait for the human. A stopped run has its slot until its process ends (P-97).
+/// The agents of the schedules use the same slots (P-47).
+fn busy_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
     Ok(conn.query_row(
         "SELECT (SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
          WHERE t.project_id = ?1 AND (r.state IN ('starting', 'running', 'waiting') \
-         OR (r.state = 'queued' AND r.resume_at IS NOT NULL AND r.branch IS NULL))) \
+         OR r.stopping = 1)) \
          + (SELECT count(*) FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
-         WHERE s.project_id = ?1 AND r.state IN ('starting', 'running'))",
+         WHERE s.project_id = ?1 AND (r.state IN ('starting', 'running') OR r.stopping = 1))",
         [project_id],
         |r| r.get(0),
     )?)
 }
 
 /// The cards of the project that a rule can start, in start order: priority, then review, changes
-/// and work, then the board order.
-fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec<Candidate>, Error> {
+/// and work, then the board order. Only with `config` they have the usage limits of the agents (P-56)
+/// and the reserve agent (P-95).
+fn candidates(
+    conn: &Connection,
+    project: &Project,
+    wf: &Workflow,
+    config: Option<&Config>,
+) -> Result<Vec<Candidate>, Error> {
     if project.archived {
         return Ok(Vec::new());
     }
     let day = service_session::day_budget(conn, project.id, wf)?;
-    let full = used_slots(conn, project.id)? >= wf.slots();
+    let (busy, used) = (busy_slots(conn, project.id)?, used_slots(conn, project.id)?);
     // A run that starts takes its card to `doing` in a moment, so it counts for the WIP limit.
     let doing: i64 = conn.query_row(
         "SELECT count(*) FROM tasks t WHERE t.project_id = ?1 AND (t.status = 'doing' OR (t.status = 'todo' AND EXISTS \
@@ -191,7 +209,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         let resume = active.filter(|r| r.state == RunState::Queued);
         let plan = same_agent_plan(conn, task.id)?;
         let mut kept = None;
-        let (kind, entry, mode, choice) = if let Some(run) = resume {
+        let (kind, entry, mut mode, mut choice) = if let Some(run) = resume {
             (run.rule, run.entry, Some(run.mode), run.choice.clone())
         } else {
             let kind = match (task.status, from.as_deref()) {
@@ -223,6 +241,24 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             }
             (kind, entry, rule.mode, choice)
         };
+        // Two runs that hold the folder must not wait for each other: the first one that starts is busy.
+        let holds = resume.is_some_and(|r| r.holds_folder(task.status));
+        let full = if holds { busy } else { used } >= wf.slots();
+        let resume_at = resume.and_then(|r| r.resume_at).filter(|at| *at > now());
+        let waits = resume_at.map(|at| (choice.limit_key(), at));
+        let mut limit = match config {
+            Some(config) if waits.is_none() => usage_limit(conn, config, &choice, mode)?,
+            _ => waits,
+        };
+        let mut replaces = None;
+        // An open terminal can still change the folder. The reserve agent starts after its end.
+        if let (Some(config), Some((agent, until))) = (config, &limit)
+            && kept.as_ref().is_none_or(|s| !s.running)
+            && can_replace(conn, config, wf, config.run_mode(&wf.reserve, wf.rule(kind).mode), agent)?
+        {
+            replaces = Some(limit_text(agent, *until));
+            (kept, mode, choice, limit) = (None, wf.rule(kind).mode, wf.reserve.clone(), None);
+        }
         let human = last_human_entry(conn, task.id)?;
         let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
         let author = kind != RuleKind::Review;
@@ -233,7 +269,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         let card_budget = if own_start { service_session::card_budget(conn, task.id, human, wf)? } else { None };
         let budget = if own_start { card_budget.clone().or_else(|| day.clone()) } else { None };
         let plan_busy = match plan {
-            Some(id) => plan_busy(conn, id, task.id, resume)?,
+            Some(id) => plan_busy(conn, id, &task, resume)?,
             None => None,
         };
         let blocked = if project.paused {
@@ -241,7 +277,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
         } else if !has_folder {
             Some("link the repository folder first".into())
         } else if author && task.waiting && task.status == Status::Todo {
-            Some(waiting_text(&task))
+            Some(waiting_text(conn, &task))
         } else if resume.is_none() && count >= wf.max_runs {
             Some(format!("run limit ({count}/{}); move the card to start again", wf.max_runs))
         } else if kind == RuleKind::Review && queued.contains(&task.id) {
@@ -250,12 +286,20 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
             plan_busy.clone()
         } else if budget.is_some() {
             budget
-        } else if let Some(at) = resume.and_then(|r| r.resume_at).filter(|at| *at > now()) {
-            Some(limit_text(&choice.limit_key(), at))
-        } else if full && !resume.is_some_and(Run::holds_folder) {
+        } else if let Some((agent, until)) = limit.as_ref().filter(|_| resume_at.is_some()) {
+            Some(limit_text(agent, *until))
+        } else if full || still_stops(conn, task.id)? {
             Some("waits for a free slot".into())
         } else if author && task.status == Status::Todo && project.wip_limit > 0 && doing >= project.wip_limit {
             Some(format!("WIP limit ({doing}/{})", project.wip_limit))
+        } else if let Some((agent, until)) = limit {
+            Some(limit_text(&agent, until))
+        } else if author && kept.is_none() {
+            // Another agent must not work in the folder of an open terminal (P-104). `dispatch::queue` has the
+            // rule for a conversation that continues.
+            let own = resume.map(|r| SessionOwner::Run(r.id));
+            let open = service_session::author_session(conn, task.id)?.filter(|s| s.running && Some(s.owner) != own);
+            open.map(|s| open_text(&s.agent))
         } else {
             None
         };
@@ -280,6 +324,7 @@ fn candidates(conn: &Connection, project: &Project, wf: &Workflow) -> Result<Vec
                 concurrency: wf.concurrency,
                 resume: resume.map(|r| r.id),
                 from: kept,
+                replaces,
                 blocked,
                 held,
                 at_limit,
@@ -298,6 +343,58 @@ pub(crate) fn limit_text(agent: &str, until: i64) -> String {
         at = at.split_off(11);
     }
     format!("{agent}: usage limit until {at}")
+}
+
+/// The usage limit of an agent now: its name and the time of the restart.
+fn usage_limit(
+    conn: &Connection,
+    config: &Config,
+    choice: &AgentChoice,
+    mode: Option<RunMode>,
+) -> Result<Option<(String, i64)>, Error> {
+    let agent = config.resolve(choice.clone(), config.run_mode(choice, mode)).limit_key();
+    Ok(service_session::load_limit(conn, &agent)?.map(|until| (agent, until)))
+}
+
+/// `true` when the reserve agent of the project can do the work of `agent`, which is at its usage
+/// limit (P-95): it is installed, it is not hidden, and it has no limit now.
+pub(super) fn can_replace(
+    conn: &Connection,
+    config: &Config,
+    wf: &Workflow,
+    mode: RunMode,
+    agent: &str,
+) -> Result<bool, Error> {
+    if !config.run_agents().iter().any(|(bin, _)| *bin == wf.reserve.agent) {
+        return Ok(false);
+    }
+    let own = config.resolve(wf.reserve.clone(), mode).limit_key();
+    Ok(own != agent && service_session::load_limit(conn, &own)?.is_none())
+}
+
+/// The reserve agent takes the run of another agent (P-95). The folder, the branch and the log stay.
+/// The next start makes a new conversation. The card has no owner, so the new agent can take it.
+fn replace_agent(tx: &Transaction, run: &Run, candidate: &Candidate, config: &Config) -> Result<(), Error> {
+    let mode = config.run_mode(&candidate.choice, candidate.mode);
+    let choice = config.resolve(candidate.choice.clone(), mode);
+    tx.execute(
+        "UPDATE runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, mode = ?5 WHERE id = ?6",
+        params![choice.agent, choice.model, choice.effort, choice.profile, mode.as_str(), run.id],
+    )?;
+    service_session::close_sessions(tx, SessionOwner::Run(run.id))?;
+    if run.rule != RuleKind::Review {
+        clear_owner(tx, &load_task(tx, run.task_id)?, &Actor::Human)?;
+    }
+    Ok(())
+}
+
+/// Removes the owner of a card, so another agent can take it.
+fn clear_owner(tx: &Transaction, task: &Task, actor: &Actor) -> Result<(), Error> {
+    if let Some(owner) = task.owner.as_deref() {
+        tx.execute("UPDATE tasks SET owner = NULL, lease_at = NULL WHERE id = ?1", params![task.id])?;
+        record_change(tx, task.id, "owner", &owner_text(Some(owner)), &owner_text(None), actor, now())?;
+    }
+    Ok(())
 }
 
 /// The conversation that a new `changes` run continues, and the agent for it (P-61). The human can
@@ -378,20 +475,23 @@ fn plan_agent(
 
 /// Why a card waits for another card of its plan (P-72): the runs of the plan work one at a time in
 /// one folder. A run that failed can leave changes with no commit, so a new start waits for the human.
-/// From two runs in the queue, the older one starts first, so they never wait for each other.
-fn plan_busy(conn: &Connection, plan_id: i64, task_id: i64, resume: Option<&Run>) -> Result<Option<String>, Error> {
+/// From two runs in the queue, the one that holds the folder starts first (P-99), then the older one, so
+/// they never wait for each other.
+fn plan_busy(conn: &Connection, plan_id: i64, own_task: &Task, resume: Option<&Run>) -> Result<Option<String>, Error> {
     let runs = load_runs(
         conn,
         "WHERE t.plan_id = ?1 AND r.id = (SELECT MAX(id) FROM runs WHERE task_id = t.id) ORDER BY r.id",
         plan_id,
     )?;
-    for r in runs.iter().filter(|r| r.task_id != task_id) {
+    let order = |r: &Run, status| (!r.holds_folder(status), r.id);
+    for r in runs.iter().filter(|r| r.task_id != own_task.id) {
         let waits = match r.state {
             RunState::Starting | RunState::Running | RunState::Waiting => true,
             // A card that waits on other cards cannot start, so it must not hold them.
-            RunState::Queued if resume.is_none_or(|own| r.id < own.id) => {
+            RunState::Queued => {
                 let task = load_task(conn, r.task_id)?;
                 !(task.waiting && task.status == Status::Todo)
+                    && resume.is_none_or(|own| order(r, task.status) < order(own, own_task.status))
             }
             RunState::Failed if resume.is_none() => {
                 matches!(load_task(conn, r.task_id)?.status, Status::Doing | Status::AwaitingHuman)
@@ -488,6 +588,31 @@ fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Resu
     record(tx, "run.changed", project, Some(run.task_id))
 }
 
+/// Keeps the slot of a run that stops now, until its process ends (P-97). A terminal stays open, so its run
+/// does not keep the slot.
+fn keep_slot(tx: &Transaction, run: &Run) -> Result<(), Error> {
+    if run.in_background() && run.state == RunState::Running {
+        tx.execute("UPDATE runs SET stopping = 1 WHERE id = ?1", [run.id])?;
+    }
+    Ok(())
+}
+
+/// The process of a stopped run ended: its slot is free. `false` when the run did not keep it.
+fn free_slot(tx: &Transaction, run: &Run) -> Result<bool, Error> {
+    if tx.execute("UPDATE runs SET stopping = 0 WHERE id = ?1 AND stopping = 1", [run.id])? == 0 {
+        return Ok(false);
+    }
+    let project: i64 = tx.query_row("SELECT project_id FROM tasks WHERE id = ?1", [run.task_id], |r| r.get(0))?;
+    record(tx, "run.changed", project, Some(run.task_id))?;
+    Ok(true)
+}
+
+/// `true` while an old agent of the card ends. It can still write in the folder of the card.
+fn still_stops(conn: &Connection, task_id: i64) -> Result<bool, Error> {
+    Ok(conn
+        .query_row("SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND stopping = 1)", [task_id], |r| r.get(0))?)
+}
+
 /// The state of an active run from its card and its process. `None` = no change. A headless run keeps
 /// its slot until its process ends (P-51): the agent can still write in the folder after its last move.
 fn next_state(conn: &Connection, run: &Run, alive: bool, exit: &str) -> Result<Option<(RunState, String)>, Error> {
@@ -565,6 +690,10 @@ impl Service {
             if route.tag.is_empty() && route.priority.is_none() {
                 return Err(Error::Invalid("give a tag or a priority".into()));
             }
+        }
+        wf.reserve = std::mem::take(&mut wf.reserve).cleaned()?;
+        if wf.reserve.agent.is_empty() {
+            wf.reserve = AgentChoice::default();
         }
         wf.base_branch = wf.base_branch.trim().into();
         let tx = self.write()?;
@@ -652,11 +781,13 @@ impl Service {
     }
 
     /// The last `limit` ended runs of all projects, newest first.
-    pub fn recent_runs(&self, limit: usize) -> Result<Vec<Run>, Error> {
-        let tail = format!(
-            "WHERE r.state NOT IN {ACTIVE_RUNS} AND r.ended_at IS NOT NULL ORDER BY r.ended_at DESC, r.id DESC LIMIT ?1"
-        );
-        load_runs(&self.conn, &tail, limit as i64)
+    /// `project_id = None` means all projects.
+    pub fn recent_runs(&self, project_id: Option<i64>, limit: usize) -> Result<Vec<Run>, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {RUN_COLUMNS} WHERE r.state NOT IN {ACTIVE_RUNS} AND r.ended_at IS NOT NULL \
+             AND (?2 IS NULL OR t.project_id = ?2) ORDER BY r.ended_at DESC, r.id DESC LIMIT ?1"
+        ))?;
+        Ok(stmt.query_map(params![limit as i64, project_id], run_from_row)?.collect::<Result<_, _>>()?)
     }
 
     /// The cards in `doing` with an agent, in the projects that are not archived: the ID and the
@@ -713,7 +844,13 @@ impl Service {
     /// The cards that the workflow of the project can start, also the blocked ones.
     pub fn run_candidates(&self, key: &str) -> Result<Vec<Candidate>, Error> {
         let project = find_project(&self.conn, key)?;
-        candidates(&self.conn, &project, &load_workflow(&self.conn, project.id)?)
+        candidates(&self.conn, &project, &load_workflow(&self.conn, project.id)?, None)
+    }
+
+    /// `run_candidates` with the usage limits of the agents (P-56) and the reserve agent (P-95).
+    pub fn start_candidates(&self, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
+        let project = find_project(&self.conn, key)?;
+        candidates(&self.conn, &project, &load_workflow(&self.conn, project.id)?, Some(config))
     }
 
     /// The number of cards that `kind` would start, if the human turned it on now.
@@ -722,7 +859,7 @@ impl Service {
         let mut wf = load_workflow(&self.conn, project.id)?;
         wf.rule_mut(kind).enabled = true;
         // The review rule starts only the cards that go to review later.
-        let found = if kind == RuleKind::Review { Vec::new() } else { candidates(&self.conn, &project, &wf)? };
+        let found = if kind == RuleKind::Review { Vec::new() } else { candidates(&self.conn, &project, &wf, None)? };
         Ok(found.iter().filter(|c| c.rule == kind && c.resume.is_none()).count())
     }
 
@@ -784,13 +921,9 @@ impl Service {
                 task.reference
             )));
         }
-        let ts = now();
         let wf = load_workflow(&tx, project.id)?;
-        if rule != RuleKind::Review
-            && let Some(owner) = task.owner.as_deref()
-        {
-            tx.execute("UPDATE tasks SET owner = NULL, lease_at = NULL WHERE id = ?1", params![task.id])?;
-            record_change(&tx, task.id, "owner", &owner_text(Some(owner)), &owner_text(None), actor, ts)?;
+        if rule != RuleKind::Review {
+            clear_owner(&tx, &task, actor)?;
         }
         let planned = match same_agent_plan(&tx, task.id)? {
             Some(id) if rule != RuleKind::Review => plan_agent(&tx, &task, id, &wf)?,
@@ -810,12 +943,15 @@ impl Service {
         let tx = self.write()?;
         let project = find_project(&tx, &candidate.project)?;
         let wf = load_workflow(&tx, project.id)?;
-        if !candidates(&tx, &project, &wf)?.iter().any(|c| c == candidate && c.blocked.is_none()) {
+        if !candidates(&tx, &project, &wf, Some(config))?.iter().any(|c| c == candidate && c.blocked.is_none()) {
             return Ok(None);
         }
         let ts = now();
         let id = match candidate.resume {
             Some(id) => {
+                if candidate.replaces.is_some() {
+                    replace_agent(&tx, &find_run(&tx, id)?, candidate, config)?;
+                }
                 tx.execute("UPDATE runs SET started_at = ?1, resume_at = NULL WHERE id = ?2", params![ts, id])?;
                 id
             }
@@ -831,6 +967,12 @@ impl Service {
         };
         set_state(&tx, &find_run(&tx, id)?, RunState::Starting, "")?;
         let run = find_run(&tx, id)?;
+        if let Some(limit) = &candidate.replaces {
+            let what = if candidate.resume.is_some() { "continues with a new conversation" } else { "starts" };
+            let line = format!("{limit}; {} {what}", run.choice.agent);
+            service_comment::insert_log(&tx, run.task_id, (HUMAN, HUMAN), &line, ts)?;
+            record(&tx, "task.log", project.id, Some(run.task_id))?;
+        }
         tx.commit()?;
         Ok(Some(run))
     }
@@ -873,12 +1015,16 @@ impl Service {
         if started_at.is_some_and(|at| at != run.started_at) {
             return Ok(());
         }
+        let mut changed = free_slot(&tx, &run)?;
         // A queued run has no process: a new start waits already.
         if run.state.active()
             && run.state != RunState::Queued
             && let Some((state, reason)) = next_state(&tx, &run, false, reason)?
         {
             set_state(&tx, &run, state, &reason)?;
+            changed = true;
+        }
+        if changed {
             tx.commit()?;
         }
         Ok(())
@@ -937,6 +1083,17 @@ impl Service {
                 && let Some((state, reason)) = next_state(&tx, &current, process, "the agent process stopped")?
             {
                 set_state(&tx, &current, state, &reason)?;
+                if process && state == RunState::Cancelled {
+                    keep_slot(&tx, &current)?;
+                }
+                tx.commit()?;
+            }
+        }
+        // The process can end with no word, for example after a kill.
+        for run in load_runs(&self.conn, "WHERE r.stopping = ?1", 1)? {
+            if !alive(run.id) {
+                let tx = self.write()?;
+                free_slot(&tx, &run)?;
                 tx.commit()?;
             }
         }
@@ -990,6 +1147,7 @@ impl Service {
             _ => RunState::Cancelled,
         };
         set_state(&tx, &run, state, "stopped by the human")?;
+        keep_slot(&tx, &run)?;
         tx.commit()?;
         Ok(())
     }
@@ -1109,6 +1267,16 @@ impl Service {
     pub fn card_worktree(&self, reference: &str) -> Result<String, Error> {
         let task = find_task(&self.conn, reference)?;
         Ok(worktree_name(&task.project, task.number, same_agent_plan(&self.conn, task.id)?))
+    }
+
+    /// `true` when a run of the project of `key` used the branch of a worktree before.
+    pub(crate) fn knows_branch(&self, key: &str, branch: &str) -> Result<bool, Error> {
+        let project = find_project(&self.conn, key)?.id;
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.project_id = ?1 AND r.branch = ?2)",
+            params![project, branch],
+            |r| r.get(0),
+        )?)
     }
 
     /// The name of the worktree of the plan of a card. `None`: the card has its own worktree.

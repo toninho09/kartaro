@@ -14,7 +14,7 @@ use crate::config::{self, Config, RunMode};
 use crate::journal::{self, OrLog};
 use crate::prompts::PromptKind;
 use crate::run::{self, RunRequest};
-use crate::service::limit_text;
+use crate::service::check_message;
 use crate::session::{self, SessionOwner, Stores};
 use crate::workflow::open_text;
 use crate::{
@@ -27,8 +27,10 @@ mod exec;
 mod logs;
 mod merges;
 mod process;
+mod requests;
 
-pub use acp::{exec_talk, start_talk};
+pub(crate) use acp::chat_choice;
+pub use acp::{continue_chat, exec_talk, start_chat, start_talk};
 pub use exec::{exec, exec_schedule, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
@@ -37,6 +39,8 @@ use merges::{approve_cards, merge_stem, next_merge, next_plan_merge};
 pub(crate) use process::alive;
 use process::{lock_file, pid_file};
 pub use process::{quiet_runs, stop_orphan, stop_schedule_orphan};
+use requests::request_stem;
+pub use requests::{exec_requests, look_at_request, update_from_server};
 
 /// The time between two looks at the old entries of `git stash`.
 const STASH_INTERVAL: Duration = Duration::from_secs(3600);
@@ -115,6 +119,7 @@ impl Dispatcher {
                 tick.check("approvals", &project.key, approve_cards(svc, &project.key));
             }
             tick.check("merge queue", &project.key, self.start_merges(svc, &project.key));
+            tick.check("pull requests", &project.key, self.start_requests(svc, &project.key));
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
             tick.check("project", &project.key, result);
         }
@@ -129,6 +134,15 @@ impl Dispatcher {
         }
         let args = ["merge-exec".to_string(), key.to_string()];
         self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot start the merge queue: {e}")))
+    }
+
+    /// Starts the process that looks at the pull requests, when one is due (P-93).
+    fn start_requests(&self, svc: &Service, key: &str) -> Result<(), Error> {
+        if svc.due_requests(key)?.is_empty() || alive(&runs_dir(&self.home), &request_stem(key)) {
+            return Ok(());
+        }
+        let args = ["request-exec".to_string(), key.to_string()];
+        self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot look at the pull requests: {e}")))
     }
 
     /// Starts the schedules and the cards of one project that are ready.
@@ -228,6 +242,9 @@ impl Dispatcher {
         } else if candidate.concurrency == Concurrency::Worktree || run.branch.is_some() {
             let name = svc.card_worktree(&run.reference)?;
             let base = svc.workflow(&run.project)?.base_branch;
+            if !svc.knows_branch(&run.project, &worktree::branch(&name))? {
+                worktree::check_unused(&repo, &self.home.join("worktrees"), &name, &base)?;
+            }
             let (folder, branch) = worktree::ensure(&repo, &self.home.join("worktrees"), &name, &base)?;
             svc.set_run_folder(run.id, &folder, Some(&branch))?;
             folder
@@ -292,9 +309,14 @@ impl Dispatcher {
     /// in the prompt gets the instructions of the project now (P-69).
     fn start_schedule(&self, svc: &mut Service, config: &Config, run: &ScheduleRun) -> Result<(), Error> {
         let instructions = svc.project(&run.project)?.instructions;
-        let prompt = config::fill_project_instructions(&run.prompt, &instructions, str::to_string);
+        let mut prompt = config::fill_project_instructions(&run.prompt, &instructions, str::to_string);
         if prompt.is_empty() {
             return Err(Error::Invalid("the prompt cannot be empty".into()));
+        }
+        // Only the reserve agent starts a run again (P-95).
+        if run.folder.is_some() {
+            prompt += "\n\nAnother agent started this work and stopped at its usage limit. Look at git status and \
+                       the last commits to see what is done, and continue from there.";
         }
         let repo = svc
             .repo_path(&run.project)?
@@ -394,7 +416,7 @@ fn spawn(exe: &Path, home: &Path, args: &[String]) -> std::io::Result<()> {
 /// Saves the end of a conversation whose process ended, or its use until now.
 fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<(), Error> {
     let runs = &runs_dir(home);
-    if s.acp && matches!(s.owner, SessionOwner::Task(_) | SessionOwner::Plan(_)) {
+    if s.acp && matches!(s.owner, SessionOwner::Task(_) | SessionOwner::Plan(_) | SessionOwner::Chat(_)) {
         // A new process needs a moment to take its lock.
         if !alive(runs, &acp::talk_stem(s.id)) && crate::now() - s.started_at > TALK_START_SECS {
             acp::finish(svc, home, s, None)?;
@@ -418,7 +440,8 @@ fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<()
             }
             return Ok(());
         }
-        SessionOwner::Plan(_) => return Ok(()),
+        // A chat always uses ACP.
+        SessionOwner::Plan(_) | SessionOwner::Chat(_) => return Ok(()),
     };
     let run = svc.run(id)?;
     let end = run.ended_at.filter(|end| *end >= s.started_at);
@@ -469,8 +492,10 @@ pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>
         let resumes = session::with_choice(&config.command_for(&s.agent, mode), &choice)
             .is_ok_and(|command| mode == RunMode::Acp || session::can_resume(&s.agent, &command, mode))
             && s.continues_in(mode);
-        if resumes {
-            c.blocked = Some(open_text(&s.agent));
+        c.blocked = Some(open_text(&s.agent));
+        // The run makes a new conversation, so the board does not close this terminal (P-104).
+        if !resumes {
+            c.from = None;
         }
     }
     Ok(list)
@@ -509,14 +534,9 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
     Ok(None)
 }
 
-/// The candidates with the usage limits of the agents (P-56) and the branch check of the worktrees.
+/// The candidates of `Service::start_candidates` with the branch check of the worktrees.
 fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
-    let mut list = svc.run_candidates(key)?;
-    for c in list.iter_mut().filter(|c| c.blocked.is_none()) {
-        let mode = config.run_mode(&c.choice, c.mode);
-        let agent = config.resolve(c.choice.clone(), mode).limit_key();
-        c.blocked = svc.agent_limit(&agent)?.map(|until| limit_text(&agent, until));
-    }
+    let mut list = svc.start_candidates(key, config)?;
     let ready = |c: &Candidate| c.blocked.is_none() && c.concurrency == Concurrency::Worktree;
     if !list.iter().any(ready) {
         return Ok(list);

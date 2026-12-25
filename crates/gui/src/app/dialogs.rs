@@ -1,6 +1,9 @@
-//! Modal dialogs. The board stays open behind them, and only one dialog is open at a time.
+//! Modal dialogs. The board stays open behind them, and only one dialog is open at a time. Only the
+//! question before a delete opens over another dialog (G-162).
 
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, KeyDownEvent, Keystroke, SharedString, Subscription, Window, div};
@@ -64,6 +67,8 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["r"], desc: "Show \"To review\"" },
             HelpRow { keys: &["u"], desc: "Show \"My tasks\"" },
             HelpRow { keys: &["a"], desc: "Show \"Agents\"" },
+            HelpRow { keys: &["p"], desc: "Switch the project" },
+            HelpRow { keys: &["secondary-1", "secondary-9"], desc: "Open the project 1 to 9 of the switcher" },
             HelpRow { keys: &["shift-a"], desc: "Approve the card in Review" },
             HelpRow { keys: &["shift-r"], desc: "Request changes on the card in Review" },
             HelpRow { keys: &["secondary-z"], desc: "Undo the last change" },
@@ -172,6 +177,16 @@ pub(super) enum PendingDiscard {
     OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
     /// Open the "New card" dialog: the status and the parent of a subtask (P-30).
     NewCard(Status, Option<String>),
+    /// Open the issues of the project.
+    Issues(String),
+    /// Open "Plan with an agent" for the project.
+    PlanGoal(String),
+    /// Open the dialog of a schedule: its ID, or the start of a new one.
+    Schedule(Option<i64>, Option<i64>),
+    /// Open the dialog of a saved filter from Settings: its name and its query.
+    View(String, String),
+    /// Open the dialog of a group from Settings: its name, or `None` for a new group.
+    Group(Option<String>),
 }
 
 impl KartaroApp {
@@ -184,6 +199,7 @@ impl KartaroApp {
             window.close_all_dialogs(cx);
         }
         self.palette = None;
+        self.switcher_open = false;
         let app = cx.entity();
         let part = |f: PartFn, cx: &mut Context<Self>| {
             let app = app.clone();
@@ -224,9 +240,67 @@ impl KartaroApp {
                 None => dialog,
             };
             let app = cancel_app.clone();
+            let ok_app = cancel_app.clone();
             dialog
+                // Enter in a one-line field also confirms the dialog, and by default this closes it with no
+                // question. The fields and the buttons that finish a dialog close it.
+                // In the question "Discard changes?", Enter keeps editing (G-37).
+                .on_ok(move |_, window, cx| {
+                    let _ = ok_app.update(cx, |app, cx| {
+                        if app.discard.is_some() {
+                            app.keep_editing(window, cx);
+                        }
+                    });
+                    false
+                })
                 .on_cancel(move |_, window, cx| app.update(cx, |app, cx| app.dialog_cancel(window, cx)).unwrap_or(true))
         });
+    }
+
+    /// Asks before a delete, or before the stop of a terminal. This dialog opens over the open dialog
+    /// and does not change its state, so its fields stay after "Cancel" (G-162). `run` deletes, after the question closes.
+    pub(super) fn ask_delete(
+        &mut self,
+        heading: impl Into<SharedString>,
+        note: impl Into<SharedString>,
+        button: &'static str,
+        run: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (heading, note) = (heading.into(), note.into());
+        self.palette = None;
+        self.switcher_open = false;
+        let app = cx.entity().downgrade();
+        // A second click during the close animation must not delete again.
+        let run = Rc::new(Cell::new(Some(run)));
+        // A menu gives the focus back after its click, so the dialog opens after it.
+        window.defer(cx, move |window, cx| {
+            window.open_dialog(cx, move |dialog, _, cx| {
+                let (app, run) = (app.clone(), run.clone());
+                let cancel = Button::new("ask-delete-cancel").label("Cancel").ghost().small();
+                let delete = Button::new("ask-delete-confirm").label(button).danger().small();
+                let delete = delete.on_click(move |_, window, cx| {
+                    let Some(run) = run.take() else { return };
+                    window.close_dialog(cx);
+                    let _ = app.update(cx, |this, cx| run(this, window, cx));
+                });
+                let body = v_flex()
+                    .gap_4()
+                    .py_2()
+                    .child(div().text_base().font_weight(FontWeight::MEDIUM).child(heading.clone()))
+                    .child(div().text_sm().text_color(cx.theme().muted_foreground).child(note.clone()))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .justify_end()
+                            .child(cancel.on_click(|_, window, cx| window.close_dialog(cx)))
+                            .child(delete),
+                    );
+                dialog.w(px(CONFIRM_W)).title("Confirm").child(body)
+            });
+        });
+        cx.notify();
     }
 
     /// Clears the state of the dialog `seq` after it closes. A newer dialog keeps its state.
@@ -239,7 +313,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    fn clear_dialog_state(&mut self) {
+    pub(super) fn clear_dialog_state(&mut self) {
         self.settings_open = false;
         self.settings_return = false;
         self.detail = None;
@@ -251,10 +325,11 @@ impl KartaroApp {
         self.project_form = None;
         self.project_folder = None;
         self.project_subs.clear();
-        self.confirm_delete = false;
         self.group_edit = None;
         self.merge_form = None;
         self.revert_form = None;
+        self.request_form = None;
+        self.issues_form = None;
         self.queue_form = None;
         self.goal_form = None;
         self.schedule_form = None;
@@ -262,7 +337,6 @@ impl KartaroApp {
         self.column_action = None;
         self.project_edit_key = None;
         self.editing_comment = None;
-        self.confirm_delete_comment = None;
         self.key_suggestion.clear();
     }
 
@@ -292,6 +366,7 @@ impl KartaroApp {
         if self.close_code_image(cx) {
             return false;
         }
+        self.save_open_limits(window, cx);
         if self.has_unsaved_changes(cx) {
             self.open_discard(PendingDiscard::Close, window, cx);
             return false;
@@ -316,12 +391,22 @@ impl KartaroApp {
     /// Hides the "Discard changes?" layer and puts the focus back in the dialog.
     pub(super) fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.discard = None;
-        if self.detail.is_some() {
+        if self.settings_open {
+            self.discard_focus.focus(window, cx);
+        } else if self.detail.is_some() {
             self.task_focus.focus(window, cx);
         } else if self.new_card.is_some() {
             self.title_input.update(cx, |s, cx| s.focus(window, cx));
         } else if let Some((name, _)) = self.project_form.clone() {
             name.update(cx, |s, cx| s.focus(window, cx));
+        } else if let Some(input) = self.merge_form.as_ref().map(|f| f.message.clone()) {
+            input.update(cx, |s, cx| s.focus(window, cx));
+        } else if let Some(input) = self.request_form.as_ref().map(|f| f.title.clone()) {
+            input.update(cx, |s, cx| s.focus(window, cx));
+        } else if let Some(input) = self.revert_form.as_ref().map(|f| f.reason.clone()) {
+            input.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            self.focus_plan_goal(window, cx);
         }
         cx.notify();
     }
@@ -359,6 +444,28 @@ impl KartaroApp {
             PendingDiscard::NewCard(status, parent) => {
                 self.clear_dialog_state();
                 self.open_new_card(status, parent, window, cx);
+            }
+            PendingDiscard::Issues(key) => {
+                self.clear_dialog_state();
+                self.open_issues(&key, window, cx);
+            }
+            PendingDiscard::PlanGoal(key) => {
+                self.clear_dialog_state();
+                self.open_plan_goal(&key, window, cx);
+            }
+            PendingDiscard::Schedule(id, at) => {
+                self.clear_dialog_state();
+                self.open_schedule(id, at, window, cx);
+            }
+            PendingDiscard::View(name, query) => {
+                self.clear_dialog_state();
+                self.settings_return = true;
+                self.open_view_dialog(Some(name), query, window, cx);
+            }
+            PendingDiscard::Group(name) => {
+                self.clear_dialog_state();
+                self.settings_return = true;
+                self.open_group_dialog(name, None, window, cx);
             }
         }
         cx.notify();
@@ -627,6 +734,7 @@ impl KartaroApp {
         self.refresh_command_inputs(window, cx);
         self.refresh_workflow_inputs(window, cx);
         self.refresh_memory_inputs(window, cx);
+        self.refresh_server_inputs(window, cx);
         if let Some(name) = self.edited_project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
@@ -829,8 +937,9 @@ impl KartaroApp {
                 // The guide continues with the new project (G-155).
                 if self.scope == Some(Scope::Guide) {
                     self.guide.project_id = Some(p.id);
+                    self.current = Some(p.id);
                 } else {
-                    self.scope = Some(Scope::Project(p.id));
+                    self.set_scope(Scope::Project(p.id));
                 }
                 self.reload(cx);
                 window.close_dialog(cx);

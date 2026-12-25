@@ -8,7 +8,6 @@ use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::{PlanProgress, PlanState, RunState, Status, Task, age, now};
 
-use super::super::detail::segment;
 use super::super::palette::Cmd;
 use super::super::{KartaroApp, Scope, count_pill};
 use super::cards;
@@ -37,8 +36,10 @@ impl KartaroApp {
     /// Shows the list of the plans, or the progress of the plan `open`.
     pub(in crate::app) fn show_plans(&mut self, open: Option<i64>, cx: &mut Context<Self>) {
         let Some(project) = self.project().map(|p| p.id) else { return };
+        self.show_own_board(cx);
         self.leave_schedules();
         self.leave_costs();
+        self.leave_chats();
         self.plans_view = Some(PlansView { project, open });
         // The board and its selection are not on the screen.
         self.selection.clear();
@@ -53,40 +54,9 @@ impl KartaroApp {
         true
     }
 
-    /// "Board", "Plans", "Schedules" and "Costs" in the header of a project.
-    pub(in crate::app) fn render_project_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (open, schedules) = (self.plans_open(), self.schedules_open());
-        let costs = self.costs_open();
-        let on = self.schedules_on();
-        let count = self.project_plans.iter().filter(|p| !p.plan.archived && !p.finished()).count();
-        h_flex()
-            .flex_none()
-            .p(px(2.))
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().muted)
-            .child(segment("tab-board", "Board", !open && !schedules && !costs, cx).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.plans_view = None;
-                    this.leave_schedules();
-                    this.leave_costs();
-                    this.focus_main(window, cx);
-                    cx.notify();
-                },
-            )))
-            .child(
-                segment("tab-plans", "Plans", open, cx)
-                    .gap_1p5()
-                    .when(count > 0, |d| d.child(count_pill(count, cx.theme().muted_foreground, cx)))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
-            )
-            .child(
-                segment("tab-schedules", "Schedules", schedules, cx)
-                    .gap_1p5()
-                    .when(on > 0, |d| d.child(count_pill(on, cx.theme().muted_foreground, cx)))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_schedules(cx))),
-            )
-            .child(segment("tab-costs", "Costs", costs, cx).on_click(cx.listener(|this, _, _, cx| this.show_costs(cx))))
-            .into_any_element()
+    /// The number of plans of the project that are not finished.
+    pub(in crate::app) fn open_plans(&self) -> usize {
+        self.project_plans.iter().filter(|p| !p.plan.archived && !p.finished()).count()
     }
 
     /// Why the card needs the user. A card in Review whose reviewer still works does not need the user.

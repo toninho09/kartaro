@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::check::{self, CheckOutcome};
-use crate::merge::{branch_commit, is_ancestor};
+use crate::merge::{branch_commit, has_changes, is_ancestor};
 use crate::repo::{git, run};
 use crate::{CardMerge, CheckCommand, Error};
 
@@ -27,12 +27,44 @@ pub fn base_error(repo: &Path, base: &str) -> Option<String> {
     (!base.is_empty() && !has_branch(repo, base)).then(|| format!("the base branch {base} does not exist"))
 }
 
+/// The git folder that all the worktrees of a repository share.
+fn git_dir(dir: &Path) -> Option<PathBuf> {
+    let path = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    std::fs::canonicalize(path.trim()).ok()
+}
+
+/// An error when `name` has old work that no run of the project made, for example of a deleted project with
+/// the same key (P-100). A new card must not start on it.
+pub(crate) fn check_unused(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(), Error> {
+    let (branch, folder) = (branch(name), root.join(name));
+    if folder.join(".git").exists() && has_changes(&folder) {
+        return Err(Error::Invalid(format!(
+            "{} has changes of an old card with the same number; save them, then remove the folder",
+            folder.display()
+        )));
+    }
+    if branch_commit(repo, &branch).is_some_and(|tip| !is_ancestor(repo, &tip, &base_ref(base))) {
+        return Err(Error::Invalid(format!(
+            "the branch {branch} has commits of an old card with the same number; rename or delete the branch"
+        )));
+    }
+    Ok(())
+}
+
 /// Returns the worktree `name` of a card or a plan in `root`. A new worktree starts at the branch `base`,
 /// or at its own branch when it exists.
 pub fn ensure(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(PathBuf, String), Error> {
     let branch = branch(name);
     let folder = root.join(name);
     if folder.join(".git").exists() {
+        // An old project with the same key, or an old clone, can have a folder with this name.
+        if git_dir(&folder).is_none_or(|dir| Some(dir) != git_dir(repo)) {
+            return Err(Error::Invalid(format!(
+                "{} is not a worktree of this repository. If the repository moved, run `git worktree repair` with this \
+                 folder. Else move the folder",
+                folder.display()
+            )));
+        }
         return Ok((folder, branch));
     }
     std::fs::create_dir_all(root).map_err(|e| Error::Invalid(format!("cannot make {}: {e}", root.display())))?;
@@ -85,6 +117,8 @@ pub fn unmerged(repo: &Path, name: &str, merge: Option<&CardMerge>, base: &str) 
         Some(m) if is_ancestor(repo, &m.commit, &base) => None,
         // The commit left its target: the user changed the history, so the merge tells nothing.
         Some(m) if is_ancestor(repo, &m.commit, &format!("refs/heads/{}", m.target)) => Some(m.target.clone()),
+        // The server merged it, and the local branch does not have it yet (P-93).
+        Some(m) if m.on_server => Some(format!("{} from the server", m.target)),
         _ => tip.map(|_| branch),
     }
 }
@@ -93,5 +127,7 @@ pub fn unmerged(repo: &Path, name: &str, merge: Option<&CardMerge>, base: &str) 
 pub fn remove(folder: &Path) -> Result<(), Error> {
     let main = git(folder, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .ok_or_else(|| Error::Invalid(format!("{} is not a git worktree", folder.display())))?;
-    run(Path::new(main.trim()), &["worktree", "remove", &folder.to_string_lossy()]).map(|_| ())
+    // The git config of the user can hide the new files from this check.
+    let config = "status.showUntrackedFiles=normal";
+    run(Path::new(main.trim()), &["-c", config, "worktree", "remove", &folder.to_string_lossy()]).map(|_| ())
 }

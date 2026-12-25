@@ -245,6 +245,11 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         Some(None) => Some(None),
         None => None,
     };
+    if let Some(Some(id)) = parent_id
+        && tx.query_row("SELECT parent_id IS NOT ?1 FROM tasks WHERE id = ?2", [id, task.id], |r| r.get(0))?
+    {
+        check_subtask_actor(tx, actor, id)?;
+    }
     // A write that only removes dependencies or the parent cannot make a cycle.
     if dep_ids.as_ref().is_some_and(|ids| !ids.is_empty()) || matches!(parent_id, Some(Some(_))) {
         let parent = match parent_id {

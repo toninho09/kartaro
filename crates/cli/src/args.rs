@@ -3,7 +3,12 @@
 use super::*;
 
 #[derive(Parser)]
-#[command(name = "kartaro", version, about = "Kanban board for humans and AI agents. No command opens the board.")]
+#[command(
+    name = "kartaro",
+    version,
+    about = "Kanban board for humans and AI agents. No command opens the board.",
+    args_conflicts_with_subcommands = true
+)]
 pub(super) struct Cli {
     /// Print the time to the first frame of the board.
     #[arg(long)]
@@ -12,7 +17,7 @@ pub(super) struct Cli {
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "PATH")]
     pub(super) screenshot: Option<std::path::PathBuf>,
-    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `palette`, `terminal` (a new terminal), `talk` (the first open ACP conversation), or `<task>@<path>` to show the image `path` of the code round large.
+    /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `chats` (a new conversation), `chat` (the last conversation of the project), `palette`, `terminal` (a new terminal), `talk` (the first open ACP conversation), or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
     pub(super) open: Option<String>,
@@ -111,6 +116,11 @@ pub(super) enum Cmd {
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..=36500))]
         days: Option<i64>,
     },
+    /// The issues of the git server of a project (GitHub or GitLab).
+    Issues {
+        #[command(subcommand)]
+        command: IssuesCmd,
+    },
     /// Move a task to another status.
     Move {
         /// Task ID, for example api#12.
@@ -132,7 +142,7 @@ pub(super) enum Cmd {
         #[arg(long, requires = "base")]
         branch: Option<String>,
         /// The base of --branch, for example main.
-        #[arg(long, requires = "branch")]
+        #[arg(long, requires = "branch", conflicts_with = "commits")]
         base: Option<String>,
     },
     /// Add a comment to a task.
@@ -206,6 +216,9 @@ pub(super) enum Cmd {
     /// The process of the merge queue of a project. Kartaro starts it.
     #[command(hide = true)]
     MergeExec { key: String },
+    /// The process that looks at the pull requests of a project. Kartaro starts it.
+    #[command(hide = true)]
+    RequestExec { key: String },
     /// Saves the end of a conversation of "Run agent". The script of the run calls it.
     #[command(hide = true)]
     SessionEnd { id: i64 },
@@ -265,6 +278,34 @@ pub(super) enum ProjectCmd {
         #[arg(long, default_value_t = 600)]
         timeout: i64,
     },
+    /// Show or change the git server of a project (GitHub or GitLab). With no option, it only shows it.
+    Forge {
+        key: String,
+        /// github or gitlab. Kartaro knows it for github.com and gitlab.com.
+        #[arg(long, value_parser = parse_forge)]
+        kind: Option<ForgeKind>,
+        /// The host of the API, for example git.example.com or git.example.com:8443.
+        #[arg(long)]
+        host: Option<String>,
+        /// The full path of the repository, for example group/subgroup/api.
+        #[arg(long)]
+        path: Option<String>,
+        /// How the approved code merges: `local`, or `request` for a pull request or a merge request.
+        #[arg(long, value_parser = ["local", "request"])]
+        delivery: Option<String>,
+        /// The column of a card after its request opens: review or done.
+        #[arg(long, value_parser = ["review", "done"])]
+        on_open: Option<String>,
+        /// A failed CI or a request for changes: `ask` waits for you, `agent` sends the card to the agent.
+        #[arg(long, value_parser = ["ask", "agent"])]
+        on_problem: Option<String>,
+        /// The name of the branch on the server, for example feature/{key}-{number}.
+        #[arg(long)]
+        branch: Option<String>,
+        /// Connect to the server and check the login and the permission.
+        #[arg(long)]
+        test: bool,
+    },
     /// Archive or unarchive a project (on/off). The tasks stay.
     Archive { key: String, value: OnOff },
     /// Delete a project. It needs no tasks, unless --force is given.
@@ -274,6 +315,42 @@ pub(super) enum ProjectCmd {
         #[arg(long)]
         force: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum IssuesCmd {
+    /// List the open issues, one line each. An issue with a card shows the card.
+    List {
+        /// Only the issues with this text.
+        #[arg(default_value = "")]
+        search: String,
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long)]
+        project: Option<String>,
+        #[arg(long, default_value = "")]
+        label: String,
+        /// The user name of the assignee.
+        #[arg(long, default_value = "")]
+        assignee: String,
+        /// The title of the milestone.
+        #[arg(long, default_value = "")]
+        milestone: String,
+        #[arg(long, default_value_t = 1)]
+        page: usize,
+    },
+    /// Make a card in backlog from each issue.
+    Import {
+        /// The numbers of the issues, for example 12 15.
+        #[arg(required = true)]
+        numbers: Vec<i64>,
+        /// Project key. Default: the project of the current repo.
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+}
+
+fn parse_forge(text: &str) -> Result<ForgeKind, String> {
+    ForgeKind::parse(text).ok_or_else(|| "use github or gitlab".into())
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]

@@ -1,4 +1,4 @@
-//! The revert dialog of a card in done (P-77).
+//! The revert dialog of a card in done (P-77) and of a merged plan (P-94).
 
 use std::path::{Path, PathBuf};
 
@@ -10,10 +10,10 @@ use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowEx
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::revert::{self, Preview, Reverted};
-use kartaro_core::{Actor, CardRevert};
+use kartaro_core::{Actor, CardRevert, PlanRevert, Service};
 
 use super::dialogs::{DialogSpec, PendingDiscard};
-use super::merge::count;
+use super::merge::{PLAN_TITLE_CHARS, count};
 use super::{KartaroApp, section_label};
 use crate::theme;
 
@@ -21,16 +21,87 @@ const REVERT_W: f32 = 520.;
 /// The conflict files that the dialog shows.
 const CONFLICTS_SHOWN: usize = 8;
 
+/// What a revert undoes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RevertOf {
+    /// The last merge of a card.
+    Card(CardRevert),
+    /// All the merges of the plan of the ID.
+    Plan(i64, PlanRevert),
+}
+
+impl RevertOf {
+    fn branch(&self) -> &str {
+        match self {
+            Self::Card(c) => &c.branch,
+            Self::Plan(_, p) => &p.branch,
+        }
+    }
+
+    fn target(&self) -> &str {
+        match self {
+            Self::Card(c) => &c.target,
+            Self::Plan(_, p) => &p.target,
+        }
+    }
+
+    /// The commits to revert, newest first.
+    fn commits(&self) -> &[String] {
+        match self {
+            Self::Card(c) => std::slice::from_ref(&c.commit),
+            Self::Plan(_, p) => &p.commits,
+        }
+    }
+
+    fn dependents(&self) -> &[String] {
+        match self {
+            Self::Card(c) => &c.dependents,
+            Self::Plan(_, p) => &p.dependents,
+        }
+    }
+
+    /// The same revert with the data of now. An error when its merges changed.
+    fn read_again(&self, svc: &Service, name: &str) -> Result<Self, String> {
+        let (now, same) = match self {
+            Self::Card(old) => {
+                let new = svc.can_revert(name).map_err(|e| e.to_string())?;
+                let same = new.merge_id == old.merge_id;
+                (Self::Card(new), same)
+            }
+            Self::Plan(id, old) => {
+                let new = svc.can_revert_plan(*id).map_err(|e| e.to_string())?;
+                let same = new.merge_ids == old.merge_ids;
+                (Self::Plan(*id, new), same)
+            }
+        };
+        if same { Ok(now) } else { Err(format!("the merges of {name} changed; try again")) }
+    }
+}
+
+/// What the dialog needs at its start.
+struct RevertStart {
+    of: RevertOf,
+    /// `api#12` or `plan #14`.
+    name: String,
+    title: String,
+    repo: PathBuf,
+    checks: bool,
+    message: String,
+}
+
 /// The state of the revert dialog.
 pub(super) struct RevertForm {
     /// The number of its dialog. The preview of an old dialog does not go in a new form.
     seq: u64,
-    reference: String,
+    /// `api#12` or `plan #14`.
+    name: String,
     title: String,
     repo: PathBuf,
-    card: CardRevert,
+    of: RevertOf,
     message: Entity<TextareaState>,
-    reason: Entity<TextareaState>,
+    pub(super) reason: Entity<TextareaState>,
+    /// The text that Kartaro put in `message`.
+    first_message: SharedString,
     /// The project has a check command. A revert does not run it.
     checks: bool,
     /// `None` while git calculates.
@@ -38,11 +109,22 @@ pub(super) struct RevertForm {
 }
 
 /// The git part of a revert. The rename is after the commit, so both can run again after a crash.
-fn run_git(repo: &Path, card: &CardRevert, reference: &str, message: &str) -> Result<Reverted, kartaro_core::Error> {
-    revert::check_closed(repo, &card.branch, reference)?;
-    let done = revert::revert(repo, &card.commit, &card.target, message)?;
-    revert::set_aside(repo, &card.branch, &card.commit)?;
+fn run_git(repo: &Path, of: &RevertOf, name: &str, message: &str) -> Result<Reverted, kartaro_core::Error> {
+    revert::check_closed(repo, of.branch(), name)?;
+    let done = revert::revert(repo, of.commits(), of.target(), message)?;
+    if let Some(newest) = of.commits().first() {
+        revert::set_aside(repo, of.branch(), newest)?;
+    }
     Ok(done)
+}
+
+/// What the revert of a plan does with its archived parts. `None`: the plan has none.
+fn archived_text(plan: &PlanRevert) -> Option<String> {
+    let cards =
+        (plan.archived_cards > 0).then(|| format!("Archived cards that also go to Backlog: {}.", plan.archived_cards));
+    let back = plan.archived.then(|| "The plan is archived, and it comes back.".to_string());
+    let parts: Vec<String> = cards.into_iter().chain(back).collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 impl KartaroApp {
@@ -72,35 +154,50 @@ impl KartaroApp {
             .check_for_merge(reference)
             .or_log("read.check_for_merge")
             .is_some_and(|(check, _)| check.is_some());
-        let message = revert::message(&task.title, reference, &card.commit);
+        let message = revert::message(&task.title, reference, std::slice::from_ref(&card.commit));
+        let (of, name) = (RevertOf::Card(card), reference.to_string());
+        self.open_revert_form(RevertStart { of, name, title: task.title, repo, checks, message }, window, cx);
+    }
+
+    /// "Revert plan…" of the page of a plan (P-94).
+    pub(super) fn open_plan_revert(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let (plan, revert) = match self.svc.plan(id).and_then(|plan| Ok((plan, self.svc.can_revert_plan(id)?))) {
+            Ok(found) => found,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        let Some(Some(repo)) = self.svc.repo_path(&plan.project).or_log("read.repo_path") else {
+            return self.error("The repository folder does not exist.", cx);
+        };
+        let checks =
+            self.svc.check_for_plan_merge(id).or_log("read.check_for_merge").is_some_and(|(check, _)| check.is_some());
+        let title: String = plan.goal.lines().next().unwrap_or_default().chars().take(PLAN_TITLE_CHARS).collect();
+        let message = revert::message(&title, revert.branch.trim_start_matches("kartaro/"), &revert.commits);
+        let (of, name) = (RevertOf::Plan(id, revert), format!("plan #{id}"));
+        self.open_revert_form(RevertStart { of, name, title, repo, checks, message }, window, cx);
+    }
+
+    fn open_revert_form(&mut self, start: RevertStart, window: &mut Window, cx: &mut Context<Self>) {
+        let RevertStart { of, name, title, repo, checks, message } = start;
         let message = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8).default_value(message));
         let reason = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).placeholder("Why do you revert it?"));
         let spec = DialogSpec {
             width: REVERT_W,
             title: |app, _, _| {
-                let reference = app.revert_form.as_ref().map(|f| f.reference.as_str()).unwrap_or_default();
-                div().child(SharedString::from(format!("Revert {reference}"))).into_any_element()
+                let name = app.revert_form.as_ref().map(|f| f.name.as_str()).unwrap_or_default();
+                div().child(SharedString::from(format!("Revert {name}"))).into_any_element()
             },
             body: |app, _, cx| app.render_revert(cx),
             footer: None,
         };
         self.open_dialog(spec, window, cx);
         let seq = self.dialog_seq;
-        let (folder, commit, target) = (repo.clone(), card.commit.clone(), card.target.clone());
-        self.revert_form = Some(RevertForm {
-            seq,
-            reference: reference.to_string(),
-            title: task.title,
-            repo,
-            card,
-            message,
-            reason,
-            checks,
-            preview: None,
-        });
+        let first_message = message.read(cx).value();
+        let (folder, commits, target) = (repo.clone(), of.commits().to_vec(), of.target().to_string());
+        self.revert_form =
+            Some(RevertForm { seq, name, title, repo, of, first_message, message, reason, checks, preview: None });
         let work = cx
             .background_executor()
-            .spawn(async move { revert::preview(&folder, &commit, &target).map_err(|e| e.to_string()) });
+            .spawn(async move { revert::preview(&folder, &commits, &target).map_err(|e| e.to_string()) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -113,40 +210,46 @@ impl KartaroApp {
         .detach();
     }
 
-    /// Reverts on a background thread, then moves the card to Backlog. A close of the dialog does
+    /// Reverts on a background thread, then moves the cards to Backlog. A close of the dialog does
     /// not stop it.
     fn run_revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.revert_form else { return };
-        let reference = form.reference.clone();
-        if self.reverting.contains(&reference) {
+        let name = form.name.clone();
+        if self.reverting.contains(&name) {
             return;
         }
-        // The card can change while the dialog is open.
-        let card = match self.svc.can_revert(&reference) {
-            Ok(card) if card.merge_id == form.card.merge_id => card,
-            Ok(_) => return self.error(format!("the last merge of {reference} changed; try again"), cx),
-            Err(e) => return self.error(e.to_string(), cx),
+        // The cards can change while the dialog is open.
+        let of = match form.of.read_again(&self.svc, &name) {
+            Ok(of) => of,
+            Err(e) => return self.error(e, cx),
         };
         let repo = form.repo.clone();
         let message = form.message.read(cx).value().to_string();
         let reason = form.reason.read(cx).value().to_string();
-        self.reverting.insert(reference.clone());
+        self.reverting.insert(name.clone());
+        self.git_work += 1;
         cx.notify();
-        let (name, merge_id) = (reference.clone(), card.merge_id);
+        let (git_of, git_name) = (of.clone(), name.clone());
         let work = cx
             .background_executor()
-            .spawn(async move { run_git(&repo, &card, &name, &message).map_err(|e| e.to_string()) });
+            .spawn(async move { run_git(&repo, &git_of, &git_name, &message).map_err(|e| e.to_string()) });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.reverting.remove(&reference);
+                this.git_work -= 1;
+                this.reverting.remove(&name);
                 let saved = match result {
                     Ok(done) => {
-                        let saved = this.write(cx, |svc| {
-                            svc.finish_revert(&Actor::Human, &reference, merge_id, &done, Some(reason)).map(|_| ())
+                        let saved = this.write(cx, |svc| match &of {
+                            RevertOf::Card(card) => {
+                                svc.finish_revert(&Actor::Human, &name, card.merge_id, &done, Some(reason)).map(|_| ())
+                            }
+                            RevertOf::Plan(id, plan) => {
+                                svc.finish_plan_revert(&Actor::Human, *id, &plan.merge_ids, &done, Some(reason))
+                            }
                         });
                         if saved {
-                            this.notice(format!("Reverted {reference} in {}", done.target), cx);
+                            this.notice(format!("Reverted {name} in {}", done.target), cx);
                         }
                         saved
                     }
@@ -155,7 +258,7 @@ impl KartaroApp {
                         false
                     }
                 };
-                if saved && this.revert_form.as_ref().is_some_and(|f| f.reference == reference) {
+                if saved && this.revert_form.as_ref().is_some_and(|f| f.name == name) {
                     window.close_dialog(cx);
                 }
                 cx.notify();
@@ -164,7 +267,17 @@ impl KartaroApp {
         .detach();
     }
 
+    /// `true` when the user changed the commit message or gave a reason.
+    pub(super) fn revert_has_changes(&self, cx: &gpui::App) -> bool {
+        self.revert_form.as_ref().is_some_and(|f| {
+            f.message.read(cx).value() != f.first_message || !f.reason.read(cx).value().trim().is_empty()
+        })
+    }
+
     fn render_revert(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let Some(form) = &self.revert_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;
@@ -184,9 +297,9 @@ impl KartaroApp {
             .flex_wrap()
             .text_sm()
             .font_family(mono)
-            .child(form.card.commit.chars().take(7).collect::<String>())
+            .children(form.of.commits().iter().map(|c| c.chars().take(7).collect::<String>()))
             .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
-            .child(form.card.target.clone());
+            .child(form.of.target().to_string());
 
         let mut summary = v_flex().gap_1().p_3().rounded(cx.theme().radius).bg(cx.theme().muted.opacity(0.5));
         let mut ready = false;
@@ -194,7 +307,7 @@ impl KartaroApp {
             None => summary = summary.child(line(Lucide::Clock.into(), muted, "Calculating the revert…".into())),
             Some(Err(e)) => summary = summary.child(line(IconName::TriangleAlert.into(), danger, e.clone())),
             Some(Ok(p)) if !p.conflicts.is_empty() => {
-                let text = format!("Conflict with {} in {}", form.card.target, count(p.conflicts.len(), "file"));
+                let text = format!("Conflict with {} in {}", form.of.target(), count(p.conflicts.len(), "file"));
                 summary = summary.child(line(IconName::TriangleAlert.into(), danger, text));
                 for file in p.conflicts.iter().take(CONFLICTS_SHOWN) {
                     summary = summary.child(small(file.clone()).pl_6().truncate());
@@ -208,30 +321,44 @@ impl KartaroApp {
             Some(Ok(p)) => {
                 ready = true;
                 let text = if p.reverted {
-                    format!("The code is already gone from {}. No new commit: only the card moves.", form.card.target)
+                    let what = if matches!(form.of, RevertOf::Card(_)) { "card moves" } else { "cards move" };
+                    format!("The code is already gone from {}. No new commit: only the {what}.", form.of.target())
                 } else {
                     format!("No conflict. {}, +{} −{}", count(p.files, "file"), p.added, p.removed)
                 };
                 summary = summary.child(line(IconName::CircleCheck.into(), theme::hex(theme::GREEN), text));
             }
         }
-        if !form.card.dependents.is_empty() {
-            let text = format!("These cards can need the code, and they do not change: {}.", {
-                form.card.dependents.join(", ")
-            });
+        if !form.of.dependents().is_empty() {
+            let what = if matches!(form.of, RevertOf::Card(_)) { "These cards" } else { "These cards and plans" };
+            let text =
+                format!("{what} can need the code, and they do not change: {}.", form.of.dependents().join(", "));
             summary = summary.child(line(IconName::TriangleAlert.into(), warning, text));
         }
-        if form.card.older > 0 {
+        if let RevertOf::Card(card) = &form.of
+            && card.older > 0
+        {
             let text = "Only the last merge is reverted. The code of the older merges stays.";
             summary = summary.child(line(IconName::TriangleAlert.into(), warning, text.into()));
         }
 
-        let after = if form.checks {
-            "The card goes to Backlog. Kartaro does not push, and the check command does not run."
-        } else {
-            "The card goes to Backlog. Kartaro does not push."
+        if let RevertOf::Plan(_, plan) = &form.of
+            && let Some(text) = archived_text(plan)
+        {
+            summary = summary.child(line(IconName::TriangleAlert.into(), warning, text));
+        }
+
+        let cards = match &form.of {
+            RevertOf::Card(_) => "The card goes to Backlog.".to_string(),
+            RevertOf::Plan(_, plan) => format!("All the cards of the plan ({}) go to Backlog.", plan.cards),
         };
-        let busy = self.reverting.contains(&form.reference);
+        let push = if form.checks {
+            "Kartaro does not push, and the check command does not run."
+        } else {
+            "Kartaro does not push."
+        };
+        let after = format!("{cards} {push}");
+        let busy = self.reverting.contains(&form.name);
         let field = |label: &'static str, state: &Entity<TextareaState>, cx: &mut Context<Self>| {
             v_flex().gap_1p5().child(section_label(label, cx)).child(Textarea::new(state))
         };
@@ -257,7 +384,7 @@ impl KartaroApp {
                     .text_base()
                     .font_weight(FontWeight::MEDIUM)
                     .truncate()
-                    .child(format!("{} {}", form.reference, form.title)),
+                    .child(format!("{} {}", form.name, form.title)),
             )
             .child(target)
             .child(summary)
@@ -295,22 +422,42 @@ mod tests {
         git(&dir, &["commit", "-q", "-m", "a"]);
         git(&dir, &["checkout", "-q", "main"]);
         git(&dir, &["merge", "-q", "--no-ff", "-m", "merge", "work"]);
-        let card = CardRevert {
+        let start = git(&dir, &["rev-parse", "main"]);
+        let card = RevertOf::Card(CardRevert {
             merge_id: 1,
             branch: "work".into(),
             target: "main".into(),
-            commit: git(&dir, &["rev-parse", "main"]),
+            commit: start.clone(),
             older: 0,
             dependents: Vec::new(),
-        };
+        });
         git(&dir, &["checkout", "-q", "work"]);
         assert!(run_git(&dir, &card, "api#1", "revert").is_err());
-        assert_eq!(git(&dir, &["rev-parse", "main"]), card.commit);
+        assert_eq!(git(&dir, &["rev-parse", "main"]), start);
         git(&dir, &["checkout", "-q", "main"]);
         let done = run_git(&dir, &card, "api#1", "revert").expect("revert");
         assert_eq!(git(&dir, &["rev-parse", "main"]), done.commit);
         assert!(!dir.join("a").exists());
         assert_eq!(git(&dir, &["branch", "--list", "work"]), "");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_text_of_the_archived_parts() {
+        let mut plan = PlanRevert {
+            merge_ids: vec![1],
+            branch: "b".into(),
+            target: "main".into(),
+            commits: vec!["c".into()],
+            cards: 2,
+            archived_cards: 0,
+            archived: false,
+            dependents: Vec::new(),
+        };
+        assert_eq!(archived_text(&plan), None);
+        plan.archived_cards = 2;
+        plan.archived = true;
+        let text = "Archived cards that also go to Backlog: 2. The plan is archived, and it comes back.";
+        assert_eq!(archived_text(&plan).as_deref(), Some(text));
     }
 }

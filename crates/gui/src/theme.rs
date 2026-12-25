@@ -101,7 +101,10 @@ gpui_kit_assets::icon_assets!(
         GitCompare,
         BadgeCheck,
         Brain,
-        Wrench
+        Wrench,
+        Server,
+        GitPullRequest,
+        Download
     ]
 );
 

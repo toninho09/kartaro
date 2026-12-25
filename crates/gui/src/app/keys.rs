@@ -26,6 +26,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("u", MyTasks, board),
         KeyBinding::new("a", Agents, board),
         KeyBinding::new(primary_key!("z"), Undo, board),
+        KeyBinding::new("p", SwitchProject, board),
         KeyBinding::new("x", SelectCard, board),
         KeyBinding::new("?", Help, board),
         KeyBinding::new(primary_key!("/"), Help, None),
@@ -59,6 +60,19 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-c", gpui::NoAction, Some("Terminal")),
         KeyBinding::new(primary_key!("shift-s"), Screenshot, None),
     ];
+    // The number of a project in the switcher (G-159).
+    const NUMBERS: [&str; 9] = [
+        primary_key!("1"),
+        primary_key!("2"),
+        primary_key!("3"),
+        primary_key!("4"),
+        primary_key!("5"),
+        primary_key!("6"),
+        primary_key!("7"),
+        primary_key!("8"),
+        primary_key!("9"),
+    ];
+    bindings.extend(NUMBERS.iter().enumerate().map(|(i, key)| KeyBinding::new(key, OpenProject(i + 1), None)));
     // On Linux the shortcuts of the app use ctrl. In a terminal, these keys go to the shell (G-95).
     bindings
         .extend(crate::platform::SHELL_KEYS.iter().map(|key| KeyBinding::new(key, gpui::NoAction, Some("Terminal"))));

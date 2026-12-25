@@ -12,6 +12,7 @@ mod autonomy;
 mod away;
 mod bench;
 mod board;
+mod chats;
 mod code;
 mod conversation;
 mod copy;
@@ -23,6 +24,7 @@ mod floating;
 mod guide;
 mod header;
 mod inbox;
+mod issues;
 mod memory;
 mod merge;
 mod merge_queue;
@@ -33,6 +35,7 @@ mod projects;
 pub(crate) mod question;
 pub(crate) mod quick_add;
 mod reload;
+mod request;
 mod revert;
 mod review;
 mod schedules;
@@ -43,6 +46,7 @@ mod terminals;
 mod undo;
 mod views;
 mod window_buttons;
+pub(crate) mod windows;
 mod workflow;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -63,7 +67,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    ActivityItem, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState,
+    ActivityItem, Attention, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState,
     TaskUpdate, db, now,
 };
 
@@ -80,6 +84,7 @@ use undo::UndoEntry;
 mod keys;
 mod navigation;
 mod start;
+mod switcher;
 mod widgets;
 
 pub use keys::bindings;
@@ -104,6 +109,7 @@ actions!(
         ToReview,
         MyTasks,
         Agents,
+        SwitchProject,
         Quit,
         Screenshot,
         Help,
@@ -116,6 +122,11 @@ actions!(
         ZoomReset
     ]
 );
+
+/// Opens the project with this number in the switcher (G-159).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = kartaro, no_json)]
+struct OpenProject(usize);
 
 /// The shortest time between two reads of the changes of other processes.
 const POLL: Duration = Duration::from_millis(50);
@@ -146,7 +157,7 @@ fn title_bar_height() -> gpui::Pixels {
 fn title_bar(content: impl IntoElement) -> TitleBar {
     TitleBar::new()
         .h(title_bar_height())
-        .on_close_window(|_, _, cx| cx.defer(crate::menubar::close_main))
+        .on_close_window(|_, window, cx| windows::close(window, cx))
         // On Windows the bar is a caption: the system moves the window on a press and takes the release.
         // A control prevents the default on its press, so the press stops here and the click completes.
         .child(div().flex().flex_1().h_full().min_w_0().items_center().child(content).on_mouse_down(
@@ -170,21 +181,21 @@ struct NewCardForm {
     error: Option<SharedString>,
 }
 
-/// What the board shows.
-#[derive(Clone, Copy, PartialEq)]
+/// The view of the main area. `KartaroApp::current` gives its project, or all the projects (G-159).
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Scope {
     Project(i64),
-    /// "Waiting for me": the open questions of the agents in all projects (G-64).
+    /// "Waiting for me": the open questions of the agents (G-64).
     Inbox,
-    /// "To review": the cards in Review of all projects (G-135).
+    /// "To review": the cards in Review (G-135).
     Review,
-    /// "My tasks": the tasks that match `[gui] my_tasks_query` in all projects.
+    /// "My tasks": the tasks that match `[gui] my_tasks_query`.
     MyTasks,
-    /// The agents of all projects (G-110).
+    /// The agents (G-110).
     Agents,
     /// "Getting started" (G-155).
     Guide,
-    /// A saved filter (G-85): the tasks that match `[[gui.views]]` item `n` in all projects.
+    /// A saved filter (G-85): the tasks that match `[[gui.views]]` item `n`.
     View(usize),
 }
 
@@ -212,6 +223,10 @@ impl GroupBy {
 
 pub struct KartaroApp {
     svc: Service,
+    /// The main window, when this window is an extra one (G-158). `None` in the main window.
+    main: Option<windows::BoardWindow>,
+    /// The title that an extra window shows.
+    window_title: String,
     projects: Vec<Project>,
     /// The agent names of the board (`Service::agents`). The reload reads them (G-46).
     agent_names: Vec<String>,
@@ -239,7 +254,7 @@ pub struct KartaroApp {
     cursor_seq: i64,
     /// The sequence of the last sync of the board. `None` forces a full read.
     board_seq: Option<i64>,
-    activity_seq: Option<i64>,
+    activity_seq: Option<(Option<i64>, i64)>,
     board_focus: FocusHandle,
     scrolls: Vec<UniformListScrollHandle>,
     /// The scroll of the board to the side.
@@ -280,6 +295,15 @@ pub struct KartaroApp {
     agent_approvals: HashMap<i64, String>,
     merge_form: Option<merge::MergeForm>,
     revert_form: Option<revert::RevertForm>,
+    request_form: Option<request::RequestForm>,
+    issues_form: Option<issues::IssuesForm>,
+    server_form: settings::ServerForm,
+    /// The projects that merge on their git server, with "PR" or "MR" (P-92).
+    request_projects: HashMap<String, &'static str>,
+    /// The last pull request of each card and plan.
+    requests: HashMap<kartaro_core::RequestOf, kartaro_core::CardRequest>,
+    /// The requests whose problems go to the agent now.
+    sending_requests: HashSet<i64>,
     /// The cards with a revert in progress. A dialog that closed does not stop the revert.
     reverting: HashSet<String>,
     /// The card of the task dialog can be reverted. A load or a reload of the card reads it.
@@ -314,6 +338,8 @@ pub struct KartaroApp {
     schedule_form: Option<schedules::ScheduleForm>,
     /// The tab "Costs" (P-52).
     costs: costs::CostsView,
+    /// The page "Conversations" (P-89).
+    chats: chats::ChatsView,
     /// The use of the agents of each card, by task ID.
     card_costs: HashMap<i64, kartaro_core::Spent>,
     /// What the notifications know from the last reads (G-154).
@@ -366,12 +392,8 @@ pub struct KartaroApp {
     key_suggestion: String,
     /// The Enter subscriptions of the "New project" inputs.
     project_subs: Vec<Subscription>,
-    /// The first click on "Delete" sets this flag. The second click deletes.
-    confirm_delete: bool,
     /// The ID of the comment that is in edit mode.
     editing_comment: Option<i64>,
-    /// The comment ID whose Delete button was clicked once. The next click deletes.
-    confirm_delete_comment: Option<i64>,
     /// The description shows rendered markdown instead of the input.
     desc_preview: bool,
     /// The human changes (moves and field edits) that Undo can revert, newest last.
@@ -384,8 +406,6 @@ pub struct KartaroApp {
     /// The window is narrow for the zoom, so the header shows less (G-98).
     narrow: bool,
     selection: Vec<i64>,
-    /// The first click on the batch "Delete" button. The second click deletes the cards.
-    confirm_delete_selection: bool,
     /// The tag input of the batch "Tag" dialog.
     selection_tag_input: Entity<InputState>,
     /// The filter autocomplete list. `None` = no list.
@@ -414,13 +434,21 @@ pub struct KartaroApp {
     discard: Option<dialogs::PendingDiscard>,
     /// The focus of the "Discard changes?" layer.
     discard_focus: FocusHandle,
+    /// The project that the window shows. `None` = "All projects" (G-159). `scope` is the view.
+    current: Option<i64>,
+    /// The last project of this window. The next start opens it.
+    last_project: Option<i64>,
+    /// The project switcher is open (G-159).
+    switcher_open: bool,
+    /// What waits for the human in each project (G-159).
+    attention: HashMap<i64, Attention>,
     inbox_count: usize,
     my_tasks_count: usize,
     /// The task count of each saved filter, in the order of `[[gui.views]]` (G-85).
     view_counts: Vec<usize>,
     /// The saved filter that the dialog changes: `Some(None)` saves a new filter (G-85).
     view_edit: Option<Option<String>>,
-    /// The sidebar search of the projects (G-93).
+    /// The search of the project switcher (G-93).
     project_search: Entity<InputState>,
     /// The group dialog: the group to rename (`None` = new) and the project for the new group (G-93).
     group_edit: Option<(Option<String>, Option<String>)>,
@@ -458,8 +486,6 @@ pub struct KartaroApp {
     prompt_inputs: Vec<(String, Entity<InputState>)>,
     /// The fields of the default prompts, in the order of `PromptKind::ALL` (G-112).
     default_prompt_inputs: Vec<Entity<TextareaState>>,
-    /// `true` while "Restore all defaults" waits for the confirmation.
-    confirm_restore_prompts: bool,
     /// The "Run agent" command fields in Settings, one pair (terminal, headless) per CLI (G-86).
     command_inputs: Vec<settings::CommandInputs>,
     /// The name (binary) of the custom agent of "Run agent" in Settings (G-89).
@@ -468,7 +494,7 @@ pub struct KartaroApp {
     floating: Option<(gpui::AnyWindowHandle, Entity<floating::FloatingWindow>)>,
     /// Done and Archived columns opened in this session (G-50).
     open_collapsed: HashSet<Status>,
-    /// The number of cards in Review in all projects, and the scroll of "To review" (G-135).
+    /// The number of cards in Review of the project or of all projects, and the scroll of "To review" (G-135).
     review_total: usize,
     review_scroll: gpui::ScrollHandle,
     /// A narrow task dialog shows the code, not the task (G-136).
@@ -504,16 +530,18 @@ pub struct KartaroApp {
     terminal_open: Option<u64>,
     /// The conversations with the ACP agents (P-80). They use the IDs of the terminals.
     talks: Vec<Entity<conversation::Conversation>>,
-    /// The ID of the next terminal.
-    next_terminal: u64,
+    /// The merges and the reverts that this window started and that did not end.
+    git_work: usize,
     /// The terminal that the rename dialog changes and its name field.
     terminal_rename: Option<u64>,
     terminal_name_input: Entity<InputState>,
     /// The status of the task of each "Run agent" terminal and `true` when its lease is
     /// expired, by reference (G-88), then the title.
     terminal_tasks: HashMap<String, (Status, bool, String)>,
-    /// The action that waits for the answer of the terminal confirmation dialog.
-    terminal_confirm: Option<terminals::TerminalConfirm>,
+    /// Alive while the question before the quit is open.
+    quit_asked: std::rc::Weak<()>,
+    /// The user closes the window without its text (G-171).
+    leaving: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -528,6 +556,7 @@ impl KartaroApp {
 
 impl Render for KartaroApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_window_title(window);
         self.narrow = f32::from(window.viewport_size().width) / theme::zoom() < NARROW_W;
         let render_started = Instant::now();
         if let Some(started) = self.started.take() {
@@ -563,6 +592,7 @@ impl Render for KartaroApp {
         // An open terminal or an open plan takes the place of the board (G-87, G-113).
         let main = self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx));
         let main = main.or_else(|| self.render_plans(cx)).or_else(|| self.render_schedules(window, cx));
+        let main = main.or_else(|| self.render_chats(cx));
         let main = match main.or_else(|| self.render_costs(cx)) {
             Some(terminal) => terminal,
             None => {
@@ -581,6 +611,7 @@ impl Render for KartaroApp {
                     .into_any_element()
             }
         };
+        let switcher = self.switcher_open.then(|| self.render_switcher(cx));
         let palette = self.palette.as_ref().map(|p| self.render_palette(p, cx));
         let toast = self.message.clone().map(|m| self.render_toast(m, cx));
         let celebration = self.celebration_start.map(|_| self.render_celebration(cx));
@@ -592,18 +623,20 @@ impl Render for KartaroApp {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
+            .on_action(|_: &Quit, _, cx| cx.defer(windows::quit))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_in(cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_out(cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.set_zoom(100, cx)))
             .on_action(cx.listener(|_, _: &Screenshot, window, _| screenshot_to_folder(window)))
             .on_action(cx.listener(|this, _: &Palette, window, cx| this.open_palette("", window, cx)))
+            .on_action(cx.listener(|this, n: &OpenProject, window, cx| this.open_numbered(n.0, window, cx)))
             .on_action(cx.listener(Self::on_close))
             .on_action(cx.listener(Self::on_up))
             .on_action(cx.listener(Self::on_down))
             .child(sidebar)
             .child(main)
             .child(sensor)
+            .children(switcher)
             .children(palette)
             .children(self.activity_open.then(|| {
                 // A click outside the panel closes it (G-54). The panel stops the propagation.

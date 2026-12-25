@@ -5,11 +5,11 @@ Index: [business-rules.md](../business-rules.md).
 ## 8. Projects
 
 - `create_project_with` creates a project with its link and its autonomy (P-84, rule 19) in one transaction. An error creates nothing.
-- An archived project is not in `list_projects` (Service and MCP) and not in the sidebar. Its tasks stay in the database.
+- An archived project is not in `list_projects` (Service and MCP) and not in the project switcher. Its tasks stay in the database.
 - `next_task` and task lists without a project ignore the tasks of archived projects. A list of the project itself (`list_tasks` with its project) still returns its tasks.
 - `resolve_project` still returns an archived project.
 - A new task in an archived project gives: `project '<key>' is archived`.
-- `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`. Agents cannot delete projects: `agents cannot delete projects`. Delete removes the repositories and the tasks (`ON DELETE CASCADE`) and the files of their attachments and of the copies of their code images.
+- `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`. A delete stops the agents that work on the project (P-96). Agents cannot delete projects: `agents cannot delete projects`. Delete removes the repositories and the tasks (`ON DELETE CASCADE`) and the files of their attachments and of the copies of their code images.
 - A paused project gives no new task to the agents (P-14). Only a human pauses or resumes: an agent gives `agents cannot pause or resume a project`. `set_paused` records the event `project.paused`.
 - `set_project_icon` accepts a name of `PROJECT_ICONS` or an empty string (G-59). Another name gives `unknown project icon '<name>'`. The event is `project.updated`.
 - `set_project_color` accepts a value of `PROJECT_COLORS` or an empty string (G-62). Another value gives `unknown project color '<color>'`. The event is `project.updated`.
@@ -61,7 +61,9 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - "Run now" also works when the schedule is off. It does not change the next time. It gives an error when the last card or agent is not finished and `overlap` is off.
 - A paused project gets cards, but starts no agents. After the pause, the rule for a late start applies. An archived project starts nothing.
 
-**Agents**: an agent of a schedule uses a slot of the workflow (rule 19, "Concurrency"), and starts before the cards. It does not need a rule of the workflow. The exit code 0 is `done`, and another end is `failed`. A failed agent does not start again alone.
+**Agents**: an agent of a schedule uses a slot of the workflow (rule 19, "Concurrency"), and starts before the cards. It does not need a rule of the workflow. The exit code 0 is `done`, and another end is `failed`. A failed agent does not start again alone. When the human stops an agent, its slot is free after the end of its process (P-101).
+
+**Usage limit** (P-56, P-95): a start waits in the queue while its agent is at its usage limit. With a reserve agent in the workflow of the project, the reserve agent does the work. An agent that reaches its limit during its work fails. When the reserve agent can start, the same run goes back to the queue and the reserve agent continues it in the same folder, with a new conversation. Its prompt tells it to look at the work that is done. The history shows the agent that did the end of the work. The mode is the mode of the schedule. In place of a conversation, the reserve agent uses its own default: a conversation or headless.
 
 **History**: each schedule keeps its last 50 starts, and the starts whose card is open. A deleted schedule loses its history. Its cards stay. A schedule with an agent at work cannot be deleted.
 
@@ -70,7 +72,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 `clean_up(actor, days)` deletes old content (P-53). Only the human can do it: `agents cannot clean up`. `cleanup_preview(days)` gives the same numbers and deletes nothing.
 
 - **Cards**: the cards in `archived` for more than `days` days, in all the projects, with their subtasks, comments, code rounds and files. A card stays when a subtask is not old or not archived, when a run is active, when its worktree exists, when its merged branch waits for the delete, or when its parent or a card that waits on it is not finished.
-- **Files**: the files in `files/` that no card uses, and the scripts, logs, locks and conversation events in `runs/` of the agents that ended. A file that changed in the last hour stays.
+- **Files**: the files in `files/` that no card uses, and the scripts, logs, locks and conversation events in `runs/` of the agents that ended. A file that changed in the last hour stays. The files of a conversation of a project stay until the human deletes the conversation (P-89).
 - **Events**: the last 5,000 stay. Then `VACUUM` gives the space of the database back.
 - The costs of a project stay (P-52). The deleted cards stay in the daily backups for up to 7 days. The files of the attachments are in no backup.
 
@@ -85,3 +87,20 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - **To review**: the cards in `review` that an agent moved there.
 - **Cost**: the conversations that started in the range.
 - The moves of the human are not in the digest. The GUI selects the range: an absence is 30 minutes or more.
+
+## 26. Git server of a project
+
+`crates/core/src/forge.rs` talks with GitHub and GitLab, also on the server of a company (P-90). `service_forge.rs` has the rules.
+
+- Kartaro calls `gh api` or `glab api`. The CLI has the login, so Kartaro saves no token. `glab` gets the host in `GITLAB_HOST`, because its option `--hostname` refuses a port.
+- Only the human changes the settings: `projects.forge`. The host and the path come from the git remote when they are empty. The kind is known for `github.com` and `gitlab.com`; for another host the human selects it.
+- The host of the API can be different from the host of SSH, and it can have a port. The path can have subgroups. A GitLab in a subfolder of a URL does not work.
+- The branch on the server has a template with `{number}` and an optional `{key}`, for example `feature/{key}-{number}`.
+- A change between the local merge and the requests clears the merge queue and the automatic approvals of the project.
+
+**Issues** (P-91). The human selects open issues and Kartaro makes one card for each, in `backlog`.
+
+- The card has the title, the link, the text and the labels as tags. A text that is too long is cut, and the human sees it.
+- The text of an issue comes from other people. The card tells the agent that it is external content.
+- The card is a copy. A later change of the issue does not change it. The same issue cannot make two cards in a project.
+- Kartaro does not close the issue. The server does it when the request merges into the default branch.

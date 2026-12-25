@@ -13,7 +13,7 @@ use gpui::{Context, Entity, ListAlignment, ListState, Task, WeakEntity, Window};
 use gpui_component::WindowExt;
 use gpui_component::input::TextareaState;
 use kartaro_core::acp;
-use kartaro_core::config::NotificationKind;
+use kartaro_core::config::{NotificationKind, TalkDetail};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{AcpRequest, AcpRequestKind};
 use kartaro_core::{AgentSession, SessionOwner, Status, db};
@@ -37,6 +37,9 @@ pub(in crate::app) struct Conversation {
     pub reference: Option<String>,
     pub project: Option<String>,
     status: Option<Status>,
+    /// The human answered the question of the card after the end of the turn, so the agent did not get
+    /// the answer (G-169).
+    late_answer: bool,
     /// The messages, the permission requests and the questions that are open.
     requests: Vec<AcpRequest>,
     /// The forms of the open questions. They stay, so the text that the human typed stays too.
@@ -47,6 +50,9 @@ pub(in crate::app) struct Conversation {
     list: ListState,
     /// The tool calls and the thoughts that the user opened.
     open: std::collections::HashSet<usize>,
+    /// The groups that the user opened, by the index of their first item (G-161).
+    open_groups: std::collections::HashSet<usize>,
+    detail: TalkDetail,
     /// The first render makes the field, because it needs the window.
     input: Option<Entity<TextareaState>>,
     focus_input: bool,
@@ -65,6 +71,7 @@ impl Conversation {
             reference: None,
             project: None,
             status: None,
+            late_answer: false,
             requests: Vec::new(),
             forms: Vec::new(),
             app,
@@ -72,6 +79,8 @@ impl Conversation {
             log: Log::default(),
             list,
             open: Default::default(),
+            open_groups: Default::default(),
+            detail: TalkDetail::default(),
             input: None,
             focus_input: false,
             _read: Self::read(path, cx),
@@ -106,11 +115,28 @@ impl Conversation {
         let mut changed: Vec<usize> = events.iter().filter_map(|e| self.log.apply(e)).collect();
         changed.sort_unstable();
         changed.dedup();
-        for at in changed.into_iter().filter(|at| *at < before) {
-            self.list.remeasure_items(at..at + 1);
+        let mut end = 0;
+        for at in changed {
+            if at < end {
+                continue;
+            }
+            // The line of a group changes with each of its items.
+            let range = self.log.work(at).unwrap_or(at..at + 1);
+            end = range.end;
+            if range.start < before {
+                self.list.remeasure_items(range.start..range.end.min(before));
+            }
         }
         self.list.splice(before..before, self.log.items.len() - before);
         cx.notify();
+    }
+
+    fn set_detail(&mut self, detail: TalkDetail) {
+        if self.detail != detail {
+            self.detail = detail;
+            self.open_groups.clear();
+            self.list.remeasure_items(0..self.log.items.len());
+        }
     }
 
     pub fn running(&self) -> bool {
@@ -143,6 +169,7 @@ impl Conversation {
             TerminalState::Exited(_) => "The conversation ended",
             TerminalState::Asks if acp::questions(&self.requests).next().is_some() => "Asks a question",
             TerminalState::Asks => "Waits for your permission",
+            TerminalState::Bell if self.late_answer => "Your answer came late. Send a message to continue",
             TerminalState::Bell => "Waits for your message",
             TerminalState::Working => "Working",
             TerminalState::Idle => "Idle",
@@ -158,6 +185,16 @@ impl Conversation {
             SessionOwner::Plan(id) => Some(id),
             _ => None,
         }
+    }
+
+    /// `true` for a conversation of a project with no card (P-89).
+    pub fn chat(&self) -> bool {
+        matches!(self.session.owner, SessionOwner::Chat(_))
+    }
+
+    /// The field of the next message.
+    pub(super) fn message_input(&self) -> Option<&Entity<TextareaState>> {
+        self.input.as_ref()
     }
 
     fn focus(&mut self, cx: &mut Context<Self>) {
@@ -186,9 +223,11 @@ impl KartaroApp {
                 None => journal::found("read.session", self.svc.session(id)),
             };
             let Some(session) = session else { continue };
+            let detail = self.config.gui.talk_detail;
             let requests = self.svc.acp_requests(id).or_log("read.acp_requests").unwrap_or_default();
-            let (reference, project, status) = self.talk_owner(session.owner);
+            let (reference, project, status) = self.talk_owner(&session);
             let title = match (&reference, &project) {
+                _ if matches!(session.owner, SessionOwner::Chat(_)) => session.title.clone(),
                 (Some(r), _) => format!("{} {r}", session.agent),
                 (None, Some(p)) if matches!(session.owner, SessionOwner::Plan(_)) => {
                     format!("{} plan {p}", session.agent)
@@ -196,44 +235,51 @@ impl KartaroApp {
                 (None, Some(p)) => format!("{} {p}", session.agent),
                 _ => session.agent.clone(),
             };
-            let (before, new, text) = talk.update(cx, |t, cx| {
-                let before = t.needs_human();
+            let (before, new, answered, text) = talk.update(cx, |t, cx| {
+                let (before, worked) = (t.needs_human(), t.state() == TerminalState::Working);
+                let asked = t.status == Some(Status::AwaitingHuman) && t.session.turn == "idle";
                 (t.session, t.requests) = (session, requests);
+                t.late_answer = (t.late_answer || asked) && status == Some(Status::Doing) && t.session.turn == "idle";
+                t.set_detail(detail);
                 (t.reference, t.project, t.status, t.title) = (reference, project, status, title);
                 cx.notify();
-                (before, t.needs_human(), (t.title.clone(), t.state_text()))
+                // The end of a turn in a chat does not wait for the human, so it only sends a notification.
+                let answered = t.chat() && worked && !t.visible && t.state() == TerminalState::Idle;
+                (before, t.needs_human(), answered, (t.title.clone(), t.state_text()))
             });
             if new && !before {
                 self.notify_if(NotificationKind::ConversationWaiting, text.0, text.1.to_string());
+            } else if answered {
+                self.notify_if(NotificationKind::ConversationWaiting, text.0, "The agent answered".to_string());
             }
         }
-        let shown = (self.terminal_open.or(self.plan_terminal(cx)), self.dialog_terminal(cx));
+        let shown = (self.main_terminal(cx), self.dialog_terminal(cx));
         self.talks.retain(|t| {
             let t = t.read(cx);
-            t.running() || shown.0 == Some(t.id) || shown.1 == Some(t.id)
+            // An ended conversation of a project accepts a message, so its draft stays.
+            // A deleted conversation has no title.
+            let draft = t.chat()
+                && !t.session.title.is_empty()
+                && t.input.as_ref().is_some_and(|i| !i.read(cx).value().trim().is_empty());
+            t.running() || draft || shown.0 == Some(t.id) || shown.1 == Some(t.id)
         });
         self.sync_terminal_visible(cx);
     }
 
     fn add_talk(&mut self, session: AgentSession, cx: &mut Context<Self>) -> u64 {
-        let id = self.next_terminal;
-        self.next_terminal += 1;
+        let id = super::terminals::next_id();
         let app = cx.weak_entity();
         self.talks.push(cx.new(|cx| Conversation::new(id, session, app, cx)));
         id
     }
 
     /// The reference, the project and the status of the card of a conversation.
-    fn talk_owner(&self, owner: SessionOwner) -> (Option<String>, Option<String>, Option<Status>) {
-        let task = match owner {
+    fn talk_owner(&self, session: &AgentSession) -> (Option<String>, Option<String>, Option<Status>) {
+        let task = match session.owner {
             SessionOwner::Task(id) => Some(id),
             SessionOwner::Run(id) => journal::found("read.run", self.svc.run(id)).map(|r| r.task_id),
-            SessionOwner::Plan(id) => {
-                return (None, journal::found("read.plan", self.svc.plan(id)).map(|p| p.project), None);
-            }
-            SessionOwner::Schedule(id) => {
-                let run = journal::found("read.schedule_run", self.svc.schedule_run(id));
-                return (None, run.map(|r| r.project), None);
+            SessionOwner::Plan(_) | SessionOwner::Schedule(_) | SessionOwner::Chat(_) => {
+                return (None, Some(session.project.clone()), None);
             }
         };
         match task.and_then(|id| self.svc.task_by_id(id).or_log("read.task_by_id").flatten()) {
@@ -282,6 +328,10 @@ impl KartaroApp {
         if let Some(plan) = plan.filter(|id| self.plans.iter().any(|p| p.id == *id)) {
             return self.open_plan(plan, PlanTab::Agent, window, cx);
         }
+        let (chat, session) = (talk.read(cx).chat(), talk.read(cx).session.id);
+        if chat {
+            return self.show_chats(Some(session), window, cx);
+        }
         self.close_plan_page(cx);
         self.terminal_open = Some(id);
         self.sync_terminal_visible(cx);
@@ -320,7 +370,14 @@ impl KartaroApp {
         let (session, input) = (talk.read(cx).session.id, talk.read(cx).input.clone());
         let Some(input) = input else { return };
         let text = input.read(cx).value().trim().to_string();
-        if !text.is_empty() && self.write(cx, |svc| svc.send_acp(session, AcpRequestKind::Message, &text)) {
+        let ended = talk.read(cx).chat() && !talk.read(cx).running();
+        let sent = !text.is_empty()
+            && if ended {
+                self.continue_chat(session, &text, cx)
+            } else {
+                self.write(cx, |svc| svc.send_acp(session, AcpRequestKind::Message, &text))
+            };
+        if sent {
             input.update(cx, |s, cx| s.set_value("", window, cx));
             talk.read(cx).list.scroll_to_end();
         }

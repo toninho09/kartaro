@@ -81,8 +81,10 @@ impl KartaroApp {
 
     pub(super) fn show_costs(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project().map(|p| p.id) else { return };
+        self.show_own_board(cx);
         self.plans_view = None;
         self.leave_schedules();
+        self.leave_chats();
         self.costs.open = Some(project);
         self.costs.tag.clear();
         // The board and its selection are not on the screen.

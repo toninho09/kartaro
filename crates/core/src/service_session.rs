@@ -10,7 +10,8 @@ use crate::workflow::Workflow;
 use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
 
-const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id, s.acp, s.turn \
+const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id, s.acp, s.turn, \
+     s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id) \
      FROM agent_sessions s";
 
 const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
@@ -32,7 +33,9 @@ fn spent_row(r: &Row) -> rusqlite::Result<Spent> {
 }
 
 fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
+    let chat = r.get::<_, String>(13)? == CostKind::Chat.key();
     let owner = match (r.get(1)?, r.get(2)?, r.get(10)?) {
+        _ if chat => SessionOwner::Chat(r.get(0)?),
         (Some(run), _, _) => SessionOwner::Run(run),
         (_, Some(plan), _) => SessionOwner::Plan(plan),
         (_, _, Some(run)) => SessionOwner::Schedule(run),
@@ -41,6 +44,8 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
     Ok(AgentSession {
         id: r.get(0)?,
         owner,
+        project: r.get(15)?,
+        title: r.get(14)?,
         agent: r.get(3)?,
         session: r.get(4)?,
         folder: PathBuf::from(r.get::<_, String>(5)?),
@@ -59,6 +64,7 @@ fn owner_key(owner: SessionOwner) -> (&'static str, i64) {
         SessionOwner::Plan(id) => ("plan_id", id),
         SessionOwner::Task(id) => ("task_id", id),
         SessionOwner::Schedule(id) => ("schedule_run_id", id),
+        SessionOwner::Chat(id) => ("id", id),
     }
 }
 
@@ -82,6 +88,11 @@ pub(super) fn close_sessions(tx: &Transaction, owner: SessionOwner) -> Result<()
 pub(super) fn save_limit(tx: &Transaction, agent: &str, until: i64) -> Result<(), Error> {
     tx.execute("INSERT OR REPLACE INTO agent_limits (agent, until) VALUES (?1, ?2)", params![agent, until])?;
     Ok(())
+}
+
+pub(super) fn load_limit(conn: &Connection, agent: &str) -> Result<Option<i64>, Error> {
+    let sql = "SELECT until FROM agent_limits WHERE agent = ?1 AND until > ?2";
+    Ok(conn.query_row(sql, params![agent, now()], |r| r.get(0)).optional()?)
 }
 
 /// The last conversation of an author of the card: a run that is not a review, or "Run agent".
@@ -177,6 +188,10 @@ impl Service {
                 CostKind::Schedule,
                 "SELECT s.project_id FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id WHERE r.id = ?1",
             ),
+            // `open_chat` makes it.
+            SessionOwner::Chat(_) => {
+                return Err(Error::Invalid("a conversation of a project starts with a message".into()));
+            }
         };
         tx.execute(
             &format!(
@@ -262,11 +277,11 @@ impl Service {
     /// The usage limit with this name (`AgentChoice::limit_key`): the time when the agent can start
     /// again (P-56). `None`: no limit now.
     pub fn agent_limit(&self, agent: &str) -> Result<Option<i64>, Error> {
-        let sql = "SELECT until FROM agent_limits WHERE agent = ?1 AND until > ?2";
-        Ok(self.conn.query_row(sql, params![agent, now()], |r| r.get(0)).optional()?)
+        load_limit(&self.conn, agent)
     }
 
     /// Saves a usage limit. No agent with this name of the limit starts before `until`.
+    #[cfg(test)]
     pub(crate) fn set_agent_limit(&mut self, agent: &str, until: i64) -> Result<(), Error> {
         let tx = self.write()?;
         save_limit(&tx, agent, until)?;
@@ -439,7 +454,7 @@ impl Service {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {SESSION_COLUMNS} LEFT JOIN runs r ON r.id = s.run_id LEFT JOIN schedule_runs c ON c.id = s.schedule_run_id \
              WHERE s.ended_at IS NULL AND COALESCE(r.state, c.state, '') NOT IN ('starting', 'running') \
-             AND COALESCE(s.run_id, s.plan_id, s.task_id, s.schedule_run_id) IS NOT NULL"
+             AND (s.kind = 'chat' OR COALESCE(s.run_id, s.plan_id, s.task_id, s.schedule_run_id) IS NOT NULL)"
         ))?;
         Ok(stmt.query_map([], session_row)?.collect::<Result<_, _>>()?)
     }

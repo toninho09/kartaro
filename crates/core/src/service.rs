@@ -39,6 +39,8 @@ mod service_acp;
 mod service_approval;
 #[path = "service_attachment.rs"]
 mod service_attachment;
+#[path = "service_chat.rs"]
+mod service_chat;
 #[path = "service_code.rs"]
 mod service_code;
 #[path = "service_comment.rs"]
@@ -47,6 +49,8 @@ mod service_comment;
 mod service_digest;
 #[path = "service_event.rs"]
 mod service_event;
+#[path = "service_forge.rs"]
+mod service_forge;
 #[path = "service_memory.rs"]
 mod service_memory;
 #[path = "service_merge.rs"]
@@ -59,6 +63,8 @@ mod service_project;
 mod service_question;
 #[path = "service_queue.rs"]
 mod service_queue;
+#[path = "service_request.rs"]
+mod service_request;
 #[path = "service_revert.rs"]
 mod service_revert;
 #[path = "service_schedule.rs"]
@@ -69,6 +75,7 @@ mod service_session;
 mod service_storage;
 #[path = "service_workflow.rs"]
 mod service_workflow;
+pub(crate) use service_acp::check_message;
 pub use service_acp::{AcpRequest, AcpRequestKind, TalkAnswer, TalkQuestion};
 pub(crate) use service_approval::PlanMerge;
 pub(crate) use service_attachment::guess_mime;
@@ -77,13 +84,16 @@ use service_code::*;
 use service_comment::*;
 pub use service_digest::{Digest, DigestItem};
 use service_event::*;
+pub use service_forge::{ImportedIssue, IssueLink};
 pub use service_memory::{
-    MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, Note, ReviewHistory, ReviewNote, answer_note, review_note,
+    MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE, Note, ReviewHistory, ReviewNote, answer_note,
+    memory_text, review_note,
 };
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
-pub use service_revert::CardRevert;
+pub use service_request::{CardRequest, RequestOf, RequestStart};
+pub use service_revert::{CardRevert, PlanRevert};
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_workflow::limit_text;
 
@@ -182,6 +192,9 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
         Some(r) => Some(check_parent(tx, None, project.id, r)?),
         None => None,
     };
+    if let Some(id) = parent_id {
+        check_subtask_actor(tx, actor, id)?;
+    }
     let number: i64 = tx.query_row(
         "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
         [project.id],
@@ -378,17 +391,19 @@ fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Res
             }
         }
         Status::Doing if task.human => Err(Error::Forbidden(format!("{} is for humans only", task.reference))),
-        Status::Doing if task.waiting => Err(Error::Forbidden(waiting_text(task))),
+        Status::Doing if task.waiting => Err(Error::Forbidden(waiting_text(conn, task))),
         _ => Ok(()),
     }
 }
 
 /// The error text of a waiting task: the open `waits_on` tasks, the open plans (P-85) and the open
 /// subtasks (rule 6, P-30).
-fn waiting_text(task: &Task) -> String {
+fn waiting_text(conn: &Connection, task: &Task) -> String {
     let mut reasons = Vec::new();
-    if !task.waits_on.is_empty() {
-        reasons.push(format!("waits on {}", task.waits_on.join(", ")));
+    let is_open = |r: &&String| !find_task(conn, r).is_ok_and(|t| t.status.is_finished());
+    let open: Vec<&str> = task.waits_on.iter().filter(is_open).map(String::as_str).collect();
+    if !open.is_empty() {
+        reasons.push(format!("waits on {}", open.join(", ")));
     }
     if !task.waits_on_plans.is_empty() {
         reasons.push(format!("waits on {}", task.plans_text()));
@@ -425,6 +440,28 @@ fn check_parent(conn: &Connection, task_id: Option<i64>, project_id: i64, parent
         }
     }
     Ok(parent.id)
+}
+
+/// An agent adds a subtask to a card of another owner only while a review run works on the card (P-98). The
+/// parent then waits for the subtask. As for the verdict, the review run is the permission: the name of an MCP
+/// client is not the name of the agent of the run.
+fn check_subtask_actor(conn: &Connection, actor: &Actor, parent: i64) -> Result<(), Error> {
+    let Actor::Agent(me) = actor else { return Ok(()) };
+    let task = load_task(conn, parent)?;
+    let Some(owner) = task.owner.as_ref().filter(|o| *o != me) else { return Ok(()) };
+    let reviews: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND rule = 'review' AND verdict IS NULL \
+         AND state IN ('starting', 'running'))",
+        [parent],
+        |r| r.get(0),
+    )?;
+    if reviews && task.status == Status::Review {
+        return Ok(());
+    }
+    Err(Error::Forbidden(format!(
+        "{} belongs to {owner}; only its owner or its reviewer can add a subtask",
+        task.reference
+    )))
 }
 
 /// The text of a parent for the task history: the reference or `none`.
@@ -483,7 +520,7 @@ impl Service {
         let mut filter = self.task_filter(Some(project_id), query)?;
         filter.sql = format!(
             "{} AND p.archived = 0 AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL} \
-             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state IN {ACTIVE_RUNS})",
+             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND (r.state IN {ACTIVE_RUNS} OR r.stopping = 1))",
             filter.sql
         );
         let sql = format!(

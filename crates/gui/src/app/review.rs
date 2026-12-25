@@ -105,7 +105,7 @@ impl KartaroApp {
 
     fn review_row(&self, t: &Task, cx: &mut Context<Self>) -> Row {
         let (approve, request) = (t.reference.clone(), t.reference.clone());
-        let branch = self.review_branches.contains_key(&t.id);
+        let label = self.approve_label(&t.project, t.id);
         let request = Button::new(("review-request", t.id as u64))
             .label("Request changes")
             .ghost()
@@ -117,7 +117,7 @@ impl KartaroApp {
             .label("Approve")
             .outline()
             .xsmall()
-            .tooltip(if branch { "Approve and merge… (Shift+A)" } else { "Approve (Shift+A)" })
+            .tooltip(format!("{label} (Shift+A)"))
             .on_click(cx.listener(move |this, _, window, cx| this.approve(&approve, window, cx)));
         Row {
             id: SharedString::from(format!("review-{}", t.id)),

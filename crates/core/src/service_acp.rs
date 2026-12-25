@@ -90,7 +90,18 @@ pub enum TalkAnswer {
     Timeout,
 }
 
-fn check_open(tx: &Transaction, session: i64) -> Result<(), Error> {
+/// Returns an error when the human cannot send `text`.
+pub(crate) fn check_message(text: &str) -> Result<(), Error> {
+    if text.trim().is_empty() {
+        return Err(Error::Invalid("the message cannot be empty".into()));
+    }
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(Error::Invalid("message is larger than 16 KiB".into()));
+    }
+    Ok(())
+}
+
+pub(super) fn check_open(tx: &Transaction, session: i64) -> Result<(), Error> {
     let open: Option<bool> = tx
         .query_row("SELECT acp = 1 AND ended_at IS NULL FROM agent_sessions WHERE id = ?1", [session], |r| r.get(0))
         .optional()?;
@@ -114,11 +125,8 @@ impl Service {
         if matches!(kind, AcpRequestKind::Permission | AcpRequestKind::Question) {
             return Err(Error::Invalid("only the agent asks for a permission or an answer".into()));
         }
-        if kind == AcpRequestKind::Message && text.is_empty() {
-            return Err(Error::Invalid("the message cannot be empty".into()));
-        }
-        if text.len() > MAX_TEXT_BYTES {
-            return Err(Error::Invalid("message is larger than 16 KiB".into()));
+        if kind == AcpRequestKind::Message {
+            check_message(text)?;
         }
         let tx = self.write()?;
         check_open(&tx, session)?;
@@ -173,6 +181,13 @@ impl Service {
         let id = add(&tx, session, AcpRequestKind::Question, &body)?;
         tx.commit()?;
         Ok(id)
+    }
+
+    /// The last question of a conversation. A client that ended its call does not know the number.
+    pub fn last_question(&self, session: i64) -> Result<i64, Error> {
+        let sql = "SELECT MAX(id) FROM acp_requests WHERE session_id = ?1 AND kind = 'question'";
+        let id: Option<i64> = self.conn.query_row(sql, [session], |r| r.get(0))?;
+        id.ok_or_else(|| Error::NotFound("a question in this conversation".into()))
     }
 
     /// The human answers a question of a conversation. Only the first answer counts.
@@ -330,6 +345,7 @@ impl Service {
         let tx = self.write()?;
         tx.execute("UPDATE acp_requests SET state = 'done' WHERE session_id = ?1", [session])?;
         tx.execute("UPDATE agent_sessions SET turn = '' WHERE id = ?1", [session])?;
+        super::service_plan::fail_chat_plan(&tx, session)?;
         record_session(&tx, session)?;
         tx.commit()?;
         Ok(())

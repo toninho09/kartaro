@@ -1,8 +1,10 @@
 //! The view of one ACP conversation (P-80): the messages, the tool calls, the permission requests and
 //! the message field.
 
+use std::ops::Range;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, Window, div, list};
+use gpui::{AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Stateful, Window, div, list};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
@@ -11,8 +13,9 @@ use kartaro_core::acp;
 use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion};
 
 use super::Conversation;
-use super::events::{Item, Part, Tool};
+use super::events::{Item, Part, Tool, summary};
 use crate::app::KartaroApp;
+use crate::app::chats::chat_icon;
 use crate::app::detail::markdown;
 use crate::app::question::{AnswerForm, answered_question};
 use crate::app::terminals::{TerminalState, state_icon};
@@ -48,7 +51,7 @@ impl Render for Conversation {
             .child(div().flex_1().min_h_0().child(body))
             .children(requests)
             .children(questions)
-            .children(self.running().then(|| self.render_input(&input, cx)))
+            .children((self.running() || self.chat()).then(|| self.render_input(&input, cx)))
     }
 }
 
@@ -88,11 +91,49 @@ impl Conversation {
         input
     }
 
+    /// One item. The first item of a group also has the line of the group. The other items of a closed
+    /// group have no height (G-161).
     fn render_item(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let group = self.log.group(ix, self.detail);
+        let open = group.as_ref().is_none_or(|g| self.open_groups.contains(&g.start));
+        let line = group.as_ref().filter(|g| g.start == ix).map(|g| self.render_group(g.clone(), open, cx));
+        if line.is_none() && !open {
+            return div().into_any_element();
+        }
+        let content = open.then(|| self.render_content(ix, cx));
+        let content = content.map(|c| div().w_full().when(group.is_some(), |d| d.pl_5()).child(c));
+        div()
+            .w_full()
+            .px_4()
+            .py_1p5()
+            .child(v_flex().w_full().max_w(px(TEXT_W)).mx_auto().gap_3().children(line).children(content))
+            .into_any_element()
+    }
+
+    /// The line of a group: what the agent did, and an icon while it works.
+    fn render_group(&self, group: Range<usize>, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let items = &self.log.items[group.clone()];
+        let works = matches!(self.state(), TerminalState::Working | TerminalState::Asks)
+            && group.end == self.log.items.len()
+            && items.iter().any(|i| matches!(i, Item::Tool(t) if t.open()));
+        let start = group.start;
+        let toggle = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+            if !this.open_groups.remove(&start) {
+                this.open_groups.insert(start);
+            }
+            this.list.remeasure_items(this.log.work(start).unwrap_or(start..start + 1));
+            cx.notify();
+        });
+        fold(("talk-group", start), open, Lucide::Wrench, summary(items), works.then_some("in_progress"), cx)
+            .on_click(toggle)
+            .into_any_element()
+    }
+
+    fn render_content(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(item) = self.log.items.get(ix) else { return div().into_any_element() };
         let theme = cx.theme();
         let (muted, border, radius) = (theme.muted_foreground, theme.border, theme.radius_lg);
-        let content = match item {
+        match item {
             Item::Question { state, questions, answers } => {
                 let note = match state.as_str() {
                     "declined" => Some("You did not answer."),
@@ -115,11 +156,15 @@ impl Conversation {
                 .child(markdown(("talk-user", ix), text.clone()))
                 .into_any_element(),
             Item::Agent(text) => div().text_sm().child(markdown(("talk-agent", ix), text.clone())).into_any_element(),
-            Item::Thought(text) => {
+            Item::Thought(text) | Item::Context(text) => {
+                let (icon, label) = match item {
+                    Item::Context(_) => (Lucide::BookOpen, "Instructions and memory of the project"),
+                    _ => (Lucide::Brain, "Thinking"),
+                };
                 let open = self.open.contains(&ix);
                 v_flex()
                     .gap_1()
-                    .child(self.fold(ix, open, Lucide::Brain, "Thinking".into(), None, cx))
+                    .child(self.fold_item(ix, open, icon, label.into(), None, cx))
                     .when(open, |d| {
                         d.child(
                             div()
@@ -133,7 +178,7 @@ impl Conversation {
             }
             Item::Tool(tool) => {
                 // A change of a file is important, so its diff shows at once.
-                let diff = tool.parts.iter().any(|p| matches!(p, Part::Diff { .. }));
+                let diff = tool.has_diff();
                 let open = self.open.contains(&ix) != diff;
                 let title = if tool.title.is_empty() { "Tool" } else { &tool.title };
                 v_flex()
@@ -143,7 +188,7 @@ impl Conversation {
                     .px_3()
                     .py_1p5()
                     .gap_1p5()
-                    .child(self.fold(ix, open, Lucide::Wrench, title.to_string(), Some(&tool.status), cx))
+                    .child(self.fold_item(ix, open, Lucide::Wrench, title.to_string(), Some(&tool.status), cx))
                     .when(open, |d| d.child(tool_body(tool, cx)))
                     .into_any_element()
             }
@@ -166,17 +211,11 @@ impl Conversation {
                 .child(Icon::new(IconName::Info).xsmall())
                 .child(div().flex_1().min_w_0().child(text.clone()))
                 .into_any_element(),
-        };
-        div()
-            .w_full()
-            .px_4()
-            .py_1p5()
-            .child(div().w_full().max_w(px(TEXT_W)).mx_auto().child(content))
-            .into_any_element()
+        }
     }
 
-    /// The first line of a part that opens and closes with a click.
-    fn fold(
+    /// The first line of the item `ix`, which opens and closes with a click.
+    fn fold_item(
         &self,
         ix: usize,
         open: bool,
@@ -185,25 +224,14 @@ impl Conversation {
         status: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        h_flex()
-            .id(("talk-fold", ix))
-            .gap_2()
-            .text_xs()
-            .text_color(muted)
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.open.remove(&ix) {
-                    this.open.insert(ix);
-                }
-                this.list.remeasure_items(ix..ix + 1);
-                cx.notify();
-            }))
-            .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).xsmall())
-            .child(Icon::new(icon).xsmall())
-            .child(div().flex_1().min_w_0().truncate().child(title))
-            .children(status.map(|s| status_icon(s, cx)))
-            .into_any_element()
+        let toggle = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+            if !this.open.remove(&ix) {
+                this.open.insert(ix);
+            }
+            this.list.remeasure_items(ix..ix + 1);
+            cx.notify();
+        });
+        fold(("talk-fold", ix), open, icon, title, status, cx).on_click(toggle).into_any_element()
     }
 
     /// The question of the agent, with one button for each option.
@@ -268,6 +296,9 @@ impl Conversation {
         let muted = cx.theme().muted_foreground;
         let queued = self.requests.iter().filter(|r| r.kind == AcpRequestKind::Message).count();
         let mut notes = Vec::new();
+        if !self.running() {
+            notes.push("The conversation ended. A message starts the agent again.".to_string());
+        }
         if queued > 0 {
             notes.push(format!("{queued} waiting for the end of the turn"));
         }
@@ -316,6 +347,27 @@ fn render_form(form: &Entity<AnswerForm>, cx: &App) -> AnyElement {
     div().flex_none().px_4().py_1p5().child(body).into_any_element()
 }
 
+/// A line that opens and closes a part of the conversation.
+fn fold(
+    id: impl Into<ElementId>,
+    open: bool,
+    icon: Lucide,
+    title: String,
+    status: Option<&str>,
+    cx: &App,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .gap_2()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .cursor_pointer()
+        .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).xsmall())
+        .child(Icon::new(icon).xsmall())
+        .child(div().flex_1().min_w_0().truncate().child(title))
+        .children(status.map(|s| status_icon(s, cx)))
+}
+
 fn status_icon(status: &str, cx: &App) -> Icon {
     let (icon, color) = match status {
         "completed" => (Lucide::CircleCheck, theme::hex(theme::GREEN)),
@@ -333,7 +385,7 @@ fn tool_body(tool: &Tool, cx: &App) -> Div {
         div().w_full().font_family(theme.mono_font_family.clone()).text_xs().child(text.to_string()).into_any_element()
     };
     let mut parts = Vec::new();
-    if !tool.input.is_empty() && !tool.parts.iter().any(|p| matches!(p, Part::Diff { .. })) {
+    if !tool.input.is_empty() && !tool.has_diff() {
         parts.push(code(&tool.input));
     }
     for part in &tool.parts {
@@ -364,21 +416,31 @@ impl KartaroApp {
         let t = talk.read(cx);
         let (id, running) = (t.id, t.running());
         let (title, text) = (t.title.clone(), t.state_text());
-        let icon = state_icon(t.state(), ("talk-header-state", id), cx);
+        let (delete, session) = (t.chat() && !running, t.session.id);
+        let icon = match t.chat() {
+            true => chat_icon(t.state(), ("talk-header-state", id), cx),
+            false => state_icon(t.state(), ("talk-header-state", id), cx),
+        };
         h_flex()
             .flex_1()
             .min_w_0()
             .gap_2()
             .child(icon)
-            .child(div().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().min_w_0().truncate().text_xs().text_color(cx.theme().muted_foreground).child(text))
             .child(div().flex_1())
             .child(
                 Button::new(("talk-close", id))
-                    .label(if running { "End conversation" } else { "Close" })
+                    .label(match (running, delete) {
+                        (true, _) => "End conversation",
+                        (false, true) => "Delete…",
+                        (false, false) => "Close",
+                    })
                     .ghost()
                     .small()
-                    .on_click(cx.listener(move |this, _, window, cx| this.close_talk(id, window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if delete { this.ask_delete_chat(session, window, cx) } else { this.close_talk(id, window, cx) }
+                    })),
             )
     }
 }

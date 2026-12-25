@@ -1,6 +1,6 @@
 # Builds the release binary for macOS arm64 (T-13), Linux x86_64 (T-14) and Windows x86_64 (experimental, A-28).
-# A push of a `v*` tag publishes a GitHub Release with the archives, the AppImage, their checksums and the PKGBUILD.
-# A manual run only builds the archives (workflow artifacts).
+# A push of a `v*` tag publishes a GitHub Release with the archives, the AppImage, the Windows installer, their
+# checksums and the PKGBUILD. A manual run only builds the files (workflow artifacts).
 name: release
 
 on:
@@ -56,11 +56,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
             libfontconfig-dev libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev squashfs-tools
 
-      # GPUI 0.3 needs the beta channel (see rust-toolchain.toml).
-      - name: Install Rust beta
+      # GPUI 0.3 needs Rust 1.101 or later (see rust-toolchain.toml).
+      - name: Install Rust stable
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: beta
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       - name: Set up sccache
@@ -110,12 +110,34 @@ jobs:
             cd dist
             7z a -tzip "$package.zip" "$package" >/dev/null
             sha256sum "$package.zip" > "$package.zip.sha256"
+            # The installer (T-22). The runner has Inno Setup 6. Git Bash must not change the `/` options to paths.
+            MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Q "/DVersion=$version" \
+              "/DSource=$(cygpath -w "$PWD/$package")" "/DOutput=$(cygpath -w "$PWD")" \
+              "$(cygpath -w "$PWD/../packaging/windows/kartaro.iss")"
+            sha256sum "kartaro-$version-x86_64-setup.exe" > "kartaro-$version-x86_64-setup.exe.sha256"
             exit
           fi
           cp "$binary" README.md LICENSE-MIT LICENSE-APACHE BUILD-INFO.txt "dist/$package/"
           tar -czf "dist/$package.tar.gz" -C dist "$package"
           cd dist
           shasum -a 256 "$package.tar.gz" > "$package.tar.gz.sha256"
+
+      - name: Install, run and remove with the Windows installer
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: |
+          export MSYS_NO_PATHCONV=1
+          app="$(cygpath "$LOCALAPPDATA")/Programs/Kartaro"
+          dist/kartaro-*-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          "$app/kartaro.exe" --version
+          "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          # The uninstaller continues in a second process.
+          for _ in {1..30}; do
+            [[ -e "$app/kartaro.exe" ]] || exit 0
+            sleep 1
+          done
+          echo "The uninstaller did not remove $app/kartaro.exe."
+          exit 1
 
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -124,6 +146,7 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.exe
             dist/*.AppImage
             dist/*.sha256
             dist/PKGBUILD

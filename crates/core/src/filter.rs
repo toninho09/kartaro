@@ -68,19 +68,20 @@ impl Filter {
         // Each group is true when one of its terms is true.
         let mut groups: Vec<Vec<String>> = Vec::new();
         let mut joins = false;
+        let mut after_sort = false;
         let mut params: Vec<Value> = Vec::new();
         let mut order = None;
         let bad_or = || Error::Invalid("bad filter 'OR': put it between two terms, for example tag:a OR tag:b".into());
-        for (raw, literal) in tokenize(query) {
+        for (raw, literal, minus) in tokenize(query) {
             if raw == OR && !literal {
-                if joins || groups.is_empty() {
+                if joins || after_sort || groups.is_empty() {
                     return Err(bad_or());
                 }
                 joins = true;
                 continue;
             }
             let (negate, token) = match raw.strip_prefix('-') {
-                Some(rest) if !rest.is_empty() => (true, rest.to_string()),
+                Some(rest) if minus && !rest.is_empty() => (true, rest.to_string()),
                 _ => (false, raw),
             };
             if !literal && let Some(value) = token.strip_prefix("sort:") {
@@ -97,6 +98,7 @@ impl Filter {
                         "bad filter '{token}': use sort:updated, sort:created, sort:priority or sort:id"
                     ))
                 })?);
+                after_sort = true;
                 continue;
             }
             let cond = term(&token, literal, &mut params)?;
@@ -107,6 +109,7 @@ impl Filter {
                 None => groups.push(vec![cond]),
             }
             joins = false;
+            after_sort = false;
         }
         if joins {
             return Err(bad_or());
@@ -164,12 +167,16 @@ pub fn groups(query: &str) -> Vec<String> {
     out
 }
 
-/// The terms without their quotes. `true` marks literal text: a term that starts with a quote.
-fn tokenize(query: &str) -> Vec<(String, bool)> {
+/// The terms without their quotes. The first mark is for literal text: a term that starts with a quote. The
+/// second one is for a term with a `-` before it, not in its quotes.
+fn tokenize(query: &str) -> Vec<(String, bool, bool)> {
     terms(query)
         .into_iter()
-        .map(|term| (term.replace('"', ""), term.strip_prefix('-').unwrap_or(&term).starts_with('"')))
-        .filter(|(text, _)| !text.is_empty())
+        .map(|term| {
+            let literal = term.strip_prefix('-').unwrap_or(&term).starts_with('"');
+            (term.replace('"', ""), literal, term.starts_with('-'))
+        })
+        .filter(|(text, ..)| !text.is_empty())
         .collect()
 }
 

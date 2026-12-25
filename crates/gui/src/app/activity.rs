@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
-use kartaro_core::{Status, age, now};
+use kartaro_core::{ActivityItem, Status, age, now};
 
 use super::{KartaroApp, avatar};
 use crate::theme;
@@ -27,7 +27,19 @@ impl KartaroApp {
         if self.activity_open {
             return 0;
         }
-        self.activity.iter().filter(|a| self.config.gui.activity_seen_at.is_none_or(|seen| a.created_at > seen)).count()
+        self.activity.iter().filter(|a| self.is_new_activity(a)).count()
+    }
+
+    /// `true` when the user did not open the bell of the project after this item (G-159).
+    fn is_new_activity(&self, a: &ActivityItem) -> bool {
+        self.config.gui.activity_seen(&a.project).is_none_or(|seen| a.created_at > seen)
+    }
+
+    /// Marks the activity of the project, or of all the projects, as read.
+    fn see_activity(&mut self, cx: &mut Context<Self>) {
+        let key = self.project().map(|p| p.key.clone());
+        self.config.gui.see_activity(key.as_deref(), now());
+        self.save_config(cx);
     }
 
     /// Opens or closes the activity panel. The open and the close mark all items as read, so the
@@ -39,8 +51,7 @@ impl KartaroApp {
         }
         self.activity_open = true;
         self.activity_filter = ActivityFilter::All;
-        self.config.gui.activity_seen_at = Some(now());
-        self.save_config(cx);
+        self.see_activity(cx);
         cx.notify();
     }
 
@@ -48,8 +59,7 @@ impl KartaroApp {
     /// and a click outside the panel call this.
     pub(super) fn close_activity(&mut self, cx: &mut Context<Self>) {
         self.activity_open = false;
-        self.config.gui.activity_seen_at = Some(now());
-        self.save_config(cx);
+        self.see_activity(cx);
         cx.notify();
     }
 
@@ -57,7 +67,6 @@ impl KartaroApp {
     pub(super) fn render_activity_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let now_ts = now();
-        let seen = self.config.gui.activity_seen_at;
         let filter = self.activity_filter;
         let items: Vec<_> = self
             .activity
@@ -77,7 +86,7 @@ impl KartaroApp {
         let accent = theme::hex(theme::ACCENT);
         for (i, item) in items.into_iter().enumerate() {
             let reference = item.reference.clone();
-            let unread = seen.is_none_or(|s| item.created_at > s);
+            let unread = self.is_new_activity(item);
             list = list.child(
                 h_flex()
                     .id(("activity-item", i))

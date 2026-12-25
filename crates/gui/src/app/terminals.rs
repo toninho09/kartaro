@@ -2,6 +2,8 @@
 //! sidebar items with the state of each terminal (G-88), the header and the confirmation at quit.
 
 use std::path::Path;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -25,7 +27,7 @@ use super::detail::RunTarget;
 use super::dialogs::DialogSpec;
 use super::palette::Cmd;
 use super::plan::PlanTab;
-use super::{KartaroApp, tooltip_text};
+use super::{KartaroApp, Scope, tooltip_text};
 use crate::terminal::{self, TerminalEvent, TerminalSession};
 use crate::theme;
 use crate::theme::px;
@@ -52,14 +54,42 @@ pub(super) enum TerminalConfirm {
     Close(u64),
 }
 
+/// A new ID for a terminal or a conversation. A terminal can go to another window (G-158), so all the
+/// windows use one counter.
+pub(super) fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// A terminal or a conversation that needs the human.
+pub(crate) struct Bell {
+    pub id: u64,
+    pub title: String,
+    /// The key of its project.
+    pub home: Option<String>,
+}
+
 impl KartaroApp {
     /// Opens a terminal with the login shell. It starts in the repo folder of the current
     /// project, else in the home folder.
     pub(super) fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let repo = self.project().and_then(|p| self.svc.repo_path(&p.key).or_log("read.repo_path").flatten());
+        let home = self.project().map(|p| p.key.clone());
+        let repo = home.as_ref().and_then(|key| self.svc.repo_path(key).or_log("read.repo_path").flatten());
         let cwd = repo.unwrap_or_else(|| platform::user_home().unwrap_or_else(platform::root_dir));
+        let (folder, folder_home) = (cwd.clone(), home.clone());
+        // The main window has the terminals (G-158).
+        if self.in_main(cx, move |app, window, cx| app.new_terminal_in(&folder, folder_home, window, cx)) {
+            return;
+        }
+        self.new_terminal_in(&cwd, home, window, cx);
+    }
+
+    fn new_terminal_in(&mut self, cwd: &Path, home: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let title = cwd.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Terminal".into());
-        if let Some(id) = self.start_terminal(title, &cwd, None, None, cx) {
+        if let Some(id) = self.start_terminal(title, cwd, None, None, cx) {
+            if let Some(session) = self.terminal(id, cx) {
+                session.update(cx, |s, _| s.home = home);
+            }
             self.show_terminal(id, window, cx);
         }
     }
@@ -75,7 +105,7 @@ impl KartaroApp {
         agent: Option<(String, Option<String>)>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        let id = self.next_terminal;
+        let id = next_id();
         let started = match terminal::start(id, title, cwd, program) {
             Ok(started) => started,
             Err(e) => {
@@ -83,26 +113,30 @@ impl KartaroApp {
                 return None;
             }
         };
-        self.next_terminal += 1;
         let session = cx.new(|cx| {
             let mut session = TerminalSession::new(started, cx);
             if let Some((project, reference)) = agent {
+                session.home = Some(project.clone());
                 session.project = Some(project);
                 session.reference = reference;
             }
             session
         });
-        // A change of state updates the sidebar, "Waiting for me" and the Dock badge (G-88).
-        // The subscription ends with the session.
-        cx.subscribe(&session, |this, _, _: &TerminalEvent, cx| {
+        self.watch_terminal(&session, cx);
+        self.terminals.push(session);
+        self.reload_terminal_tasks(cx);
+        Some(id)
+    }
+
+    /// A change of state updates the sidebar, "Waiting for me" and the Dock badge (G-88).
+    /// The subscription ends with the session or with the window.
+    pub(super) fn watch_terminal(&self, session: &Entity<TerminalSession>, cx: &mut Context<Self>) {
+        cx.subscribe(session, |this, _, _: &TerminalEvent, cx| {
             this.update_menubar(cx);
             this.fail_stopped_plans(cx);
             cx.notify();
         })
         .detach();
-        self.terminals.push(session);
-        self.reload_terminal_tasks(cx);
-        Some(id)
     }
 
     /// Reads the status of the tasks of the terminals of "Run agent" (G-88). `reload_counts`
@@ -137,18 +171,45 @@ impl KartaroApp {
 
     /// The terminals that rang the bell: their ID and name. A terminal whose task asks a
     /// question is not in the list: "Waiting for me" and the badge count the question (G-88).
-    pub(crate) fn bell_terminals(&self, cx: &gpui::App) -> Vec<(u64, String)> {
+    /// The terminals of all the projects that need the human: the ID, the name and the project key.
+    pub(crate) fn bell_terminals(&self, cx: &gpui::App) -> Vec<Bell> {
         self.terminals
             .iter()
             .map(|t| t.read(cx))
             .filter(|s| self.terminal_state(s, cx) == TerminalState::Bell)
-            .map(|s| (s.id, s.title.to_string()))
-            .chain(self.talks.iter().map(|t| t.read(cx)).filter(|t| t.needs_human()).map(|t| (t.id, t.title.clone())))
+            .map(|s| Bell { id: s.id, title: s.title.to_string(), home: s.home.clone() })
+            .chain(self.talks.iter().map(|t| t.read(cx)).filter(|t| t.needs_human()).map(|t| Bell {
+                id: t.id,
+                title: t.title.clone(),
+                home: t.project.clone(),
+            }))
             .collect()
+    }
+
+    /// `true` when the sidebar and "Waiting for me" list a terminal of the project `home` (G-159).
+    fn lists_terminal(&self, home: Option<&str>) -> bool {
+        self.project().is_none_or(|p| Some(p.key.as_str()) == home)
+    }
+
+    /// Goes to the project of the terminal `id`, when the window shows a different project (G-159).
+    fn show_home(&mut self, id: u64, cx: &mut Context<Self>) {
+        let home = match (self.terminal(id, cx), self.talk(id, cx)) {
+            (Some(session), _) => session.read(cx).home.clone(),
+            (_, Some(talk)) => talk.read(cx).project.clone(),
+            _ => return,
+        };
+        if self.lists_terminal(home.as_deref()) {
+            return;
+        }
+        match self.projects.iter().find(|p| Some(&p.key) == home.as_ref()).map(|p| p.id) {
+            Some(id) => self.open_view(Scope::Project(id), cx),
+            None => self.open_all_projects(cx),
+        }
     }
 
     /// Shows the terminal `id` in the main area and gives it the focus.
     pub(crate) fn show_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_home(id, cx);
         if let Some(talk) = self.talk(id, cx) {
             return self.show_talk(&talk, window, cx);
         }
@@ -173,13 +234,19 @@ impl KartaroApp {
         self.plans_view = None;
         self.leave_schedules();
         self.leave_costs();
+        self.leave_chats();
         self.close_plan_page(cx);
         self.sync_terminal_visible(cx);
     }
 
+    /// The terminal or the conversation in the main area, also on the page of a plan or on "Conversations".
+    pub(super) fn main_terminal(&self, cx: &gpui::App) -> Option<u64> {
+        self.terminal_open.or(self.plan_terminal(cx)).or(self.chat_talk(cx))
+    }
+
     /// Sets `visible` of each terminal: the main area or the task dialog shows it (G-88, G-90).
     pub(super) fn sync_terminal_visible(&mut self, cx: &mut Context<Self>) {
-        let (main, dialog) = (self.terminal_open.or(self.plan_terminal(cx)), self.dialog_terminal(cx));
+        let (main, dialog) = (self.main_terminal(cx), self.dialog_terminal(cx));
         self.sync_talks_visible(main, dialog, cx);
         for t in &self.terminals {
             t.update(cx, |s, cx| {
@@ -353,11 +420,11 @@ impl KartaroApp {
             }
             let _ = tx.send_blocking(());
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             if done.recv().await.is_err() {
                 return;
             }
-            let _ = this.update(cx, |this, cx| {
+            super::windows::update_main(cx, |this, cx| {
                 plan_wait_ends(&mut this.plan_finishing, id);
                 this.fail_stopped_plans(cx);
                 cx.notify();
@@ -366,11 +433,13 @@ impl KartaroApp {
         .detach();
     }
 
-    /// cmd-q and "Quit Kartaro": with running terminals, ask first (G-87).
-    pub(crate) fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.running_terminals(cx) == 0 {
-            return cx.quit();
-        }
+    /// `true` when a terminal runs (G-87) or a text is not saved (G-171).
+    pub(super) fn asks_before_quit(&self, cx: &gpui::App) -> bool {
+        self.running_terminals(cx) > 0 || self.any_unsaved_text(cx)
+    }
+
+    /// The question of `windows::quit`.
+    pub(super) fn ask_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_terminal_confirm(TerminalConfirm::Quit, window, cx);
     }
 
@@ -380,57 +449,42 @@ impl KartaroApp {
         self.terminals.drain(..).filter_map(|t| t.update(cx, |s, _| s.shutdown())).collect()
     }
 
+    /// The question opens over the open dialog, so a text in edit stays after "Cancel".
     fn open_terminal_confirm(&mut self, action: TerminalConfirm, window: &mut Window, cx: &mut Context<Self>) {
-        self.terminal_confirm = Some(action);
-        let spec = DialogSpec {
-            width: DIALOG_W,
-            title: |_, _, _| div().child("Confirm").into_any_element(),
-            body: |app, _, cx| app.render_terminal_confirm(cx),
-            footer: None,
-        };
-        self.open_dialog(spec, window, cx);
-    }
-
-    fn render_terminal_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(action) = self.terminal_confirm else { return div().into_any_element() };
+        // cmd-q again while the question is open.
+        if self.quit_asked.upgrade().is_some() && matches!(action, TerminalConfirm::Quit) {
+            return;
+        }
         let (heading, note, button) = match action {
             TerminalConfirm::Quit => {
-                let n = self.running_terminals(cx);
-                let count =
-                    if n == 1 { "1 terminal is running".to_string() } else { format!("{n} terminals are running") };
-                ("Quit Kartaro?", format!("{count}. Their processes stop."), "Quit")
+                let mut notes = Vec::new();
+                match self.running_terminals(cx) {
+                    0 => {}
+                    1 => notes.push("1 terminal is running. Its process stops.".to_string()),
+                    n => notes.push(format!("{n} terminals are running. Their processes stop.")),
+                }
+                if self.any_unsaved_text(cx) {
+                    notes.push("Kartaro has text that is not saved.".into());
+                }
+                ("Quit Kartaro?", notes.join(" "), "Quit")
             }
             TerminalConfirm::Close(_) => {
                 ("Close the terminal?", "Its process is running. The process stops.".to_string(), "Close")
             }
         };
-        v_flex()
-            .gap_4()
-            .py_2()
-            .child(div().text_base().font_weight(FontWeight::MEDIUM).child(heading))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(note))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        Button::new("terminal-cancel")
-                            .label("Cancel")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
-                    )
-                    .child(Button::new("terminal-confirm").label(button).danger().small().on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            window.close_dialog(cx);
-                            match action {
-                                TerminalConfirm::Quit => cx.quit(),
-                                TerminalConfirm::Close(id) => this.remove_terminal(id, window, cx),
-                            }
-                        },
-                    ))),
-            )
-            .into_any_element()
+        // The dialog owns the closure, so the mark ends with the dialog.
+        let open = Rc::new(());
+        if matches!(action, TerminalConfirm::Quit) {
+            self.quit_asked = Rc::downgrade(&open);
+        }
+        let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let _open = open;
+            match action {
+                TerminalConfirm::Quit => cx.quit(),
+                TerminalConfirm::Close(id) => this.remove_terminal(id, window, cx),
+            }
+        };
+        self.ask_delete(heading, note, button, run, window, cx);
     }
 
     pub(super) fn open_rename_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -498,9 +552,12 @@ impl KartaroApp {
         let mut items = Vec::new();
         for session in &self.terminals {
             let s = session.read(cx);
+            if !self.lists_terminal(s.home.as_deref()) {
+                continue;
+            }
             let (id, title) = (s.id, s.title.to_string());
             let state = self.terminal_state(s, cx);
-            let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
+            let open = self.main_terminal(cx) == Some(id);
             let unseen = s.unseen() && !open && s.running();
             let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r));
             let tooltip = self.terminal_tooltip(s, state);
@@ -512,8 +569,10 @@ impl KartaroApp {
                     theme::status_icon(*status, cx).xsmall()
                 }
             });
-            // The terminal of an agent shows the mark of its project (G-91).
-            let project = s.project.as_ref().and_then(|k| self.projects.iter().find(|p| &p.key == k));
+            // The terminal shows the mark of its project (G-91).
+            // In a project, all the terminals are of that project (G-159).
+            let own = s.home.as_ref().filter(|_| self.current.is_none());
+            let project = own.and_then(|k| self.projects.iter().find(|p| &p.key == k));
             let project_mark = project.map(|p| {
                 div()
                     .id(("terminal-project", id))
@@ -544,10 +603,14 @@ impl KartaroApp {
         }
         for talk in &self.talks {
             let t = talk.read(cx);
+            // The conversations with no card are on their own page (G-160).
+            if t.chat() || !self.lists_terminal(t.project.as_deref()) {
+                continue;
+            }
             let (id, state) = (t.id, t.state());
             let (title, tip) = (t.title.clone(), t.state_text());
-            let project = t.project.clone();
-            let open = self.terminal_open.or(self.plan_terminal(cx)) == Some(id);
+            let project = t.project.clone().filter(|_| self.current.is_none());
+            let open = self.main_terminal(cx) == Some(id);
             let mark = state_icon(state, ("talk-state", id), cx);
             let project = project.and_then(|k| self.projects.iter().find(|p| p.key == k));
             let project_mark = project.map(|p| super::sidebar::project_mark(p, 16.));
@@ -584,7 +647,8 @@ impl KartaroApp {
         let (muted, border, card) = (theme.muted_foreground, theme.border, theme.background);
         self.bell_terminals(cx)
             .into_iter()
-            .map(|(id, title)| {
+            .filter(|b| self.lists_terminal(b.home.as_deref()))
+            .map(|Bell { id, title, .. }| {
                 h_flex()
                     .id(("bell-terminal", id))
                     .w_full()

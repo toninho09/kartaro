@@ -4,6 +4,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};
 
 use crate::Error;
+use crate::journal::OrLog;
 
 /// Each entry is one migration. The index + 1 is the `user_version` after it runs.
 /// Append new migrations. Do not edit old ones.
@@ -609,6 +610,70 @@ CREATE TABLE plan_deps (
 );
 CREATE INDEX plan_deps_waits_on ON plan_deps(waits_on_id);
 "#,
+    // 53: the conversations of a project with no card (P-89). The row of `kind = 'chat'` has no owner.
+    r#"
+ALTER TABLE agent_sessions ADD COLUMN title TEXT NOT NULL DEFAULT '';
+"#,
+    // 54: the git server of a project (P-90), the issues of the cards (P-91) and the pull requests (P-92).
+    // A row of `requests` has a card or a plan. `problems` has the open problems, and `handled` the ones
+    // that an agent got. `synced` = the local target has the merge.
+    r#"
+ALTER TABLE projects ADD COLUMN forge TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE issue_links (
+    task_id    INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    host       TEXT NOT NULL,
+    path       TEXT NOT NULL COLLATE NOCASE,
+    number     INTEGER NOT NULL,
+    url        TEXT NOT NULL,
+    UNIQUE (project_id, host, path, number)
+);
+CREATE TABLE requests (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id    INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    task_id       INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    plan_id       INTEGER REFERENCES plans(id) ON DELETE CASCADE,
+    host          TEXT NOT NULL,
+    path          TEXT NOT NULL,
+    number        INTEGER NOT NULL,
+    url           TEXT NOT NULL,
+    branch        TEXT NOT NULL,
+    remote        TEXT NOT NULL,
+    remote_branch TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    pushed        TEXT NOT NULL,
+    squash        INTEGER NOT NULL,
+    state         TEXT NOT NULL DEFAULT 'open',
+    ci            TEXT NOT NULL DEFAULT 'unknown',
+    review        TEXT NOT NULL DEFAULT 'unknown',
+    conflict      INTEGER NOT NULL DEFAULT 0,
+    problems      TEXT NOT NULL DEFAULT '',
+    handled       TEXT NOT NULL DEFAULT '',
+    synced        INTEGER NOT NULL DEFAULT 0,
+    error         TEXT NOT NULL DEFAULT '',
+    fails         INTEGER NOT NULL DEFAULT 0,
+    next_check_at INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,
+    CHECK ((task_id IS NULL) <> (plan_id IS NULL))
+);
+CREATE INDEX requests_task ON requests(task_id, id);
+CREATE INDEX requests_plan ON requests(plan_id, id);
+ALTER TABLE merges ADD COLUMN on_server INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 55: a stopped run keeps its slot until its process ends (P-97).
+    r#"
+ALTER TABLE runs ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX runs_stopping ON runs(task_id) WHERE stopping = 1;
+"#,
+    // 56: a stopped agent of a schedule keeps its slot until its process ends (P-101).
+    "ALTER TABLE schedule_runs ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0;",
+    // 57: the conversation of a project that started the plan (P-105). NULL: the human started it.
+    // `chat_news` = 1: the agent of the conversation does not know the decision of the human yet.
+    r#"
+ALTER TABLE plans ADD COLUMN chat_id INTEGER REFERENCES agent_sessions(id) ON DELETE SET NULL;
+ALTER TABLE plans ADD COLUMN chat_news INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX plans_chat ON plans(chat_id) WHERE chat_id IS NOT NULL;
+"#,
 ];
 
 /// The version of the schema that this program writes.
@@ -646,6 +711,10 @@ pub fn gui_socket_path() -> PathBuf {
 pub fn open(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::Invalid(format!("cannot create {}: {e}", dir.display())))?;
+        // Only the data folder: `path` can be in a folder that the user shares.
+        if dir == home_dir() {
+            crate::platform::make_private(dir).or_log("home.private");
+        }
     }
     let mut conn = Connection::open(path)?;
     configure(&conn)?;

@@ -24,6 +24,8 @@ pub(super) struct Alerts {
     budgets: Seen<String>,
     limits: Seen<String>,
     conflicts: Seen<(String, String)>,
+    /// The ID of a pull request and its problems (P-93).
+    pub(super) requests: Seen<(i64, String)>,
     idle: Idle,
 }
 
@@ -99,7 +101,8 @@ fn pairs(conflicts: &Conflicts, name: impl Fn(i64) -> Option<String>) -> HashMap
 
 impl KartaroApp {
     pub(super) fn notify_if(&self, kind: NotificationKind, title: String, body: String) {
-        if self.config.gui.notifies(kind) {
+        // The main window sends the notifications of the process (G-158).
+        if !self.is_extra() && self.config.gui.notifies(kind) {
             notify::send(title, body);
         }
     }
@@ -107,6 +110,9 @@ impl KartaroApp {
     /// Tells about the plans that are complete, the budgets of the day and the projects with no work.
     /// Each reload calls it, also after a write of the user.
     pub(super) fn check_alerts(&mut self) {
+        if self.is_extra() {
+            return;
+        }
         if let Some(plans) = self.svc.finished_plans().or_log("read.finished_plans") {
             let new = self.alerts.plans.update(plans.iter().map(|p| p.id));
             for p in plans.into_iter().filter(|p| new.contains(&p.id) && !p.archived) {
@@ -126,7 +132,7 @@ impl KartaroApp {
 
     /// Looks at the projects with no work when `IDLE_SECS` end between two changes of the database.
     pub(super) fn poll_idle(&mut self) {
-        if self.alerts.idle.due(now()) {
+        if !self.is_extra() && self.alerts.idle.due(now()) {
             self.check_idle();
         }
     }
@@ -155,7 +161,7 @@ impl KartaroApp {
     pub(super) fn warn_limits(&mut self, runs: &[Run]) {
         let limited = runs.iter().filter(|r| r.state == RunState::Queued && r.resume_at.is_some_and(|at| at > now()));
         for text in self.alerts.limits.update(limited.map(|r| r.reason.clone())) {
-            self.notify_if(NotificationKind::UsageLimit, "An agent waits for its usage limit".into(), text);
+            self.notify_if(NotificationKind::UsageLimit, "An agent is at its usage limit".into(), text);
         }
     }
 

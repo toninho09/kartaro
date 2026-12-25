@@ -12,7 +12,7 @@ use kartaro_core::config::{self, AgentCommands, AgentDefaults, AgentOption, RunM
 use kartaro_core::connect::{self, ConnectState, ConnectTarget};
 use kartaro_core::{AgentChoice, Status};
 
-use super::{choice, hint, page, rows, setting_row, settings_group};
+use super::{choice, differs, hint, page, rows, setting_row, settings_group};
 use crate::app::{AgentMenu, AgentPicked, AgentPicker, KartaroApp, list_value};
 use crate::theme;
 use crate::theme::px;
@@ -190,35 +190,34 @@ impl KartaroApp {
                     }),
                 )
             });
-            commands =
-                commands.child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(div().w(px(NAME_W)).flex_none().child(show))
-                        .child(div().flex_1().min_w_0().child(Input::new(terminal)))
-                        .child(div().flex_1().min_w_0().child(Input::new(acp)))
-                        .child(div().flex_1().min_w_0().child(Input::new(headless)))
-                        .child(div().w(px(SKIP_W)).flex_none().children(skip))
-                        .child(
-                            h_flex()
-                                .w(buttons_w)
-                                .flex_none()
-                                .gap_1()
-                                .child(
-                                    Button::new(("save-agent-command", i)).label("Save").outline().small().on_click(
-                                        cx.listener(move |this, _, _, cx| this.save_agent_command(i, &bin, cx)),
-                                    ),
-                                )
-                                .when(i >= known, |row| {
-                                    row.child(
-                                        Button::new("remove-custom-agent").label("Remove").ghost().small().on_click(
-                                            cx.listener(|this, _, window, cx| this.remove_custom_agent(window, cx)),
-                                        ),
-                                    )
-                                }),
-                        ),
-                );
+            commands = commands.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().w(px(NAME_W)).flex_none().child(show))
+                    .child(div().flex_1().min_w_0().child(Input::new(terminal)))
+                    .child(div().flex_1().min_w_0().child(Input::new(acp)))
+                    .child(div().flex_1().min_w_0().child(Input::new(headless)))
+                    .child(div().w(px(SKIP_W)).flex_none().children(skip))
+                    .child(
+                        h_flex()
+                            .w(buttons_w)
+                            .flex_none()
+                            .gap_1()
+                            .child(
+                                Button::new(("save-agent-command", i))
+                                    .label("Save")
+                                    .outline()
+                                    .small()
+                                    .on_click(cx.listener(move |this, _, _, cx| this.save_agent_command(i, &bin, cx))),
+                            )
+                            .when(i >= known, |row| {
+                                row.child(Button::new("remove-custom-agent").label("Remove").ghost().small().on_click(
+                                    cx.listener(|this, _, window, cx| this.ask_remove_custom_agent(window, cx)),
+                                ))
+                            }),
+                    ),
+            );
         }
         let custom = h_flex().gap_2().child(div().w(px(200.)).child(Input::new(&self.custom_agent_input))).child(
             Button::new("save-custom-agent")
@@ -509,6 +508,36 @@ impl KartaroApp {
         }
     }
 
+    /// Loads the command fields again after a change of the agent `changed`. The other agents keep the text
+    /// that the user did not save.
+    pub(super) fn refresh_commands_of(&mut self, changed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let fields = |c: &CommandInputs| [c.terminal.clone(), c.acp.clone(), c.headless.clone()];
+        let old: Vec<_> =
+            self.command_inputs.iter().filter(|c| c.bin != changed).map(|c| (c.bin.clone(), fields(c))).collect();
+        self.refresh_command_inputs(window, cx);
+        for c in &self.command_inputs {
+            let Some((_, old)) = old.iter().find(|(bin, _)| *bin == c.bin) else { continue };
+            for (new, old) in fields(c).iter().zip(old) {
+                let text = old.read(cx).value();
+                new.update(cx, |s, cx| s.set_value(text, window, cx));
+            }
+        }
+    }
+
+    /// `true` when a text of the page Agents is not saved.
+    pub(super) fn agents_have_changes(&self, cx: &gpui::App) -> bool {
+        let custom = &self.config.custom_agent;
+        let models = self.config.agent_defaults.get(custom).map(|d| d.models.clone()).unwrap_or_default();
+        let none = AgentCommands::default();
+        let commands = self.command_inputs.iter().any(|c| {
+            let saved = self.config.agent_commands.get(&c.bin).unwrap_or(&none);
+            differs(&c.terminal, &saved.terminal, cx)
+                || differs(&c.acp, &saved.acp, cx)
+                || differs(&c.headless, &saved.headless, cx)
+        });
+        commands || differs(&self.custom_agent_input, custom, cx) || list_value(&self.custom_models_input, cx) != models
+    }
+
     /// Loads the "Run agent" command fields: one pair for each agent CLI (G-86).
     pub(in crate::app) fn refresh_command_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = |bin: &str, mode: RunMode, window: &mut Window, cx: &mut Context<Self>| {
@@ -566,15 +595,22 @@ impl KartaroApp {
     fn save_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.config.custom_agent = self.custom_agent_input.read(cx).value().trim().to_string();
         self.save_config(cx);
-        self.refresh_command_inputs(window, cx);
+        self.refresh_commands_of("", window, cx);
         self.notice("Saved the custom agent", cx);
+    }
+
+    fn ask_remove_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let heading = format!("Remove the agent \u{201c}{}\u{201d}?", self.config.custom_agent);
+        let note = "Its commands go away. You cannot undo this.";
+        self.ask_delete(heading, note, "Remove", Self::remove_custom_agent, window, cx);
     }
 
     /// Removes the custom agent and its command fields (G-97).
     fn remove_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let bin = self.config.custom_agent.clone();
         self.config.remove_custom_agent();
         self.save_config(cx);
-        self.refresh_command_inputs(window, cx);
+        self.refresh_commands_of(&bin, window, cx);
         self.notice("Removed the custom agent", cx);
     }
 

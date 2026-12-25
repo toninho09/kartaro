@@ -124,6 +124,7 @@ impl Service {
         }
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
+        service_merge::need_local(&tx, task.project_id)?;
         service_merge::check_merge(&tx, &task)?;
         if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
             return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));
@@ -175,6 +176,16 @@ impl Service {
         Ok(())
     }
 
+    /// Deletes the approval when it is not valid anymore, so that its mark does not stop the project.
+    pub(crate) fn forget_merge(&mut self, id: i64) -> Result<(), Error> {
+        let tx = self.write()?;
+        if load_queue(&tx, "q.id = ?1", id)?.is_empty() {
+            tx.execute("DELETE FROM merge_queue WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Sends the card back to `todo`, because its code does not fit the target. `why` is for the history and
     /// `comment` for the agent. Nothing changes when the approval is not valid anymore.
     pub(crate) fn return_merge(&mut self, id: i64, why: &str, comment: &str) -> Result<(), Error> {
@@ -184,7 +195,9 @@ impl Service {
         let branch = branch.get(&q.task_id).map(|b| b.branch.as_str()).unwrap_or_default();
         let actor = q.actor();
         record_change(&tx, q.task_id, "merge", branch, &format!("{MERGE_FAILED}{why}"), &actor, now())?;
-        let up = TaskUpdate { comment: Some(comment.into()), ..Default::default() };
+        // A long list of files must not stop the return: the queue tries again without an end.
+        let comment = service_forge::start(comment, MAX_TEXT_BYTES).to_string();
+        let up = TaskUpdate { comment: Some(comment), ..Default::default() };
         let task = update_task_tx(&tx, &actor, &q.reference, up)?;
         // After an automatic approval, the return is not a move by the human. Else the limits of the card
         // start again each time, and a check that always fails has no end (P-84).

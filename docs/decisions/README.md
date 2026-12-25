@@ -104,8 +104,25 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-84 | 2026-12-23 | Accepted | The autonomy of a project: off, assisted or automatic. In an automatic project, the approval of the reviewer merges the card. |
 | P-85 | 2026-12-23 | Accepted | A plan can wait for other plans. Its cards start after those plans finish and their code is merged. |
 | P-86 | 2026-12-23 | Accepted | Copilot CLI (`copilot`) and Junie (`junie`) in "Run agent", "Connect", the workflow, the plans and the conversations. |
-| P-87 | 2026-12-23 | Accepted | A card whose merge also has other cards of its plan cannot revert. |
+| P-87 | 2026-12-23 | Changed | A card whose merge also has other cards of its plan cannot revert. |
 | P-88 | 2026-12-23 | Accepted | ACP is on by default. An agent with no ACP program, or with a profile, opens in a terminal. |
+| P-89 | 2026-12-24 | Accepted | Conversations with an agent in a project, with no card. |
+| P-90 | 2026-12-24 | Accepted | GitHub and GitLab, also on the server of a company, through `gh` and `glab`. Kartaro saves no token. |
+| P-91 | 2026-12-24 | Accepted | The human imports issues as cards in Backlog. No synchronization. |
+| P-92 | 2026-12-24 | Accepted | A project can merge with a pull request or a merge request. Only the human pushes. |
+| P-93 | 2026-12-24 | Accepted | Kartaro follows the request. The project selects if a problem goes to the agent by itself. |
+| P-94 | 2026-12-24 | Accepted | A human can revert all the merges of a plan with one agent, with one commit. All its cards go to `backlog`. |
+| P-95 | 2026-12-24 | Accepted | A reserve agent does the work of an agent that is at its usage limit. |
+| P-96 | 2026-12-24 | Accepted | A delete stops the agent of the card. |
+| P-97 | 2026-12-24 | Accepted | A stopped agent keeps its slot until it ends. |
+| P-98 | 2026-12-24 | Accepted | Only the owner and the reviewer add a subtask to a card. |
+| P-99 | 2026-12-24 | Accepted | An answered run keeps its slot in a shared folder. |
+| P-100 | 2026-12-24 | Accepted | A new card does not start on the old work of another card. |
+| P-101 | 2026-12-25 | Accepted | A stopped agent of a schedule keeps its slot until it ends. |
+| P-102 | 2026-12-25 | Accepted | A merge on the server without the last local commits tells it. |
+| P-103 | 2026-12-25 | Accepted | The merge of the request of a plan closes its cards "Fix …". |
+| P-104 | 2026-12-25 | Accepted | The workflow waits for the open terminal of the author. |
+| P-105 | 2026-12-25 | Accepted | The agent of a conversation can start a plan. The changes go to the conversation. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -144,6 +161,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-36 | 2026-12-23 | Accepted | `ask_in_chat` and `wait_for_chat_answer` show only in the MCP server of a conversation. |
 | M-37 | 2026-12-24 | Accepted | The default prompts show the call of `get_task` and the moves of the card with the settings of the project (exception to M-31). |
 | M-38 | 2026-12-24 | Accepted | `task` is an alias of `id` in the MCP tools of a card. |
+| M-39 | 2026-12-24 | Accepted | The number of a question in a conversation is optional. |
+| M-40 | 2026-12-25 | Accepted | `start_plan` opens a plan in a conversation of a project. Each operation has one tool. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -175,6 +194,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-29 | 2026-12-22 | Accepted | The service log is a text file with levels, without the text of the cards. |
 | A-30 | 2026-12-22 | Accepted | An error of one part of the dispatcher does not stop the other parts. |
 | A-31 | 2026-12-22 | Accepted | The large source files are in smaller modules. |
+| A-32 | 2026-12-24 | Accepted | Kartaro protects the files of the user from the git config and from its own processes. |
+| A-33 | 2026-12-25 | Accepted | Only the user can open the data folder. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -329,6 +350,22 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-154 | 2026-12-23 | Accepted | The user selects the notifications by status and by kind; seven new kinds. |
 | G-155 | 2026-12-23 | Accepted | The guide "Getting started": agent, project and first plan. Only a new user sees it by itself. |
 | G-156 | 2026-12-23 | Accepted | "Run agent" shows only the connected agents until the user selects others. |
+| G-157 | 2026-12-24 | Accepted | The header button is "Plan with agent". Its arrow has "New card". Changes G-143. |
+| G-158 | 2026-12-24 | Accepted | More than one board window in one process. The main window owns the terminals, the plans and the notifications. |
+| G-159 | 2026-12-24 | Accepted | The window shows one project. A switcher at the top of the sidebar changes it, and "All projects" shows the views of all the projects. |
+| G-160 | 2026-12-24 | Accepted | The page "Conversations" of a project. These conversations are not in TERMINALS. |
+| G-161 | 2026-12-24 | Accepted | One line for the work of the agent in a conversation. Settings can show the file changes or all the details. |
+| G-162 | 2026-12-24 | Accepted | Each delete asks in a dialog. The question opens over the open dialog. |
+| G-163 | 2026-12-24 | Accepted | The page "Git server" of the project settings. |
+| G-164 | 2026-12-24 | Accepted | The dialog of a pull request and its mark on the card. |
+| G-165 | 2026-12-24 | Accepted | The dialog "Import issues". |
+| G-166 | 2026-12-24 | Accepted | The page of a plan that can revert has "Revert plan…", with the dialog of the card revert. |
+| G-167 | 2026-12-24 | Accepted | The field "Reserve agent" in the limits of the workflow. |
+| G-168 | 2026-12-24 | Accepted | The dialogs do not lose a text. |
+| G-169 | 2026-12-24 | Accepted | A late answer tells the human. |
+| G-170 | 2026-12-24 | Accepted | The merge, pull request and revert dialogs ask before they drop a text. |
+| G-171 | 2026-12-25 | Accepted | A window, the app and Settings ask before they drop a text. |
+| G-172 | 2026-12-25 | Accepted | A conversation shows its open plan. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -349,3 +386,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-18 | 2026-12-22 | Accepted | Screenshots on Linux with the pixels of the X server. |
 | T-19 | 2026-12-22 | Accepted | Small docs by area and a context budget for the agents. |
 | T-20 | 2026-12-23 | Accepted | `make docs-shots ONLY=` makes only the named screenshots. |
+| T-21 | 2026-12-24 | Accepted | The landing page is static files in `landingpage/`, with no build. |
+| T-22 | 2026-12-24 | Accepted | The Windows installer uses Inno Setup and installs for one user. |
+| T-23 | 2026-12-24 | Accepted | The landing page uses the demo of the visitor, and has a command palette. |
+| T-24 | 2026-12-24 | Accepted | `make docs-shots` updates the images of the landing page. |
+| T-25 | 2026-12-25 | Accepted | Toolchain `stable` (Rust 1.101 or later). |

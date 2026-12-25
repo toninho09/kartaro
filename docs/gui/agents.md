@@ -10,7 +10,7 @@ The page Workflow of the settings has these parts (G-105, `settings/workflow.rs`
 - **Diagram** (G-106): the columns Todo, Doing, Review and Done. Each agent is in the column that starts it: "Author" (new card) and "Changes" (back from Review) in Todo, "Reviewer" in Review. Doing shows the number of authors that work, "Reviewer" shows its own number. The arrows are the moves of a card: an accent arrow needs no human. The way back tells who can ask for changes: you, or also the reviewer when "Review rounds" is 1 or more and "Reviewer" and "Changes" are on. A stage that is on has the accent color. A stage that is off is dashed. A click selects a stage.
 - **Options of the selected stage**: the switch, the agent fields (P-44, with "Default agent"), "Opens in" (default, terminal, conversation or headless, P-80) and the prompt, a field with more than one line. "Author" also has the switch "Same agent for the cards of a plan" (P-72, off by default). "Reviewer" also has the switch "Approve automatically" (P-84); the arrow from Review to Done then has the accent color. "Changes" also has the switch "Continue the conversation" at the top (P-61, on by default). When it is on, the agent fields of "Changes" do not show, and the diagram shows "Same as Author" (P-63). When cards are ready, the switch asks before it starts agents. A headless stage shows a note about permissions with a link to the Agents page. When the agent is Claude Code with no headless command of the user, "Permit" saves the command of P-75 for all the projects. The note does not show when the command of the agent skips the permissions (P-79).
 - **Agents by card** (P-41): the rows that select an agent and its options by tag and priority, with the number of cards in Todo. The arrows change the order. "Add" or `Enter` saves the new row.
-- **Limits**: the concurrency as three cards, and the numbers with "−" and "+". Each click saves.
+- **Limits**: the concurrency as three cards, the numbers with "−" and "+", and the agent fields "Reserve agent" (P-95, G-167, "None: wait for the reset" by default). Each click saves.
 - A project with no linked folder shows "Link repository folder…" at the top.
 
 The board starts the agents of the workflow while it is open (`crates/gui/src/app/workflow.rs`). The work is in a background thread with its own database connection. It looks for changes each second, and does a full step at least each 5 seconds. A terminal rule opens a terminal under TERMINALS. It does not open a dialog and does not take the focus.
@@ -23,10 +23,10 @@ A card has a comparison icon when its branch changes the same files as another c
 
 ## Terminals
 
-The sidebar section TERMINALS has one item for each open terminal and "New terminal" (G-87).
+The sidebar section TERMINALS has one item for each open terminal of the project and "New terminal" (G-87). A terminal belongs to the project where it started, also a shell. "All projects" lists all the terminals, with the mark of their projects (G-159). The terminals of the other projects continue to run, and a bell counts in the project switcher.
 
 - "New terminal" starts the login shell of the user. The folder is the linked repo folder of the current project, else the home folder. The name is the name of the folder.
-- A click on an item shows the terminal in the main area, in the place of the board. The header shows the state icon, the name, the state (see below) and "Close". A click on a project or a view shows the board again. The process continues when the terminal is not visible.
+- A click on an item shows the terminal in the main area, in the place of the board. The header shows the state icon, the name, the state (see below) and "Close". A click on a page or a view takes its place. When you open a terminal of another project, for example from the palette, the window goes to that project. The process continues when the terminal is not visible.
 - The terminal gets all keys except the cmd shortcuts of the app. Enter, escape, tab and shift-tab go to the program (completion in the shell), not to the dialog or the focus of the window. cmd-c copies the selection and cmd-v pastes.
 - Shift+Enter and Ctrl+Enter break the line in an agent CLI (`\n`, G-139). In a shell they run the command, as Enter.
 - When the process ends, the item shows `exited` and the terminal stays open with its text. "Close" removes it.
@@ -54,16 +54,34 @@ The sidebar section TERMINALS has one item for each open terminal and "New termi
 
 `crates/gui/src/app/conversation/`: `mod.rs` has the state, `view.rs` the elements, `events.rs` reads the file of events. The rules are in [workflow.md](../business-rules/workflow.md#conversations-acp).
 
-- A conversation has an item in TERMINALS and a tab in the task dialog, as a terminal has. On the page of a plan it takes the place of the terminal.
-- It shows your messages, the text of the agent, its thoughts (closed), its tools, its steps and its errors. A click on a tool opens its input and output. A changed file shows its diff at once.
+- A conversation has an item in TERMINALS and a tab in the task dialog, as a terminal has. On the page of a plan it takes the place of the terminal. A conversation of a project is only on its page (G-160).
+- It shows your messages, the text of the agent, its work, its steps and its errors. `[gui] talk_detail` in Settings → Appearance selects how the work shows (G-161):
+  - **Summary** (the default): the tools, the changed files and the thoughts between two messages are one line, for example `Read 5 files · Ran 2 commands · Changed 1 file`. A click opens the details below the line. The line has an icon while a tool works.
+  - **Summary and file changes**: the same line, but each changed file shows its diff.
+  - **All details**: each tool, each changed file with its diff, and each thought (closed). A click on a tool opens its input and output.
+- The line counts a file one time. It does not count a tool that failed, but the details show it. A tool with no known kind, for example a tool of an MCP server, counts in `Used 2 tools`. A line of thoughts only shows "Thinking".
 - When the agent asks for a permission, a card above the message field has one button for each option of the agent.
 - When the agent asks a question (P-83), the same place shows the answer form of the cards. "Skip" gives no answer, and the agent continues. The field "Other answer..." does not show when the agent accepts only its options. The answered question stays in the conversation.
 - `enter` sends the message, `shift-enter` makes a new line. A message during a turn waits for the end of the turn. "Stop turn" stops the work, and the conversation stays open. "End conversation" stops the agent.
 - The text below the field shows how much of the context is full, when the agent tells it.
 - A conversation that waits for a permission, an answer or a message counts in "Waiting for me" and in the Dock badge, and sends one notification. After a card is complete, it does not wait for you.
+- When you answer the question of a card after the end of the turn, the agent does not get the answer. The conversation then shows "Your answer came late. Send a message to continue", and the notification has the same text (G-169).
 - The agent does not stop when the board closes. The conversation shows again at the next start.
 - The view reads only the new bytes of the file, each 150 ms, while it shows.
 - `--screenshot --open talk` shows the first open conversation (`make shot OPEN=talk`).
+
+## Conversations of a project (P-89, G-160)
+
+`crates/gui/src/app/chats.rs`. The page "Conversations" is below "Plans" in the sidebar. The rules are in [workflow.md](../business-rules/workflow.md#conversations-of-a-project-p-89).
+
+- **List**: "New conversation", then the conversations, the newest start first. A row has the state, the title, the agent and the age. The count in the sidebar is the number of conversations whose agent runs.
+- **New conversation**: the message, the agent, the model, the effort and the checkbox "Send the instructions and the memory of the project". The checkbox is off for each new conversation. The conversation shows this text closed, above your first message. `enter` sends. When the start fails, the message shows the reason and the text stays in the field.
+- **Conversation**: the same view as for a card. After the end, the field stays: a message starts the agent again.
+- **Plan** (P-105, G-172): ask the agent for a plan. A line below the header shows the number and the state of the open plan, with "Open plan". On the page of the plan, the tab "Agent" shows the conversation, and "Ask for changes" sends the request there. A failed plan has "Continue", but no "Start over".
+- **Delete…**: in the right click menu of the row and in the header, only after the end. It asks first.
+- When the agent answers and the conversation does not show, Kartaro sends one notification (`conversation_waiting`).
+- `Esc` goes back to the board. The palette has "Conversations of `<project>`" and "New conversation in `<project>`". The menu of a project in the switcher has "New conversation…".
+- `--open chats` shows a new conversation in a screenshot, `--open chat` the last conversation.
 
 ## Sync with agents
 
@@ -87,7 +105,7 @@ A row has the card (a click opens it), the last output line, the rule, the agent
 
 ## Plan with an agent (P-35, G-113)
 
-`crates/gui/src/app/plan/`. "Plan with agent…" is in the menu of a project, in the menu of the arrow beside "New card" (G-143), in the palette and in the Todo column of a project with no cards. The project needs a linked folder. The dialog (`goal.rs`) asks for the goal and the agent.
+`crates/gui/src/app/plan/`. "Plan with agent…" is in the menu of a project, in the header as "Plan with agent" (G-157), in the palette and in the Todo column of a project with no cards. The project needs a linked folder. The dialog (`goal.rs`) asks for the goal and the agent.
 
 The page of the plan (`page.rs`) takes the place of the board. The page of a draft shows the number of the plan (`#14`) before the goal. It opens when the plan starts, from "Waiting for me", and from the terminal of the agent in the sidebar. The plan is in the count of "Waiting for me" until you create the cards or discard the plan.
 
@@ -100,9 +118,9 @@ The page of the plan (`page.rs`) takes the place of the board. The page of a dra
 - **A new draft**: a note counts the new, changed and removed cards until "Got it". When you changed the draft after the request, your changes stay and "Use the new draft" replaces them.
 - **Create**: "Create in" selects Todo or Backlog. "Same agent for all the cards" (P-72) starts with the value of the workflow. A note shows when the workflow can start agents for the cards of stage 1. The approval closes all terminals of the plan and removes them from the sidebar. The use of the planner then enters the cost of the plan (P-76).
 - **Waits for** (`waits.rs`, P-85, G-153): a menu in the footer of a draft and in the top row of the progress page. It selects the plans of the project that must finish first. It has the plans that are not finished and the selected plans. Each click saves. In a draft, the note then says "The cards start after plan #14." The menu does not show for a finished or archived plan. The row of a plan in the list has the badge "Waits for #14" while the other plan is open.
-- **Tab "Plans"** (`list.rs`, P-38): the header of a project has "Board", "Plans" and "Schedules". The list has the drafts, the plans in progress and the finished plans. Each row, also of a draft or a failed plan, shows the number of the plan (`#14`) before the goal. It is the number that the agents use. The count is the number of plans that are not finished and not archived. `Esc` goes back one level. The row of an approved plan has a button "Archive plan" (G-150, P-82). It opens the dialog "Archive plan #14?" with the number of open cards and of cards in Done that go to Archived, a warning when cards are open (and one more sentence when a card is in Doing), and "Unarchive" brings back the plan, but not the status of the cards. The archived plans are in a last section "Archived", with its count. It is closed at the start, a click on its title opens it, and Kartaro does not save this state. The row of an archived plan has "Unarchive plan", with no dialog. Drafts and failed plans have no archive button. A field "Search plans…" at the top finds the plans of the project, also the archived ones (G-151). `#14` finds only the plan 14. Else each word must be in the number, the goal, the decisions or a card title; the case does not matter. The sections keep only the plans that match. While the field has text, the section "Archived" is open. With no result, the list shows "No plans match". `Esc` in the field first clears it. The text stays when you open a plan and go back, and becomes empty when the project changes. A project with no plans has no field.
-- **Progress** (`progress.rs`, P-38): a plan with cards shows its number (`#14`) and goal, its progress, its decisions, the cards that need you and the stages with the real cards: status, agent, time in the status and why a card does not move. Only a card in Backlog or Todo shows the cards and plans that it waits for. A click opens the card. The page opens after "Create cards" too. A plan with one agent has the badge "Same agent". The top row has "Archive" or "Unarchive", as in the list. After an archive, the list shows. An archived plan keeps "Merge plan" when its branch can merge. It gets no new card: "Ask the agent to fix" shows the error `plan <n> is archived`. An archived plan has the badge "Archived" in place of "Finished", also when you open it from the tab "Costs". When its branch can merge, "Merge plan" opens the merge dialog (P-73). After a conflict or a failed check, "Ask the agent to fix" creates a card in the plan. The dialog has no "Approve without merge" and no "Add to queue" for a plan.
-- **A plan that failed** shows its reason with "Discard" and "Continue" and "Start over", or "Try again" when the agent cannot continue (P-39).
+- **Page "Plans"** (`list.rs`, P-38): the sidebar of a project has "Board", "Plans", "Conversations", "Schedules" and "Costs" (G-159). The list has the drafts, the plans in progress and the finished plans. Each row, also of a draft or a failed plan, shows the number of the plan (`#14`) before the goal. It is the number that the agents use. The count is the number of plans that are not finished and not archived. `Esc` goes back one level. The row of an approved plan has a button "Archive plan" (G-150, P-82). It opens the dialog "Archive plan #14?" with the number of open cards and of cards in Done that go to Archived, a warning when cards are open (and one more sentence when a card is in Doing), and "Unarchive" brings back the plan, but not the status of the cards. The archived plans are in a last section "Archived", with its count. It is closed at the start, a click on its title opens it, and Kartaro does not save this state. The row of an archived plan has "Unarchive plan", with no dialog. Drafts and failed plans have no archive button. A field "Search plans…" at the top finds the plans of the project, also the archived ones (G-151). `#14` finds only the plan 14. Else each word must be in the number, the goal, the decisions or a card title; the case does not matter. The sections keep only the plans that match. While the field has text, the section "Archived" is open. With no result, the list shows "No plans match". `Esc` in the field first clears it. The text stays when you open a plan and go back, and becomes empty when the project changes. A project with no plans has no field.
+- **Progress** (`progress.rs`, P-38): a plan with cards shows its number (`#14`) and goal, its progress, its decisions, the cards that need you and the stages with the real cards: status, agent, time in the status and why a card does not move. Only a card in Backlog or Todo shows the cards and plans that it waits for. A click opens the card. The page opens after "Create cards" too. A plan with one agent has the badge "Same agent". The top row has "Archive" or "Unarchive", as in the list. After an archive, the list shows. An archived plan keeps "Merge plan" when its branch can merge. It gets no new card: "Ask the agent to fix" shows the error `plan <n> is archived`. An archived plan has the badge "Archived" in place of "Finished", also when you open it from the tab "Costs". When its branch can merge, "Merge plan" opens the merge dialog (P-73). After a conflict or a failed check, "Ask the agent to fix" creates a card in the plan. The dialog has no "Approve without merge" and no "Add to queue" for a plan. A plan that can revert has "Revert plan…" (P-94, G-166). It opens the [revert dialog](task-dialog.md#revert-dialog-p-77).
+- **A plan that failed** shows its reason with "Discard" (it asks first, G-162) and "Continue" and "Start over", or "Try again" when the agent cannot continue (P-39).
 
 Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the fields, `Esc` closes the fields, then the page.
 
@@ -112,11 +130,11 @@ Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the 
 
 ## Costs of a project (P-52, G-123)
 
-`crates/gui/src/app/costs.rs`. The tab "Costs" is beside "Schedules". `Esc` goes back to the board. The palette has "Costs of `<project>`", and `--open costs` shows the tab in a screenshot.
+`crates/gui/src/app/costs.rs`. The page "Costs" is below "Schedules" in the sidebar. `Esc` goes back to the board. The palette has "Costs of `<project>`", and `--open costs` shows the page in a screenshot.
 
 - **Range**: "7 days", "30 days" (at the start) or "All". It changes all the page.
 - **Total**: the cost, the time, the tokens and the number of conversations. There is one bar for each day, or for each month with "All". The tooltip of a bar has its cost. Two lines show the highest cost and its half (G-133).
-- **Lists**: by source (workflow, plans, "Run agent", schedules), by agent, by plan, and the 10 cards with the highest cost. A click opens the plan or the card.
+- **Lists**: by source (workflow, plans, "Run agent", conversations, schedules), by agent, by plan, and the 10 cards with the highest cost. A click opens the plan or the card.
 - **Quality** (P-66): for each agent and model, the cards approved the first time, the returns, the failed checks and the cost of a card. The menu shows only the cards with one tag.
 - The list of the plans and the cards in a plan show their cost too.
 
@@ -124,8 +142,8 @@ Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the 
 
 `crates/gui/src/app/schedules/` has the views: `mod.rs` (the tab, the list and the rows of the view "Agents"), `form.rs` (the dialog) and `calendar.rs` (the month and the week).
 
-- **Tab "Schedules"**: beside "Board", "Plans" and "Costs". The count is the number of schedules that are on. A row has the time, the next start, the action, the last start, "Run now", "Edit" and a switch. "History" shows the last 10 starts, with "Open" for a card and "Log" for an agent. `Esc` goes back to the board.
-- **Dialog**: the name (empty = the title of the card), the action, the time and the two options of rule 23. "One time" and the start of "Interval" have a field that opens a calendar with a time (`date_field.rs`). The `DatePicker` of the library is not used: its calendar has a fixed width, and the days go out of it when the zoom is not 100%. "One time" does not permit the days before today. "Days" has a time field. The next 3 starts show below the time. An error shows above the buttons. "Delete" asks one time more. A dialog with changes asks before it closes.
+- **Page "Schedules"**: in the sidebar, with "Board", "Plans", "Conversations" and "Costs". The count is the number of schedules that are on. A row has the time, the next start, the action, the last start, "Run now", "Edit" and a switch. "History" shows the last 10 starts, with "Open" for a card and "Log" for an agent. `Esc` goes back to the board.
+- **Dialog**: the name (empty = the title of the card), the action, the time and the two options of rule 23. "One time" and the start of "Interval" have a field that opens a calendar with a time (`date_field.rs`). The `DatePicker` of the library is not used: its calendar has a fixed width, and the days go out of it when the zoom is not 100%. "One time" does not permit the days before today. "Days" has a time field. The next 3 starts show below the time. An error shows above the buttons. "Delete" asks first (G-162). A dialog with changes asks before it closes.
 - **View "Agents"**: the agents of the schedules are in "Working", "Queue" and "Needs attention", with "Log", "Stop" and "Run again". A failed agent stays in "Needs attention" until the next start of its schedule.
 - **Notification**: an agent of a schedule that fails, or that ends with no error (G-154).
 - **Palette**: "Schedules of `<project>`" and "New schedule in `<project>`".

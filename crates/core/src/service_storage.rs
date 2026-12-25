@@ -113,7 +113,7 @@ impl Service {
     }
 
     /// The data folder.
-    fn home(&self) -> &Path {
+    pub(super) fn home(&self) -> &Path {
         self.files.parent().unwrap_or(&self.files)
     }
 }
@@ -185,7 +185,10 @@ fn old_run_files(conn: &Connection, runs: &Path) -> Result<Vec<PathBuf>, Error> 
     let active = stmt.query_map([], |r| Ok(format!("run-{}", r.get::<_, i64>(0)?)))?;
     let mut busy: HashSet<String> = active.collect::<Result<_, _>>()?;
     // The events of an ACP conversation have the name of the conversation, not of its run (P-80).
-    let mut stmt = conn.prepare("SELECT id FROM agent_sessions WHERE acp = 1 AND ended_at IS NULL")?;
+    // The human deletes the conversations of a project (P-89).
+    let mut stmt = conn.prepare(
+        "SELECT id FROM agent_sessions WHERE (acp = 1 AND ended_at IS NULL) OR (kind = 'chat' AND closed = 0)",
+    )?;
     for id in stmt.query_map([], |r| r.get::<_, i64>(0))? {
         busy.insert(format!("acp-{}", id?));
     }
@@ -201,6 +204,13 @@ fn old_run_files(conn: &Connection, runs: &Path) -> Result<Vec<PathBuf>, Error> 
         }
     }
     Ok(list.into_iter().map(|(path, _)| path).filter(|path| !busy.contains(&stem(path))).collect())
+}
+
+/// The files of the conversation `id` of a project.
+pub(super) fn chat_files(home: &Path, id: i64) -> Vec<PathBuf> {
+    let name = format!("acp-{id}");
+    let list = folder_files(&dispatch::runs_dir(home)).into_iter().map(|(path, _)| path);
+    list.filter(|path| stem(path) == name).collect()
 }
 
 fn stem(path: &Path) -> String {

@@ -9,7 +9,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::prompts::PromptKind;
 
 use super::agents::name_cell;
-use super::{hint, page, rows, settings_group};
+use super::{differs, hint, page, rows, settings_group};
 use crate::app::KartaroApp;
 
 /// The name of a prompt and the text that tells when Kartaro uses it.
@@ -99,37 +99,17 @@ impl KartaroApp {
 
     /// "Restore all defaults" at the top of the page. It asks first, because the texts of the user go away.
     fn render_restore_prompts(&self, cx: &mut Context<Self>) -> AnyElement {
-        let confirm = self.confirm_restore_prompts;
-        let text = if confirm {
-            "This deletes all your texts on this page, also the texts for one agent. The texts of the projects stay."
-        } else {
-            "The texts that Kartaro gives to the agents."
-        };
+        let text = "The texts that Kartaro gives to the agents.";
+        let restore = Button::new("restore-prompts").label("Restore all defaults…").outline().small();
+        let restore = restore.on_click(cx.listener(|this, _, window, cx| {
+            let note = "This deletes all your texts on this page, also the texts for one agent. The texts of the \
+                        projects stay. You cannot undo this.";
+            this.ask_delete("Restore all the default prompts?", note, "Restore all", Self::restore_prompts, window, cx);
+        }));
         h_flex()
             .gap_2()
             .child(div().flex_1().min_w_0().text_xs().text_color(cx.theme().muted_foreground).child(text))
-            .when(confirm, |d| {
-                d.child(Button::new("restore-prompts-cancel").label("Cancel").ghost().small().on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.confirm_restore_prompts = false;
-                        cx.notify();
-                    },
-                )))
-            })
-            .child(
-                Button::new("restore-prompts")
-                    .label(if confirm { "Restore all" } else { "Restore all defaults" })
-                    .small()
-                    .map(|b| if confirm { b.danger() } else { b.outline() })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.confirm_restore_prompts {
-                            this.restore_prompts(window, cx);
-                        } else {
-                            this.confirm_restore_prompts = true;
-                            cx.notify();
-                        }
-                    })),
-            )
+            .child(restore)
             .into_any_element()
     }
 
@@ -167,7 +147,17 @@ impl KartaroApp {
                         .gap_2()
                         .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(note))
                         .child(Button::new(("reset-prompt", i)).label("Restore default").ghost().small().on_click(
-                            cx.listener(move |this, _, window, cx| this.save_default_prompt(kind, "", window, cx)),
+                            cx.listener(move |this, _, window, cx| {
+                                let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                                    this.save_default_prompt(kind, "", window, cx)
+                                };
+                                if !custom {
+                                    return run(this, window, cx);
+                                }
+                                let heading = format!("Restore the default of \u{201c}{label}\u{201d}?");
+                                let note = "Your text goes away. You cannot undo this.";
+                                this.ask_delete(heading, note, "Restore", run, window, cx);
+                            }),
                         ))
                         .child(Button::new(("save-prompt", i)).label("Save").outline().small().on_click(cx.listener(
                             move |this, _, window, cx| {
@@ -195,9 +185,18 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// `true` when a text of the page Prompts is not saved.
+    pub(super) fn prompts_have_changes(&self, cx: &gpui::App) -> bool {
+        let own = |agent: &str| self.config.agent_prompts.get(agent).map_or("", String::as_str);
+        PromptKind::ALL
+            .iter()
+            .zip(&self.default_prompt_inputs)
+            .any(|(kind, input)| input.read(cx).value().trim() != self.config.prompt(*kind).trim())
+            || self.prompt_inputs.iter().any(|(agent, input)| differs(input, own(agent), cx))
+    }
+
     /// Loads the fields: the default prompts, and one prompt for each agent of the board (G-46).
     pub(in crate::app) fn refresh_prompt_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm_restore_prompts = false;
         self.default_prompt_inputs = PromptKind::ALL
             .map(|kind| {
                 let text = self.config.prompt(kind).to_string();

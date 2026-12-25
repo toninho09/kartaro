@@ -96,8 +96,16 @@ fn run_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
 }
 
 /// The options of each `git diff`: renames, no color, no external tool, the `a/` and `b/` prefixes.
-const DIFF: &[&str] =
-    &["diff", "-M", "--no-color", "--no-ext-diff", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/"];
+const DIFF: &[&str] = &[
+    "diff",
+    "-M",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-relative",
+    "--submodule=short",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
 
 /// Reads the code of `spec` from the repository at `dir` (M-21).
 ///
@@ -309,7 +317,8 @@ fn parent(parents: &[String]) -> String {
 
 /// The data of each commit in `shas`, with its parents.
 fn commit_info(dir: &Path, shas: &[String]) -> Result<Vec<(CodeCommit, Vec<String>)>, Error> {
-    let mut args = vec!["log", "--no-walk=unsorted", "--format=%H%x1f%P%x1f%an%x1f%ct%x1f%s%x1e"];
+    let mut args =
+        vec!["log", "--no-show-signature", "--no-walk=unsorted", "--format=%H%x1f%P%x1f%an%x1f%ct%x1f%s%x1e"];
     args.extend(shas.iter().map(String::as_str));
     let out = run(dir, &args)?;
     let mut list = Vec::new();

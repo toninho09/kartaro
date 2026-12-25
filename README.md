@@ -11,7 +11,7 @@
 <p align="center">
   <a href="#get-started"><img src="https://img.shields.io/badge/Get%20started-5%20minutes-brightgreen" alt="Get started in 5 minutes"></a>
   <a href="docs/guide.md"><img src="https://img.shields.io/badge/User%20guide-docs%2Fguide.md-blue" alt="User guide"></a>
-  <a href="https://github.com/toninho09/kartaro/releases"><img src="https://img.shields.io/badge/platform-macOS_%7C_Linux-black.svg" alt="Platform: macOS and Linux"></a>
+  <a href="https://github.com/toninho09/kartaro/releases"><img src="https://img.shields.io/badge/platform-macOS_%7C_Linux_%7C_Windows-black.svg" alt="Platform: macOS, Linux and Windows"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT_OR_Apache--2.0-lightgrey.svg" alt="License: MIT OR Apache-2.0"></a>
 </p>
 
@@ -48,7 +48,7 @@ Start with one agent and `next_task`. Add the workflow, the plans and the schedu
 - **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi, OpenCode, Command Code, Copilot CLI and Junie connect with one command. A custom CLI takes a command with `{agent}`, `{model}` and `{effort}`.
 - **A native app.** Rust and [GPUI](https://gpui.rs). A fast window, notifications, a light and a dark theme, a menu bar item on macOS, and terminals inside the window.
 
-Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS and Linux (Wayland and X11). On Linux a tray icon replaces the menu bar item, and there is no Dock badge and no global shortcut.
+Kartaro takes its idea from [kanzo](https://github.com/emanuele-em/kanzo). It is for macOS, Linux (Wayland and X11) and Windows. On Linux and Windows a tray icon replaces the menu bar item, and there is no Dock badge and no global shortcut.
 
 ## The flow, from the goal to the merge
 
@@ -176,7 +176,7 @@ When an agent needs a decision, it asks 1 to 4 questions. The card goes to `Awai
   <img src="docs/images/waiting-light.png" alt="The feed Waiting for me with a question of an agent and the answer form">
 </picture>
 
-- The feed **Waiting for me** shows the open questions of all the projects, each one with its answer form. It also shows the drafts of the plans that wait for you.
+- The feed **Waiting for me** shows the open questions of the project, or of all the projects, each one with its answer form. It also shows the drafts of the plans that wait for you.
 - The list **To review** shows the cards in Review of all the projects, with "Approve" and "Request changes" in each row.
 - The menu bar item counts the cards that wait for you. A click opens a small answer window. The board window can stay closed.
 - A system notification and a sound (optional) tell you that a card waits for you.
@@ -192,7 +192,7 @@ Each conversation of an agent has a time, tokens and a cost. Kartaro reads them 
   <img src="docs/images/costs-light.png" alt="The tab Costs of the project Checkout: the total cost, time, tokens and conversations for 30 days, one bar for each day, the cost by source, by agent, by plan and the cards with the highest cost">
 </picture>
 
-- The tab **Costs** of a project: the total for 7 days, 30 days or all the time, one bar for each day, the cost **by source** (the workflow, the plans, "Run agent", the schedules), **by agent**, **by plan**, and the 10 cards with the highest cost. A click opens the plan or the card.
+- The tab **Costs** of a project: the total for 7 days, 30 days or all the time, one bar for each day, the cost **by source** (the workflow, the plans, "Run agent", the conversations, the schedules), **by agent**, **by plan**, and the 10 cards with the highest cost. A click opens the plan or the card.
 - Each card shows its cost on the board. The page of a plan shows the cost of the plan and of each card.
 - The view **Agents** shows the use of each agent CLI: the cards, how many came back from review, the time, the tokens and the cost.
 - `kartaro costs` prints the same tables in a terminal, for a report or a script.
@@ -301,7 +301,7 @@ Seven columns, drag and drop, and cards with the data that you need: the ID, the
 - An agent cannot change a task that another agent owns.
 - Only the human changes the workflow, starts a plan, changes the memory or changes the schedules.
 - Saved filters: a search with a name, as a sidebar view and in the menu of the search box.
-- Many projects: pin projects, put them in groups that open and close, and find a project with the search of the sidebar.
+- Many projects: pin projects, put them in groups that open and close, and find a project with the search of the project switcher.
 - Daily copies of the database in `~/.kartaro/backups`. `kartaro restore` puts one back.
 - Storage: the size of the database, the attachments, the logs, the backups and the worktrees, with a limit that warns you and a cleanup of the old content.
 
@@ -375,7 +375,7 @@ The agents connect with MCP over stdio. `kartaro connect` registers the server i
 brew install toninho09/tap/kartaro      # macOS on Apple silicon
 ```
 
-On Linux, or without Homebrew: a binary from the [releases](https://github.com/toninho09/kartaro/releases), an AppImage, an Arch package, or from source. The steps are in the guide, [1. Install](docs/guide.md#1-install).
+On Linux, or without Homebrew: a binary from the [releases](https://github.com/toninho09/kartaro/releases), an AppImage, an Arch package, or from source. On Windows: the installer (`kartaro-<version>-x86_64-setup.exe`) from the same page, or the `.zip` file. The steps are in the guide, [1. Install](docs/guide.md#1-install).
 
 **2. Connect your agents and add a project**
 

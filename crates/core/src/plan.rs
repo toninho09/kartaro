@@ -175,6 +175,8 @@ pub struct Plan {
     pub archived: bool,
     /// The plans that must finish before a card of this plan starts (P-85).
     pub waits_on: Vec<PlanWait>,
+    /// The conversation of the project whose agent makes the plan (P-105). `None` after its delete.
+    pub chat: Option<i64>,
 }
 
 /// A plan with no more work (G-154).
@@ -222,6 +224,8 @@ pub struct PlanProgress {
     pub merge: Option<crate::CardBranch>,
     /// Why the automatic merge of the plan stopped (P-84). Empty = it did not stop.
     pub merge_stopped: String,
+    /// The human can revert the merges of the plan (P-94).
+    pub revertable: bool,
 }
 
 impl PlanProgress {

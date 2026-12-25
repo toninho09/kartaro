@@ -76,7 +76,6 @@ pub(in crate::app) struct PlanPage {
     worktrees: bool,
     /// The revision whose summary of changes the user closed.
     seen: i64,
-    confirm_discard: bool,
     pub(super) focus: FocusHandle,
     pub(super) columns_scroll: ScrollHandle,
     /// The scroll position of each stage.
@@ -108,6 +107,10 @@ impl PlanPage {
 impl KartaroApp {
     /// Shows the page of the plan `id` in place of the board.
     pub(in crate::app) fn open_plan(&mut self, id: i64, tab: PlanTab, window: &mut Window, cx: &mut Context<Self>) {
+        // The main window has the agents and the pages of the plans (G-158).
+        if self.in_main(cx, move |app, window, cx| app.open_plan(id, tab, window, cx)) {
+            return;
+        }
         if self.plan_page.as_ref().is_some_and(|p| p.id == id) {
             self.terminal_open = None;
             return self.select_plan_tab(tab, window, cx);
@@ -153,7 +156,6 @@ impl KartaroApp {
             same_agent: wf.plan_same_agent,
             worktrees: wf.concurrency == Concurrency::Worktree,
             seen: 0,
-            confirm_discard: false,
             focus: cx.focus_handle(),
             columns_scroll: ScrollHandle::new(),
             scrolls: Vec::new(),
@@ -203,20 +205,57 @@ impl KartaroApp {
 
     /// The last terminal of the agent of a plan.
     pub(super) fn terminal_of_plan(&self, id: i64, cx: &gpui::App) -> Option<u64> {
+        if let Some(chat) = self.chat_of_plan(id) {
+            return self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == chat).map(|t| t.id);
+        }
         let terminals = self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.plan == Some(id)).map(|t| t.id);
         let talks = self.talks.iter().map(|t| t.read(cx)).filter(|t| t.plan() == Some(id)).map(|t| t.id);
         // The last one has the highest ID.
         terminals.chain(talks).max()
     }
 
+    /// The conversation of the project that started the plan (P-105).
+    fn chat_of_plan(&self, id: i64) -> Option<i64> {
+        self.plans.iter().find(|p| p.id == id)?.chat
+    }
+
+    /// The line of the open plan that the conversation `chat` of a project started (P-105).
+    pub(in crate::app) fn render_chat_plan(&self, chat: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let plan = self.plans.iter().find(|p| p.chat == Some(chat))?;
+        let id = plan.id;
+        let (color, text) = match plan.state {
+            PlanState::Ready if plan.asked.is_some() => (theme::hex(theme::ACCENT), "you asked for changes".into()),
+            PlanState::Ready => (theme::question_color(), format!("{} to review", cards(plan.items.len()))),
+            PlanState::Failed => (cx.theme().danger, "the agent did not send a draft".into()),
+            _ => (theme::hex(theme::ACCENT), "the agent writes the draft".into()),
+        };
+        let open = Button::new("chat-plan-open")
+            .label("Open plan")
+            .outline()
+            .xsmall()
+            .on_click(cx.listener(move |this, _, window, cx| this.open_plan(id, PlanTab::Card, window, cx)));
+        Some(note(Lucide::ListOrdered, color, format!("Plan #{id} · {text}"), Some(open)))
+    }
+
     /// `true` when the agent of the plan still runs.
     fn plan_agent_runs(&self, id: i64, cx: &gpui::App) -> bool {
-        self.terminals.iter().any(|t| t.read(cx).plan == Some(id) && t.read(cx).running())
+        if let Some(chat) = self.chat_of_plan(id) {
+            return self.talks.iter().map(|t| t.read(cx)).any(|t| t.session.id == chat && t.running());
+        }
+        self.plan_talk(id, cx).is_some()
+            || self.terminals.iter().any(|t| t.read(cx).plan == Some(id) && t.read(cx).running())
     }
 
     pub(super) fn select_plan_tab(&mut self, tab: PlanTab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = &mut self.plan_page else { return };
         page.tab = tab;
+        let id = page.id;
+        // The view of an ended conversation goes away when it does not show.
+        if tab == PlanTab::Agent
+            && let Some(chat) = self.chat_of_plan(id)
+        {
+            self.talk_of_session(chat, cx);
+        }
         self.sync_terminal_visible(cx);
         let session = self.plan_terminal(cx).and_then(|id| self.terminal(id, cx));
         match session {
@@ -423,7 +462,9 @@ impl KartaroApp {
             page.edit = None;
         }
         let talk = self.plan_talk(id, cx);
-        if talk.is_some() || self.plan_agent_runs(id, cx) {
+        if plan.chat.is_some() {
+            self.run_plan(&plan, PromptKind::PlanChanges, true, window, cx);
+        } else if self.plan_agent_runs(id, cx) {
             let text = plan::prompt(
                 self.config.prompt(PromptKind::PlanChanges),
                 &plan,
@@ -469,7 +510,7 @@ impl KartaroApp {
                     self.stop_terminal(terminal, cx);
                 }
                 if let Some(task) = tasks.first() {
-                    self.scope = Some(Scope::Project(task.project_id));
+                    self.set_scope(Scope::Project(task.project_id));
                     self.plans_view = Some(PlansView { project: task.project_id, open: Some(id) });
                     self.reload(cx);
                 }
@@ -481,17 +522,17 @@ impl KartaroApp {
         }
     }
 
-    fn discard_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = &mut self.plan_page else { return };
-        if !page.confirm_discard {
-            page.confirm_discard = true;
-            return cx.notify();
-        }
-        let id = page.id;
-        if self.write(cx, |svc| svc.discard_plan(&Actor::Human, id)) {
-            self.close_plan_page(cx);
-            self.focus_main(window, cx);
-        }
+    /// Asks, then discards the plan `id`. Its page closes.
+    pub(in crate::app) fn ask_discard_plan(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let shown = this.plan_page.as_ref().is_some_and(|p| p.id == id);
+            if this.write(cx, |svc| svc.discard_plan(&Actor::Human, id)) && shown {
+                this.close_plan_page(cx);
+                this.focus_main(window, cx);
+            }
+        };
+        let note = "The draft goes away and Kartaro creates no cards. You cannot undo this.";
+        self.ask_delete(format!("Discard plan #{id}?"), note, "Discard", run, window, cx);
     }
 
     /// Moves the selection in the stages.
@@ -583,7 +624,7 @@ impl KartaroApp {
     }
 
     fn render_plan_header(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
-        let confirm = self.plan_page.as_ref().is_some_and(|p| p.confirm_discard);
+        let id = plan.id;
         let runs = self.plan_agent_runs(plan.id, cx);
         let question = theme::question_color();
         let accent = theme::hex(theme::ACCENT);
@@ -620,10 +661,10 @@ impl KartaroApp {
             .child(div().flex_1())
             .child(
                 Button::new("plan-page-discard")
-                    .label(if confirm { "Discard the plan?" } else { "Discard" })
+                    .label("Discard")
+                    .ghost()
                     .small()
-                    .map(|b| if confirm { b.danger() } else { b.ghost() })
-                    .on_click(cx.listener(|this, _, window, cx| this.discard_plan(window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| this.ask_discard_plan(id, window, cx))),
             );
         super::super::title_bar(row).pl(px(8.)).pr(px(10.)).into_any_element()
     }
@@ -860,7 +901,9 @@ impl KartaroApp {
             .child(
                 h_flex()
                     .gap_2()
-                    .when(plan.can_continue, |d| d.child(self.plan_start_over_button(id, cx).small()))
+                    .when(plan.can_continue && plan.chat.is_none(), |d| {
+                        d.child(self.plan_start_over_button(id, cx).small())
+                    })
                     .child(self.plan_retry_button(plan, cx).primary().small()),
             )
             .into_any_element()

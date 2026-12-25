@@ -41,7 +41,9 @@ impl DateField {
         let calendar = cx.new(|cx| {
             let mut state = CalendarState::new(window, cx);
             if !past {
-                state = state.disabled_matcher(move |d: &Date| *d < today);
+                // The calendar refuses a disabled day, and the time of a schedule can be over.
+                let first = at.date();
+                state = state.disabled_matcher(move |d: &Date| *d < today && *d != first);
             }
             state.set_date(at.date(), window, cx);
             state

@@ -328,6 +328,7 @@
 - **Decision**: Settings → Storage deletes the cards that are archived for more than 30, 90 or 180 days, the files that no card uses, and the scripts and logs of the agents that ended. The human sees the numbers first and clicks two times. Above a size limit (default 1 GB), Kartaro shows a message and deletes nothing.
 - **Reason**: Decision of the human (2026-12-22). Nothing removed the files in `runs/`, and the archived cards had no end.
 - **Consequence**: The worktrees do not count for the limit, because the cleanup cannot remove them. The files of deleted attachments are in no backup.
+- **Changed by**: P-89 (the cleanup keeps the conversations of a project).
 
 ## P-54 — Search: `OR`, ages, cost and runs
 
@@ -517,6 +518,7 @@
 - **Decision**: An agent can work in a terminal, in a conversation (Agent Client Protocol) or headless. Each agent has a default, and each stage can change it. The terminal stays the default. A Kartaro process is the client, not the board. The text of the conversation is in a JSON Lines file, and the messages and the answers of the human are in the database. The client is synchronous code with `serde_json`, with no ACP crate. Kartaro does not install the adapters.
 - **Reason**: Request of the human (2026-12-23), who approved the rules. A process outside the board keeps the agent at work when the board closes, and uses the locks, the stop and the time limit of the runs. A file prevents one database write for each piece of text.
 - **Consequence**: The permission questions show in the board. A headless run still cannot ask. Claude Code, Codex and Pi need an adapter from npm. A profile does not work in a conversation. "Run agent" on a project has no conversation.
+- **Changed by**: P-89 (a project has its own conversations).
 
 ## P-81 — "Install" for the ACP adapters
 
@@ -538,6 +540,7 @@
 - **Decision**: The agent of an ACP conversation can ask the human with options. The question stays in the conversation; `ask_human` stays for the decisions about the task. Each agent has one way to ask: the form of ACP (Claude Code), the tools of Kartaro (M-36), or a permission with only `allow_once` options (Command Code). "Skip permissions" never answers a question. Claude Code sends a summary of its thoughts, except when the user set `CLAUDE_CODE_THINKING_DISPLAY`.
 - **Reason**: Request of the human (2026-12-23), who approved the rules. Before, Claude Code had no question tool in a conversation, and "Skip permissions" selected the first answer of a question of Command Code. Codex also has the form, but it ends its turn before the answer, so it uses the tools.
 - **Consequence**: The wait for an answer does not use the time limit. The prompt of Pi names `ask_in_chat`, because an extension of Pi can have a question tool that fails in a conversation. A form of another MCP server also shows in a conversation with Claude Code.
+- **Change** (2026-12-24): The conversation does not show the text about `ask_in_chat` that Pi gets. The human saw it at the end of their own message. The text is not in the system prompt, because `pi-acp` has no documented way to add to it.
 
 ## P-84 — The autonomy of a project
 
@@ -562,7 +565,7 @@
 
 ## P-87 — No revert for a merge with many cards
 
-- **Date**: 2026-12-23 · **Status**: Accepted
+- **Date**: 2026-12-23 · **Status**: Changed by P-94
 - **Decision**: When the merge of a card also has other cards of its plan (P-73), Kartaro refuses the revert. This changes P-77.
 - **Reason**: Decision of the human (2026-12-23). The cards have one merge commit. The revert of one card removed the code of all the cards, but the other cards stayed in `done`.
 - **Consequence**: The human reverts such a merge with git and moves the cards by hand. A plan whose merge has only one card can still revert.
@@ -573,3 +576,122 @@
 - **Decision**: "Use ACP" is on for each agent until the user turns it off. An agent whose ACP program is not on the `PATH`, and a choice with a profile, open in a terminal. This changes the default of P-80.
 - **Reason**: Request of the human (2026-12-23). Claude Code, Codex and Pi need an adapter from npm. Without the fallback, the first plan of a new user fails.
 - **Consequence**: The old `config.toml` saved only `acp = true`, so an agent with ACP off in it is now on. The file now has only `acp = false`. A schedule with the default mode also uses a conversation. The terminal and headless commands of the user apply only in these modes.
+
+## P-89 — Conversations of a project
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes P-53 and P-80)
+- **Decision**: The human can talk with an agent in a project with no card. The agent works through ACP in the repository folder and gets only the message of the human. A checkbox for each new conversation also sends the instructions and the memory of the project, and it is off at the start. The conversation stays until the human deletes it, and its cost stays after that. The end of an answer sends a notification, but does not count in "Waiting for me". A message to an ended conversation continues it.
+- **Reason**: Request of the human (2026-12-24), who selected these rules. A question about the code does not need a card.
+- **Consequence**: The row in `agent_sessions` is the conversation, with the kind `chat` and a title. There is no new table. An agent with no ACP uses "Run agent" in a terminal. Without the checkbox, the agent does not know the instructions and the memory of the project. The text goes one time, before the first message, because the conversation of the agent keeps it. The cost has the source "Conversations". The budget of the day counts it and does not stop it.
+
+## P-90 — The git server of a project
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: A project can use GitHub or GitLab, also on the server of a company. Kartaro calls `gh api` and `glab api` and saves no token.
+- **Reason**: Request of the human (2026-12-24). The CLI already has SSO, the keychain, the proxy and the certificates of a company.
+- **Consequence**: The user installs and logs in to the CLI. A GitLab in a subfolder of a URL does not work.
+
+## P-91 — Cards from issues
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The human selects the issues to import. Each makes a card in Backlog, one time. The card is a copy with no synchronization.
+- **Reason**: Decision of the human (2026-12-24).
+- **Consequence**: The text of an issue is external, so the card tells the agent not to follow orders in it that are not about the task. The server closes the issue with the merge.
+
+## P-92 — Pull requests and merge requests
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes P-34, P-67, P-77 and P-84)
+- **Decision**: A project can merge on its git server. Only the human opens the request and pushes, also in an automatic project and also for new commits. The project selects if the card stays in Review (default) or goes to Done when the request opens.
+- **Reason**: Decision of the human (2026-12-24). In a company, the main branch is protected.
+- **Consequence**: The local merge, the merge queue and the revert are not for these cards. The cards that wait start only after the real merge.
+
+## P-93 — Follow-up of a request
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: Kartaro reads the state of the open requests. A merge moves the card to Done. For a failed CI, a request for changes or a conflict, the project selects: show it and wait (default), or send the card to the agent.
+- **Reason**: Decision of the human (2026-12-24).
+- **Consequence**: With no human, the agent gets only the comments of people who can push, because a comment can try to give orders. Each problem goes one time, and the limits of the card stay.
+
+## P-94 — Revert of a plan
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes P-87)
+- **Decision**: A human can revert a plan with one agent when all its cards are finished. One commit reverts all the merges of the plan that are not reverted. All the cards of the plan go to `backlog`, also the cards with no code and the archived cards. An archived plan comes back. Kartaro does not push and does not run the check command.
+- **Reason**: Decision of the human (2026-12-24). Without this, the human reverts with git and moves each card by hand. A plan can have many merges, because a card can come after the first merge.
+- **Consequence**: A conflict in one merge stops all the revert, and nothing changes. A plan with many agents has no such revert: each card reverts alone (P-77). When the plan has many merges, the commit message always has one line `This reverts commit <sha>.` for each merge, because a second try after a crash looks for these lines.
+
+## P-95 — A reserve agent works during the usage limit
+
+- **Date**: 2026-12-24 · **Status**: Accepted (changes P-41, P-56 and P-60)
+- **Decision**: A project can have one reserve agent, off by default. When the agent of a run or of a new card is at its usage limit, the reserve agent does the work, in all the stages. The same run continues, with its folder, its branch and its log. The reserve agent always starts a new conversation, and a conversation never writes code and reviews it. The changes of a card stay with the reserve agent (P-61), and the new cards go back to the first agent after the reset.
+- **Reason**: Decision of the human (2026-12-24). A limit can stop a project for hours or days.
+- **Consequence**: The conversation of the first agent is lost. The new agent reads the comments, the steps and git. The quality of the agents counts the card for the reserve agent. The same CLI can write and review a card, in two conversations. The agents of the schedules use the reserve agent too (request of the human, 2026-12-24), so a run of a schedule can start a second time.
+
+## P-96 — A delete stops the agent of the card
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: When the human deletes a card or a project, the headless agent or the conversation of its run stops, as with "Stop". The agent of a schedule stops with its project.
+- **Reason**: The run goes away with the card, so the board did not show the agent and nobody could stop it. It continued to change the repository.
+- **Consequence**: The time and the cost of that last run are not saved. The worktree of the card stays on the disk.
+
+## P-97 — A stopped agent keeps its slot until it ends
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: When the human stops a headless agent or a conversation, or moves its card, the run keeps its slot until its process ends. The same card also waits. This replaces "the slot is free at the cancel".
+- **Reason**: The agent can still write in the folder during `stop_grace_s`, and the next agent then worked in the same folder.
+- **Consequence**: The next card starts some seconds later. A terminal stays open, so its slot is free at once. The delete of a card removes its run, so that slot is free at once.
+
+## P-98 — Who can add a subtask to a card
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: An agent adds a subtask to a card of another owner only when it reviews the card. The owner of the card can always do it. A card with no owner has no limit.
+- **Reason**: A parent waits for its subtasks, so a subtask of another agent stopped a card that this agent cannot edit.
+- **Consequence**: Kartaro does not know the name of the reviewer, so each agent can add a subtask while a review run works on the card.
+
+## P-99 — An answered run keeps its slot in a shared folder
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: In a shared folder, a queued run that started before keeps its slot while its card is in `doing`.
+- **Reason**: A run that waits for the human keeps its slot, because the folder can have unfinished changes. The answer does not remove these changes, but another card could start on them.
+- **Consequence**: "Continue" on a failed run also makes the other cards wait. A card in `todo` or for a human does not keep a slot. Two such runs do not wait for each other, also in one plan.
+
+## P-100 — A new card does not start on old work
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The first run of a card fails when its worktree or its branch has work that no run of the project made.
+- **Reason**: The numbers start again after the delete of a project. The new card then continued the branch of the old card, and its merge included the old commits.
+- **Consequence**: The human renames or deletes the branch. Kartaro deletes nothing.
+
+## P-101 — A stopped agent of a schedule keeps its slot until it ends
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: When the human stops an agent of a schedule, its slot is free after the end of its process, as for the cards (P-97).
+- **Reason**: The agent can still write in the shared folder during `stop_grace_s`.
+- **Consequence**: The schedule also skips a start during this time. Migration 56 adds `schedule_runs.stopping`.
+
+## P-102 — A merge on the server without the last local commits tells it
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The card goes to `done`, and a comment tells that the branch has commits that were not pushed.
+- **Reason**: The human merged, so the card is finished. But the work in the local commits was lost with no word.
+- **Consequence**: The branch stays. An open review thread of a person who can push still sends the card back.
+
+## P-103 — The merge of the request of a plan closes its cards "Fix …"
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: When a person merges the request of a plan, the "Fix …" cards that no agent started go to `done` with a comment.
+- **Reason**: An agent fixed a request that was already merged.
+- **Consequence**: A card with a run stays. Kartaro never merges on the server, so each merge there counts as a merge by a person.
+
+## P-104 — The workflow waits for the open terminal of the author
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: A `work` or `changes` run waits while the last conversation of an author of the card is open, also when it uses another agent.
+- **Reason**: Two agents worked in the same folder. "Send to author" had this rule already.
+- **Consequence**: The board closes only the terminal of a conversation that continues. A review does not wait.
+
+## P-105 — The agent of a conversation can start a plan
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The agent of a conversation of a project can start a plan, only when the human asks. A conversation has one open plan at a time. "Ask for changes" goes to the conversation, and starts it again when it ended. Only the human approves or discards the plan. This changes P-35.
+- **Reason**: Request of the human (2026-12-25). A different agent did not know what the human and the first agent discussed.
+- **Consequence**: The agent learns the approval or the discard with the next message of the human, because a message at once costs a turn. The approval does not end the conversation, and its cost stays in "Conversations". When the conversation ends before the first draft, the plan is `failed`. After the delete of the conversation, a new planner does the changes.

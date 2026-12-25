@@ -23,13 +23,17 @@ impl KartaroApp {
             .enumerate()
             .find_map(|(c, col)| col.iter().position(|t| t.reference == reference).map(|r| (c, r)));
         match found {
+            // The task dialog replaces the open dialog. A merge in the background must not find its old form:
+            // at its end it closes the dialog.
             Some((c, r)) => {
+                self.clear_dialog_state();
                 self.select(c, r, window, cx);
                 self.open_task(window, cx);
                 Ok(())
             }
             None => match self.svc.task_detail(reference) {
                 Ok(d) => {
+                    self.clear_dialog_state();
                     self.fill_detail(d, window, cx);
                     self.open_detail_dialog(window, cx);
                     Ok(())
@@ -43,14 +47,17 @@ impl KartaroApp {
         }
     }
 
+    /// The project that the window shows. `None` = "All projects", or no project exists.
     pub(super) fn project(&self) -> Option<&Project> {
-        match self.scope {
-            Some(Scope::Project(id)) => self.projects.iter().find(|p| p.id == id),
-            _ => None,
-        }
+        self.current.and_then(|id| self.projects.iter().find(|p| p.id == id))
     }
 
-    /// The project that the open dialog changes: the project of the menu, else the project of the board.
+    /// The project whose board shows. A view with a filter does not use its columns and its WIP limit.
+    pub(super) fn board_project(&self) -> Option<&Project> {
+        self.project().filter(|p| self.scope == Some(Scope::Project(p.id)))
+    }
+
+    /// The project that the open dialog changes: the project of the menu, else the current project.
     pub(super) fn edited_project(&self) -> Option<&Project> {
         match &self.project_edit_key {
             Some(key) => self.projects.iter().find(|p| p.key == *key),
@@ -62,51 +69,81 @@ impl KartaroApp {
         self.columns[self.cursor.0].get(self.cursor.1)
     }
 
-    /// The view for `[gui] last_view`: `project:<key>`, `waiting`, `review`, `my-tasks`, `agents`, `guide` or `view:<name>` (G-39, G-85).
-    pub(super) fn last_view(&self) -> String {
-        match self.scope {
-            Some(Scope::Project(id)) => match self.projects.iter().find(|p| p.id == id) {
-                Some(p) => format!("project:{}", p.key),
-                None => String::new(),
-            },
-            Some(Scope::Inbox) => "waiting".to_string(),
-            Some(Scope::Review) => "review".to_string(),
-            Some(Scope::MyTasks) => "my-tasks".to_string(),
-            Some(Scope::Agents) => "agents".to_string(),
-            Some(Scope::Guide) => "guide".to_string(),
+    /// The view and its project, to show them again: in a new window, or after a change of the saved filters.
+    pub(super) fn place(&self) -> Place {
+        let view = match self.scope {
+            Some(Scope::Project(_)) => "board",
+            Some(Scope::Inbox) => "waiting",
+            Some(Scope::Review) => "review",
+            Some(Scope::MyTasks) => "my-tasks",
+            Some(Scope::Agents) => "agents",
+            Some(Scope::Guide) => "guide",
             Some(Scope::View(i)) => {
-                self.config.gui.views.get(i).map(|v| format!("view:{}", v.name)).unwrap_or_default()
+                let name = self.config.gui.views.get(i).map(|v| format!("view:{}", v.name));
+                return Place { project: self.current, view: name.unwrap_or_default() };
             }
-            None => String::new(),
-        }
+            None => "",
+        };
+        Place { project: self.current, view: view.to_string() }
     }
 
-    /// Restores the view of the last run after the first frame (G-39).
-    pub(super) fn restore_view(&mut self, view: &str, cx: &mut Context<Self>) {
-        match view {
-            "waiting" => self.scope = Some(Scope::Inbox),
-            "review" => self.scope = Some(Scope::Review),
-            "my-tasks" => self.scope = Some(Scope::MyTasks),
-            "agents" => self.scope = Some(Scope::Agents),
-            "guide" if self.guide_active() => self.scope = Some(Scope::Guide),
-            other => {
-                if let Some(key) = other.strip_prefix("project:")
-                    && let Some(id) = self.projects.iter().find(|p| p.key == key).map(|p| p.id)
-                {
-                    self.scope = Some(Scope::Project(id));
-                }
-                if let Some(name) = other.strip_prefix("view:")
-                    && let Some(i) = self.config.gui.views.iter().position(|v| v.name == name)
-                {
-                    self.scope = Some(Scope::View(i));
-                }
-            }
-        }
+    /// Shows a saved place. A view that does not exist gives the board, or "Waiting for me" of all projects.
+    pub(super) fn restore_place(&mut self, place: &Place, cx: &mut Context<Self>) {
+        let scope = match place.view.as_str() {
+            "waiting" => Some(Scope::Inbox),
+            "review" => Some(Scope::Review),
+            "my-tasks" => Some(Scope::MyTasks),
+            "agents" => Some(Scope::Agents),
+            "guide" if self.guide_active() => Some(Scope::Guide),
+            other => other
+                .strip_prefix("view:")
+                .and_then(|name| self.config.gui.views.iter().position(|v| v.name == name))
+                .map(Scope::View),
+        };
+        self.current = place.project;
+        self.scope = Some(scope.unwrap_or(place.project.map_or(Scope::Inbox, Scope::Project)));
         self.reload(cx);
         cx.notify();
     }
 
-    /// Saves the window bounds and the last view in `config.toml` (G-39).
+    /// Shows the view `scope` in the main area. The project stays the same, but a board opens its project.
+    pub(super) fn open_view(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        self.hide_terminal(cx);
+        self.set_scope(scope);
+        self.reload(cx);
+        cx.notify();
+    }
+
+    /// "All projects": the views of all the projects together. The first one is "Waiting for me" (G-159).
+    pub(super) fn open_all_projects(&mut self, cx: &mut Context<Self>) {
+        self.current = None;
+        self.open_view(Scope::Inbox, cx);
+    }
+
+    /// Changes the view. The board of a project makes that project the current one.
+    pub(super) fn set_scope(&mut self, scope: Scope) {
+        self.scope = Some(scope);
+        if let Scope::Project(id) = scope {
+            self.current = Some(id);
+        }
+    }
+
+    /// Shows the board of the current project under its pages Plans, Conversations, Schedules and Costs.
+    pub(super) fn show_own_board(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.current
+            && self.scope != Some(Scope::Project(id))
+        {
+            self.set_scope(Scope::Project(id));
+            self.reload(cx);
+        }
+    }
+
+    /// `true` when the views show the things of the project `key`.
+    pub(super) fn in_view(&self, key: &str) -> bool {
+        self.project().is_none_or(|p| p.key == key)
+    }
+
+    /// Saves the window bounds and the last project in `config.toml` (G-39, G-159).
     pub(crate) fn save_window_state(&mut self, bounds: Option<Bounds<Pixels>>) {
         if let Some(b) = bounds {
             self.config.gui.window_x = Some(f32::from(b.origin.x));
@@ -114,12 +151,37 @@ impl KartaroApp {
             self.config.gui.window_width = Some(f32::from(b.size.width));
             self.config.gui.window_height = Some(f32::from(b.size.height));
         }
-        let view = self.last_view();
-        if !view.is_empty() {
-            self.config.gui.last_view = Some(view);
+        if let Some(p) = self.projects.iter().find(|p| Some(p.id) == self.last_project) {
+            self.config.gui.last_view = Some(format!("project:{}", p.key));
         }
-        if let Err(e) = config::save(&db::home_dir(), &self.config) {
+        // Read the file again: a change of the user in the file while the board was open stays.
+        let dir = db::home_dir();
+        let mut config = match config::read(&dir) {
+            Ok(config) => config,
+            Err(e) => return journal::warn("window.save", "", e),
+        };
+        let gui = &self.config.gui;
+        config.gui.window_x = gui.window_x;
+        config.gui.window_y = gui.window_y;
+        config.gui.window_width = gui.window_width;
+        config.gui.window_height = gui.window_height;
+        config.gui.floating_x = gui.floating_x;
+        config.gui.floating_y = gui.floating_y;
+        config.gui.last_view = gui.last_view.clone();
+        if let Err(e) = config::save(&dir, &config) {
             journal::warn("window.save", "", e);
+        }
+    }
+
+    /// Moves the cursor out of a hidden or a collapsed column. Else a key changes a card that does not show.
+    pub(super) fn show_cursor(&mut self) {
+        let (visible, _) = self.board_columns();
+        let open = |s: &Status| !self.is_collapsed(*s);
+        if visible.iter().any(|s| s.index() == self.cursor.0 && open(s)) {
+            return;
+        }
+        if let Some(col) = visible.iter().find(|s| open(s)).map(|s| s.index()) {
+            self.cursor = (col, self.cursor.1.min(self.columns[col].len().saturating_sub(1)));
         }
     }
 
@@ -196,9 +258,10 @@ impl KartaroApp {
         }
         if self.palette.is_some() {
             self.palette = None;
+        } else if self.switcher_open {
+            self.switcher_open = false;
         } else if !self.selection.is_empty() {
             self.selection.clear();
-            self.confirm_delete_selection = false;
         } else if self.plan_page.is_some() && self.terminal_open.is_none() {
             return self.leave_plan_page(window, cx);
         } else if self.terminal_open.is_none() && self.leave_plans(cx) {
@@ -206,8 +269,89 @@ impl KartaroApp {
         } else if self.terminal_open.is_none() {
             self.leave_schedules();
             self.leave_costs();
+            self.leave_chats();
+            self.sync_terminal_visible(cx);
         }
         self.focus_main(window, cx);
         cx.notify();
+    }
+}
+
+/// The view and the project that a window shows (G-158, G-159).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Place {
+    /// `None` = "All projects".
+    pub(super) project: Option<i64>,
+    /// `board`, `waiting`, `review`, `my-tasks`, `agents`, `guide` or `view:<name>`.
+    pub(super) view: String,
+}
+
+/// The view and the project after a reload. A project or a saved filter can go away at any time.
+/// No view (the start) and a deleted project give the board of the first project.
+pub(super) fn valid_view(
+    scope: Option<Scope>,
+    current: Option<i64>,
+    projects: &[i64],
+    views: usize,
+) -> (Option<Scope>, Option<i64>) {
+    let current = if let Some(Scope::Project(id)) = scope { Some(id) } else { current };
+    let first = projects.first().copied();
+    let lost = current.is_some_and(|id| !projects.contains(&id));
+    let current = if lost { first } else { current };
+    let board = |id: Option<i64>| (id.map(Scope::Project), id);
+    match scope {
+        Some(Scope::Guide) => (scope, current),
+        _ if lost => board(first),
+        None => board(current.or(first)),
+        Some(Scope::View(i)) if i >= views => match current {
+            Some(_) => board(current),
+            None => (Some(Scope::Inbox), None),
+        },
+        _ => (scope, current),
+    }
+}
+
+/// The project of `[gui] last_view`. An old value can be a view of all projects: it gives `None`.
+pub(super) fn last_project(saved: Option<&str>, projects: &[Project]) -> Option<i64> {
+    let key = saved?.strip_prefix("project:")?;
+    projects.iter().find(|p| p.key == key).map(|p| p.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_view_stays_in_its_project() {
+        let ids = [1, 2];
+        assert_eq!(valid_view(Some(Scope::Inbox), Some(2), &ids, 0), (Some(Scope::Inbox), Some(2)));
+        assert_eq!(valid_view(Some(Scope::Inbox), None, &ids, 0), (Some(Scope::Inbox), None));
+        assert_eq!(valid_view(Some(Scope::Project(2)), Some(1), &ids, 0), (Some(Scope::Project(2)), Some(2)));
+    }
+
+    #[test]
+    fn a_missing_view_or_project_gives_a_board() {
+        let ids = [1, 2];
+        let first = (Some(Scope::Project(1)), Some(1));
+        assert_eq!(valid_view(None, None, &ids, 0), first);
+        assert_eq!(valid_view(Some(Scope::Project(9)), Some(9), &ids, 0), first);
+        assert_eq!(valid_view(Some(Scope::Review), Some(9), &ids, 0), first);
+        assert_eq!(valid_view(Some(Scope::View(1)), Some(2), &ids, 1), (Some(Scope::Project(2)), Some(2)));
+        assert_eq!(valid_view(Some(Scope::View(1)), None, &ids, 1), (Some(Scope::Inbox), None));
+        assert_eq!(valid_view(Some(Scope::Project(9)), Some(9), &[], 0), (None, None));
+        assert_eq!(valid_view(Some(Scope::Guide), None, &[], 0), (Some(Scope::Guide), None));
+    }
+
+    #[test]
+    fn the_start_opens_the_last_project() {
+        let mut svc = Service::open_in_memory().unwrap();
+        svc.create_project("api", "API").unwrap();
+        let web = svc.create_project("web", "Web").unwrap().id;
+        let projects = svc.list_projects().unwrap();
+        assert_eq!(last_project(Some("project:web"), &projects), Some(web));
+        assert_eq!(last_project(Some("project:gone"), &projects), None);
+        // An old version saved the views of all projects too.
+        assert_eq!(last_project(Some("waiting"), &projects), None);
+        assert_eq!(last_project(None, &projects), None);
     }
 }

@@ -88,38 +88,31 @@ pub fn run(svc: Service, opts: RunOptions) {
         app::set_terminal_prefs(&loaded.as_ref().unwrap_or(&default).gui, cx);
         let bounds = remembered_bounds(&loaded.as_ref().unwrap_or(&default).gui, cx)
             .unwrap_or_else(|| Bounds::centered(None, size(px(1400.), px(860.)), cx));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(900.), px(560.))),
-            app_id: Some("kartaro".into()),
-            ..TitleBar::window_options()
-        };
         let screenshot = opts.screenshot.is_some();
-        let opened = cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| app::KartaroApp::new(svc, loaded.map_err(|e| e.to_string()), opts, window, cx));
+        let opened = cx.open_window(board_options(bounds), move |window, cx| {
+            let view =
+                cx.new(|cx| app::KartaroApp::new(svc, loaded.map_err(|e| e.to_string()), opts, None, window, cx));
+            app::windows::register_main(&view, window.window_handle(), cx);
             // The task bar and the window switcher show the title.
             window.set_window_title("Kartaro");
             // Save the window bounds and the last view at quit (G-39).
-            let handle = window.window_handle();
-            let weak = view.downgrade();
             cx.on_app_quit(move |cx| {
+                // The main window of this moment: it is not always the first one (G-158).
+                let Some(main) = app::windows::main_board(cx) else { return std::future::ready(()) };
                 if !screenshot {
                     // `window.bounds()` is not the inverse of the open on Windows: the window moved up each time.
-                    let bounds = handle.update(cx, |_, window, _| window.window_bounds().get_bounds()).ok();
-                    let _ = weak.update(cx, |app, _| app.save_window_state(bounds));
+                    let bounds = main.window.update(cx, |_, window, _| window.window_bounds().get_bounds()).ok();
+                    let _ = main.app.update(cx, |app, _| app.save_window_state(bounds));
                 }
                 // Stop the processes of the terminals (G-87).
-                let threads = weak.update(cx, |app, cx| app.shutdown_terminals(cx)).unwrap_or_default();
+                let threads = main.app.update(cx, |app, cx| app.shutdown_terminals(cx)).unwrap_or_default();
                 terminal::shutdown_all(threads);
                 std::future::ready(())
             })
             .detach();
             // The close button hides the board window. The app stays active and the item in
             // the menu bar stays, so the user opens the window again (G-15). On Linux it quits (G-95).
-            window.on_window_should_close(cx, |_, cx| {
-                cx.defer(menubar::close_main);
-                false
-            });
+            window.on_window_should_close(cx, app::windows::should_close);
             cx.new(|cx| Root::new(view, window, cx))
         });
         // Without the board window there is nothing to show, and the process must not stay.
@@ -132,23 +125,32 @@ pub fn run(svc: Service, opts: RunOptions) {
         })
         .detach();
         mark("open_window");
-        // The app quits when the board window closes. The small window closes alone (G-17).
+        // The app quits when the main window closes. The small window (G-17) and an extra window (G-158) close alone.
         cx.on_window_closed(|cx, id: WindowId| {
-            if !cx.has_global::<menubar::MenuBar>() {
+            if cx.has_global::<menubar::MenuBar>() {
+                let bar = cx.global_mut::<menubar::MenuBar>();
+                if bar.popup.is_some_and(|p| p.window_id() == id) {
+                    bar.popup = None;
+                }
+            }
+            if app::windows::is_main(id, cx) {
                 return cx.quit();
             }
-            let bar = cx.global_mut::<menubar::MenuBar>();
-            if bar.popup.is_some_and(|p| p.window_id() == id) {
-                bar.popup = None;
-            }
-            let quit = bar.main.window_id() == id;
-            if quit {
-                cx.quit();
-            }
+            app::windows::window_closed(id, cx);
         })
         .detach();
         cx.activate(true);
     });
+}
+
+/// The options of a board window.
+fn board_options(bounds: Bounds<Pixels>) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(900.), px(560.))),
+        app_id: Some("kartaro".into()),
+        ..TitleBar::window_options()
+    }
 }
 
 /// The window bounds of the last run, when all four values exist and the bounds cross a

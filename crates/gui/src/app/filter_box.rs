@@ -24,6 +24,8 @@ pub(super) struct Suggestions {
     pub(super) prefix: String,
     /// The text after `:` up to the caret.
     pub(super) typed: String,
+    /// The place of the caret in the text.
+    pub(super) caret: usize,
     /// The matching values, at most 8.
     pub(super) values: Vec<String>,
     /// The highlighted value.
@@ -53,7 +55,7 @@ impl KartaroApp {
             let typed_lower = typed.to_ascii_lowercase();
             let values: Vec<String> =
                 all.into_iter().filter(|v| v.to_ascii_lowercase().starts_with(&typed_lower)).take(8).collect();
-            (!values.is_empty()).then_some(Suggestions { prefix, typed, values, selected: 0 })
+            (!values.is_empty()).then_some(Suggestions { prefix, typed, caret, values, selected: 0 })
         });
         if self.suggestions != updated {
             self.suggestions = updated;
@@ -82,7 +84,7 @@ impl KartaroApp {
                 Some(vec!["deps".into(), "owner".into(), "priority".into(), "tags".into(), "description".into()])
             }
             "run" => Some(RunState::ALL.iter().map(|s| s.as_str().to_string()).collect()),
-            "sort" if self.project().is_none() => {
+            "sort" if !matches!(self.scope, Some(super::Scope::Project(_))) => {
                 Some(vec!["updated".into(), "created".into(), "priority".into(), "id".into()])
             }
             _ => None,
@@ -147,6 +149,11 @@ impl KartaroApp {
             (state.value().to_string(), state.cursor())
         };
         let start = caret.saturating_sub(s.typed.len());
+        // The caret can move with no change of the text, for example with a click or Home.
+        if caret != s.caret || text.get(start..caret) != Some(s.typed.as_str()) {
+            self.suggestions = None;
+            return cx.notify();
+        }
         let mut end = caret;
         if let Some(ch) = text[end..].chars().next()
             && ch.is_whitespace()

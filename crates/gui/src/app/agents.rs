@@ -106,6 +106,11 @@ pub(super) fn usage_rows(usage: &[AgentUsage], cx: &gpui::App) -> Vec<AnyElement
     usage.iter().enumerate().map(row).collect()
 }
 
+/// The project key of a task reference. An agent of a project has only the key.
+fn key_of(reference: &str) -> &str {
+    reference.split('#').next().unwrap_or_default()
+}
+
 impl KartaroApp {
     /// Starts the loop that reads the last output lines while the view is open.
     pub(super) fn start_agent_output(&mut self, cx: &mut Context<Self>) {
@@ -181,16 +186,16 @@ impl KartaroApp {
         }
         let own: HashSet<i64> = self.board_runs.keys().copied().collect();
         self.agents_view.recent =
-            self.svc.recent_runs(RECENT + own.len()).or_log("read.recent_runs").unwrap_or_default();
+            self.svc.recent_runs(self.current, RECENT + own.len()).or_log("read.recent_runs").unwrap_or_default();
         self.agents_view.recent.retain(|r| self.board_runs.get(&r.task_id).is_none_or(|b| b.id != r.id));
         self.agents_view.recent.truncate(RECENT);
         let task = |id: i64| self.svc.task_by_id(id).or_log("read.task_by_id").flatten();
-        let external = self.agents_view.at_work.iter().filter(|(id, _)| !own.contains(id));
+        let external = self.agents_view.at_work.iter().filter(|(id, r)| !own.contains(id) && self.in_view(key_of(r)));
         self.agents_view.external = external.take(EXTERNAL).filter_map(|(id, _)| task(*id)).collect();
         let reason = |id: &i64| Some((task(*id)?, self.run_waiting.get(id)?.clone()));
         self.agents_view.queue = self.queue_order.iter().filter_map(reason).collect();
         let usage = |days: i64| {
-            self.svc.agent_usage(None, now() - days * 86_400).or_log("read.agent_usage").unwrap_or_default()
+            self.svc.agent_usage(self.current, now() - days * 86_400).or_log("read.agent_usage").unwrap_or_default()
         };
         let (days, longest) = (USAGE_DAYS[self.agents_view.usage_range], USAGE_DAYS[1]);
         self.agents_view.usage = usage(days);
@@ -210,11 +215,17 @@ impl KartaroApp {
     /// The number of agents at work, and `true` when a run failed.
     pub(super) fn agents_count(&self, cx: &gpui::App) -> (usize, bool) {
         let working = |r: &&Run| r.state.active() && r.state != RunState::Waiting;
-        let mut cards: HashSet<&str> = self.board_runs.values().filter(working).map(|r| r.reference.as_str()).collect();
+        let own = |r: &&Run| self.in_view(&r.project);
+        let mut cards: HashSet<&str> =
+            self.board_runs.values().filter(own).filter(working).map(|r| r.reference.as_str()).collect();
         let waits = |id: &i64| self.board_runs.get(id).is_some_and(|r| !working(&r));
-        cards.extend(self.agents_view.at_work.iter().filter(|(id, _)| !waits(id)).map(|(_, r)| r.as_str()));
+        let at_work = self.agents_view.at_work.iter().filter(|(id, r)| !waits(id) && self.in_view(key_of(r)));
+        cards.extend(at_work.map(|(_, r)| r.as_str()));
         let mut projects = 0;
-        for t in self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running() && t.project.is_some()) {
+        for t in self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()) {
+            if !t.project.as_deref().is_some_and(|key| self.in_view(key)) {
+                continue;
+            }
             match &t.reference {
                 Some(r) => {
                     if !self.board_runs.values().any(|run| &run.reference == r) {
@@ -224,10 +235,10 @@ impl KartaroApp {
                 None => projects += 1,
             }
         }
-        let runs = &self.schedules.runs;
-        let failed = self.board_runs.values().any(|r| r.state == RunState::Failed)
-            || runs.iter().any(|r| r.state == ScheduleState::Failed);
-        (cards.len() + projects + runs.iter().filter(|r| r.state.active()).count(), failed)
+        let runs = || self.schedules.runs.iter().filter(|r| self.in_view(&r.project));
+        let failed = self.board_runs.values().filter(own).any(|r| r.state == RunState::Failed)
+            || runs().any(|r| r.state == ScheduleState::Failed);
+        (cards.len() + projects + runs().filter(|r| r.state.active()).count(), failed)
     }
 
     pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -235,7 +246,7 @@ impl KartaroApp {
         let mut attention = Vec::new();
         let mut working = Vec::new();
         let mut shown: HashSet<String> = HashSet::new();
-        let mut runs: Vec<&Run> = self.board_runs.values().collect();
+        let mut runs: Vec<&Run> = self.board_runs.values().filter(|r| self.in_view(&r.project)).collect();
         runs.sort_by_key(|r| std::cmp::Reverse(r.id));
         for run in runs {
             shown.insert(run.reference.clone());
@@ -249,7 +260,7 @@ impl KartaroApp {
             if needs_human { attention.push(row) } else { working.push(row) }
         }
         let mut scheduled = Vec::new();
-        for run in &self.schedules.runs {
+        for run in self.schedules.runs.iter().filter(|r| self.in_view(&r.project)) {
             let row = self.schedule_row(run, now, cx);
             match run.state {
                 ScheduleState::Failed => attention.push(row),
@@ -260,7 +271,7 @@ impl KartaroApp {
         // The terminals of "Run agent" with no run of the workflow.
         for t in &self.terminals {
             let s = t.read(cx);
-            let Some(project) = s.project.clone().filter(|_| s.running()) else { continue };
+            let Some(project) = s.project.clone().filter(|key| s.running() && self.in_view(key)) else { continue };
             if s.reference.as_ref().is_some_and(|r| shown.contains(r)) {
                 continue;
             }
@@ -291,7 +302,8 @@ impl KartaroApp {
         for talk in &self.talks {
             let t = talk.read(cx);
             let listed = t.reference.as_ref().is_some_and(|r| shown.contains(r));
-            if !t.running() || listed || matches!(t.session.owner, SessionOwner::Schedule(_)) {
+            let other = !t.project.as_deref().is_none_or(|key| self.in_view(key));
+            if !t.running() || other || listed || matches!(t.session.owner, SessionOwner::Schedule(_)) {
                 continue;
             }
             let (id, needs_human) = (t.id, t.needs_human());
@@ -301,7 +313,7 @@ impl KartaroApp {
                 icon: super::terminals::state_icon(t.state(), ("agent-talk-state", id), cx),
                 agent: t.session.agent.clone(),
                 reference: t.reference.clone(),
-                title: String::new(),
+                title: if t.chat() { t.title.clone() } else { String::new() },
                 project: t.project.clone().unwrap_or_default(),
                 label: "conversation".into(),
                 time: age(t.session.started_at, now),
@@ -312,8 +324,8 @@ impl KartaroApp {
             };
             if needs_human { attention.push(row) } else { working.push(row) }
         }
-        for a in &self.agents_view.headless {
-            let project = a.reference.split('#').next().unwrap_or_default().to_string();
+        for a in self.agents_view.headless.iter().filter(|a| self.in_view(key_of(&a.reference))) {
+            let project = key_of(&a.reference).to_string();
             let reference = a.reference.contains('#').then(|| a.reference.clone());
             let card = self.agents_view.external.iter().find(|t| t.reference == a.reference);
             shown.extend(reference.clone());
@@ -352,7 +364,7 @@ impl KartaroApp {
                 actions: Vec::new(),
             });
         }
-        let cards = self.agents_view.queue.iter().map(|(t, reason)| Row {
+        let cards = self.agents_view.queue.iter().filter(|(t, _)| self.in_view(&t.project)).map(|(t, reason)| Row {
             id: format!("agent-queue-{}", t.id).into(),
             icon: run_icon(RunState::Queued, cx).into_any_element(),
             agent: String::new(),

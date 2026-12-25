@@ -36,6 +36,14 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
 
+/// Only the user can open the folder.
+pub fn make_private(dir: &Path) -> io::Result<()> {
+    if dir.metadata()?.permissions().mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
 /// Opens the log of an agent, to write after its end.
 pub fn open_log(path: &Path) -> io::Result<std::fs::File> {
     std::fs::File::options().create(true).append(true).open(path)

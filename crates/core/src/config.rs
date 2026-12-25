@@ -19,7 +19,7 @@ pub use agents::{
 };
 pub use gui::{
     CODE_FONT_SIZES, GuiConfig, MenuBarFormat, NotificationKind, ProjectGroup, SavedView, TERMINAL_FONT_SIZES,
-    TERMINAL_IDLE_SECONDS, TerminalApp, ThemeChoice, ZOOM_STEP, ZOOMS,
+    TERMINAL_IDLE_SECONDS, TalkDetail, TerminalApp, ThemeChoice, ZOOM_STEP, ZOOMS,
 };
 
 const FILE: &str = "config.toml";
@@ -250,11 +250,18 @@ fn rename_closed(query: &str) -> String {
 /// The text goes to a temporary file first. A stop during the write does not leave a partial file.
 pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
     let file = path(dir);
+    // The file can be a link into a folder of dotfiles. The link stays.
+    let file = std::fs::canonicalize(&file)
+        .or_else(|_| std::fs::read_link(&file).map(|target| dir.join(target)))
+        .unwrap_or(file);
     let text = toml::to_string(cfg).map_err(|e| Error::Invalid(e.to_string()))?;
     let tmp = file.with_extension("toml.tmp");
     std::fs::create_dir_all(dir)
         .and_then(|_| {
             let mut f = std::fs::File::create(&tmp)?;
+            if let Ok(old) = std::fs::metadata(&file) {
+                f.set_permissions(old.permissions())?;
+            }
             std::io::Write::write_all(&mut f, text.as_bytes())?;
             // The data must be on disk before the rename. Else a power loss can leave an empty file.
             f.sync_all()

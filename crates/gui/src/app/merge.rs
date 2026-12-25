@@ -18,7 +18,7 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::{
-    Actor, CardBranch, CheckCommand, Concurrency, MergeOrder, RuleKind, Service, Status, TaskUpdate, db,
+    Actor, CardBranch, CheckCommand, Concurrency, MergeOrder, RequestOf, RuleKind, Service, Status, TaskUpdate, db,
 };
 
 use super::dialogs::{DialogSpec, PendingDiscard};
@@ -28,7 +28,7 @@ use crate::theme::px;
 
 const MERGE_W: f32 = 520.;
 /// The part of the goal of a plan in the commit message.
-const PLAN_TITLE_CHARS: usize = 72;
+pub(super) const PLAN_TITLE_CHARS: usize = 72;
 /// The conflict files that the dialog shows.
 const CONFLICTS_SHOWN: usize = 8;
 
@@ -82,7 +82,9 @@ pub(super) struct MergeForm {
     targets: Vec<String>,
     target: String,
     kind: MergeKind,
-    message: Entity<InputState>,
+    pub(super) message: Entity<InputState>,
+    /// The text that Kartaro put in `message`.
+    first_message: SharedString,
     delete_branch: bool,
     /// The branch that the next worktrees start at, when the project uses worktrees.
     base: Option<String>,
@@ -168,6 +170,9 @@ impl KartaroApp {
 
     pub(super) fn open_merge(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
+        if self.request_name(&task.project).is_some() {
+            return self.open_request(RequestOf::Card(task.id), window, cx);
+        }
         let Some(card) =
             self.svc.review_branches().or_log("read.review_branches").and_then(|mut list| list.remove(&task.id))
         else {
@@ -185,6 +190,10 @@ impl KartaroApp {
 
     /// Opens the dialog for the branch of a plan whose cards are all finished (P-73).
     pub(super) fn open_plan_merge(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.svc.plan(id).map(|p| p.project).unwrap_or_default();
+        if self.request_name(&project).is_some() {
+            return self.open_request(RequestOf::Plan(id), window, cx);
+        }
         let plan = match self.svc.plan(id).and_then(|plan| Ok((plan, self.svc.can_merge_plan(id)?))) {
             Ok(found) => found,
             Err(e) => return self.error(e.to_string(), cx),
@@ -231,6 +240,7 @@ impl KartaroApp {
             targets: Vec::new(),
             target: String::new(),
             kind: prefs.kind,
+            first_message: message.read(cx).value(),
             message,
             delete_branch: true,
             base: None,
@@ -310,6 +320,7 @@ impl KartaroApp {
         };
         form.checks = command.is_some();
         form.busy = true;
+        self.git_work += 1;
         form.failed = None;
         form.stop = Arc::default();
         form.started = Instant::now();
@@ -352,6 +363,7 @@ impl KartaroApp {
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.git_work -= 1;
                 this.finish_merge((of, &reference), &run, result, delete, window, cx)
             });
         })
@@ -464,7 +476,15 @@ impl KartaroApp {
         }
     }
 
+    /// `true` when the user changed the commit message.
+    pub(super) fn merge_has_changes(&self, cx: &gpui::App) -> bool {
+        self.merge_form.as_ref().is_some_and(|f| f.message.read(cx).value() != f.first_message)
+    }
+
     fn render_merge(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let Some(form) = &self.merge_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;

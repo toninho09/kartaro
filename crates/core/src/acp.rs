@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 pub(crate) use form::Asks;
 use form::Form;
+pub use form::TalkTools;
 
 use crate::journal::OrLog;
 use crate::{AcpRequest, AcpRequestKind, AgentChoice, Answer, Error, Service, TalkQuestion, connect, db, platform};
@@ -32,10 +33,18 @@ pub fn events_path(home: &Path, session: i64) -> PathBuf {
     crate::dispatch::runs_dir(home).join(format!("acp-{session}.jsonl"))
 }
 
+/// The end of the first message to an agent with the tools in its own settings. It can have another question
+/// tool, which fails in a conversation. The conversation does not show this text.
+const ASK_HINT: &str = "To ask the human a question in this conversation, use only the Kartaro tool `ask_in_chat`. \
+    Other question tools do not work here. Decisions about a task still use `ask_human`.";
+
 /// What the process needs to know at its start. It is in a file next to the script.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Job {
     pub prompt: String,
+    /// The text before the first prompt (P-89). The view of the conversation shows it apart. Empty = none.
+    #[serde(default)]
+    pub context: String,
     pub choice: AgentChoice,
     /// Kartaro permits each request one time (P-79).
     pub skip: bool,
@@ -141,7 +150,10 @@ impl<'a> Talk<'a> {
 
     /// Starts or continues the conversation `old`, sends the prompt and waits for its end.
     pub(crate) fn run(&mut self, job: &Job, old: &str, folder: &Path) -> End {
-        let end = self.open(&job.choice, old, folder).and_then(|()| self.turns(&job.prompt)).unwrap_or_else(|end| end);
+        let end = self
+            .open(&job.choice, old, folder)
+            .and_then(|()| self.turns(&job.context, &job.prompt))
+            .unwrap_or_else(|end| end);
         if let End::Failed(text) = &end {
             self.event(json!({"kind": "error", "text": text}));
         }
@@ -159,9 +171,10 @@ impl<'a> Talk<'a> {
         if agent["protocolVersion"] != 1 {
             return Err(End::Failed(format!("the agent has version {} of ACP, not 1", agent["protocolVersion"])));
         }
-        // The agent has the MCP server of Kartaro in its own settings. This one has only the questions.
+        // The agent has the MCP server of Kartaro in its own settings. This one has only the tools of the conversation.
         let mut servers = Vec::new();
-        if self.asks == Asks::Server {
+        let tools = TalkTools::of(&self.svc.session(self.row).map_err(failed)?);
+        if tools.needs_server(self.asks) {
             let exe = connect::kartaro_exe().map_err(|e| End::Failed(e.to_string()))?;
             let env = json!([{"name": "KARTARO_HOME", "value": db::home_dir()}]);
             let args = ["mcp".to_string(), "--talk".into(), self.row.to_string()];
@@ -214,12 +227,18 @@ impl<'a> Talk<'a> {
         Ok(())
     }
 
-    fn turns(&mut self, prompt: &str) -> Result<End, End> {
+    fn turns(&mut self, context: &str, prompt: &str) -> Result<End, End> {
+        let mut context = context.to_string();
+        let mut hint = if self.asks == Asks::Env { ASK_HINT } else { "" };
         let mut message = Some(prompt.to_string()).filter(|p| !p.is_empty());
         let mut idle = Instant::now();
         loop {
             if let Some(text) = message.take() {
-                self.turn(&text)?;
+                let news = self.svc.take_chat_news(self.row).map_err(failed)?;
+                if !news.is_empty() {
+                    context = if context.is_empty() { news } else { format!("{context}\n\n{news}") };
+                }
+                self.turn(&std::mem::take(&mut context), &text, std::mem::take(&mut hint))?;
                 idle = Instant::now();
             }
             self.svc.set_talk_turn(self.row, "idle").map_err(failed)?;
@@ -234,8 +253,13 @@ impl<'a> Talk<'a> {
                         continue;
                     }
                     AcpRequestKind::Close => close = true,
+                    // No turn works, so no human waits for it. The agent gets its answer.
+                    AcpRequestKind::Permission => {
+                        self.cancel(&r)?;
+                        continue;
+                    }
                     // The turn ended already.
-                    AcpRequestKind::Cancel | AcpRequestKind::Permission => {}
+                    AcpRequestKind::Cancel => {}
                 }
                 self.svc.close_acp_request(r.id).map_err(failed)?;
             }
@@ -251,12 +275,21 @@ impl<'a> Talk<'a> {
         }
     }
 
-    /// One prompt and its answer.
-    fn turn(&mut self, text: &str) -> Result<(), End> {
+    /// One prompt and its answer. The agent gets `context` before `text` and `hint` after it. The
+    /// conversation does not show `hint`.
+    fn turn(&mut self, context: &str, text: &str, hint: &str) -> Result<(), End> {
         self.svc.set_talk_turn(self.row, "working").map_err(failed)?;
+        let mut full = text.to_string();
+        if !context.is_empty() {
+            self.event(json!({"kind": "context", "text": context}));
+            full = format!("{context}\n\n{text}");
+        }
+        if !hint.is_empty() {
+            full = format!("{full}\n\n{hint}");
+        }
         self.event(json!({"kind": "user", "text": text}));
         self.prompting = true;
-        let prompt = json!([{"type": "text", "text": text}]);
+        let prompt = json!([{"type": "text", "text": full}]);
         let result = self.call("session/prompt", json!({"sessionId": self.session, "prompt": prompt}));
         self.prompting = false;
         // Nothing waits for these answers anymore.
@@ -269,7 +302,15 @@ impl<'a> Talk<'a> {
         }
         self.asked.clear();
         match result {
-            Ok(end) => self.event(json!({"kind": "turn", "reason": end["stopReason"]})),
+            Ok(end) => {
+                self.event(json!({"kind": "turn", "reason": end["stopReason"]}));
+                // No human reads the end of this conversation, so an unfinished work is a failure.
+                if let Some(reason @ ("refusal" | "max_tokens" | "max_turn_requests")) = end["stopReason"].as_str()
+                    && self.limits.one_turn
+                {
+                    return Err(End::Failed(format!("the agent stopped before the end: {reason}")));
+                }
+            }
             Err(End::Failed(e)) if !self.limits.fail && !self.died => {
                 self.event(json!({"kind": "error", "text": e}));
             }
@@ -446,7 +487,7 @@ impl<'a> Talk<'a> {
             return self.save_question(id, &question, Asked::Choice(params.clone()));
         }
         let once = || params["options"].as_array()?.iter().find(|o| o["kind"] == "allow_once")?["optionId"].as_str();
-        if (self.skip || self.asks == Asks::Server && form::own_tool(params))
+        if (self.skip || form::own_tool(params))
             && let Some(option) = once()
         {
             return self.permit(id, option);

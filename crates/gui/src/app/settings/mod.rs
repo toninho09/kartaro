@@ -1,6 +1,6 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `budget`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
+//! `agents`, `budget`, `server` (Git server), `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
 mod budget;
@@ -10,18 +10,21 @@ mod log;
 mod memory;
 mod project;
 mod prompts;
+mod server;
 mod storage;
 mod workflow;
 mod workflow_flow;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ElementId, SharedString, div};
+use gpui::{AnyElement, Context, ElementId, Entity, SharedString, div};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use kartaro_core::journal::OrLog;
 
 pub(in crate::app) use agents::{AgentRow, CommandInputs};
 pub(in crate::app) use log::LogView;
+pub(in crate::app) use server::ServerForm;
 pub(in crate::app) use storage::StorageView;
 pub(in crate::app) use workflow::WorkflowForm;
 
@@ -49,6 +52,7 @@ pub(in crate::app) enum SettingsPage {
     Project,
     Workflow,
     Budget,
+    Server,
     Memory,
     Columns,
     Archived,
@@ -69,6 +73,7 @@ impl SettingsPage {
             Self::Project => "Project",
             Self::Workflow => "Workflow",
             Self::Budget => "Budget",
+            Self::Server => "Git server",
             Self::Memory => "Memory",
             Self::Columns => "Columns",
             Self::Archived => "Archived projects",
@@ -89,6 +94,7 @@ impl SettingsPage {
             Self::Project => IconName::Folder.into(),
             Self::Workflow => Icon::new(gpui_kit_assets::IconName::Workflow),
             Self::Budget => Icon::new(gpui_kit_assets::IconName::Wallet),
+            Self::Server => Icon::new(gpui_kit_assets::IconName::Server),
             Self::Memory => Icon::new(gpui_kit_assets::IconName::BookOpen),
             Self::Columns => Icon::new(gpui_kit_assets::IconName::Kanban),
             Self::Archived => Icon::new(gpui_kit_assets::IconName::Archive),
@@ -97,24 +103,24 @@ impl SettingsPage {
 }
 
 impl KartaroApp {
-    /// The pages of Settings now. Project, Workflow, Budget, Memory and Columns need a project board. Archived projects
-    /// needs an archived project. The settings dialog of a project has only its five pages (G-102).
+    /// The pages of Settings now. Archived projects needs an archived project. The settings dialog of a
+    /// project has only its six pages (G-102, G-159, G-163).
     pub(in crate::app) fn settings_pages(&self) -> Vec<SettingsPage> {
         use SettingsPage::*;
         if self.project_edit_key.is_some() {
-            return vec![Project, Workflow, Budget, Memory, Columns];
+            return vec![Project, Workflow, Budget, Server, Memory, Columns];
         }
         let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Log, Sidebar];
         if !self.archived_projects.is_empty() {
             pages.push(Archived);
         }
-        if self.project().is_some() {
-            pages.extend([Project, Workflow, Budget, Memory, Columns]);
-        }
         pages
     }
 
     pub(in crate::app) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let pages = self.settings_pages();
         let page = if pages.contains(&self.settings_page) { self.settings_page } else { SettingsPage::General };
         let content = match page {
@@ -130,6 +136,7 @@ impl KartaroApp {
             SettingsPage::Project => self.render_project_page(cx),
             SettingsPage::Workflow => self.render_workflow_page(cx),
             SettingsPage::Budget => self.render_budget_page(cx),
+            SettingsPage::Server => self.render_server_page(cx),
             SettingsPage::Memory => self.render_memory_page(cx),
             SettingsPage::Columns => self.render_columns_page(cx),
             SettingsPage::Archived => self.render_archived_page(cx),
@@ -149,27 +156,8 @@ impl KartaroApp {
             .pr_3()
             .border_r_1()
             .border_color(border);
-        // The dialog of one project has only the pages of that project, so it has no titles (G-133).
-        let project = self.project().filter(|_| self.project_edit_key.is_none()).map(|p| p.name.clone());
         for (i, p) in pages.into_iter().enumerate() {
             let active = p == page;
-            let title = match (&project, p) {
-                (Some(_), SettingsPage::General) => Some("App".to_string()),
-                (Some(name), SettingsPage::Project) => Some(format!("Project: {name}")),
-                _ => None,
-            };
-            nav = nav.children(title.map(|title| {
-                div()
-                    .flex_none()
-                    .px_2()
-                    .when(i > 0, |d| d.pt_3())
-                    .pb_1()
-                    .truncate()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(muted_fg)
-                    .child(title)
-            }));
             nav = nav.child(
                 h_flex()
                     .id(("settings-page", i))
@@ -200,6 +188,8 @@ impl KartaroApp {
             );
         }
         h_flex()
+            // The focus after "Keep editing", so `Esc` works.
+            .track_focus(&self.discard_focus)
             .h(px(BODY_H))
             .items_start()
             .child(nav)
@@ -220,6 +210,35 @@ impl KartaroApp {
             .into_any_element()
     }
 
+    /// `true` when a text of the open Settings dialog is not saved (G-171). The limits of the page Budget
+    /// save when the user leaves the field.
+    pub(in crate::app) fn settings_has_changes(&self, cx: &gpui::App) -> bool {
+        if !self.settings_open {
+            return false;
+        }
+        let gui = &self.config.gui;
+        let edited = differs(&self.my_tasks_input, &gui.my_tasks_query, cx)
+            || differs(&self.terminal_font_input, &gui.terminal_font_size().to_string(), cx)
+            || differs(&self.terminal_idle_input, &gui.terminal_idle().as_secs().to_string(), cx)
+            || differs(&self.code_font_input, &gui.code_font_size().to_string(), cx);
+        edited || self.agents_have_changes(cx) || self.prompts_have_changes(cx) || self.project_has_changes(cx)
+    }
+
+    /// The texts of the pages of a project.
+    fn project_has_changes(&self, cx: &gpui::App) -> bool {
+        let Some(p) = self.project_edit_key.as_ref().and(self.edited_project()) else { return false };
+        differs(&self.project_name_input, &p.name, cx)
+            || differs(&self.wip_limit_input, &p.wip_limit.to_string(), cx)
+            || differs(&self.check_command_input, &p.check_command, cx)
+            || differs(&self.check_timeout_input, &p.check_timeout_s.to_string(), cx)
+            || differs(&self.setup_command_input, &p.setup_command, cx)
+            || differs(&self.setup_timeout_input, &p.setup_timeout_s.to_string(), cx)
+            || self.instructions_input.read(cx).value().trim() != p.instructions.trim()
+            || self.workflow_has_changes(cx)
+            || self.server_has_changes(cx)
+            || self.memory_has_changes(cx)
+    }
+
     /// Reads the list of archived projects of the Settings dialog. `open_settings_dialog` and the
     /// reload (while the dialog is open) call it. Thus a render of the dialog reads no SQL.
     pub(in crate::app) fn reload_settings_lists(&mut self) {
@@ -238,6 +257,11 @@ impl KartaroApp {
             self.open_settings_dialog(window, cx);
         }
     }
+}
+
+/// `true` when the field does not show the saved text. A save removes the spaces at the ends.
+fn differs(input: &Entity<InputState>, saved: &str, cx: &gpui::App) -> bool {
+    input.read(cx).value().trim() != saved.trim()
 }
 
 /// The pages of the Settings dialog in one column with a gap between the groups.

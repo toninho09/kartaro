@@ -72,7 +72,7 @@ fn merge_card(svc: &mut Service, home: &Path, q: &QueuedMerge) -> Result<(), Err
         End::Stopped => {}
         End::Error(e) => svc.hold_merge(q.id, &e)?,
     }
-    Ok(())
+    svc.forget_merge(q.id)
 }
 
 /// The next plan that can merge (P-84).

@@ -132,6 +132,7 @@ impl KartaroApp {
             }))
             .on_action(cx.listener(|this, _: &MyTasks, w, cx| this.run_cmd(Cmd::MyTasks, w, cx)))
             .on_action(cx.listener(|this, _: &super::Agents, w, cx| this.run_cmd(Cmd::Agents, w, cx)))
+            .on_action(cx.listener(|this, _: &super::SwitchProject, w, cx| this.open_switcher(w, cx)))
             .on_action(cx.listener(|this, _: &Help, w, cx| this.open_help(w, cx)))
             .on_action(cx.listener(|this, _: &Undo, w, cx| this.undo(w, cx)))
             .on_action(cx.listener(|this, _: &SelectCard, w, cx| {
@@ -158,13 +159,13 @@ impl KartaroApp {
     }
 
     /// The visible and the hidden columns of the current view, in the order of the board (G-30).
-    /// The "My tasks" view uses all 7 columns in the default order. The "Waiting for me"
+    /// "My tasks" and the saved filters use all 7 columns in the default order. The "Waiting for me"
     /// view is a feed and has no columns (G-64).
     pub(super) fn board_columns(&self) -> (Vec<Status>, Vec<Status>) {
         if self.scope == Some(Scope::Review) {
             return (vec![Status::Review], Vec::new());
         }
-        let Some(project) = self.project() else {
+        let Some(project) = self.board_project() else {
             return (Status::ALL.to_vec(), Vec::new());
         };
         let visible = self.config.gui.columns_for(&project.key);
@@ -264,7 +265,8 @@ impl KartaroApp {
             conflict: self.conflict_mark(t.id, cx),
             queue: self.queue_mark(t.id, cx),
             since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
-            branch: self.review_branches.contains_key(&t.id),
+            approve_label: self.approve_label(&t.project, t.id),
+            request: self.request_mark(t.id, cx),
             approval: self.approval_mark(t.id, cx),
             cost: self.card_cost(t.id, format!("card-cost-{id}-{}", lane.unwrap_or(usize::MAX)), cx),
         };

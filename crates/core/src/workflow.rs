@@ -269,6 +269,8 @@ pub struct Workflow {
     pub base_branch: String,
     /// The agents for some cards. The first one that matches wins (P-41).
     pub routes: Vec<Route>,
+    /// Does the work of an agent that is at its usage limit (P-95). An empty agent = wait for the reset.
+    pub reserve: AgentChoice,
     /// The `changes` rule continues the conversation of the agent that did the work (P-61).
     pub keep_conversation: bool,
     /// The first value of the option "same agent" of a new plan (P-72).
@@ -295,6 +297,7 @@ impl Default for Workflow {
             review_since: 0,
             base_branch: String::new(),
             routes: Vec::new(),
+            reserve: AgentChoice::default(),
             keep_conversation: true,
             plan_same_agent: false,
             auto_approve: false,
@@ -505,9 +508,10 @@ impl Run {
         self.state == RunState::Done && self.ended_at.is_some_and(|at| now - at >= TERMINAL_GRACE_S)
     }
 
-    /// `true` when a waiting run keeps its slot: the shared folder can have unfinished changes.
-    pub(crate) fn holds_folder(&self) -> bool {
-        self.resume_at.is_some() && self.branch.is_none()
+    /// `true` when a queued run keeps its slot: the shared folder can have its unfinished changes (P-99).
+    /// `status` is the status of its card. `used_slots` has the same rule in SQL.
+    pub(crate) fn holds_folder(&self, status: crate::Status) -> bool {
+        self.branch.is_none() && (self.resume_at.is_some() || (self.folder.is_some() && status == crate::Status::Doing))
     }
 
     /// `true` when the process of the run has no terminal: Kartaro starts it itself.
@@ -537,6 +541,8 @@ pub struct Candidate {
     pub resume: Option<i64>,
     /// The conversation that a new run continues: of the author (P-61) or of the plan (P-72).
     pub from: Option<AgentSession>,
+    /// `choice` is the reserve agent (P-95): the usage limit of the agent that it replaces.
+    pub replaces: Option<String>,
     /// Why the card does not start now.
     pub blocked: Option<String>,
     /// The card has an obstacle of its own (P-70): it keeps its place in the start order. A limit

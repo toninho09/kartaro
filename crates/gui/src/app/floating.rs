@@ -97,6 +97,10 @@ impl FloatingWindow {
         cx.notify();
     }
 
+    pub(super) fn set_app(&mut self, app: WeakEntity<KartaroApp>) {
+        self.app = app;
+    }
+
     fn set_reference(&mut self, reference: &str, cx: &mut Context<Self>) {
         self.reference = reference.to_string();
         self.sync(cx);
@@ -123,7 +127,8 @@ impl super::KartaroApp {
     /// Opens the floating window for `reference` (G-48).
     /// `open` updates this entity, so it runs after the current update. A direct call panics.
     pub(super) fn open_floating(&mut self, reference: &str, cx: &mut Context<Self>) {
-        let app = cx.entity().downgrade();
+        // One floating window for the process: the main window has it (G-158).
+        let app = self.main_app().unwrap_or_else(|| cx.entity()).downgrade();
         let reference = reference.to_string();
         cx.defer(move |cx| open(app, &reference, cx));
     }

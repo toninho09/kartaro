@@ -84,15 +84,11 @@ impl KartaroApp {
         let more = Button::new("detail-more").icon(IconName::Ellipsis).ghost().xsmall().tooltip("More").dropdown_menu(
             move |menu, window, cx| {
                 let delete_app = delete_app.clone();
-                fill_task_menu(menu, menu_reference.clone(), runnable, weak.clone(), window, cx)
-                    .separator()
-                    // The footer asks for the confirmation (G-136).
-                    .item(PopupMenuItem::new("Delete…").icon(IconName::Delete).on_click(move |_, _, cx| {
-                        let _ = delete_app.update(cx, |this, cx| {
-                            this.confirm_delete = true;
-                            cx.notify();
-                        });
-                    }))
+                fill_task_menu(menu, menu_reference.clone(), runnable, weak.clone(), window, cx).separator().item(
+                    PopupMenuItem::new("Delete…").icon(IconName::Delete).on_click(move |_, window, cx| {
+                        let _ = delete_app.update(cx, |this, cx| this.ask_delete_detail(window, cx));
+                    }),
+                )
             },
         );
         let code = self.code_toggle(cx);
@@ -268,7 +264,6 @@ impl KartaroApp {
                 let edit_id = c.id;
                 let edit_body = c.body.clone();
                 let delete_id = c.id;
-                let confirmed = self.confirm_delete_comment == Some(c.id);
                 header = header.child(div().flex_1()).child(
                     h_flex()
                         .gap_1()
@@ -281,13 +276,13 @@ impl KartaroApp {
                         ))
                         .child(
                             Button::new(("delete-comment", c.id as u64))
-                                .label(if confirmed { "Click again to delete" } else { "Delete" })
+                                .label("Delete")
                                 .danger()
-                                .when(!confirmed, |b| b.ghost())
+                                .ghost()
                                 .xsmall()
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.delete_comment_clicked(delete_id, cx)),
-                                ),
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.ask_delete_comment(delete_id, window, cx)
+                                })),
                         ),
                 );
             }
@@ -392,6 +387,7 @@ impl KartaroApp {
             .child(self.attachments_section(&d.attachments, cx))
             .child(self.properties_section(&d.task, properties.into_any_element(), cx))
             .children(self.queue_section(d.task.id, cx))
+            .children(self.request_section(d.task.id, d.plan.as_ref().map(|p| p.id), cx))
             .children(self.runs_section(&d, cx))
             .children(self.conversation_section(&d, cx))
             .child(
@@ -475,9 +471,6 @@ impl KartaroApp {
         let Some(d) = self.detail.clone() else { return div().into_any_element() };
         let t = &d.task;
         let review = t.status == Status::Review;
-        if self.confirm_delete {
-            return self.render_delete_confirm(t, cx);
-        }
         let muted = cx.theme().muted_foreground;
         let mut actions = h_flex()
             .w_full()
@@ -518,7 +511,7 @@ impl KartaroApp {
         if review {
             let approve_ref = t.reference.clone();
             let changes_ref = t.reference.clone();
-            let branch = self.review_branches.contains_key(&t.id);
+            let approve = self.approve_label(&t.project, t.id);
             actions = actions
                 .child(
                     Button::new("request-changes-task")
@@ -534,7 +527,7 @@ impl KartaroApp {
                 .child(
                     Button::new("approve-task")
                         .icon(IconName::Check)
-                        .label(if branch { "Approve and merge…" } else { "Approve" })
+                        .label(approve)
                         .primary()
                         .small()
                         .tooltip("Shift+A")
@@ -560,34 +553,6 @@ impl KartaroApp {
             }))
             .child(Textarea::new(&self.reply).on_paste(on_paste))
             .child(actions)
-            .into_any_element()
-    }
-
-    /// The question of "Delete…" in place of the reply box. A delete of a parent also deletes its subtasks (P-30).
-    fn render_delete_confirm(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
-        let question = match t.children.1 {
-            0 => format!("Delete {}?", t.reference),
-            1 => format!("Delete {} and its subtask?", t.reference),
-            n => format!("Delete {} and its {n} subtasks?", t.reference),
-        };
-        h_flex()
-            .w_full()
-            .gap_2()
-            .child(div().flex_1().min_w_0().text_sm().child(question))
-            .child(Button::new("delete-cancel").label("Cancel").outline().small().on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.confirm_delete = false;
-                    cx.notify();
-                },
-            )))
-            .child(
-                Button::new("delete")
-                    .icon(IconName::Delete)
-                    .label("Delete")
-                    .danger()
-                    .small()
-                    .on_click(cx.listener(|this, _, window, cx| this.delete_detail(window, cx))),
-            )
             .into_any_element()
     }
 
@@ -675,7 +640,7 @@ impl KartaroApp {
     }
 
     /// `true` when a field that "Save" writes differs from the value it was loaded with.
-    fn fields_edited(&self, cx: &Context<Self>) -> bool {
+    fn fields_edited(&self, cx: &gpui::App) -> bool {
         self.detail_baseline.as_ref().is_some_and(|base| {
             base.title.as_str() != &*self.title_input.read(cx).value()
                 || base.parent.as_str() != self.parent_input.read(cx).value().trim()
@@ -687,14 +652,15 @@ impl KartaroApp {
     }
 
     /// `true` when a field of the open dialog differs from the value it was loaded with.
-    /// The text of a reply, of a line note, of a comment in edit or of an answer form also counts.
-    pub(super) fn has_unsaved_changes(&self, cx: &Context<Self>) -> bool {
+    /// The text of a reply, of a line note, of a new step, of a comment in edit or of an answer form also counts.
+    pub(super) fn has_unsaved_changes(&self, cx: &gpui::App) -> bool {
         let reply = !self.reply.read(cx).value().trim().is_empty();
         // The edit box keeps its text after a cancel, so only a comment in edit counts.
         let comment = self.editing_comment.is_some() && !self.comment_edit.read(cx).value().trim().is_empty();
         let answer = self.answer_form.as_ref().is_some_and(|f| f.read(cx).has_text(cx));
         if self.detail_baseline.is_some() {
-            return self.fields_edited(cx) || reply || comment || answer || self.has_note_text(cx);
+            let step = !self.step_input.read(cx).value().trim().is_empty();
+            return self.fields_edited(cx) || reply || comment || answer || step || self.has_note_text(cx);
         }
         if self.new_card.is_some() {
             return !self.title_input.read(cx).value().trim().is_empty()
@@ -703,7 +669,12 @@ impl KartaroApp {
         if let Some((name, key)) = &self.project_form {
             return [name, key].iter().any(|s| !s.read(cx).value().trim().is_empty());
         }
-        self.plan_has_changes(cx) || self.schedule_has_changes(cx)
+        self.plan_has_changes(cx)
+            || self.schedule_has_changes(cx)
+            || self.merge_has_changes(cx)
+            || self.request_has_changes(cx)
+            || self.revert_has_changes(cx)
+            || self.settings_has_changes(cx)
     }
 
     /// Puts a change of another writer in the fields that the user did not edit. An edited field
@@ -758,7 +729,6 @@ impl KartaroApp {
 
     fn start_edit_comment(&mut self, id: i64, body: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_comment = Some(id);
-        self.confirm_delete_comment = None;
         self.comment_edit.update(cx, |s, cx| s.set_value(body.to_string(), window, cx));
         cx.notify();
     }
@@ -777,16 +747,15 @@ impl KartaroApp {
         }
     }
 
-    fn delete_comment_clicked(&mut self, id: i64, cx: &mut Context<Self>) {
-        if self.confirm_delete_comment != Some(id) {
-            self.confirm_delete_comment = Some(id);
-            return cx.notify();
-        }
-        self.confirm_delete_comment = None;
+    fn ask_delete_comment(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return };
-        if self.write(cx, |svc| svc.delete_comment(&Actor::Human, &reference, id)) && self.editing_comment == Some(id) {
-            self.editing_comment = None;
-        }
+        let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            let deleted = this.write(cx, |svc| svc.delete_comment(&Actor::Human, &reference, id));
+            if deleted && this.editing_comment == Some(id) {
+                this.editing_comment = None;
+            }
+        };
+        self.ask_delete("Delete the comment?", "You cannot undo this.", "Delete", run, window, cx);
     }
 
     // ----------------------------------------------------------------- shared

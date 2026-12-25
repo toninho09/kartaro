@@ -9,7 +9,7 @@ Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is
 | `kartaro --timing --bench-scroll` `--bench-poll` | Also print the frame intervals of a scroll and the time of each reload. `scripts/perf.py` uses these flags. |
 | `kartaro --project <key>` | Open the GUI on the board of this project. |
 | `kartaro --theme light\|dark\|system` | Use this theme for this run only. The saved choice in `config.toml` does not change. |
-| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `settings-agents`, `workflow`, `plan` (the dialog of the goal), `plan-page` (the draft that is `ready`), `plan-progress` (the first plan `approved` that is not finished), `plans`, `agents`, `costs`, `schedules`, `schedules-month`, `schedules-week`, `schedule`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette` or `terminal` (a new terminal). The targets without a project use the first project. `<task>@<path>` shows the image `path` of the code round large. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
+| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `settings-agents`, `workflow`, `plan` (the dialog of the goal), `plan-page` (the draft that is `ready`), `plan-progress` (the first plan `approved` that is not finished), `plan-revert` (the revert dialog of the first plan that can revert), `plans`, `agents`, `costs`, `schedules`, `schedules-month`, `schedules-week`, `schedule`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette` or `terminal` (a new terminal). The targets without a project use the first project. `<task>@<path>` shows the image `path` of the code round large. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
 | `kartaro mcp` | Run the MCP server on stdio. Agents start this. At start, it removes the events above the limit of 5,000, as the GUI does. |
 | `kartaro add <title> [options]` | Add a task as the human. |
 | `kartaro project add <key> [--name <name>] [--no-link] [--autonomy off\|assisted\|auto]` | Create a project and link the current repo in one transaction. `--no-link` does not link the repo. `--autonomy` selects how much the agents do (P-84), default `off`. |
@@ -17,6 +17,9 @@ Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is
 | `kartaro project link <key> [remote]` | Link the current repo (or the given remote) to a project. Without `remote`, the link also saves the folder of the repo for "Run agent" (A-21). |
 | `kartaro project check <key> <command> [--timeout <s>]` | Set the check command of a project (P-29). An agent move to `review` must pass it. An empty command removes the check. `--timeout`: 1 to 3600 seconds, default 300. |
 | `kartaro project setup <key> <command> [--timeout <s>]` | Set the command that prepares each new worktree (P-64). An empty command removes it. `--timeout`: 1 to 3600 seconds, default 600. |
+| `kartaro project forge <key> [options]` | Show or change the git server of a project (P-90). `--kind github\|gitlab`, `--host <host[:port]>`, `--path <group/repo>`, `--delivery local\|request`, `--on-open review\|done`, `--on-problem ask\|agent`, `--branch <template>`. `--test` connects to the server. |
+| `kartaro issues list [text] [-p <key>] [--label <l>] [--assignee <user>] [--milestone <m>] [--page <n>]` | List the open issues of the git server. An issue with a card shows the card (P-91). |
+| `kartaro issues import <numbers> [-p <key>]` | Make a card in `backlog` from each issue. |
 | `kartaro project list` | List projects, open counts, the autonomy when it is not `off`, the check command, the setup command and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`archived`. |
 | `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |
@@ -83,7 +86,7 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ## `connect`
 
-`connect` registers the server in each agent CLI on `PATH`. For `claude`, `codex`, `agy`, `gemini` and `pi`, it runs:
+`connect` registers the server in each agent CLI on `PATH`. For `claude`, `codex`, `agy`, `gemini`, `pi`, `commandcode` and `copilot`, it runs:
 
 ```
 claude mcp add --scope user kartaro -- <kartaro path> mcp
@@ -91,9 +94,11 @@ codex  mcp add kartaro -- <kartaro path> mcp
 agy mcp add kartaro -- <kartaro path> mcp
 gemini mcp add --scope user kartaro <kartaro path> mcp
 pi mcp add kartaro -- <kartaro path> mcp
+commandcode mcp add --scope user kartaro -- <kartaro path> mcp
+copilot mcp add kartaro -- <kartaro path> mcp
 ```
 
-For `opencode` and `cursor-agent`, `connect` adds the server to their config file (G-89, P-46).
+For `opencode`, `cursor-agent` and `junie`, `connect` adds the server to their config file (G-89, P-46, P-86).
 
 If a command fails (for example, `kartaro` is registered already), `connect` prints the command so you can run it by hand. When one or more commands fail, `connect` exits with code 1.
 If no CLI is found, `connect` gives an error with the server command to register by hand.

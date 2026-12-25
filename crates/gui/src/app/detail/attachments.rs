@@ -94,7 +94,7 @@ impl KartaroApp {
         let theme = cx.theme();
         let mut list = v_flex().gap_2();
         for a in attachments {
-            let id = a.id;
+            let (id, name) = (a.id, a.name.clone());
             let thumb = if a.mime.starts_with("image/") {
                 div()
                     .flex_none()
@@ -146,11 +146,15 @@ impl KartaroApp {
                             .danger()
                             .ghost()
                             .xsmall()
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 let Some(reference) = this.detail.as_ref().map(|d| d.task.reference.clone()) else {
                                     return;
                                 };
-                                this.write(cx, |svc| svc.delete_attachment(&reference, id));
+                                let heading = format!("Delete \u{201c}{name}\u{201d}?");
+                                let run = move |this: &mut KartaroApp, _: &mut Window, cx: &mut Context<KartaroApp>| {
+                                    this.write(cx, |svc| svc.delete_attachment(&reference, id));
+                                };
+                                this.ask_delete(heading, "You cannot undo this.", "Delete", run, window, cx);
                             })),
                     ),
             );

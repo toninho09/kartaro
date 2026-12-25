@@ -39,6 +39,8 @@ pub(in crate::app) struct WorkflowForm {
     branches: Vec<String>,
     /// The agent of the selected stage (P-44).
     stage_picker: Entity<AgentPicker>,
+    /// The reserve agent (P-95).
+    reserve_picker: Entity<AgentPicker>,
     /// The fields of a new row in "Agents by card" (P-41).
     route: Route,
     route_tag: Entity<InputState>,
@@ -61,6 +63,12 @@ impl WorkflowForm {
             this.change_workflow(|wf| wf.rule_mut(kind).choice = choice, cx);
         })
         .detach();
+        let reserve_picker = AgentPicker::new(AgentMenu::OrEmpty("None: wait for the reset"), window, cx);
+        cx.subscribe_in(&reserve_picker, window, |this, _, AgentPicked(choice), _, cx| {
+            let choice = choice.clone();
+            this.change_workflow(|wf| wf.reserve = choice, cx);
+        })
+        .detach();
         Self {
             saved: Workflow::default(),
             prompts: RuleKind::ALL.map(|_| cx.new(|cx| TextareaState::new(window, cx))),
@@ -68,6 +76,7 @@ impl WorkflowForm {
             prompt_open: false,
             branches: Vec::new(),
             stage_picker,
+            reserve_picker,
             route: Route::default(),
             route_tag: cx.new(|cx| InputState::new(window, cx).placeholder("Any tag")),
             route_picker: AgentPicker::new(AgentMenu::Agents, window, cx),
@@ -110,6 +119,14 @@ impl KartaroApp {
         self.workflow_form.saved = saved;
         let cards = key.and_then(|key| self.svc.count_route_cards(&key).or_log("read.count_route_cards"));
         self.workflow_form.route_cards = cards.unwrap_or_default();
+    }
+
+    /// `true` when a prompt of a stage or the tag of a new route is not saved.
+    pub(super) fn workflow_has_changes(&self, cx: &gpui::App) -> bool {
+        let form = &self.workflow_form;
+        let prompt = |kind: RuleKind| form.prompts[index(kind)].read(cx).value();
+        RuleKind::ALL.iter().any(|kind| prompt(*kind).trim() != form.saved.rule(*kind).prompt.trim())
+            || !form.route_tag.read(cx).value().trim().is_empty()
     }
 
     /// Puts the saved values in the fields, when Settings opens.
@@ -290,7 +307,7 @@ impl KartaroApp {
                 cx.listener(move |this, _, window, cx| {
                     this.config.permit_headless(&agent);
                     this.save_config(cx);
-                    this.refresh_command_inputs(window, cx);
+                    this.refresh_commands_of(&agent, window, cx);
                     cx.notify();
                 }),
             ));
@@ -378,15 +395,21 @@ impl KartaroApp {
                 );
             }));
             let remove = Button::new(("route-remove", i)).icon(IconName::Close).ghost().xsmall().tooltip("Remove");
-            let remove = remove.on_click(cx.listener(move |this, _, _, cx| {
-                this.change_workflow(
-                    |wf| {
-                        if i < wf.routes.len() {
-                            drop(wf.routes.remove(i))
-                        }
-                    },
-                    cx,
-                );
+            let removed = route.clone();
+            let remove = remove.on_click(cx.listener(move |this, _, window, cx| {
+                let route = removed.clone();
+                let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    this.change_workflow(
+                        |wf| {
+                            if wf.routes.get(i) == Some(&route) {
+                                drop(wf.routes.remove(i))
+                            }
+                        },
+                        cx,
+                    );
+                };
+                let note = "Its cards go to the next row that matches, or to the agent of the stage.";
+                this.ask_delete("Remove the row of \u{201c}Agents by card\u{201d}?", note, "Remove", run, window, cx);
             }));
             items.push(
                 h_flex()
@@ -808,11 +831,19 @@ impl KartaroApp {
             let text = "A new worktree starts here. A card waits until the code of its dependencies is here.";
             setting_block("Base branch", Some(text), h_flex().child(menu), cx)
         });
+        let reserve = {
+            let picker = &self.workflow_form.reserve_picker;
+            picker.update(cx, |picker, cx| picker.sync(&wf.reserve, None, Some(&p.key), cx));
+            let text = "Continues the work when an agent is at its usage limit. It gets the branch, the log and \
+                        the notes, but not the conversation.";
+            setting_block("Reserve agent", Some(text), picker.clone(), cx)
+        };
         let limits = rows(
             [
                 Some(self.concurrency_cards(cx)),
                 base,
                 Some(h_flex().gap_4().py_3().items_start().children(steppers).into_any_element()),
+                Some(reserve),
             ]
             .into_iter()
             .flatten(),

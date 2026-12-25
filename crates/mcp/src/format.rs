@@ -2,7 +2,7 @@
 
 use kartaro_core::{
     Answer, CodeRound, Comment, CommentKind, Draft, Note, Plan, ReviewHistory, Run, RunState, Status, TalkAnswer, Task,
-    TaskDetail, age, lease_expired, now, size_text,
+    TaskDetail, age, lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -31,19 +31,12 @@ pub fn logged(reference: &str) -> String {
     format!("logged {reference}")
 }
 
-/// What an agent does with the memory.
-pub const MEMORY_RULE: &str = "decisions of the human; follow them";
-
 /// The memory of a project (P-43).
 pub fn memory(key: &str, notes: &[Note]) -> String {
     if notes.is_empty() {
         return format!("the memory of {key} is empty");
     }
-    let mut s = format!("memory of {key} ({MEMORY_RULE}):");
-    for note in notes {
-        let _ = write!(s, "\n- {}", note.body.replace('\n', "\n  "));
-    }
-    s
+    memory_text(key, notes)
 }
 
 /// What the reviewer does with the notes of the earlier reviews (P-65).
@@ -73,8 +66,9 @@ fn hhmm(ts: i64) -> String {
 }
 
 /// A title can have a line break. A list reply has one line for each task.
+/// The CLI prints the line in a terminal, thus an escape sequence of an imported issue must not stay.
 fn one_line(text: &str) -> String {
-    text.replace(['\r', '\n'], " ")
+    text.replace(char::is_control, " ")
 }
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
@@ -160,6 +154,9 @@ pub fn shown_run(d: &TaskDetail) -> Option<&Run> {
 }
 
 /// The task line, the description and the comments.
+/// What an agent must know about a pull request (P-92).
+pub const REQUEST: &str = "The human pushes: do not push.";
+
 pub fn task_detail(d: &TaskDetail) -> String {
     let now = now();
     let mut s = task_line(&d.task);
@@ -173,6 +170,12 @@ pub fn task_detail(d: &TaskDetail) -> String {
         if !run.reason.is_empty() {
             let _ = write!(s, " ({})", run.reason);
         }
+    }
+    if let Some(i) = &d.issue {
+        let _ = write!(s, "\nissue: {}", i.url);
+    }
+    if let Some(r) = &d.request {
+        let _ = write!(s, "\npull request: {} ({}). {REQUEST}", r.url, r.text());
     }
     if let Some(p) = &d.plan {
         let _ = write!(s, "\nplan {} · task {} of {}. {PLAN_CONTEXT}", p.id, p.position, p.total);
@@ -365,6 +368,11 @@ pub fn sent_draft(p: &Plan) -> Draft {
 /// `true` when the human has changes that they did not send.
 pub fn unsent_changes(p: &Plan) -> bool {
     p.asked.is_none() && p.edits.is_some()
+}
+
+/// The reply of `start_plan`.
+pub fn plan_started(id: i64, instructions: &str) -> String {
+    format!("plan {id} started: use plan {id} in propose_plan and get_plan\n\n{instructions}")
 }
 
 /// The draft of a plan for its agent. The numbers are the positions for `was`.

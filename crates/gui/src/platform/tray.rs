@@ -7,7 +7,7 @@ use kartaro_core::Status;
 use kartaro_core::config::MenuBarFormat;
 
 use crate::app::KartaroApp;
-use crate::app::palette::Cmd;
+use crate::app::windows::{self, HandOver};
 use crate::platform;
 use crate::platform::tray_icon::TrayIcon;
 
@@ -145,7 +145,7 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
     if cmd == MenuCmd::Quit {
         // The question about running terminals is in the board window (G-87).
         show(cx);
-        return close_main(cx);
+        return windows::quit(cx);
     }
     show(cx);
     close_popup(cx);
@@ -154,7 +154,6 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
     let _ = main.update(cx, |_, window, cx| {
         app.update(cx, |app, cx| match cmd {
             MenuCmd::Card(reference) => {
-                app.run_cmd(Cmd::Inbox, window, cx);
                 let _ = app.open_reference(&reference, window, cx);
             }
             MenuCmd::Terminal(id) => app.show_terminal(id, window, cx),
@@ -164,13 +163,20 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
 }
 
 /// The close button quits the app, also with the tray icon: many Linux desktops show no tray, and
-/// GPUI cannot hide a window there. With running terminals, the board window asks first (G-87).
+/// GPUI cannot hide a window there. With an extra window open, that window becomes the main one (G-158).
 pub fn close_main(cx: &mut App) {
-    let Some(bar) = cx.try_global::<MenuBar>() else {
-        return cx.quit();
-    };
-    let (app, main) = (bar.app.clone(), bar.main);
-    let _ = main.update(cx, |_, window, cx| app.update(cx, |app, cx| app.request_quit(window, cx)));
+    match windows::hand_over(cx) {
+        HandOver::Alone => windows::quit(cx),
+        HandOver::Busy => {}
+        HandOver::To(next) => {
+            // The small window belongs to the old main window.
+            close_popup(cx);
+            if cx.has_global::<MenuBar>() {
+                let bar = cx.global_mut::<MenuBar>();
+                (bar.app, bar.main) = (next.app, next.window);
+            }
+        }
+    }
 }
 
 /// Sets the dot, the tooltip and the menu of the tray icon.

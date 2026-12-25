@@ -14,6 +14,9 @@ pub const TAIL_LINES: usize = 40;
 /// How long the output can stay open after the end of the command.
 pub(crate) const PIPE_GRACE: Duration = Duration::from_secs(1);
 
+/// The end of the output of a check that stays in memory. A check can write with no limit.
+const TAIL_BYTES: usize = 1024 * 1024;
+
 /// Reads a pipe in a thread. A process in another session (a daemon) can keep the pipe open with
 /// no end, so the result does not wait for the end of the pipe without a limit.
 pub(crate) struct PipeReader {
@@ -24,7 +27,12 @@ pub(crate) struct PipeReader {
 }
 
 impl PipeReader {
-    pub(crate) fn new(mut pipe: impl Read + Send + 'static) -> Self {
+    pub(crate) fn new(pipe: impl Read + Send + 'static) -> Self {
+        Self::last(pipe, usize::MAX)
+    }
+
+    /// Keeps only the end of the output: `limit` bytes or a little more.
+    fn last(mut pipe: impl Read + Send + 'static, limit: usize) -> Self {
         let bytes = Arc::new(Mutex::new(Some(Vec::new())));
         let (done, end) = mpsc::channel::<()>();
         let out = bytes.clone();
@@ -38,6 +46,10 @@ impl PipeReader {
                     Ok(n) => {
                         if let Some(out) = out.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
                             out.extend_from_slice(&buffer[..n]);
+                            // Half of the bytes go at once, so that each read does not move the rest.
+                            if out.len() / 2 > limit {
+                                out.drain(..out.len() - limit);
+                            }
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -131,7 +143,7 @@ pub(crate) fn run_with(
         Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
     };
     // The `Command` holds the write ends until it drops. The read ends when all the writers close.
-    let output = PipeReader::new(reader);
+    let output = PipeReader::last(reader, TAIL_BYTES);
     let mut timed_out = false;
     let mut stopped = false;
     let status = loop {
@@ -186,6 +198,14 @@ mod tests {
 
     fn dir() -> std::path::PathBuf {
         std::env::temp_dir()
+    }
+
+    #[test]
+    fn a_long_output_keeps_its_end() {
+        let text = "0123456789".repeat(10_000);
+        let bytes = PipeReader::last(std::io::Cursor::new(text.clone().into_bytes()), 1000).finish(PIPE_GRACE);
+        assert!(bytes.len() >= 1000 && bytes.len() < 20_000, "{}", bytes.len());
+        assert!(text.as_bytes().ends_with(&bytes));
     }
 
     #[test]

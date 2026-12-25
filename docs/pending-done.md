@@ -2,6 +2,7 @@
 
 The open work is in [pending.md](pending.md). Add finished items here.
 
+- Reserve agent at a usage limit (2026-12-24, P-95, G-167): `Workflow.reserve`, `Service::start_candidates`, `Candidate.replaces`.
 - Around the workflow (2026-12-23, P-64 to P-68, M-32): the setup command of a worktree, the memory from the reviews, the quality of the agents, the merge queue and "While you were away" (migrations 43 to 45).
 - Service log (2026-12-22, A-29, G-128): `journal.rs`, `settings/log.rs`, `log_level`. Separate errors of the dispatcher (A-30), time limit of 120 minutes (P-62, migration 42), `service.rs` in smaller files.
 - Changes in the conversation of the author (2026-12-22, P-61): `Workflow.keep_conversation`, `Candidate.from`, `session::adopt`. The changes then have no agent of their own (P-63).
@@ -127,3 +128,6 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - "Send to author" and "Send to reviewer" in the card menu (2026-12-23, G-145).
 - Selection of the notifications and seven new kinds (2026-12-23, G-154): `crates/gui/src/app/alerts.rs`, Settings → Notifications.
 - Guide "Getting started" (2026-12-23, G-155): the agent, the project and the first plan, in `crates/gui/src/app/guide.rs`.
+- The project in the center of the GUI (2026-12-24, G-159): the project switcher, "All projects" and the views of one project, in `crates/gui/src/app/switcher.rs`.
+- Issues and pull requests of GitHub and GitLab (2026-12-24, P-90 to P-93, G-163 to G-165): `forge.rs`, `request.rs`, `service_request.rs`, migration 54.
+- Toolchain `stable` (2026-12-25, T-25): Rust 1.101 is released.

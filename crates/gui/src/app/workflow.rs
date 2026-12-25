@@ -18,6 +18,7 @@ use kartaro_core::{
     now, platform,
 };
 
+use super::windows::update_main;
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::theme;
 
@@ -152,12 +153,13 @@ impl KartaroApp {
     /// Starts the loop of the dispatcher. `changes` has a message for each change of the database and
     /// each few seconds (`watch_database`).
     pub(super) fn start_dispatcher(&self, changes: async_channel::Receiver<()>, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+        // The main window can change (G-158), so each step looks for it.
+        cx.spawn(async move |_, cx| {
             let mut worker: Option<Worker> = None;
             let mut last_error = String::new();
             loop {
                 cx.background_executor().timer(LOOK).await;
-                let Ok(config) = this.update(cx, |this, _| this.config.clone()) else { break };
+                let Some(config) = update_main(cx, |this, _| this.config.clone()) else { break };
                 let mut current = worker.take();
                 let (back, result) = cx
                     .background_executor()
@@ -173,7 +175,7 @@ impl KartaroApp {
                     })
                     .await;
                 worker = back;
-                let updated = this.update(cx, |this, cx| {
+                let updated = update_main(cx, |this, cx| {
                     match result {
                         Ok(Some(StepResult {
                             started,
@@ -197,9 +199,11 @@ impl KartaroApp {
                                 this.open_run_terminal(start, cx);
                             }
                             this.warn_quiet(&quiet);
+                            let mut changed = false;
                             if this.quiet_runs != quiet || this.conflicts != conflicts {
                                 this.quiet_runs = quiet;
                                 this.conflicts = conflicts;
+                                changed = true;
                                 cx.notify();
                             }
                             if this.run_waiting != waiting
@@ -209,8 +213,12 @@ impl KartaroApp {
                                 this.run_waiting = waiting;
                                 this.queue_order = queue_order;
                                 this.next_cards = next_cards;
+                                changed = true;
                                 this.reload_agents();
                                 cx.notify();
+                            }
+                            if changed {
+                                this.share_flow(cx);
                             }
                             // The same errors show one time.
                             let text = errors.join("; ");
@@ -232,7 +240,7 @@ impl KartaroApp {
                     // Also with no step: a terminal becomes idle with no change of the database.
                     this.close_finished_terminals(cx);
                 });
-                if updated.is_err() || changes.recv().await.is_err() {
+                if updated.is_none() || changes.recv().await.is_err() {
                     break;
                 }
             }
@@ -265,6 +273,7 @@ impl KartaroApp {
         self.review_branches = self.svc.review_branches().or_log("read.review_branches").unwrap_or_default();
         self.agent_approvals = self.svc.agent_approvals().or_log("read.agent_approvals").unwrap_or_default();
         self.merge_queue = self.svc.merge_queue().or_log("read.merge_queue").unwrap_or_default();
+        self.reload_requests();
         let Some(runs) = self.svc.board_runs().or_log("read.board_runs") else { return };
         let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
         if let Some(old) = self.failed_runs.replace(failed) {

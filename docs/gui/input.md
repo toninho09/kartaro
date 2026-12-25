@@ -8,7 +8,8 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 
 | Work | Control |
 |---|---|
-| Create a project | Sidebar "New project": type the name (the key comes from the name), then "Create project". |
+| Change the project | The project at the top of the sidebar, then a project or "All projects" (G-159). |
+| Create a project | "New project" in the project switcher: type the name (the key comes from the name), then "Create project". |
 | Link a repository | "Choose folder…" in the New project dialog, or Settings → "Link repository folder…": the folder dialog of the system. The GUI links the git remote of that folder (or `path:<folder>` when it has no remote). |
 | Let agents finish tasks | Settings → "Agents can finish" switch. |
 | Set the WIP limit | Settings → "WIP limit for doing" number, then "Save". 0 = no limit. |
@@ -16,11 +17,11 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Show the views | Sidebar "Waiting for me" or "My tasks"; the palette has "Go to Waiting for me" and "Go to My tasks". |
 | Change the "My tasks" query | Settings → "My tasks" query field, then "Save". |
 | Set the Quick add shortcut | Settings → "Quick add" shortcut field, then "Save". |
-| Add a card | "+" on a column or "New card": the New card dialog. |
+| Add a card | "+" on a column, or "New card" in the menu of the arrow beside "Plan with agent": the New card dialog. |
 | Open a task | Click the card (a plain click also clears the selection). |
 | See the activity of the agents | Bell in the header, to the right of `⌘K`. |
 | Select several cards | Cmd-click a card to add or remove it. Shift-click a card selects the range in the column from the cursor. Press `x` to add or remove the focused card. `Esc` or "×" in the selection bar clears the selection. |
-| Batch actions | Header selection bar: "Move to", "Tag", "Priority", "Delete" (two clicks), "×" to clear. Drag a selected card to move all selected cards. |
+| Batch actions | Header selection bar: "Move to", "Tag", "Priority", "Delete" (asks first), "×" to clear. Drag a selected card to move all selected cards. |
 | Move a task | Drag the card, or the Status menu in the task dialog. |
 | Release a task | "Release" next to the owner in the task dialog. |
 | Edit a task | Task dialog fields, then "Save". |
@@ -28,7 +29,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Approve a review task | Task dialog "Approve", or the check button on the card (hover or selected). The task goes to Done. |
 | Request changes on a review task | Enter a comment in the task dialog. Select "Request changes" to save the comment and move the task to Todo. |
 | Priority, human only | Priority menu and "Human only" switch. They save at once. |
-| Delete a task | Task dialog "Delete", then "Click again to delete". |
+| Delete a task | Task dialog "…" menu, "Delete…", then "Delete" in the question (G-162). |
 | Answer a question | The form in the feed "Waiting for me", in the task dialog, or in Activity: options, "Other answer…", then "Send answer". |
 | Comment | The text area at the bottom, then "Comment". |
 | Close a dialog | "×" at the top, `Esc` or a click outside. |
@@ -40,12 +41,12 @@ Cmd-click a card to add or remove it from the batch selection. Shift-click a car
 
 ![Selection bar](../images/select-light.png)
 
-A selected card has a blue border and a check mark. While there is a selection, the header shows the selection bar: "N selected", "Move to" (status menu), "Tag", "Priority" (None, P0–P3), "Delete" and "×". The search box and "New card" hide while the selection is active.
+A selected card has a blue border and a check mark. While there is a selection, the header shows the selection bar: "N selected", "Move to" (status menu), "Tag", "Priority" (None, P0–P3), "Delete" and "×". The search box and "Plan with agent" hide while the selection is active.
 
 - **Move to** moves all selected cards to the end of the column of the status. A drag of a selected card moves all selected cards as one block to the drop place, in board order. The drop clears the selection.
 - **Tag** opens a dialog with one tag field and "Add tag" / "Remove tag". It adds the tag to or removes the tag from all selected cards. Each card is one `Service::toggle_tag` transaction, so an edit of the tags of an agent at the same time is not lost. The input stays plain text.
 - **Priority** sets the priority of all selected cards.
-- **Delete** needs two clicks ("Click again to delete N"). Then it deletes the selected cards.
+- **Delete** asks `Delete N cards?` (G-162). Then it deletes the selected cards.
 - Each card of a batch is one `Service::update_task` or `delete_task` call with `Actor::Human`: one transaction and one event per card (A-03). A batch action is not atomic as a whole. One `cmd-z` reverts the last batch move or field edit. It skips cards that changed since the batch.
 
 ## Keyboard
@@ -61,6 +62,8 @@ A selected card has a blue border and a check mark. While there is a selection, 
 | `r` | Show "To review" (G-135). |
 | `u` | Show "My tasks". |
 | `a` | Show "Agents". |
+| `p` | Open the project switcher. `Enter` opens the first match (G-159). |
+| `cmd-1` … `cmd-9` | Open the board of a project, in the order of the switcher. They do nothing when a dialog is open (G-159). |
 | `Shift+A` | Approve the selected card in Review (G-135). |
 | `Shift+R` | Request changes for the selected card in Review: it opens the dialog with the focus in the comment box. |
 | `cmd-z` | Undo the last human change of a card (move or field edit). |
@@ -71,7 +74,7 @@ A selected card has a blue border and a check mark. While there is a selection, 
 | `Esc` | Close the palette or the dialog, or clear the batch selection. |
 | `cmd-q` | Quit. With running terminals, a dialog asks first (G-87). |
 
-In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, `Enter`, `m` and `x`. `n` shows the toast "select a project first" (G-64).
+In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, `Enter`, `m` and `x`. In "All projects", `n` shows the toast "select a project first" (G-64).
 
 `?` or `cmd-/` opens the "Keyboard shortcuts" dialog. It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card, `Shift+A` approves, `Shift+R` requests changes), Palette (`up`/`down` and `Enter`) and General. The palette also has the item "Keyboard shortcuts". `Esc` closes the dialog.
 
@@ -87,13 +90,15 @@ From 2 characters, the group "Cards" shows up to 8 cards of all the projects tha
 - Release the card (move to `todo`, clear the owner).
 - Toggle human-only.
 - Set or clear the priority.
+- Switch project (opens the project switcher), and Go to All projects (G-159).
 - Go to a project, to "Waiting for me", to "To review", to "My tasks" or to "Agents".
 - Open view `<name>` and Apply filter `<name>` for each saved filter (G-85).
 - Run agent: `<CLI> in terminal`, `<CLI> in Kartaro` or `<CLI> headless` for the selected card (G-86, G-87).
 - New terminal, and Go to terminal `<name>` for each open terminal (G-87).
-- Move project up / Move project down (the current project, in its sidebar section).
+- Move project up / Move project down (the current project, in its section of the switcher).
 - Plan with agent in `<project>` (P-35).
-- Plans of `<project>` (P-38).
+- Plans of `<project>` (P-38), and Settings of `<project>` (G-102).
+- Conversations of `<project>`, and New conversation in `<project>` (P-89).
 - Schedules of `<project>`, and New schedule in `<project>` (P-47).
 - New card.
 - Undo last change.
@@ -110,7 +115,7 @@ From 2 characters, the group "Cards" shows up to 8 cards of all the projects tha
 - A drop on a card puts the dragged card before it. A line above the card shows the drop place.
 - A drop on the empty part of a column moves the card to that column.
 - The new `position` is the middle value between the neighbours.
-- Drag a project row in the sidebar to reorder the projects. A drop on a row puts the project before it. A drop below the last project moves it to the end. Archived projects do not count in the order.
+- Drag a project row in the project switcher to reorder the projects. A drop on a row puts the project before it. A drop below the last project moves it to the end. Archived projects do not count in the order.
 
 ## Undo
 
@@ -124,4 +129,4 @@ The global shortcut from `[gui] quick_add_shortcut` opens a small window in the 
 
 ![Quick add window](../images/quick-add-light.png)
 
-The default project is the project of the current board. The selector shows the name of each project and changes it for this window. An error shows in the window and the window stays open. The shortcut is off by default. Settings → "Quick add" sets it. The field shows the keys as key caps (for example ⌘ ⇧ K). A click on the field starts the record: the field shows "Press the keys…" and the next key combination with cmd, ctrl or alt becomes the shortcut. `Esc` cancels the record. `Backspace` clears the shortcut. "Clear" turns it off (G-57).
+The default project is the current project. The selector shows the name of each project and changes it for this window. An error shows in the window and the window stays open. The shortcut is off by default. Settings → "Quick add" sets it. The field shows the keys as key caps (for example ⌘ ⇧ K). A click on the field starts the record: the field shows "Press the keys…" and the next key combination with cmd, ctrl or alt becomes the shortcut. `Esc` cancels the record. `Backspace` clears the shortcut. "Clear" turns it off (G-57).

@@ -327,6 +327,22 @@ fn project_groups_and_pins() {
 }
 
 #[test]
+fn activity_is_seen_for_each_project() {
+    let mut gui = GuiConfig { activity_seen_at: Some(10), ..Default::default() };
+    gui.see_activity(Some("api"), 20);
+    assert_eq!(gui.activity_seen("api"), Some(20));
+    assert_eq!(gui.activity_seen("web"), Some(10), "the other projects do not change");
+    let read: GuiConfig = toml::from_str(&toml::to_string(&gui).unwrap()).unwrap();
+    assert_eq!(read.activity_seen("api"), Some(20));
+    gui.see_activity(None, 30);
+    assert_eq!(gui.activity_seen("api"), Some(30));
+    assert_eq!(gui.activity_seen("web"), Some(30));
+    gui.see_activity(Some("api"), 40);
+    gui.forget_project("api");
+    assert!(gui.activity_seen.is_empty());
+}
+
+#[test]
 fn notification_and_terminal_settings() {
     // An old file has none of the keys: the defaults apply.
     let cfg: Config = toml::from_str("[gui]\ntheme = \"dark\"\n").unwrap();

@@ -286,13 +286,15 @@ fn a_plan_merges_when_its_last_card_is_done() {
     assert!(p.merge.is_none() && p.merge_stopped.is_empty());
     // The two cards have one merge: a revert of one card removes the code of the other.
     let e = b.s.can_revert("api#1").unwrap_err().to_string();
-    assert_eq!(e, "the merge of api#1 also has other cards of its plan; revert it with git");
+    assert_eq!(e, "the merge of api#1 also has other cards of its plan; revert the plan");
 }
 
 #[test]
 fn a_plan_that_does_not_merge_stops_after_three_cards() {
     let mut b = Bench::new("plan-fix", Autonomy::Automatic);
-    b.s.set_check(&Actor::Human, "api", "exit 3", 20).unwrap();
+    // The output is larger than the description of a card can be.
+    let check = "i=0; while [ $i -lt 700 ]; do printf '──────────'; i=$((i+1)); done; exit 3";
+    b.s.set_check(&Actor::Human, "api", check, 20).unwrap();
     let id = plan(&mut b);
     approve(&mut b, "api#1", "f1", "x\n");
     commit(&b.repo, "base", "x\n");

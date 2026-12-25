@@ -35,10 +35,13 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/merge_check.rs` | The check of the merged code before a merge (P-42). |
 | `crates/core/src/usage.rs` | The tokens and the cost from the files of the CLIs (P-40). |
 | `crates/core/src/service_queue.rs`, `dispatch/merges.rs` | The merge queue and its process (P-67). |
+| `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`, and the import of issues (P-90, P-91). |
+| `crates/core/src/request.rs`, `service_request.rs`, `dispatch/requests.rs` | The pull requests: the push, the rules and the follow-up (P-92, P-93). |
 | `crates/core/src/service_digest.rs` | What happened while the human was away (P-68). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
-| `crates/core/src/revert.rs` | The git revert of a merge of a card. |
+| `crates/core/src/revert.rs` | The git revert of the merges of a card or a plan. |
 | `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow (`dispatch/`: `exec.rs` is the process of one run, `logs.rs`, `process.rs`), git worktrees (P-33). |
+| `crates/core/src/service_chat.rs` | The conversations of a project, with no card (P-89). |
 | `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The ACP client, the messages between the board and the conversation, the process of a conversation (P-80). |
 | `crates/core/src/platform/` | All the code that depends on the operating system: processes, shell, scripts, socket, terminal apps, inotify (A-27). |
 | `crates/core/src/gui_client.rs` | One request to the GUI that runs. The CLI, the MCP server and a second GUI use it. |
@@ -157,6 +160,7 @@ log_level = "debug"                             # the least important level in t
 theme = "system"                                # light, dark or system
 waiting_statuses = ["awaiting_human", "review"]  # the statuses that wait for the user
 menubar_format = "code"                          # text of the menu bar counters: code, name or number (G-75)
+talk_detail = "summary"                          # the work of the agent in a conversation: summary, changes or full (G-161)
 my_tasks_query = "is:human is:open"             # the query of the "My tasks" view
 quick_add_shortcut = "cmd-shift-k"              # global Quick add shortcut; absent = off
 zoom = 100                                      # interface size in percent, 80 to 200 (G-98)
@@ -166,7 +170,7 @@ window_width = 1400.0
 window_height = 860.0
 floating_x = 200.0                              # position of the floating card window (G-48)
 floating_y = 120.0
-last_view = "project:api"                       # project:<key>, waiting, review, my-tasks, agents or view:<name>
+last_view = "project:api"                       # the last project (G-159)
 backlog_collapsed = false                       # the Backlog column is a strip on all the boards (G-134)
 sounds = false                                  # system sounds for agent events (G-42)
 celebrations = false                            # confetti when a move empties the review column (G-52, G-117)
@@ -184,18 +188,20 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 
 - `waiting_statuses` gives the statuses that wait for the user. The menu bar item, the tray icon and the Dock badge use this list. The notifications use `notify_statuses` (G-154). The Settings window changes the list. The view "Waiting for me" does not use the list: it is a feed of the open questions of the agents (G-64).
 - `menubar_format` gives the text of the counters of the menu bar item (G-75). The item shows one counter for each status of `waiting_statuses` that has cards, in board order. `code` shows a code and the number (`A2 R5 ✓3`, the default). `name` shows the name and the number (`Awaiting human 2 · Review 5 · Done 3`). `number` shows only the numbers (`2 · 5 · 3`). The Settings window changes the format.
+- `talk_detail` gives how much of the work of an agent a conversation shows (G-161). `summary` (the default) shows one line between two messages. `changes` also shows the diffs. `full` shows each tool. The Settings window changes it.
 - `my_tasks_query` gives the query of the "My tasks" view. The search syntax applies. An empty query hides the view. The Settings window changes the query.
 - `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28). An empty value turns it off. The Settings window changes the shortcut.
 - `[gui.columns]` gives the visible columns and their order for each project key (G-30). A column that is not in the list is hidden. An empty list gives all 7 columns: a board keeps at least one visible column. A project without a key uses all 7 columns in the default order. The Settings window and the hidden-column strip change the list.
-- `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, size and last view (G-39). The GUI writes them at quit. It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
+- `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, the size and the last project (G-39, G-159). The GUI writes them at quit. It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
 - `backlog_collapsed` shows the Backlog column as a strip on all the boards (G-134). The default is `false`. The button in the header of the column changes it.
 - `floating_x` and `floating_y` keep the position of the floating card window (G-48). The GUI writes them at quit and uses them only when the window crosses a display.
 - `sounds` turns the system sounds on or off (G-42). The default is `false`. The Settings window changes it.
-- `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread.
+- `activity_seen_at` is the time the user last opened the activity bell (G-44). The default is absent. The items newer than this time are unread. `[gui.activity_seen]` has the time for each project key (G-159). A project uses the later of the two times.
 - `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume`, `continue`, `plan`, `plan_changes` and `plan_continue`. A missing or empty value uses the text of Kartaro. `{ref}` is the card. `plan` and `plan_changes` have `{goal}`, `{plan}` and `{project}`.
 - `[agent_prompts]` has one prompt per agent (G-46). `{ref}` becomes the task reference. A missing or empty value uses the prompt `task`. The Settings window changes the prompts.
 
 - `[windows]` has the options that only Windows uses (A-28). `shell` is `git-bash` (default) or `powershell`.
 
+- The GUI reads the file at start. A change in the Settings window writes the full file: it replaces the changes that the user made in the file after the start, and the comments. At quit, the GUI reads the file again and changes only the window position, the size, the position of the floating card window and the last project.
 - No file: the default values.
-- A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back.
+- A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back. `kartaro run` and the processes of the agents do not move the file: they write the error to the service log, and `kartaro run` starts no agent until the file is correct.

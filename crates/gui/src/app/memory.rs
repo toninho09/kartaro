@@ -56,6 +56,20 @@ impl KartaroApp {
         self.memory_form.new.update(cx, |s, cx| s.set_value("", window, cx));
     }
 
+    /// `true` when a new note or a note in edit mode is not saved.
+    /// The fields keep a discarded text until Settings opens again.
+    pub(super) fn memory_has_changes(&self, cx: &gpui::App) -> bool {
+        if !self.settings_open {
+            return false;
+        }
+        let form = &self.memory_form;
+        let text = form.text.read(cx).value();
+        let edited = form.editing.is_some_and(|id| {
+            form.notes.iter().chain(&form.pending).find(|n| n.id == id).is_some_and(|n| n.body.trim() != text.trim())
+        });
+        edited || !form.new.read(cx).value().trim().is_empty()
+    }
+
     fn save_note(&mut self, id: i64, text: String, cx: &mut Context<Self>) {
         if self.write(cx, |svc| svc.accept_note(&Actor::Human, id, &text)) {
             self.memory_form.editing = None;
@@ -97,10 +111,18 @@ impl KartaroApp {
             });
             cx.notify();
         }));
-        let delete = Button::new(("note-delete", key)).label(if note.pending { "Discard" } else { "Delete" });
-        let delete = delete.ghost().small().on_click(cx.listener(move |this, _, _, cx| {
-            this.write(cx, |svc| svc.delete_note(&Actor::Human, id));
-            this.reload_memory();
+        let (label, heading, effect) = if note.pending {
+            ("Discard", "Discard the suggestion?", "The agents do not suggest it again. You cannot undo this.")
+        } else {
+            ("Delete", "Delete the note?", "The agents do not get it anymore. You cannot undo this.")
+        };
+        let delete = Button::new(("note-delete", key)).label(label);
+        let delete = delete.ghost().small().on_click(cx.listener(move |this, _, window, cx| {
+            let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                this.write(cx, |svc| svc.delete_note(&Actor::Human, id));
+                this.reload_memory();
+            };
+            this.ask_delete(heading, effect, label, run, window, cx);
         }));
         let accept = note.pending.then(|| {
             let body = note.body.clone();
@@ -122,9 +144,8 @@ impl KartaroApp {
             let t = cx.theme();
             (t.muted_foreground, t.border, t.background)
         };
-        let notes = &self.memory_form.pending;
+        let notes = self.memory_form.pending.iter().filter(|n| self.in_view(&n.project));
         notes
-            .iter()
             .map(|note| {
                 let title = format!("{} suggests a note for the memory of {}", note.author, note.project);
                 let head = h_flex()

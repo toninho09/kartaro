@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div};
-use gpui_component::button::{Button, ButtonVariants};
+use gpui::{AnyElement, Context, Window, div};
+use gpui_component::button::Button;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
 use kartaro_core::config::{CLEANUP_DAYS, STORAGE_LIMITS_MB};
 use kartaro_core::{Actor, Cleanup, Error, Service, StorageUse, db, size_text};
@@ -21,8 +21,6 @@ pub(in crate::app) struct StorageView {
     used: Option<StorageUse>,
     /// What the cleanup deletes now.
     preview: Option<Cleanup>,
-    /// The next click on the button deletes.
-    confirm: bool,
     busy: bool,
 }
 
@@ -46,13 +44,13 @@ fn cleanup_text(c: &Cleanup) -> String {
 impl KartaroApp {
     /// Warns when the data folder is larger than the limit, at the start and each day.
     pub(in crate::app) fn start_storage_check(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             loop {
                 let used = cx.background_spawn(async {
                     Service::open(&db::default_db_path()).map(|svc| svc.storage_use(false).counted())
                 });
                 let used = used.await.unwrap_or(0);
-                let shown = this.update(cx, |this, cx| {
+                let shown = crate::app::windows::update_main(cx, |this, cx| {
                     let limit = this.config.storage_limit_mb;
                     if limit > 0 && used > limit * 1024 * 1024 {
                         let text = format!(
@@ -63,7 +61,7 @@ impl KartaroApp {
                         this.notice(text, cx);
                     }
                 });
-                if shown.is_err() {
+                if shown.is_none() {
                     break;
                 }
                 cx.background_executor().timer(LOOK).await;
@@ -74,7 +72,6 @@ impl KartaroApp {
 
     /// Reads the space and the preview of the cleanup again.
     pub(in crate::app) fn refresh_storage(&mut self, cx: &mut Context<Self>) {
-        self.storage.confirm = false;
         self.storage.preview = None;
         let days = self.config.cleanup_days;
         let read = cx.background_spawn(async move {
@@ -102,13 +99,14 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// The first click asks, the second click deletes.
-    fn click_clean_up(&mut self, cx: &mut Context<Self>) {
-        if !self.storage.confirm {
-            self.storage.confirm = true;
-            return cx.notify();
-        }
-        self.storage.confirm = false;
+    fn ask_clean_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(preview) = &self.storage.preview else { return };
+        let note = format!("This deletes {}. You cannot undo this.", cleanup_text(preview));
+        let run = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.clean_up(cx);
+        self.ask_delete("Clean up old content?", note, "Delete", run, window, cx);
+    }
+
+    fn clean_up(&mut self, cx: &mut Context<Self>) {
         self.storage.busy = true;
         let days = self.config.cleanup_days;
         let work = cx.background_spawn(async move {
@@ -190,13 +188,8 @@ impl KartaroApp {
             })));
         }
         let empty = view.preview.as_ref().is_none_or(|c| c.cards == 0 && c.files == 0);
-        let label = match (view.busy, view.confirm) {
-            (true, _) => "Cleaning up…",
-            (_, true) => "Click again to delete",
-            _ => "Clean up old content",
-        };
-        let button = Button::new("clean-up").label(label).small().disabled(view.busy || empty);
-        let button = if view.confirm { button.danger() } else { button.outline() };
+        let label = if view.busy { "Cleaning up…" } else { "Clean up old content…" };
+        let button = Button::new("clean-up").label(label).outline().small().disabled(view.busy || empty);
         let text = match &view.preview {
             None => "Looking for old content…".to_string(),
             Some(_) if empty => "There is nothing to delete.".to_string(),
@@ -210,7 +203,12 @@ impl KartaroApp {
                     ages,
                     cx,
                 ),
-                setting_row(text, None, button.on_click(cx.listener(|this, _, _, cx| this.click_clean_up(cx))), cx),
+                setting_row(
+                    text,
+                    None,
+                    button.on_click(cx.listener(|this, _, window, cx| this.ask_clean_up(window, cx))),
+                    cx,
+                ),
                 hint(
                     "The cleanup also deletes the files that no card uses, and the scripts and logs of the agents that ended. The costs of the project stay.",
                     cx,

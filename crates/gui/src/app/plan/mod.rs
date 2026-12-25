@@ -23,7 +23,7 @@ use kartaro_core::config::{NotificationKind, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
-use kartaro_core::{Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, plan, run};
+use kartaro_core::{AcpRequestKind, Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, plan, run};
 
 use super::KartaroApp;
 use crate::theme;
@@ -51,6 +51,14 @@ impl KartaroApp {
     /// Opens the agent of the plan in a terminal, on the page of the plan. With `resume`, the agent
     /// continues its conversation.
     fn run_plan(&mut self, plan: &Plan, prompt: PromptKind, resume: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The main window has the agents and the pages of the plans (G-158).
+        let of = plan.clone();
+        if self.in_main(cx, move |app, window, cx| app.run_plan(&of, prompt, resume, window, cx)) {
+            return;
+        }
+        if let Some(chat) = plan.chat {
+            return self.ask_plan_chat(plan, chat, prompt, window, cx);
+        }
         let started = self.start_plan_agent(plan, prompt, resume, cx);
         match started {
             Ok(Some(id)) => self.show_terminal(id, window, cx),
@@ -61,6 +69,27 @@ impl KartaroApp {
                 self.error(e, cx);
             }
         }
+    }
+
+    /// Sends the prompt to the conversation that started the plan (P-105). One that ended starts again.
+    fn ask_plan_chat(
+        &mut self,
+        plan: &Plan,
+        chat: i64,
+        prompt: PromptKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
+        let running = self.svc.session(chat).or_log("read.session").is_some_and(|s| s.running);
+        if running {
+            self.write(cx, |svc| svc.send_acp(chat, AcpRequestKind::Message, &text));
+        } else if !self.continue_chat(chat, &text, cx) {
+            // `continue_chat` shows its error.
+            return self.end_plan(plan.id, "the conversation did not start again", cx);
+        }
+        self.reload_plans();
+        self.open_plan(plan.id, PlanTab::Agent, window, cx);
     }
 
     fn start_plan_agent(
@@ -155,6 +184,10 @@ impl KartaroApp {
     /// Marks the plans whose terminal ended. At the start of the app no terminal exists, so the
     /// plans of the last run fail.
     pub(in crate::app) fn fail_stopped_plans(&mut self, cx: &mut Context<Self>) {
+        // An extra window does not know the terminals of the plans.
+        if self.is_extra() {
+            return;
+        }
         let mut running: Vec<i64> =
             self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()).filter_map(|t| t.plan).collect();
         // A plan whose terminal is closing keeps its running mark until all its processes end
@@ -164,6 +197,7 @@ impl KartaroApp {
         let Some(talks) = self.svc.open_talks().or_log("read.open_talks") else { return };
         running.extend(talks.iter().filter_map(|s| match s.owner {
             SessionOwner::Plan(id) => Some(id),
+            SessionOwner::Chat(chat) => self.plans.iter().find(|p| p.chat == Some(chat)).map(|p| p.id),
             _ => None,
         }));
         // Before the plans fail, so that "Continue" shows with the failure.
@@ -203,17 +237,15 @@ impl KartaroApp {
             self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
         }
         self.plans = plans;
-        self.project_plans = match self.scope {
-            Some(super::Scope::Project(id)) => {
-                self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default()
-            }
-            _ => Vec::new(),
+        self.project_plans = match self.current {
+            Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
+            None => Vec::new(),
         };
     }
 
-    /// The number of plans that wait for the user.
-    pub(in crate::app) fn waiting_plans(&self) -> usize {
-        self.plans.iter().filter(|p| p.state != PlanState::Planning).count()
+    /// The plans of all the projects that wait for the user.
+    pub(in crate::app) fn waiting_plans(&self) -> impl Iterator<Item = &Plan> {
+        self.plans.iter().filter(|p| p.state != PlanState::Planning)
     }
 
     /// The plans in "Waiting for me": the drafts and the plans that failed.
@@ -221,7 +253,7 @@ impl KartaroApp {
         let theme = cx.theme();
         let (muted, border, card) = (theme.muted_foreground, theme.border, theme.background);
         let danger = theme.danger;
-        let plans = self.plans.iter().filter(|p| p.state != PlanState::Planning);
+        let plans = self.waiting_plans().filter(|p| self.in_view(&p.project));
         plans
             .map(|p| {
                 let id = p.id;
@@ -247,7 +279,8 @@ impl KartaroApp {
                 } else {
                     self.plan_retry_button(p, cx)
                 };
-                let over = (!ready && p.can_continue).then(|| self.plan_start_over_button(id, cx).small());
+                let over =
+                    (!ready && p.can_continue && p.chat.is_none()).then(|| self.plan_start_over_button(id, cx).small());
                 h_flex()
                     .id(("plan", id as u64))
                     .flex_none()
@@ -274,11 +307,11 @@ impl KartaroApp {
                             .child(div().text_xs().text_color(muted).child(text)),
                     )
                     .when(!ready, |d| {
-                        d.child(Button::new(("plan-discard", id as u64)).label("Discard").ghost().small().on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.write(cx, |svc| svc.discard_plan(&Actor::Human, id));
-                            }),
-                        ))
+                        d.child(
+                            Button::new(("plan-discard", id as u64)).label("Discard").ghost().small().on_click(
+                                cx.listener(move |this, _, window, cx| this.ask_discard_plan(id, window, cx)),
+                            ),
+                        )
                     })
                     .children(over)
                     .child(main.small())

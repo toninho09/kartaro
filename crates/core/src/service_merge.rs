@@ -2,6 +2,7 @@
 
 use super::service_workflow::OPEN_PLAN_SQL;
 use super::*;
+use crate::forge::Delivery;
 use crate::merge::{MergeCheck, MergeKind, MergePrefs, Merged};
 
 /// A check command and its time limit.
@@ -29,12 +30,29 @@ pub struct CardMerge {
     pub branch_commit: String,
     pub target: String,
     pub commit: String,
+    /// The server made the merge (P-93).
+    pub on_server: bool,
+}
+
+/// An error when the code of the project goes to a git server: then the server merges (P-92).
+pub(super) fn need_local(conn: &Connection, project_id: i64) -> Result<(), Error> {
+    let forge = service_forge::load_forge(conn, project_id)?;
+    if forge.delivery == Delivery::Request {
+        let text = format!("this project merges with {}s on the git server", forge.short_name());
+        return Err(Error::Invalid(text));
+    }
+    Ok(())
 }
 
 pub(super) fn check_merge(conn: &Connection, task: &Task) -> Result<(), Error> {
     if task.status != Status::Review {
         return Err(Error::Invalid(format!("{} is not in review", task.reference)));
     }
+    check_free(conn, task)
+}
+
+/// An error when an agent works on the card, or when its code merges with its plan.
+pub(super) fn check_free(conn: &Connection, task: &Task) -> Result<(), Error> {
     let active: bool = conn.query_row(
         &format!("SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND state IN {ACTIVE_RUNS})"),
         [task.id],
@@ -59,8 +77,8 @@ pub(super) fn plan_branch(conn: &Connection, plan_id: i64) -> Result<Option<Card
     Ok(conn.prepare_cached(sql)?.query_row([plan_id], row).optional()?)
 }
 
-/// Gives the branch of a plan that can merge: all its cards are finished and no agent works (P-73).
-fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBranch, Error> {
+/// An error when a card of the plan is not finished or has an agent at work.
+pub(super) fn check_plan_finished(conn: &Connection, plan_id: i64) -> Result<(), Error> {
     let open: i64 = conn.query_row(
         "SELECT count(*) FROM tasks WHERE plan_id = ?1 AND status NOT IN ('done', 'archived')",
         [plan_id],
@@ -80,6 +98,12 @@ fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBranch, Error
     if active {
         return Err(Error::Invalid(format!("an agent still works on plan {plan_id}")));
     }
+    Ok(())
+}
+
+/// Gives the branch of a plan that can merge: all its cards are finished and no agent works (P-73).
+pub(super) fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBranch, Error> {
+    check_plan_finished(conn, plan_id)?;
     plan_branch(conn, plan_id)?.ok_or_else(|| Error::Invalid(format!("plan {plan_id} has no branch")))
 }
 
@@ -98,7 +122,7 @@ pub(super) fn open_plan_merge(conn: &Connection, plan: &crate::Plan) -> Result<O
 }
 
 /// Saves the merge of the branch of a card, in its history too. The caller commits.
-fn insert_merge(
+pub(super) fn insert_merge(
     tx: &Transaction,
     task_id: i64,
     actor: &Actor,
@@ -171,6 +195,7 @@ impl Service {
 
     /// The branch of a plan with one agent, or why it cannot merge now (P-73).
     pub fn can_merge_plan(&self, plan_id: i64) -> Result<CardBranch, Error> {
+        need_local(&self.conn, find_project(&self.conn, &self.plan(plan_id)?.project)?.id)?;
         check_plan_merge(&self.conn, plan_id)
     }
 
@@ -194,7 +219,9 @@ impl Service {
 
     /// An error when the card cannot merge now.
     pub fn can_merge(&self, reference: &str) -> Result<(), Error> {
-        check_merge(&self.conn, &find_task(&self.conn, reference)?)
+        let task = find_task(&self.conn, reference)?;
+        need_local(&self.conn, task.project_id)?;
+        check_merge(&self.conn, &task)
     }
 
     /// The check command of the project with its time limit, and the commit of the card that passed
@@ -322,11 +349,13 @@ impl Service {
 
     /// The last merge of a card that is not reverted.
     pub fn last_merge(&self, key: &str, number: i64) -> Result<Option<CardMerge>, Error> {
-        let sql = "SELECT m.branch_commit, m.target, m.merge_commit FROM merges m JOIN tasks t ON t.id = m.task_id \
+        let sql = "SELECT m.branch_commit, m.target, m.merge_commit, m.on_server FROM merges m JOIN tasks t ON t.id = m.task_id \
                    JOIN projects p ON p.id = t.project_id WHERE p.key = ?1 AND t.number = ?2 AND m.revert_commit = '' \
                    ORDER BY m.id DESC LIMIT 1";
         let mut stmt = self.conn.prepare_cached(sql)?;
-        let row = |r: &Row| Ok(CardMerge { branch_commit: r.get(0)?, target: r.get(1)?, commit: r.get(2)? });
+        let row = |r: &Row| {
+            Ok(CardMerge { branch_commit: r.get(0)?, target: r.get(1)?, commit: r.get(2)?, on_server: r.get(3)? })
+        };
         Ok(stmt.query_row(params![key, number], row).optional()?)
     }
 

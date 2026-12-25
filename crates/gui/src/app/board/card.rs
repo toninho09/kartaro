@@ -98,8 +98,10 @@ pub(super) struct CardMarks {
     pub(super) queue: Option<gpui::AnyElement>,
     /// The start of the work: the active run, else the time the card came into its column.
     pub(super) since: i64,
-    /// The card has a branch to merge (P-34).
-    pub(super) branch: bool,
+    /// The label of "Approve". A card with a branch merges it (P-34) or opens a pull request (P-92).
+    pub(super) approve_label: gpui::SharedString,
+    /// The pull request of the card (P-92).
+    pub(super) request: Option<gpui::AnyElement>,
     /// The reviewer agent approved the card in `review` (G-138).
     pub(super) approval: Option<gpui::AnyElement>,
     /// The cost of its agents (P-52).
@@ -116,7 +118,8 @@ pub(super) fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let CardMarks { unread, run: run_mark, next, conflict, queue, since, branch, approval, cost } = marks;
+    let CardMarks { unread, run: run_mark, next, conflict, queue, since, approve_label, request, approval, cost } =
+        marks;
     let muted = cx.theme().muted_foreground;
     let next_mark = next.map(|tooltip| {
         let color = theme::status_color(Status::Doing, cx);
@@ -278,7 +281,7 @@ pub(super) fn card(
                     .icon(IconName::Check)
                     .ghost()
                     .xsmall()
-                    .tooltip(if branch { "Approve and merge… (Shift+A)" } else { "Approve (Shift+A)" })
+                    .tooltip(format!("{approve_label} (Shift+A)"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let reference = approve.clone();
@@ -435,6 +438,7 @@ pub(super) fn card(
                         .children(steps)
                         .children(conflict)
                         .children(queue)
+                        .children(request)
                         .children(run_mark)
                         .children(no_signal)
                         .when(!doing, |d| d.child(in_column))

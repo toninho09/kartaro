@@ -182,10 +182,13 @@ pub enum CostKind {
     /// "Run agent".
     Task,
     Schedule,
+    /// A conversation of a project with no card (P-89).
+    Chat,
 }
 
 impl CostKind {
-    pub const ALL: [CostKind; 4] = [CostKind::Workflow, CostKind::Plan, CostKind::Task, CostKind::Schedule];
+    pub const ALL: [CostKind; 5] =
+        [CostKind::Workflow, CostKind::Plan, CostKind::Task, CostKind::Schedule, CostKind::Chat];
 
     /// The value of `agent_sessions.kind`.
     pub(crate) fn key(self) -> &'static str {
@@ -194,6 +197,7 @@ impl CostKind {
             CostKind::Plan => "plan",
             CostKind::Task => "task",
             CostKind::Schedule => "schedule",
+            CostKind::Chat => "chat",
         }
     }
 
@@ -203,6 +207,7 @@ impl CostKind {
             CostKind::Plan => "Plans",
             CostKind::Task => "Run agent",
             CostKind::Schedule => "Schedules",
+            CostKind::Chat => "Conversations",
         }
     }
 }
@@ -680,7 +685,10 @@ mod tests {
         let day = 86_400;
         assert_eq!(since_days(1, 5 * day + 7, &TimeZone::UTC), 5 * day);
         assert_eq!(since_days(3, 5 * day, &TimeZone::UTC), 3 * day);
-        assert_eq!(CostKind::ALL.map(CostKind::label), ["Workflow", "Plans", "Run agent", "Schedules"]);
+        assert_eq!(
+            CostKind::ALL.map(CostKind::label),
+            ["Workflow", "Plans", "Run agent", "Schedules", "Conversations"]
+        );
     }
 
     #[test]

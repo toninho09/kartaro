@@ -2,9 +2,9 @@
 
 ## Toolchain
 
-- `rust-toolchain.toml` uses the `beta` channel (Rust 1.101).
+- `rust-toolchain.toml` uses the `stable` channel (T-25).
   GPUI 0.3.0 uses `str::trim_prefix` and `mem::DropGuard`. These are stable only from Rust 1.101.
-  Change the channel to `stable` when Rust 1.101 is released.
+  If your `stable` is older, run `rustup update stable`.
 - The GUI uses the `runtime_shaders` feature of `gpui_platform`. The Metal shaders compile when the app starts, so the build does not need Xcode.
   With Xcode installed (the `metal` tool), you can remove the feature. Then the start is faster.
 - macOS or Linux (G-95). The CI and the release build run on the two systems (T-14).
@@ -46,7 +46,9 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 
 ## CI (GitHub Actions)
 
-`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). A second job runs `make deny` on Ubuntu (T-17). The first job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14). On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. The CI does not push, does not make a release and does not publish.
+`.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09). A second job runs `make deny` on Ubuntu (T-17). The first job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14). On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow. It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`. It caches the build (`Swatinem/rust-cache`). A local `make check` that passes passes in the CI too. This workflow does not push, does not make a release and does not publish.
+
+`.github/workflows/pages.yml` publishes `landingpage/` to GitHub Pages (`https://toninho09.github.io/kartaro/`) when the folder changes on `main` (T-21). A manual run on `main` publishes it again.
 
 `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 
@@ -54,9 +56,39 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your rea
 
 The job `windows` of the CI runs `make check` and gives a debug `kartaro.exe` as an artifact (A-28). To test the GUI from Linux, use the VM in [windows-vm.md](windows-vm.md).
 
+## Make a release
+
+A push of a `v*` tag publishes the release. Do these steps for each version:
+
+1. On the branch of the version, change `version` in `Cargo.toml`. `make build` then updates `Cargo.lock`. Run `make check` and commit the two files.
+2. Push the branch and open a pull request to `main` with the title `Kartaro <version>`. Wait for the workflow `check`.
+3. Test the build of the release on the branch. This run publishes nothing. It keeps its files as artifacts for 14 days:
+
+   ```sh
+   gh workflow run release.yml --ref <branch>
+   gh run list --workflow release.yml -L 1
+   ```
+
+   This step is necessary when the branch changes `release.yml`, `packaging/`, `scripts/package-linux.sh`, the toolchain or the dependencies. For other changes it is optional, because the run of the tag does the same build and publishes only when all the builds pass.
+4. Merge the pull request. If `landingpage/` changed, the merge also publishes the page, so do the next step immediately.
+5. Put the tag on the commit of the merge. The tag must agree with the version in `Cargo.toml`, else the build fails:
+
+   ```sh
+   git switch main && git pull
+   git tag -a v<version> -m "Kartaro <version>"
+   git push origin v<version>
+   ```
+
+6. When the run ends, look at the files in [Releases](https://github.com/toninho09/kartaro/releases): macOS, Linux, the AppImage, the `.zip` and the installer of Windows, the `.sha256` files and the `PKGBUILD`.
+7. Update Homebrew (T-16): in `toninho09/homebrew-tap`, open a pull request that changes `url` and `sha256` in `Formula/kartaro.rb`. The value is in the `.sha256` file of the macOS archive.
+
 ## Linux packages
 
 `scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.
+
+## Windows installer
+
+`packaging/windows/kartaro.iss` is the script of the installer (T-22). `release.yml` compiles it with the Inno Setup 6 of the runner, then installs, runs and removes Kartaro. `kartaro.ico` comes from `packaging/linux/kartaro.png`. To test a change on Linux, install Inno Setup in a new Wine prefix and run `ISCC.exe` with the options at the top of the script.
 
 ## Tests
 
@@ -64,7 +96,7 @@ The job `windows` of the CI runs `make check` and gives a debug `kartaro.exe` as
 |---|---|
 | `crates/core/tests/service.rs` | Rules 1–7, concurrent claim (8 threads, one winner), owner rules, dependencies, events, `task_by_id`. |
 | `crates/core/tests/merge.rs` | Rule 20: merge, squash, conflict, base branch, deletion of the branch. |
-| `crates/core/tests/revert.rs` | The revert of a merge and of a squash, conflict, open target, rename of the branch. |
+| `crates/core/tests/revert.rs` | The revert of a merge and of a squash, conflict, open target, rename of the branch, a plan with many merges. |
 | `crates/core/tests/workflow.rs` | Rule 19: starts, limits, reviews, cancel, worktrees. |
 | `crates/core/tests/backup.rs` | Daily copies, restore with an open connection, damaged database. |
 | `crates/core/tests/journal.rs`, `crates/mcp/tests/journal.rs` | The service log of a process: writes, errors, panics, tool calls, no text of a card. |
@@ -110,6 +142,10 @@ The images of `docs/images` have a width of 1400 px. `scripts/docs-shots.sh` res
 the capture has 2800 px and up to 4.8 MB, too heavy for a page of GitHub. The capture of the quick-add window is
 smaller (840 px), so the script does not resample it.
 
+At its end, `make docs-shots` runs `scripts/landing-images.sh`: each `assets/img/<name>.webp` in `landingpage/index.html` is a WebP copy of
+`docs/images/<name>.png` (T-24). `make landing-images` does only this step. It needs ImageMagick, also on macOS. To add a screenshot to the
+page, write its name in `index.html`. The image for the shared links (`preview.png`) is not a screenshot of the app: make it by hand.
+
 - The `screenshot` cargo feature (`crates/gui`, `crates/cli`) enables `gpui/test-support`, because `Window::render_to_image` is only in that feature. On Linux it also adds `x11rb`. Do not use it for releases.
 - The first build with the feature compiles GPUI again (about 2 minutes). Cargo keeps both builds, so later builds are fast.
 - `scripts/docs-shots.sh` holds the sample data of the project `api`. `scripts/docs-team-seed.py` makes the data of the team in the project `checkout`: the plans, the runs of the workflow, the schedules, the conversations with their cost and a small git repository with two branches for the code rounds. Change them when the docs need other states.
@@ -122,7 +158,7 @@ make perf N=5000        # release build, 5,000 cards, time to the first frame
 scripts/perf.py target/release/kartaro /tmp/kartaro-perf-new --runs 5 --writes 10
 ```
 
-`scripts/perf.py` starts the GUI some times and prints: the time from the process start to the first frame on the screen, the frame intervals and the CPU of a scroll of 3 s, the memory and the CPU of the idle GUI, and the time from a write of another process to the reload of the GUI. The home folder must not exist: the script does not delete it. The first run after a build is slow. Read the other runs.
+`scripts/perf.py` works only on macOS. It starts the GUI some times and prints: the time from the process start to the first frame on the screen, the frame intervals and the CPU of a scroll of 3 s, the memory and the CPU of the idle GUI, and the time from a write of another process to the reload of the GUI. The home folder must not exist: the script does not delete it. The first run after a build is slow. Read the other runs.
 
 Targets (T-01): first frame < 100 ms, 120 fps with 5,000 cards, agent change visible < 250 ms, idle RAM < 60 MB.
 See [pending.md](pending.md) for the current numbers.

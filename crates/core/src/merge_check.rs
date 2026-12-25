@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::check::{self, CheckOutcome};
-use crate::journal::OrLog;
+use crate::journal::{self, OrLog};
 use crate::merge::{self, MergeCheck, MergeKind, Merged};
 use crate::repo::run as git;
 use crate::{CardBranch, CheckCommand, Error, worktree};
@@ -79,6 +79,19 @@ pub fn run(r: &Request, stop: &dyn Fn() -> bool, allowed: impl Fn() -> Result<()
     Err(Error::Invalid(format!("{} changed during the check; try again", r.target)))
 }
 
+/// Runs the check on the merge of the branch and its target, and changes no branch. It is for a merge on
+/// the server (P-92). `None`: the human stopped the check.
+pub fn only_check(r: &Request, stop: &dyn Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
+    let passed = || CheckOutcome { name: "check", passed: true, exit: Some(0), ..Default::default() };
+    let Some((command, limit)) = &r.check else { return Ok(Some(passed())) };
+    let mut lock = Lock::take(&r.home, &r.reference)?;
+    let p = merge::prepare(&r.repo, &r.card.branch, &r.target, r.kind, &r.message)?;
+    if p.done() || r.force || (p.same_code && r.passed.as_ref() == Some(&p.merged.branch_commit)) {
+        return Ok(Some(passed()));
+    }
+    lock.check(r, &p.merged.commit, command, *limit, stop)
+}
+
 /// The worktree that the check can use: it is at the branch of the card and has no changes.
 pub fn usable(card: &CardBranch) -> Option<&Path> {
     let folder = card.folder.as_deref().filter(|f| f.is_dir())?;
@@ -128,8 +141,10 @@ impl Lock {
         for _ in 0..20 {
             if file.try_lock().is_ok() {
                 let mut lock = Self { file, home: home.into(), name: reference.replace('#', "-") };
-                lock.recover()?;
-                return Ok(lock);
+                return match lock.recover()? {
+                    Some(kept) => Err(kept_error(&kept)),
+                    None => Ok(lock),
+                };
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -158,13 +173,13 @@ impl Lock {
             Some(dir) => (dir, r.card.branch.as_str()),
             None => (folder(&self.home).join(&self.name), ""),
         };
-        self.write(&format!("{}\n{}\n{branch}", r.repo.display(), dir.display()))?;
+        self.write(&format!("{}\n{}\n{branch}\n{commit}", r.repo.display(), dir.display()))?;
         let path = dir.to_string_lossy();
         let ready = if branch.is_empty() {
             git(&r.repo, &["worktree", "prune"])
                 .and_then(|_| git(&r.repo, &["worktree", "add", "-q", "--detach", &path, commit]))
         } else {
-            git(&dir, &["checkout", "-q", "--detach", commit])
+            git(&dir, &["checkout", "-q", "--no-overwrite-ignore", "--detach", commit])
         };
         let outcome = ready.and_then(|_| {
             if branch.is_empty()
@@ -178,46 +193,80 @@ impl Lock {
             }
             Ok(check::run_until(&dir, command, limit, stop))
         });
-        let restored = restore(&r.repo, &dir, branch);
+        let restored = restore(&r.repo, &dir, branch, commit);
         if restored.is_ok() {
             self.write("")?;
         }
         let outcome = outcome?;
-        restored?;
-        Ok(outcome)
+        match restored? {
+            // The merge does not have these commits, so the card must not finish without the human.
+            Some(kept) => Err(kept_error(&kept)),
+            None => Ok(outcome),
+        }
     }
 
-    /// Restores the folder after a crash during the check.
-    fn recover(&mut self) -> Result<(), Error> {
+    /// Restores the folder after a crash during the check. Gives the branch of `keep_commits`.
+    fn recover(&mut self) -> Result<Option<String>, Error> {
         let mut text = String::new();
         let read = self.file.rewind().and_then(|_| self.file.read_to_string(&mut text));
         read.map_err(|e| Error::Invalid(format!("cannot read the state of the merge: {e}")))?;
         let mut lines = text.lines();
         if let (Some(repo), Some(dir)) = (lines.next(), lines.next()) {
-            restore(Path::new(repo), Path::new(dir), lines.next().unwrap_or(""))?;
+            let (branch, commit) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""));
+            let kept = restore(Path::new(repo), Path::new(dir), branch, commit)?;
             self.write("")?;
+            if let Some(kept) = &kept {
+                journal::warn("merge.recover", &self.name, kept_error(kept));
+            }
+            return Ok(kept);
         }
-        Ok(())
+        Ok(None)
     }
 }
 
 /// Puts `dir` back at `branch`, or removes it when it was only for the check. A change can be from the
 /// check, or from a user or an agent that worked in the folder at the same time. It goes in the stash
-/// of git, so no work is lost.
-fn restore(repo: &Path, dir: &Path, branch: &str) -> Result<(), Error> {
+/// of git, so no work is lost. New commits after the checked `commit` get a branch: the function returns its name.
+fn restore(repo: &Path, dir: &Path, branch: &str, commit: &str) -> Result<Option<String>, Error> {
     if !dir.is_dir() {
-        return Ok(());
+        return Ok(None);
     }
     if branch.is_empty() {
-        return git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]).map(|_| ());
+        return git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]).map(|_| None);
     }
     if merge::has_changes(dir) {
         git(dir, &["stash", "push", "-q", "-u", "-m", STASH])?;
     }
+    let mut kept = None;
     if merge::current_branch(dir).is_none() {
+        kept = keep_commits(dir, branch, commit)?;
         git(dir, &["checkout", "-q", branch])?;
     }
-    Ok(())
+    Ok(kept)
+}
+
+fn kept_error(kept: &str) -> Error {
+    Error::Invalid(format!(
+        "the worktree got new commits during the check, so the merge stopped; they are in the branch {kept}"
+    ))
+}
+
+/// Makes a branch at the HEAD of `dir` when no branch or tag has this commit and it is not the checked
+/// `commit`. Else git deletes the commits that a user or an agent made during the check.
+fn keep_commits(dir: &Path, branch: &str, commit: &str) -> Result<Option<String>, Error> {
+    let head = git(dir, &["rev-parse", "HEAD"])?.trim().to_string();
+    // The state file of an older version has no commit.
+    if commit.is_empty() || head == commit {
+        return Ok(None);
+    }
+    // Not `refs/stash`: `restore` made an entry on this commit, and the dispatcher deletes it later.
+    let refs = ["for-each-ref", "--count=1", "--contains", &head, "refs/heads", "refs/tags", "refs/remotes"];
+    if !git(dir, &refs)?.trim().is_empty() {
+        return Ok(None);
+    }
+    let name = format!("{branch}-kept-{}", &head[..head.len().min(7)]);
+    git(dir, &["branch", "--no-track", &name, &head])?;
+    Ok(Some(name))
 }
 
 /// Restores the folders of the merges that a crash stopped. The dispatcher calls it. A folder that

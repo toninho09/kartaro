@@ -272,6 +272,22 @@ fn migration_48_keeps_an_old_merge() {
 }
 
 #[test]
+fn migration_53_keeps_an_old_conversation() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(&MIGRATIONS[..52].join("\n")).unwrap();
+    conn.pragma_update(None, "user_version", 52).unwrap();
+    conn.execute_batch(
+        r#"INSERT INTO projects (id, key, name, position) VALUES (1, 'api', 'API', 1);
+           INSERT INTO agent_sessions (project_id, kind, agent, session, folder, created_at, started_at)
+           VALUES (1, 'plan', 'claude', 'abc', '/repo', 0, 0);"#,
+    )
+    .unwrap();
+    migrate(&mut conn).unwrap();
+    let title: String = conn.query_row("SELECT title FROM agent_sessions", [], |r| r.get(0)).unwrap();
+    assert_eq!(title, "");
+}
+
+#[test]
 fn a_newer_database_is_an_error_and_does_not_change() {
     let mut conn = open_in_memory().unwrap();
     let newer = MIGRATIONS.len() as i64 + 1;

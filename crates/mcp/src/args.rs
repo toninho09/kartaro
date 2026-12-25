@@ -143,7 +143,7 @@ pub struct CreateArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlanArgs {
-    /// The number of the plan from your prompt.
+    /// The number of the plan from your prompt or from start_plan.
     pub plan: i64,
     /// The decisions and the limits that all the tasks must follow, at most 4 KiB. Default: the last text.
     #[schemars(length(max = MAX_SUMMARY_BYTES))]
@@ -176,8 +176,16 @@ pub struct PlanTaskArg {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GetPlanArgs {
-    /// The number of the plan from your prompt.
+    /// The number of the plan from your prompt or from start_plan.
     pub plan: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartPlanArgs {
+    /// What the human wants, with the decisions of this conversation. The human reads it, and each task shows it.
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
+    pub goal: String,
 }
 
 /// One step of the checklist of a task.
@@ -313,8 +321,8 @@ pub struct AskChatArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WaitChatArgs {
-    /// The number of the question from the reply of ask_in_chat.
-    pub question: i64,
+    /// The number of the question from the reply of ask_in_chat. Default: your last question.
+    pub question: Option<i64>,
     /// Seconds. 0 waits with no limit. Default 120.
     #[schemars(range(min = 0, max = MAX_WAIT_S))]
     pub timeout_s: Option<u64>,

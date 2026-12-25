@@ -56,7 +56,9 @@ impl KartaroApp {
         );
         let icon = setting_block(
             "Icon",
-            Some("The icon shows in the sidebar and the header. \"Letter\" shows the first letter of the key."),
+            Some(
+                "The icon shows in the sidebar and in the project switcher. \"Letter\" shows the first letter of the key.",
+            ),
             icons,
             cx,
         );
@@ -64,7 +66,7 @@ impl KartaroApp {
         let ring = cx.theme().foreground;
         let colors = h_flex().gap_1p5().children(
             std::iter::once(("From key", ""))
-                .chain(crate::app::sidebar::COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS))
+                .chain(crate::app::switcher::COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS))
                 .enumerate()
                 .map(|(i, (label, color))| {
                     let picked = p.color == color;
@@ -116,7 +118,7 @@ impl KartaroApp {
             });
         let sidebar = rows(
             [setting_row(
-                "Place in the sidebar",
+                "Place in the project switcher",
                 Some("Pinned projects show at the top. Manage the groups on the Sidebar page."),
                 place,
                 cx,
@@ -261,7 +263,7 @@ impl KartaroApp {
             [
                 setting_row(
                     if archived { "Unarchive project" } else { "Archive project" },
-                    Some("An archived project leaves the sidebar. Its tasks stay."),
+                    Some("An archived project leaves the project switcher. Its tasks stay."),
                     Button::new("archive-project")
                         .icon(gpui_kit_assets::IconName::Archive)
                         .label(if archived { "Unarchive" } else { "Archive" })

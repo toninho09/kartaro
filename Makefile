@@ -15,7 +15,7 @@ CARGO_SHORT := --quiet --message-format short
 # macOS (3.81) ignores `.SHELLFLAGS`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots coverage clean
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots landing-images coverage clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -55,7 +55,7 @@ coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails wh
 	@rustup component list --installed | grep -q '^llvm-tools' || { echo "coverage: run 'rustup component add llvm-tools-preview'"; exit 1; }
 	@set -o pipefail; cargo llvm-cov --quiet --workspace --summary-only --ignore-filename-regex 'crates/gui/' 2>/dev/null \
 	  | awk '$$1 ~ /\.rs$$/ || $$1 == "TOTAL" { gsub("%", "", $$10); if ($$10 + 0 < 90) { print $$1 ": " $$10 "%"; bad = 1 } total = $$10 } \
-	    END { if (bad) { print "coverage: under 90%"; exit 1 } print "coverage: ok (" total "% of lines)" }'
+	    END { if (total == "") { print "coverage: the tests did not run; see make test"; exit 1 } if (bad) { print "coverage: under 90%"; exit 1 } print "coverage: ok (" total "% of lines)" }'
 
 build: ## Debug build of the binary
 	@cargo build $(CARGO_SHORT) -p kartaro && echo "build: ok (target/debug/kartaro)"
@@ -91,8 +91,12 @@ shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a
 # Option for `make docs-shots`: names of the images, separated by spaces.
 ONLY ?=
 
-docs-shots: ## Make the screenshots in docs/images from sample data (ONLY="board task-dark" makes only those images)
+docs-shots: ## Make the screenshots in docs/images and landingpage from sample data (ONLY="board task-dark" makes only those images)
 	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) $(X11) scripts/docs-shots.sh target/debug/kartaro docs/images $(ONLY)
+	@scripts/landing-images.sh
+
+landing-images: ## Copy the screenshots of docs/images that the landing page uses
+	@scripts/landing-images.sh
 
 clean: ## Remove the build folder
 	@cargo clean --quiet && echo "clean: ok"

@@ -36,6 +36,11 @@ pub fn make_executable(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The profile folder of the user is already private.
+pub fn make_private(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// The full path without links. Many programs do not read the prefix `\\?\` of `canonicalize`.
 pub fn real_path(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)

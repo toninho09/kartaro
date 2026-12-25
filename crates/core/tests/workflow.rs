@@ -368,6 +368,126 @@ fn a_question_keeps_the_run_and_the_answer_continues_it() {
 }
 
 #[test]
+fn an_answered_run_keeps_the_shared_folder() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let run = claim(&mut s);
+    s.set_run_folder(run.id, Path::new("/"), None).unwrap();
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    mv(&mut s, &Actor::Human, &r, Status::AwaitingHuman);
+    s.end_run(run.id, "exit 0").unwrap();
+    let urgent = NewTask { title: "b".into(), priority: Some(0), ..Default::default() };
+    let b = s.create_task(&Actor::Human, "api", urgent).unwrap().reference;
+    mv(&mut s, &Actor::Human, &r, Status::Doing);
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(state(&s, &run), RunState::Queued);
+    // The urgent card comes first in the order, but the folder has the changes of the first card.
+    let all = s.run_candidates("api").unwrap();
+    let blocked = |r: &str| all.iter().find(|c| c.reference == r).unwrap().blocked.clone();
+    assert_eq!(blocked(&b).as_deref(), Some("waits for a free slot"));
+    assert_eq!(blocked(&r), None);
+}
+
+#[test]
+fn another_agent_waits_for_the_terminal_of_the_author() {
+    let mut k = Kept::new("other-agent", false);
+    let run = k.tick().unwrap();
+    let talk = k.session(SessionOwner::Run(run.id));
+    k.back();
+    let c = dispatch::queue(&k.s, "api", &k.config).unwrap().remove(0);
+    assert_eq!((c.rule, c.choice.agent.as_str()), (RuleKind::Changes, "pi"));
+    assert_eq!(c.blocked.as_deref(), Some("waits for the terminal of claude to close"));
+    // The conversation does not continue, so the board does not close its terminal.
+    assert!(c.open_conversation().is_none());
+    k.finish(&talk, 1);
+    assert_eq!(k.blocked(), None);
+}
+
+/// Claims the card `r` in the shared folder and moves it to `doing`.
+fn works(s: &mut Service, r: &str) -> Run {
+    let run = claim_ref(s, r);
+    s.set_run_folder(run.id, Path::new("/"), None).unwrap();
+    mv(s, &agent("claude"), r, Status::Doing);
+    run
+}
+
+/// The run asks, its process ends, and the human answers.
+fn asks(s: &mut Service, r: &str, run: &Run) {
+    mv(s, &Actor::Human, r, Status::AwaitingHuman);
+    s.end_run(run.id, "exit 0").unwrap();
+    mv(s, &Actor::Human, r, Status::Doing);
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(state(s, run), RunState::Queued);
+}
+
+#[test]
+fn two_runs_that_hold_the_folder_do_not_wait_for_each_other() {
+    let mut s = setup(all_on());
+    let (a, b) = (add(&mut s, "a").reference, add(&mut s, "b").reference);
+    let first = works(&mut s, &a);
+    s.end_run(first.id, "exit 1").unwrap();
+    let second = works(&mut s, &b);
+    s.retry_run(&Actor::Human, first.id, false).unwrap();
+    asks(&mut s, &b, &second);
+    assert_eq!((why(&s, &a), why(&s, &b)), (None, None));
+    claim_ref(&mut s, &a);
+    assert_eq!(why(&s, &b).as_deref(), Some("waits for a free slot"));
+}
+
+#[test]
+fn a_run_that_holds_the_folder_goes_before_an_older_run_of_its_plan() {
+    let mut s = setup(all_on());
+    let r = one_agent_plan(&mut s, &["a", "b"]);
+    let first = claim_ref(&mut s, &r[0]);
+    s.end_run(first.id, "exit 1").unwrap();
+    let second = works(&mut s, &r[1]);
+    s.retry_run(&Actor::Human, first.id, false).unwrap();
+    asks(&mut s, &r[1], &second);
+    assert_eq!(why(&s, &r[1]), None);
+    assert!(why(&s, &r[0]).is_some());
+}
+
+#[test]
+fn a_card_for_a_human_does_not_hold_the_folder() {
+    let mut s = setup(all_on());
+    let (a, b) = (add(&mut s, "a").reference, add(&mut s, "b").reference);
+    let run = works(&mut s, &a);
+    asks(&mut s, &a, &run);
+    assert_eq!(why(&s, &b).as_deref(), Some("waits for a free slot"));
+    let up = TaskUpdate { human: Some(true), ..Default::default() };
+    s.update_task(&Actor::Human, &a, up).unwrap();
+    assert_eq!(why(&s, &b), None);
+}
+
+#[test]
+fn a_new_card_does_not_start_on_old_work() {
+    let dir = temp("old-work");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    // The branch of a deleted project with the same key.
+    git(&repo, &["checkout", "-q", "-b", "kartaro/api-1"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "old"]);
+    git(&repo, &["checkout", "-q", "main"]);
+
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Worktree, ..all_on() }).unwrap();
+    add(&mut s, "a");
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, Some("api".into()));
+    assert!(d.tick(&mut s, &config::Config::default()).started.is_empty());
+    let run = s.recent_runs(None, 1).unwrap().remove(0);
+    assert_eq!(run.state, RunState::Failed);
+    assert!(run.reason.contains("commits of an old card"), "{}", run.reason);
+    assert!(!dir.join("worktrees/api-1").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_human_move_or_stop_cancels_the_run() {
     let mut s = setup(all_on());
     let r = add(&mut s, "a").reference;
@@ -375,6 +495,8 @@ fn a_human_move_or_stop_cancels_the_run() {
     mv(&mut s, &Actor::Human, &r, Status::Backlog);
     s.settle_runs(|_| true).unwrap();
     assert_eq!(state(&s, &run), RunState::Cancelled);
+    // The slot is free after the end of the process (P-97).
+    s.settle_runs(|_| false).unwrap();
     mv(&mut s, &Actor::Human, &r, Status::Todo);
     let run = claim(&mut s);
     assert!(s.cancel_run(&agent("claude"), run.id).is_err());
@@ -383,6 +505,7 @@ fn a_human_move_or_stop_cancels_the_run() {
     assert_eq!(state(&s, &run), RunState::Cancelled);
     assert!(first(&s).is_none());
 
+    s.settle_runs(|_| false).unwrap();
     // The card leaves review with no verdict.
     mv(&mut s, &Actor::Human, &r, Status::Review);
     let run = claim(&mut s);
@@ -634,7 +757,21 @@ const CHILD: &str =
 
 #[test]
 fn a_cancel_stops_a_headless_agent_and_its_children() {
-    let (dir, mut s, config) = with_agent("cancel", CHILD, true);
+    stops_the_agent("cancel", |s, run| {
+        s.cancel_run(&Actor::Human, run.id).unwrap();
+        assert_eq!(state(s, run), RunState::Cancelled);
+    });
+}
+
+#[test]
+fn a_delete_of_the_card_or_the_project_stops_its_agent() {
+    stops_the_agent("delete-card", |s, run| s.delete_task(&Actor::Human, &run.reference).unwrap());
+    stops_the_agent("delete-project", |s, run| s.delete_project(&Actor::Human, &run.project, true).unwrap());
+}
+
+/// Starts a headless agent, calls `stop` and waits for the end of the agent and its child.
+fn stops_the_agent(name: &str, stop: impl FnOnce(&mut Service, &Run)) {
+    let (dir, mut s, config) = with_agent(name, CHILD, true);
     let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
     let home = dir.clone();
     let id = run.id;
@@ -649,10 +786,9 @@ fn a_cancel_stops_a_headless_agent_and_its_children() {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    s.cancel_run(&Actor::Human, id).unwrap();
+    stop(&mut s, &run);
     process.join().unwrap();
     assert!(start.elapsed().as_secs() < 30, "the agent did not stop");
-    assert_eq!(state(&s, &run), RunState::Cancelled);
     // The system can need a moment to collect it. A zombie is already stopped.
     let pid: u32 = pid.parse().unwrap();
     let gone = (0..100).any(|_| {
@@ -735,6 +871,13 @@ fn a_worktree_uses_the_branch_that_exists() {
     std::fs::remove_dir_all(&folder).unwrap();
     assert_eq!(worktree::ensure(&repo, &dir.join("trees"), "api-1", "").unwrap(), (folder.clone(), branch));
     assert!(folder.join(".git").exists());
+    // The folder of an old repository is not the worktree of a new one.
+    let new = dir.join("new");
+    std::fs::create_dir_all(&new).unwrap();
+    git(&new, &["init", "-q", "-b", "main"]);
+    git(&new, &["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let e = worktree::ensure(&new, &dir.join("trees"), "api-1", "").unwrap_err().to_string();
+    assert!(e.contains("not a worktree of this repository") && folder.exists(), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -756,11 +899,14 @@ fn recent_runs_and_agents_at_work() {
     add(&mut s, "a");
     add(&mut s, "b");
     let run = claim(&mut s);
-    assert!(s.recent_runs(20).unwrap().is_empty());
+    assert!(s.recent_runs(None, 20).unwrap().is_empty());
     assert!(s.agents_at_work().unwrap().is_empty());
     s.end_run(run.id, "stopped").unwrap();
-    assert_eq!(s.recent_runs(20).unwrap().iter().map(|r| r.id).collect::<Vec<_>>(), [run.id]);
-    assert!(s.recent_runs(0).unwrap().is_empty());
+    assert_eq!(s.recent_runs(None, 20).unwrap().iter().map(|r| r.id).collect::<Vec<_>>(), [run.id]);
+    assert!(s.recent_runs(None, 0).unwrap().is_empty());
+    let project = s.project(&run.project).unwrap().id;
+    assert_eq!(s.recent_runs(Some(project), 20).unwrap().len(), 1);
+    assert!(s.recent_runs(Some(project + 1), 20).unwrap().is_empty());
     mv(&mut s, &claude, "api#2", Status::Doing);
     mv(&mut s, &Actor::Human, "api#1", Status::Doing);
     let work: Vec<String> = s.agents_at_work().unwrap().into_iter().map(|(_, r)| r).collect();
@@ -1210,7 +1356,11 @@ fn the_changes_get_a_new_conversation_when_the_old_one_does_not_fit() {
     assert!(serde_json::from_str::<Workflow>("{}").unwrap().keep_conversation);
     let mut k = Kept::new("kept-off", false);
     let run = k.tick().unwrap();
+    let talk = k.session(SessionOwner::Run(run.id));
     k.back();
+    // The terminal of the author is open (P-104).
+    assert_eq!(k.blocked().as_deref(), Some("waits for the terminal of claude to close"));
+    k.finish(&talk, 1);
     assert_eq!(k.blocked(), None);
     let next = k.tick().unwrap();
     assert_eq!((next.rule, next.choice.agent.as_str()), (RuleKind::Changes, "pi"));
@@ -1254,12 +1404,13 @@ fn the_changes_get_a_new_conversation_when_the_old_one_does_not_fit() {
     k.s.link_repo("api", "path:/nowhere", Some(&other)).unwrap();
     new(&mut k, "claude");
 
-    // The command of the human selects a conversation itself, so the open terminal does not matter.
+    // The command of the human selects a conversation itself. The open terminal still holds the folder (P-104).
     let (mut k, talk) = start("kept-command");
     k.back();
     k.config.agent_commands.get_mut("claude").unwrap().terminal = "/no/claude -c {prompt}".into();
-    assert_eq!(k.blocked(), None);
+    assert_eq!(k.blocked().as_deref(), Some("waits for the terminal of claude to close"));
     k.finish(&talk, 1);
+    assert_eq!(k.blocked(), None);
     let run = k.tick().unwrap();
     assert!(k.script(&run).contains("/no/claude -c 'The review of"), "{}", k.script(&run));
     let _ = std::fs::remove_dir_all(&k.dir);
@@ -2043,4 +2194,67 @@ fn a_project_has_work_while_an_agent_works_or_can_start() {
     assert!(s.working_projects().unwrap().is_empty() && !s.has_agent_work("api").unwrap());
     s.retry_run(&Actor::Human, run.id, false).unwrap();
     assert!(s.has_agent_work("api").unwrap(), "the run is in the queue");
+}
+
+#[test]
+fn a_stopped_run_keeps_its_slot_until_its_process_ends() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let other = add(&mut s, "b").reference;
+    let blocked =
+        |s: &Service, r: &str| s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).unwrap().blocked;
+    let run = claim(&mut s);
+    // The human moves the card. The agent still ends.
+    mv(&mut s, &Actor::Human, &r, Status::Backlog);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    assert_eq!(blocked(&s, &other).as_deref(), Some("waits for a free slot"));
+    s.end_run_from(run.id, Some(run.started_at), "exit 0").unwrap();
+    assert_eq!((state(&s, &run), blocked(&s, &other)), (RunState::Cancelled, None));
+
+    // The human stops the run, and something kills its process.
+    let run = claim_ref(&mut s, &other);
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+    s.cancel_run(&Actor::Human, run.id).unwrap();
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(blocked(&s, &r).as_deref(), Some("waits for a free slot"));
+    // Another slot is free, but the same card waits for its old agent.
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Parallel, ..all_on() }).unwrap();
+    assert_eq!(blocked(&s, &r), None);
+    // An agent with MCP does not get the card of the agent that still ends.
+    let project = s.task(&other).unwrap().project_id;
+    mv(&mut s, &Actor::Human, &r, Status::Backlog);
+    mv(&mut s, &Actor::Human, &other, Status::Todo);
+    assert!(s.next_task("codex", project, "").unwrap().is_none());
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert_eq!(blocked(&s, &other).as_deref(), Some("waits for a free slot"));
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(blocked(&s, &other), None);
+}
+
+#[test]
+fn only_the_owner_or_the_reviewer_adds_a_subtask() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let free = add(&mut s, "free").reference;
+    let sub = |s: &mut Service, by: &str| {
+        let new = NewTask { title: "sub".into(), parent: Some(r.clone()), ..Default::default() };
+        s.create_task(&agent(by), "api", new)
+    };
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    let done = sub(&mut s, "claude").unwrap().reference;
+    mv(&mut s, &Actor::Human, &done, Status::Done);
+    assert!(matches!(sub(&mut s, "codex"), Err(Error::Forbidden(_))));
+    let up = TaskUpdate { parent: Some(Some(r.clone())), ..Default::default() };
+    assert!(matches!(s.update_task(&agent("codex"), &free, up.clone()), Err(Error::Forbidden(_))));
+    mv(&mut s, &agent("claude"), &r, Status::Review);
+    assert!(sub(&mut s, "codex").is_err(), "no review run works");
+    claim_ref(&mut s, &r);
+    sub(&mut s, "codex").unwrap();
+    s.update_task(&agent("codex"), &free, up.clone()).unwrap();
+    s.review_task(&agent("codex"), &r, Verdict::Approve, "ok").unwrap();
+    assert!(sub(&mut s, "codex").is_err(), "the review ended");
+    // The same parent again is not a change.
+    s.update_task(&agent("codex"), &free, up).unwrap();
 }

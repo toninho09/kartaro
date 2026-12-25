@@ -306,15 +306,7 @@ fn add_disabled(menu: &NSMenu, title: &str, mtm: MainThreadMarker) {
 /// Runs a command of the menu.
 fn dispatch(cmd: MenuCmd, app: WeakEntity<KartaroApp>, cx: &mut App) {
     if cmd == MenuCmd::Quit {
-        // With running terminals, the board window asks first (G-87).
-        let running = app.upgrade().map(|a| a.read(cx).running_terminals(cx)).unwrap_or(0);
-        if running == 0 {
-            return cx.quit();
-        }
-        show(cx);
-        let main = cx.global::<MenuBar>().main;
-        let _ = main.update(cx, |_, window, cx| app.update(cx, |app, cx| app.request_quit(window, cx)));
-        return;
+        return crate::app::windows::quit(cx);
     }
     let MenuCmd::Card(reference) = cmd else {
         return show(cx);
@@ -377,9 +369,12 @@ pub fn open_in_app(app: WeakEntity<KartaroApp>, reference: Option<String>, cx: &
     let main = cx.global::<MenuBar>().main;
     let _ = main.update(cx, |_, window, cx| {
         app.update(cx, |app, cx| {
-            app.run_cmd(Cmd::Inbox, window, cx);
-            if let Some(reference) = &reference {
-                let _ = app.open_reference(reference, window, cx);
+            // A card opens over the project of the window (G-159).
+            match &reference {
+                Some(reference) => {
+                    let _ = app.open_reference(reference, window, cx);
+                }
+                None => app.run_cmd(Cmd::AllProjects, window, cx),
             }
         })
     });
@@ -393,7 +388,11 @@ pub fn show(cx: &mut App) {
     cx.activate(true);
     // The small answer window keeps its state: only the board window gets the focus.
     let popup = cx.try_global::<MenuBar>().and_then(|bar| bar.popup);
-    for window in cx.windows() {
+    let main = cx.try_global::<MenuBar>().map(|bar| bar.main);
+    // The main window is the last one, so it is in front: the cards open there.
+    let mut windows = cx.windows();
+    windows.sort_by_key(|window| Some(*window) == main);
+    for window in windows {
         if Some(window) != popup {
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }

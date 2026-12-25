@@ -29,12 +29,12 @@ A card in `review` with a branch of the workflow can merge when a human approves
 
 - The human selects the target branch and the type: a merge commit or a squash. The project keeps the last choice.
 - `git merge-tree` calculates the result with no change to a folder. It needs git 2.38 or newer. With a conflict, nothing changes.
-- When a folder has the target branch open, `git merge --ff-only` updates it there. Git refuses when it would replace a local change. Else only the branch moves. A target that moved at the same time gives an error, and the human tries again.
+- When a folder has the target branch open, `git merge --ff-only` updates it there. Git refuses when it would replace a local change or an ignored file, also with `merge.autostash` in the git config of the user (A-32). Else only the branch moves. A target that moved at the same time gives an error, and the human tries again.
 - Kartaro does not push. The merge runs no commit hooks and does not sign the commit. When a folder has the target branch open, git runs the `post-merge` hook of the repository there.
 - `finish_merge` saves the merge and moves the card to `done` in one transaction. When the code is already in the target, there is no new commit, and the card only goes to `done`. Thus the human can approve again after a crash.
 - **Check** (P-42): when the project has a check command, it runs on the merged code before the target moves. `crates/core/src/merge_check.rs` has the steps:
   1. Git makes the merge commit in no branch.
-  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. Changes in the folder that git does not ignore go to `git stash`: they can be from the check, or from a user or an agent that worked there at the same time. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`. Kartaro removes this folder and its changes after the check.
+  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. Changes in the folder that git does not ignore go to `git stash`: they can be from the check, or from a user or an agent that worked there at the same time. New commits there get the branch `<branch>-kept-<first 7 characters>`, and the merge stops with an error that names it. After a crash during the check, the dispatcher can restore the folder first: then only the service log names the branch, and the merge continues. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`. Kartaro removes this folder and its changes after the check.
   3. When the check passes, the target moves. When the target got a new commit during the check, the merge starts again, three times at most.
   4. When the check fails, nothing changes. The human can send the card to `todo` with the output in a comment, or merge anyway. The history of the card shows `check passed` or `check failed`.
   - The check does not run again when the code of the merge is the code that passed on the way to `review`, or when the target already has the code.
@@ -99,15 +99,65 @@ A card in `review` with a branch of the workflow can merge when a human approves
 | The card has no merge | `Kartaro did not merge <id>` |
 | The last merge has `new_commit = 0` | `the merge of <id> has no commit to revert` |
 | The last merge is reverted | `<id> is already reverted` |
-| The merge also has other cards of its plan (P-73, P-87) | `the merge of <id> also has other cards of its plan; revert it with git` |
+| The merge also has other cards of its plan (P-73, P-87) | `the merge of <id> also has other cards of its plan; revert the plan` |
 | An agent reverts | `agents cannot revert a card` |
 | The merge is not the last merge any more | `the last merge of <id> changed; try again` |
+
+**Revert of a plan** (P-94). The same files have the rules and the git code.
+
+- A human can revert a plan with one agent when all its cards are in `done` or `archived` and no agent works on them. `can_revert_plan` gives the merges, the branch, the target, the commits, the counts of cards, and the cards and plans that wait on the plan (`dependents`). Kartaro does not change the dependents.
+- `revert::revert` undoes all the merges that are not reverted, newest first, and adds one commit. With a conflict in one merge, nothing changes. It does not push, and the check command does not run.
+- With many merges, the commit message always has the line `This reverts commit <sha>.` for each merge. After a crash, Kartaro finds these lines in the last commit of the target and makes no second commit.
+- The old branch gets the name `kartaro/<key>-plan<id>-reverted-<first 7 characters of the newest merge commit>`.
+- `finish_plan_revert` checks the rules again. In one transaction, it saves `revert_commit` on all the merges, keeps the branches, adds the history line to the cards with code, and moves all the cards to `backlog` with the comment. It also removes the automatic merge (P-84) and brings back an archived plan.
+
+| Cause | Error text |
+|---|---|
+| The plan has many agents | `plan <n> has no single branch; revert its cards` |
+| A card is not finished | `plan <n> has <x> cards that are not finished` |
+| An agent works | `an agent still works on plan <n>` |
+| The plan waits for its automatic merge | `plan <n> waits for its automatic merge` |
+| No merge with a new commit, or all are reverted | `plan <n> has no merge to revert` |
+| The server made a merge | `the server merged plan <n>; revert it there: <url>` |
+| The merges have different targets | `the merges of plan <n> have different targets; revert them with git` |
+| The merges changed | `the merges of plan <n> changed; try again` |
+| An agent reverts | `agents cannot revert a plan` |
+
+### Pull request or merge request (P-92, P-93)
+
+A project can merge on its git server ([rule 26](projects.md#26-git-server-of-a-project)). `crates/core/src/service_request.rs` has the rules, `request.rs` the push, and `dispatch/requests.rs` the follow-up.
+
+- Only the human opens a request and pushes, also in an automatic project. No MCP tool does it. The local merge, the merge queue and the automatic approval of code are off in this project. The card waits in `review`.
+- The check command runs on the merged code first. The human can push after a failed check.
+- The push never uses force. A message of the server, for example about the branch name, shows in full.
+- Kartaro looks for an open request of the branch before it makes a new one. Thus a second try after a crash makes no duplicate.
+- The text has the description of the card and `Closes #<n>` for each issue. It has no comment and no work log.
+- After the request opens, the card stays in `review` or goes to `done`, as the project selects. The cards that wait for it start only after the merge.
+- A plan with one agent has one request for all its cards.
+- When the card comes back to `review` with new commits, the human pushes again to the same request.
+
+A process looks at the open requests each 60 s, and less often after an error (at most 15 minutes).
+
+| The server tells | Kartaro |
+|---|---|
+| Merged | Fetches the target, moves the local branch only with a fast-forward, saves the merge and moves the card to `done`, also from `todo` when a problem of the request sent it there and no agent works on it. |
+| Merged, but the local target has other commits | The card goes to `done`. The local branch does not change, and the next cards wait: `merge <target> from the server first`. |
+| Closed with no merge | Marks the card. The human decides. |
+| The CI failed, a person asks for changes, or there is a conflict | Marks the card. The human sends it to the agent, or Kartaro does it when the project selects "Send to the agent". Each problem goes one time. |
+
+- The comment for the agent has the open review comments with their files and lines, the failed jobs and the end of their logs. When Kartaro sends it by itself, it has only the comments of the people who can push. The text tells that it is external content.
+- This automatic move does not start the run limits and the budget of the card again.
+- Before the agent works again, Kartaro brings the commits that other people pushed to the branch, with a fast-forward.
+- An open review thread of a person who can push is a problem too, also with no request for changes. On GitLab, this person is a member with the role Developer or higher.
+- When the branch has commits that were not pushed before the merge, the card still goes to `done`. A comment on the card tells it, and the branch stays (P-102).
+- When a person merges the request of a plan, the cards "Fix … of the plan" that no agent started go to `done` with a comment (P-103).
+- A merge on the server cannot revert in Kartaro. The error has the link of the request.
 
 ## 21. Plan with an agent
 
 A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/core/src/service_plan.rs` has the rules.
 
-- Only the human starts, changes, approves, discards or starts again a plan. The states are `planning`, `ready`, `approved`, `discarded` and `failed`.
+- Only the human changes, approves, discards or starts again a plan. The human starts it, or asks the agent of a conversation of the project to start it (P-105). The states are `planning`, `ready`, `approved`, `discarded` and `failed`.
 - The agent sends the full draft with `propose_plan`. Each new draft replaces the last draft of the agent, while the plan is `planning` or `ready`.
 - A draft has 1 to 50 cards. `waits_on` has positions in the list, from 1. The texts, the tags and the priorities follow the rules of a new card.
 - The draft is not on the board. The approval creates all the cards and their dependencies in one transaction, in `todo` or `backlog`. Thus no agent claims a card before its dependencies exist.
@@ -131,8 +181,17 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
   - Plans, cards and subtasks cannot wait for each other in a cycle.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 
+- **A plan of a conversation** (P-105). `start_chat_plan` opens it for the agent of an open conversation of a project (P-89).
+  - A conversation has one open plan. Before the first draft, a second start gives the same plan with the new goal. After a draft, it is an error.
+  - The request for changes goes to the conversation. A conversation that ended starts again. When the human deleted it, a new planner gets the request.
+  - The plan has the model and the effort of the conversation.
+  - The agent learns the approval, with the cards, or the discard before the next message of the human. Kartaro starts no turn for it. The conversation shows this text closed.
+  - The approval and the discard do not end the conversation. Its use does not enter the cost of the plan.
+  - When the conversation ends before the first draft, the plan is `failed`.
+
 | Cause | Error text |
 |---|---|
+| The conversation has a plan with a draft | `plan <n> of this conversation has a draft: call propose_plan with plan <n> to change it` |
 | The plan is in a different state | `plan <n> is <state>` |
 | The draft has no card or too many | `a plan has 1 to 50 tasks` |
 | A position does not exist | `task <n>: waits_on <x> is not a position in the plan` |

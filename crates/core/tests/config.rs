@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use kartaro_core::Status;
-use kartaro_core::config::{self, Config, GuiConfig, MenuBarFormat, NotificationKind, ThemeChoice};
+use kartaro_core::config::{self, Config, GuiConfig, MenuBarFormat, NotificationKind, TalkDetail, ThemeChoice};
 use std::path::PathBuf;
 
 /// A new empty folder for one test.
@@ -132,6 +132,17 @@ fn unknown_waiting_status_is_an_error() {
 }
 
 #[test]
+fn talk_detail_is_summary_by_default() {
+    assert_eq!(Config::default().gui.talk_detail, TalkDetail::Summary);
+    let read = |text: &str| toml::from_str::<Config>(text).unwrap().gui.talk_detail;
+    assert_eq!(read("[gui]\n"), TalkDetail::Summary);
+    assert_eq!(read("[gui]\ntalk_detail = \"changes\"\n"), TalkDetail::Changes);
+    assert_eq!(read("[gui]\ntalk_detail = \"full\"\n"), TalkDetail::Full);
+    let labels = TalkDetail::ALL.map(TalkDetail::label);
+    assert_eq!(labels, ["Summary", "Summary and file changes", "All details"]);
+}
+
+#[test]
 fn menubar_format_is_code_by_default() {
     assert_eq!(Config::default().gui.menubar_format, MenuBarFormat::Code);
     let cfg = config::load(&dir("menubar-default")).unwrap();
@@ -251,4 +262,25 @@ fn the_user_selects_the_notifications() {
     gui.notifications = false;
     assert!(!kinds().any(|k| gui.notifies(k)) && !gui.notifies_status(Status::Todo));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A save keeps the link of a folder of dotfiles, and `read` does not move a file with an error.
+#[cfg(unix)]
+#[test]
+fn a_save_keeps_a_link_and_a_read_changes_no_file() {
+    let d = dir("link");
+    std::fs::create_dir_all(d.join("dotfiles")).unwrap();
+    let real = d.join("dotfiles/kartaro.toml");
+    // The file of the link does not exist yet.
+    std::os::unix::fs::symlink("dotfiles/kartaro.toml", config::path(&d)).unwrap();
+    config::save(&d, &config::Config::default()).unwrap();
+    assert!(config::path(&d).is_symlink() && real.exists());
+    std::fs::write(&real, "").unwrap();
+    config::save(&d, &config::Config::default()).unwrap();
+    assert!(config::path(&d).is_symlink());
+    assert!(!std::fs::read_to_string(&real).unwrap().is_empty());
+    std::fs::write(&real, "[gui").unwrap();
+    assert!(config::read(&d).is_err());
+    assert_eq!(std::fs::read_to_string(config::path(&d)).unwrap(), "[gui");
+    std::fs::remove_dir_all(&d).unwrap();
 }
