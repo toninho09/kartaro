@@ -71,8 +71,10 @@ The sandbox protects against accidents, not against an agent that attacks.
 | List | Content |
 |---|---|
 | `writable` | The folder of the run, the common git folder, the state folders of the CLI, the caches of the toolchains, the extra folders. An extra folder in the data folder is not in the list. |
-| `read_only` | In the common git folder, its submodules and the worktrees of all of them: `hooks`, `config`, `config.worktree`, `commondir`. The `.git` file of the folder of the run. |
-| `hidden` | The secrets (`sandbox::SECRETS`) and the extra paths. |
+| `read_only` | In the common git folder, its submodules and the worktrees of all of them: `hooks`, `config`, `config.worktree`, `commondir`. The `.git` file of the folder of the run. The files that a CLI or a toolchain runs later (see below). |
+| `hidden` | The secrets (`sandbox::SECRETS`), the sockets of the services of the system and the extra paths. |
+| `shown` | For `agy` only: the socket of the session D-Bus, in a hidden folder (A-42). |
+| `unset` | The variables that the command does not get (A-42). |
 | `private` | The data folder of Kartaro. The agent sees in it only the paths of `writable` and `read_only` (M-43). |
 
 - A path that does not exist is not in the lists. A symbolic link is replaced by its target. A hidden path in a hidden folder is not in the list: the folder hides it.
@@ -85,6 +87,23 @@ The sandbox protects against accidents, not against an agent that attacks.
 - A `kartaro` command in the sandbox that needs the hidden data folder fails and names the MCP tools. It makes no database. `kartaro mcp` works through the socket. When the `kartaro` binary is in the data folder or in `/tmp`, it stays readable.
 - For each attachment of the project that a reply names, `mcp-serve` makes a copy in the `files/` folder next to its socket, and the reply has the path of the copy (`crates/mcp/src/share.rs`). This applies to the list of attachments and to the paths in the texts, for example in a description or an answer. Linux shows the folder at `/dev/kartaro-files`, read only. macOS denies the folders of the other sandboxes. The folder is removed with the server.
 - The check command and the setup command get a policy from `ProjectSandbox::policy` with no agent CLI and no MCP socket (A-41). `check::run_with` runs them with `platform::sandbox_command`.
+### Ways out of the sandbox
+
+Closed (A-42):
+
+- Linux: `/run/user/<uid>` and `XDG_RUNTIME_DIR` (session D-Bus, systemd of the user, Wayland, rootless Podman), `/run/dbus` (system D-Bus), `/run/docker.sock`, `/run/podman`, the Docker folders in the home folder. `/tmp` is new, so `/tmp/.X11-unix` is not there. `systemd-run --user` and `docker` fail.
+- macOS (not tested on a Mac): the Docker and Podman sockets, the SSH agent of launchd, Apple Events and LaunchServices (`lsopen`).
+- Variables: `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `DISPLAY`, `WAYLAND_DISPLAY`, `GH_TOKEN`, `GITLAB_TOKEN`. Copilot keeps `GH_TOKEN`, which can be its API key. The other API keys stay.
+- Files that run later, read only: `~/.claude/settings.json`, `settings.local.json` and `hooks`; `~/.codex/config.toml` and `hooks.json`; `settings.json`, `extensions` and `bin` of Pi; `opencode.json`, `opencode.jsonc` and the plugins of OpenCode; `~/.gemini/settings.json`; `~/.cargo/bin`, `config.toml` and `config`; `~/.npmrc`. The variables that move these folders are used.
+
+Open:
+
+- `agy` gets the session D-Bus, because it reads its login from the keyring. It can run a command outside the sandbox, for example with systemd. `kartaro project sandbox` gives a warning. On other computers, another CLI that keeps its login in the keyring cannot log in.
+- Linux: the abstract sockets (for example the one of X11) stay visible, because the sandbox uses the network of the host. A service on `localhost` stays open too.
+- Other sockets of the system that a group of the user can open, for example libvirt or LXD, and the varlink sockets in `/run/systemd`.
+- A protected file that does not exist can be made. A protected file that is a symbolic link: only its target is protected.
+- `~/.claude.json` stays writable, because Claude Code writes it. It can name MCP servers, which run later. The plugins, commands, agents and skills of the CLIs, the other programs in the caches (for example `~/.rustup` and `~/.npm`) stay writable.
+
 - `sandbox_ready` makes a real sandbox to check that the system permits it. Windows has no sandbox.
 
 Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`. Kartaro does not change the sandbox of Codex: a Codex agent commits only when its command turns it off (`--sandbox danger-full-access`), with or without the sandbox of Kartaro.

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::platform::{env_path, real_path};
+use crate::platform::{env_path, real_path, service_sockets, session_bus};
 use crate::worktree::git_dir;
 
 /// The secrets in the home folder that an agent cannot read.
@@ -34,6 +34,34 @@ const CACHES: &[&str] =
 /// The variables that move a cache.
 const CACHE_VARIABLES: &[&str] = &["CARGO_HOME", "RUSTUP_HOME", "XDG_CACHE_HOME"];
 
+/// The files in the home folder that a CLI or a toolchain runs, or reads to run a command, also in a later
+/// run with no sandbox. They stay read only also in a writable folder. A variable can move the first part:
+/// the second field. `~/.claude.json` is not here, because Claude Code writes it.
+const PERSISTENT: &[(&str, Option<&str>, &str)] = &[
+    (".claude", Some("CLAUDE_CONFIG_DIR"), "settings.json"),
+    (".claude", Some("CLAUDE_CONFIG_DIR"), "settings.local.json"),
+    (".claude", Some("CLAUDE_CONFIG_DIR"), "hooks"),
+    (".codex", Some("CODEX_HOME"), "config.toml"),
+    (".codex", Some("CODEX_HOME"), "hooks.json"),
+    (".pi/agent", Some("PI_CODING_AGENT_DIR"), "settings.json"),
+    (".pi/agent", Some("PI_CODING_AGENT_DIR"), "extensions"),
+    (".pi/agent", Some("PI_CODING_AGENT_DIR"), "bin"),
+    (".config", Some("XDG_CONFIG_HOME"), "opencode/opencode.json"),
+    (".config", Some("XDG_CONFIG_HOME"), "opencode/opencode.jsonc"),
+    (".config", Some("XDG_CONFIG_HOME"), "opencode/plugin"),
+    (".config", Some("XDG_CONFIG_HOME"), "opencode/plugins"),
+    (".gemini", None, "settings.json"),
+    (".cargo", Some("CARGO_HOME"), "bin"),
+    (".cargo", Some("CARGO_HOME"), "config.toml"),
+    (".cargo", Some("CARGO_HOME"), "config"),
+    ("", None, ".npmrc"),
+];
+
+/// The variables that give access to a service or to an account outside the sandbox. The keys that a CLI
+/// uses for its own API stay.
+const UNSET: &[&str] =
+    &["DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "DISPLAY", "WAYLAND_DISPLAY", "GH_TOKEN", "GITLAB_TOKEN"];
+
 /// All the paths are absolute, with no symbolic link, and exist.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Policy {
@@ -42,6 +70,9 @@ pub struct Policy {
     pub read_only: Vec<PathBuf>,
     /// The agent cannot read these.
     pub hidden: Vec<PathBuf>,
+    /// The paths in a hidden folder that the agent can use.
+    #[serde(default)]
+    pub shown: Vec<PathBuf>,
     /// The working folder.
     pub dir: PathBuf,
     /// The ACP conversation of the agent. The MCP server outside the sandbox gets it from here (M-41).
@@ -55,6 +86,9 @@ pub struct Policy {
     /// (M-43).
     #[serde(default)]
     pub private: Option<PathBuf>,
+    /// The variables that the command does not get.
+    #[serde(default)]
+    pub unset: Vec<String>,
     /// The socket of this server, from `kartaro sandbox-exec`. It is not in the file.
     #[serde(skip)]
     pub socket: Option<PathBuf>,
@@ -130,7 +164,26 @@ pub fn policy_with(
         .extend(state.into_iter().chain(caches).chain(writable.iter().cloned()).filter_map(|p| real_path(&p).ok()));
     let secrets = SECRETS.iter().filter(|s| !allowed.contains(&format!("~/{s}"))).map(|s| home.join(s));
     let secrets = secrets.chain(hidden.iter().cloned());
+    let secrets = secrets.chain(service_sockets(&var, &home));
     policy.hidden.extend(secrets.filter_map(|p| real_path(&p).ok()));
+    let persistent = PERSISTENT
+        .iter()
+        .map(|(folder, variable, file)| variable.and_then(&var).unwrap_or_else(|| home.join(folder)).join(file));
+    policy.read_only.extend(persistent.filter_map(|p| real_path(&p).ok()));
+    // Antigravity CLI reads its login from the keyring, through the session D-Bus (A-42). Copilot can log in
+    // to its own API with `GH_TOKEN`.
+    let kept = match agent {
+        "agy" => "DBUS_SESSION_BUS_ADDRESS",
+        "copilot" => "GH_TOKEN",
+        _ => "",
+    };
+    if agent == "agy" {
+        policy.shown.extend(session_bus(&var, &home).iter().filter_map(|p| real_path(p).ok()));
+        policy.shown.sort();
+        policy.shown.dedup();
+    }
+    let unset = UNSET.iter().filter(|name| **name != kept);
+    policy.unset = unset.map(|name| name.to_string()).collect();
 
     protect_git(&dir, &mut policy)?;
 
@@ -306,11 +359,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(policy.writable, [root.join("extra"), home.join(".cargo"), home.join(".codex"), run.clone()]);
-        assert_eq!(policy.hidden, [root.join("extra"), home.join(".codex"), home.join("keys")]);
+        // The sockets of the system depend on the computer.
+        let own = |hidden: &[PathBuf]| hidden.iter().filter(|p| p.starts_with(&root)).cloned().collect::<Vec<_>>();
+        assert_eq!(own(&policy.hidden), [root.join("extra"), home.join(".codex"), home.join("keys")]);
         assert!(policy.read_only.is_empty() && policy.dir == run);
         let var = |name: &str| (name == "HOME").then(|| home.clone());
         let allowed = policy_with(var, &run, "other", &[], &[], &["~/.ssh".into()]).unwrap();
-        assert!(allowed.hidden.is_empty());
+        assert!(own(&allowed.hidden).is_empty());
         let file = root.join("policy.json");
         fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();
         assert_eq!(Policy::read(&file).unwrap(), policy);

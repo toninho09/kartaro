@@ -194,3 +194,80 @@ fn a_stop_lets_the_command_save_and_a_kill_ends_the_sandbox() {
     assert_eq!(size(), end);
     assert!(!tree_alive(child.id()));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn closes_the_ways_to_the_system() {
+    let Some(setup) = Setup::new("ways") else { return };
+    let home = setup.path("home");
+    for folder in ["home/runtime", "home/.claude/hooks", "home/.cargo/bin"] {
+        fs::create_dir_all(setup.path(folder)).unwrap();
+    }
+    for file in ["home/.claude/settings.json", "home/.cargo/config.toml", "home/.claude.json"] {
+        fs::write(setup.path(file), "{}").unwrap();
+    }
+    let _socket = std::os::unix::net::UnixListener::bind(setup.path("home/runtime/bus")).unwrap();
+    let var = |name: &str| match name {
+        "HOME" => Some(home.clone()),
+        "XDG_RUNTIME_DIR" => Some(home.join("runtime")),
+        _ => None,
+    };
+    let policy = policy_with(var, &setup.path("work"), "claude", &[], &[], &[]).unwrap();
+    let file = setup.path("ways.json");
+    fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();
+    let passes = |script: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+        command.arg("sandbox-exec").arg(&file).args(["--", "sh", "-c", script]);
+        command.env("KARTARO_HOME", setup.path("board")).env("ROOT", &setup.root);
+        for name in ["GH_TOKEN", "GITLAB_TOKEN", "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "API_KEY"] {
+            command.env(name, "x");
+        }
+        command.output().unwrap().status.success()
+    };
+    assert!(passes(r#"test -z "$GH_TOKEN$GITLAB_TOKEN$SSH_AUTH_SOCK$DBUS_SESSION_BUS_ADDRESS$DISPLAY""#));
+    assert!(passes(r#"test "$API_KEY" = x && test ! -e "$ROOT/home/runtime/bus""#));
+    // The CLI writes its other files, but not the ones that it runs later.
+    assert!(passes(r#"echo a > "$ROOT/home/.claude/log" && echo a > "$ROOT/home/.claude.json""#));
+    for file in [".claude/settings.json", ".claude/hooks/run", ".cargo/bin/cargo", ".cargo/config.toml"] {
+        assert!(!passes(&format!(r#"echo a > "$ROOT/home/{file}""#)), "{file}");
+    }
+    assert_eq!(fs::read_to_string(setup.path("home/.claude/settings.json")).unwrap(), "{}");
+    // The services of this computer. A machine with no service has nothing to prove.
+    for (program, args) in [("systemd-run", "--user --wait true"), ("docker", "version")] {
+        let outside = Command::new(program).args(args.split(' ')).output();
+        if outside.is_ok_and(|out| out.status.success()) {
+            assert!(!passes(&format!("{program} {args}")), "{program}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn only_agy_gets_the_session_bus() {
+    let Some(setup) = Setup::new("bus") else { return };
+    let home = setup.path("home");
+    fs::create_dir_all(home.join("runtime")).unwrap();
+    for socket in ["bus", "other"] {
+        std::os::unix::net::UnixListener::bind(home.join("runtime").join(socket)).unwrap();
+    }
+    let var = |name: &str| match name {
+        "HOME" => Some(home.clone()),
+        "XDG_RUNTIME_DIR" => Some(home.join("runtime")),
+        _ => None,
+    };
+    for (agent, script) in [
+        (
+            "agy",
+            r#"test -S "$ROOT/home/runtime/bus" && test ! -e "$ROOT/home/runtime/other" && test -n "$DBUS_SESSION_BUS_ADDRESS" && ! touch "$ROOT/home/runtime/new""#,
+        ),
+        ("claude", r#"test ! -e "$ROOT/home/runtime/bus" && test -z "$DBUS_SESSION_BUS_ADDRESS""#),
+    ] {
+        let policy = policy_with(var, &setup.path("work"), agent, &[], &[], &[]).unwrap();
+        let file = setup.path("bus.json");
+        fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+        command.arg("sandbox-exec").arg(file).args(["--", "sh", "-c", script]);
+        command.env("KARTARO_HOME", setup.path("board")).env("ROOT", &setup.root);
+        assert!(command.env("DBUS_SESSION_BUS_ADDRESS", "x").status().unwrap().success(), "{agent}");
+    }
+}

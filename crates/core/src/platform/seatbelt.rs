@@ -9,6 +9,14 @@ use crate::sandbox::Policy;
 /// The devices that a command and its terminal write to.
 const DEVICES: &str = r##"(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx") (literal "/dev/dtracehelper") (subpath "/dev/fd") (regex #"^/dev/ttys[0-9]+$"))"##;
 
+/// The other ways to a process outside the sandbox: Apple Events, the start of an app with LaunchServices and
+/// the SSH agent of launchd.
+const SERVICES: [&str; 3] = [
+    "(deny appleevent-send)",
+    "(deny lsopen)",
+    r##"(deny network-outbound (remote unix-socket (path-regex #"/com\.apple\.launchd\.[^/]+/Listeners$")))"##,
+];
+
 /// The profile of `policy`. The folders in `temp` are writable too. All paths must be real paths. In SBPL
 /// the last rule that matches wins, so the order is important. The network stays open, and so does the
 /// Keychain.
@@ -45,7 +53,9 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
     }
     for path in &policy.hidden {
         rules.push(format!("(deny file-read* file-write* (subpath {}))", text(path)?));
+        rules.push(format!("(deny network-outbound (remote unix-socket (subpath {})))", text(path)?));
     }
+    rules.extend(SERVICES.map(String::from));
     // The rules name paths. A folder that moves takes its content to a path with no rule, so the writable
     // folders and the folders above a protected path cannot move.
     let mut fixed: BTreeSet<&Path> = policy.writable.iter().map(PathBuf::as_path).collect();
@@ -99,7 +109,12 @@ mod tests {
             DEVICES,
             r#"(deny file-write* (subpath "/w/git/hooks"))"#,
             r#"(deny file-read* file-write* (subpath "/home/.ssh"))"#,
+            r#"(deny network-outbound (remote unix-socket (subpath "/home/.ssh")))"#,
             r#"(deny file-read* file-write* (subpath "/tmp/a/b/key"))"#,
+            r#"(deny network-outbound (remote unix-socket (subpath "/tmp/a/b/key")))"#,
+            SERVICES[0],
+            SERVICES[1],
+            SERVICES[2],
             r#"(deny file-write-unlink (literal "/tmp"))"#,
             r#"(deny file-write-unlink (literal "/tmp/a"))"#,
             r#"(deny file-write-unlink (literal "/tmp/a/b"))"#,
@@ -141,7 +156,7 @@ mod tests {
         assert_eq!(text(Path::new(r#"/a "b"\c"#)).unwrap(), r#""/a \"b\"\\c""#);
         // No rule without a path: `(deny file-write*)` with no filter denies everything.
         let empty = profile(&Policy::default(), &[]).unwrap();
-        assert_eq!(empty.lines().count(), 4);
+        assert_eq!(empty.lines().count(), 4 + SERVICES.len());
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;

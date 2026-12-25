@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::{env_path, real_path, seatbelt};
@@ -17,6 +17,19 @@ pub const SANDBOX_SOCKET: Option<&str> = None;
 
 /// The MCP server makes the copies of the attachments in its own folder, at the same path (M-43).
 pub const SANDBOX_FILES: Option<&str> = None;
+
+/// The Keychain of macOS stays open, so no socket is necessary.
+pub(crate) fn session_bus(_var: impl Fn(&str) -> Option<PathBuf>, _home: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// The sockets of Docker and Podman. The profile denies Apple Events and LaunchServices for the other
+/// services.
+pub(crate) fn service_sockets(_var: impl Fn(&str) -> Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
+    let docker = ["/var/run/docker.sock", "/var/run/podman"].map(PathBuf::from);
+    let own = [".docker/run", ".docker/desktop", ".local/share/containers/podman"].map(|p| home.join(p));
+    docker.into_iter().chain(own).collect()
+}
 
 /// An error with the reason when this computer cannot make a sandbox. It runs a real one.
 pub fn sandbox_ready() -> Result<(), String> {
@@ -49,6 +62,9 @@ pub(crate) fn sandbox_command(policy: &Policy, command: &[OsString]) -> io::Resu
         Ok(profile) => {
             let mut sandbox = Command::new(SANDBOX_EXEC);
             sandbox.args(["-p", &profile, "--"]).args(command).current_dir(&policy.dir);
+            for name in &policy.unset {
+                sandbox.env_remove(name);
+            }
             if let Some(socket) = &policy.socket {
                 sandbox.env("KARTARO_MCP_SOCKET", socket);
             }

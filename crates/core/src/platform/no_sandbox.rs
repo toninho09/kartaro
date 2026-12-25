@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::sandbox::Policy;
@@ -13,6 +14,16 @@ pub const SANDBOX_SOCKET: Option<&str> = None;
 
 /// The MCP server makes the copies of the attachments in its own folder, at the same path (M-43).
 pub const SANDBOX_FILES: Option<&str> = None;
+
+/// No sandbox, so no socket to show.
+pub(crate) fn session_bus(_var: impl Fn(&str) -> Option<PathBuf>, _home: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// No sandbox, so no socket to hide.
+pub(crate) fn service_sockets(_var: impl Fn(&str) -> Option<PathBuf>, _home: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
 
 /// Always an error: there is no sandbox.
 pub fn sandbox_ready() -> Result<(), String> {

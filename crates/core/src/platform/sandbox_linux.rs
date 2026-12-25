@@ -2,8 +2,9 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::sandbox::{HIDDEN_MARK, Policy};
@@ -19,6 +20,24 @@ pub const SANDBOX_SOCKET: Option<&str> = Some("/dev/kartaro-mcp.sock");
 
 /// The path in the sandbox of the copies of the attachments, which the MCP server makes (M-43).
 pub const SANDBOX_FILES: Option<&str> = Some("/dev/kartaro-files");
+
+fn user_folders(var: &impl Fn(&str) -> Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
+    let user = std::fs::metadata(home).ok().map(|data| PathBuf::from(format!("/run/user/{}", data.uid())));
+    user.into_iter().chain(var("XDG_RUNTIME_DIR")).collect()
+}
+
+/// The sockets of the session D-Bus.
+pub(crate) fn session_bus(var: impl Fn(&str) -> Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
+    user_folders(&var, home).into_iter().map(|folder| folder.join("bus")).collect()
+}
+
+/// The sockets of the services that run a command for a process outside the sandbox: the folder of the user
+/// (D-Bus, systemd, Wayland, Podman), the system D-Bus, Docker and Podman.
+pub(crate) fn service_sockets(var: impl Fn(&str) -> Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
+    let system = ["/run/dbus", "/run/docker.sock", "/run/podman"].map(PathBuf::from);
+    let docker = [".docker/run", ".docker/desktop"].map(|folder| home.join(folder));
+    user_folders(&var, home).into_iter().chain(system).chain(docker).collect()
+}
 
 /// An error with the reason when this computer cannot make a sandbox. It runs a real one, because `bwrap`
 /// can exist while the system refuses the user namespaces.
@@ -52,6 +71,9 @@ pub fn sandbox_exec(policy: &Policy, command: &[OsString]) -> io::Error {
 pub(crate) fn sandbox_command(policy: &Policy, command: &[OsString]) -> io::Result<Command> {
     let mut shell = Command::new("/bin/sh");
     shell.args(["-c", IGNORE, "sh"]).args(arguments(policy)).arg("--").args(RESTORE).args(command);
+    for name in &policy.unset {
+        shell.env_remove(name);
+    }
     Ok(shell)
 }
 
@@ -86,7 +108,11 @@ fn arguments(policy: &Policy) -> Vec<OsString> {
     }
     for path in &policy.hidden {
         if path.is_dir() {
-            add(&["--tmpfs".as_ref(), path.as_ref(), "--remount-ro".as_ref(), path.as_ref()]);
+            add(&["--tmpfs".as_ref(), path.as_ref()]);
+            for shown in policy.shown.iter().filter(|p| p.starts_with(path)) {
+                add(&["--bind".as_ref(), shown.as_ref(), shown.as_ref()]);
+            }
+            add(&["--remount-ro".as_ref(), path.as_ref()]);
         } else {
             add(&["--ro-bind".as_ref(), "/dev/null".as_ref(), path.as_ref()]);
         }
@@ -109,6 +135,8 @@ mod tests {
             talk: None,
             project: String::new(),
             private: None,
+            unset: Vec::new(),
+            shown: Vec::new(),
             writable: vec!["/w".into()],
             read_only: vec!["/w/r".into()],
             hidden: vec!["/".into(), "/w/file".into()],

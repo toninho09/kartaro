@@ -173,6 +173,11 @@ fn project_sandbox_shows_and_changes_the_choice() {
     let shown = home.ok(&["project", "sandbox", "api", "off", "--no-write", "/srv/data"]);
     assert!(shown.starts_with("sandbox: off\nwrite: -\n"), "{shown}");
     assert!(home.error(&["project", "sandbox", "api", "--write", "/"]).contains("cannot let the agents write"));
+    // `agy` keeps the session D-Bus (A-42).
+    std::fs::write(home.dir.join("config.toml"), "default_agent = \"agy\"\n").unwrap();
+    assert!(!home.ok(&["project", "sandbox", "api"]).contains("Warning"));
+    let shown = home.ok(&["project", "sandbox", "api", "on"]);
+    assert!(shown.contains("Warning: this project uses agy"), "{shown}");
 }
 
 #[test]

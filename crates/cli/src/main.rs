@@ -559,6 +559,9 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             out!("hidden secrets: {}", list(&hidden));
             out!("allowed secrets: {}", list(&allowed));
             out!("A change applies to the next start of an agent. An agent that runs does not change.");
+            if sandbox.on && uses_agy(svc, &key)? {
+                out!("{AGY_SANDBOX}");
+            }
         }
         ProjectCmd::Rename { key, name } => {
             svc.rename_project(&key, &name)?;
@@ -574,6 +577,16 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
         }
     }
     Ok(())
+}
+
+const AGY_SANDBOX: &str = "Warning: this project uses agy. agy gets the session D-Bus to log in, so in the sandbox it can \
+                           still run commands outside, for example with systemd.";
+
+/// `true` when the default agent or an agent of the workflow is `agy`.
+fn uses_agy(svc: &Service, key: &str) -> Result<bool> {
+    let workflow = serde_json::to_string(&svc.workflow(key)?)?;
+    let default = config::load(&db::home_dir())?.default_agent();
+    Ok(default == "agy" || workflow.contains(r#""agent":"agy""#))
 }
 
 fn export(svc: &Service, md: bool) -> Result<()> {
