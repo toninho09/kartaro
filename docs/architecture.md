@@ -76,8 +76,8 @@ The sandbox protects against accidents, not against an agent that attacks.
 | `shown` | For `agy`, `copilot` and `junie` only: the socket of the session D-Bus, in a hidden folder (A-42). |
 | `unset` | The variables that the command does not get (A-42). |
 | `private` | The data folder of Kartaro. The agent sees in it only the paths of `writable` and `read_only` (M-43). |
-- `sandbox_ready` makes a real sandbox to check that the system permits it. Windows has no sandbox.
 
+- Each folder between a writable folder and a protected path is in `writable` too. A mount point cannot move, so the agent cannot replace the protected files with a new folder.
 - A path that does not exist is not in the lists. A symbolic link is replaced by its target. A hidden path in a hidden folder is not in the list: the folder hides it.
 - The function makes the protected files of git that do not exist: an empty `hooks` folder, an empty `config.worktree`, and `commondir` with `.`.
 - A protected file of git that is a symbolic link is an error.
@@ -88,6 +88,8 @@ The sandbox protects against accidents, not against an agent that attacks.
 - A `kartaro` command in the sandbox that needs the hidden data folder fails and names the MCP tools. It makes no database. `kartaro mcp` works through the socket. When the `kartaro` binary is in the data folder or in `/tmp`, it stays readable.
 - For each attachment of the project that a reply names, `mcp-serve` makes a copy in the `files/` folder next to its socket, and the reply has the path of the copy (`crates/mcp/src/share.rs`). This applies to the list of attachments and to the paths in the texts, for example in a description or an answer. Linux shows the folder at `/dev/kartaro-files`, read only. macOS denies the folders of the other sandboxes. The folder is removed with the server.
 - The check command and the setup command get a policy from `ProjectSandbox::policy` with no agent CLI and no MCP socket (A-41). `check::run_with` runs them with `platform::sandbox_command`.
+- `sandbox_ready` makes a real sandbox to check that the system permits it. Windows has no sandbox.
+
 ### Ways out of the sandbox
 
 Closed (A-42):
@@ -107,7 +109,6 @@ Open:
 - Other sockets of the system that a group of the user can open, for example libvirt or LXD, and the varlink sockets in `/run/systemd`.
 - A protected file that does not exist can be made. A protected file that is a symbolic link: only its target is protected.
 - `~/.claude.json` stays writable, because Claude Code writes it. It can name MCP servers, which run later. The commands, agents and skills of the CLIs, the plugins of Claude Code and Codex, the other programs in the caches (for example `~/.rustup` and `~/.npm`) stay writable.
-
 
 Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`. Kartaro does not change the sandbox of Codex: a Codex agent commits only when its command turns it off (`--sandbox danger-full-access`), with or without the sandbox of Kartaro.
 

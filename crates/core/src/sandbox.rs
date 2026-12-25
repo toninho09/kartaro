@@ -200,6 +200,7 @@ pub fn policy_with(
     policy.unset = unset.map(|name| name.to_string()).collect();
 
     protect_git(&dir, &mut policy)?;
+    pin(&mut policy);
 
     // A folder comes before the folders in it, so its mount does not cover theirs.
     for list in [&mut policy.writable, &mut policy.read_only, &mut policy.hidden] {
@@ -209,6 +210,22 @@ pub fn policy_with(
     // A hidden folder hides what is in it. `bwrap` cannot mount in a hidden folder.
     policy.hidden.dedup_by(|path, folder| path.starts_with(folder));
     Ok(policy)
+}
+
+/// The agent can rename a normal folder that has a read-only mount in it, and then make a new one with its
+/// own files. A mount point cannot move. So each folder between a writable folder and a protected path
+/// becomes a writable mount.
+fn pin(policy: &mut Policy) {
+    let writable = |folder: &Path| policy.writable.iter().any(|w| folder != w && folder.starts_with(w));
+    let protected = |folder: &Path| policy.read_only.iter().any(|r| folder.starts_with(r));
+    let between: Vec<PathBuf> = policy
+        .read_only
+        .iter()
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|folder| writable(folder) && !protected(folder))
+        .map(Path::to_path_buf)
+        .collect();
+    policy.writable.extend(between);
 }
 
 /// Where the CLI keeps its login, settings and conversations. See `session::Stores` and `connect`.

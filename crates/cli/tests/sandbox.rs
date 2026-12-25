@@ -254,6 +254,19 @@ fn closes_the_ways_to_the_system() {
         assert!(!command.status().unwrap().success(), "{file}");
     }
     assert_eq!(fs::read_to_string(setup.path("home/.claude/settings.json")).unwrap(), "{}");
+    // A folder above a protected file does not move, so the agent cannot put its own files there.
+    fs::create_dir_all(home.join(".gemini/config/plugins")).unwrap();
+    let policy = policy_with(var, &setup.path("work"), "agy", &[], &[], &[]).unwrap();
+    let agy = setup.path("agy.json");
+    fs::write(&agy, serde_json::to_string(&policy).unwrap()).unwrap();
+    for folder in [".gemini/antigravity-cli", ".gemini/config"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+        let script = format!(r#"mv "$ROOT/home/{folder}" "$ROOT/home/.gemini/old""#);
+        command.arg("sandbox-exec").arg(&agy).args(["--", "sh", "-c", &script]);
+        command.env("KARTARO_HOME", setup.path("board")).env("ROOT", &setup.root);
+        assert!(!command.status().unwrap().success(), "{folder}");
+        assert!(home.join(folder).is_dir(), "{folder}");
+    }
     // The services of this computer. A machine with no service has nothing to prove.
     for (program, args) in [("systemd-run", "--user --wait true"), ("docker", "version")] {
         let outside = Command::new(program).args(args.split(' ')).output();
