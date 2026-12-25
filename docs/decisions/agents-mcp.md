@@ -271,3 +271,9 @@
 2026-12-25. Accepted.
 
 `Policy::project` gives the project of the agent to `kartaro mcp-serve`, which calls `Service::restrict`. The limit is in a temporary table of the connection, and the functions of `Service` that find a project, a card or a plan read it. So a new tool that uses them has the limit too. A test of the MCP server fails until a new tool has a line in it. Without a project in the policy, the server takes the project of the folder, and it refuses the connection when there is none.
+
+## M-43 — The sandbox hides the data folder
+
+2026-12-25. Accepted.
+
+`Policy::private` is the data folder. It has the database, the commands, the scripts and the GUI socket, which run or are read outside the sandbox. The agent sees only its worktree there. The attachments were paths in this folder, so the MCP server outside copies each one that a reply names to its own folder. A bind of the files at the start does not show a file that the human adds during the run. `mcp-serve` gets the hidden folder as `KARTARO_HOME`, so it uses the same database also when the start lost the variable.

@@ -19,6 +19,27 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
         rules.push(format!("(allow file-write* (subpath {}))", text(path)?));
     }
     rules.push(DEVICES.into());
+    if let Some(data) = &policy.private {
+        rules.push(format!("(deny file-read* file-write* (subpath {}))", text(data)?));
+        let inside = |p: &&PathBuf| p.starts_with(data);
+        for path in policy.read_only.iter().filter(inside) {
+            rules.push(format!("(allow file-read* (subpath {}))", text(path)?));
+        }
+        for path in policy.writable.iter().filter(inside) {
+            rules.push(format!("(allow file-read* file-write* (subpath {}))", text(path)?));
+        }
+        // git and the shell read the folders above an allowed path.
+        let above: BTreeSet<&Path> = policy
+            .writable
+            .iter()
+            .chain(&policy.read_only)
+            .filter(inside)
+            .flat_map(|p| p.ancestors().skip(1).filter(|folder| folder.starts_with(data)))
+            .collect();
+        for folder in above {
+            rules.push(format!("(allow file-read-metadata (literal {}))", text(folder)?));
+        }
+    }
     for path in &policy.read_only {
         rules.push(format!("(deny file-write* (subpath {}))", text(path)?));
     }
@@ -28,13 +49,18 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
     // The rules name paths. A folder that moves takes its content to a path with no rule, so the writable
     // folders and the folders above a protected path cannot move.
     let mut fixed: BTreeSet<&Path> = policy.writable.iter().map(PathBuf::as_path).collect();
-    for path in policy.read_only.iter().chain(&policy.hidden) {
+    for path in policy.read_only.iter().chain(&policy.hidden).chain(&policy.private) {
         fixed.extend(path.ancestors().skip(1).filter(|folder| writable.iter().any(|w| folder.starts_with(w))));
     }
     for path in fixed {
         rules.push(format!("(deny file-write-unlink (literal {}))", text(path)?));
     }
     if let Some(socket) = &policy.socket {
+        // The agent reads the copies of its attachments, not the ones of another agent, and changes none.
+        rules.push(r##"(deny file-read* file-write* (regex #"^/private/tmp/kartaro-mcp-"))"##.into());
+        if let Some(folder) = socket.parent() {
+            rules.push(format!("(allow file-read* (subpath {}))", text(folder)?));
+        }
         // The agent connects to its own MCP server, and not to the server of another agent (M-41).
         rules.push(
             r##"(deny network-outbound (remote unix-socket (path-regex #"^/private/tmp/kartaro-mcp-")))"##.into(),
@@ -86,6 +112,28 @@ mod tests {
         let last =
             r#"(allow network-outbound (remote unix-socket (path-literal "/private/tmp/kartaro-mcp-1/mcp.sock")))"#;
         assert_eq!(with_socket.lines().last(), Some(last));
+    }
+
+    #[test]
+    fn the_data_folder_shows_only_the_folder_of_the_run() {
+        let policy = Policy {
+            writable: vec!["/d/worktrees/a".into(), "/repo".into()],
+            read_only: vec!["/d/worktrees/a/.git".into()],
+            private: Some("/d".into()),
+            socket: Some("/private/tmp/kartaro-mcp-1/mcp.sock".into()),
+            ..Policy::default()
+        };
+        let profile = profile(&policy, &[]).unwrap();
+        let order = [
+            r#"(deny file-read* file-write* (subpath "/d"))"#,
+            r#"(allow file-read* file-write* (subpath "/d/worktrees/a"))"#,
+            r#"(allow file-read-metadata (literal "/d/worktrees"))"#,
+            r#"(deny file-write* (subpath "/d/worktrees/a/.git"))"#,
+            r##"(deny file-read* file-write* (regex #"^/private/tmp/kartaro-mcp-"))"##,
+            r#"(allow file-read* (subpath "/private/tmp/kartaro-mcp-1"))"#,
+        ];
+        let at: Vec<usize> = order.iter().map(|rule| profile.find(rule).expect(rule)).collect();
+        assert!(at.is_sorted(), "{profile}");
     }
 
     #[test]

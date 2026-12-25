@@ -1,7 +1,7 @@
 //! The policy of the sandbox of an agent: what it can write, only read, or not read. All the other files
 //! are read only. `platform` turns the policy into the sandbox of the system.
 //!
-//! It protects against accidents, not against an agent that attacks: the agent can still write the database.
+//! It protects against accidents, not yet against an agent that attacks: the check command runs outside.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,12 +49,43 @@ pub struct Policy {
     /// project of the folder.
     #[serde(default)]
     pub project: String,
+    /// The data folder of Kartaro. The agent sees in it only the paths of `writable` and `read_only`
+    /// (M-43).
+    #[serde(default)]
+    pub private: Option<PathBuf>,
     /// The socket of this server, from `kartaro sandbox-exec`. It is not in the file.
     #[serde(skip)]
     pub socket: Option<PathBuf>,
 }
 
+/// The file that says in the sandbox of Linux that the data folder is hidden.
+pub const HIDDEN_MARK: &str = ".kartaro-sandbox";
+
+/// `true` when `home` is the data folder that the sandbox of this process hides. Linux shows an empty
+/// folder with a mark. macOS refuses the read.
+pub fn hidden_data(home: &Path) -> bool {
+    let refused = |e: std::io::Error| e.kind() == std::io::ErrorKind::PermissionDenied;
+    home.join(HIDDEN_MARK).symlink_metadata().is_ok() || fs::File::open(home.join("kartaro.db")).is_err_and(refused)
+}
+
 impl Policy {
+    /// Hides the data folder `data`. The git data of the other worktrees in it becomes read only: their
+    /// folders are not there, so `git worktree prune` would remove it.
+    pub fn hide_data(&mut self, data: &Path) -> Result<(), Error> {
+        let data = real_path(data).map_err(|e| cannot(data, e))?;
+        let other = |git: &&PathBuf| {
+            git.parent().is_some_and(|p| p.ends_with("worktrees"))
+                && fs::read_to_string(git.join("gitdir")).is_ok_and(|link| {
+                    Path::new(link.trim()).starts_with(&data) && !Path::new(link.trim()).starts_with(&self.dir)
+                })
+        };
+        let others: Vec<PathBuf> = self.writable.iter().filter(other).cloned().collect();
+        self.read_only.extend(others);
+        self.read_only.sort();
+        self.private = Some(data);
+        Ok(())
+    }
+
     /// Reads the JSON file that `sandbox-exec` gets.
     pub fn read(file: &Path) -> Result<Self, Error> {
         let invalid = |e: String| Error::Invalid(format!("cannot read the sandbox policy {}: {e}", file.display()));

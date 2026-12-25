@@ -34,9 +34,10 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 Open points of the first sandbox (A-35, A-37, A-39).
 
+- The rules of the data folder and the copies of the attachments (M-43) are not tested on a Mac.
 - macOS is not tested on a real Mac with the real CLIs. Test Claude Code and Codex in `sandbox-exec`: edit and commit, the login (Keychain, also the renewal of a token), an interactive terminal, and the folders that they need to write (for example in `~/Library`). The own sandbox of Codex possibly cannot start in another one.
 - The check command that `update_task` starts runs outside the sandbox (M-41). Until kartaro#58, code of the agent runs there with no sandbox.
-- The macOS socket rule of M-41 is not tested on a Mac. macOS has no fixed socket path: a CLI that removes `KARTARO_MCP_SOCKET` from its MCP servers makes `kartaro mcp` open the database in the sandbox.
+- The macOS socket rule of M-41 is not tested on a Mac. macOS has no fixed socket path: a CLI that removes `KARTARO_MCP_SOCKET` from its MCP servers makes `kartaro mcp` fail, because the sandbox hides the database (M-43).
 - The sockets of the user (D-Bus, systemd, Docker) stay open, so a process can ask a service outside the sandbox to run a command.
 - The agent can write in the folders of the CLI and of the caches: their settings, hooks and programs run later with no sandbox.
 - A hooks folder in the work tree (`core.hooksPath`) and the `.git` file of a submodule in the work tree stay writable.

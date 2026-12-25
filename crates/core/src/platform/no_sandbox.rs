@@ -10,6 +10,9 @@ const NOT_AVAILABLE: &str = "the sandbox is not available on this system";
 /// There is no sandbox, so there is no socket in one.
 pub const SANDBOX_SOCKET: Option<&str> = None;
 
+/// The MCP server makes the copies of the attachments in its own folder, at the same path (M-43).
+pub const SANDBOX_FILES: Option<&str> = None;
+
 /// Always an error: there is no sandbox.
 pub fn sandbox_ready() -> Result<(), String> {
     Err(NOT_AVAILABLE.into())

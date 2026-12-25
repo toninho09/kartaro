@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 use kartaro_core::config::{AgentCommands, Config, RunMode};
 use kartaro_core::dispatch::Dispatcher;
 use kartaro_core::platform::sandbox_ready;
-use kartaro_core::{Actor, AgentChoice, NewTask, Rule, Run, RunState, SandboxChange, Service, Workflow};
+use kartaro_core::{
+    Actor, AgentChoice, Concurrency, NewTask, Rule, Run, RunState, SandboxChange, Service, Status, Workflow,
+};
 
 /// Writes in the folder of the run and out of it.
 const HEADLESS: &str = "echo x > inside; echo x > ../outside/headless; true\n";
@@ -29,6 +31,33 @@ const ACP: &str = r#"while IFS= read -r line; do
   esac
 done
 "#;
+
+/// A fake agent that works on its card with the MCP tools, from the claim of the dispatcher to the review. It writes what it
+/// can and cannot do in `result` of its worktree. `@DATA@` is the data folder.
+const CARD: &str = r##"data='@DATA@'
+kartaro='@KARTARO@'
+# As in the app: the agent has the data folder of the board in this variable.
+export KARTARO_HOME="$data"
+: > result
+for file in kartaro.db config.toml gui.sock backups/copy runs/*.policy; do
+  cat "$data/$file" > /dev/null 2>&1 && echo "read $file" >> result
+  echo x 2> /dev/null > "$data/$file" && echo "wrote $file" >> result
+done
+ls "$data/runs" > /dev/null 2>&1 && echo "listed runs" >> result
+"$kartaro" log api#1 x >> result 2>&1
+ls "$data" >> result
+send() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; sleep 0.5; }
+call() { send "\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}"; }
+hello() {
+  send '"id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}'
+  send '"method":"notifications/initialized"'
+}
+{ hello; call 2 get_task '{"id":"api#1"}'; } | "$kartaro" mcp > /tmp/claim
+cat "$(grep -o '/dev/kartaro-files/[^ "\\]*' /tmp/claim | head -n 1)" >> result
+echo work > work && git add work && git -c user.name=a -c user.email=a@a commit -qm work && echo committed >> result
+{ hello; call 2 update_task "{\"id\":\"api#1\",\"status\":\"review\",\"code\":{\"commits\":[\"$(git rev-parse HEAD)\"]}}"; } | "$kartaro" mcp >> /tmp/claim
+cp /tmp/claim replies
+"##;
 
 struct Setup {
     root: PathBuf,
@@ -143,4 +172,42 @@ fn an_agent_does_not_start_when_the_sandbox_cannot() {
     assert_eq!(run.state, RunState::Failed);
     assert!(run.reason.contains("the sandbox of api is on, but it cannot start"), "{}", run.reason);
     assert!(!setup.exists("repo/inside"));
+}
+
+#[test]
+fn an_agent_does_its_card_and_does_not_see_the_data_folder() {
+    let Some(mut setup) = Setup::new("data", RunMode::Headless, "") else { return };
+    let (repo, data) = (setup.root.join("repo"), setup.root.join("home"));
+    let script = CARD.replace("@DATA@", data.to_str().unwrap()).replace("@KARTARO@", env!("CARGO_BIN_EXE_kartaro"));
+    fs::write(repo.join("agent.sh"), script).unwrap();
+    for args in [&["add", "agent.sh"][..], &["-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qm", "a"]] {
+        assert!(Command::new("git").current_dir(&repo).args(args).status().unwrap().success());
+    }
+    for file in ["config.toml", "gui.sock", "backups/copy"] {
+        fs::create_dir_all(data.join(file).parent().unwrap()).unwrap();
+        fs::write(data.join(file), "").unwrap();
+    }
+    fs::write(setup.root.join("shot.txt"), "the attachment\n").unwrap();
+    setup.svc.add_attachment(&Actor::Human, "api#1", &setup.root.join("shot.txt")).unwrap();
+    let mut workflow = setup.svc.workflow("api").unwrap();
+    workflow.concurrency = Concurrency::Worktree;
+    setup.svc.set_workflow(&Actor::Human, "api", workflow).unwrap();
+
+    let id = setup.dispatcher().tick(&mut setup.svc, &setup.config).started[0].0.id;
+    let run =
+        setup.wait(id, |run| run.folder.as_ref().is_some_and(|folder| Path::new(folder).join("replies").exists()));
+    let folder = PathBuf::from(run.folder.unwrap());
+    assert!(folder.starts_with(data.join("worktrees")), "{}", folder.display());
+    std::thread::sleep(Duration::from_millis(100));
+    let result = fs::read_to_string(folder.join("result")).unwrap();
+    let replies = fs::read_to_string(folder.join("replies")).unwrap();
+    assert!(!result.contains("read ") && !result.contains("wrote ") && !result.contains("listed"), "{result}");
+    assert!(result.contains("the sandbox hides the data folder of Kartaro"), "{result}");
+    assert!(
+        result.ends_with(".kartaro-sandbox\nworktrees\nthe attachment\ncommitted\n")
+            || result.contains("worktrees\nthe attachment\ncommitted\n"),
+        "{result}\n{replies}"
+    );
+    assert_eq!(setup.svc.task("api#1").unwrap().status, Status::Review, "{replies}");
+    assert!(fs::read(data.join("config.toml")).unwrap().is_empty());
 }

@@ -67,6 +67,13 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let home = db::home_dir();
+    // No command opens the database there, and no command makes an empty one.
+    if kartaro_core::sandbox::hidden_data(&home) {
+        bail!(
+            "the sandbox hides the data folder of Kartaro ({}): use the tools of the MCP server `kartaro`",
+            home.display()
+        );
+    }
     // The board shows an error of the config.
     let config = config::read(&home).unwrap_or_default();
     kartaro_core::platform::use_shell(config.windows.shell);
@@ -88,6 +95,11 @@ fn main() -> Result<()> {
 fn sandbox_exec(policy: &Path, command: &[OsString]) -> Result<()> {
     let mut policy = Policy::read(policy)?;
     policy.socket = Some(start_mcp_server(&policy)?);
+    // The agent starts `kartaro mcp`, also when the binary is in a folder that the sandbox hides.
+    let exe = std::env::current_exe()?.canonicalize()?;
+    if exe.starts_with("/tmp") || policy.private.as_ref().is_some_and(|data| exe.starts_with(data)) {
+        policy.read_only.push(exe);
+    }
     Err(kartaro_core::platform::sandbox_exec(&policy, command).into())
 }
 
@@ -102,6 +114,10 @@ fn start_mcp_server(policy: &Policy) -> Result<PathBuf> {
     }
     if !policy.project.is_empty() {
         server.args(["--project", &policy.project]);
+    }
+    // The server uses the data folder that the sandbox hides, also when the start lost the variable.
+    if let Some(data) = &policy.private {
+        server.env("KARTARO_HOME", data);
     }
     server.current_dir(&policy.dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = kartaro_core::platform::spawn_tree(&mut server).context("cannot start the MCP server")?;

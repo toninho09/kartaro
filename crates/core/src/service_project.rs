@@ -273,7 +273,7 @@ impl Service {
     /// The sandbox of a new start of an agent of the CLI `agent` of the project `key` in `run_dir`. `None`:
     /// the project does not use it. All the starts of agents get the sandbox from here, at each start, so a
     /// change applies only to the next one. An error means: do not start the agent. `data` is the data
-    /// folder of Kartaro, which `kartaro mcp` writes.
+    /// folder of Kartaro, which the sandbox hides (M-43).
     pub fn sandbox_policy(&self, key: &str, run_dir: &Path, agent: &str, data: &Path) -> Result<Option<Policy>, Error> {
         let settings = self.project(key)?.sandbox;
         if !settings.on {
@@ -283,11 +283,16 @@ impl Service {
         platform::sandbox_ready().map_err(cannot)?;
         let home = user_home().ok_or_else(|| cannot("HOME is not set".into()))?;
         let full = |list: &[String]| list.iter().map(|p| full_path(p, &home)).collect::<Vec<_>>();
+        // An extra folder cannot open the data folder again.
+        let hidden_data = platform::real_path(data).unwrap_or_else(|_| data.to_path_buf());
         let mut writable = full(&settings.writable);
-        writable.push(data.to_path_buf());
+        writable.retain(|p| !platform::real_path(p).is_ok_and(|p| p.starts_with(&hidden_data)));
         let project = self.project(key)?.key;
         sandbox::policy(run_dir, agent, &writable, &full(&settings.hidden), &settings.allowed)
-            .map(|policy| Some(Policy { project, ..policy }))
+            .and_then(|mut policy| {
+                policy.hide_data(data)?;
+                Ok(Some(Policy { project, ..policy }))
+            })
             .map_err(|e| cannot(e.to_string()))
     }
 

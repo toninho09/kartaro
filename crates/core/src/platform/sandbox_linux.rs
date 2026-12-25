@@ -3,9 +3,10 @@
 use std::ffi::OsString;
 use std::io;
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use crate::sandbox::Policy;
+use crate::sandbox::{HIDDEN_MARK, Policy};
 
 /// The start of each sandbox: all the disk is read only, and `/dev` and `/proc` are new. The new PID
 /// namespace hides the other processes. There is no `--die-with-parent`: a stop ends the script at once, and
@@ -15,6 +16,9 @@ const BASE: &[&str] = &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc
 /// The path of the MCP socket in the sandbox. `/dev` is new there, and only root can write the real one,
 /// so no other user can put a socket at this path.
 pub const SANDBOX_SOCKET: Option<&str> = Some("/dev/kartaro-mcp.sock");
+
+/// The path in the sandbox of the copies of the attachments, which the MCP server makes (M-43).
+pub const SANDBOX_FILES: Option<&str> = Some("/dev/kartaro-files");
 
 /// An error with the reason when this computer cannot make a sandbox. It runs a real one, because `bwrap`
 /// can exist while the system refuses the user namespaces.
@@ -54,11 +58,25 @@ fn arguments(policy: &Policy) -> Vec<OsString> {
         add(&["--bind".as_ref(), socket.as_ref(), inside.as_ref()]);
         add(&["--setenv".as_ref(), "KARTARO_MCP_SOCKET".as_ref(), inside.as_ref()]);
     }
-    for path in &policy.writable {
-        add(&["--bind".as_ref(), path.as_ref(), path.as_ref()]);
+    if let (Some(socket), Some(files)) = (&policy.socket, SANDBOX_FILES) {
+        let copies = socket.with_file_name("files");
+        add(&["--ro-bind".as_ref(), copies.as_ref(), files.as_ref()]);
     }
-    for path in &policy.read_only {
-        add(&["--ro-bind".as_ref(), path.as_ref(), path.as_ref()]);
+    // First the mounts outside the data folder, then an empty data folder, then the mounts in it. Thus a
+    // writable folder that contains the data folder does not show it.
+    let private = |path: &PathBuf| policy.private.as_ref().is_some_and(|data| path.starts_with(data));
+    for inside in [false, true] {
+        if let (true, Some(data)) = (inside, &policy.private) {
+            let mark = data.join(HIDDEN_MARK);
+            add(&["--tmpfs".as_ref(), data.as_ref()]);
+            add(&["--symlink".as_ref(), "hidden".as_ref(), mark.as_ref()]);
+        }
+        for path in policy.writable.iter().filter(|p| private(p) == inside) {
+            add(&["--bind".as_ref(), path.as_ref(), path.as_ref()]);
+        }
+        for path in policy.read_only.iter().filter(|p| private(p) == inside) {
+            add(&["--ro-bind".as_ref(), path.as_ref(), path.as_ref()]);
+        }
     }
     for path in &policy.hidden {
         if path.is_dir() {
@@ -66,6 +84,9 @@ fn arguments(policy: &Policy) -> Vec<OsString> {
         } else {
             add(&["--ro-bind".as_ref(), "/dev/null".as_ref(), path.as_ref()]);
         }
+    }
+    if let Some(data) = &policy.private {
+        add(&["--remount-ro".as_ref(), data.as_ref()]);
     }
     add(&["--chdir".as_ref(), policy.dir.as_ref()]);
     args
@@ -81,6 +102,7 @@ mod tests {
             socket: Some("/tmp/s/mcp.sock".into()),
             talk: None,
             project: String::new(),
+            private: None,
             writable: vec!["/w".into()],
             read_only: vec!["/w/r".into()],
             hidden: vec!["/".into(), "/w/file".into()],
@@ -88,9 +110,24 @@ mod tests {
         };
         let text = arguments(&policy).join(std::ffi::OsStr::new(" ")).to_string_lossy().into_owned();
         let end = "--tmpfs /tmp --bind /tmp/s/mcp.sock /dev/kartaro-mcp.sock --setenv KARTARO_MCP_SOCKET \
-                   /dev/kartaro-mcp.sock --bind /w /w --ro-bind /w/r /w/r --tmpfs / --remount-ro / \
+                   /dev/kartaro-mcp.sock --ro-bind /tmp/s/files /dev/kartaro-files --bind /w /w --ro-bind /w/r /w/r \
+                   --tmpfs / --remount-ro / \
                    --ro-bind /dev/null /w/file --chdir /w";
         assert!(text.starts_with("--ro-bind / / ") && text.ends_with(end), "{text}");
+    }
+
+    #[test]
+    fn the_data_folder_is_empty_before_the_mounts_in_it() {
+        let policy = Policy {
+            writable: vec!["/d/worktrees/a".into(), "/home".into()],
+            private: Some("/d".into()),
+            dir: "/d/worktrees/a".into(),
+            ..Policy::default()
+        };
+        let text = arguments(&policy).join(std::ffi::OsStr::new(" ")).to_string_lossy().into_owned();
+        let end = "--bind /home /home --tmpfs /d --symlink hidden /d/.kartaro-sandbox --bind /d/worktrees/a \
+                   /d/worktrees/a --remount-ro /d --chdir /d/worktrees/a";
+        assert!(text.ends_with(end), "{text}");
     }
 
     #[test]

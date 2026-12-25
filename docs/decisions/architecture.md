@@ -263,7 +263,7 @@
 
 - **Date**: 2026-12-25
 - **Status**: Accepted
-- **Decision**: `Service::sandbox_policy` decides the sandbox of each start of an agent. `RunRequest` has the field `sandbox`, thus a new start point must give it. The command of the agent runs through `/bin/sh -c` in the sandbox. The data folder of Kartaro is writable.
+- **Decision**: `Service::sandbox_policy` decides the sandbox of each start of an agent. `RunRequest` has the field `sandbox`, thus a new start point must give it. The command of the agent runs through `/bin/sh -c` in the sandbox. The data folder of Kartaro is writable (M-43 changes this).
 - **Reason**: One place cannot forget a rule. The shell keeps the variables, quotes and operators of the command of the user. `kartaro mcp` writes the database, its `-wal` and its `-shm`.
 - **Consequence**: The sandbox does not protect the database. The second phase of the plan changes this.
 

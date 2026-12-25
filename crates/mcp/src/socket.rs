@@ -177,6 +177,7 @@ struct Identity {
     /// The agent also gets the question tools on its board server (`KARTARO_TALK`).
     also: Option<i64>,
     project: Option<String>,
+    copies: (PathBuf, PathBuf),
 }
 
 /// What `kartaro sandbox-exec` says about its sandbox.
@@ -203,7 +204,9 @@ pub fn serve_sandbox(
     // Not `TMPDIR`: the path of a socket has a limit of about 100 bytes.
     let folder = Path::new("/tmp").join(format!("kartaro-mcp-{}", encode(&random)));
     std::fs::create_dir(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
-    let served = serve_in(&folder, db, sandbox, &mut ready, first_use);
+    // macOS gives `/tmp` as a link, and the profile of its sandbox needs real paths.
+    let served =
+        folder.canonicalize().map_err(Into::into).and_then(|f| serve_in(&f, db, sandbox, &mut ready, first_use));
     let _ = std::fs::remove_dir_all(&folder);
     served
 }
@@ -216,11 +219,14 @@ fn serve_in(
     first_use: impl FnOnce() + Send + 'static,
 ) -> anyhow::Result<()> {
     platform::make_private(folder)?;
+    let copies = folder.join("files");
+    std::fs::create_dir(&copies)?;
+    let shown = platform::SANDBOX_FILES.map_or_else(|| copies.clone(), PathBuf::from);
     let socket = folder.join("mcp.sock");
     let listener = ipc::bind(&socket).with_context(|| format!("cannot listen on {}", socket.display()))?;
     let also = std::env::var("KARTARO_TALK").ok().and_then(|id| id.parse().ok());
     let Sandbox { pid, talk, project } = sandbox;
-    let identity = Identity { db, cwd: std::env::current_dir()?, talk, also, project };
+    let identity = Identity { db, cwd: std::env::current_dir()?, talk, also, project, copies: (copies, shown) };
     writeln!(ready, "{}", socket.display())?;
     ready.flush()?;
 
@@ -283,7 +289,8 @@ fn serve_connection(mut stream: Stream, identity: &Identity) -> anyhow::Result<(
     stream.write_all(b"ok\n")?;
     let server = KartaroMcp::new(identity.db.clone(), identity.cwd.clone())?
         .with_chat(chat)?
-        .sandboxed(identity.project.as_deref())?;
+        .sandboxed(identity.project.as_deref())?
+        .sharing(identity.copies.0.clone(), identity.copies.1.clone());
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     let (mut from_server, mut to_server) = tokio::io::split(theirs);

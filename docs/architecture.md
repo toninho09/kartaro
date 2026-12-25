@@ -70,9 +70,10 @@ The sandbox protects against accidents, not against an agent that attacks.
 
 | List | Content |
 |---|---|
-| `writable` | The folder of the run, the common git folder, the state folders of the CLI, the caches of the toolchains, the extra folders. |
+| `writable` | The folder of the run, the common git folder, the state folders of the CLI, the caches of the toolchains, the extra folders. An extra folder in the data folder is not in the list. |
 | `read_only` | In the common git folder, its submodules and the worktrees of all of them: `hooks`, `config`, `config.worktree`, `commondir`. The `.git` file of the folder of the run. |
 | `hidden` | The secrets (`sandbox::SECRETS`) and the extra paths. |
+| `private` | The data folder of Kartaro. The agent sees in it only the paths of `writable` and `read_only` (M-43). |
 
 - A path that does not exist is not in the lists. A symbolic link is replaced by its target. A hidden path in a hidden folder is not in the list: the folder hides it.
 - The function makes the protected files of git that do not exist: an empty `hooks` folder, an empty `config.worktree`, and `commondir` with `.`.
@@ -80,6 +81,9 @@ The sandbox protects against accidents, not against an agent that attacks.
 - On Linux (`platform/sandbox_linux.rs`), all the disk is read only, `/dev`, `/proc` and `/tmp` are new, and the process has its own PID namespace. The network stays open. `bwrap` ignores HUP, INT and TERM, and `env --default-signal` sets them back for the command (A-40). Thus a stop lets the agent save its state, and the KILL of the process group after the grace time ends the sandbox. `bwrap` runs without `--die-with-parent`, because the stop ends the script, its parent, at once.
 - On macOS, `platform/seatbelt.rs` makes the profile and `platform/sandbox_macos.rs` runs it with `/usr/bin/sandbox-exec -p`. All is permitted, then writes are denied, except in the writable lists, `/private/tmp`, `TMPDIR` and the terminal devices. There is no own `/tmp` and no PID namespace. The writable folders and the folders above a protected path cannot be moved or removed. The network and the Keychain stay open.
 - The MCP server of an agent in the sandbox is outside (M-41). `mcp-serve` listens on `/tmp/kartaro-mcp-<random>/mcp.sock` and ends when the sandbox ends. Linux binds the socket to `/dev/kartaro-mcp.sock`. macOS keeps the path and denies the sockets of the other sandboxes. `KARTARO_MCP_SOCKET` has the path. `kartaro mcp` with this socket only relays its messages (`crates/mcp/src/socket.rs`).
+- The data folder is hidden, also when `KARTARO_HOME` moves it: the database, `config.toml`, `runs/`, the backups, `gui.sock`, the attachments and the other worktrees (M-43). Linux mounts an empty read-only folder with the worktree of the run in it, and the mark `.kartaro-sandbox`. macOS denies the folder. The git data of the other worktrees is read only, so `git worktree prune` cannot remove it.
+- A `kartaro` command in the sandbox that needs the hidden data folder fails and names the MCP tools. It makes no database. `kartaro mcp` works through the socket. When the `kartaro` binary is in the data folder or in `/tmp`, it stays readable.
+- For each attachment that a reply names, `mcp-serve` makes a copy in the `files/` folder next to its socket, and the reply has the path of the copy. Linux shows the folder at `/dev/kartaro-files`, read only. macOS denies the folders of the other sandboxes. The folder is removed with the server.
 - `sandbox_ready` makes a real sandbox to check that the system permits it. Windows has no sandbox.
 
 Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`. Kartaro does not change the sandbox of Codex: a Codex agent commits only when its command turns it off (`--sandbox danger-full-access`), with or without the sandbox of Kartaro.

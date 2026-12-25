@@ -17,9 +17,10 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::acp::TalkTools;
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
-    MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step,
-    TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions, parse_priority, plan::MAX_SUMMARY_BYTES, repo,
+    Actor, Attachment, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS,
+    MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status,
+    Step, TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions, parse_priority, plan::MAX_SUMMARY_BYTES,
+    repo,
 };
 use kartaro_core::{gui_client, journal};
 use output::{
@@ -78,6 +79,8 @@ pub struct KartaroMcp {
     remote: bool,
     /// The only project of an agent in a sandbox (M-42).
     scope: Option<String>,
+    /// The folder of the copies of the attachments, and its path in the sandbox (M-43).
+    copies: Option<(PathBuf, PathBuf)>,
 }
 
 /// The conversation of this server and the tools that it adds.
@@ -162,6 +165,7 @@ impl KartaroMcp {
             chat: None,
             remote: false,
             scope: None,
+            copies: None,
         })
     }
 
@@ -188,6 +192,25 @@ impl KartaroMcp {
             key
         };
         Ok(KartaroMcp { remote: true, scope: Some(key), ..self })
+    }
+
+    /// Puts a copy of each attachment that a reply names in `folder`, which the sandbox shows at `shown`.
+    fn sharing(self, folder: PathBuf, shown: PathBuf) -> KartaroMcp {
+        KartaroMcp { copies: Some((folder, shown)), ..self }
+    }
+
+    /// The sandbox hides the data folder, so the agent reads a copy of each attachment.
+    fn share(&self, attachments: &mut [Attachment]) {
+        let Some((folder, shown)) = &self.copies else { return };
+        for attachment in attachments {
+            let file = PathBuf::from(&attachment.file);
+            let Some(name) = file.file_name() else { continue };
+            let copy = folder.join(name);
+            // With no copy, the agent cannot open the file, but it gets the card.
+            if copy.exists() || std::fs::copy(&file, &copy).is_ok() {
+                attachment.file = shown.join(name).to_string_lossy().into_owned();
+            }
+        }
     }
 
     /// A separate connection for a wait, with the same limit.
@@ -232,7 +255,8 @@ impl KartaroMcp {
     /// The reply with a full task. The first task of a project in this connection also has the memory of the
     /// project (P-43).
     fn detail(&self, svc: &Service, reference: &str) -> Result<Reply<DetailOut>, Error> {
-        let d = svc.task_detail(reference)?;
+        let mut d = svc.task_detail(reference)?;
+        self.share(&mut d.attachments);
         let mut text = format::task_detail(&d);
         let mut memory = None;
         let mut seen = self.remembered.lock().unwrap_or_else(|p| p.into_inner());

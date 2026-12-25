@@ -15,6 +15,9 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// macOS cannot give the socket another path in the sandbox: only the variable gives it.
 pub const SANDBOX_SOCKET: Option<&str> = None;
 
+/// The MCP server makes the copies of the attachments in its own folder, at the same path (M-43).
+pub const SANDBOX_FILES: Option<&str> = None;
+
 /// An error with the reason when this computer cannot make a sandbox. It runs a real one.
 pub fn sandbox_ready() -> Result<(), String> {
     let out = Command::new(SANDBOX_EXEC)
