@@ -373,7 +373,7 @@ const REPO = "https://github.com/toninho09/kartaro";
 const go = (id) => () => { location.hash = id; };
 const open = (url) => () => { location.href = url; };
 const COMMANDS = {
-  board: go("board"), card: go("card"), limits: go("limits"), mcp: go("mcp"), agents: go("agents"),
+  board: go("board"), card: go("card"), git: go("git"), limits: go("limits"), mcp: go("mcp"), agents: go("agents"),
   price: go("price"), faq: go("faq"), install: go("install"),
   copy: () => { location.hash = "install"; copySetup(); },
   lang: () => setLang(lang === "pt" ? "en" : "pt", true),

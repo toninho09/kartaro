@@ -258,11 +258,47 @@
         <ul class="facts">
           <li data-i18n="done.f1"><b>Find the expensive work.</b> The ten cards with the highest cost are one click away.</li>
           <li data-i18n="done.f2"><b>In a script too.</b> <code>kartaro costs</code> prints the same tables.</li>
-          <li data-i18n="done.f3"><b>Change your mind.</b> Revert the merge of a card from the same dialog.</li>
+          <li data-i18n="done.f3"><b>Change your mind.</b> Revert the merge of a card. A plan with one agent reverts whole, in one commit.</li>
         </ul>
       </div></div>
     </section>
   </div>
+
+  <section class="git" id="git">
+    <div class="wrap">
+      <div class="agents-head">
+        <h2 class="big" data-i18n="git.h2">From the issue to the pull request.</h2>
+        <p class="lead" data-i18n="git.p">Does your team merge on GitHub or GitLab? Connect the project to its server. The board follows the request until the merge, and the local merge stays there for the other projects.</p>
+      </div>
+      <ol class="relay">
+        <li>
+          <p class="lane-status"><svg aria-hidden="true"><use href="#i-backlog"/></svg><span data-i18n="git.backlog">Backlog</span></p>
+          <div class="card"><p class="card-id">checkout#32 <b class="tag tag-new">bug</b></p><p class="card-title" data-i18n="git.title">Coupons fail at midnight</p><p class="card-meta strong"><span data-i18n="git.m1">Issue #212</span></p></div>
+          <p class="relay-text" data-i18n="git.s1"><b>Import the issue.</b> Select the open issues that you want. Each one becomes a card, with its text and labels.</p>
+        </li>
+        <li>
+          <p class="lane-status"><svg aria-hidden="true"><use href="#i-review"/></svg><span data-i18n="lane.review">Review</span></p>
+          <div class="card is-review"><p class="card-id">checkout#32 <b class="who who-cx">CX</b></p><p class="card-title" data-i18n="git.title">Coupons fail at midnight</p><p class="card-meta strong"><span class="add">+38</span> <span class="del">−6</span> <span data-i18n="git.m2">Pull request #87</span></p></div>
+          <p class="relay-text" data-i18n="git.s2"><b>Approve and push.</b> You read the title and the text first. Then Kartaro pushes the branch and opens the request.</p>
+        </li>
+        <li>
+          <p class="lane-status"><svg aria-hidden="true"><use href="#i-doing"/></svg><span data-i18n="lane.doing">Doing</span></p>
+          <div class="card"><p class="card-id">checkout#32 <b class="who who-cx">CX</b></p><p class="card-title" data-i18n="git.title">Coupons fail at midnight</p><p class="card-meta strong"><span class="del" data-i18n="git.m3">CI failed: test-coupons</span></p></div>
+          <p class="relay-text" data-i18n="git.s3"><b>The CI fails?</b> The agent gets the end of the log and the review comments. You send them, or Kartaro does it for you.</p>
+        </li>
+        <li>
+          <p class="lane-status"><svg aria-hidden="true"><use href="#i-done"/></svg><span data-i18n="lane.done">Done</span></p>
+          <div class="card is-merged"><p class="card-id">checkout#32 <b class="tag tag-done">main</b></p><p class="card-title" data-i18n="git.title">Coupons fail at midnight</p><p class="card-meta strong"><span data-i18n="git.m4">Merged on the server</span></p></div>
+          <p class="relay-text" data-i18n="git.s4"><b>Merged there, done here.</b> The card goes to Done, and the cards that waited for it can start.</p>
+        </li>
+      </ol>
+      <ul class="facts">
+        <li data-i18n="git.f1"><b>You open the door.</b> Kartaro pushes only when you tell it to, also in an automatic project. It never uses force.</li>
+        <li data-i18n="git.f2"><b>No token to paste.</b> It uses the login of <code>gh</code> or <code>glab</code>, and saves no password.</li>
+        <li data-i18n="git.f3"><b>The server of your company too.</b> Give the host and the path, then test the connection.</li>
+      </ul>
+    </div>
+  </section>
 
   <section class="control" id="limits">
     <div class="wrap control-grid">
@@ -290,7 +326,7 @@
       <dl>
         <div><dt>card budget ($5.10/$5.00)</dt><dd data-i18n="wait.d1">A limit in dollars or tokens, for each card and for the day.</dd></div>
         <div><dt>run limit (5/5)</dt><dd data-i18n="wait.d2">An agent that goes in circles stops, and the card waits for you.</dd></div>
-        <div><dt>claude: usage limit until 17:40</dt><dd data-i18n="wait.d3">The run starts again one minute after the reset, in the same conversation.</dd></div>
+        <div><dt>claude: usage limit until 17:40</dt><dd data-i18n="wait.d3">The run starts again one minute after the reset, in the same conversation. Or a reserve agent takes over now.</dd></div>
         <div><dt>WIP limit (3/3)</dt><dd data-i18n="wait.d4">Doing is full. Finish something first.</dd></div>
         <div><dt>waits for a free slot</dt><dd data-i18n="wait.d5">You choose how many agents work at the same time.</dd></div>
       </dl>
@@ -405,7 +441,7 @@
           <h3 data-i18n="rest.a">While you sleep</h3>
           <p data-i18n="rest.a1"><b>Schedules</b> Create a card or start an agent at 02:30, each Monday, or with a cron expression.</p>
           <p data-i18n="rest.a2"><b>Merge queue</b> Approve many cards. They merge one after the other.</p>
-          <p data-i18n="rest.a3"><b>Usage limits</b> A run that hits the limit of its CLI continues after the reset.</p>
+          <p data-i18n="rest.a3"><b>Reserve agent</b> Claude is at its usage limit? Codex continues in the same branch. With no reserve, the run waits for the reset.</p>
         </div>
         <div class="rest-bar">
           <h3 data-i18n="rest.b">Always yours</h3>
@@ -417,7 +453,7 @@
           <p data-i18n="rest.c1"><b>Command palette</b> <kbd>Ctrl K</kbd> for each action. It works on this page too.</p>
           <p data-i18n="rest.c2"><b>Search syntax</b> <code>tag:ux priority:&lt;=P1</code> in the board, the CLI and MCP.</p>
           <p data-i18n="rest.c3"><b>Terminals</b> Open a shell or an agent in the window, next to the board.</p>
-          <p data-i18n="rest.c4"><b>Conversations</b> Ask an agent about the code, with no card.</p>
+          <p data-i18n="rest.c4"><b>Conversations</b> Ask an agent about the code, with no card. Tell it to make a plan, and the talk becomes a draft of cards.</p>
           <p data-i18n="rest.c5"><b>Swimlanes</b> Group by priority, owner or tag.</p>
         </div>
       </div>
@@ -460,11 +496,11 @@
       <h2 class="big" data-i18n="faq.h2">Before you hire</h2>
       <div>
         <details><summary data-i18n="faq.q1">Does my code leave my machine?</summary><p data-i18n="faq.a1">Kartaro pushes a branch only when you open or update a pull request. It sends your code nowhere else. The agent CLIs talk to their own providers, as they do today.</p></details>
-        <details><summary data-i18n="faq.q2">Can an agent merge without me?</summary><p data-i18n="faq.a2">Only when you select Automatic for that project. With Off and Assisted, the card stays in Review until you approve it.</p></details>
+        <details><summary data-i18n="faq.q2">Can an agent merge without me?</summary><p data-i18n="faq.a2">Only when you select Automatic for that project. With Off and Assisted, the card stays in Review until you approve it. In a project with pull requests, each card waits for you.</p></details>
         <details><summary data-i18n="faq.q3">Do I need more than one agent CLI?</summary><p data-i18n="faq.a3">No. One CLI can write and review. A different reviewer gives you a second opinion, so add one when you can.</p></details>
         <details><summary data-i18n="faq.q4">What if an agent stops halfway?</summary><p data-i18n="faq.a4">The card shows a warning and the reason. Click Continue to go on in the same conversation, or Start over for a new one.</p></details>
         <details><summary data-i18n="faq.q5">My agent is not on the list. Can I use it?</summary><p data-i18n="faq.a5">Yes. Give Kartaro a command with <code>{agent}</code>, <code>{model}</code> and <code>{effort}</code>. An agent that speaks MCP can use the whole board.</p></details>
-        <details><summary data-i18n="faq.q6">Does it work on Windows?</summary><p data-i18n="faq.a6">It is experimental. macOS on Apple silicon and Linux on x86_64 are the supported systems.</p></details>
+        <details><summary data-i18n="faq.q6">Does it work on Windows?</summary><p data-i18n="faq.a6">Yes, on x86_64, with an installer. It is still experimental: macOS on Apple silicon and Linux on x86_64 are the supported systems.</p></details>
       </div>
     </div>
   </section>

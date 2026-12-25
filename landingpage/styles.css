@@ -218,6 +218,13 @@ h1 { font: 800 clamp(4rem, 9vw, 8.4rem)/.84 var(--display); letter-spacing: -.01
 .receipt-total b { font: 800 2rem/1 var(--display); }
 .receipt-you { margin-top: .8rem; color: var(--mute); text-align: center; text-wrap: balance; }
 
+/* GitHub and GitLab: a bar of the icon, on its side. The card goes along it. */
+.git { padding-block: clamp(5rem, 10vw, 9rem); background: var(--slate); }
+.relay { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(1rem, 2vw, 1.8rem); margin: 3rem 0 0; padding: 2.6rem clamp(2.4rem, 5vw, 4.6rem) 3rem; border-radius: 150px; background: #fff; list-style: none; }
+.relay .card.is-merged { background: #ddf3e7; }
+.relay-text { margin-top: 1.1rem; padding-inline: .3rem; font-size: 1.02rem; line-height: 1.38; }
+.relay-text b { display: block; font-weight: 800; }
+
 /* Control. */
 .control { padding-block: clamp(5rem, 10vw, 9rem); color: #fff; }
 .control-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem 5rem; align-items: center; }
@@ -407,11 +414,13 @@ footer { padding-block: 2.4rem; color: #fff; }
   .lane-state .card { padding: 0; background: none !important; }
   .lane-state .card-id, .lane-state .card-meta, .lane-state .meter { display: none; }
   .lane-state .card-title { margin: 3px 0 0; font-size: 1rem; font-weight: 500; line-height: 1.2; }
+  .relay { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.4rem 2rem; border-radius: 110px; }
   .leg-body { margin-left: 0; }
   .leg { padding-top: 8rem; }
 }
 
 @media (max-width: 860px) {
+  .relay { grid-template-columns: minmax(0, 1fr); gap: 2.4rem; max-width: 420px; margin-inline: auto; padding: 3rem 1.6rem 4rem; border-radius: 90px; }
   .rest-bars, .mcp-grid, .done-head { grid-template-columns: minmax(0, 1fr); }
   .mcp-you { width: 100%; max-width: 340px; margin-inline: auto; }
   .receipt { width: 280px; margin: 1rem auto -5rem; }
