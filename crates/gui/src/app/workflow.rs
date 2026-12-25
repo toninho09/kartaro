@@ -429,6 +429,7 @@ impl KartaroApp {
                 .child(run_icon(run.state, cx))
                 .child(div().min_w_0().child(run_text(run)))
                 .child(div().flex_none().text_xs().text_color(muted).child(format!("{} ago", age(run.started_at, now))))
+                .children(run.sandbox.then(|| sandbox_mark(cx)))
                 .child(div().flex_1());
             row = row.children(self.run_buttons(run, i == 0, cx));
             list = list.child(row);
@@ -447,4 +448,19 @@ impl KartaroApp {
         }
         Some(v_flex().gap_2().child(section_label("Workflow", cx)).child(list).into_any_element())
     }
+}
+
+/// The mark of a run whose agent started in the sandbox.
+fn sandbox_mark(cx: &gpui::App) -> AnyElement {
+    div()
+        .id("run-sandbox")
+        .flex_none()
+        .px_1()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().border)
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child("Sandbox")
+        .into_any_element()
 }

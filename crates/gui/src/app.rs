@@ -315,6 +315,8 @@ pub struct KartaroApp {
     merge_queue: Vec<kartaro_core::QueuedMerge>,
     /// The memory of the projects (P-43).
     memory_form: memory::MemoryForm,
+    /// The page Sandbox of the settings of a project.
+    sandbox_form: settings::SandboxForm,
     /// The open plans (P-35), the goal dialog and the page of a plan.
     plans: Vec<kartaro_core::Plan>,
     /// The revision of each open plan at the last read. A higher revision sends a notification.

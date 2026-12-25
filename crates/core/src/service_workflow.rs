@@ -12,7 +12,7 @@ const START_GRACE_SECS: i64 = 30;
 const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.agent, r.mode, r.prompt, r.state, \
      r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
      EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
-     AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at \
+     AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at, r.sandbox \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
@@ -38,6 +38,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         ended_at: r.get(16)?,
         can_continue: r.get(17)?,
         resume_at: r.get(21)?,
+        sandbox: r.get(22)?,
     })
 }
 
@@ -985,6 +986,16 @@ impl Service {
             "UPDATE runs SET folder = ?1, branch = ?2 WHERE id = ?3",
             params![folder.to_string_lossy(), branch, id],
         )?;
+        set_state(&tx, &run, run.state, &run.reason)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Saves whether the agent of the run starts in the sandbox.
+    pub(crate) fn set_run_sandbox(&mut self, id: i64, on: bool) -> Result<(), Error> {
+        let tx = self.write()?;
+        let run = find_run(&tx, id)?;
+        tx.execute("UPDATE runs SET sandbox = ?1 WHERE id = ?2", params![on, id])?;
         set_state(&tx, &run, run.state, &run.reason)?;
         tx.commit()?;
         Ok(())

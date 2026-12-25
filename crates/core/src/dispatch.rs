@@ -280,6 +280,7 @@ impl Dispatcher {
             None => session::prepare(svc, owner, agent, &template, run.mode, &folder, resume)?,
         };
         let sandbox = svc.sandbox_policy(&run.project, &folder, agent, &self.home)?;
+        svc.set_run_sandbox(run.id, sandbox.is_some())?;
         let request = RunRequest {
             reference: &run.reference,
             bin: agent,

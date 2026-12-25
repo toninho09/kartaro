@@ -496,6 +496,8 @@ pub struct Run {
     pub resume_at: Option<i64>,
     /// The process ended and the agent can continue its conversation (P-39).
     pub can_continue: bool,
+    /// The last start of the agent was in the sandbox. A later change of the option does not change it.
+    pub sandbox: bool,
 }
 
 /// The seconds from the end of a run to the close of its terminal (G-140). The agent can still
@@ -630,6 +632,7 @@ mod tests {
             ended_at,
             resume_at: None,
             can_continue: false,
+            sandbox: false,
         };
         let done = run(RunState::Done, Some(100));
         assert!(!done.terminal_finished(100 + TERMINAL_GRACE_S - 1));

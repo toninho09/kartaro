@@ -142,6 +142,7 @@ fn an_agent_writes_only_in_its_folders_and_a_change_applies_to_the_next_start() 
     assert!(setup.exists("repo/inside"));
     assert!(!setup.exists("outside/headless"));
     assert!(setup.exists(&format!("home/runs/run-{id}.policy")));
+    assert!(setup.svc.run(id).unwrap().sandbox);
 
     // "Continue" reads the choice again.
     setup.sandbox(false);
@@ -149,6 +150,7 @@ fn an_agent_writes_only_in_its_folders_and_a_change_applies_to_the_next_start() 
     dispatcher.tick(&mut setup.svc, &setup.config);
     setup.wait(id, |run| run.state == RunState::Failed);
     assert!(setup.exists("outside/headless"));
+    assert!(!setup.svc.run(id).unwrap().sandbox);
 }
 
 #[test]
@@ -157,6 +159,7 @@ fn an_acp_agent_talks_through_the_sandbox() {
     let id = setup.dispatcher().tick(&mut setup.svc, &setup.config).started[0].0.id;
     setup.wait(id, |_| setup.exists("repo/inside"));
     assert!(!setup.exists("outside/acp"));
+    assert!(setup.svc.run(id).unwrap().sandbox);
 }
 
 #[test]

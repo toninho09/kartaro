@@ -381,6 +381,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-171 | 2026-12-25 | Accepted | A window, the app and Settings ask before they drop a text. |
 | G-172 | 2026-12-25 | Accepted | A conversation shows its open plan. |
 | G-173 | 2026-12-25 | Accepted | "New project" offers the first commit of a folder with no git. |
+| G-174 | 2026-12-25 | Accepted | The project settings have a page Sandbox. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

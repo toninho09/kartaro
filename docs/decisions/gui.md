@@ -1143,3 +1143,10 @@
 - **Decision**: The dialog warns when the folder has no git or no commits, and "Initialize repository" makes the first commit (P-106). The list of files takes the place of the form, with the alerts above it. The list draws at most 200 files.
 - **Reason**: Request of the human (2026-12-25). The user saw only later that there are no worktrees, diff or merge. A list in place of the form shows the alerts with no scroll of the dialog.
 - **Consequence**: The dialog cannot create the project while the list shows. "Link repository folder…" in Settings does not change.
+
+## G-174 — The project settings have a page Sandbox
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The project settings have the page "Sandbox": the option, the path lists and the warnings. A run keeps whether its agent started in the sandbox, and the card dialog shows it. When the sandbox is not available, the switch can only go off.
+- **Reason**: The human sets the isolation and sees what it permits. With the option on and no sandbox, no agent starts.
+- **Consequence**: Migration 59 adds `runs.sandbox`. The command line can still set the option on.

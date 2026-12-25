@@ -276,6 +276,7 @@ impl KartaroApp {
             away: Default::default(),
             merge_queue: Vec::new(),
             memory_form: memory::MemoryForm::new(window, cx),
+            sandbox_form: settings::SandboxForm::new(window, cx),
             plans: Vec::new(),
             plan_revisions: None,
             goal_form: None,
@@ -485,12 +486,13 @@ impl KartaroApp {
                     this.settings_page = settings::SettingsPage::Log;
                     this.open_settings(window, cx);
                 }
-                "workflow" | "budget" | "git-server" => {
+                "workflow" | "budget" | "git-server" | "sandbox" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_project_settings(&key, window, cx);
                         this.settings_page = match target.as_str() {
                             "budget" => settings::SettingsPage::Budget,
                             "git-server" => settings::SettingsPage::Server,
+                            "sandbox" => settings::SettingsPage::Sandbox,
                             _ => settings::SettingsPage::Workflow,
                         };
                     }

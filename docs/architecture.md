@@ -102,7 +102,7 @@ Closed (A-42):
 Open:
 
 - `agy`, `copilot` and `junie` get the session D-Bus, because they read their login from the keyring. They can run a command outside the sandbox, for example with systemd. On other computers, another CLI that keeps its login in the keyring cannot log in.
-- `kartaro project sandbox` gives a warning about these CLIs from the default agent and the workflow only. A card with its own agent or a schedule can use one with no warning.
+- `kartaro project sandbox` and the page Sandbox of the project settings give a warning about these CLIs from the default agent and the workflow only. A card with its own agent or a schedule can use one with no warning.
 - `GITHUB_TOKEN` and `GITLAB_ACCESS_TOKEN` stay: `gh` and `glab` read them. Copilot can need `GITHUB_TOKEN`.
 - `~/.copilot/config.json`, `~/.commandcode/config.json` and the other files of `~/.junie` stay writable, because the CLI writes them or their use is not known. The files of Cursor and Gemini CLI were not tested: they are not installed.
 - Linux: the abstract sockets (for example the one of X11) stay visible, because the sandbox uses the network of the host. A service on `localhost` stays open too.

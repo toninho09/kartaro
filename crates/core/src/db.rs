@@ -677,6 +677,8 @@ CREATE INDEX plans_chat ON plans(chat_id) WHERE chat_id IS NOT NULL;
 "#,
     // 58: the sandbox of the agents of a project (A-38). `{}` = off, with no extra paths.
     "ALTER TABLE projects ADD COLUMN sandbox TEXT NOT NULL DEFAULT '{}';",
+    // 59: whether the agent of a run started in the sandbox.
+    "ALTER TABLE runs ADD COLUMN sandbox INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The version of the schema that this program writes.

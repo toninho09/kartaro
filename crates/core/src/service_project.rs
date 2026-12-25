@@ -312,6 +312,14 @@ impl Service {
         self.project_sandbox(key)?.map(|sandbox| sandbox.policy(run_dir, agent, data, None)).transpose()
     }
 
+    /// The agents of the project that log in through the keyring, so they get the session D-Bus (A-42):
+    /// the default agent and the agents of the workflow.
+    pub fn keyring_agents(&self, key: &str, default_agent: &str) -> Result<Vec<&'static str>, Error> {
+        let workflow = serde_json::to_string(&self.workflow(key)?).map_err(|e| Error::Invalid(e.to_string()))?;
+        let used = |agent: &&str| default_agent == *agent || workflow.contains(&format!(r#""agent":"{agent}""#));
+        Ok(sandbox::KEYRING.iter().copied().filter(used).collect())
+    }
+
     /// The sandbox choice of a project, to make the policy of a folder later. `None`: the option is off.
     pub fn project_sandbox(&self, key: &str) -> Result<Option<ProjectSandbox>, Error> {
         let project = self.project(key)?;

@@ -83,7 +83,7 @@ fn check_command(config: &Config, choice: &AgentChoice) -> Result<(), Error> {
 /// Writes the script and the job of the process of the conversation `s`.
 #[allow(clippy::too_many_arguments)]
 fn write_files(
-    svc: &Service,
+    svc: &mut Service,
     home: &Path,
     exe: &Path,
     config: &Config,
@@ -102,6 +102,9 @@ fn write_files(
     let job = serde_json::to_string(&job).map_err(|e| Error::Invalid(e.to_string()))?;
     std::fs::write(runs.join(format!("{stem}.json")), job).map_err(io)?;
     let sandbox = svc.sandbox_policy(&s.project, &s.folder, agent, home)?;
+    if let SessionOwner::Run(id) = s.owner {
+        svc.set_run_sandbox(id, sandbox.is_some())?;
+    }
     let sandbox = sandbox.map(|policy| crate::sandbox::Policy { talk: Some(s.id), ..policy });
     let request = RunRequest {
         reference: "",

@@ -736,6 +736,7 @@ impl KartaroApp {
         self.refresh_workflow_inputs(window, cx);
         self.refresh_memory_inputs(window, cx);
         self.refresh_server_inputs(window, cx);
+        self.refresh_sandbox(window, cx);
         if let Some(name) = self.edited_project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
