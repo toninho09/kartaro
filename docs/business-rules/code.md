@@ -157,7 +157,7 @@ A process looks at the open requests each 60 s, and less often after an error (a
 
 A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/core/src/service_plan.rs` has the rules.
 
-- Only the human starts, changes, approves, discards or starts again a plan. The states are `planning`, `ready`, `approved`, `discarded` and `failed`.
+- Only the human changes, approves, discards or starts again a plan. The human starts it, or asks the agent of a conversation of the project to start it (P-105). The states are `planning`, `ready`, `approved`, `discarded` and `failed`.
 - The agent sends the full draft with `propose_plan`. Each new draft replaces the last draft of the agent, while the plan is `planning` or `ready`.
 - A draft has 1 to 50 cards. `waits_on` has positions in the list, from 1. The texts, the tags and the priorities follow the rules of a new card.
 - The draft is not on the board. The approval creates all the cards and their dependencies in one transaction, in `todo` or `backlog`. Thus no agent claims a card before its dependencies exist.
@@ -181,8 +181,17 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
   - Plans, cards and subtasks cannot wait for each other in a cycle.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 
+- **A plan of a conversation** (P-105). `start_chat_plan` opens it for the agent of an open conversation of a project (P-89).
+  - A conversation has one open plan. Before the first draft, a second start gives the same plan with the new goal. After a draft, it is an error.
+  - The request for changes goes to the conversation. A conversation that ended starts again. When the human deleted it, a new planner gets the request.
+  - The plan has the model and the effort of the conversation.
+  - The agent learns the approval, with the cards, or the discard before the next message of the human. Kartaro starts no turn for it. The conversation shows this text closed.
+  - The approval and the discard do not end the conversation. Its use does not enter the cost of the plan.
+  - When the conversation ends before the first draft, the plan is `failed`.
+
 | Cause | Error text |
 |---|---|
+| The conversation has a plan with a draft | `plan <n> of this conversation has a draft: call propose_plan with plan <n> to change it` |
 | The plan is in a different state | `plan <n> is <state>` |
 | The draft has no card or too many | `a plan has 1 to 50 tasks` |
 | A position does not exist | `task <n>: waits_on <x> is not a position in the plan` |

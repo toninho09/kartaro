@@ -370,6 +370,11 @@ pub fn unsent_changes(p: &Plan) -> bool {
     p.asked.is_none() && p.edits.is_some()
 }
 
+/// The reply of `start_plan`.
+pub fn plan_started(id: i64, instructions: &str) -> String {
+    format!("plan {id} started: use plan {id} in propose_plan and get_plan\n\n{instructions}")
+}
+
 /// The draft of a plan for its agent. The numbers are the positions for `was`.
 pub fn plan(p: &Plan) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);

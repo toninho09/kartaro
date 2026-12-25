@@ -174,6 +174,17 @@ pub fn start_chat(
     Ok(id)
 }
 
+/// The job of the last start of the conversation `id` of a project.
+fn saved_job(home: &Path, id: i64) -> Option<Job> {
+    let text = std::fs::read_to_string(runs_dir(home).join(format!("{}.json", talk_stem(id)))).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// The agent, the model and the effort of the conversation `id` of a project.
+pub(crate) fn chat_choice(home: &Path, id: i64) -> Option<AgentChoice> {
+    saved_job(home, id).map(|job| job.choice)
+}
+
 /// Starts the agent of the ended conversation `id` of a project again, with `message`. The agent, the
 /// model and the effort do not change.
 pub fn continue_chat(
@@ -187,9 +198,7 @@ pub fn continue_chat(
     let message = message.trim();
     check_message(message)?;
     let s = svc.session(id)?;
-    let job = std::fs::read_to_string(runs_dir(home).join(format!("{}.json", talk_stem(id)))).ok();
-    let job = job.and_then(|text| serde_json::from_str::<Job>(&text).ok());
-    let (choice, context) = job.map_or_else(
+    let (choice, context) = saved_job(home, id).map_or_else(
         || (config.resolve(AgentChoice::of(&s.agent), RunMode::Acp), String::new()),
         |job| (job.choice, job.context),
     );

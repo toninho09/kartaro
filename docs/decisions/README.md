@@ -122,6 +122,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-102 | 2026-12-25 | Accepted | A merge on the server without the last local commits tells it. |
 | P-103 | 2026-12-25 | Accepted | The merge of the request of a plan closes its cards "Fix …". |
 | P-104 | 2026-12-25 | Accepted | The workflow waits for the open terminal of the author. |
+| P-105 | 2026-12-25 | Accepted | The agent of a conversation can start a plan. The changes go to the conversation. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -161,6 +162,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-37 | 2026-12-24 | Accepted | The default prompts show the call of `get_task` and the moves of the card with the settings of the project (exception to M-31). |
 | M-38 | 2026-12-24 | Accepted | `task` is an alias of `id` in the MCP tools of a card. |
 | M-39 | 2026-12-24 | Accepted | The number of a question in a conversation is optional. |
+| M-40 | 2026-12-25 | Accepted | `start_plan` opens a plan in a conversation of a project. Each operation has one tool. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -363,6 +365,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-169 | 2026-12-24 | Accepted | A late answer tells the human. |
 | G-170 | 2026-12-24 | Accepted | The merge, pull request and revert dialogs ask before they drop a text. |
 | G-171 | 2026-12-25 | Accepted | A window, the app and Settings ask before they drop a text. |
+| G-172 | 2026-12-25 | Accepted | A conversation shows its open plan. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

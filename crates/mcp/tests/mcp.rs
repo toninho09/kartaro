@@ -1342,7 +1342,7 @@ async fn a_conversation_has_the_question_tools() {
         kartaro_core::dispatch::start_talk(&mut svc, &home, exe, &config, owner, &choice, &home, "hi", false).unwrap();
 
     let connect = async |chat| {
-        let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap().with_chat(chat);
+        let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap().with_chat(chat).unwrap();
         let (a, b) = tokio::io::duplex(64 * 1024);
         tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
         let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
@@ -1435,4 +1435,89 @@ async fn get_task_shows_the_issue_and_the_pull_request() {
         (&data["task"]["pull_request"]["url"], &data["task"]["pull_request"]["state"]),
         (&json!("https://x/5"), &json!("open"))
     );
+}
+
+/// Each operation has one tool: the exact tools of each type of conversation (M-40).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_conversation_has_one_tool_for_each_operation() {
+    use kartaro_core::config::{AgentCommands, Config};
+    use kartaro_core::{AgentChoice, SessionOwner, dispatch};
+    let db = temp_db("talk-tools");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let card = svc.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap().id;
+    // `true` is the program of the conversation, so no agent starts.
+    let program = kartaro_core::platform::posix_program("true");
+    let mut config = Config::default();
+    for agent in ["claude", "codex", "pi"] {
+        let acp = program.to_string_lossy().into_owned();
+        config.agent_commands.insert(agent.into(), AgentCommands { acp, ..Default::default() });
+    }
+    let (home, exe) = (db.parent().unwrap().join(format!("kartaro-tools-{}", std::process::id())), program.as_path());
+    std::fs::create_dir_all(&home).unwrap();
+    let connect = async |chat| {
+        let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap().with_chat(chat).unwrap();
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+        let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+        info.serve(b).await.unwrap()
+    };
+    let names = async |chat| {
+        let client = connect(chat).await;
+        let mut names: Vec<String> =
+            client.list_all_tools().await.unwrap().into_iter().map(|t| t.name.to_string()).collect();
+        let about = client.peer_info().unwrap().instructions.clone().unwrap_or_default();
+        // The instructions never name a tool that the server does not have.
+        let has = |tool: &str| names.iter().any(|n| n == tool);
+        assert_eq!(about.contains("start_plan"), has("start_plan"), "{about}");
+        assert!(!about.contains("ask_in_chat") || has("ask_in_chat"), "{about}");
+        client.cancel().await.unwrap();
+        names.sort();
+        names
+    };
+    let board = names(None).await;
+    assert!(board.contains(&"propose_plan".into()) && !board.contains(&"start_plan".into()));
+
+    let questions = ["ask_in_chat", "wait_for_chat_answer"];
+    let mut chats = Vec::new();
+    for agent in ["claude", "codex", "pi"] {
+        let choice = AgentChoice::of(agent);
+        let chat = dispatch::start_chat(&mut svc, &home, exe, &config, "api", &choice, &home, false, "hi").unwrap();
+        chats.push(chat);
+        let plan = svc.start_plan(&Actor::Human, "api", "goal", choice.clone()).unwrap().id;
+        let mut talk =
+            |owner| dispatch::start_talk(&mut svc, &home, exe, &config, owner, &choice, &home, "hi", false).unwrap();
+        let talks = [(chat, true), (talk(SessionOwner::Task(card)), false), (talk(SessionOwner::Plan(plan)), false)];
+        for (id, starts) in talks {
+            let mut expected: Vec<String> = Vec::new();
+            if agent != "claude" {
+                expected.extend(questions.map(String::from));
+            }
+            if starts {
+                expected.push("start_plan".into());
+            }
+            let kind = if agent == "pi" { Chat::Also(id) } else { Chat::Only(id) };
+            if agent == "pi" {
+                expected.extend(board.clone());
+            }
+            expected.sort();
+            assert_eq!(names(Some(kind)).await, expected, "{agent}, start_plan: {starts}");
+        }
+    }
+
+    let (talk, own) = (connect(Some(Chat::Only(chats[0]))).await, connect(None).await);
+    let (e, out, data) = call_full(&talk, "start_plan", json!({"goal": "Add a login"})).await;
+    let id = data["plan"].as_i64().unwrap();
+    assert!(!e && out.starts_with(&format!("plan {id} started")) && out.contains("Settings → Agents"), "{out}");
+    assert!(out.contains(data["instructions"].as_str().unwrap()) && out.contains("Add a login"), "{out}");
+    let draft = json!({"plan": id, "tasks": [{"title": "one"}]});
+    let (e, out, _) = call_full(&own, "propose_plan", draft).await;
+    assert!(!e, "{out}");
+    let (e, out, data) = call_full(&own, "get_plan", json!({"plan": id})).await;
+    assert!(!e && data["goal"] == "Add a login", "{out}");
+    let (e, out) = call(&talk, "start_plan", json!({"goal": "Again"})).await;
+    assert!(e && out.contains(&format!("call propose_plan with plan {id}")), "{out}");
+    talk.cancel().await.unwrap();
+    own.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
 }

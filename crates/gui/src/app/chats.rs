@@ -215,7 +215,13 @@ impl KartaroApp {
         let content = match talk {
             Some(talk) => {
                 let top = self.talk_header(&talk, cx).flex_none().px_4().py_1p5();
-                v_flex().size_full().child(top).child(div().flex_1().min_h_0().child(talk)).into_any_element()
+                let plan = self.render_chat_plan(talk.read(cx).session.id, cx);
+                v_flex()
+                    .size_full()
+                    .child(top)
+                    .children(plan)
+                    .child(div().flex_1().min_h_0().child(talk))
+                    .into_any_element()
             }
             None => self.render_new_chat(cx),
         };
@@ -319,9 +325,10 @@ impl KartaroApp {
         let muted = cx.theme().muted_foreground;
         let note = if form.context {
             "The agent works in the repository folder of the project. It gets the instructions and the memory of \
-             the project before your first message."
+             the project before your first message. Ask for a plan in Kartaro to get a draft of cards."
         } else {
-            "The agent works in the repository folder of the project and gets only your message. It needs no card."
+            "The agent works in the repository folder of the project and gets only your message. It needs no card. \
+             Ask for a plan in Kartaro to get a draft of cards."
         };
         let context = Checkbox::new("chat-context")
             .label("Send the instructions and the memory of the project")

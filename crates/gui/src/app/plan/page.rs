@@ -205,14 +205,43 @@ impl KartaroApp {
 
     /// The last terminal of the agent of a plan.
     pub(super) fn terminal_of_plan(&self, id: i64, cx: &gpui::App) -> Option<u64> {
+        if let Some(chat) = self.chat_of_plan(id) {
+            return self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == chat).map(|t| t.id);
+        }
         let terminals = self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.plan == Some(id)).map(|t| t.id);
         let talks = self.talks.iter().map(|t| t.read(cx)).filter(|t| t.plan() == Some(id)).map(|t| t.id);
         // The last one has the highest ID.
         terminals.chain(talks).max()
     }
 
+    /// The conversation of the project that started the plan (P-105).
+    fn chat_of_plan(&self, id: i64) -> Option<i64> {
+        self.plans.iter().find(|p| p.id == id)?.chat
+    }
+
+    /// The line of the open plan that the conversation `chat` of a project started (P-105).
+    pub(in crate::app) fn render_chat_plan(&self, chat: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let plan = self.plans.iter().find(|p| p.chat == Some(chat))?;
+        let id = plan.id;
+        let (color, text) = match plan.state {
+            PlanState::Ready if plan.asked.is_some() => (theme::hex(theme::ACCENT), "you asked for changes".into()),
+            PlanState::Ready => (theme::question_color(), format!("{} to review", cards(plan.items.len()))),
+            PlanState::Failed => (cx.theme().danger, "the agent did not send a draft".into()),
+            _ => (theme::hex(theme::ACCENT), "the agent writes the draft".into()),
+        };
+        let open = Button::new("chat-plan-open")
+            .label("Open plan")
+            .outline()
+            .xsmall()
+            .on_click(cx.listener(move |this, _, window, cx| this.open_plan(id, PlanTab::Card, window, cx)));
+        Some(note(Lucide::ListOrdered, color, format!("Plan #{id} · {text}"), Some(open)))
+    }
+
     /// `true` when the agent of the plan still runs.
     fn plan_agent_runs(&self, id: i64, cx: &gpui::App) -> bool {
+        if let Some(chat) = self.chat_of_plan(id) {
+            return self.talks.iter().map(|t| t.read(cx)).any(|t| t.session.id == chat && t.running());
+        }
         self.plan_talk(id, cx).is_some()
             || self.terminals.iter().any(|t| t.read(cx).plan == Some(id) && t.read(cx).running())
     }
@@ -220,6 +249,13 @@ impl KartaroApp {
     pub(super) fn select_plan_tab(&mut self, tab: PlanTab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = &mut self.plan_page else { return };
         page.tab = tab;
+        let id = page.id;
+        // The view of an ended conversation goes away when it does not show.
+        if tab == PlanTab::Agent
+            && let Some(chat) = self.chat_of_plan(id)
+        {
+            self.talk_of_session(chat, cx);
+        }
         self.sync_terminal_visible(cx);
         let session = self.plan_terminal(cx).and_then(|id| self.terminal(id, cx));
         match session {
@@ -426,7 +462,9 @@ impl KartaroApp {
             page.edit = None;
         }
         let talk = self.plan_talk(id, cx);
-        if self.plan_agent_runs(id, cx) {
+        if plan.chat.is_some() {
+            self.run_plan(&plan, PromptKind::PlanChanges, true, window, cx);
+        } else if self.plan_agent_runs(id, cx) {
             let text = plan::prompt(
                 self.config.prompt(PromptKind::PlanChanges),
                 &plan,
@@ -863,7 +901,9 @@ impl KartaroApp {
             .child(
                 h_flex()
                     .gap_2()
-                    .when(plan.can_continue, |d| d.child(self.plan_start_over_button(id, cx).small()))
+                    .when(plan.can_continue && plan.chat.is_none(), |d| {
+                        d.child(self.plan_start_over_button(id, cx).small())
+                    })
                     .child(self.plan_retry_button(plan, cx).primary().small()),
             )
             .into_any_element()

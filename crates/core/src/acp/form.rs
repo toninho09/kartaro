@@ -3,9 +3,9 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::{Answer, Question, QuestionOption, TalkQuestion};
+use crate::{AgentSession, Answer, Question, QuestionOption, SessionOwner, TalkQuestion};
 
-/// The name of the MCP server that Kartaro gives to an agent for its questions.
+/// The name of the MCP server that Kartaro gives to the agent of a conversation.
 pub(super) const SERVER: &str = "kartaro-chat";
 
 /// How an agent asks the human in a conversation. Each agent has one way, so it does not see two equal tools.
@@ -31,6 +31,30 @@ impl Asks {
             // The form of Codex does not wait: its turn ends before the answer.
             _ => Self::Server,
         }
+    }
+}
+
+/// The tools of the MCP server of one conversation. Each operation has one tool, so an agent that asks in
+/// a different way does not get the question tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TalkTools {
+    /// `ask_in_chat` and `wait_for_chat_answer` (P-83).
+    pub questions: bool,
+    /// `start_plan`, only in a conversation of a project (P-105). The other agents have a task or a plan already.
+    pub plan: bool,
+}
+
+impl TalkTools {
+    pub fn of(s: &AgentSession) -> Self {
+        Self {
+            questions: matches!(Asks::of(&s.agent), Asks::Server | Asks::Env),
+            plan: matches!(s.owner, SessionOwner::Chat(_)),
+        }
+    }
+
+    /// `true` when ACP gives the server to the agent. Pi has the tools in the server of its settings.
+    pub(super) fn needs_server(self, asks: Asks) -> bool {
+        asks != Asks::Env && (self.questions || self.plan)
     }
 }
 
@@ -185,14 +209,17 @@ pub(super) fn chosen(params: &Value, answers: &[Answer]) -> Option<String> {
     option["optionId"].as_str().map(str::to_string)
 }
 
-/// `true` for the permission to call the question tools of Kartaro. The human sees the question itself.
+/// `true` for the permission to call a tool of the conversation server of Kartaro. The human sees the
+/// question itself, and approves the plan itself.
 /// The agent writes the input, so a call that says that it runs a command or changes a file does not get this permission.
 pub(super) fn own_tool(params: &Value) -> bool {
     let call = &params["toolCall"];
     let input = &call["rawInput"];
     let acts = matches!(call["kind"].as_str(), Some("execute" | "edit" | "delete" | "move" | "fetch"))
         || ["command", "CommandLine"].iter().any(|key| !input[*key].is_null());
-    input["ServerName"] == SERVER && !acts
+    // `claude-agent-acp` writes the name of the server in `_meta`.
+    let claude = &call["_meta"]["claudeCode"]["mcpServer"]["name"];
+    (input["ServerName"] == SERVER || *claude == SERVER) && !acts
 }
 
 #[cfg(test)]
@@ -257,6 +284,9 @@ mod tests {
         let own = |call: Value| own_tool(&json!({"toolCall": call}));
         assert!(own(json!({"rawInput": {"ServerName": SERVER}})));
         assert!(own(json!({"kind": "other", "rawInput": {"ServerName": SERVER}})));
+        let claude =
+            |name: &str| json!({"_meta": {"claudeCode": {"mcpServer": {"name": name}}}, "rawInput": {"goal": "a"}});
+        assert!(own(claude(SERVER)) && !own(claude("other")));
         assert!(!own(json!({"rawInput": {"ServerName": "other"}})));
         assert!(!own(json!({"kind": "execute", "rawInput": {"ServerName": SERVER}})));
         assert!(!own(json!({"rawInput": {"ServerName": SERVER, "CommandLine": "ls"}})));

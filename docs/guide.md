@@ -263,6 +263,8 @@ After "Run agent", the task shows "Conversation". "Show terminal" goes to the ag
 
 To talk with an agent with no card, open "Conversations" of a project, write a message and click "Send". The agent works in the repository folder and gets only your message. To also give it the instructions and the memory of the project, select the checkbox before you send. "End conversation" stops it. A later message continues the same conversation. "Delete…" removes the text and keeps the cost.
 
+To turn a conversation into cards, ask the agent for a plan in Kartaro, for example "Make a plan in Kartaro for this". The agent opens the plan and writes the draft. A line at the top of the conversation shows it: click "Open plan" to review it. "Ask for changes" sends your comments to the same conversation. Only you create the cards. A conversation has one open plan at a time. A conversation that was open before an update of Kartaro must end and start again to have this.
+
 To do work at set times, open the tab "Schedules" of a project and click "New schedule". A schedule creates a card or runs an agent. It starts only while the board or `kartaro work` runs. "Month" and "Week" show the starts in a calendar.
 
 ## 8. Keep control

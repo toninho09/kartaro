@@ -77,6 +77,7 @@ The sidebar section TERMINALS has one item for each open terminal of the project
 - **List**: "New conversation", then the conversations, the newest start first. A row has the state, the title, the agent and the age. The count in the sidebar is the number of conversations whose agent runs.
 - **New conversation**: the message, the agent, the model, the effort and the checkbox "Send the instructions and the memory of the project". The checkbox is off for each new conversation. The conversation shows this text closed, above your first message. `enter` sends. When the start fails, the message shows the reason and the text stays in the field.
 - **Conversation**: the same view as for a card. After the end, the field stays: a message starts the agent again.
+- **Plan** (P-105, G-172): ask the agent for a plan. A line below the header shows the number and the state of the open plan, with "Open plan". On the page of the plan, the tab "Agent" shows the conversation, and "Ask for changes" sends the request there. A failed plan has "Continue", but no "Start over".
 - **Delete…**: in the right click menu of the row and in the header, only after the end. It asks first.
 - When the agent answers and the conversation does not show, Kartaro sends one notification (`conversation_waiting`).
 - `Esc` goes back to the board. The palette has "Conversations of `<project>`" and "New conversation in `<project>`". The menu of a project in the switcher has "New conversation…".

@@ -1,6 +1,7 @@
 //! The business rules of the plans (P-35).
 
 use super::*;
+use crate::SessionOwner;
 use crate::filter::open_plan_sql;
 use crate::plan::{
     Draft, FinishedPlan, Plan, PlanContext, PlanItem, PlanProgress, PlanState, PlanWait, check_draft, check_items,
@@ -19,8 +20,9 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
     let mut stmt = conn.prepare(&format!(
         "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
                 l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \
-                EXISTS (SELECT 1 FROM agent_sessions s WHERE s.plan_id = l.id AND s.closed = 0 AND s.session <> '' \
-                AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS} \
+                EXISTS (SELECT 1 FROM agent_sessions s WHERE (s.plan_id = l.id OR s.id = l.chat_id) AND s.closed = 0 AND s.session <> '' \
+                AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS}, \
+                (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0) \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -51,6 +53,7 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
                     Some(PlanWait { id: id.parse().ok()?, open: open == "1" })
                 })
                 .collect(),
+            chat: r.get(20)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -98,11 +101,55 @@ fn need_human(actor: &Actor) -> Result<(), Error> {
     }
 }
 
+/// The goal without the spaces around it.
+fn check_goal(goal: &str) -> Result<&str, Error> {
+    let goal = goal.trim();
+    if goal.is_empty() {
+        return Err(Error::Invalid("the goal cannot be empty".into()));
+    }
+    if goal.len() > MAX_TEXT_BYTES {
+        return Err(Error::Invalid("goal is larger than 16 KiB".into()));
+    }
+    Ok(goal)
+}
+
+/// Adds a plan in `planning` and records the event.
+fn insert_plan(
+    tx: &Transaction,
+    project_key: &str,
+    goal: &str,
+    choice: &AgentChoice,
+    chat: Option<i64>,
+) -> Result<Plan, Error> {
+    let project = find_project(tx, project_key)?;
+    if project.archived {
+        return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
+    }
+    tx.execute(
+        "INSERT INTO plans (project_id, goal, agent, state, created_at, updated_at, model, effort, profile, chat_id) \
+         VALUES (?1, ?2, ?3, 'planning', ?4, ?4, ?5, ?6, ?7, ?8)",
+        params![project.id, goal, choice.agent, now(), choice.model, choice.effort, choice.profile, chat],
+    )?;
+    let plan = load_plan(tx, tx.last_insert_rowid())?;
+    record(tx, "plan.changed", project.id, None)?;
+    Ok(plan)
+}
+
+/// The conversation `chat` ended: its plan with no draft fails (P-105).
+pub(super) fn fail_chat_plan(tx: &Transaction, chat: i64) -> Result<(), Error> {
+    for plan in load_plans(tx, "l.chat_id = ?1 AND l.state = 'planning'", chat)? {
+        set_state(tx, &plan, PlanState::Failed, "the conversation ended before the agent sent a plan")?;
+    }
+    Ok(())
+}
+
 /// Changes the state of a plan and records the event.
 fn set_state(tx: &Transaction, plan: &Plan, state: PlanState, reason: &str) -> Result<(), Error> {
+    // Only the human approves or discards, so the agent of the conversation learns it with the next message.
+    let news = plan.chat.is_some() && matches!(state, PlanState::Approved | PlanState::Discarded);
     tx.execute(
-        "UPDATE plans SET state = ?1, reason = ?2, updated_at = ?3 WHERE id = ?4",
-        params![state.as_str(), reason, now(), plan.id],
+        "UPDATE plans SET state = ?1, reason = ?2, updated_at = ?3, chat_news = ?5 WHERE id = ?4",
+        params![state.as_str(), reason, now(), plan.id, news],
     )?;
     record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)
 }
@@ -183,27 +230,78 @@ impl Service {
     ) -> Result<Plan, Error> {
         need_human(actor)?;
         let choice = choice.checked()?;
-        let goal = goal.trim();
-        if goal.is_empty() {
-            return Err(Error::Invalid("the goal cannot be empty".into()));
-        }
-        if goal.len() > MAX_TEXT_BYTES {
-            return Err(Error::Invalid("goal is larger than 16 KiB".into()));
-        }
+        let goal = check_goal(goal)?;
         let tx = self.write()?;
-        let project = find_project(&tx, project_key)?;
-        if project.archived {
-            return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
-        }
-        tx.execute(
-            "INSERT INTO plans (project_id, goal, agent, state, created_at, updated_at, model, effort, profile) \
-             VALUES (?1, ?2, ?3, 'planning', ?4, ?4, ?5, ?6, ?7)",
-            params![project.id, goal, choice.agent, now(), choice.model, choice.effort, choice.profile],
-        )?;
-        let plan = load_plan(&tx, tx.last_insert_rowid())?;
-        record(&tx, "plan.changed", project.id, None)?;
+        let plan = insert_plan(&tx, project_key, goal, &choice, None)?;
         tx.commit()?;
         Ok(plan)
+    }
+
+    /// Starts a plan for the agent of the open conversation `chat` of a project (P-105). A conversation has
+    /// one open plan: a second call before the first draft gives the same plan with the new goal.
+    pub fn start_chat_plan(&mut self, actor: &Actor, chat: i64, goal: &str) -> Result<Plan, Error> {
+        actor.check()?;
+        let goal = check_goal(goal)?;
+        let s = self.session(chat)?;
+        if !matches!(s.owner, SessionOwner::Chat(_)) {
+            return Err(Error::Forbidden("only the agent of a conversation of a project can start a plan".into()));
+        }
+        // The planner after the delete of the conversation uses the same model and effort.
+        let choice = crate::dispatch::chat_choice(self.home(), chat).unwrap_or_else(|| AgentChoice::of(&s.agent));
+        let tx = self.write()?;
+        super::service_acp::check_open(&tx, chat)?;
+        let open = load_plans(&tx, "l.chat_id = ?1 AND l.state IN ('planning', 'ready', 'failed')", chat)?.pop();
+        let plan = match open {
+            None => insert_plan(&tx, &s.project, goal, &choice, Some(chat))?,
+            Some(plan) if plan.state == PlanState::Ready => {
+                let id = plan.id;
+                return Err(Error::Invalid(format!(
+                    "plan {id} of this conversation has a draft: call propose_plan with plan {id} to change it"
+                )));
+            }
+            Some(plan) => {
+                tx.execute("UPDATE plans SET goal = ?1 WHERE id = ?2", params![goal, plan.id])?;
+                set_state(&tx, &plan, PlanState::Planning, "")?;
+                load_plan(&tx, plan.id)?
+            }
+        };
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// What the human decided about the plans of the conversation `chat`, one time, for its next message.
+    /// Empty when the agent knows all.
+    pub(crate) fn take_chat_news(&mut self, chat: i64) -> Result<String, Error> {
+        let tx = self.write()?;
+        let mut lines = Vec::new();
+        for plan in load_plans(&tx, "l.chat_id = ?1 AND l.chat_news = 1 ORDER BY l.id", chat)? {
+            let id = plan.id;
+            if plan.state == PlanState::Approved {
+                let mut stmt = tx.prepare("SELECT id FROM tasks WHERE plan_id = ?1 ORDER BY plan_item")?;
+                let ids = stmt.query_map([id], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?;
+                let cards =
+                    ids.into_iter().map(|t| Ok(load_task(&tx, t)?.reference)).collect::<Result<Vec<_>, Error>>()?;
+                lines.push(format!(
+                    "Kartaro: the human approved plan {id} and created {}. The plan does not take a new draft.",
+                    cards.join(", ")
+                ));
+            } else {
+                lines.push(format!("Kartaro: the human discarded plan {id}. Do not send a draft for it."));
+            }
+        }
+        if !lines.is_empty() {
+            tx.execute("UPDATE plans SET chat_news = 0 WHERE chat_id = ?1", [chat])?;
+            tx.commit()?;
+        }
+        Ok(lines.join("\n"))
+    }
+
+    /// The text of the prompt "Plan" for `plan`, with the changes of the user. The agent of a conversation
+    /// gets the same instructions as an agent that Kartaro starts to plan.
+    pub fn plan_instructions(&self, plan: &Plan) -> Result<String, Error> {
+        let config = crate::config::load(self.home())?;
+        let project = self.project(&plan.project)?;
+        Ok(crate::plan::prompt(config.prompt(crate::prompts::PromptKind::Plan), plan, &project.instructions))
     }
 
     /// Saves the draft of the agent. A new draft replaces the draft before it. It also replaces the

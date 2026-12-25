@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::config::{self, RunMode};
 use kartaro_core::{
-    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, Answer, CostKind, NewTask, Question, QuestionOption,
-    RunState, Service, SessionOwner, TalkAnswer, TalkQuestion, acp, dispatch,
+    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, Answer, CostKind, NewTask, PlanItem, PlanState,
+    Question, QuestionOption, RunState, Service, SessionOwner, Status, TalkAnswer, TalkQuestion, acp, dispatch,
 };
 
 /// The agent. The text of the prompt selects what it does. Kartaro writes the ID first in a request.
@@ -544,6 +544,15 @@ impl Board {
         dispatch::continue_chat(&mut self.svc, &self.dir, Path::new("true"), &self.config, id, text)
     }
 
+    /// Like `continue_chat`. A process that another test starts now can have a copy of the lock for a moment.
+    fn restart_chat(&mut self, id: i64, text: &str) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while let Err(e) = self.continue_chat(id, text) {
+            assert!(e.to_string().contains("still stops") && Instant::now() < end, "{e}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn chat_ids(&self) -> Vec<i64> {
         self.svc.chats("api").unwrap().iter().map(|s| s.id).collect()
     }
@@ -579,7 +588,7 @@ fn a_chat_needs_no_card_and_continues_with_its_history() {
     assert!(b.continue_chat(id, "again").unwrap_err().to_string().contains("still stops"));
     // Not only `drop`: a process that another test starts now can have a copy of the file for a moment.
     lock.unlock().unwrap();
-    b.continue_chat(id, "again").unwrap();
+    b.restart_chat(id, "again");
     let job = std::fs::read_to_string(b.dir.join(format!("runs/acp-{id}.json"))).unwrap();
     assert!(job.contains(r#""model":"b""#), "{job}");
     // The message goes to the same conversation. This agent has no model after `session/load`.
@@ -614,7 +623,7 @@ fn a_chat_can_get_the_instructions_and_the_memory_one_time() {
     b.close(id, process);
 
     // The agent has the context already.
-    b.continue_chat(id, "two").unwrap();
+    b.restart_chat(id, "two");
     assert!(job(&b, id).contains(r#""context":"""#));
     let process = b.exec(id);
     b.wait_text(id, "\"two\"");
@@ -631,7 +640,7 @@ fn a_chat_continues_in_the_same_conversation() {
     b.close(id, process);
     // Without the job, the agent starts with its defaults.
     std::fs::remove_file(b.dir.join(format!("runs/acp-{id}.json"))).unwrap();
-    b.continue_chat(id, "two").unwrap();
+    b.restart_chat(id, "two");
     let process = b.exec(id);
     b.wait_text(id, r#""text":"two""#);
     b.wait(id, "end of the turn", |_, s| s.turn == "idle" && s.session == "talk-1");
@@ -673,7 +682,7 @@ fn a_chat_that_cannot_start_leaves_no_conversation() {
     assert!(!chats[0].running && chats[0].session.is_empty());
     let id = chats[0].id;
     std::fs::remove_file(b.dir.join(format!("runs/acp-{id}.json"))).unwrap();
-    b.continue_chat(id, "again").unwrap();
+    b.restart_chat(id, "again");
     let process = b.exec(id);
     b.wait_text(id, "hello");
     b.close(id, process);
@@ -739,4 +748,111 @@ fn the_dispatcher_ends_a_chat_whose_process_died() {
     tick(&mut b);
     assert!(!b.svc.session(id).unwrap().running);
     assert_eq!(b.chat_ids(), [id]);
+}
+
+/// Waits until the turn of the conversation ends.
+fn idle(b: &Board, id: i64) {
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+}
+
+#[test]
+fn a_chat_starts_one_plan_at_a_time() {
+    let mut b = Board::new("chat-plan");
+    let agent = Actor::agent("fake").unwrap();
+    let (id, process) = b.chat("hi");
+    idle(&b, id);
+    assert!(b.svc.start_chat_plan(&agent, id, "  ").is_err());
+    let plan = b.svc.start_chat_plan(&agent, id, " Goal ").unwrap();
+    assert_eq!((plan.chat, plan.goal.as_str(), plan.project.as_str()), (Some(id), "Goal", "api"));
+    assert_eq!((plan.choice.agent.as_str(), plan.state), ("fake", PlanState::Planning));
+    let text = b.svc.plan_instructions(&plan).unwrap();
+    assert!(text.contains("Goal") && text.contains(&format!("propose_plan with plan {}", plan.id)), "{text}");
+
+    // A second call before the draft gives the same plan.
+    let again = b.svc.start_chat_plan(&agent, id, "Better goal").unwrap();
+    assert_eq!((again.id, again.goal.as_str()), (plan.id, "Better goal"));
+    let items = [PlanItem { title: "one".into(), ..Default::default() }];
+    b.svc.propose_plan(&agent, plan.id, None, &items).unwrap();
+    let error = b.svc.start_chat_plan(&agent, id, "Goal").unwrap_err().to_string();
+    assert!(error.contains(&format!("call propose_plan with plan {}", plan.id)), "{error}");
+
+    // The approval does not end the conversation, and the conversation can then start a new plan.
+    b.svc.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    assert!(b.svc.session(id).unwrap().running);
+    // The agent learns the decision with the next message, one time.
+    b.svc.send_acp(id, AcpRequestKind::Message, "go on").unwrap();
+    b.wait_text(id, &format!("the human approved plan {} and created api#2.", plan.id));
+    idle(&b, id);
+    b.svc.send_acp(id, AcpRequestKind::Message, "and more").unwrap();
+    b.wait_text(id, "and more");
+    idle(&b, id);
+    assert_eq!(b.events(id).matches("the human approved").count(), 1);
+    let second = b.svc.start_chat_plan(&agent, id, "Second").unwrap();
+    assert_ne!(second.id, plan.id);
+    b.svc.discard_plan(&Actor::Human, second.id).unwrap();
+    b.svc.send_acp(id, AcpRequestKind::Message, "next").unwrap();
+    b.wait_text(id, &format!("the human discarded plan {}.", second.id));
+    idle(&b, id);
+    assert_ne!(b.svc.start_chat_plan(&agent, id, "Third").unwrap().id, second.id);
+    b.close(id, process);
+    assert!(b.svc.start_chat_plan(&agent, id, "Late").is_err(), "the conversation ended");
+}
+
+#[test]
+fn the_end_of_a_chat_fails_only_a_plan_with_no_draft() {
+    let mut b = Board::new("chat-plan-end");
+    let agent = Actor::agent("fake").unwrap();
+    let (id, process) = b.chat("hi");
+    let (other, other_process) = b.chat("hi");
+    idle(&b, id);
+    idle(&b, other);
+    let empty = b.svc.start_chat_plan(&agent, id, "Empty").unwrap().id;
+    let ready = b.svc.start_chat_plan(&agent, other, "Ready").unwrap().id;
+    let items = [PlanItem { title: "one".into(), ..Default::default() }];
+    b.svc.propose_plan(&agent, ready, None, &items).unwrap();
+    b.close(id, process);
+    b.close(other, other_process);
+    let plan = b.svc.plan(empty).unwrap();
+    assert_eq!(plan.state, PlanState::Failed);
+    assert!(plan.reason.contains("conversation ended") && plan.can_continue, "{}", plan.reason);
+    assert_eq!(b.svc.plan(ready).unwrap().state, PlanState::Ready);
+
+    // The conversation starts again and continues the same plan.
+    b.restart_chat(id, "slow");
+    assert_eq!(b.svc.start_chat_plan(&agent, id, "Empty").unwrap().id, empty);
+    let process = b.exec(id);
+    b.wait_text(id, "slow");
+    b.close(id, process);
+
+    b.svc.delete_chat(&Actor::Human, other).unwrap();
+    let plan = b.svc.plan(ready).unwrap();
+    assert_eq!((plan.chat, plan.can_continue, plan.state), (None, false, PlanState::Ready));
+}
+
+#[test]
+fn a_plan_of_a_chat_keeps_its_model() {
+    let mut b = Board::new("chat-plan-model");
+    let choice = AgentChoice { model: "b".into(), ..AgentChoice::of("fake") };
+    let id = b.start_chat(&choice, "hi").unwrap();
+    let plan = b.svc.start_chat_plan(&Actor::agent("fake").unwrap(), id, "Goal").unwrap();
+    assert_eq!(plan.choice, choice);
+}
+
+#[test]
+fn only_the_agent_of_a_chat_starts_a_plan() {
+    let mut b = Board::new("chat-plan-owner");
+    // Claude asks with a form, so it gets the server only for the plan.
+    let id = b.start_chat(&AgentChoice::of("claude"), "which").unwrap();
+    let tools = kartaro_core::acp::TalkTools::of(&b.svc.session(id).unwrap());
+    assert_eq!((tools.questions, tools.plan), (false, true));
+    let process = b.exec(id);
+    b.wait_text(id, &format!("server of {id}"));
+    b.close(id, process);
+
+    let (card, process) = b.talk("slow", false);
+    b.wait_text(card, "slow");
+    let tools = kartaro_core::acp::TalkTools::of(&b.svc.session(card).unwrap());
+    assert_eq!((tools.questions, tools.plan), (true, false));
+    assert!(b.svc.start_chat_plan(&Actor::agent("fake").unwrap(), card, "Goal").is_err());
+    b.close(card, process);
 }

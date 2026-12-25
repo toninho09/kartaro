@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use kartaro_core::acp::TalkTools;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::JsonObject;
 use serde_json::Value;
@@ -13,11 +14,18 @@ const MAX_SHOWN_CHARS: u64 = 1000;
 
 /// The tools with their small schemas.
 pub static ROUTER: LazyLock<ToolRouter<KartaroMcp>> = LazyLock::new(|| small_tools(KartaroMcp::tool_router()));
-/// The question tools of a conversation (P-83).
-pub static CHAT: LazyLock<ToolRouter<KartaroMcp>> = LazyLock::new(|| small_tools(KartaroMcp::chat_router()));
-/// The tools of the board and of a conversation.
-pub static ALL: LazyLock<ToolRouter<KartaroMcp>> =
-    LazyLock::new(|| small_tools(KartaroMcp::tool_router() + KartaroMcp::chat_router()));
+
+/// The tools of a conversation, with the tools of the board when `board` is `true` (M-40).
+pub fn talk_router(board: bool, tools: TalkTools) -> ToolRouter<KartaroMcp> {
+    let mut router = if board { KartaroMcp::tool_router() } else { ToolRouter::new() };
+    if tools.questions {
+        router += KartaroMcp::chat_router();
+    }
+    if tools.plan {
+        router += KartaroMcp::plan_router();
+    }
+    small_tools(router)
+}
 
 fn small_tools(mut router: ToolRouter<KartaroMcp>) -> ToolRouter<KartaroMcp> {
     for route in router.map.values_mut() {

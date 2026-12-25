@@ -688,3 +688,10 @@
 - **Decision**: A `work` or `changes` run waits while the last conversation of an author of the card is open, also when it uses another agent.
 - **Reason**: Two agents worked in the same folder. "Send to author" had this rule already.
 - **Consequence**: The board closes only the terminal of a conversation that continues. A review does not wait.
+
+## P-105 — The agent of a conversation can start a plan
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The agent of a conversation of a project can start a plan, only when the human asks. A conversation has one open plan at a time. "Ask for changes" goes to the conversation, and starts it again when it ended. Only the human approves or discards the plan. This changes P-35.
+- **Reason**: Request of the human (2026-12-25). A different agent did not know what the human and the first agent discussed.
+- **Consequence**: The agent learns the approval or the discard with the next message of the human, because a message at once costs a turn. The approval does not end the conversation, and its cost stays in "Conversations". When the conversation ends before the first draft, the plan is `failed`. After the delete of the conversation, a new planner does the changes.

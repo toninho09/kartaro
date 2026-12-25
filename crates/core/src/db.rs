@@ -667,6 +667,13 @@ CREATE INDEX runs_stopping ON runs(task_id) WHERE stopping = 1;
 "#,
     // 56: a stopped agent of a schedule keeps its slot until its process ends (P-101).
     "ALTER TABLE schedule_runs ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0;",
+    // 57: the conversation of a project that started the plan (P-105). NULL: the human started it.
+    // `chat_news` = 1: the agent of the conversation does not know the decision of the human yet.
+    r#"
+ALTER TABLE plans ADD COLUMN chat_id INTEGER REFERENCES agent_sessions(id) ON DELETE SET NULL;
+ALTER TABLE plans ADD COLUMN chat_news INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX plans_chat ON plans(chat_id) WHERE chat_id IS NOT NULL;
+"#,
 ];
 
 /// The version of the schema that this program writes.

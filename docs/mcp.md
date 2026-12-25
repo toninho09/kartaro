@@ -38,7 +38,7 @@ The tools that take the `id` of a card also accept the name `task` (M-38). The s
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `parent?`, `project?` | The new task line. `parent` makes the task a subtask, for example `api#3` (P-30). |
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `parent?`, `attachments?`, `code?`, `resolve_notes?` | The task line. `resolve_notes` has the comment IDs of the line notes that the owner solved (P-58). `parent` sets the parent task; an empty value removes it. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). `code` sends a code round, see [Code](#code). |
 | `review_task` | `id`, `verdict` (`approve`/`changes`), `comment` | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `approve` keeps the card in `review` for the human. In an automatic project, Kartaro then merges the card (P-84). `changes` moves it to `todo` while the project has review rounds left. |
-| `propose_plan` | `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `was?`) | `plan <id> has <n> tasks and waits for the human`. For the agent that the human started with "Plan with agent…" (M-24). Kartaro does not compare the agent name: the prompt gives the plan number. `waits_on` has positions in the list, from 1. A new call replaces the draft; `was` gives the old position of each task that stays. No card is created before the human approves. |
+| `propose_plan` | `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `was?`) | `plan <id> has <n> tasks and waits for the human`. For the agent that the human started with "Plan with agent…" (M-24), or that has a number from `start_plan` (M-40). Kartaro does not compare the agent name: the prompt gives the plan number. `waits_on` has positions in the list, from 1. A new call replaces the draft; `was` gives the old position of each task that stays. No card is created before the human approves. |
 | `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. An approved plan shows its final tasks. The line `waits for plans` gives the open plans that must finish first (P-85). |
 | `log` | `id`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. A line of the owner renews the lease. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`. See [Questions](#questions). |
@@ -139,8 +139,20 @@ Only the agent of an ACP conversation has these tools (P-83, M-36). The question
 | `ask_in_chat` | `questions` (1–4, as in `ask_human`), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, or a text that says that the human skipped the question, that it is cancelled, or that the time is over. |
 | `wait_for_chat_answer` | `question?` (the number in the reply of `ask_in_chat`; the default is the last question of the conversation), `timeout_s?` | The answer of this question, after a call that ended without it. |
 
-- `kartaro mcp --talk <id>` has only these two tools. Kartaro gives this server to the agent with the name `kartaro-chat`.
-- With the variable `KARTARO_TALK=<id>`, `kartaro mcp` has these tools and all the others. Kartaro sets it only for Pi.
+- Only an agent that asks with these tools gets them. Claude Code asks with a form and Command Code with a permission.
+
+### Plan in a conversation
+
+Only the agent of a conversation of a project has this tool (P-105, M-40). The agents of a card, a schedule or a plan do not have it.
+
+| Tool | Arguments | Reply |
+|---|---|---|
+| `start_plan` | `goal` | `plan <id> started`, and the instructions of the prompt "Plan". Structured: `plan`, `goal`, `instructions`. The agent then sends the draft with `propose_plan` and this number. |
+
+### The server of a conversation
+
+- `kartaro mcp --talk <id>` has only the tools of the conversation. Kartaro gives this server to the agent with the name `kartaro-chat`.
+- With the variable `KARTARO_TALK=<id>`, `kartaro mcp` has the tools of the conversation and all the others. Kartaro sets it only for Pi.
 
 ## Structured output
 

@@ -23,7 +23,7 @@ use kartaro_core::config::{NotificationKind, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
-use kartaro_core::{Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, plan, run};
+use kartaro_core::{AcpRequestKind, Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, plan, run};
 
 use super::KartaroApp;
 use crate::theme;
@@ -56,6 +56,9 @@ impl KartaroApp {
         if self.in_main(cx, move |app, window, cx| app.run_plan(&of, prompt, resume, window, cx)) {
             return;
         }
+        if let Some(chat) = plan.chat {
+            return self.ask_plan_chat(plan, chat, prompt, window, cx);
+        }
         let started = self.start_plan_agent(plan, prompt, resume, cx);
         match started {
             Ok(Some(id)) => self.show_terminal(id, window, cx),
@@ -66,6 +69,27 @@ impl KartaroApp {
                 self.error(e, cx);
             }
         }
+    }
+
+    /// Sends the prompt to the conversation that started the plan (P-105). One that ended starts again.
+    fn ask_plan_chat(
+        &mut self,
+        plan: &Plan,
+        chat: i64,
+        prompt: PromptKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
+        let running = self.svc.session(chat).or_log("read.session").is_some_and(|s| s.running);
+        if running {
+            self.write(cx, |svc| svc.send_acp(chat, AcpRequestKind::Message, &text));
+        } else if !self.continue_chat(chat, &text, cx) {
+            // `continue_chat` shows its error.
+            return self.end_plan(plan.id, "the conversation did not start again", cx);
+        }
+        self.reload_plans();
+        self.open_plan(plan.id, PlanTab::Agent, window, cx);
     }
 
     fn start_plan_agent(
@@ -173,6 +197,7 @@ impl KartaroApp {
         let Some(talks) = self.svc.open_talks().or_log("read.open_talks") else { return };
         running.extend(talks.iter().filter_map(|s| match s.owner {
             SessionOwner::Plan(id) => Some(id),
+            SessionOwner::Chat(chat) => self.plans.iter().find(|p| p.chat == Some(chat)).map(|p| p.id),
             _ => None,
         }));
         // Before the plans fail, so that "Continue" shows with the failure.
@@ -254,7 +279,8 @@ impl KartaroApp {
                 } else {
                     self.plan_retry_button(p, cx)
                 };
-                let over = (!ready && p.can_continue).then(|| self.plan_start_over_button(id, cx).small());
+                let over =
+                    (!ready && p.can_continue && p.chat.is_none()).then(|| self.plan_start_over_button(id, cx).small());
                 h_flex()
                     .id(("plan", id as u64))
                     .flex_none()

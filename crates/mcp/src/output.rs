@@ -884,6 +884,14 @@ pub struct NoteSent {
     pub message: String,
 }
 
+/// The reply of `start_plan` (M-40).
+#[derive(Serialize, JsonSchema)]
+pub struct PlanStarted {
+    pub plan: i64,
+    pub goal: String,
+    pub instructions: String,
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct PlanSent {
     pub plan: i64,

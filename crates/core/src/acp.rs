@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 pub(crate) use form::Asks;
 use form::Form;
+pub use form::TalkTools;
 
 use crate::journal::OrLog;
 use crate::{AcpRequest, AcpRequestKind, AgentChoice, Answer, Error, Service, TalkQuestion, connect, db, platform};
@@ -170,9 +171,10 @@ impl<'a> Talk<'a> {
         if agent["protocolVersion"] != 1 {
             return Err(End::Failed(format!("the agent has version {} of ACP, not 1", agent["protocolVersion"])));
         }
-        // The agent has the MCP server of Kartaro in its own settings. This one has only the questions.
+        // The agent has the MCP server of Kartaro in its own settings. This one has only the tools of the conversation.
         let mut servers = Vec::new();
-        if self.asks == Asks::Server {
+        let tools = TalkTools::of(&self.svc.session(self.row).map_err(failed)?);
+        if tools.needs_server(self.asks) {
             let exe = connect::kartaro_exe().map_err(|e| End::Failed(e.to_string()))?;
             let env = json!([{"name": "KARTARO_HOME", "value": db::home_dir()}]);
             let args = ["mcp".to_string(), "--talk".into(), self.row.to_string()];
@@ -226,13 +228,17 @@ impl<'a> Talk<'a> {
     }
 
     fn turns(&mut self, context: &str, prompt: &str) -> Result<End, End> {
-        let mut context = context;
+        let mut context = context.to_string();
         let mut hint = if self.asks == Asks::Env { ASK_HINT } else { "" };
         let mut message = Some(prompt.to_string()).filter(|p| !p.is_empty());
         let mut idle = Instant::now();
         loop {
             if let Some(text) = message.take() {
-                self.turn(std::mem::take(&mut context), &text, std::mem::take(&mut hint))?;
+                let news = self.svc.take_chat_news(self.row).map_err(failed)?;
+                if !news.is_empty() {
+                    context = if context.is_empty() { news } else { format!("{context}\n\n{news}") };
+                }
+                self.turn(&std::mem::take(&mut context), &text, std::mem::take(&mut hint))?;
                 idle = Instant::now();
             }
             self.svc.set_talk_turn(self.row, "idle").map_err(failed)?;
@@ -481,7 +487,7 @@ impl<'a> Talk<'a> {
             return self.save_question(id, &question, Asked::Choice(params.clone()));
         }
         let once = || params["options"].as_array()?.iter().find(|o| o["kind"] == "allow_once")?["optionId"].as_str();
-        if (self.skip || self.asks == Asks::Server && form::own_tool(params))
+        if (self.skip || form::own_tool(params))
             && let Some(option) = once()
         {
             return self.permit(id, option);

@@ -1129,3 +1129,10 @@
 - **Decision**: Settings shows "Discard changes?" for a text that is not saved. A board window and "Quit Kartaro" ask first when a dialog, a note or a message to an agent has a text.
 - **Reason**: The text was lost with no question.
 - **Consequence**: On macOS, the close button of the main window hides it, so it does not ask. The limits of the page Budget save at the close. The small windows (answer, quick add) do not ask.
+
+## G-172 — A conversation shows its open plan
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: A conversation of a project has a line with the number and the state of its open plan, and "Open plan". The tab "Agent" of the plan shows the conversation. A failed plan of a conversation has no "Start over".
+- **Reason**: The human goes from the discussion to the draft and back. "Start over" would lose the discussion.
+- **Consequence**: The line goes away when the human approves or discards the plan.

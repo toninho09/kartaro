@@ -101,7 +101,7 @@ pub(crate) fn check_message(text: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_open(tx: &Transaction, session: i64) -> Result<(), Error> {
+pub(super) fn check_open(tx: &Transaction, session: i64) -> Result<(), Error> {
     let open: Option<bool> = tx
         .query_row("SELECT acp = 1 AND ended_at IS NULL FROM agent_sessions WHERE id = ?1", [session], |r| r.get(0))
         .optional()?;
@@ -345,6 +345,7 @@ impl Service {
         let tx = self.write()?;
         tx.execute("UPDATE acp_requests SET state = 'done' WHERE session_id = ?1", [session])?;
         tx.execute("UPDATE agent_sessions SET turn = '' WHERE id = ?1", [session])?;
+        super::service_plan::fail_chat_plan(&tx, session)?;
         record_session(&tx, session)?;
         tx.commit()?;
         Ok(())

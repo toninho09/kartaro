@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use kartaro_core::acp::TalkTools;
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
     MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step,
@@ -19,8 +20,8 @@ use kartaro_core::{
 };
 use kartaro_core::{gui_client, journal};
 use output::{
-    ChatOut, DecisionOut, DetailOut, FocusOut, MemoryOut, NoteSent, PlanOut, PlanSent, ProjectOut, ProjectsOut, Reply,
-    TaskDone, TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
+    ChatOut, DecisionOut, DetailOut, FocusOut, MemoryOut, NoteSent, PlanOut, PlanSent, PlanStarted, ProjectOut,
+    ProjectsOut, Reply, TaskDone, TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
 };
 use rmcp::handler::server::common::schema_for_output;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -40,8 +41,8 @@ mod args;
 use args::plan_item;
 pub use args::{
     AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, GetPlanArgs, IdArg, ListArgs, LogArgs, MemoryArgs,
-    NextArgs, OptionArg, PlanArgs, PlanTaskArg, QuestionArg, RememberArgs, ReviewArgs, StepArg, UpdateArgs,
-    UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
+    NextArgs, OptionArg, PlanArgs, PlanTaskArg, QuestionArg, RememberArgs, ReviewArgs, StartPlanArgs, StepArg,
+    UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
 };
 
 /// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
@@ -68,15 +69,23 @@ pub struct KartaroMcp {
     svc: Arc<Mutex<Service>>,
     /// The projects whose memory this connection got already (P-43).
     remembered: Arc<Mutex<HashSet<i64>>>,
-    chat: Option<Chat>,
+    chat: Option<Talk>,
 }
 
-/// The conversation of the agent (P-83), with its ID. The server then has the question tools.
+/// The conversation of this server and the tools that it adds.
+#[derive(Clone)]
+struct Talk {
+    chat: Chat,
+    tools: TalkTools,
+    router: Arc<ToolRouter<KartaroMcp>>,
+}
+
+/// The conversation of the agent (P-83), with its ID. `TalkTools` selects the tools that the server gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chat {
-    /// The server has only these tools. The agent has the board tools from its own settings.
+    /// The server has only the tools of the conversation. The agent has the board tools from its own settings.
     Only(i64),
-    /// The server has these tools and the board tools.
+    /// The server has the tools of the conversation and the board tools.
     Also(i64),
 }
 
@@ -140,21 +149,22 @@ impl KartaroMcp {
         Ok(KartaroMcp { db_path, cwd, svc: Arc::new(Mutex::new(svc)), remembered: Arc::default(), chat: None })
     }
 
-    /// The same server with the question tools of a conversation.
-    pub fn with_chat(self, chat: Option<Chat>) -> KartaroMcp {
-        KartaroMcp { chat, ..self }
+    /// The same server with the tools of a conversation.
+    pub fn with_chat(self, chat: Option<Chat>) -> Result<KartaroMcp, Error> {
+        let Some(chat) = chat else { return Ok(self) };
+        let (Chat::Only(id) | Chat::Also(id)) = chat;
+        let session = self.svc.lock().unwrap_or_else(std::sync::PoisonError::into_inner).session(id)?;
+        let tools = TalkTools::of(&session);
+        let router = Arc::new(schema::talk_router(matches!(chat, Chat::Also(_)), tools));
+        Ok(KartaroMcp { chat: Some(Talk { chat, tools, router }), ..self })
     }
 
-    fn router(&self) -> &'static ToolRouter<KartaroMcp> {
-        match self.chat {
-            None => &schema::ROUTER,
-            Some(Chat::Only(_)) => &schema::CHAT,
-            Some(Chat::Also(_)) => &schema::ALL,
-        }
+    fn router(&self) -> &ToolRouter<KartaroMcp> {
+        self.chat.as_ref().map_or(&schema::ROUTER, |talk| &talk.router)
     }
 
     fn chat_id(&self) -> Result<i64, String> {
-        match self.chat {
+        match self.chat.as_ref().map(|talk| talk.chat) {
             Some(Chat::Only(id) | Chat::Also(id)) => Ok(id),
             None => Err("error: this server has no conversation".into()),
         }
@@ -544,7 +554,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Send the draft of a plan. Only when Kartaro started you to plan. It creates no task: the human changes and approves the draft. A new call replaces the whole draft.",
+        description = "Send the draft of a plan, or a new draft after a request for changes. It needs the plan number from your prompt or from start_plan. It creates no task: the human changes and approves the draft. A new call replaces the whole draft.",
         output_schema = schema_for_output::<PlanSent>()
     )]
     async fn propose_plan(
@@ -651,6 +661,29 @@ impl KartaroMcp {
     }
 }
 
+/// The tool of a conversation of a project (P-105). It is the only way for an agent to open a plan.
+#[tool_router(router = plan_router, vis = "pub(crate)")]
+impl KartaroMcp {
+    #[tool(
+        description = "Open a plan in Kartaro from this conversation. Only when the human asks for a plan or for a set of tasks in Kartaro. It is not your own plan mode, and create_task does not replace it. The reply has the plan number and the instructions: follow them, then send the draft with propose_plan. To change a draft, call propose_plan, not this tool.",
+        output_schema = schema_for_output::<PlanStarted>()
+    )]
+    async fn start_plan(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<StartPlanArgs>,
+    ) -> ToolResult<PlanStarted> {
+        let (actor, chat) = (Actor::Agent(agent_name(&peer)?), self.chat_id()?);
+        self.with(|svc| {
+            let plan = svc.start_chat_plan(&actor, chat, &args.goal)?;
+            // Some clients show only the structured content, so the note is a part of the instructions.
+            let instructions = format!("{}\n\n{NO_PROPOSE_PLAN}", svc.plan_instructions(&plan)?);
+            let text = format::plan_started(plan.id, &instructions);
+            Ok(Reply::new(text, PlanStarted { plan: plan.id, goal: plan.goal, instructions }))
+        })
+    }
+}
+
 /// Sends `focus` on the GUI socket `path` and reads the reply line (G-47).
 /// `None` when the GUI is closed, the socket is absent or no card dialog is open.
 fn gui_focus_at(path: &std::path::Path) -> Option<String> {
@@ -663,11 +696,24 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
 /// What the client tells the model about the server.
 const INSTRUCTIONS: &str = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.";
 const CHAT_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When you need an answer from them to continue, call ask_in_chat, and do not end your turn with a question.";
+/// The agent gets `propose_plan` from the MCP server in its own settings.
+const NO_PROPOSE_PLAN: &str =
+    "If you have no propose_plan tool, ask the human to connect Kartaro in Settings → Agents.";
+const PLAN_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When they ask for a plan or for a set of tasks in Kartaro, call start_plan first. It gives the number for propose_plan.";
 
 #[tool_handler(router = self.router())]
 impl rmcp::ServerHandler for KartaroMcp {
     fn get_info(&self) -> ServerConfig {
-        let text = if matches!(self.chat, Some(Chat::Only(_))) { CHAT_INSTRUCTIONS } else { INSTRUCTIONS };
+        let mut parts = Vec::new();
+        if !matches!(&self.chat, Some(Talk { chat: Chat::Only(_), .. })) {
+            parts.push(INSTRUCTIONS);
+        } else if self.chat.as_ref().is_some_and(|t| t.tools.questions) {
+            parts.push(CHAT_INSTRUCTIONS);
+        }
+        if self.chat.as_ref().is_some_and(|t| t.tools.plan) {
+            parts.push(PLAN_INSTRUCTIONS);
+        }
+        let text = parts.join(" ");
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("kartaro", env!("CARGO_PKG_VERSION")))
             .with_instructions(text)
@@ -721,7 +767,7 @@ fn call_target(args: Option<&JsonObject>) -> (String, String) {
 /// Runs the MCP server on stdin/stdout until the client closes it.
 pub fn serve_stdio(db_path: PathBuf, chat: Option<Chat>) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
-    let server = KartaroMcp::new(db_path, cwd)?.with_chat(chat);
+    let server = KartaroMcp::new(db_path, cwd)?.with_chat(chat)?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let result = rt.block_on(async move {
         let running = server.serve(rmcp::transport::stdio()).await?;
