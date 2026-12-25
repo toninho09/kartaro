@@ -186,7 +186,10 @@ impl Render for AnswerForm {
                         .on_click(on_click)
                         .into_any_element()
                 } else {
+                    // The label of a `Radio` is as wide as the full row, and starts after the circle.
+                    // This padding is the circle and the gap, thus a long label stays in the tile.
                     Radio::new(id)
+                        .pr(gpui::rems(1.5))
                         .label(o.label.clone())
                         .checked(checked)
                         .children(description)
@@ -365,6 +368,8 @@ pub(super) fn question_title(
 fn pill(label: String, chosen: bool, cx: &App) -> impl IntoElement + use<> {
     let t = cx.theme();
     h_flex()
+        .min_w_0()
+        .max_w_full()
         .gap_1()
         .px_2()
         .py_0p5()
@@ -373,5 +378,5 @@ fn pill(label: String, chosen: bool, cx: &App) -> impl IntoElement + use<> {
         .border_1()
         .when(chosen, |d| d.border_color(t.primary).text_color(t.primary).child(Icon::new(IconName::Check).xsmall()))
         .when(!chosen, |d| d.border_color(t.border).text_color(t.muted_foreground))
-        .child(label)
+        .child(div().min_w_0().child(label))
 }
