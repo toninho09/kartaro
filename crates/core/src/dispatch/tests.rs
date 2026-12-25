@@ -298,6 +298,8 @@ fn the_reserve_agent_does_the_work_of_a_schedule() {
     // A CLI with a command of the user counts as installed, also on a computer with no Codex.
     let command = crate::config::AgentCommands { headless: "codex exec {prompt}".into(), ..Default::default() };
     config.agent_commands.insert("codex".into(), command);
+    // The choice of the user shows Codex, also on a computer where it is not connected (G-156).
+    config.shown_agents = vec!["codex".into()];
     crate::config::save(&dir, &config).unwrap();
     let action = crate::ScheduleAction::Agent {
         choice: AgentChoice::of("agy"),
