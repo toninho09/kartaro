@@ -577,9 +577,16 @@ impl KartaroMcp {
         // The check of the project runs before the lock (P-29). A failure does not move the card.
         if let Some((command, timeout)) = self.with(|svc| svc.check_for(&actor, &args.id, &up))? {
             let dir = self.cwd.clone();
-            let outcome = tokio::task::spawn_blocking(move || check::run(&dir, &command, timeout))
-                .await
-                .map_err(|e| format!("error: {e}"))?;
+            // The check runs code of the agent, so it has the sandbox of the project (A-41).
+            let data = self.db_path.parent().unwrap_or(Path::new("")).to_path_buf();
+            let sandbox = self.with(|svc| svc.project_sandbox(&svc.task_detail(&args.id)?.task.project))?;
+            let outcome = tokio::task::spawn_blocking(move || {
+                let sandbox = sandbox.map(|s| s.policy(&dir, "", &data, None)).transpose().map_err(err)?;
+                let run = check::run_with(&dir, &command, &[], sandbox.as_ref(), timeout, || false);
+                run.ok_or_else(|| "error: the check stopped".to_string())
+            })
+            .await
+            .map_err(|e| format!("error: {e}"))??;
             if !outcome.passed {
                 self.with(|svc| svc.record_check_failure(&actor, &args.id, &outcome))?;
                 return Err(format!("error: {}", outcome.report()));

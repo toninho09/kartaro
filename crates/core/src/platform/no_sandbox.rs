@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::process::Command;
 
 use crate::sandbox::Policy;
 
@@ -21,4 +22,9 @@ pub fn sandbox_ready() -> Result<(), String> {
 /// Never runs `command` without the sandbox.
 pub fn sandbox_exec(_policy: &Policy, _command: &[OsString]) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, NOT_AVAILABLE)
+}
+
+/// Always an error, like `sandbox_exec`.
+pub(crate) fn sandbox_command(policy: &Policy, command: &[OsString]) -> io::Result<Command> {
+    Err(sandbox_exec(policy, command))
 }

@@ -45,8 +45,14 @@ fn ready(bwrap: &str) -> Result<(), String> {
 /// Replaces this process with `command` in the sandbox of `policy`. The standard streams, the terminal, the
 /// process group and the exit code stay. It returns only when the shell that starts `bwrap` cannot start.
 pub fn sandbox_exec(policy: &Policy, command: &[OsString]) -> io::Error {
+    sandbox_command(policy, command).map_or_else(|e| e, |mut sandbox| sandbox.exec())
+}
+
+/// The program that runs `command` in the sandbox of `policy`.
+pub(crate) fn sandbox_command(policy: &Policy, command: &[OsString]) -> io::Result<Command> {
     let mut shell = Command::new("/bin/sh");
-    shell.args(["-c", IGNORE, "sh"]).args(arguments(policy)).arg("--").args(RESTORE).args(command).exec()
+    shell.args(["-c", IGNORE, "sh"]).args(arguments(policy)).arg("--").args(RESTORE).args(command);
+    Ok(shell)
 }
 
 /// The order is important: a later mount covers an earlier one.

@@ -208,6 +208,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-38 | 2026-12-25 | Accepted | The sandbox choice of a project is JSON in `projects.sandbox`; only a human changes it. |
 | A-39 | 2026-12-25 | Accepted | `Service::sandbox_policy` gives the sandbox of each start; only the command of the agent is in it. |
 | A-40 | 2026-12-25 | Accepted | The Linux sandbox ignores HUP, INT and TERM in `bwrap`, so a stop reaches the agent. |
+| A-41 | 2026-12-25 | Accepted | The check and the setup run in the sandbox of the project. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

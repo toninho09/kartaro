@@ -313,11 +313,12 @@ impl KartaroApp {
         if let Err(e) = can_merge(&self.svc, of, &reference) {
             return self.error(e.to_string(), cx);
         }
-        let setup = self.svc.setup_for(&form.project);
-        let (setup, (command, passed)) = match setup.and_then(|s| Ok((s, checks_of(&self.svc, of, &reference)?))) {
-            Ok(found) => found,
-            Err(e) => return self.error(e.to_string(), cx),
-        };
+        let setup = self.svc.setup_for(&form.project).and_then(|s| Ok((s, self.svc.project_sandbox(&form.project)?)));
+        let ((setup, sandbox), (command, passed)) =
+            match setup.and_then(|s| Ok((s, checks_of(&self.svc, of, &reference)?))) {
+                Ok(found) => found,
+                Err(e) => return self.error(e.to_string(), cx),
+            };
         form.checks = command.is_some();
         form.busy = true;
         self.git_work += 1;
@@ -336,6 +337,7 @@ impl KartaroApp {
             message: form.message.read(cx).value().to_string(),
             check: command,
             setup,
+            sandbox,
             passed,
             force,
         };

@@ -14,7 +14,7 @@ use crate::check::{self, CheckOutcome};
 use crate::journal::{self, OrLog};
 use crate::merge::{self, MergeCheck, MergeKind, Merged};
 use crate::repo::run as git;
-use crate::{CardBranch, CheckCommand, Error, worktree};
+use crate::{CardBranch, CheckCommand, Error, ProjectSandbox, worktree};
 
 /// How many times a target that moves during the check starts the check again.
 const TRIES: usize = 3;
@@ -36,6 +36,8 @@ pub struct Request {
     pub check: Option<CheckCommand>,
     /// The setup command (P-64). It runs only in a temporary folder.
     pub setup: Option<CheckCommand>,
+    /// The sandbox of the project, for the check and the setup (A-41).
+    pub sandbox: Option<ProjectSandbox>,
     /// The check passed for this commit when the card went to review.
     pub passed: Option<String>,
     /// "Merge anyway": the check failed and the human merges all the same.
@@ -187,13 +189,15 @@ impl Lock {
             if branch.is_empty()
                 && let Some(setup) = &r.setup
             {
-                match worktree::set_up(&r.repo, &dir, setup, stop)? {
+                let sandbox = r.sandbox.as_ref().map(|s| s.policy(&dir, "", &r.home, Some(&r.repo))).transpose()?;
+                match worktree::set_up(&r.repo, &dir, setup, sandbox.as_ref(), stop)? {
                     None => return Ok(None),
                     Some(o) if !o.passed => return Err(Error::Invalid(o.report())),
                     Some(_) => {}
                 }
             }
-            Ok(check::run_until(&dir, command, limit, stop))
+            let sandbox = r.sandbox.as_ref().map(|s| s.policy(&dir, "", &r.home, None)).transpose()?;
+            Ok(check::run_with(&dir, command, &[], sandbox.as_ref(), limit, stop))
         });
         let restored = restore(&r.repo, &dir, branch, commit);
         if restored.is_ok() {

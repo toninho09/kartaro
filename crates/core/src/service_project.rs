@@ -93,6 +93,40 @@ pub(super) fn is_linked(conn: &Connection, project_id: i64) -> Result<bool, Erro
         .query_row("SELECT EXISTS (SELECT 1 FROM project_repos WHERE project_id = ?1)", [project_id], |r| r.get(0))?)
 }
 
+/// The sandbox of a project with the option on.
+#[derive(Debug, Clone)]
+pub struct ProjectSandbox {
+    project: String,
+    settings: SandboxSettings,
+}
+
+impl ProjectSandbox {
+    /// The policy of a process of the CLI `agent` in `run_dir`, with the data folder `data`. `agent` is
+    /// empty for a command of the project (A-41). The process cannot write in `keep`: no extra folder of
+    /// the human opens it.
+    pub fn policy(&self, run_dir: &Path, agent: &str, data: &Path, keep: Option<&Path>) -> Result<Policy, Error> {
+        let key = &self.project;
+        let cannot = |why: String| Error::Invalid(format!("the sandbox of {key} is on, but it cannot start: {why}"));
+        platform::sandbox_ready().map_err(cannot)?;
+        let home = user_home().ok_or_else(|| cannot("HOME is not set".into()))?;
+        let full = |list: &[String]| list.iter().map(|p| full_path(p, &home)).collect::<Vec<_>>();
+        let real = |path: &Path| platform::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+        // An extra folder cannot open the data folder again.
+        let (hidden_data, keep) = (real(data), keep.map(real));
+        let mut writable = full(&self.settings.writable);
+        writable.retain(|p| {
+            let p = real(p);
+            !p.starts_with(&hidden_data) && !keep.as_ref().is_some_and(|k| p.starts_with(k) || k.starts_with(&p))
+        });
+        sandbox::policy(run_dir, agent, &writable, &full(&self.settings.hidden), &self.settings.allowed)
+            .and_then(|mut policy| {
+                policy.hide_data(data)?;
+                Ok(Policy { project: key.clone(), ..policy })
+            })
+            .map_err(|e| cannot(e.to_string()))
+    }
+}
+
 impl Service {
     pub fn list_projects(&self) -> Result<Vec<Project>, Error> {
         list_projects(&self.conn, false)
@@ -275,25 +309,13 @@ impl Service {
     /// change applies only to the next one. An error means: do not start the agent. `data` is the data
     /// folder of Kartaro, which the sandbox hides (M-43).
     pub fn sandbox_policy(&self, key: &str, run_dir: &Path, agent: &str, data: &Path) -> Result<Option<Policy>, Error> {
-        let settings = self.project(key)?.sandbox;
-        if !settings.on {
-            return Ok(None);
-        }
-        let cannot = |why: String| Error::Invalid(format!("the sandbox of {key} is on, but it cannot start: {why}"));
-        platform::sandbox_ready().map_err(cannot)?;
-        let home = user_home().ok_or_else(|| cannot("HOME is not set".into()))?;
-        let full = |list: &[String]| list.iter().map(|p| full_path(p, &home)).collect::<Vec<_>>();
-        // An extra folder cannot open the data folder again.
-        let hidden_data = platform::real_path(data).unwrap_or_else(|_| data.to_path_buf());
-        let mut writable = full(&settings.writable);
-        writable.retain(|p| !platform::real_path(p).is_ok_and(|p| p.starts_with(&hidden_data)));
-        let project = self.project(key)?.key;
-        sandbox::policy(run_dir, agent, &writable, &full(&settings.hidden), &settings.allowed)
-            .and_then(|mut policy| {
-                policy.hide_data(data)?;
-                Ok(Some(Policy { project, ..policy }))
-            })
-            .map_err(|e| cannot(e.to_string()))
+        self.project_sandbox(key)?.map(|sandbox| sandbox.policy(run_dir, agent, data, None)).transpose()
+    }
+
+    /// The sandbox choice of a project, to make the policy of a folder later. `None`: the option is off.
+    pub fn project_sandbox(&self, key: &str) -> Result<Option<ProjectSandbox>, Error> {
+        let project = self.project(key)?;
+        Ok(project.sandbox.on.then_some(ProjectSandbox { project: project.key, settings: project.sandbox }))
     }
 
     /// Changes the sandbox choice and the path lists of a project, and returns the new values. Only a

@@ -1521,3 +1521,38 @@ async fn each_conversation_has_one_tool_for_each_operation() {
     own.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_check_of_a_move_to_review_runs_in_the_sandbox() {
+    if kartaro_core::platform::sandbox_ready().is_err() {
+        return;
+    }
+    // Not in `/tmp`: the sandbox has its own.
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("mcp-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for folder in ["home", "work"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let db = root.join("home/kartaro.db");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let change = kartaro_core::SandboxChange { on: Some(true), ..Default::default() };
+    svc.set_sandbox(&Actor::Human, "api", &change).unwrap();
+    let out = root.join("out");
+    let check = format!("if echo x > '{}'; then echo escaped; exit 1; fi; echo built > built", out.display());
+    svc.set_check(&Actor::Human, "api", &check, 30).unwrap();
+
+    let server = KartaroMcp::new(db, root.join("work")).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let client =
+        ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1")).serve(b).await.unwrap();
+    let (e, text) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e, "{text}");
+    let (e, text) = call(&client, "update_task", json!({"id": "api#1", "status": "review"})).await;
+    assert!(!e, "{text}");
+    assert!(!out.exists() && root.join("work/built").exists());
+    std::fs::remove_dir_all(&root).unwrap();
+}

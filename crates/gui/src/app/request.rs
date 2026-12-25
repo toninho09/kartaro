@@ -230,11 +230,11 @@ impl KartaroApp {
     fn send_request(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.request_form.as_mut().filter(|f| !f.busy) else { return };
         let (of, reference) = (form.of, form.reference.clone());
-        let found = self
-            .svc
-            .can_request(of)
-            .and_then(|start| Ok((start, self.svc.check_for_request(of)?, self.svc.setup_for(&form.project)?)));
-        let (start, (check, passed), setup) = match found {
+        let found = self.svc.can_request(of).and_then(|start| {
+            let setup = (self.svc.setup_for(&form.project)?, self.svc.project_sandbox(&form.project)?);
+            Ok((start, self.svc.check_for_request(of)?, setup))
+        });
+        let (start, (check, passed), (setup, sandbox)) = match found {
             Ok(found) => found,
             Err(e) => return self.error(e.to_string(), cx),
         };
@@ -260,6 +260,7 @@ impl KartaroApp {
             message: new.title.clone(),
             check,
             setup,
+            sandbox,
             passed,
             force,
         };

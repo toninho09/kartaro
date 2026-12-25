@@ -274,3 +274,11 @@
 - **Decision**: `bwrap` starts from a shell that ignores HUP, INT and TERM. In the sandbox, `env --default-signal` sets them back for the command. `bwrap` runs without `--die-with-parent`: the script of the agent ends at once on a stop, and this option would then kill all in the sandbox. The human decided to solve this before the agents use the sandbox.
 - **Reason**: A `bwrap` that ends on TERM kills all in the sandbox at once, so the agent CLI cannot save its state. The shell and `env` need no new dependency.
 - **Consequence**: The Linux sandbox needs GNU `env` 8.31 or later. `sandbox_ready` checks it, and the agent does not start without it.
+
+## A-41: The check and the setup run in the sandbox of the project
+
+- **Date**: 2026-12-25
+- **Status**: Accepted
+- **Decision**: With the sandbox on, `check::run_with` runs the check and setup commands in a sandbox. The policy is the one of an agent with no CLI state folders and no MCP socket. `merge_check::Request` carries the choice of the project (`ProjectSandbox`), because the merge chooses the folder later. Kartaro replaces the setup mark in the git folder and does not follow a link there.
+- **Reason**: These commands run code that the agent wrote. Outside the sandbox, a test can do all that the sandbox refuses to the agent.
+- **Consequence**: A check that writes out of its folder, the caches and the extra folders fails. The human adds the folder to the project.

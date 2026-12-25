@@ -34,6 +34,11 @@ pub fn sandbox_ready() -> Result<(), String> {
 /// Replaces this process with `command` in the sandbox of `policy`. The standard streams, the terminal, the
 /// process group and the exit code stay. It returns only when the sandbox cannot start.
 pub fn sandbox_exec(policy: &Policy, command: &[OsString]) -> io::Error {
+    sandbox_command(policy, command).map_or_else(|e| e, |mut sandbox| sandbox.exec())
+}
+
+/// The program that runs `command` in the sandbox of `policy`.
+pub(crate) fn sandbox_command(policy: &Policy, command: &[OsString]) -> io::Result<Command> {
     // `/tmp` and `TMPDIR` go through links to `/private`.
     let temp: Vec<PathBuf> =
         [Some("/tmp".into()), env_path("TMPDIR")].into_iter().flatten().filter_map(|p| real_path(&p).ok()).collect();
@@ -47,8 +52,8 @@ pub fn sandbox_exec(policy: &Policy, command: &[OsString]) -> io::Error {
             if let Some(socket) = &policy.socket {
                 sandbox.env("KARTARO_MCP_SOCKET", socket);
             }
-            sandbox.exec()
+            Ok(sandbox)
         }
-        Err(why) => io::Error::new(io::ErrorKind::InvalidInput, why),
+        Err(why) => Err(io::Error::new(io::ErrorKind::InvalidInput, why)),
     }
 }

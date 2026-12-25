@@ -120,11 +120,10 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 ## 28. Sandbox of a project
 
 - A project has a sandbox choice, off by default (A-38). Only a human changes it and its path lists. No MCP tool changes them.
-- With the choice on, the sandbox is for each agent that Kartaro starts in the project: workflow, "Run agent", plans, schedules, conversations, reviewer and "Continue", in all the run modes (A-39). A terminal that the human opens as a shell, the check command and the setup command are not in it.
+- With the choice on, the sandbox is for each agent that Kartaro starts in the project: workflow, "Run agent", plans, schedules, conversations, reviewer and "Continue", in all the run modes (A-39). A terminal that the human opens as a shell is not in it. The check command and the setup command also run in a sandbox (rule 17).
 - Each start reads the choice. A change applies to the next start. An agent that runs does not change.
 - When the sandbox cannot start (for example no `bwrap`, or Windows), the agent does not start. The run fails with the reason, or the GUI shows it.
 - The agent cannot read or change the data folder of Kartaro, except the worktree of its run (M-43). It reads the attachments of the cards of its project through copies that the MCP server gives. The `kartaro` commands do not work in the sandbox: the agent uses the MCP tools.
-- The check command still runs outside the sandbox, on the code of the agent. Thus the sandbox does not yet protect against an agent that attacks.
 - The MCP server of an agent in the sandbox is limited to the project of the agent (M-42). Each read and write of another project fails with `this agent can only use the project <key>`. An agent with no sandbox and the other connections keep their access.
 - "Skip permissions" does not depend on the sandbox.
 - The human can add writable folders and hidden paths. A path is absolute or starts with `~`, and has no `..`.

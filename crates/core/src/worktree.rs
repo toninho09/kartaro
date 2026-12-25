@@ -1,11 +1,13 @@
 //! The git worktree of a card (P-33): a folder and a branch for each card, so that agents work at
 //! the same time in one repository.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::check::{self, CheckOutcome};
 use crate::merge::{branch_commit, has_changes, is_ancestor};
 use crate::repo::{git, run};
+use crate::sandbox::Policy;
 use crate::{CardMerge, CheckCommand, Error};
 
 /// The branch of a worktree, for example `kartaro/api-12`. `name` comes from `Service::card_worktree`.
@@ -91,6 +93,7 @@ pub(crate) fn set_up(
     repo: &Path,
     folder: &Path,
     (command, limit): &CheckCommand,
+    sandbox: Option<&Policy>,
     stop: impl Fn() -> bool,
 ) -> Result<Option<CheckOutcome>, Error> {
     let mark = run(folder, &["rev-parse", "--path-format=absolute", "--git-path", SETUP_MARK])?;
@@ -98,10 +101,14 @@ pub(crate) fn set_up(
     if std::fs::read_to_string(mark).is_ok_and(|done| done == *command) {
         return Ok(Some(CheckOutcome { name: "setup", passed: true, exit: Some(0), ..Default::default() }));
     }
-    let outcome = check::run_with(folder, command, &[("KARTARO_REPO", repo)], *limit, stop);
+    let outcome = check::run_with(folder, command, &[("KARTARO_REPO", repo)], sandbox, *limit, stop);
     let outcome = outcome.map(|o| CheckOutcome { name: "setup", ..o });
     if outcome.as_ref().is_some_and(|o| o.passed) {
-        std::fs::write(mark, command).map_err(|e| Error::Invalid(format!("cannot save the setup: {e}")))?;
+        // The command can write in the git folder. A link that it left at `mark` must not move this write.
+        let _ = std::fs::remove_file(mark);
+        let file = std::fs::File::options().write(true).create_new(true).open(mark);
+        file.and_then(|mut file| file.write_all(command.as_bytes()))
+            .map_err(|e| Error::Invalid(format!("cannot save the setup: {e}")))?;
     }
     Ok(outcome)
 }

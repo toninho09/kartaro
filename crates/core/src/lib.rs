@@ -42,6 +42,7 @@ pub use plan::{
     Draft, DraftItem, FinishedPlan, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState, PlanWait,
 };
 pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
+pub use service::ProjectSandbox;
 pub use service::{
     AcpRequest, AcpRequestKind, CardBranch, CardMerge, CardRequest, CardRevert, CheckCommand, Cleanup, Digest,
     DigestItem, ImportedIssue, IssueLink, LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE,

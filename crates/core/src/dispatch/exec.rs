@@ -68,7 +68,7 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
         Ok(r) => !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at,
         Err(e) => deleted(&e),
     };
-    let setup = set_up(svc, &run, || stopped(svc));
+    let setup = set_up(svc, home, &run, || stopped(svc));
     let setup = save_setup(svc, &run.reference, setup);
     // The setup does not use the time of the agent.
     let timer = WorkTimer::new(limit);
@@ -172,7 +172,7 @@ fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -
 
 /// Runs the setup command of the project in the worktree of the run (P-64). A run in the folder of the
 /// repository has no setup.
-fn set_up(svc: &Service, run: &Run, stop: impl Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
+fn set_up(svc: &Service, home: &Path, run: &Run, stop: impl Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
     let done = Ok(Some(CheckOutcome { passed: true, ..Default::default() }));
     let (Some(folder), Some(_)) = (&run.folder, &run.branch) else { return done };
     let Some(command) = svc.setup_for(&run.project)? else { return done };
@@ -181,7 +181,9 @@ fn set_up(svc: &Service, run: &Run, stop: impl Fn() -> bool) -> Result<Option<Ch
     if !run.in_background() {
         println!("kartaro: setup of the worktree: {}", command.0);
     }
-    worktree::set_up(&repo, Path::new(folder), &command, stop)
+    let folder = Path::new(folder);
+    let sandbox = svc.project_sandbox(&run.project)?.map(|s| s.policy(folder, "", home, Some(&repo))).transpose()?;
+    worktree::set_up(&repo, folder, &command, sandbox.as_ref(), stop)
 }
 
 /// Saves the output of a failed setup in the work log of the card. The error is the reason of the run.
