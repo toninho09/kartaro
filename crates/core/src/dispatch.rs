@@ -406,13 +406,17 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
 
 /// Starts `kartaro` with no terminal.
 fn spawn(exe: &Path, home: &Path, args: &[String]) -> std::io::Result<()> {
-    let mut command = Command::new(exe);
-    command.args(args).env("KARTARO_HOME", home);
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let mut child = platform::spawn_tree(&mut command)?;
+    let mut child = spawn_process(exe, home, args, Stdio::null())?;
     // Collect the exit status, so the process does not stay as a zombie.
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+fn spawn_process(exe: &Path, home: &Path, args: &[String], errors: Stdio) -> std::io::Result<Child> {
+    let mut command = Command::new(exe);
+    command.args(args).env("KARTARO_HOME", home);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(errors);
+    platform::spawn_tree(&mut command)
 }
 
 /// Saves the end of a conversation whose process ended, or its use until now.

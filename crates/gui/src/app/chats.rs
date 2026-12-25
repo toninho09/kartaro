@@ -158,7 +158,10 @@ impl KartaroApp {
             Ok(None) => return self.error("Link the repository folder first", cx),
             Err(e) => return self.error(e.to_string(), cx),
         };
-        let (home, exe) = (db::home_dir(), connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()));
+        let (home, exe) = match connect::kartaro_exe() {
+            Ok(exe) => (db::home_dir(), exe),
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         let svc = &mut self.svc;
         let started = dispatch::start_chat(svc, &home, &exe, &self.config, &project, &choice, &folder, context, &text);
         match started {
@@ -180,8 +183,8 @@ impl KartaroApp {
 
     /// Starts the agent of an ended conversation again. `false`: the text must stay in the field.
     pub(super) fn continue_chat(&mut self, id: i64, text: &str, cx: &mut Context<Self>) -> bool {
-        let (home, exe) = (db::home_dir(), connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()));
-        let started = dispatch::continue_chat(&mut self.svc, &home, &exe, &self.config, id, text);
+        let started = connect::kartaro_exe()
+            .and_then(|exe| dispatch::continue_chat(&mut self.svc, &db::home_dir(), &exe, &self.config, id, text));
         self.reload_chats();
         self.reload_talks(cx);
         cx.notify();

@@ -78,7 +78,10 @@ impl KartaroApp {
         }
         // The name of the run: the task reference, else the project key.
         let name = reference.unwrap_or(&project);
-        let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+        let exe = match connect::kartaro_exe() {
+            Ok(exe) => exe,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         // The defaults of the CLI (P-44).
         let choice = self.config.resolve(AgentChoice::of(bin), mode);
         let template = self.config.command_for(bin, mode);
@@ -168,7 +171,7 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) -> Result<Option<u64>, Error> {
         let choice = self.config.resolve(AgentChoice::of(bin), config::RunMode::Acp);
-        let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+        let exe = connect::kartaro_exe()?;
         let (home, owner) = (kartaro_core::db::home_dir(), SessionOwner::Task(task));
         let id = kartaro_core::dispatch::start_talk(
             &mut self.svc,
@@ -227,6 +230,7 @@ impl KartaroApp {
         let choice = self.config.resolve(AgentChoice::of(&s.agent), mode);
         let data = kartaro_core::db::home_dir();
         let sandbox = self.svc.sandbox_policy(&task.project, &s.folder, &s.agent, &data)?;
+        let exe = connect::kartaro_exe()?;
         let template = session::with_choice(&self.config.command_for(&s.agent, mode), &choice)?;
         let template = session::continue_task(&mut self.svc, &s, &template)?;
         let request = run::RunRequest {
@@ -237,7 +241,7 @@ impl KartaroApp {
             prompt: "",
             repo: &s.folder,
             runs: &kartaro_core::db::home_dir().join("runs"),
-            exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
+            exe: &exe,
             terminal: self.config.gui.terminal_app,
             session: Some(s.id),
             sandbox: sandbox.as_ref(),

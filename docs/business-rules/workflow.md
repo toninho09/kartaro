@@ -229,6 +229,7 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 - The first line of the first message is the title, with a maximum of 80 characters.
 - A project can have more than one open conversation at the same time.
 - The process stays open until the human ends the conversation. It does not need the board.
+- When the process of a conversation fails, the conversation shows the error (P-107). The state of the conversation can stay "Working" for 30 seconds more.
 - A message to an ended conversation starts the agent again, with the same conversation, model and effort.
 - The agent can start a plan when the human asks (P-105, [code.md](code.md#21-plan-with-an-agent)). It gets `start_plan` in the server `kartaro-chat`, or in its own server for Pi. Command Code can ask for the permission to call it. Kartaro permits it for Claude Code.
 - The conversation stays until the human deletes it. Only the human can delete it, and only after its end. The text goes away and the cost stays.

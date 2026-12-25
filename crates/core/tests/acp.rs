@@ -694,6 +694,20 @@ fn a_chat_that_cannot_start_leaves_no_conversation() {
     assert!(!b.svc.session(id).unwrap().running);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_chat_shows_the_error_of_a_process_that_failed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut b = Board::new("chat-failed");
+    let exe = b.dir.join("old-kartaro.sh");
+    std::fs::write(&exe, "#!/bin/sh\necho 'Error: the database is newer' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let choice = AgentChoice::of("fake");
+    let id = dispatch::start_chat(&mut b.svc, &b.dir, &exe, &b.config, "api", &choice, &b.dir, false, "hi").unwrap();
+    b.wait_text(id, "The process of the agent failed: the database is newer");
+    b.wait_text(id, r#""kind":"end""#);
+}
+
 #[test]
 fn the_human_deletes_a_chat_and_its_cost_stays() {
     let mut b = Board::new("chat-delete");

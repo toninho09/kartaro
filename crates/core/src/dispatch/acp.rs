@@ -145,10 +145,26 @@ pub fn start_talk(
     Ok(s.id)
 }
 
-/// Starts the process of the conversation `s`.
+/// Starts the process of the conversation `s`. When the process fails, the conversation shows its error (P-107).
 fn spawn_talk(svc: &mut Service, home: &Path, exe: &Path, s: &AgentSession) -> Result<(), Error> {
     let args = ["acp-exec".to_string(), s.id.to_string()];
-    spawn(exe, home, &args).map_err(start_error).or_else(|e| cancel_start(svc, s, e))
+    let log = runs_dir(home).join(format!("{}.log", stem_of(s)));
+    let before = exec::size(&log);
+    let started = platform::open_log(&log).and_then(|errors| super::spawn_process(exe, home, &args, errors.into()));
+    let mut child = match started {
+        Ok(child) => child,
+        Err(e) => return cancel_start(svc, s, start_error(e)),
+    };
+    let events = acp::events_path(home, s.id);
+    // The thread also collects the exit status, so the process does not stay as a zombie.
+    std::thread::spawn(move || {
+        let result = child.wait();
+        if result.as_ref().is_ok_and(|status| !status.success()) {
+            let output = exec::failed_output(&log, before, &result);
+            acp::write_failure(&events, &output).or_log("acp.failure");
+        }
+    });
+    Ok(())
 }
 
 /// Ends the conversation `s` whose process did not start.

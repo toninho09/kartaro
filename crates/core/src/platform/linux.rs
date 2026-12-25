@@ -1,12 +1,25 @@
 //! Linux: the terminal apps and the signal of a change (inotify).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use super::spawn_tree;
 use crate::Error;
 use crate::config::TerminalApp;
+
+/// The path of this program. After a new build or an update, Linux adds ` (deleted)` to the path of the old
+/// file. The new file is at the path without this text.
+pub fn current_exe() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(without_deleted)
+}
+
+fn without_deleted(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")) {
+        Some(path) if !exe.exists() => path.into(),
+        _ => exe,
+    }
+}
 
 /// The login shell when `SHELL` has no value.
 pub(super) const DEFAULT_SHELL: &str = "/bin/sh";
@@ -115,6 +128,16 @@ fn inotify(dir: &Path) -> rustix::io::Result<rustix::fd::OwnedFd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_with_a_new_file_keeps_its_path() {
+        assert_eq!(without_deleted("/no/such/kartaro (deleted)".into()), PathBuf::from("/no/such/kartaro"));
+        assert_eq!(without_deleted("/no/such/kartaro".into()), PathBuf::from("/no/such/kartaro"));
+        let real = std::env::temp_dir().join(format!("kartaro-{} (deleted)", std::process::id()));
+        std::fs::write(&real, "").unwrap();
+        assert_eq!(without_deleted(real.clone()), real);
+        std::fs::remove_file(real).unwrap();
+    }
 
     #[test]
     fn terminal_variable_comes_first() {

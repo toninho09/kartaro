@@ -103,9 +103,9 @@ impl KartaroApp {
         let repo = repo.ok_or("The repository folder does not exist.")?;
         let agent = &plan.choice.agent;
         let mode = RunMode::Kartaro;
+        let exe = connect::kartaro_exe().map_err(|e| e.to_string())?;
         if self.config.run_mode(&plan.choice, None) == RunMode::Acp {
             let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
-            let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
             let owner = SessionOwner::Plan(plan.id);
             let home = db::home_dir();
             let id = dispatch::start_talk(
@@ -138,7 +138,7 @@ impl KartaroApp {
             prompt: &text,
             repo: &repo,
             runs: &db::home_dir().join("runs"),
-            exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
+            exe: &exe,
             terminal: self.config.gui.terminal_app,
             session: None,
             sandbox: sandbox.as_ref(),

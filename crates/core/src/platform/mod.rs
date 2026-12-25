@@ -7,7 +7,7 @@
 //! - Shell: `shell_command`, `quote`, `script_text`, `script_path`, `new_script_path`, `script_program`, `login_shell_path`,
 //!   `shell_ready`, `use_shell`.
 //! - Files: `user_home`, `env_path`, `program_in`, `make_executable`, `make_private`, `real_path`, `root_dir`, `random_bytes`,
-//!   `open_log`.
+//!   `open_log`, `current_exe`.
 //! - `ipc`: the connection to the GUI.
 //! - Sandbox: `sandbox_ready`, `sandbox_exec`. Linux and macOS have one.
 //! - Desktop: `open_terminal`, `TERMINAL_APPS`, `OPTIONAL_PROGRAMS`.

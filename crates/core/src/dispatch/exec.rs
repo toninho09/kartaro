@@ -216,7 +216,7 @@ const ERROR_BYTES: u64 = 64 * 1024;
 
 /// The end of the text that a failed agent wrote after the first `before` bytes of its log. An older
 /// start of the run can have an old error. Empty when the agent ended well: its answer can also have such a text.
-fn failed_output(log: &Path, before: u64, result: &std::io::Result<ExitStatus>) -> String {
+pub(super) fn failed_output(log: &Path, before: u64, result: &std::io::Result<ExitStatus>) -> String {
     if !matches!(result, Ok(status) if !status.success()) {
         return String::new();
     }

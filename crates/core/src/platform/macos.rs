@@ -7,6 +7,9 @@ use std::time::Duration;
 use crate::Error;
 use crate::config::TerminalApp;
 
+/// The path of this program.
+pub use std::env::current_exe;
+
 /// The login shell when `SHELL` has no value.
 pub(super) const DEFAULT_SHELL: &str = "/bin/zsh";
 

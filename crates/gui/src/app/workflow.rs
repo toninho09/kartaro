@@ -59,7 +59,7 @@ struct StepResult {
 
 impl Worker {
     fn new() -> Result<Self, Error> {
-        let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+        let exe = connect::kartaro_exe()?;
         let svc = Service::open(&db::default_db_path())?;
         Ok(Self {
             svc,

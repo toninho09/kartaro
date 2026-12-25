@@ -33,6 +33,16 @@ pub fn events_path(home: &Path, session: i64) -> PathBuf {
     crate::dispatch::runs_dir(home).join(format!("acp-{session}.jsonl"))
 }
 
+/// Writes the error of a process that failed in the events, so the conversation shows it. `output` is its
+/// error output: the last line has the cause.
+pub(crate) fn write_failure(events: &Path, output: &str) -> std::io::Result<()> {
+    let line = output.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("no error text");
+    let text = format!("The process of the agent failed: {}", line.trim_start_matches("Error: "));
+    let at = crate::now();
+    let lines = format!("{}\n{}\n", json!({"kind": "error", "text": text, "at": at}), json!({"kind": "end", "at": at}));
+    platform::open_log(events)?.write_all(lines.as_bytes())
+}
+
 /// The end of the first message to an agent with the tools in its own settings. It can have another question
 /// tool, which fails in a conversation. The conversation does not show this text.
 const ASK_HINT: &str = "To ask the human a question in this conversation, use only the Kartaro tool `ask_in_chat`. \

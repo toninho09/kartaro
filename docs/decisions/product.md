@@ -702,3 +702,10 @@
 - **Decision**: In the dialog "New project", the user can start the repository of a folder with no git or no commits. Kartaro never runs `git init` or a commit without a click. For a folder with files, the user sees the list and confirms it. A folder with no files gets an empty commit with no confirmation. A git error shows in the dialog, and the user can make the project without git. The home, the root of a disk and a folder with another repository in it are refused. Suspect files get an alert that does not stop the commit. Kartaro makes no `.gitignore`, changes no git config, adds no remote and does not push.
 - **Reason**: Request of the human (2026-12-25). Worktrees need a repository with a commit.
 - **Consequence**: The core has the rules (business rules, 27). CLI, MCP, Settings and `kartaro doctor` do not change.
+
+## P-107 — A conversation shows why its process failed
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: Kartaro writes the last error line of a failed `acp-exec` in the events of the conversation. The board starts only its own program: the file at the path of the running program, also after a new build. When the file does not exist, the start fails with an error. Kartaro does not use the `kartaro` of the PATH in its place.
+- **Reason**: The human asked for it (2026-12-25). A new build replaced the file of the open board. The board then started an older `kartaro` from the PATH, which could not open the database, and the conversation ended with no text.
+- **Consequence**: The program at the path can be newer than the open board. It can migrate the database.
