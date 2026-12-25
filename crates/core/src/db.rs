@@ -4,6 +4,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};
 
 use crate::Error;
+use crate::journal::OrLog;
 
 /// Each entry is one migration. The index + 1 is the `user_version` after it runs.
 /// Append new migrations. Do not edit old ones.
@@ -664,6 +665,8 @@ ALTER TABLE merges ADD COLUMN on_server INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX runs_stopping ON runs(task_id) WHERE stopping = 1;
 "#,
+    // 56: a stopped agent of a schedule keeps its slot until its process ends (P-101).
+    "ALTER TABLE schedule_runs ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The version of the schema that this program writes.
@@ -701,6 +704,10 @@ pub fn gui_socket_path() -> PathBuf {
 pub fn open(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::Invalid(format!("cannot create {}: {e}", dir.display())))?;
+        // Only the data folder: `path` can be in a folder that the user shares.
+        if dir == home_dir() {
+            crate::platform::make_private(dir).or_log("home.private");
+        }
     }
     let mut conn = Connection::open(path)?;
     configure(&conn)?;

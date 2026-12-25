@@ -388,6 +388,7 @@ impl KartaroApp {
             terminal_rename: None,
             terminal_name_input,
             quit_asked: std::rc::Weak::new(),
+            leaving: false,
             terminal_tasks: HashMap::new(),
             _subs: subs,
         };

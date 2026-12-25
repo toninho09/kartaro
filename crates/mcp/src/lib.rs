@@ -691,7 +691,12 @@ impl rmcp::ServerHandler for KartaroMcp {
             Err(e) => Some(e.to_string()),
         };
         match failure {
-            Some(e) => journal::warn(&tool, &target.0, format!("{agent}{}: {e}", target.1)),
+            // The other lines can be the output of a check command. They are not for the log.
+            Some(e) => journal::warn(
+                &tool,
+                &target.0,
+                format!("{agent}{}: {}", target.1, e.lines().next().unwrap_or_default()),
+            ),
             None => {
                 journal::debug(&tool, &target.0, format!("{agent}{} ({} ms)", target.1, start.elapsed().as_millis()))
             }

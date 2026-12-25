@@ -433,14 +433,13 @@ impl KartaroApp {
         .detach();
     }
 
-    /// cmd-q and "Quit Kartaro": with running terminals, ask first (G-87).
-    pub(crate) fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.in_main(cx, |app, window, cx| app.request_quit(window, cx)) {
-            return;
-        }
-        if self.running_terminals(cx) == 0 {
-            return cx.quit();
-        }
+    /// `true` when a terminal runs (G-87) or a text is not saved (G-171).
+    pub(super) fn asks_before_quit(&self, cx: &gpui::App) -> bool {
+        self.running_terminals(cx) > 0 || self.any_unsaved_text(cx)
+    }
+
+    /// The question of `windows::quit`.
+    pub(super) fn ask_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_terminal_confirm(TerminalConfirm::Quit, window, cx);
     }
 
@@ -458,10 +457,16 @@ impl KartaroApp {
         }
         let (heading, note, button) = match action {
             TerminalConfirm::Quit => {
-                let n = self.running_terminals(cx);
-                let count =
-                    if n == 1 { "1 terminal is running".to_string() } else { format!("{n} terminals are running") };
-                ("Quit Kartaro?", format!("{count}. Their processes stop."), "Quit")
+                let mut notes = Vec::new();
+                match self.running_terminals(cx) {
+                    0 => {}
+                    1 => notes.push("1 terminal is running. Its process stops.".to_string()),
+                    n => notes.push(format!("{n} terminals are running. Their processes stop.")),
+                }
+                if self.any_unsaved_text(cx) {
+                    notes.push("Kartaro has text that is not saved.".into());
+                }
+                ("Quit Kartaro?", notes.join(" "), "Quit")
             }
             TerminalConfirm::Close(_) => {
                 ("Close the terminal?", "Its process is running. The process stops.".to_string(), "Close")

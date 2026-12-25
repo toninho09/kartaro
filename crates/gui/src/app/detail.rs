@@ -640,7 +640,7 @@ impl KartaroApp {
     }
 
     /// `true` when a field that "Save" writes differs from the value it was loaded with.
-    fn fields_edited(&self, cx: &Context<Self>) -> bool {
+    fn fields_edited(&self, cx: &gpui::App) -> bool {
         self.detail_baseline.as_ref().is_some_and(|base| {
             base.title.as_str() != &*self.title_input.read(cx).value()
                 || base.parent.as_str() != self.parent_input.read(cx).value().trim()
@@ -653,7 +653,7 @@ impl KartaroApp {
 
     /// `true` when a field of the open dialog differs from the value it was loaded with.
     /// The text of a reply, of a line note, of a new step, of a comment in edit or of an answer form also counts.
-    pub(super) fn has_unsaved_changes(&self, cx: &Context<Self>) -> bool {
+    pub(super) fn has_unsaved_changes(&self, cx: &gpui::App) -> bool {
         let reply = !self.reply.read(cx).value().trim().is_empty();
         // The edit box keeps its text after a cancel, so only a comment in edit counts.
         let comment = self.editing_comment.is_some() && !self.comment_edit.read(cx).value().trim().is_empty();
@@ -674,6 +674,7 @@ impl KartaroApp {
             || self.merge_has_changes(cx)
             || self.request_has_changes(cx)
             || self.revert_has_changes(cx)
+            || self.settings_has_changes(cx)
     }
 
     /// Puts a change of another writer in the fields that the user did not edit. An edited field

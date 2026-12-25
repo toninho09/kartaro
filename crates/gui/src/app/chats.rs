@@ -42,6 +42,15 @@ struct ChatForm {
     context: bool,
 }
 
+impl KartaroApp {
+    /// `true` when a message to an agent is not sent.
+    pub(super) fn has_message_text(&self, cx: &gpui::App) -> bool {
+        let new = self.chats.form.iter().chain(&self.chats.drafts).map(|f| &f.input);
+        new.chain(self.talks.iter().filter_map(|t| t.read(cx).message_input()))
+            .any(|input| !input.read(cx).value().trim().is_empty())
+    }
+}
+
 /// The state of a conversation of a project. It has the icon of a message, not of a terminal.
 pub(super) fn chat_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gpui::App) -> AnyElement {
     let muted = cx.theme().muted_foreground;

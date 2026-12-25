@@ -192,6 +192,11 @@ impl Conversation {
         matches!(self.session.owner, SessionOwner::Chat(_))
     }
 
+    /// The field of the next message.
+    pub(super) fn message_input(&self) -> Option<&Entity<TextareaState>> {
+        self.input.as_ref()
+    }
+
     fn focus(&mut self, cx: &mut Context<Self>) {
         self.focus_input = true;
         cx.notify();

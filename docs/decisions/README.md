@@ -116,6 +116,12 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-96 | 2026-12-24 | Accepted | A delete stops the agent of the card. |
 | P-97 | 2026-12-24 | Accepted | A stopped agent keeps its slot until it ends. |
 | P-98 | 2026-12-24 | Accepted | Only the owner and the reviewer add a subtask to a card. |
+| P-99 | 2026-12-24 | Accepted | An answered run keeps its slot in a shared folder. |
+| P-100 | 2026-12-24 | Accepted | A new card does not start on the old work of another card. |
+| P-101 | 2026-12-25 | Accepted | A stopped agent of a schedule keeps its slot until it ends. |
+| P-102 | 2026-12-25 | Accepted | A merge on the server without the last local commits tells it. |
+| P-103 | 2026-12-25 | Accepted | The merge of the request of a plan closes its cards "Fix …". |
+| P-104 | 2026-12-25 | Accepted | The workflow waits for the open terminal of the author. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -187,6 +193,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-30 | 2026-12-22 | Accepted | An error of one part of the dispatcher does not stop the other parts. |
 | A-31 | 2026-12-22 | Accepted | The large source files are in smaller modules. |
 | A-32 | 2026-12-24 | Accepted | Kartaro protects the files of the user from the git config and from its own processes. |
+| A-33 | 2026-12-25 | Accepted | Only the user can open the data folder. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -355,6 +362,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-168 | 2026-12-24 | Accepted | The dialogs do not lose a text. |
 | G-169 | 2026-12-24 | Accepted | A late answer tells the human. |
 | G-170 | 2026-12-24 | Accepted | The merge, pull request and revert dialogs ask before they drop a text. |
+| G-171 | 2026-12-25 | Accepted | A window, the app and Settings ask before they drop a text. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

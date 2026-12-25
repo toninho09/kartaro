@@ -476,6 +476,7 @@ impl KartaroApp {
         let (c, r) = self.cursor;
         let row = selected.and_then(|id| self.columns[c].iter().position(|t| t.id == id));
         self.cursor = (c, row.unwrap_or(r.min(self.columns[c].len().saturating_sub(1))));
+        self.show_cursor();
         if let Some(d) = &self.detail {
             match self.svc.task_detail(&d.task.reference) {
                 Ok(d) => self.detail = Some(Rc::new(d)),

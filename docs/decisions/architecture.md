@@ -216,3 +216,10 @@
 - **Decision**: The git commands that move a branch or remove a worktree do not use `merge.autostash` and `status.showUntrackedFiles` of the user, and they do not replace an ignored file. `kartaro run` and the processes of the agents read `config.toml` and never move it to `.bad`; only the GUI and the CLI commands that change it do that. A save keeps the symbolic link of `config.toml`.
 - **Reason**: Each case could lose work: conflict markers in a file of the user, an `.env` file with the content of the branch, a new file in a removed worktree, and agents that start with the default options after an error of typing.
 - **Consequence**: A merge that adds an ignored file of the user stops with the error of git. With an error in `config.toml`, `kartaro run` starts no agent.
+
+## A-33 — Only the user can open the data folder
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: Kartaro sets the mode of the data folder to 0700 at the open of the database.
+- **Reason**: The conversations, the logs and the attachments can have secrets.
+- **Consequence**: Only the folder of `KARTARO_HOME` or `~/.kartaro` changes. On Windows, the profile folder is already private. The human can change this decision later.

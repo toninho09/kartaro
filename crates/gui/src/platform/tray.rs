@@ -145,7 +145,7 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
     if cmd == MenuCmd::Quit {
         // The question about running terminals is in the board window (G-87).
         show(cx);
-        return quit_main(cx);
+        return windows::quit(cx);
     }
     show(cx);
     close_popup(cx);
@@ -166,7 +166,7 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
 /// GPUI cannot hide a window there. With an extra window open, that window becomes the main one (G-158).
 pub fn close_main(cx: &mut App) {
     match windows::hand_over(cx) {
-        HandOver::Alone => quit_main(cx),
+        HandOver::Alone => windows::quit(cx),
         HandOver::Busy => {}
         HandOver::To(next) => {
             // The small window belongs to the old main window.
@@ -177,15 +177,6 @@ pub fn close_main(cx: &mut App) {
             }
         }
     }
-}
-
-/// Quits the app. With running terminals, the board window asks first (G-87).
-fn quit_main(cx: &mut App) {
-    let Some(bar) = cx.try_global::<MenuBar>() else {
-        return cx.quit();
-    };
-    let (app, main) = (bar.app.clone(), bar.main);
-    let _ = main.update(cx, |_, window, cx| app.update(cx, |app, cx| app.request_quit(window, cx)));
 }
 
 /// Sets the dot, the tooltip and the menu of the tray icon.

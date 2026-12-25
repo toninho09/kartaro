@@ -140,17 +140,28 @@ fn changes_return(conn: &Connection, wf: &Workflow, runs: &[Run], task_id: i64) 
     Ok(wf.changes.enabled && used < wf.review_rounds)
 }
 
-/// The runs with no end, so their slots are not free. A queued run has no slot, unless it waits for
-/// a usage limit in the shared folder (`Run::holds_folder`). A stopped run has its slot until its process
-/// ends (P-97). The agents of the schedules use the
-/// same slots (P-47).
+/// The slots that are not free: `busy_slots`, and the queued runs that hold the shared folder
+/// (`Run::holds_folder`, P-99). A card for a human cannot start, so its run holds nothing.
 pub(super) fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
+    let holders: i64 = conn.query_row(
+        "SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
+         WHERE t.project_id = ?1 AND t.human_only = 0 AND r.state = 'queued' AND r.stopping = 0 AND r.branch IS NULL \
+         AND (r.resume_at IS NOT NULL OR (r.folder IS NOT NULL AND t.status = 'doing'))",
+        [project_id],
+        |r| r.get(0),
+    )?;
+    Ok(busy_slots(conn, project_id)? + holders)
+}
+
+/// The runs that work or wait for the human. A stopped run has its slot until its process ends (P-97).
+/// The agents of the schedules use the same slots (P-47).
+fn busy_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
     Ok(conn.query_row(
         "SELECT (SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
          WHERE t.project_id = ?1 AND (r.state IN ('starting', 'running', 'waiting') \
-         OR r.stopping = 1 OR (r.state = 'queued' AND r.resume_at IS NOT NULL AND r.branch IS NULL))) \
+         OR r.stopping = 1)) \
          + (SELECT count(*) FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
-         WHERE s.project_id = ?1 AND r.state IN ('starting', 'running'))",
+         WHERE s.project_id = ?1 AND (r.state IN ('starting', 'running') OR r.stopping = 1))",
         [project_id],
         |r| r.get(0),
     )?)
@@ -169,7 +180,7 @@ fn candidates(
         return Ok(Vec::new());
     }
     let day = service_session::day_budget(conn, project.id, wf)?;
-    let full = used_slots(conn, project.id)? >= wf.slots();
+    let (busy, used) = (busy_slots(conn, project.id)?, used_slots(conn, project.id)?);
     // A run that starts takes its card to `doing` in a moment, so it counts for the WIP limit.
     let doing: i64 = conn.query_row(
         "SELECT count(*) FROM tasks t WHERE t.project_id = ?1 AND (t.status = 'doing' OR (t.status = 'todo' AND EXISTS \
@@ -230,6 +241,9 @@ fn candidates(
             }
             (kind, entry, rule.mode, choice)
         };
+        // Two runs that hold the folder must not wait for each other: the first one that starts is busy.
+        let holds = resume.is_some_and(|r| r.holds_folder(task.status));
+        let full = if holds { busy } else { used } >= wf.slots();
         let resume_at = resume.and_then(|r| r.resume_at).filter(|at| *at > now());
         let waits = resume_at.map(|at| (choice.limit_key(), at));
         let mut limit = match config {
@@ -255,7 +269,7 @@ fn candidates(
         let card_budget = if own_start { service_session::card_budget(conn, task.id, human, wf)? } else { None };
         let budget = if own_start { card_budget.clone().or_else(|| day.clone()) } else { None };
         let plan_busy = match plan {
-            Some(id) => plan_busy(conn, id, task.id, resume)?,
+            Some(id) => plan_busy(conn, id, &task, resume)?,
             None => None,
         };
         let blocked = if project.paused {
@@ -274,12 +288,20 @@ fn candidates(
             budget
         } else if let Some((agent, until)) = limit.as_ref().filter(|_| resume_at.is_some()) {
             Some(limit_text(agent, *until))
-        } else if (full && !resume.is_some_and(Run::holds_folder)) || still_stops(conn, task.id)? {
+        } else if full || still_stops(conn, task.id)? {
             Some("waits for a free slot".into())
         } else if author && task.status == Status::Todo && project.wip_limit > 0 && doing >= project.wip_limit {
             Some(format!("WIP limit ({doing}/{})", project.wip_limit))
+        } else if let Some((agent, until)) = limit {
+            Some(limit_text(&agent, until))
+        } else if author && kept.is_none() {
+            // Another agent must not work in the folder of an open terminal (P-104). `dispatch::queue` has the
+            // rule for a conversation that continues.
+            let own = resume.map(|r| SessionOwner::Run(r.id));
+            let open = service_session::author_session(conn, task.id)?.filter(|s| s.running && Some(s.owner) != own);
+            open.map(|s| open_text(&s.agent))
         } else {
-            limit.map(|(agent, until)| limit_text(&agent, until))
+            None
         };
         // An obstacle of the card itself (P-70), also when an earlier reason hides it in `blocked`.
         let at_limit = (resume.is_none() && count >= wf.max_runs) || card_budget.is_some();
@@ -453,20 +475,23 @@ fn plan_agent(
 
 /// Why a card waits for another card of its plan (P-72): the runs of the plan work one at a time in
 /// one folder. A run that failed can leave changes with no commit, so a new start waits for the human.
-/// From two runs in the queue, the older one starts first, so they never wait for each other.
-fn plan_busy(conn: &Connection, plan_id: i64, task_id: i64, resume: Option<&Run>) -> Result<Option<String>, Error> {
+/// From two runs in the queue, the one that holds the folder starts first (P-99), then the older one, so
+/// they never wait for each other.
+fn plan_busy(conn: &Connection, plan_id: i64, own_task: &Task, resume: Option<&Run>) -> Result<Option<String>, Error> {
     let runs = load_runs(
         conn,
         "WHERE t.plan_id = ?1 AND r.id = (SELECT MAX(id) FROM runs WHERE task_id = t.id) ORDER BY r.id",
         plan_id,
     )?;
-    for r in runs.iter().filter(|r| r.task_id != task_id) {
+    let order = |r: &Run, status| (!r.holds_folder(status), r.id);
+    for r in runs.iter().filter(|r| r.task_id != own_task.id) {
         let waits = match r.state {
             RunState::Starting | RunState::Running | RunState::Waiting => true,
             // A card that waits on other cards cannot start, so it must not hold them.
-            RunState::Queued if resume.is_none_or(|own| r.id < own.id) => {
+            RunState::Queued => {
                 let task = load_task(conn, r.task_id)?;
                 !(task.waiting && task.status == Status::Todo)
+                    && resume.is_none_or(|own| order(r, task.status) < order(own, own_task.status))
             }
             RunState::Failed if resume.is_none() => {
                 matches!(load_task(conn, r.task_id)?.status, Status::Doing | Status::AwaitingHuman)
@@ -1242,6 +1267,16 @@ impl Service {
     pub fn card_worktree(&self, reference: &str) -> Result<String, Error> {
         let task = find_task(&self.conn, reference)?;
         Ok(worktree_name(&task.project, task.number, same_agent_plan(&self.conn, task.id)?))
+    }
+
+    /// `true` when a run of the project of `key` used the branch of a worktree before.
+    pub(crate) fn knows_branch(&self, key: &str, branch: &str) -> Result<bool, Error> {
+        let project = find_project(&self.conn, key)?.id;
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.project_id = ?1 AND r.branch = ?2)",
+            params![project, branch],
+            |r| r.get(0),
+        )?)
     }
 
     /// The name of the worktree of the plan of a card. `None`: the card has its own worktree.

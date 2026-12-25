@@ -1,14 +1,24 @@
 //! The Sidebar page of Settings (G-94): the saved filters (G-85) and the project groups (G-93).
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div};
+use gpui::{AnyElement, Context, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
 use super::{hint, page, rows, settings_group};
 use crate::app::KartaroApp;
+use crate::app::dialogs::PendingDiscard;
 
 impl KartaroApp {
+    /// Opens a dialog in the place of Settings. A text that is not saved asks first.
+    fn open_from_settings(&mut self, pending: PendingDiscard, window: &mut Window, cx: &mut Context<Self>) {
+        let edited = self.has_unsaved_changes(cx);
+        self.open_discard(pending, window, cx);
+        if !edited {
+            self.discard_changes(window, cx);
+        }
+    }
+
     pub(super) fn render_sidebar_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let gui = &self.config.gui;
@@ -29,8 +39,8 @@ impl KartaroApp {
                 )
                 .child(icon_button(("view-edit", i), gpui_kit_assets::IconName::Pencil, "Change…", false).on_click(
                     cx.listener(move |this, _, window, cx| {
-                        this.settings_return = true;
-                        this.open_view_dialog(Some(name.clone()), query.clone(), window, cx);
+                        let pending = PendingDiscard::View(name.clone(), query.clone());
+                        this.open_from_settings(pending, window, cx);
                     }),
                 ))
                 .child(icon_button(("view-delete", i), IconName::Delete, "Delete", false).on_click(
@@ -65,8 +75,7 @@ impl KartaroApp {
                 )
                 .child(icon_button(("group-rename", i), gpui_kit_assets::IconName::Pencil, "Rename…", false).on_click(
                     cx.listener(move |this, _, window, cx| {
-                        this.settings_return = true;
-                        this.open_group_dialog(Some(rename.clone()), None, window, cx);
+                        this.open_from_settings(PendingDiscard::Group(Some(rename.clone())), window, cx);
                     }),
                 ))
                 .child(
@@ -85,8 +94,7 @@ impl KartaroApp {
         let groups = v_flex().child(rows(groups, cx)).child(h_flex().py_2().child(
             Button::new("new-group").icon(IconName::Plus).label("New group…").outline().small().on_click(cx.listener(
                 |this, _, window, cx| {
-                    this.settings_return = true;
-                    this.open_group_dialog(None, None, window, cx);
+                    this.open_from_settings(PendingDiscard::Group(None), window, cx);
                 },
             )),
         ));

@@ -197,10 +197,19 @@ fn a_running_agent_skips_the_start() {
     let id = save(&mut s, hourly(prompt())).id;
     fire(&mut s, id, 0);
     let run = claim(&mut s).unwrap();
+    assert!(s.begin_schedule_run(run.id).unwrap());
     fire(&mut s, id, 0);
     assert_eq!(s.schedule_runs(id).unwrap()[0].reason, "the last agent still works");
     s.cancel_schedule_run(&HUMAN, run.id).unwrap();
     assert!(s.cancel_schedule_run(&HUMAN, run.id).is_err());
+    // The agent keeps its slot until its process ends (P-101).
+    fire(&mut s, id, 0);
+    assert_eq!(s.schedule_runs(id).unwrap()[0].reason, "the last agent still works");
+    assert_eq!(s.schedule_blocked("api").unwrap().as_deref(), Some("waits for a free slot"));
+    s.settle_schedule_runs(|_| true).unwrap();
+    assert!(s.schedule_work().unwrap().0 && s.schedule_blocked("api").unwrap().is_some());
+    s.settle_schedule_runs(|_| false).unwrap();
+    assert!(!s.schedule_work().unwrap().0 && s.schedule_blocked("api").unwrap().is_none());
     // The process sees the state. Its end does not change the state.
     s.end_schedule_run(run.id, Some("exit 1")).unwrap();
     assert_eq!(s.schedule_run(run.id).unwrap().state, ScheduleState::Cancelled);

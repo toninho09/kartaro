@@ -520,7 +520,7 @@ impl Service {
         let mut filter = self.task_filter(Some(project_id), query)?;
         filter.sql = format!(
             "{} AND p.archived = 0 AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL} \
-             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state IN {ACTIVE_RUNS})",
+             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND (r.state IN {ACTIVE_RUNS} OR r.stopping = 1))",
             filter.sql
         );
         let sql = format!(

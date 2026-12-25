@@ -195,7 +195,9 @@ impl Service {
         let branch = branch.get(&q.task_id).map(|b| b.branch.as_str()).unwrap_or_default();
         let actor = q.actor();
         record_change(&tx, q.task_id, "merge", branch, &format!("{MERGE_FAILED}{why}"), &actor, now())?;
-        let up = TaskUpdate { comment: Some(comment.into()), ..Default::default() };
+        // A long list of files must not stop the return: the queue tries again without an end.
+        let comment = service_forge::start(comment, MAX_TEXT_BYTES).to_string();
+        let up = TaskUpdate { comment: Some(comment), ..Default::default() };
         let task = update_task_tx(&tx, &actor, &q.reference, up)?;
         // After an automatic approval, the return is not a move by the human. Else the limits of the card
         // start again each time, and a check that always fails has no end (P-84).

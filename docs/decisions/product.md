@@ -646,3 +646,45 @@
 - **Decision**: An agent adds a subtask to a card of another owner only when it reviews the card. The owner of the card can always do it. A card with no owner has no limit.
 - **Reason**: A parent waits for its subtasks, so a subtask of another agent stopped a card that this agent cannot edit.
 - **Consequence**: Kartaro does not know the name of the reviewer, so each agent can add a subtask while a review run works on the card.
+
+## P-99 — An answered run keeps its slot in a shared folder
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: In a shared folder, a queued run that started before keeps its slot while its card is in `doing`.
+- **Reason**: A run that waits for the human keeps its slot, because the folder can have unfinished changes. The answer does not remove these changes, but another card could start on them.
+- **Consequence**: "Continue" on a failed run also makes the other cards wait. A card in `todo` or for a human does not keep a slot. Two such runs do not wait for each other, also in one plan.
+
+## P-100 — A new card does not start on old work
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The first run of a card fails when its worktree or its branch has work that no run of the project made.
+- **Reason**: The numbers start again after the delete of a project. The new card then continued the branch of the old card, and its merge included the old commits.
+- **Consequence**: The human renames or deletes the branch. Kartaro deletes nothing.
+
+## P-101 — A stopped agent of a schedule keeps its slot until it ends
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: When the human stops an agent of a schedule, its slot is free after the end of its process, as for the cards (P-97).
+- **Reason**: The agent can still write in the shared folder during `stop_grace_s`.
+- **Consequence**: The schedule also skips a start during this time. Migration 56 adds `schedule_runs.stopping`.
+
+## P-102 — A merge on the server without the last local commits tells it
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The card goes to `done`, and a comment tells that the branch has commits that were not pushed.
+- **Reason**: The human merged, so the card is finished. But the work in the local commits was lost with no word.
+- **Consequence**: The branch stays. An open review thread of a person who can push still sends the card back.
+
+## P-103 — The merge of the request of a plan closes its cards "Fix …"
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: When a person merges the request of a plan, the "Fix …" cards that no agent started go to `done` with a comment.
+- **Reason**: An agent fixed a request that was already merged.
+- **Consequence**: A card with a run stays. Kartaro never merges on the server, so each merge there counts as a merge by a person.
+
+## P-104 — The workflow waits for the open terminal of the author
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: A `work` or `changes` run waits while the last conversation of an author of the card is open, also when it uses another agent.
+- **Reason**: Two agents worked in the same folder. "Send to author" had this rule already.
+- **Consequence**: The board closes only the terminal of a conversation that continues. A review does not wait.

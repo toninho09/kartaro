@@ -8,7 +8,7 @@ Index: [gui.md](../gui.md).
 
 The main window has the terminals and the pages of the plans. An action of an extra window that needs one of them runs in the main window, and that window comes to the front. The conversations show in each window. The main window sends the notifications and the sounds, and it replies to `kartaro open`, to `focus` and to the tray icon.
 
-The close button closes only its window. On Linux and Windows, when the main window closes and another window is open, the newest of the others becomes the main window: it gets the terminals, the tray icon and the notifications, and the agents continue to work. The app quits with the last window, and it asks first when terminals run. "Quit Kartaro" ends all the windows. On macOS, the close button hides the main window (G-15). A window with a merge or a revert in progress stays open until the end of that work. The extra windows do not open again at the next start.
+The close button closes only its window. On Linux and Windows, when the main window closes and another window is open, the newest of the others becomes the main window: it gets the terminals, the tray icon and the notifications, and the agents continue to work. The app quits with the last window, and it asks first when terminals run or a text is not saved. A window with a text that is not saved also asks before it closes (G-171). "Quit Kartaro" ends all the windows. On macOS, the close button hides the main window (G-15). A window with a merge or a revert in progress stays open until the end of that work. The extra windows do not open again at the next start.
 
 ## Floating window
 

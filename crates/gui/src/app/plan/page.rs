@@ -213,7 +213,8 @@ impl KartaroApp {
 
     /// `true` when the agent of the plan still runs.
     fn plan_agent_runs(&self, id: i64, cx: &gpui::App) -> bool {
-        self.terminals.iter().any(|t| t.read(cx).plan == Some(id) && t.read(cx).running())
+        self.plan_talk(id, cx).is_some()
+            || self.terminals.iter().any(|t| t.read(cx).plan == Some(id) && t.read(cx).running())
     }
 
     pub(super) fn select_plan_tab(&mut self, tab: PlanTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -425,7 +426,7 @@ impl KartaroApp {
             page.edit = None;
         }
         let talk = self.plan_talk(id, cx);
-        if talk.is_some() || self.plan_agent_runs(id, cx) {
+        if self.plan_agent_runs(id, cx) {
             let text = plan::prompt(
                 self.config.prompt(PromptKind::PlanChanges),
                 &plan,

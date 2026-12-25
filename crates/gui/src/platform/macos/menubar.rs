@@ -306,15 +306,7 @@ fn add_disabled(menu: &NSMenu, title: &str, mtm: MainThreadMarker) {
 /// Runs a command of the menu.
 fn dispatch(cmd: MenuCmd, app: WeakEntity<KartaroApp>, cx: &mut App) {
     if cmd == MenuCmd::Quit {
-        // With running terminals, the board window asks first (G-87).
-        let running = app.upgrade().map(|a| a.read(cx).running_terminals(cx)).unwrap_or(0);
-        if running == 0 {
-            return cx.quit();
-        }
-        show(cx);
-        let main = cx.global::<MenuBar>().main;
-        let _ = main.update(cx, |_, window, cx| app.update(cx, |app, cx| app.request_quit(window, cx)));
-        return;
+        return crate::app::windows::quit(cx);
     }
     let MenuCmd::Card(reference) = cmd else {
         return show(cx);

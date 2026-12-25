@@ -508,9 +508,10 @@ impl Run {
         self.state == RunState::Done && self.ended_at.is_some_and(|at| now - at >= TERMINAL_GRACE_S)
     }
 
-    /// `true` when a waiting run keeps its slot: the shared folder can have unfinished changes.
-    pub(crate) fn holds_folder(&self) -> bool {
-        self.resume_at.is_some() && self.branch.is_none()
+    /// `true` when a queued run keeps its slot: the shared folder can have its unfinished changes (P-99).
+    /// `status` is the status of its card. `used_slots` has the same rule in SQL.
+    pub(crate) fn holds_folder(&self, status: crate::Status) -> bool {
+        self.branch.is_none() && (self.resume_at.is_some() || (self.folder.is_some() && status == crate::Status::Doing))
     }
 
     /// `true` when the process of the run has no terminal: Kartaro starts it itself.

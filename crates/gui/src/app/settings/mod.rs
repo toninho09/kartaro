@@ -16,8 +16,9 @@ mod workflow;
 mod workflow_flow;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ElementId, SharedString, div};
+use gpui::{AnyElement, Context, ElementId, Entity, SharedString, div};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use kartaro_core::journal::OrLog;
 
@@ -117,6 +118,9 @@ impl KartaroApp {
     }
 
     pub(in crate::app) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let pages = self.settings_pages();
         let page = if pages.contains(&self.settings_page) { self.settings_page } else { SettingsPage::General };
         let content = match page {
@@ -184,6 +188,8 @@ impl KartaroApp {
             );
         }
         h_flex()
+            // The focus after "Keep editing", so `Esc` works.
+            .track_focus(&self.discard_focus)
             .h(px(BODY_H))
             .items_start()
             .child(nav)
@@ -204,6 +210,35 @@ impl KartaroApp {
             .into_any_element()
     }
 
+    /// `true` when a text of the open Settings dialog is not saved (G-171). The limits of the page Budget
+    /// save when the user leaves the field.
+    pub(in crate::app) fn settings_has_changes(&self, cx: &gpui::App) -> bool {
+        if !self.settings_open {
+            return false;
+        }
+        let gui = &self.config.gui;
+        let edited = differs(&self.my_tasks_input, &gui.my_tasks_query, cx)
+            || differs(&self.terminal_font_input, &gui.terminal_font_size().to_string(), cx)
+            || differs(&self.terminal_idle_input, &gui.terminal_idle().as_secs().to_string(), cx)
+            || differs(&self.code_font_input, &gui.code_font_size().to_string(), cx);
+        edited || self.agents_have_changes(cx) || self.prompts_have_changes(cx) || self.project_has_changes(cx)
+    }
+
+    /// The texts of the pages of a project.
+    fn project_has_changes(&self, cx: &gpui::App) -> bool {
+        let Some(p) = self.project_edit_key.as_ref().and(self.edited_project()) else { return false };
+        differs(&self.project_name_input, &p.name, cx)
+            || differs(&self.wip_limit_input, &p.wip_limit.to_string(), cx)
+            || differs(&self.check_command_input, &p.check_command, cx)
+            || differs(&self.check_timeout_input, &p.check_timeout_s.to_string(), cx)
+            || differs(&self.setup_command_input, &p.setup_command, cx)
+            || differs(&self.setup_timeout_input, &p.setup_timeout_s.to_string(), cx)
+            || self.instructions_input.read(cx).value().trim() != p.instructions.trim()
+            || self.workflow_has_changes(cx)
+            || self.server_has_changes(cx)
+            || self.memory_has_changes(cx)
+    }
+
     /// Reads the list of archived projects of the Settings dialog. `open_settings_dialog` and the
     /// reload (while the dialog is open) call it. Thus a render of the dialog reads no SQL.
     pub(in crate::app) fn reload_settings_lists(&mut self) {
@@ -222,6 +257,11 @@ impl KartaroApp {
             self.open_settings_dialog(window, cx);
         }
     }
+}
+
+/// `true` when the field does not show the saved text. A save removes the spaces at the ends.
+fn differs(input: &Entity<InputState>, saved: &str, cx: &gpui::App) -> bool {
+    input.read(cx).value().trim() != saved.trim()
 }
 
 /// The pages of the Settings dialog in one column with a gap between the groups.

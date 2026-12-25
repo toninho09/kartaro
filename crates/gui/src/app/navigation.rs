@@ -23,13 +23,17 @@ impl KartaroApp {
             .enumerate()
             .find_map(|(c, col)| col.iter().position(|t| t.reference == reference).map(|r| (c, r)));
         match found {
+            // The task dialog replaces the open dialog. A merge in the background must not find its old form:
+            // at its end it closes the dialog.
             Some((c, r)) => {
+                self.clear_dialog_state();
                 self.select(c, r, window, cx);
                 self.open_task(window, cx);
                 Ok(())
             }
             None => match self.svc.task_detail(reference) {
                 Ok(d) => {
+                    self.clear_dialog_state();
                     self.fill_detail(d, window, cx);
                     self.open_detail_dialog(window, cx);
                     Ok(())
@@ -150,8 +154,34 @@ impl KartaroApp {
         if let Some(p) = self.projects.iter().find(|p| Some(p.id) == self.last_project) {
             self.config.gui.last_view = Some(format!("project:{}", p.key));
         }
-        if let Err(e) = config::save(&db::home_dir(), &self.config) {
+        // Read the file again: a change of the user in the file while the board was open stays.
+        let dir = db::home_dir();
+        let mut config = match config::read(&dir) {
+            Ok(config) => config,
+            Err(e) => return journal::warn("window.save", "", e),
+        };
+        let gui = &self.config.gui;
+        config.gui.window_x = gui.window_x;
+        config.gui.window_y = gui.window_y;
+        config.gui.window_width = gui.window_width;
+        config.gui.window_height = gui.window_height;
+        config.gui.floating_x = gui.floating_x;
+        config.gui.floating_y = gui.floating_y;
+        config.gui.last_view = gui.last_view.clone();
+        if let Err(e) = config::save(&dir, &config) {
             journal::warn("window.save", "", e);
+        }
+    }
+
+    /// Moves the cursor out of a hidden or a collapsed column. Else a key changes a card that does not show.
+    pub(super) fn show_cursor(&mut self) {
+        let (visible, _) = self.board_columns();
+        let open = |s: &Status| !self.is_collapsed(*s);
+        if visible.iter().any(|s| s.index() == self.cursor.0 && open(s)) {
+            return;
+        }
+        if let Some(col) = visible.iter().find(|s| open(s)).map(|s| s.index()) {
+            self.cursor = (col, self.cursor.1.min(self.columns[col].len().saturating_sub(1)));
         }
     }
 

@@ -56,6 +56,20 @@ impl KartaroApp {
         self.memory_form.new.update(cx, |s, cx| s.set_value("", window, cx));
     }
 
+    /// `true` when a new note or a note in edit mode is not saved.
+    /// The fields keep a discarded text until Settings opens again.
+    pub(super) fn memory_has_changes(&self, cx: &gpui::App) -> bool {
+        if !self.settings_open {
+            return false;
+        }
+        let form = &self.memory_form;
+        let text = form.text.read(cx).value();
+        let edited = form.editing.is_some_and(|id| {
+            form.notes.iter().chain(&form.pending).find(|n| n.id == id).is_some_and(|n| n.body.trim() != text.trim())
+        });
+        edited || !form.new.read(cx).value().trim().is_empty()
+    }
+
     fn save_note(&mut self, id: i64, text: String, cx: &mut Context<Self>) {
         if self.write(cx, |svc| svc.accept_note(&Actor::Human, id, &text)) {
             self.memory_form.editing = None;

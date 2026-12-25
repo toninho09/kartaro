@@ -48,6 +48,11 @@ pub(super) fn check_merge(conn: &Connection, task: &Task) -> Result<(), Error> {
     if task.status != Status::Review {
         return Err(Error::Invalid(format!("{} is not in review", task.reference)));
     }
+    check_free(conn, task)
+}
+
+/// An error when an agent works on the card, or when its code merges with its plan.
+pub(super) fn check_free(conn: &Connection, task: &Task) -> Result<(), Error> {
     let active: bool = conn.query_row(
         &format!("SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND state IN {ACTIVE_RUNS})"),
         [task.id],

@@ -30,8 +30,9 @@ const REQUEST_W: f32 = 600.;
 
 /// The state of the dialog.
 pub(super) struct RequestForm {
-    /// Each open of the dialog has its own flag, thus an old result does not go in a new form. It also stops
-    /// the check.
+    /// Each open of the dialog has its own mark, thus an old result does not go in a new form.
+    mark: Arc<()>,
+    /// Stops the check. Each send has its own flag.
     stop: Arc<AtomicBool>,
     of: RequestOf,
     project: String,
@@ -119,7 +120,11 @@ impl KartaroApp {
         };
         let found = match of {
             RequestOf::Card(id) => self.svc.task_by_id(id).map(|t| t.map(|t| (t.project, t.reference))),
-            RequestOf::Plan(id) => self.svc.plan(id).map(|p| Some((p.project, format!("plan-{id}")))),
+            RequestOf::Plan(id) => self.svc.plan(id).map(|p| {
+                // The name of the worktree of the plan: the lock of the check uses it.
+                let name = format!("{}-plan{id}", p.project);
+                Some((p.project, name))
+            }),
         };
         let (project, reference) = match found {
             Ok(Some(found)) => found,
@@ -147,12 +152,13 @@ impl KartaroApp {
             footer: None,
         };
         self.open_dialog(spec, window, cx);
-        let stop = Arc::<AtomicBool>::default();
+        let mark = Arc::new(());
         let settings = start.settings.clone();
         let opened = start.open.as_ref().map(|q| q.target.clone());
         let (description, closes) = (start.description.clone(), start.closes.clone());
         self.request_form = Some(RequestForm {
-            stop: stop.clone(),
+            mark: mark.clone(),
+            stop: Arc::default(),
             of,
             project,
             reference,
@@ -183,7 +189,7 @@ impl KartaroApp {
         cx.spawn_in(window, async move |this, cx| {
             let (targets, default, target, text) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(form) = this.request_form.as_mut().filter(|f| Arc::ptr_eq(&f.stop, &stop)) else { return };
+                let Some(form) = this.request_form.as_mut().filter(|f| Arc::ptr_eq(&f.mark, &mark)) else { return };
                 form.targets = targets;
                 form.default_branch = default;
                 form.target = target;
@@ -202,7 +208,7 @@ impl KartaroApp {
         form.failed = None;
         cx.notify();
         let (repo, card, target) = (form.repo.clone(), form.start.card.clone(), form.target.clone());
-        let (stop, wanted) = (form.stop.clone(), target.clone());
+        let (mark, wanted) = (form.mark.clone(), target.clone());
         let work = cx
             .background_executor()
             .spawn(async move { merge::preview_card(&repo, &card, &target).map_err(|e| e.to_string()) });
@@ -210,7 +216,7 @@ impl KartaroApp {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 let form = this.request_form.as_mut();
-                if let Some(form) = form.filter(|f| Arc::ptr_eq(&f.stop, &stop) && f.target == wanted) {
+                if let Some(form) = form.filter(|f| Arc::ptr_eq(&f.mark, &mark) && f.target == wanted) {
                     form.preview = Some(result);
                     cx.notify();
                 }
@@ -261,9 +267,10 @@ impl KartaroApp {
         form.failed = None;
         self.git_work += 1;
         cx.notify();
-        let (stop, target, squash) = (form.stop.clone(), form.target.clone(), form.squash);
+        form.stop = Arc::default();
+        let (mark, flag) = (form.mark.clone(), form.stop.clone());
+        let (target, squash) = (form.target.clone(), form.squash);
         let order = OpenRequest { repo: form.repo.clone(), branch: start.card.branch, settings: start.settings, new };
-        let flag = stop.clone();
         let work = cx.background_executor().spawn(async move {
             match merge_check::only_check(&check, &|| flag.load(Ordering::Relaxed))? {
                 None => return Ok(Sent::Stopped),
@@ -276,7 +283,7 @@ impl KartaroApp {
             let result: Result<Sent, kartaro_core::Error> = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.git_work -= 1;
-                let own = this.request_form.as_mut().filter(|f| Arc::ptr_eq(&f.stop, &stop));
+                let own = this.request_form.as_mut().filter(|f| Arc::ptr_eq(&f.mark, &mark));
                 let open = own.is_some();
                 if let Some(form) = own {
                     form.busy = false;

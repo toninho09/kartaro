@@ -2,7 +2,7 @@
 //! of git and of the network.
 
 use super::service_forge::{load_forge, need_human};
-use super::service_merge::{check_merge, check_plan_merge, insert_merge};
+use super::service_merge::{check_free, check_merge, check_plan_merge, insert_merge};
 use super::service_workflow::move_by_workflow;
 use super::*;
 use crate::forge::{CiState, Delivery, ForgeSettings, OnOpen, OnProblem, RequestState, RequestStatus, ReviewState};
@@ -399,9 +399,17 @@ impl Service {
         Ok(())
     }
 
-    /// The server merged the request: saves the merge for each card, and moves a card in review to `done`.
-    /// `branch_commit` is the commit of the local branch that the merge has.
-    pub(crate) fn finish_request(&mut self, id: i64, merge_commit: &str, branch_commit: &str) -> Result<(), Error> {
+    /// The server merged the request: saves the merge for each card, and moves a card in review or in `todo` to
+    /// `done`.
+    /// `branch_commit` is the commit of the local branch that the merge has. With `unpushed`, the branch has more
+    /// commits, and a comment tells it (P-102).
+    pub(crate) fn finish_request(
+        &mut self,
+        id: i64,
+        merge_commit: &str,
+        branch_commit: &str,
+        unpushed: bool,
+    ) -> Result<(), Error> {
         let tx = self.write()?;
         let q = find(&tx, id)?;
         let (project, _) = owner(&tx, &q)?;
@@ -426,6 +434,15 @@ impl Service {
             check: MergeCheck::None,
         };
         let (actor, ts) = (server(&settings), now());
+        let returned = |task: &Task| {
+            tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND kind = 'request.returned' \
+                 AND created_at >= ?2)",
+                params![task.id, task.status_at],
+                |r| r.get::<_, bool>(0),
+            )
+        };
+        let mut last = None;
         for card in cards {
             // A second look after a crash saves nothing again.
             let saved: bool = tx.query_row(
@@ -442,11 +459,40 @@ impl Service {
                 params![card, merge_commit],
             )?;
             let task = load_task(&tx, card)?;
-            // An agent can work on the card again. Then the human decides.
-            if check_merge(&tx, &task).is_ok() {
+            // An agent can work on the card again. Then the human decides. A card that came back to `todo` with a
+            // problem of the request has its code merged now, so no agent must start. A card that the human
+            // moved to `todo` for more work stays there.
+            let ready = task.status == Status::Review || (task.status == Status::Todo && returned(&task)?);
+            if ready && check_free(&tx, &task).is_ok() {
                 move_by_workflow(&tx, &task, Status::Done, &actor)?;
             }
             record(&tx, "request.merged", project, Some(card))?;
+            last = Some(card);
+        }
+        if let Some(card) = last.filter(|_| unpushed) {
+            let text = format!(
+                "{} is merged, but `{}` has commits that you did not push. `{}` does not have them.",
+                q.url, q.branch, q.target
+            );
+            insert_comment(&tx, card, &actor, CommentKind::Note, &text, None, ts)?;
+        }
+        // The cards that fix the request of a plan have no work after its merge, when no agent started (P-103).
+        if let (RequestOf::Plan(plan), Some(_)) = (q.of, last) {
+            let fixes: Vec<i64> = tx
+                .prepare(
+                    "SELECT t.id FROM tasks t WHERE t.plan_id = ?1 AND t.status = 'todo' AND t.owner IS NULL \
+                     AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id) ORDER BY t.id",
+                )?
+                .query_map([plan], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            for card in fixes {
+                let task = load_task(&tx, card)?;
+                if returned(&task)? {
+                    let text = format!("{} is merged, so this card has no work.", q.url);
+                    insert_comment(&tx, card, &actor, CommentKind::Note, &text, None, ts)?;
+                    move_by_workflow(&tx, &task, Status::Done, &actor)?;
+                }
+            }
         }
         tx.commit()?;
         Ok(())

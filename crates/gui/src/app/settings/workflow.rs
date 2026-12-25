@@ -121,6 +121,14 @@ impl KartaroApp {
         self.workflow_form.route_cards = cards.unwrap_or_default();
     }
 
+    /// `true` when a prompt of a stage or the tag of a new route is not saved.
+    pub(super) fn workflow_has_changes(&self, cx: &gpui::App) -> bool {
+        let form = &self.workflow_form;
+        let prompt = |kind: RuleKind| form.prompts[index(kind)].read(cx).value();
+        RuleKind::ALL.iter().any(|kind| prompt(*kind).trim() != form.saved.rule(*kind).prompt.trim())
+            || !form.route_tag.read(cx).value().trim().is_empty()
+    }
+
     /// Puts the saved values in the fields, when Settings opens.
     pub(in crate::app) fn refresh_workflow_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reload_workflow();
@@ -299,7 +307,7 @@ impl KartaroApp {
                 cx.listener(move |this, _, window, cx| {
                     this.config.permit_headless(&agent);
                     this.save_config(cx);
-                    this.refresh_command_inputs(window, cx);
+                    this.refresh_commands_of(&agent, window, cx);
                     cx.notify();
                 }),
             ));

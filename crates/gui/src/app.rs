@@ -540,6 +540,8 @@ pub struct KartaroApp {
     terminal_tasks: HashMap<String, (Status, bool, String)>,
     /// Alive while the question before the quit is open.
     quit_asked: std::rc::Weak<()>,
+    /// The user closes the window without its text (G-171).
+    leaving: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -621,7 +623,7 @@ impl Render for KartaroApp {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
+            .on_action(|_: &Quit, _, cx| cx.defer(windows::quit))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_in(cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_out(cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.set_zoom(100, cx)))

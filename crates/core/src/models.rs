@@ -61,8 +61,9 @@ pub fn profiles(bin: &str, folder: &Path) -> Result<Vec<String>, Error> {
         }
         "agy" => Ok(first_words(&ask(bin, &["agents"], folder)?)),
         "claude" => {
-            let home = platform::user_home().unwrap_or_default();
-            let mut names = claude_profiles(&home.join(".claude/agents"));
+            let home = platform::env_path("CLAUDE_CONFIG_DIR")
+                .unwrap_or_else(|| platform::user_home().unwrap_or_default().join(".claude"));
+            let mut names = claude_profiles(&home.join("agents"));
             names.extend(claude_profiles(&folder.join(".claude/agents")));
             Ok(unique(names))
         }

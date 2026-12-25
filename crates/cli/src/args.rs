@@ -3,7 +3,12 @@
 use super::*;
 
 #[derive(Parser)]
-#[command(name = "kartaro", version, about = "Kanban board for humans and AI agents. No command opens the board.")]
+#[command(
+    name = "kartaro",
+    version,
+    about = "Kanban board for humans and AI agents. No command opens the board.",
+    args_conflicts_with_subcommands = true
+)]
 pub(super) struct Cli {
     /// Print the time to the first frame of the board.
     #[arg(long)]
@@ -137,7 +142,7 @@ pub(super) enum Cmd {
         #[arg(long, requires = "base")]
         branch: Option<String>,
         /// The base of --branch, for example main.
-        #[arg(long, requires = "branch")]
+        #[arg(long, requires = "branch", conflicts_with = "commits")]
         base: Option<String>,
     },
     /// Add a comment to a task.

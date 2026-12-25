@@ -158,7 +158,7 @@ make perf N=5000        # release build, 5,000 cards, time to the first frame
 scripts/perf.py target/release/kartaro /tmp/kartaro-perf-new --runs 5 --writes 10
 ```
 
-`scripts/perf.py` starts the GUI some times and prints: the time from the process start to the first frame on the screen, the frame intervals and the CPU of a scroll of 3 s, the memory and the CPU of the idle GUI, and the time from a write of another process to the reload of the GUI. The home folder must not exist: the script does not delete it. The first run after a build is slow. Read the other runs.
+`scripts/perf.py` works only on macOS. It starts the GUI some times and prints: the time from the process start to the first frame on the screen, the frame intervals and the CPU of a scroll of 3 s, the memory and the CPU of the idle GUI, and the time from a write of another process to the reload of the GUI. The home folder must not exist: the script does not delete it. The first run after a build is slow. Read the other runs.
 
 Targets (T-01): first frame < 100 ms, 120 fps with 5,000 cards, agent change visible < 250 ms, idle RAM < 60 MB.
 See [pending.md](pending.md) for the current numbers.

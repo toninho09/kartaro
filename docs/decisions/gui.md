@@ -1122,3 +1122,10 @@
 - **Decision**: These dialogs show "Discard changes?" when the user changed a text. A text from Kartaro does not count.
 - **Reason**: `Esc` or a click outside dropped a long description with no question.
 - **Consequence**: A change of the target branch or of an option closes with no question.
+
+## G-171 — A window, the app and Settings ask before they drop a text
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: Settings shows "Discard changes?" for a text that is not saved. A board window and "Quit Kartaro" ask first when a dialog, a note or a message to an agent has a text.
+- **Reason**: The text was lost with no question.
+- **Consequence**: On macOS, the close button of the main window hides it, so it does not ask. The limits of the page Budget save at the close. The small windows (answer, quick add) do not ask.

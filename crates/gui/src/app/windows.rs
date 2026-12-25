@@ -77,6 +77,24 @@ pub(super) fn update_main<R>(
     cx.update(|cx| main_board(cx)?.app.update(cx, action).ok())
 }
 
+/// cmd-q and "Quit Kartaro". With running terminals (G-87) or a text that is not saved (G-171), the main
+/// window asks first. Call it after all updates (`defer`), because it updates each board window.
+pub(crate) fn quit(cx: &mut App) {
+    let Some(boards) = cx.try_global::<Boards>() else { return cx.quit() };
+    let main = boards.main.clone();
+    let all: Vec<BoardWindow> = boards.extras.iter().chain([&main]).cloned().collect();
+    for board in all {
+        let _ = board.window.update(cx, |_, window, cx| {
+            let _ = board.app.update(cx, |app, cx| app.save_open_limits(window, cx));
+        });
+    }
+    if !main.app.upgrade().is_some_and(|app| app.read(cx).asks_before_quit(cx)) {
+        return cx.quit();
+    }
+    crate::menubar::show(cx);
+    let _ = main.window.update(cx, |_, window, cx| main.app.update(cx, |app, cx| app.ask_quit(window, cx)));
+}
+
 /// The close button of the title bar.
 pub(super) fn close(window: &mut Window, cx: &mut App) {
     if should_close(window, cx) {
@@ -92,7 +110,7 @@ pub(crate) fn should_close(window: &mut Window, cx: &mut App) -> bool {
         return false;
     }
     let board = cx.try_global::<Boards>().and_then(|b| b.extras.iter().find(|b| b.window.window_id() == id));
-    board.cloned().is_none_or(|b| b.app.update(cx, |app, cx| app.can_leave(cx)).unwrap_or(true))
+    board.cloned().is_none_or(|b| b.app.update(cx, |app, cx| app.can_leave(window, cx)).unwrap_or(true))
 }
 
 /// Forgets a closed extra window.
@@ -122,7 +140,9 @@ pub(crate) fn hand_over(cx: &mut App) -> HandOver {
     let Some(next) = boards.extras.iter().rfind(|b| b.app.upgrade().is_some()).cloned() else {
         return HandOver::Alone;
     };
-    let work = old.app.update(cx, |app, cx| app.can_leave(cx).then(|| app.give_work()));
+    let work = old.window.update(cx, |_, window, cx| {
+        old.app.update(cx, |app, cx| app.can_leave(window, cx).then(|| app.give_work())).ok().flatten()
+    });
     let Ok(Some(work)) = work else { return HandOver::Busy };
     let boards = cx.global_mut::<Boards>();
     boards.main = next.clone();
@@ -225,14 +245,48 @@ impl KartaroApp {
         });
     }
 
-    /// `false` when the window must stay: it saves the result of a git command, or its draft of a plan
-    /// was not saved.
-    fn can_leave(&mut self, cx: &mut Context<Self>) -> bool {
+    /// `false` when the window must stay: it saves the result of a git command, its draft of a plan
+    /// was not saved, or the user must answer the question about a text that is not saved (G-171).
+    fn can_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.git_work > 0 {
             self.notice("Wait for the end of the merge or the revert, then close the window", cx);
             return false;
         }
-        self.save_plan_page(cx)
+        if !self.save_plan_page(cx) {
+            return false;
+        }
+        self.save_open_limits(window, cx);
+        if std::mem::take(&mut self.leaving) || !self.has_unsaved_text(cx) {
+            return true;
+        }
+        self.ask_leave(window, cx);
+        false
+    }
+
+    /// `true` when this window has a text that goes away with it.
+    fn has_unsaved_text(&self, cx: &App) -> bool {
+        self.has_unsaved_changes(cx) || self.memory_has_changes(cx) || self.has_message_text(cx)
+    }
+
+    /// `true` when a board window has a text that is not saved.
+    pub(super) fn any_unsaved_text(&self, cx: &App) -> bool {
+        self.has_unsaved_text(cx) || extras(cx).iter().any(|app| app.read(cx).has_unsaved_text(cx))
+    }
+
+    fn ask_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A second click on the close button while the question is open.
+        if self.quit_asked.upgrade().is_some() {
+            return;
+        }
+        let open = std::rc::Rc::new(());
+        self.quit_asked = std::rc::Rc::downgrade(&open);
+        let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            drop(open);
+            this.leaving = true;
+            // `close` updates this state again.
+            window.defer(cx, close);
+        };
+        self.ask_delete("Close the window?", "It has text that is not saved.", "Close", run, window, cx);
     }
 
     fn give_work(&mut self) -> Work {

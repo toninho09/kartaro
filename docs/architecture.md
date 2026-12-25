@@ -202,5 +202,6 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 
 - `[windows]` has the options that only Windows uses (A-28). `shell` is `git-bash` (default) or `powershell`.
 
+- The GUI reads the file at start. A change in the Settings window writes the full file: it replaces the changes that the user made in the file after the start, and the comments. At quit, the GUI reads the file again and changes only the window position, the size, the position of the floating card window and the last project.
 - No file: the default values.
 - A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back. `kartaro run` and the processes of the agents do not move the file: they write the error to the service log, and `kartaro run` starts no agent until the file is correct.

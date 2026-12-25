@@ -309,6 +309,7 @@ impl KartaroApp {
         };
         if moved && let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == reference) {
             self.cursor = (status.index(), row);
+            self.show_cursor();
         }
     }
 

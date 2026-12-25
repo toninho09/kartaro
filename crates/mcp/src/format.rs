@@ -66,8 +66,9 @@ fn hhmm(ts: i64) -> String {
 }
 
 /// A title can have a line break. A list reply has one line for each task.
+/// The CLI prints the line in a terminal, thus an escape sequence of an imported issue must not stay.
 fn one_line(text: &str) -> String {
-    text.replace(['\r', '\n'], " ")
+    text.replace(char::is_control, " ")
 }
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.

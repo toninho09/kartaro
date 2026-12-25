@@ -7,7 +7,7 @@ use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::Workflow;
 
-use super::{hint, page, rows, settings_group};
+use super::{SettingsPage, hint, page, rows, settings_group};
 use crate::app::KartaroApp;
 use crate::theme::px;
 
@@ -117,6 +117,13 @@ impl KartaroApp {
     pub(super) fn save_limits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for limit in Limit::ALL {
             self.save_limit(limit, true, window, cx);
+        }
+    }
+
+    /// Saves the fields before Settings, the window or the app closes.
+    pub(in crate::app) fn save_open_limits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open && self.settings_page == SettingsPage::Budget {
+            self.save_limits(window, cx);
         }
     }
 

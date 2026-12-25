@@ -96,8 +96,16 @@ fn run_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
 }
 
 /// The options of each `git diff`: renames, no color, no external tool, the `a/` and `b/` prefixes.
-const DIFF: &[&str] =
-    &["diff", "-M", "--no-color", "--no-ext-diff", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/"];
+const DIFF: &[&str] = &[
+    "diff",
+    "-M",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-relative",
+    "--submodule=short",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
 
 /// Reads the code of `spec` from the repository at `dir` (M-21).
 ///

@@ -10,7 +10,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::Actor;
 use kartaro_core::forge::{Client, Delivery, ForgeKind, ForgeSettings, OnOpen, OnProblem};
 
-use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
+use super::{choice, differs, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
 use crate::theme;
 
@@ -62,6 +62,15 @@ impl KartaroApp {
         {
             input.update(cx, |i, cx| i.set_value(text, window, cx));
         }
+    }
+
+    /// `true` when a text of the page is not saved.
+    pub(super) fn server_has_changes(&self, cx: &gpui::App) -> bool {
+        let (form, s) = (&self.server_form, &self.server_form.saved);
+        differs(&form.host, &s.host, cx)
+            || differs(&form.path, &s.path, cx)
+            || differs(&form.remote, &s.remote, cx)
+            || differs(&form.branch, &s.branch_template, cx)
     }
 
     /// Saves the page with one change. The text fields go too, so a choice uses the text that the user sees.

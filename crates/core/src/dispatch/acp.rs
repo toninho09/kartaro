@@ -196,6 +196,10 @@ pub fn continue_chat(
     // The conversation of the agent has the context already, unless the first start failed.
     let context = if s.session.is_empty() { context.as_str() } else { "" };
     check_command(config, &choice)?;
+    // The old process saves the end of the conversation after its agent stops. That end would close the new start.
+    if !s.running && alive(&runs_dir(home), &talk_stem(id)) {
+        return Err(Error::Invalid("the agent of this conversation still stops; try again in some seconds".into()));
+    }
     svc.reopen_chat(id)?;
     launch_chat(svc, home, exe, config, id, &choice, context, message)
 }

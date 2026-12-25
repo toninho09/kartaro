@@ -355,6 +355,37 @@ fn a_target_that_moves_during_the_check_is_checked_again() {
 }
 
 #[test]
+fn a_commit_during_the_check_is_not_lost() {
+    let (dir, repo, tree) = pair("late");
+    let before = git(&repo, &["rev-parse", "main"]);
+    // An agent commits in the worktree while the check works.
+    let r = request(
+        &dir,
+        &repo,
+        Some(tree.clone()),
+        "echo 3 > late && git add late && git commit -q -m late && echo x > other",
+    );
+    let e = run_merge(&r).unwrap_err().to_string();
+    let kept = git(&repo, &["for-each-ref", "--format=%(refname:short)", "refs/heads/work-kept-*"]);
+    assert!(!kept.is_empty() && e.contains(&kept), "{e}");
+    assert_eq!(git(&repo, &["show", &format!("{kept}:late")]), "3");
+    assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+    assert_eq!(std::fs::read_to_string(dir.join("merges/api-1.lock")).unwrap(), "");
+
+    // A crash during the check: the next merge stops too, and the one after it works.
+    git(&tree, &["checkout", "-q", "--detach"]);
+    commit(&tree, "after", "4");
+    let state = format!("{}\n{}\nwork\n{before}", repo.display(), tree.display());
+    std::fs::write(dir.join("merges/api-1.lock"), state).unwrap();
+    let r = request(&dir, &repo, Some(tree.clone()), "true");
+    assert!(run_merge(&r).unwrap_err().to_string().contains("work-kept-"));
+    assert_eq!(merge::current_branch(&tree).as_deref(), Some("work"));
+    assert!(matches!(run_merge(&r).unwrap(), Outcome::Merged(_)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_stop_and_a_crash_restore_the_worktree() {
     let (dir, repo, tree) = pair("stop");
     let before = git(&repo, &["rev-parse", "main"]);

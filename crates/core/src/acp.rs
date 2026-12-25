@@ -296,7 +296,15 @@ impl<'a> Talk<'a> {
         }
         self.asked.clear();
         match result {
-            Ok(end) => self.event(json!({"kind": "turn", "reason": end["stopReason"]})),
+            Ok(end) => {
+                self.event(json!({"kind": "turn", "reason": end["stopReason"]}));
+                // No human reads the end of this conversation, so an unfinished work is a failure.
+                if let Some(reason @ ("refusal" | "max_tokens" | "max_turn_requests")) = end["stopReason"].as_str()
+                    && self.limits.one_turn
+                {
+                    return Err(End::Failed(format!("the agent stopped before the end: {reason}")));
+                }
+            }
             Err(End::Failed(e)) if !self.limits.fail && !self.died => {
                 self.event(json!({"kind": "error", "text": e}));
             }

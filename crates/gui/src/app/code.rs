@@ -766,7 +766,7 @@ impl KartaroApp {
     }
 
     /// `true` when the note editor is open with text.
-    pub(super) fn has_note_text(&self, cx: &Context<Self>) -> bool {
+    pub(super) fn has_note_text(&self, cx: &gpui::App) -> bool {
         self.code.as_ref().is_some_and(|c| c.adding.is_some()) && !self.code_note.read(cx).value().trim().is_empty()
     }
 }

@@ -151,11 +151,11 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) {
         let Some(project) = self.project().map(|p| p.key.clone()) else { return };
-        if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
-            return self.open_discard(PendingDiscard::Close, window, cx);
-        }
         let old = id.and_then(|id| self.schedules.list.iter().find(|(s, _)| s.id == id)).map(|(s, _)| s.draft.clone());
         if id.is_some() && old.is_none() {
+            return;
+        }
+        if !self.prepare_dialog(PendingDiscard::Schedule(id, at), window, cx) {
             return;
         }
         let spec = DialogSpec {

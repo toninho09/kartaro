@@ -54,8 +54,8 @@ impl KartaroApp {
         if !settings.is_known() {
             return self.error(format!("Select the git server of {key} first: project settings → Git server."), cx);
         }
-        if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
-            return self.open_discard(PendingDiscard::Close, window, cx);
+        if !self.prepare_dialog(PendingDiscard::Issues(key.to_string()), window, cx) {
+            return;
         }
         let filters = ["Search", "Label", "Assignee", "Milestone"]
             .map(|text| cx.new(|cx| InputState::new(window, cx).placeholder(text)));

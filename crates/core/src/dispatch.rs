@@ -241,6 +241,9 @@ impl Dispatcher {
         } else if candidate.concurrency == Concurrency::Worktree || run.branch.is_some() {
             let name = svc.card_worktree(&run.reference)?;
             let base = svc.workflow(&run.project)?.base_branch;
+            if !svc.knows_branch(&run.project, &worktree::branch(&name))? {
+                worktree::check_unused(&repo, &self.home.join("worktrees"), &name, &base)?;
+            }
             let (folder, branch) = worktree::ensure(&repo, &self.home.join("worktrees"), &name, &base)?;
             svc.set_run_folder(run.id, &folder, Some(&branch))?;
             folder
@@ -488,8 +491,10 @@ pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>
         let resumes = session::with_choice(&config.command_for(&s.agent, mode), &choice)
             .is_ok_and(|command| mode == RunMode::Acp || session::can_resume(&s.agent, &command, mode))
             && s.continues_in(mode);
-        if resumes {
-            c.blocked = Some(open_text(&s.agent));
+        c.blocked = Some(open_text(&s.agent));
+        // The run makes a new conversation, so the board does not close this terminal (P-104).
+        if !resumes {
+            c.from = None;
         }
     }
     Ok(list)

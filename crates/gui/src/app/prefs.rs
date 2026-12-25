@@ -161,13 +161,7 @@ impl KartaroApp {
             self.config.gui.columns.insert(key.to_string(), list);
         }
         self.save_config(cx);
-        let (visible, _) = self.board_columns();
-        if !visible.iter().any(|s| s.index() == self.cursor.0)
-            && let Some(status) = visible.first()
-        {
-            self.cursor.0 = status.index();
-            self.cursor.1 = self.cursor.1.min(self.columns[self.cursor.0].len().saturating_sub(1));
-        }
+        self.show_cursor();
         cx.notify();
     }
 

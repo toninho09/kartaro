@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Textarea, TextareaState};
-use gpui_component::{ActiveTheme, IconName, Sizable, WindowExt, h_flex, v_flex};
+use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::AgentChoice;
 use kartaro_core::config::RunMode;
 
@@ -29,8 +29,8 @@ impl KartaroApp {
         if !matches!(self.svc.repo_path(project), Ok(Some(_))) {
             return self.error("Link the repository folder first", cx);
         }
-        if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
-            return self.open_discard(PendingDiscard::Close, window, cx);
+        if !self.prepare_dialog(PendingDiscard::PlanGoal(project.to_string()), window, cx) {
+            return;
         }
         let spec = DialogSpec {
             width: GOAL_W,

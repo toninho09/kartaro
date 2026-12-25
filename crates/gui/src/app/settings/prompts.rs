@@ -9,7 +9,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::prompts::PromptKind;
 
 use super::agents::name_cell;
-use super::{hint, page, rows, settings_group};
+use super::{differs, hint, page, rows, settings_group};
 use crate::app::KartaroApp;
 
 /// The name of a prompt and the text that tells when Kartaro uses it.
@@ -183,6 +183,16 @@ impl KartaroApp {
         self.refresh_rule_defaults(window, cx);
         self.notice(if restore { "Restored the default prompt" } else { "Saved the prompt" }, cx);
         cx.notify();
+    }
+
+    /// `true` when a text of the page Prompts is not saved.
+    pub(super) fn prompts_have_changes(&self, cx: &gpui::App) -> bool {
+        let own = |agent: &str| self.config.agent_prompts.get(agent).map_or("", String::as_str);
+        PromptKind::ALL
+            .iter()
+            .zip(&self.default_prompt_inputs)
+            .any(|(kind, input)| input.read(cx).value().trim() != self.config.prompt(*kind).trim())
+            || self.prompt_inputs.iter().any(|(agent, input)| differs(input, own(agent), cx))
     }
 
     /// Loads the fields: the default prompts, and one prompt for each agent of the board (G-46).

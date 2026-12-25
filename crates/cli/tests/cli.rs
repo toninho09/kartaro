@@ -242,6 +242,8 @@ fn code_sends_a_round_from_the_current_repo() {
     assert_eq!(files.iter().filter(|f| f.ends_with(".png")).count(), 2, "{files:?}");
     // A branch needs a base.
     assert!(home.error(&["code", "api#1", "--branch", "feat"]).contains("--base"));
+    // A list of commits has no base.
+    assert!(home.error(&["code", "api#1", "--commits", &sha, "--base", "main"]).contains("--base"));
     // The repository of the current folder must have the commits.
     let err = home.run_in(Some(&home.dir), &["code", "api#1", "--commits", &sha]);
     assert!(text(&err.stderr).contains("not a git repository"), "{}", text(&err.stderr));
@@ -264,6 +266,8 @@ fn an_error_gives_the_message_on_stderr_and_the_exit_code_1() {
     assert!(error(&["move", "api#9", "nope"]).contains("unknown status 'nope'"));
     assert!(error(&["add", "Fix login", "-p", "api", "--priority", "P9"]).contains("P9"));
     assert!(error(&["watch", "-p", "nope"]).contains("no project 'nope'"));
+    // An option of the board before a command is an error: the command does not use it.
+    assert!(home.error(&["--project", "api", "add", "Fix login"]).contains("--project"));
     // The script of a run can end after the deletion of its conversation. This is not an error.
     assert_eq!(home.ok(&["session-end", "99"]), "");
 }

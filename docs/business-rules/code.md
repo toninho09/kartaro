@@ -34,7 +34,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - `finish_merge` saves the merge and moves the card to `done` in one transaction. When the code is already in the target, there is no new commit, and the card only goes to `done`. Thus the human can approve again after a crash.
 - **Check** (P-42): when the project has a check command, it runs on the merged code before the target moves. `crates/core/src/merge_check.rs` has the steps:
   1. Git makes the merge commit in no branch.
-  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. Changes in the folder that git does not ignore go to `git stash`: they can be from the check, or from a user or an agent that worked there at the same time. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`. Kartaro removes this folder and its changes after the check.
+  2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch. Changes in the folder that git does not ignore go to `git stash`: they can be from the check, or from a user or an agent that worked there at the same time. New commits there get the branch `<branch>-kept-<first 7 characters>`, and the merge stops with an error that names it. After a crash during the check, the dispatcher can restore the folder first: then only the service log names the branch, and the merge continues. When the worktree does not exist or has another branch, the check uses a temporary folder in `merges/`. Kartaro removes this folder and its changes after the check.
   3. When the check passes, the target moves. When the target got a new commit during the check, the merge starts again, three times at most.
   4. When the check fails, nothing changes. The human can send the card to `todo` with the output in a comment, or merge anyway. The history of the card shows `check passed` or `check failed`.
   - The check does not run again when the code of the merge is the code that passed on the way to `review`, or when the target already has the code.
@@ -140,7 +140,7 @@ A process looks at the open requests each 60 s, and less often after an error (a
 
 | The server tells | Kartaro |
 |---|---|
-| Merged | Fetches the target, moves the local branch only with a fast-forward, saves the merge and moves the card to `done`. |
+| Merged | Fetches the target, moves the local branch only with a fast-forward, saves the merge and moves the card to `done`, also from `todo` when a problem of the request sent it there and no agent works on it. |
 | Merged, but the local target has other commits | The card goes to `done`. The local branch does not change, and the next cards wait: `merge <target> from the server first`. |
 | Closed with no merge | Marks the card. The human decides. |
 | The CI failed, a person asks for changes, or there is a conflict | Marks the card. The human sends it to the agent, or Kartaro does it when the project selects "Send to the agent". Each problem goes one time. |
@@ -148,7 +148,9 @@ A process looks at the open requests each 60 s, and less often after an error (a
 - The comment for the agent has the open review comments with their files and lines, the failed jobs and the end of their logs. When Kartaro sends it by itself, it has only the comments of the people who can push. The text tells that it is external content.
 - This automatic move does not start the run limits and the budget of the card again.
 - Before the agent works again, Kartaro brings the commits that other people pushed to the branch, with a fast-forward.
-- On GitLab, an open thread of a member with the role Developer or higher is a request for changes.
+- An open review thread of a person who can push is a problem too, also with no request for changes. On GitLab, this person is a member with the role Developer or higher.
+- When the branch has commits that were not pushed before the merge, the card still goes to `done`. A comment on the card tells it, and the branch stays (P-102).
+- When a person merges the request of a plan, the cards "Fix … of the plan" that no agent started go to `done` with a comment (P-103).
 - A merge on the server cannot revert in Kartaro. The error has the link of the request.
 
 ## 21. Plan with an agent

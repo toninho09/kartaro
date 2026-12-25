@@ -42,7 +42,8 @@ pub fn look_at_request(svc: &mut Service, client: &Client, q: &CardRequest) -> R
             return Err(Error::Invalid(format!("{} gave no merge commit", q.host)));
         }
         let commit = request::merged_commit(&repo, &q.branch, &status.head, &q.pushed);
-        svc.finish_request(q.id, &status.merge_commit, &commit)?;
+        let unpushed = request::has_unpushed(&repo, &q.branch, &status.head, &q.pushed);
+        svc.finish_request(q.id, &status.merge_commit, &commit, unpushed)?;
         svc.save_request_status(q.id, &status)?;
         let updated = request::update_branch(&repo, &q.remote, &q.target, &q.target);
         // The user can have the commit already, in a branch that has local commits too.

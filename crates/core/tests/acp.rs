@@ -573,6 +573,12 @@ fn a_chat_needs_no_card_and_continues_with_its_history() {
     b.close(id, process);
 
     assert!(b.continue_chat(id, "  ").is_err());
+    // The process of the last start still holds its lock.
+    let lock = std::fs::File::open(b.dir.join(format!("runs/acp-{id}.lock"))).unwrap();
+    lock.lock().unwrap();
+    assert!(b.continue_chat(id, "again").unwrap_err().to_string().contains("still stops"));
+    // Not only `drop`: a process that another test starts now can have a copy of the file for a moment.
+    lock.unlock().unwrap();
     b.continue_chat(id, "again").unwrap();
     let job = std::fs::read_to_string(b.dir.join(format!("runs/acp-{id}.json"))).unwrap();
     assert!(job.contains(r#""model":"b""#), "{job}");

@@ -257,6 +257,43 @@ fn a_local_branch_with_other_commits_stays() {
     assert!(b.last().synced);
 }
 
+#[test]
+fn a_card_that_came_back_is_done_after_the_merge() {
+    let mut b = Bench::new("came-back", |s| s.on_problem = OnProblem::Agent);
+    let q = b.open();
+    b.look(PROBLEM).unwrap();
+    assert_eq!(b.status(), Status::Todo);
+    // A person merges with the failed CI before an agent starts.
+    let main = b.merge_on_server(false);
+    b.look(&merged(&main, &q.pushed)).unwrap();
+    assert_eq!(b.status(), Status::Done);
+}
+
+#[test]
+fn a_merge_without_the_last_commits_tells_it() {
+    let mut b = Bench::new("unpushed", |_| {});
+    let q = b.open();
+    b.work("late", "1\n");
+    let main = b.merge_on_server(false);
+    b.look(&merged(&main, &q.pushed)).unwrap();
+    assert_eq!(b.status(), Status::Done);
+    let comments = b.s.task_detail("api#1").unwrap().comment_list;
+    let text =
+        "https://x/5 is merged, but `kartaro/api-1` has commits that you did not push. `main` does not have them.";
+    assert_eq!(comments.last().unwrap().body, text);
+}
+
+#[test]
+fn a_card_that_the_human_sent_back_stays_after_the_merge() {
+    let mut b = Bench::new("sent-back", |_| {});
+    let q = b.open();
+    let up = TaskUpdate { status: Some(Status::Todo), ..Default::default() };
+    b.s.update_task(&Actor::Human, "api#1", up).unwrap();
+    let main = b.merge_on_server(false);
+    b.look(&merged(&main, &q.pushed)).unwrap();
+    assert_eq!(b.status(), Status::Todo);
+}
+
 /// GitLab gives the oldest threads first, in pages.
 #[test]
 fn a_thread_after_the_first_page_goes_to_the_agent() {
@@ -397,10 +434,18 @@ fn a_plan_has_one_request() {
     // A problem makes a new card for the agent of the plan.
     std::fs::write(b.dir.join("mr"), PROBLEM.replace("false", "true")).unwrap();
     dispatch::look_at_request(&mut b.s, &b.client, &q).unwrap();
+    let q = b.s.request(of).unwrap().unwrap();
     let fix = finish(&mut b, "fix");
     let detail = b.s.task_detail(&fix).unwrap();
     assert_eq!(detail.task.title, "Fix https://x/5 of the plan");
     assert!(detail.task.description.contains("The branch has a conflict with `main`"), "{}", detail.task.description);
+
+    // Another problem makes another card. No agent starts it before the merge.
+    let text = PROBLEM.replace("false", "true").replace("HEAD", "NEXT");
+    std::fs::write(b.dir.join("mr"), text).unwrap();
+    dispatch::look_at_request(&mut b.s, &b.client, &q).unwrap();
+    let late = format!("api#{}", b.s.task(&fix).unwrap().number + 1);
+    assert_eq!(b.s.task(&late).unwrap().status, Status::Todo);
 
     // The merge is for all the cards of the plan.
     let sha = git(&b.repo, &["rev-parse", "main"]);
@@ -410,6 +455,9 @@ fn a_plan_has_one_request() {
         let number = b.s.task(r).unwrap().number;
         assert!(b.s.last_merge("api", number).unwrap().unwrap().on_server, "{r}");
     }
+    let detail = b.s.task_detail(&late).unwrap();
+    assert_eq!(detail.task.status, Status::Done);
+    assert_eq!(detail.comment_list.last().unwrap().body, "https://x/5 is merged, so this card has no work.");
 }
 
 #[test]

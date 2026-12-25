@@ -151,7 +151,7 @@ fn open_work(conn: &Connection, s: &Schedule) -> Result<Option<String>, Error> {
         return Ok(None);
     }
     let running = "SELECT 'the last agent still works' FROM schedule_runs \
-                   WHERE schedule_id = ?1 AND state IN ('starting', 'running')";
+                   WHERE schedule_id = ?1 AND (state IN ('starting', 'running') OR stopping = 1)";
     if let Some(reason) = text(running)? {
         return Ok(Some(reason));
     }
@@ -250,6 +250,15 @@ fn set_run_state(tx: &Transaction, run: &ScheduleRun, state: ScheduleState, reas
         params![state.as_str(), reason, (!state.active()).then(now), run.id],
     )?;
     changed(tx, &run.project)
+}
+
+/// The process of a stopped run ended: its slot is free (P-101). `false` when the run did not keep it.
+fn free_slot(tx: &Transaction, run: &ScheduleRun) -> Result<bool, Error> {
+    if tx.execute("UPDATE schedule_runs SET stopping = 0 WHERE id = ?1 AND stopping = 1", [run.id])? == 0 {
+        return Ok(false);
+    }
+    changed(tx, &run.project)?;
+    Ok(true)
 }
 
 /// The reserve agent of the project for a run whose agent has the usage limit `limited` (P-95). `None`:
@@ -508,9 +517,13 @@ impl Service {
     pub fn end_schedule_run(&mut self, id: i64, error: Option<&str>) -> Result<(), Error> {
         let tx = self.write()?;
         let run = find_schedule_run(&tx, id)?;
+        let mut changed = free_slot(&tx, &run)?;
         if matches!(run.state, ScheduleState::Starting | ScheduleState::Running) {
             let state = if error.is_some() { ScheduleState::Failed } else { ScheduleState::Done };
             set_run_state(&tx, &run, state, error.unwrap_or_default())?;
+            changed = true;
+        }
+        if changed {
             tx.commit()?;
         }
         Ok(())
@@ -523,6 +536,7 @@ impl Service {
         let run = find_schedule_run(&tx, id)?;
         let key = run.choice.limit_key();
         service_session::save_limit(&tx, &key, until)?;
+        free_slot(&tx, &run)?;
         if run.state == ScheduleState::Running {
             let free = reserve_for(&tx, config, &run, &key)?.is_some();
             let state = if free { ScheduleState::Queued } else { ScheduleState::Failed };
@@ -541,13 +555,19 @@ impl Service {
                 self.end_schedule_run(run.id, Some("the agent process stopped"))?;
             }
         }
+        // The process can end with no word, for example after a kill.
+        for run in load_runs(&self.conn, "WHERE r.stopping = ?1", 1)? {
+            if !alive(run.id) {
+                self.end_schedule_run(run.id, None)?;
+            }
+        }
         Ok(())
     }
 
     /// `true` when a schedule has an agent at work or in the queue, and the time of the next start.
     pub fn schedule_work(&self) -> Result<(bool, Option<i64>), Error> {
         Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM schedule_runs WHERE state IN ('queued', 'starting', 'running')), \
+            "SELECT EXISTS (SELECT 1 FROM schedule_runs WHERE state IN ('queued', 'starting', 'running') OR stopping = 1), \
              (SELECT MIN(s.next_at) FROM schedules s JOIN projects p ON p.id = s.project_id \
               WHERE s.enabled = 1 AND p.archived = 0 \
               AND (p.paused = 0 OR json_extract(s.action, '$.card') IS NOT NULL))",
@@ -556,7 +576,8 @@ impl Service {
         )?)
     }
 
-    /// Stops a run. The process of the agent ends itself when it sees the state.
+    /// Stops a run. The process of the agent ends itself when it sees the state. The run keeps its slot until
+    /// then (P-101).
     pub fn cancel_schedule_run(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         human_only(actor)?;
         let tx = self.write()?;
@@ -565,6 +586,9 @@ impl Service {
             return Err(Error::Invalid("the run ended already".into()));
         }
         set_run_state(&tx, &run, ScheduleState::Cancelled, "stopped by the human")?;
+        if run.state == ScheduleState::Running {
+            tx.execute("UPDATE schedule_runs SET stopping = 1 WHERE id = ?1", [id])?;
+        }
         tx.commit()?;
         Ok(())
     }

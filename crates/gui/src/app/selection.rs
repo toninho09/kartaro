@@ -117,6 +117,7 @@ impl KartaroApp {
         }
         if let Some(row) = self.columns[col].iter().position(|t| t.reference == first) {
             self.cursor = (col, row);
+            self.show_cursor();
         }
     }
 

@@ -259,6 +259,9 @@ pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
     std::fs::create_dir_all(dir)
         .and_then(|_| {
             let mut f = std::fs::File::create(&tmp)?;
+            if let Ok(old) = std::fs::metadata(&file) {
+                f.set_permissions(old.permissions())?;
+            }
             std::io::Write::write_all(&mut f, text.as_bytes())?;
             // The data must be on disk before the rename. Else a power loss can leave an empty file.
             f.sync_all()

@@ -119,6 +119,12 @@ pub fn merged_commit(repo: &Path, branch: &str, head: &str, pushed: &str) -> Str
     branch_commit(repo, branch).filter(|tip| is_ancestor(repo, tip, head)).unwrap_or_else(|| pushed.to_string())
 }
 
+/// `true` when the local branch has commits that are not in the request: not in its last commit on the server
+/// (`head`) and not in the last push.
+pub fn has_unpushed(repo: &Path, branch: &str, head: &str, pushed: &str) -> bool {
+    branch_commit(repo, branch).is_some_and(|tip| !is_ancestor(repo, &tip, head) && !is_ancestor(repo, &tip, pushed))
+}
+
 /// `true` when the local branch `target` has the commit.
 pub fn has_commit(repo: &Path, commit: &str, target: &str) -> bool {
     is_ancestor(repo, commit, &format!("refs/heads/{target}"))

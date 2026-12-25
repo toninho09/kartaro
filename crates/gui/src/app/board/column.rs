@@ -106,6 +106,7 @@ impl KartaroApp {
             self.config.gui.backlog_collapsed = collapsed;
             self.save_config(cx);
         }
+        self.show_cursor();
         cx.notify();
     }
 

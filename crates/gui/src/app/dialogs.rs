@@ -177,6 +177,16 @@ pub(super) enum PendingDiscard {
     OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
     /// Open the "New card" dialog: the status and the parent of a subtask (P-30).
     NewCard(Status, Option<String>),
+    /// Open the issues of the project.
+    Issues(String),
+    /// Open "Plan with an agent" for the project.
+    PlanGoal(String),
+    /// Open the dialog of a schedule: its ID, or the start of a new one.
+    Schedule(Option<i64>, Option<i64>),
+    /// Open the dialog of a saved filter from Settings: its name and its query.
+    View(String, String),
+    /// Open the dialog of a group from Settings: its name, or `None` for a new group.
+    Group(Option<String>),
 }
 
 impl KartaroApp {
@@ -303,7 +313,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    fn clear_dialog_state(&mut self) {
+    pub(super) fn clear_dialog_state(&mut self) {
         self.settings_open = false;
         self.settings_return = false;
         self.detail = None;
@@ -356,6 +366,7 @@ impl KartaroApp {
         if self.close_code_image(cx) {
             return false;
         }
+        self.save_open_limits(window, cx);
         if self.has_unsaved_changes(cx) {
             self.open_discard(PendingDiscard::Close, window, cx);
             return false;
@@ -380,7 +391,9 @@ impl KartaroApp {
     /// Hides the "Discard changes?" layer and puts the focus back in the dialog.
     pub(super) fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.discard = None;
-        if self.detail.is_some() {
+        if self.settings_open {
+            self.discard_focus.focus(window, cx);
+        } else if self.detail.is_some() {
             self.task_focus.focus(window, cx);
         } else if self.new_card.is_some() {
             self.title_input.update(cx, |s, cx| s.focus(window, cx));
@@ -431,6 +444,28 @@ impl KartaroApp {
             PendingDiscard::NewCard(status, parent) => {
                 self.clear_dialog_state();
                 self.open_new_card(status, parent, window, cx);
+            }
+            PendingDiscard::Issues(key) => {
+                self.clear_dialog_state();
+                self.open_issues(&key, window, cx);
+            }
+            PendingDiscard::PlanGoal(key) => {
+                self.clear_dialog_state();
+                self.open_plan_goal(&key, window, cx);
+            }
+            PendingDiscard::Schedule(id, at) => {
+                self.clear_dialog_state();
+                self.open_schedule(id, at, window, cx);
+            }
+            PendingDiscard::View(name, query) => {
+                self.clear_dialog_state();
+                self.settings_return = true;
+                self.open_view_dialog(Some(name), query, window, cx);
+            }
+            PendingDiscard::Group(name) => {
+                self.clear_dialog_state();
+                self.settings_return = true;
+                self.open_group_dialog(name, None, window, cx);
             }
         }
         cx.notify();
