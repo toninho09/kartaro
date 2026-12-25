@@ -1,5 +1,4 @@
 # GPUI 0.3 uses std APIs that are stable only from Rust 1.101 (str::trim_prefix, mem::DropGuard).
-# Change the channel to "stable" when Rust 1.101 is released.
 [toolchain]
-channel = "beta"
+channel = "stable"
 components = ["rustfmt", "clippy"]

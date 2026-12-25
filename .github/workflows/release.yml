@@ -56,11 +56,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
             libfontconfig-dev libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev squashfs-tools
 
-      # GPUI 0.3 needs the beta channel (see rust-toolchain.toml).
-      - name: Install Rust beta
+      # GPUI 0.3 needs Rust 1.101 or later (see rust-toolchain.toml).
+      - name: Install Rust stable
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: beta
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       - name: Set up sccache

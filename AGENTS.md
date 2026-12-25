@@ -101,7 +101,7 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 
 ## Traps
 
-- The toolchain is `beta` (Rust 1.101). GPUI 0.3.0 needs it. Do not change `rust-toolchain.toml` to `stable` before Rust 1.101 is released.
+- The toolchain is `stable`. GPUI 0.3.0 needs Rust 1.101 or later. If the build does not find `str::trim_prefix`, run `rustup update stable`.
 - For manual runs, set `KARTARO_HOME` (the Makefile uses `/tmp/kartaro-dev`). Without it, you change the user's real board in `~/.kartaro`.
 - A GPUI build uses about 5 GB of disk. Check free space before `make release`.
 - `gpui_platform` needs the `font-kit` feature. Without it GPUI uses `NoopTextSystem` and the window shows no text.

@@ -2,9 +2,9 @@
 
 ## Toolchain
 
-- `rust-toolchain.toml` uses the `beta` channel (Rust 1.101).
+- `rust-toolchain.toml` uses the `stable` channel (T-25).
   GPUI 0.3.0 uses `str::trim_prefix` and `mem::DropGuard`. These are stable only from Rust 1.101.
-  Change the channel to `stable` when Rust 1.101 is released.
+  If your `stable` is older, run `rustup update stable`.
 - The GUI uses the `runtime_shaders` feature of `gpui_platform`. The Metal shaders compile when the app starts, so the build does not need Xcode.
   With Xcode installed (the `metal` tool), you can remove the feature. Then the start is faster.
 - macOS or Linux (G-95). The CI and the release build run on the two systems (T-14).

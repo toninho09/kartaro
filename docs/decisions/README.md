@@ -390,3 +390,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-22 | 2026-12-24 | Accepted | The Windows installer uses Inno Setup and installs for one user. |
 | T-23 | 2026-12-24 | Accepted | The landing page uses the demo of the visitor, and has a command palette. |
 | T-24 | 2026-12-24 | Accepted | `make docs-shots` updates the images of the landing page. |
+| T-25 | 2026-12-25 | Accepted | Toolchain `stable` (Rust 1.101 or later). |

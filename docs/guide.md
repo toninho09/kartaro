@@ -73,7 +73,7 @@ Before the first run:
 
 ### From source
 
-1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `beta`, because GPUI 0.3 needs Rust 1.101; rustup installs it at the first command.
+1. Install [rustup](https://rustup.rs). The file `rust-toolchain.toml` selects the channel `stable`. GPUI 0.3 needs Rust 1.101 or later: if your `stable` is older, run `rustup update stable`.
 2. Clone the repository and go into it: `git clone https://github.com/toninho09/kartaro && cd kartaro`.
 3. Install the binary: `cargo install --path crates/cli`. The first build compiles GPUI and takes some minutes.
 4. Verify: `kartaro --version` prints the version.

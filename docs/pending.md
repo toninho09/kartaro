@@ -48,7 +48,6 @@ No missing items.
 | 10 | Migrations | `rusqlite_migration`. | Own list with `PRAGMA user_version` (`crates/core/src/db.rs`). | Same result, one dependency less. |
 | 11 | GUI watcher | A background thread. | A timer on the GPUI foreground executor. | The `data_version` check costs microseconds. A thread gives no gain. |
 | 12 | GUI files | `app.rs`, `board.rs`, `card.rs`, `task_detail.rs`, `sidebar.rs`, `palette.rs`, `notify.rs`. | `app.rs` (state, actions) and `app/` with `sidebar.rs`, `board.rs` (with the cards), `detail.rs`, `settings.rs`, `palette.rs`. | The card is a function in `board/card.rs`. See G-06. |
-| 13 | Toolchain | Rust 1.100 stable. | `beta` (1.101). | GPUI 0.3.0 needs Rust 1.101 APIs. Go back to `stable` when 1.101 is released. |
 | 14 | Shaders | Compiled at build time. | `runtime_shaders` (compiled at start). | This machine has no Xcode `metal` tool. This adds time to the start. |
 
 ## Not verified

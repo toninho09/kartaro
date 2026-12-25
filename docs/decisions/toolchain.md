@@ -12,7 +12,7 @@
 - **Date**: 2026-12-19 · **Status**: Changed (the plan said Rust 1.100 stable)
 - **Decision**: `rust-toolchain.toml` uses `beta`.
 - **Reason**: GPUI 0.3.0 uses `str::trim_prefix` and `mem::DropGuard`, which are stable from Rust 1.101. A vendored patch of `gpui-macros` fixed only one of the two. So it was removed.
-- **Follow-up**: Change to `stable` when Rust 1.101 is released.
+- **Follow-up**: Done on 2026-12-25. See T-25.
 
 ## T-03 — `runtime_shaders`
 
@@ -160,3 +160,10 @@
 - **Decision**: `scripts/landing-images.sh` reads the names of the images in `landingpage/index.html` and makes `landingpage/assets/img/<name>.webp` from `docs/images/<name>.png`. `make docs-shots` runs it at its end, and `make landing-images` runs only this step. The files of the page have the names of `docs/images`, with the theme.
 - **Reason**: The human asked for it (2026-12-24). The copies by hand became old when the GUI changed. With the same names there is no second list of images.
 - **Consequence**: `make docs-shots` needs ImageMagick on macOS too, because `sips` does not write WebP. A name in `index.html` with no PNG in `docs/images` is an error. `preview.png` is a capture of the page, not of the app, so it stays manual.
+
+## T-25 — Toolchain `stable`
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: `rust-toolchain.toml`, `check.yml` and `release.yml` use `stable`. This replaces T-02 and the `beta` parts of T-09 and T-13.
+- **Reason**: Rust 1.101 is stable from 2026-12-24. On that day `beta` became 1.102, and a Clippy lint of 1.102 stopped the CI (`crates/cli/src/args.rs`, stack space of code that a `clap` macro makes).
+- **Consequence**: The build needs Rust 1.101 or later. An older `stable` needs `rustup update stable`.
