@@ -20,6 +20,7 @@ mod costs;
 mod detail;
 mod dialogs;
 mod filter_box;
+mod first_commit;
 mod floating;
 mod guide;
 mod header;
@@ -380,6 +381,8 @@ pub struct KartaroApp {
     project_form: Option<(Entity<InputState>, Entity<InputState>)>,
     /// The repository folder of the "New project" dialog (G-96).
     project_folder: Option<PathBuf>,
+    /// The git state of `project_folder` (G-173).
+    folder_git: first_commit::FolderGit,
     /// The autonomy of the "New project" dialog (P-84). `None` = the user did not select one.
     project_mode: Option<kartaro_core::Autonomy>,
     /// The user permits all the commands of the agents of the new project.

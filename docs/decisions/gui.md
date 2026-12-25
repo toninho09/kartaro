@@ -1136,3 +1136,10 @@
 - **Decision**: A conversation of a project has a line with the number and the state of its open plan, and "Open plan". The tab "Agent" of the plan shows the conversation. A failed plan of a conversation has no "Start over".
 - **Reason**: The human goes from the discussion to the draft and back. "Start over" would lose the discussion.
 - **Consequence**: The line goes away when the human approves or discards the plan.
+
+## G-173 — "New project" offers the first commit
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The dialog warns when the folder has no git or no commits, and "Initialize repository" makes the first commit (P-106). The list of files takes the place of the form, with the alerts above it. The list draws at most 200 files.
+- **Reason**: Request of the human (2026-12-25). The user saw only later that there are no worktrees, diff or merge. A list in place of the form shows the alerts with no scroll of the dialog.
+- **Consequence**: The dialog cannot create the project while the list shows. "Link repository folder…" in Settings does not change.

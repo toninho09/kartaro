@@ -82,7 +82,7 @@ Before the first run:
 
 1. Open the board: `kartaro`. With no project, the guide "Getting started" opens. It takes you through the agent, the project and the first plan. The steps below do the same by hand.
 2. Create the project: click "Open a repository…" in the guide (the folder gives the name and the link), click "New project" in the project switcher at the top of the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
-3. Link the repository: click "Choose folder…" in the New project dialog. For a project that exists, use Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
+3. Link the repository: click "Choose folder…" in the New project dialog. When the folder has no git or no commits, "Initialize repository" makes the first commit. Without it, the agents work in the folder, one at a time, with no diff, merge or revert. For a project that exists, use Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
 4. Set the rules of the project in Settings → Project: "Agents can finish" (default off), "WIP limit for doing" (0 = no limit) and the visible columns.
 5. Check: `kartaro project list` shows the project with its open count and its repository.
 

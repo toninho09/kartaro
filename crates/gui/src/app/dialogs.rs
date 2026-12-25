@@ -12,7 +12,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
-use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
 
 use kartaro_core::{AgentChoice, Autonomy, Status, Workflow, key_from_name, repo};
 
@@ -324,6 +324,7 @@ impl KartaroApp {
         self.new_card = None;
         self.project_form = None;
         self.project_folder = None;
+        self.folder_git.reset();
         self.project_subs.clear();
         self.group_edit = None;
         self.merge_form = None;
@@ -893,12 +894,17 @@ impl KartaroApp {
         self.project_error = None;
         self.project_mode = None;
         self.project_skip = false;
+        self.folder_git.reset();
         // `open_dialog` focuses the dialog. Focus the name input after it.
         name.update(cx, |s, cx| s.focus(window, cx));
     }
 
     fn create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((name, key)) = &self.project_form else { return };
+        // `Enter` in a field also comes here.
+        if self.folder_git.blocks_create() {
+            return;
+        }
         let name = name.read(cx).value().trim().to_string();
         // An empty key comes from the name.
         let key = key.read(cx).value().trim().to_string();
@@ -962,10 +968,12 @@ impl KartaroApp {
         let Some(form) = self.project_form.as_ref().map(|(name, _)| name.entity_id()) else { return };
         self.pick_folder(window, cx, move |this, dir, window, cx| {
             // The user can close the dialog while the folder dialog is open.
-            if this.project_form.as_ref().is_some_and(|(name, _)| name.entity_id() == form) {
+            let same = this.project_form.as_ref().is_some_and(|(name, _)| name.entity_id() == form);
+            if same && !this.folder_git.committing() {
                 this.name_from_folder(&dir, window, cx);
-                this.project_folder = Some(dir);
+                this.project_folder = Some(dir.clone());
                 this.project_error = None;
+                this.read_folder_git(dir, cx);
                 cx.notify();
             }
         });
@@ -1040,7 +1048,12 @@ impl KartaroApp {
         if self.discard.is_some() {
             return self.render_discard(cx);
         }
+        if let Some(confirm) = self.render_first_commit(cx) {
+            return confirm;
+        }
         let Some((name, key)) = &self.project_form else { return div().into_any_element() };
+        let committing = self.folder_git.committing();
+        let folder_git = self.render_folder_git(cx);
         let (muted_fg, danger) = (cx.theme().muted_foreground, cx.theme().danger);
         let field = |label: &'static str, help: &'static str, input: &Entity<InputState>| {
             v_flex()
@@ -1066,13 +1079,13 @@ impl KartaroApp {
                             .child(picked.clone().unwrap_or_else(|| "No folder".into())),
                     )
                     .when(picked.is_some(), |row| {
-                        row.child(Button::new("project-folder-clear").label("Clear").ghost().small().on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.project_folder = None;
-                                this.project_error = None;
-                                cx.notify();
-                            }),
-                        ))
+                        let clear = Button::new("project-folder-clear").label("Clear").ghost().small();
+                        row.child(clear.disabled(committing).on_click(cx.listener(|this, _, _, cx| {
+                            this.project_folder = None;
+                            this.project_error = None;
+                            this.folder_git.reset();
+                            cx.notify();
+                        })))
                     })
                     .child(
                         Button::new("project-folder")
@@ -1080,6 +1093,7 @@ impl KartaroApp {
                             .label("Choose folder…")
                             .outline()
                             .small()
+                            .disabled(committing)
                             .on_click(cx.listener(|this, _, window, cx| this.pick_project_folder(window, cx))),
                     ),
             )
@@ -1088,7 +1102,8 @@ impl KartaroApp {
                     .text_xs()
                     .text_color(muted_fg)
                     .child("Links the repository, so the agents that start in this folder find the project."),
-            );
+            )
+            .children(folder_git);
         v_flex()
             .gap_4()
             .child(field("Name", "The name in the sidebar.", name))
@@ -1135,6 +1150,7 @@ impl KartaroApp {
                             .label("Create project")
                             .primary()
                             .small()
+                            .disabled(committing)
                             .on_click(cx.listener(|this, _, window, cx| this.create_project(window, cx))),
                     ),
             )

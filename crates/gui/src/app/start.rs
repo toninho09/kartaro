@@ -310,6 +310,7 @@ impl KartaroApp {
             palette: None,
             project_form: None,
             project_folder: None,
+            folder_git: Default::default(),
             project_error: None,
             project_mode: None,
             project_skip: false,
