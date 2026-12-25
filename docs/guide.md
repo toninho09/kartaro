@@ -286,6 +286,37 @@ What an agent cannot do:
 - Create a task in another status than `Backlog` or `Todo`: `agents create tasks only in backlog or todo`.
 - Pause a project or change the WIP limit: `agents cannot pause or resume a project`, `agents cannot change the WIP limit`.
 
+### Sandbox
+
+The sandbox runs the agents of a project with less access to your computer. It is off by default. It protects against accidents, not against an agent that attacks. It works on Linux (with `bwrap`, package `bubblewrap`) and macOS. Windows has no sandbox.
+
+With the sandbox on:
+
+- An agent writes only in the folder of its run, the git folder of the repository, the state folders of its CLI, the caches of the toolchains, `/tmp` and the folders that you add.
+- An agent cannot read the secrets (for example `~/.ssh`, `~/.aws`, `~/.gnupg` and the tokens of `gh`) or the data folder of Kartaro.
+- The network stays open. An agent can send what it reads to any server.
+- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture.md#ways-out-of-the-sandbox)).
+
+To turn it on, open "Project settings" → "Sandbox", or run `kartaro project sandbox <key> on`. A change applies to the next start of an agent. An agent that runs does not change. When the sandbox cannot start, the agent does not start. `kartaro doctor` shows why.
+
+To let the agents write in one more folder, add it in "Extra writable folders", or run `kartaro project sandbox <key> --write ~/folder`.
+
+| Problem | Fix |
+|---|---|
+| A build fails with "Read-only file system" in a toolchain cache | The usual caches are writable (`~/.cargo`, `~/.rustup`, `~/.npm`, `~/.cache`, `~/.bun`, `~/.gradle`, `~/.m2`, `~/go/pkg`, `~/.local/share/pnpm`). Add the other folder as an extra writable folder. Some files in them stay read only, for example `~/.cargo/bin`. |
+| `git push` over SSH fails | `~/.ssh` is hidden and the sandbox has no SSH agent. Push the branch yourself. Or let the agents read the keys: turn `~/.ssh` off in "Hidden secrets", or run `kartaro project sandbox <key> --unhide '~/.ssh'`. Then they can read your keys, and a key with a passphrase still does not work. |
+| `bwrap cannot make a sandbox` | The system blocks user namespaces, for example Ubuntu 24.04 or later with AppArmor. Add an AppArmor profile that permits `userns` for `/usr/bin/bwrap`. `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` also works, but it removes this protection for all programs. |
+
+**Local branches are not protected.** To make commits, an agent writes in the common `.git` folder of the repository. Thus it can change or delete other local branches, also `main`, and the stashes. To recover:
+
+1. Find the old commit with `git reflog show main`, or `git reflog` for the commits that you checked out.
+2. Move the branch back: `git branch -f main <commit>`. When `main` is checked out, use `git reset --keep <commit>`.
+3. Without a reflog, get the branch from the remote: `git fetch origin`, then use `origin/main` as the commit. Fetch first, because an agent can also change the local copy of the remote branches.
+
+The reflog is not sufficient when the branch was deleted (git removes its reflog) and you never checked out its commits, when the reflog expired, or when the agent deleted the reflog files or removed the old commits with `git gc --prune=now`. `git fsck --lost-found` can find commits that still exist. Commits that you did not push can be lost. Push the work that you cannot lose.
+
+**The code of an agent is not in the sandbox when you run it.** A build, a test or a program that you run from its branch or its worktree has your access, also before you approve the card. Read the diff first.
+
 ## 9. Every day
 
 | To do this | Do this |

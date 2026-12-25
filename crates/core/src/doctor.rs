@@ -10,7 +10,8 @@ use rusqlite::Connection;
 use crate::config::{self, Config, RUN_AGENTS};
 use crate::connect::{self, ConnectState};
 use crate::forge::{Client, ForgeSettings};
-use crate::{RuleKind, StorageUse, Workflow, backup, db, platform, session, worktree};
+use crate::service::full_path;
+use crate::{RuleKind, SandboxSettings, StorageUse, Workflow, backup, db, platform, session, worktree};
 
 /// The oldest git that can merge a card, and the oldest one for the changes since the last round
 /// after a rebase.
@@ -214,6 +215,7 @@ fn git_servers(conn: &Connection, path: &str, list: &mut Vec<Finding>) -> rusqli
 
 fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Finding>) -> rusqlite::Result<()> {
     git_servers(conn, path, list)?;
+    sandboxes(conn, platform::sandbox_ready, list)?;
     let mut stmt = conn.prepare("SELECT id, key, workflow FROM projects WHERE archived = 0 ORDER BY key")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
     for row in rows {
@@ -276,11 +278,48 @@ fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Findi
     Ok(())
 }
 
+/// The sandbox of the computer and the extra folders, for the projects with the option on (A-38). Without
+/// such a project, it does nothing.
+fn sandboxes(
+    conn: &Connection,
+    ready: impl FnOnce() -> Result<(), String>,
+    list: &mut Vec<Finding>,
+) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("SELECT key, sandbox FROM projects WHERE archived = 0 ORDER BY key")?;
+    let rows: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let on: Vec<(String, SandboxSettings)> = rows
+        .into_iter()
+        .filter_map(|(key, text)| Some((key, serde_json::from_str::<SandboxSettings>(&text).ok()?)))
+        .filter(|(_, sandbox)| sandbox.on)
+        .collect();
+    if on.is_empty() {
+        return Ok(());
+    }
+    let keys: Vec<&str> = on.iter().map(|(key, _)| key.as_str()).collect();
+    let keys = keys.join(", ");
+    list.push(match ready() {
+        Ok(()) => found(Level::Ok, "sandbox", format!("works; on in {keys}"), ""),
+        Err(why) => {
+            let detail = format!("{why}; the agents of {keys} do not start");
+            found(Level::Error, "sandbox", detail, platform::SANDBOX_FIX)
+        }
+    });
+    let Some(home) = platform::user_home() else { return Ok(()) };
+    for (key, sandbox) in &on {
+        for folder in sandbox.writable.iter().filter(|folder| !full_path(folder, &home).exists()) {
+            let detail = format!("the extra writable folder {folder} does not exist");
+            let fix = "make the folder, or remove it in the settings of the project";
+            list.push(found(Level::Warn, &format!("sandbox of {key}"), detail, fix));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::RunMode;
-    use crate::{Actor, AgentChoice, Rule, Service};
+    use crate::{Actor, AgentChoice, Rule, SandboxChange, Service};
 
     fn home(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("kartaro-doctor-{name}-{}", std::process::id()));
@@ -430,5 +469,34 @@ mod tests {
         assert_eq!(get(&list, "git server git.acme.com").detail, "connected as ana");
         assert_eq!(get(&list, "git server other.com").level, Level::Error);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn it_checks_the_sandbox_only_for_projects_with_the_option_on() {
+        let dir = home("sandbox");
+        let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+        svc.create_project("api", "api").unwrap();
+        let conn = || session::open(&dir.join("kartaro.db")).unwrap();
+        let check = |ready: Result<(), String>| {
+            let mut list = Vec::new();
+            sandboxes(&conn(), || ready, &mut list).unwrap();
+            list
+        };
+        assert_eq!(check(Err("no".into())), []);
+
+        let extra = dir.join("extra").to_string_lossy().into_owned();
+        let change = SandboxChange { on: Some(true), write: vec![extra.clone()], ..Default::default() };
+        svc.set_sandbox(&Actor::Human, "api", &change).unwrap();
+        let list = check(Ok(()));
+        assert_eq!(get(&list, "sandbox").level, Level::Ok);
+        assert_eq!(get(&list, "sandbox of api").level, Level::Warn);
+        assert!(get(&list, "sandbox of api").detail.contains(&extra));
+
+        std::fs::create_dir(&extra).unwrap();
+        let list = check(Err("bwrap is not installed (package bubblewrap)".into()));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].level, Level::Error);
+        assert!(list[0].detail.ends_with("the agents of api do not start"), "{}", list[0].detail);
+        assert!(!list[0].fix.is_empty());
     }
 }

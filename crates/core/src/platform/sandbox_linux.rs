@@ -39,6 +39,10 @@ pub(crate) fn service_sockets(var: impl Fn(&str) -> Option<PathBuf>, home: &Path
     user_folders(&var, home).into_iter().chain(system).chain(docker).collect()
 }
 
+/// What the user can do when `sandbox_ready` fails.
+pub(crate) const SANDBOX_FIX: &str = "install bubblewrap; when the system blocks user namespaces, permit them \
+    for bwrap (docs/guide.md, Sandbox)";
+
 /// An error with the reason when this computer cannot make a sandbox. It runs a real one, because `bwrap`
 /// can exist while the system refuses the user namespaces.
 pub fn sandbox_ready() -> Result<(), String> {

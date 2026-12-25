@@ -25,6 +25,9 @@ pub(crate) fn service_sockets(_var: impl Fn(&str) -> Option<PathBuf>, _home: &Pa
     Vec::new()
 }
 
+/// What the user can do when `sandbox_ready` fails.
+pub(crate) const SANDBOX_FIX: &str = "turn the sandbox of the projects off";
+
 /// Always an error: there is no sandbox.
 pub fn sandbox_ready() -> Result<(), String> {
     Err(NOT_AVAILABLE.into())

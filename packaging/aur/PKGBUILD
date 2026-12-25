@@ -10,7 +10,8 @@ depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'hicolor-icon-theme' 'libxc
          'vulkan-icd-loader' 'wayland')
 optdepends=('libnotify: notifications'
             'libcanberra: sounds'
-            'git: code of a task')
+            'git: code of a task'
+            'bubblewrap: sandbox of the agents')
 provides=('kartaro')
 conflicts=('kartaro')
 options=('!strip' '!debug')

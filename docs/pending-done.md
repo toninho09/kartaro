@@ -133,4 +133,5 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - Toolchain `stable` (2026-12-25, T-25): Rust 1.101 is released.
 - A stop reaches the agent in the Linux sandbox (2026-12-25, A-40): `platform/sandbox_linux.rs`.
 - The check and setup commands run in the sandbox of the project (2026-12-25, A-41): `check.rs`, `ProjectSandbox`.
+- The sandbox check of `kartaro doctor` and the guide section "Sandbox" (2026-12-25): `doctor.rs`, `guide.md`.
 - The sandbox in the project settings and the mark on a run (2026-12-25, G-174): `settings/sandbox.rs`, migration 59.

@@ -31,6 +31,9 @@ pub(crate) fn service_sockets(_var: impl Fn(&str) -> Option<PathBuf>, home: &Pat
     docker.into_iter().chain(own).collect()
 }
 
+/// What the user can do when `sandbox_ready` fails.
+pub(crate) const SANDBOX_FIX: &str = "turn the sandbox of the projects off";
+
 /// An error with the reason when this computer cannot make a sandbox. It runs a real one.
 pub fn sandbox_ready() -> Result<(), String> {
     let out = Command::new(SANDBOX_EXEC)

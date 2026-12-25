@@ -93,6 +93,7 @@ pub use service_memory::{
 };
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
 pub use service_project::ProjectSandbox;
+pub(crate) use service_project::full_path;
 use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
 pub use service_request::{CardRequest, RequestOf, RequestStart};
