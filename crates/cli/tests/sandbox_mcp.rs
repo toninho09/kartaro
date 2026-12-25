@@ -1,4 +1,4 @@
-//! The MCP of an agent in the sandbox (M-37), with real processes. Without a working sandbox, the tests
+//! The MCP of an agent in the sandbox (M-41), with real processes. Without a working sandbox, the tests
 //! say that they skip.
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
@@ -175,7 +175,10 @@ fn talk_to(socket: &Path, hello: &str, requests: &[Value]) -> Vec<Value> {
     let mut stream = UnixStream::connect(socket).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
     let mut replies = BufReader::new(stream.try_clone().unwrap()).lines();
-    writeln!(stream, "{hello}").unwrap();
+    writeln!(stream, "{hello}\t").unwrap();
+    if replies.next().is_none() {
+        return Vec::new();
+    }
     writeln!(stream, "{}", initialize()).unwrap();
     if replies.next().is_none() {
         return Vec::new();
@@ -245,7 +248,8 @@ fn the_server_opens_no_path_and_ends_with_the_sandbox() {
     // A client that goes away in the middle of a wait.
     let mut stream = UnixStream::connect(&socket).unwrap();
     let mut replies = BufReader::new(stream.try_clone().unwrap()).lines();
-    writeln!(stream, "board\n{}", initialize()).unwrap();
+    writeln!(stream, "board\t\n{}", initialize()).unwrap();
+    assert_eq!(replies.next().unwrap().unwrap(), "ok");
     replies.next().unwrap().unwrap();
     writeln!(stream, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
     let wait = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -278,4 +282,51 @@ fn a_sandbox_that_cannot_start_says_why() {
     assert!(out.contains("nul byte"), "{out}");
     let out = run(setup.path("no-such-folder"));
     assert!(out.contains("cannot start the MCP server"), "{out}");
+}
+
+#[test]
+fn the_relay_ends_with_an_error_when_the_server_stops() {
+    let setup = Setup::new("lost");
+    let mut sandbox = sleeper();
+    let (mut server, socket) = setup.server(sandbox.id(), None);
+    let mut relay = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+    relay.arg("mcp").env("KARTARO_HOME", setup.path("board")).env(SOCKET_VAR, &socket);
+    let mut relay = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    // It stays open.
+    let mut input = relay.stdin.take().unwrap();
+    writeln!(input, "{}", initialize()).unwrap();
+    BufReader::new(relay.stdout.take().unwrap()).lines().next().unwrap().unwrap();
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let start = Instant::now();
+    while relay.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(20), "the relay did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = relay.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("closed"));
+    sandbox.kill().unwrap();
+    sandbox.wait().unwrap();
+    // A killed server cannot remove its folder.
+    fs::remove_dir_all(socket.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn mcp_with_another_data_folder_does_not_use_the_server() {
+    let setup = Setup::new("other");
+    let mut sandbox = sleeper();
+    let (mut server, socket) = setup.server(sandbox.id(), None);
+    let mut own = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+    own.arg("mcp").current_dir(setup.path("repo")).env("KARTARO_HOME", setup.path("own")).env(SOCKET_VAR, &socket);
+    let mut own = own.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = own.stdin.take().unwrap();
+    writeln!(input, "{}", initialize()).unwrap();
+    BufReader::new(own.stdout.take().unwrap()).lines().next().unwrap().unwrap();
+    assert!(setup.path("own/kartaro.db").exists());
+    drop(input);
+    assert!(own.wait().unwrap().success());
+    sandbox.kill().unwrap();
+    sandbox.wait().unwrap();
+    assert!(server.wait().unwrap().success());
 }

@@ -1,8 +1,10 @@
-//! MCP for an agent in the sandbox (M-37). `kartaro mcp` in the sandbox only relays the messages
+//! MCP for an agent in the sandbox (M-41). `kartaro mcp` in the sandbox only relays the messages
 //! between stdio and a socket. A process outside the sandbox serves them, so the agent does not open the
 //! database there.
 //!
-//! The first line on the socket is `board` or `talk`. All the other lines are MCP messages. The process
+//! The first line on the socket is `board` or `talk`, a tab and the data folder of the relay (empty
+//! without `KARTARO_HOME`). The server replies `ok`, or `other` when it has a different data folder. All
+//! the other lines are MCP messages. The process
 //! outside never opens a path that the agent sends: the relay reads each attachment in the sandbox and
 //! sends its bytes.
 
@@ -15,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
 use kartaro_core::platform::ipc::{self, Stream};
-use kartaro_core::{Service, backup, journal, platform};
+use kartaro_core::{Service, backup, db, journal, platform};
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -25,7 +27,9 @@ use crate::{Chat, KartaroMcp};
 /// The variable with the path of the socket, in the sandbox.
 pub const SOCKET_VAR: &str = "KARTARO_MCP_SOCKET";
 
-/// How often the server looks at the sandbox, and how long it waits for the connections after its end.
+/// How often the server looks at the sandbox. Each look starts a process (`ps`).
+const WATCH: Duration = Duration::from_secs(1);
+/// How often the server looks at its connections after the end of the sandbox, and for how long.
 const POLL: Duration = Duration::from_millis(200);
 const DRAIN: Duration = Duration::from_secs(2);
 
@@ -37,23 +41,50 @@ pub fn socket_path() -> Option<PathBuf> {
 }
 
 /// Relays stdio to the socket `path`, until the client closes stdin. `talk` asks for the tools of the
-/// conversation only (`kartaro mcp --talk`).
-pub fn relay(path: &Path, talk: bool) -> anyhow::Result<()> {
+/// conversation only (`kartaro mcp --talk`). `false`: `KARTARO_HOME` is not the data folder of the server,
+/// so the caller serves its own database.
+pub fn relay(path: &Path, talk: bool) -> anyhow::Result<bool> {
     let stream = Stream::connect(path)
         .with_context(|| format!("cannot connect to Kartaro outside the sandbox ({})", path.display()))?;
-    relay_on(stream, talk, io::stdin().lock(), io::stdout(), io::stdout())
+    // Only a folder that the user or a test chose: a CLI can remove all the variables.
+    let chosen = std::env::var_os("KARTARO_HOME").is_some_and(|home| !home.is_empty());
+    let home = chosen.then(|| real(&db::home_dir()));
+    relay_on(stream, talk, home.as_deref(), BufReader::new(io::stdin()), io::stdout(), io::stdout())
+}
+
+/// The real path of a data folder, as text.
+fn real(home: &Path) -> String {
+    home.canonicalize().unwrap_or_else(|_| home.into()).to_string_lossy().into_owned()
+}
+
+/// What the relay waits for.
+enum Event {
+    Line(io::Result<String>),
+    InputEnd,
+    ServerEnd,
 }
 
 fn relay_on(
     mut stream: Stream,
     talk: bool,
-    input: impl BufRead,
+    home: Option<&str>,
+    input: impl BufRead + Send + 'static,
     mut output: impl Write + Send + 'static,
     mut errors: impl Write,
-) -> anyhow::Result<()> {
-    writeln!(stream, "{}", if talk { "talk" } else { "board" })?;
-    let replies = BufReader::new(stream.try_clone()?);
-    let (ended, end) = mpsc::channel();
+) -> anyhow::Result<bool> {
+    let lost = || anyhow!("the connection to Kartaro outside the sandbox closed");
+    writeln!(stream, "{}\t{}", if talk { "talk" } else { "board" }, home.unwrap_or_default())?;
+    let mut replies = BufReader::new(stream.try_clone()?);
+    let mut answer = String::new();
+    replies.read_line(&mut answer)?;
+    match answer.as_str() {
+        "ok\n" => {}
+        "other\n" => return Ok(false),
+        _ => return Err(lost()),
+    }
+    // Each end has its own thread: the relay also ends when the socket closes and the client says nothing.
+    let (events, next) = mpsc::channel();
+    let server = events.clone();
     std::thread::spawn(move || {
         // One write for each line: the errors of the relay go to the same output.
         for line in replies.split(b'\n') {
@@ -63,25 +94,33 @@ fn relay_on(
                 break;
             }
         }
-        let _ = ended.send(());
+        let _ = server.send(Event::ServerEnd);
     });
-    let lost = || anyhow!("the connection to Kartaro outside the sandbox closed");
-    for line in input.lines() {
-        match outgoing(line?) {
-            Ok(line) => writeln!(stream, "{line}").map_err(|_| lost())?,
-            Err(reply) => {
-                errors.write_all(format!("{reply}\n").as_bytes())?;
-                errors.flush()?;
+    std::thread::spawn(move || {
+        for line in input.lines() {
+            if events.send(Event::Line(line)).is_err() {
+                return;
             }
         }
-        if end.try_recv().is_ok() {
-            return Err(lost());
+        let _ = events.send(Event::InputEnd);
+    });
+    loop {
+        match next.recv()? {
+            Event::Line(line) => match outgoing(line?) {
+                Ok(line) => writeln!(stream, "{line}").map_err(|_| lost())?,
+                Err(reply) => {
+                    errors.write_all(format!("{reply}\n").as_bytes())?;
+                    errors.flush()?;
+                }
+            },
+            Event::InputEnd => break,
+            Event::ServerEnd => return Err(lost()),
         }
     }
     // The server ends when it has no more input. Its last replies come before.
     stream.shutdown(Shutdown::Write)?;
-    let _ = end.recv();
-    Ok(())
+    while !matches!(next.recv(), Ok(Event::ServerEnd) | Err(_)) {}
+    Ok(true)
 }
 
 /// The message for the server. An `update_task` with `attachments` gets the content of the files in
@@ -206,7 +245,7 @@ fn serve_in(
         }
     });
     while platform::process_running(sandbox) {
-        std::thread::sleep(POLL);
+        std::thread::sleep(WATCH);
     }
     // A call that runs can end.
     let end = Instant::now() + DRAIN;
@@ -216,15 +255,22 @@ fn serve_in(
     Ok(())
 }
 
-fn serve_connection(stream: Stream, identity: &Identity) -> anyhow::Result<()> {
+fn serve_connection(mut stream: Stream, identity: &Identity) -> anyhow::Result<()> {
     let mut input = BufReader::new(stream.try_clone()?);
     let mut hello = String::new();
-    input.by_ref().take(16).read_line(&mut hello)?;
-    let chat = match hello.as_str() {
-        "board\n" => identity.also.map(Chat::Also),
-        "talk\n" => Some(Chat::Only(identity.talk.context("this agent has no conversation")?)),
+    input.by_ref().take(8 * 1024).read_line(&mut hello)?;
+    let (tools, home) = hello.strip_suffix('\n').and_then(|hello| hello.split_once('\t')).unwrap_or_default();
+    let chat = match tools {
+        "board" => identity.also.map(Chat::Also),
+        "talk" => Some(Chat::Only(identity.talk.context("this agent has no conversation")?)),
         _ => bail!("the client did not say which tools it needs"),
     };
+    // Compared as text: the server opens no path of the client.
+    if !home.is_empty() && identity.db.parent().is_none_or(|own| real(own) != home) {
+        stream.write_all(b"other\n")?;
+        return Ok(());
+    }
+    stream.write_all(b"ok\n")?;
     let server = KartaroMcp::new(identity.db.clone(), identity.cwd.clone())?.with_chat(chat)?.outside_sandbox();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let (ours, theirs) = tokio::io::duplex(64 * 1024);

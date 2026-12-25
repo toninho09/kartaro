@@ -170,7 +170,7 @@ impl KartaroMcp {
         Ok(KartaroMcp { chat: Some(Talk { chat, tools, router }), ..self })
     }
 
-    /// The server for an agent in a sandbox (M-37).
+    /// The server for an agent in a sandbox (M-41).
     fn outside_sandbox(self) -> KartaroMcp {
         KartaroMcp { remote: true, ..self }
     }

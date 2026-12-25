@@ -247,7 +247,7 @@ pub struct UpdateArgs {
     pub parent: Option<String>,
     /// Local file paths to add, max 10 MB each.
     pub attachments: Option<Vec<String>>,
-    /// The content of the attachments of an agent in a sandbox (M-37). Only the relay gives it.
+    /// The content of the attachments of an agent in a sandbox (M-41). Only the relay gives it.
     #[schemars(skip)]
     pub files: Option<Vec<FileArg>>,
     /// The code for the review: `commits`, or `branch` with `base`, or `none: true`.

@@ -61,8 +61,9 @@ fn main() -> Result<()> {
     // In a sandbox, the database is outside: `mcp` only relays its messages.
     if let Some(Cmd::Mcp { talk }) = &cli.command
         && let Some(socket) = kartaro_mcp::socket_path()
+        && kartaro_mcp::relay(&socket, talk.is_some())?
     {
-        return kartaro_mcp::relay(&socket, talk.is_some());
+        return Ok(());
     }
     let home = db::home_dir();
     // The board shows an error of the config.

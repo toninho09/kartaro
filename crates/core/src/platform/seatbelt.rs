@@ -35,7 +35,7 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
         rules.push(format!("(deny file-write-unlink (literal {}))", text(path)?));
     }
     if let Some(socket) = &policy.socket {
-        // The agent connects to its own MCP server, and not to the server of another agent (M-37).
+        // The agent connects to its own MCP server, and not to the server of another agent (M-41).
         rules.push(
             r##"(deny network-outbound (remote unix-socket (path-regex #"^/private/tmp/kartaro-mcp-")))"##.into(),
         );

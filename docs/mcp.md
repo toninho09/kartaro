@@ -8,7 +8,7 @@ Agents start `kartaro mcp`. The transport is stdio. The server name is `kartaro`
 
 Register it with `kartaro connect` (see [cli.md](cli.md)), or by hand as a stdio server with the command `<path>/kartaro mcp`.
 
-In the sandbox of an agent, `kartaro mcp` does not open the database. It relays the messages to `kartaro mcp-serve`, outside the sandbox, through the socket of `KARTARO_MCP_SOCKET` (M-41). The first line on the socket is `board` or `talk` (`--talk`). The server takes the folder, so the project, and the conversation from the start of the agent, not from the client. It opens no path of the agent: the relay reads each attachment and sends its name and bytes in `files`, and the server refuses `attachments`.
+In the sandbox of an agent, `kartaro mcp` does not open the database. It relays the messages to `kartaro mcp-serve`, outside the sandbox, through the socket of `KARTARO_MCP_SOCKET` (M-41). The first line on the socket is `board` or `talk` (`--talk`), a tab, and the data folder when `KARTARO_HOME` is set. When this folder is not the one of the server, the server replies `other`, and `kartaro mcp` opens its own database: a test or a manual run in a sandbox does not change the real board. When the connection closes, `kartaro mcp` ends with an error. The server takes the folder, so the project, and the conversation from the start of the agent, not from the client. It opens no path of the agent: the relay reads each attachment and sends its name and bytes in `files`, and the server refuses `attachments`. The relay reads the files before the check command runs, so a file that the check makes gives `cannot read`.
 
 ## Identity and project
 
