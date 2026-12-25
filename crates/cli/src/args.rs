@@ -285,6 +285,23 @@ pub(super) enum ProjectCmd {
         #[arg(long, default_value_t = 600)]
         timeout: i64,
     },
+    /// Show or change the sandbox of the agents of a project. With no option, it only shows it.
+    Sandbox {
+        key: String,
+        value: Option<OnOff>,
+        /// An extra folder that the agents can write. You can repeat it.
+        #[arg(long, value_name = "PATH")]
+        write: Vec<String>,
+        /// Remove a folder from the writable list.
+        #[arg(long, value_name = "PATH")]
+        no_write: Vec<String>,
+        /// A path that the agents cannot read. You can repeat it.
+        #[arg(long, value_name = "PATH")]
+        hide: Vec<String>,
+        /// Let the agents read a path, also a default secret.
+        #[arg(long, value_name = "PATH")]
+        unhide: Vec<String>,
+    },
     /// Show or change the git server of a project (GitHub or GitLab). With no option, it only shows it.
     Forge {
         key: String,

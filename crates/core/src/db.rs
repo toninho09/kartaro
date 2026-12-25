@@ -675,6 +675,8 @@ ALTER TABLE plans ADD COLUMN chat_id INTEGER REFERENCES agent_sessions(id) ON DE
 ALTER TABLE plans ADD COLUMN chat_news INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX plans_chat ON plans(chat_id) WHERE chat_id IS NOT NULL;
 "#,
+    // 58: the sandbox of the agents of a project (A-38). `{}` = off, with no extra paths.
+    "ALTER TABLE projects ADD COLUMN sandbox TEXT NOT NULL DEFAULT '{}';",
 ];
 
 /// The version of the schema that this program writes.

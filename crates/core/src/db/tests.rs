@@ -356,3 +356,16 @@ fn a_failed_copy_does_not_stop_an_update() {
     drop(conn);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn migration_58_keeps_the_sandbox_off() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    for sql in &MIGRATIONS[..57] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.pragma_update(None, "user_version", 57).unwrap();
+    conn.execute("INSERT INTO projects (key, name, position) VALUES ('api', 'API', 1)", []).unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
+    let text: String = conn.query_row("SELECT sandbox FROM projects", [], |r| r.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<crate::SandboxSettings>(&text).unwrap(), Default::default());
+}

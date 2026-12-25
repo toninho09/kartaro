@@ -204,6 +204,40 @@ pub struct Project {
     /// The instructions of the project that the prompts of the agents get (P-69). Empty = none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub instructions: String,
+    /// The sandbox of the agents of the project (A-38).
+    #[serde(skip_serializing_if = "SandboxSettings::is_default")]
+    pub sandbox: SandboxSettings,
+}
+
+/// The sandbox choice of a project. A path is absolute or starts with `~`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SandboxSettings {
+    pub on: bool,
+    /// Extra folders that the agents can write.
+    pub writable: Vec<String>,
+    /// Extra paths that the agents cannot read.
+    pub hidden: Vec<String>,
+    /// The default secrets that the agents can read, as `~/` and an entry of `sandbox::SECRETS`.
+    pub allowed: Vec<String>,
+}
+
+impl SandboxSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What a human changes in `SandboxSettings`.
+#[derive(Clone, Debug, Default)]
+pub struct SandboxChange {
+    pub on: Option<bool>,
+    /// Folders to add to the writable list, and to remove from it.
+    pub write: Vec<String>,
+    pub no_write: Vec<String>,
+    /// Paths to hide, and to show. To show a default secret makes an exception for it.
+    pub hide: Vec<String>,
+    pub unhide: Vec<String>,
 }
 
 /// The icons that a project can use (G-59). The names match the icon assets of the GUI.

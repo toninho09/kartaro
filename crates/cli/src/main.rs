@@ -12,11 +12,11 @@ use kartaro_core::config::ThemeChoice;
 use kartaro_core::forge::{Delivery, ForgeKind, ForgeSettings, OnOpen, OnProblem};
 use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::sandbox::Policy;
+use kartaro_core::sandbox::{Policy, SECRETS};
 use kartaro_core::{
-    Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service,
-    Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch, doctor, parse_priority, repo,
-    schedule, usage,
+    Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts,
+    SandboxChange, Service, Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch, doctor,
+    parse_priority, repo, schedule, usage,
 };
 
 /// Prints one line to stdout. A closed pipe (for example `kartaro watch | head -1`) ends the
@@ -477,6 +477,23 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
         ProjectCmd::Setup { key, command, timeout } => {
             svc.set_setup(&Actor::Human, &key, &command, timeout)?;
             out!("ok");
+        }
+        ProjectCmd::Sandbox { key, value, write, no_write, hide, unhide } => {
+            let on = value.map(|v| matches!(v, OnOff::On));
+            let change = SandboxChange { on, write, no_write, hide, unhide };
+            let changed = on.is_some()
+                || [&change.write, &change.no_write, &change.hide, &change.unhide].iter().any(|l| !l.is_empty());
+            let sandbox =
+                if changed { svc.set_sandbox(&Actor::Human, &key, &change)? } else { svc.project(&key)?.sandbox };
+            let list = |paths: &[String]| if paths.is_empty() { "-".into() } else { paths.join("  ") };
+            out!("sandbox: {}", if sandbox.on { "on" } else { "off" });
+            out!("write: {}", list(&sandbox.writable));
+            out!("hide: {}", list(&sandbox.hidden));
+            let secrets = SECRETS.iter().map(|s| format!("~/{s}"));
+            let (allowed, hidden): (Vec<_>, Vec<_>) = secrets.partition(|s| sandbox.allowed.contains(s));
+            out!("hidden secrets: {}", list(&hidden));
+            out!("allowed secrets: {}", list(&allowed));
+            out!("This choice has no effect yet: the agents do not use the sandbox.");
         }
         ProjectCmd::Rename { key, name } => {
             svc.rename_project(&key, &name)?;

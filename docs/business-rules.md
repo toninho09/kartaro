@@ -14,6 +14,6 @@ Read only the file of the area that you change.
 | File | Sections |
 |---|---|
 | [business-rules/tasks.md](business-rules/tasks.md) | 1. Claim (`next_task`), 2. Question (`ask_human`), 3. Answer (`answer`), 4. Finish, 5. Create, 6. Dependencies (`waits_on`), 7. Events, 9. Comments, 10. Task history, 11. Steps, 12. Lease (signal of the agent), 13. Work log, 14. WIP limit for doing, 15. Attachments, 18. Subtasks, Other rules |
-| [business-rules/projects.md](business-rules/projects.md) | 8. Projects, 22. Memory of a project, 23. Schedules of a project, 24. Storage, 25. While you were away, 26. Git server of a project, 27. First commit of a folder |
+| [business-rules/projects.md](business-rules/projects.md) | 8. Projects, 22. Memory of a project, 23. Schedules of a project, 24. Storage, 25. While you were away, 26. Git server of a project, 27. First commit of a folder, 28. Sandbox of a project |
 | [business-rules/workflow.md](business-rules/workflow.md) | 19. Workflow |
 | [business-rules/code.md](business-rules/code.md) | 16. Code review, 17. Check command, 20. Merge of a card and pull requests, 21. Plan with an agent |

@@ -116,3 +116,11 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - `start` also fails with no change when git has no name or email of the user, or when the list of files is not the confirmed list.
 - When the commit fails after `git init`, nothing is deleted. The folder is then `NoCommits`, and the user can try again.
 - Alerts do not stop the commit: a possible secret (`.env`, `.env.*` but not `.env.example`, `.env.sample` and `.env.template`, `*.pem`, `*.key`, `id_rsa`, `id_ed25519`), a file larger than 10 MB, and one alert with the number of files for each `node_modules` or `target` folder. The files in these folders get no other alert.
+
+## 28. Sandbox of a project
+
+- A project has a sandbox choice, off by default (A-38). Only a human changes it and its path lists. No MCP tool changes them.
+- The agents do not use the choice yet.
+- The human can add writable folders and hidden paths. A path is absolute or starts with `~`, and has no `..`.
+- A writable folder cannot be `/`, the home or a folder above the home, also through a link.
+- The default secrets are hidden (`sandbox::SECRETS`). The human can allow one, for example `~/.ssh` for a push. Kartaro keeps this exception. To hide the secret again removes it.

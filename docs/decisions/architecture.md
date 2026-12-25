@@ -251,3 +251,10 @@
 - **Decision**: Kartaro makes an SBPL profile from the policy and runs `/usr/bin/sandbox-exec -p`. It does not block the Keychain.
 - **Reason**: It is part of macOS and needs no signed app. Some agent CLIs keep their login in the Keychain.
 - **Consequence**: Apple marks `sandbox-exec` as deprecated: a new macOS can remove it or change the profile language. Then `sandbox_ready` gives the reason. An agent can read the Keychain items that the system gives to its CLI. As on Linux, a process in the sandbox can use `TIOCSTI` (A-36).
+
+## A-38: The sandbox choice is a JSON value of the project
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: `projects.sandbox` keeps `on`, the extra writable folders, the extra hidden paths and the default secrets that the human allows. Only a human changes it. A path is absolute or starts with `~`, and has no `..`. A writable path cannot be `/`, the home or a folder above the home.
+- **Reason**: One column is sufficient for one value that changes as a whole. A folder above the home contains all the home.
+- **Consequence**: The lists keep `~`, so they are correct when the home folder moves.
