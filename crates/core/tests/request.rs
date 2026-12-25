@@ -101,7 +101,7 @@ impl Bench {
             "#!/bin/sh\ncd '{}'\necho \"$3 $4\" >> calls\ncase \"$3 $4\" in\n\
              POST*) cat > body; echo open > opened; echo '{{\"iid\":5,\"web_url\":\"https://x/5\"}}';;\n\
              *source_branch=*) if [ -f opened ]; then echo '[{{\"iid\":5,\"web_url\":\"https://x/5\"}}]'; else echo '[]'; fi;;\n\
-             */merge_requests/5) cat mr;;\n*/discussions*) cat notes;;\n*/jobs\\?*) cat jobs;;\n*/statuses\\?*) cat statuses;;\n\
+             */merge_requests/5) cat mr;;\n*/discussions*page=2) cat notes2;;\n*/discussions*) cat notes;;\n*/jobs\\?*) cat jobs;;\n*/statuses\\?*) cat statuses;;\n\
              */trace) printf 'old\\rnew\\n\\033[31mboom\\033[0m\\n';;\n*/members/all/1) echo '{{\"access_level\":30}}';;\n\
              */approvals) echo '{{\"approved\":true,\"approved_by\":[{{}}]}}';;\n\
              *) echo '{{\"message\":\"404\"}}'; echo 'HTTP 404' >&2; exit 1;;\nesac\n",
@@ -241,9 +241,33 @@ fn a_local_branch_with_other_commits_stays() {
     let main = b.merge_on_server(false);
     let e = b.look(&merged(&main, &q.pushed)).unwrap_err().to_string();
     assert!(e.contains("main has commits that origin does not have"), "{e}");
+    // Each look with the same error adds to the count, so the next look waits longer.
+    let db = rusqlite::Connection::open(b.dir.join("kartaro.db")).unwrap();
+    db.execute("UPDATE requests SET fails = 3, error = 'old'", []).unwrap();
+    b.look(&merged(&main, &q.pushed)).unwrap_err();
+    let fails: i64 = db.query_row("SELECT fails FROM requests", [], |r| r.get(0)).unwrap();
+    assert_eq!(fails, 3);
     assert_eq!(git(&b.repo, &["rev-parse", "main"]), own);
     assert!(!b.last().synced);
     assert!(b.blocked().unwrap().contains("main from the server"), "{:?}", b.blocked());
+
+    // The user merges the commit of the server. The branch still has a commit that the server does not have.
+    git(&b.repo, &["merge", "-q", "-m", "mine", &main]);
+    b.look(&merged(&main, &q.pushed)).unwrap();
+    assert!(b.last().synced);
+}
+
+/// GitLab gives the oldest threads first, in pages.
+#[test]
+fn a_thread_after_the_first_page_goes_to_the_agent() {
+    let mut b = Bench::new("pages", |s| s.on_problem = OnProblem::Agent);
+    b.open();
+    let old = vec![r#"{"notes":[{"system":true}]}"#; 100].join(",");
+    std::fs::write(b.dir.join("notes"), format!("[{old}]")).unwrap();
+    std::fs::write(b.dir.join("notes2"), format!("[{}]", note(1, 1, "late"))).unwrap();
+    b.look(PROBLEM).unwrap();
+    let detail = b.s.task_detail("api#1").unwrap();
+    assert!(detail.comment_list.last().unwrap().body.contains("late"));
 }
 
 const PROBLEM: &str = r#"{"iid":5,"state":"opened","web_url":"https://x/5","sha":"HEAD","has_conflicts":false,

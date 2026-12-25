@@ -652,14 +652,15 @@ impl KartaroApp {
     }
 
     /// `true` when a field of the open dialog differs from the value it was loaded with.
-    /// The text of a reply, of a line note, of a comment in edit or of an answer form also counts.
+    /// The text of a reply, of a line note, of a new step, of a comment in edit or of an answer form also counts.
     pub(super) fn has_unsaved_changes(&self, cx: &Context<Self>) -> bool {
         let reply = !self.reply.read(cx).value().trim().is_empty();
         // The edit box keeps its text after a cancel, so only a comment in edit counts.
         let comment = self.editing_comment.is_some() && !self.comment_edit.read(cx).value().trim().is_empty();
         let answer = self.answer_form.as_ref().is_some_and(|f| f.read(cx).has_text(cx));
         if self.detail_baseline.is_some() {
-            return self.fields_edited(cx) || reply || comment || answer || self.has_note_text(cx);
+            let step = !self.step_input.read(cx).value().trim().is_empty();
+            return self.fields_edited(cx) || reply || comment || answer || step || self.has_note_text(cx);
         }
         if self.new_card.is_some() {
             return !self.title_input.read(cx).value().trim().is_empty()
@@ -668,7 +669,11 @@ impl KartaroApp {
         if let Some((name, key)) = &self.project_form {
             return [name, key].iter().any(|s| !s.read(cx).value().trim().is_empty());
         }
-        self.plan_has_changes(cx) || self.schedule_has_changes(cx)
+        self.plan_has_changes(cx)
+            || self.schedule_has_changes(cx)
+            || self.merge_has_changes(cx)
+            || self.request_has_changes(cx)
+            || self.revert_has_changes(cx)
     }
 
     /// Puts a change of another writer in the fields that the user did not edit. An edited field

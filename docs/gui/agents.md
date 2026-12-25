@@ -65,6 +65,7 @@ The sidebar section TERMINALS has one item for each open terminal of the project
 - `enter` sends the message, `shift-enter` makes a new line. A message during a turn waits for the end of the turn. "Stop turn" stops the work, and the conversation stays open. "End conversation" stops the agent.
 - The text below the field shows how much of the context is full, when the agent tells it.
 - A conversation that waits for a permission, an answer or a message counts in "Waiting for me" and in the Dock badge, and sends one notification. After a card is complete, it does not wait for you.
+- When you answer the question of a card after the end of the turn, the agent does not get the answer. The conversation then shows "Your answer came late. Send a message to continue", and the notification has the same text (G-169).
 - The agent does not stop when the board closes. The conversation shows again at the next start.
 - The view reads only the new bytes of the file, each 150 ms, while it shows.
 - `--screenshot --open talk` shows the first open conversation (`make shot OPEN=talk`).

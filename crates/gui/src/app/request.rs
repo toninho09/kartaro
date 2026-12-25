@@ -38,8 +38,10 @@ pub(super) struct RequestForm {
     reference: String,
     start: RequestStart,
     repo: PathBuf,
-    title: Entity<InputState>,
+    pub(super) title: Entity<InputState>,
     body: Entity<TextareaState>,
+    /// The title and the text that Kartaro put in the fields.
+    first: [SharedString; 2],
     targets: Vec<String>,
     target: String,
     /// The default branch of the server. Only a merge into it closes the issues.
@@ -158,6 +160,7 @@ impl KartaroApp {
             squash: settings.squash,
             start,
             repo: repo.clone(),
+            first: [title.read(cx).value(), SharedString::default()],
             title,
             body,
             targets: Vec::new(),
@@ -184,7 +187,8 @@ impl KartaroApp {
                 form.targets = targets;
                 form.default_branch = default;
                 form.target = target;
-                form.body.clone().update(cx, |s, cx| s.set_value(text, window, cx));
+                form.body.update(cx, |s, cx| s.set_value(text, window, cx));
+                form.first[1] = form.body.read(cx).value();
                 this.preview_request(cx);
             });
         })
@@ -303,7 +307,15 @@ impl KartaroApp {
         .detach();
     }
 
+    /// `true` when the user changed the title or the text.
+    pub(super) fn request_has_changes(&self, cx: &gpui::App) -> bool {
+        self.request_form.as_ref().is_some_and(|f| [f.title.read(cx).value(), f.body.read(cx).value()] != f.first)
+    }
+
     fn render_request(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let Some(form) = &self.request_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;

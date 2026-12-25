@@ -29,7 +29,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 
 - The human selects the target branch and the type: a merge commit or a squash. The project keeps the last choice.
 - `git merge-tree` calculates the result with no change to a folder. It needs git 2.38 or newer. With a conflict, nothing changes.
-- When a folder has the target branch open, `git merge --ff-only` updates it there. Git refuses when it would replace a local change. Else only the branch moves. A target that moved at the same time gives an error, and the human tries again.
+- When a folder has the target branch open, `git merge --ff-only` updates it there. Git refuses when it would replace a local change or an ignored file, also with `merge.autostash` in the git config of the user (A-32). Else only the branch moves. A target that moved at the same time gives an error, and the human tries again.
 - Kartaro does not push. The merge runs no commit hooks and does not sign the commit. When a folder has the target branch open, git runs the `post-merge` hook of the repository there.
 - `finish_merge` saves the merge and moves the card to `done` in one transaction. When the code is already in the target, there is no new commit, and the card only goes to `done`. Thus the human can approve again after a crash.
 - **Check** (P-42): when the project has a check command, it runs on the merged code before the target moves. `crates/core/src/merge_check.rs` has the steps:

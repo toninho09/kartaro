@@ -183,6 +183,13 @@ impl Service {
         Ok(id)
     }
 
+    /// The last question of a conversation. A client that ended its call does not know the number.
+    pub fn last_question(&self, session: i64) -> Result<i64, Error> {
+        let sql = "SELECT MAX(id) FROM acp_requests WHERE session_id = ?1 AND kind = 'question'";
+        let id: Option<i64> = self.conn.query_row(sql, [session], |r| r.get(0))?;
+        id.ok_or_else(|| Error::NotFound("a question in this conversation".into()))
+    }
+
     /// The human answers a question of a conversation. Only the first answer counts.
     pub fn answer_question(&mut self, id: i64, answers: &[Answer]) -> Result<(), Error> {
         self.save_question_answer(id, |ask| {

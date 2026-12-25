@@ -162,8 +162,13 @@ impl KartaroApp {
             .collect();
         let mut added = 0;
         for (reference, order) in &orders {
-            // Each error shows, and the other cards go in the queue.
-            added += usize::from(self.write(cx, |svc| svc.queue_merge(&Actor::Human, reference, order)));
+            // Each error shows, and the other cards go in the queue. The dialog keeps only the cards with an error.
+            if self.write(cx, |svc| svc.queue_merge(&Actor::Human, reference, order)) {
+                added += 1;
+                if let Some(form) = &mut self.queue_form {
+                    form.cards.retain(|c| c.reference != *reference);
+                }
+            }
         }
         if added == orders.len() {
             self.notice(format!("Added {} to the merge queue", super::merge::count(added, "card")), cx);

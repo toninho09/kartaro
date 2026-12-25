@@ -148,7 +148,9 @@ pub(super) fn add_card(
     title: &str,
     description: &str,
 ) -> Result<Task, Error> {
-    let item = PlanItem { title: title.into(), description: description.into(), ..Default::default() };
+    // The list of files or the output of a check can be larger than a card can have.
+    let description = service_forge::start(description, MAX_TEXT_BYTES).to_string();
+    let item = PlanItem { title: title.into(), description, ..Default::default() };
     let new = new_tasks(std::slice::from_ref(&item), Status::Todo)?.remove(0);
     let plan = load_plan(tx, id)?;
     if plan.state != PlanState::Approved {

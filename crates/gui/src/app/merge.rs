@@ -82,7 +82,9 @@ pub(super) struct MergeForm {
     targets: Vec<String>,
     target: String,
     kind: MergeKind,
-    message: Entity<InputState>,
+    pub(super) message: Entity<InputState>,
+    /// The text that Kartaro put in `message`.
+    first_message: SharedString,
     delete_branch: bool,
     /// The branch that the next worktrees start at, when the project uses worktrees.
     base: Option<String>,
@@ -238,6 +240,7 @@ impl KartaroApp {
             targets: Vec::new(),
             target: String::new(),
             kind: prefs.kind,
+            first_message: message.read(cx).value(),
             message,
             delete_branch: true,
             base: None,
@@ -473,7 +476,15 @@ impl KartaroApp {
         }
     }
 
+    /// `true` when the user changed the commit message.
+    pub(super) fn merge_has_changes(&self, cx: &gpui::App) -> bool {
+        self.merge_form.as_ref().is_some_and(|f| f.message.read(cx).value() != f.first_message)
+    }
+
     fn render_merge(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let Some(form) = &self.merge_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;

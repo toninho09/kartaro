@@ -113,6 +113,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-93 | 2026-12-24 | Accepted | Kartaro follows the request. The project selects if a problem goes to the agent by itself. |
 | P-94 | 2026-12-24 | Accepted | A human can revert all the merges of a plan with one agent, with one commit. All its cards go to `backlog`. |
 | P-95 | 2026-12-24 | Accepted | A reserve agent does the work of an agent that is at its usage limit. |
+| P-96 | 2026-12-24 | Accepted | A delete stops the agent of the card. |
+| P-97 | 2026-12-24 | Accepted | A stopped agent keeps its slot until it ends. |
+| P-98 | 2026-12-24 | Accepted | Only the owner and the reviewer add a subtask to a card. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -151,6 +154,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-36 | 2026-12-23 | Accepted | `ask_in_chat` and `wait_for_chat_answer` show only in the MCP server of a conversation. |
 | M-37 | 2026-12-24 | Accepted | The default prompts show the call of `get_task` and the moves of the card with the settings of the project (exception to M-31). |
 | M-38 | 2026-12-24 | Accepted | `task` is an alias of `id` in the MCP tools of a card. |
+| M-39 | 2026-12-24 | Accepted | The number of a question in a conversation is optional. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -182,6 +186,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-29 | 2026-12-22 | Accepted | The service log is a text file with levels, without the text of the cards. |
 | A-30 | 2026-12-22 | Accepted | An error of one part of the dispatcher does not stop the other parts. |
 | A-31 | 2026-12-22 | Accepted | The large source files are in smaller modules. |
+| A-32 | 2026-12-24 | Accepted | Kartaro protects the files of the user from the git config and from its own processes. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -347,6 +352,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-165 | 2026-12-24 | Accepted | The dialog "Import issues". |
 | G-166 | 2026-12-24 | Accepted | The page of a plan that can revert has "Revert plan…", with the dialog of the card revert. |
 | G-167 | 2026-12-24 | Accepted | The field "Reserve agent" in the limits of the workflow. |
+| G-168 | 2026-12-24 | Accepted | The dialogs do not lose a text. |
+| G-169 | 2026-12-24 | Accepted | A late answer tells the human. |
+| G-170 | 2026-12-24 | Accepted | The merge, pull request and revert dialogs ask before they drop a text. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

@@ -1301,6 +1301,27 @@ async fn tool_schemas_and_unknown_fields() {
     client.cancel().await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_task_ends_the_wait() {
+    let db = temp_db("wait-deleted");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let client = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = client.serve(b).await.unwrap();
+    let delete = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        svc.delete_task(&Actor::Human, "api#1").unwrap();
+    });
+    let (e, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#1"], "timeout_s": 20})).await;
+    assert!(e && out.contains("api#1 was deleted"), "{out}");
+    delete.join().unwrap();
+    client.cancel().await.unwrap();
+}
+
 /// The question tools of a conversation (P-83).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_conversation_has_the_question_tools() {
@@ -1343,7 +1364,8 @@ async fn a_conversation_has_the_question_tools() {
     assert_eq!(svc.task("api#1").unwrap().status, task.status, "the card does not change");
     let answer = Answer { selected: vec!["B".into()], other: Some("fast".into()) };
     svc.answer_question(id, &[answer]).unwrap();
-    let (e, out, data) = call_full(&client, "wait_for_chat_answer", json!({"question": id})).await;
+    // The number is optional: a client that ended its call does not know it.
+    let (e, out, data) = call_full(&client, "wait_for_chat_answer", json!({})).await;
     assert!(!e && out == format!("question {id} answered:\n1. Which? → B; other: fast"), "{out}");
     assert_eq!(data["answers"][0]["selected"], json!(["B"]));
 

@@ -292,7 +292,9 @@ fn a_plan_merges_when_its_last_card_is_done() {
 #[test]
 fn a_plan_that_does_not_merge_stops_after_three_cards() {
     let mut b = Bench::new("plan-fix", Autonomy::Automatic);
-    b.s.set_check(&Actor::Human, "api", "exit 3", 20).unwrap();
+    // The output is larger than the description of a card can be.
+    let check = "i=0; while [ $i -lt 700 ]; do printf '──────────'; i=$((i+1)); done; exit 3";
+    b.s.set_check(&Actor::Human, "api", check, 20).unwrap();
     let id = plan(&mut b);
     approve(&mut b, "api#1", "f1", "x\n");
     commit(&b.repo, "base", "x\n");

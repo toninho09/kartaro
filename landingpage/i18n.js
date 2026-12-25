@@ -164,7 +164,7 @@ const PT = {
 
   "faq.h2": "Antes de contratar",
   "faq.q1": "O meu código sai da minha máquina?",
-  "faq.a1": "O Kartaro não envia o código a lugar nenhum e não faz push. As CLIs dos agentes falam com os próprios provedores, como já fazem hoje.",
+  "faq.a1": "O Kartaro só faz push de uma branch quando você abre ou atualiza um pull request. Ele não envia o código a nenhum outro lugar. As CLIs dos agentes falam com os próprios provedores, como já fazem hoje.",
   "faq.q2": "Um agente pode fazer merge sem mim?",
   "faq.a2": "Só quando você escolhe Automático para aquele projeto. Em Desligado e Assistido, o card fica em Review até você aprovar.",
   "faq.q3": "Preciso de mais de uma CLI de agente?",
@@ -211,7 +211,7 @@ const TEXT = {
     modes: {
       off: "No agent starts by itself. You start one on a card when you want, and you review the result.",
       assisted: "Agents start, write and review. Each card stops in Review until you approve it.",
-      auto: "Agents write, review, approve and merge. Kartaro does not push. A card that cannot continue stops and notifies you.",
+      auto: "Agents write, review, approve and merge. Kartaro pushes only when you open or update a pull request. A card that cannot continue stops and notifies you.",
     },
     os: {
       mac: "For Apple silicon.",
@@ -236,7 +236,7 @@ const TEXT = {
     modes: {
       off: "Nenhum agente começa sozinho. Você inicia um em um card quando quiser e revisa o resultado.",
       assisted: "Os agentes começam, escrevem e revisam. Cada card para em Review até você aprovar.",
-      auto: "Os agentes escrevem, revisam, aprovam e fazem o merge. O Kartaro não faz push. Um card que não consegue continuar para e avisa você.",
+      auto: "Os agentes escrevem, revisam, aprovam e fazem o merge. O Kartaro só faz push quando você abre ou atualiza um pull request. Um card que não consegue continuar para e avisa você.",
     },
     os: {
       mac: "Para Apple silicon.",

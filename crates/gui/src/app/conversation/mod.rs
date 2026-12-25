@@ -37,6 +37,9 @@ pub(in crate::app) struct Conversation {
     pub reference: Option<String>,
     pub project: Option<String>,
     status: Option<Status>,
+    /// The human answered the question of the card after the end of the turn, so the agent did not get
+    /// the answer (G-169).
+    late_answer: bool,
     /// The messages, the permission requests and the questions that are open.
     requests: Vec<AcpRequest>,
     /// The forms of the open questions. They stay, so the text that the human typed stays too.
@@ -68,6 +71,7 @@ impl Conversation {
             reference: None,
             project: None,
             status: None,
+            late_answer: false,
             requests: Vec::new(),
             forms: Vec::new(),
             app,
@@ -165,6 +169,7 @@ impl Conversation {
             TerminalState::Exited(_) => "The conversation ended",
             TerminalState::Asks if acp::questions(&self.requests).next().is_some() => "Asks a question",
             TerminalState::Asks => "Waits for your permission",
+            TerminalState::Bell if self.late_answer => "Your answer came late. Send a message to continue",
             TerminalState::Bell => "Waits for your message",
             TerminalState::Working => "Working",
             TerminalState::Idle => "Idle",
@@ -227,7 +232,9 @@ impl KartaroApp {
             };
             let (before, new, answered, text) = talk.update(cx, |t, cx| {
                 let (before, worked) = (t.needs_human(), t.state() == TerminalState::Working);
+                let asked = t.status == Some(Status::AwaitingHuman) && t.session.turn == "idle";
                 (t.session, t.requests) = (session, requests);
+                t.late_answer = (t.late_answer || asked) && status == Some(Status::Doing) && t.session.turn == "idle";
                 t.set_detail(detail);
                 (t.reference, t.project, t.status, t.title) = (reference, project, status, title);
                 cx.notify();
@@ -244,7 +251,12 @@ impl KartaroApp {
         let shown = (self.main_terminal(cx), self.dialog_terminal(cx));
         self.talks.retain(|t| {
             let t = t.read(cx);
-            t.running() || shown.0 == Some(t.id) || shown.1 == Some(t.id)
+            // An ended conversation of a project accepts a message, so its draft stays.
+            // A deleted conversation has no title.
+            let draft = t.chat()
+                && !t.session.title.is_empty()
+                && t.input.as_ref().is_some_and(|i| !i.read(cx).value().trim().is_empty());
+            t.running() || draft || shown.0 == Some(t.id) || shown.1 == Some(t.id)
         });
         self.sync_terminal_visible(cx);
     }

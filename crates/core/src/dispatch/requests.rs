@@ -44,13 +44,14 @@ pub fn look_at_request(svc: &mut Service, client: &Client, q: &CardRequest) -> R
         let commit = request::merged_commit(&repo, &q.branch, &status.head, &q.pushed);
         svc.finish_request(q.id, &status.merge_commit, &commit)?;
         svc.save_request_status(q.id, &status)?;
-        request::update_branch(&repo, &q.remote, &q.target, &q.target)?;
+        let updated = request::update_branch(&repo, &q.remote, &q.target, &q.target);
+        // The user can have the commit already, in a branch that has local commits too.
         if request::has_commit(&repo, &status.merge_commit, &q.target)
             || merge::branch_commit(&repo, &q.target).is_none()
         {
-            svc.request_synced(q.id)?;
+            return svc.request_synced(q.id);
         }
-        return Ok(());
+        return updated.map(|_| ());
     }
     let q = svc.save_request_status(q.id, &status)?;
     if svc.sends_problems(&q)?

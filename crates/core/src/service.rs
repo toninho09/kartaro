@@ -192,6 +192,9 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
         Some(r) => Some(check_parent(tx, None, project.id, r)?),
         None => None,
     };
+    if let Some(id) = parent_id {
+        check_subtask_actor(tx, actor, id)?;
+    }
     let number: i64 = tx.query_row(
         "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
         [project.id],
@@ -388,17 +391,19 @@ fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Res
             }
         }
         Status::Doing if task.human => Err(Error::Forbidden(format!("{} is for humans only", task.reference))),
-        Status::Doing if task.waiting => Err(Error::Forbidden(waiting_text(task))),
+        Status::Doing if task.waiting => Err(Error::Forbidden(waiting_text(conn, task))),
         _ => Ok(()),
     }
 }
 
 /// The error text of a waiting task: the open `waits_on` tasks, the open plans (P-85) and the open
 /// subtasks (rule 6, P-30).
-fn waiting_text(task: &Task) -> String {
+fn waiting_text(conn: &Connection, task: &Task) -> String {
     let mut reasons = Vec::new();
-    if !task.waits_on.is_empty() {
-        reasons.push(format!("waits on {}", task.waits_on.join(", ")));
+    let is_open = |r: &&String| !find_task(conn, r).is_ok_and(|t| t.status.is_finished());
+    let open: Vec<&str> = task.waits_on.iter().filter(is_open).map(String::as_str).collect();
+    if !open.is_empty() {
+        reasons.push(format!("waits on {}", open.join(", ")));
     }
     if !task.waits_on_plans.is_empty() {
         reasons.push(format!("waits on {}", task.plans_text()));
@@ -435,6 +440,28 @@ fn check_parent(conn: &Connection, task_id: Option<i64>, project_id: i64, parent
         }
     }
     Ok(parent.id)
+}
+
+/// An agent adds a subtask to a card of another owner only while a review run works on the card (P-98). The
+/// parent then waits for the subtask. As for the verdict, the review run is the permission: the name of an MCP
+/// client is not the name of the agent of the run.
+fn check_subtask_actor(conn: &Connection, actor: &Actor, parent: i64) -> Result<(), Error> {
+    let Actor::Agent(me) = actor else { return Ok(()) };
+    let task = load_task(conn, parent)?;
+    let Some(owner) = task.owner.as_ref().filter(|o| *o != me) else { return Ok(()) };
+    let reviews: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND rule = 'review' AND verdict IS NULL \
+         AND state IN ('starting', 'running'))",
+        [parent],
+        |r| r.get(0),
+    )?;
+    if reviews && task.status == Status::Review {
+        return Ok(());
+    }
+    Err(Error::Forbidden(format!(
+        "{} belongs to {owner}; only its owner or its reviewer can add a subtask",
+        task.reference
+    )))
 }
 
 /// The text of a parent for the task history: the reference or `none`.

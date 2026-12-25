@@ -258,9 +258,13 @@ impl KartaroMcp {
                 let v = svc.wait_change(&mut watch, version, left).map_err(err)?;
                 if v != version {
                     version = v;
-                    for ((_, _, new), &(id, cursor)) in waiting.iter_mut().zip(&checkpoints) {
+                    for ((reference, _, new), &(id, cursor)) in waiting.iter_mut().zip(&checkpoints) {
                         if new.is_none() {
                             *new = svc.status_after(id, cursor).map_err(err)?;
+                            // A deleted task never changes its status.
+                            if new.is_none() && svc.task_by_id(id).map_err(err)?.is_none() {
+                                return Err(format!("{reference} was deleted; wait for the other tasks without it"));
+                            }
                         }
                     }
                 }
@@ -507,7 +511,7 @@ impl KartaroMcp {
             }
             up.check = Some(outcome.secs);
         }
-        // The service lock does not wait for the disk: read the files before the lock.
+        // The service lock does not wait for the disk: read the files before the lock. The check can make them.
         let files = args
             .attachments
             .unwrap_or_default()
@@ -636,7 +640,14 @@ impl KartaroMcp {
         output_schema = schema_for_output::<ChatOut>()
     )]
     async fn wait_for_chat_answer(&self, Parameters(args): Parameters<WaitChatArgs>) -> ToolResult<ChatOut> {
-        self.wait_chat(args.question, args.timeout_s).await
+        let question = match args.question {
+            Some(id) => id,
+            None => {
+                let session = self.chat_id()?;
+                self.with(|svc| svc.last_question(session))?
+            }
+        };
+        self.wait_chat(question, args.timeout_s).await
     }
 }
 
@@ -695,7 +706,8 @@ fn call_target(args: Option<&JsonObject>) -> (String, String) {
     let text = |key: &str| args.and_then(|a| a.get(key)).and_then(|v| v.as_str()).unwrap_or_default();
     let ids = args.and_then(|a| a.get("ids")).and_then(|v| v.as_array());
     let ids = ids.map(|ids| ids.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(","));
-    let reference = [text("id").to_string(), ids.unwrap_or_default(), text("project").to_string()];
+    let reference =
+        [text("id").to_string(), text("task").to_string(), ids.unwrap_or_default(), text("project").to_string()];
     let query = text("query");
     let query = if query.is_empty() { String::new() } else { format!(" query={query}") };
     (reference.into_iter().find(|r| !r.is_empty()).unwrap_or_default(), query)

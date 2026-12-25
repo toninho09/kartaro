@@ -387,7 +387,7 @@ impl KartaroApp {
             git_work: 0,
             terminal_rename: None,
             terminal_name_input,
-            terminal_confirm: None,
+            quit_asked: std::rc::Weak::new(),
             terminal_tasks: HashMap::new(),
             _subs: subs,
         };

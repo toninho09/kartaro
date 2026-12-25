@@ -120,8 +120,11 @@ impl KartaroApp {
         self.show_code(newest, Part::All, cx);
     }
 
-    /// Shows a part of the round `round_id`.
+    /// Shows a part of the round `round_id`, unless a line note has a text that is not saved.
     fn show_code(&mut self, round_id: i64, part: Part, cx: &mut Context<Self>) {
+        if self.has_note_text(cx) {
+            return self.error("Add or cancel the line note first", cx);
+        }
         let Some(code) = &self.code else { return };
         if code.round_id != round_id {
             match self.svc.code_patches(round_id) {
@@ -149,7 +152,14 @@ impl KartaroApp {
         };
         code.error = error;
         code.paths = files.iter().map(|f| f.path().to_string()).collect();
-        code.state.update(cx, |s, cx| s.set_files(files, cx));
+        let viewed: Vec<&String> =
+            code.paths.iter().filter(|p| self.viewed.contains(&(round_id, (*p).clone()))).collect();
+        code.state.update(cx, |s, cx| {
+            s.set_files(files, cx);
+            for path in viewed {
+                s.set_file_collapsed(path, true, cx);
+            }
+        });
         cx.notify();
     }
 
@@ -550,7 +560,7 @@ impl KartaroApp {
                 menu = menu.item(PopupMenuItem::new(text).on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         this.show_code(round_id, Part::All, cx);
-                        if let Some(code) = &this.code {
+                        if let Some(code) = this.code.as_ref().filter(|c| c.round_id == round_id) {
                             code.state.update(cx, |s, cx| s.scroll_to_file(&path, cx));
                         }
                     });
@@ -718,11 +728,15 @@ impl KartaroApp {
             side: side(range.end_side()),
             code: text,
         };
+        // A note with text moves to the new lines.
+        let keep = self.has_note_text(cx);
         if let Some(code) = &mut self.code {
             code.adding = Some(at);
         }
         self.code_note.update(cx, |s, cx| {
-            s.set_value("", window, cx);
+            if !keep {
+                s.set_value("", window, cx);
+            }
             s.focus(window, cx);
         });
         cx.notify();

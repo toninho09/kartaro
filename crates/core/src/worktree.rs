@@ -95,5 +95,7 @@ pub fn unmerged(repo: &Path, name: &str, merge: Option<&CardMerge>, base: &str) 
 pub fn remove(folder: &Path) -> Result<(), Error> {
     let main = git(folder, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .ok_or_else(|| Error::Invalid(format!("{} is not a git worktree", folder.display())))?;
-    run(Path::new(main.trim()), &["worktree", "remove", &folder.to_string_lossy()]).map(|_| ())
+    // The git config of the user can hide the new files from this check.
+    let config = "status.showUntrackedFiles=normal";
+    run(Path::new(main.trim()), &["-c", config, "worktree", "remove", &folder.to_string_lossy()]).map(|_| ())
 }

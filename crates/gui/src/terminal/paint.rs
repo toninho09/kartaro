@@ -48,6 +48,19 @@ impl Palette {
         }
     }
 
+    /// The color of an entry of the color table: 256 colors, then the text, the background and the cursor.
+    pub(super) fn at(&self, index: usize, colors: &Colors) -> Rgb {
+        let color = match index {
+            0..=255 => self.color(Color::Indexed(index as u8), colors),
+            i if i == NamedColor::Background as usize => self.color(Color::Named(NamedColor::Background), colors),
+            i if i == NamedColor::Cursor as usize => colors[i].map_or(self.cursor, rgb_of),
+            _ => self.color(Color::Named(NamedColor::Foreground), colors),
+        };
+        let c = color.to_rgb();
+        let byte = |v: f32| (v * 255.).round() as u8;
+        Rgb { r: byte(c.r), g: byte(c.g), b: byte(c.b) }
+    }
+
     /// The 256-color palette: 16 theme colors, a 6×6×6 cube and 24 grays.
     fn indexed(&self, i: u8) -> Hsla {
         match i {
@@ -123,6 +136,8 @@ pub(super) fn paint_grid(
         let c = if flags.contains(Flags::WIDE_CHAR_SPACER) || indexed.cell.c == '\0' { ' ' } else { indexed.cell.c };
         let start = text.len();
         text.push(c);
+        // The accents and the other marks that are in the cell of their character.
+        text.extend(indexed.cell.zerowidth().into_iter().flatten());
         let font = Font {
             weight: if flags.contains(Flags::BOLD) { FontWeight::BOLD } else { FontWeight::NORMAL },
             style: if flags.contains(Flags::ITALIC) { FontStyle::Italic } else { FontStyle::Normal },
@@ -142,7 +157,7 @@ pub(super) fn paint_grid(
                     && last.underline == underline
                     && last.strikethrough == strikethrough =>
             {
-                last.len += c.len_utf8()
+                last.len += text.len() - start
             }
             _ => runs.push(TextRun {
                 len: text.len() - start,
@@ -224,5 +239,9 @@ mod tests {
         assert_eq!(p.indexed(231), rgb(0xffffff));
         assert_eq!(p.indexed(196), rgb(0xff0000));
         assert_eq!(p.indexed(232), rgb(0x080808));
+        let p = Palette { background: rgb(0x102030), cursor: rgb(0xff0000), ..p };
+        let at = |i: NamedColor| p.at(i as usize, &Colors::default());
+        assert_eq!(at(NamedColor::Background), Rgb { r: 0x10, g: 0x20, b: 0x30 });
+        assert_eq!(at(NamedColor::Cursor), Rgb { r: 0xff, g: 0, b: 0 });
     }
 }

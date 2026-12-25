@@ -99,7 +99,9 @@ pub(super) struct RevertForm {
     repo: PathBuf,
     of: RevertOf,
     message: Entity<TextareaState>,
-    reason: Entity<TextareaState>,
+    pub(super) reason: Entity<TextareaState>,
+    /// The text that Kartaro put in `message`.
+    first_message: SharedString,
     /// The project has a check command. A revert does not run it.
     checks: bool,
     /// `None` while git calculates.
@@ -189,8 +191,10 @@ impl KartaroApp {
         };
         self.open_dialog(spec, window, cx);
         let seq = self.dialog_seq;
+        let first_message = message.read(cx).value();
         let (folder, commits, target) = (repo.clone(), of.commits().to_vec(), of.target().to_string());
-        self.revert_form = Some(RevertForm { seq, name, title, repo, of, message, reason, checks, preview: None });
+        self.revert_form =
+            Some(RevertForm { seq, name, title, repo, of, first_message, message, reason, checks, preview: None });
         let work = cx
             .background_executor()
             .spawn(async move { revert::preview(&folder, &commits, &target).map_err(|e| e.to_string()) });
@@ -263,7 +267,17 @@ impl KartaroApp {
         .detach();
     }
 
+    /// `true` when the user changed the commit message or gave a reason.
+    pub(super) fn revert_has_changes(&self, cx: &gpui::App) -> bool {
+        self.revert_form.as_ref().is_some_and(|f| {
+            f.message.read(cx).value() != f.first_message || !f.reason.read(cx).value().trim().is_empty()
+        })
+    }
+
     fn render_revert(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.discard.is_some() {
+            return self.render_discard(cx);
+        }
         let Some(form) = &self.revert_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;

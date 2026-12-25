@@ -177,7 +177,7 @@ impl Lock {
             git(&r.repo, &["worktree", "prune"])
                 .and_then(|_| git(&r.repo, &["worktree", "add", "-q", "--detach", &path, commit]))
         } else {
-            git(&dir, &["checkout", "-q", "--detach", commit])
+            git(&dir, &["checkout", "-q", "--no-overwrite-ignore", "--detach", commit])
         };
         let outcome = ready.and_then(|_| {
             if branch.is_empty()

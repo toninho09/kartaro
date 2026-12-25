@@ -360,6 +360,7 @@ impl KartaroApp {
             },
         };
         lap("tasks", &mut t, on);
+        let selected = self.selected().map(|t| t.id);
         for col in &mut self.columns {
             col.clear();
         }
@@ -386,7 +387,7 @@ impl KartaroApp {
         self.trim_archived(cx);
         let present: Vec<i64> = self.columns.iter().flatten().map(|t| t.id).collect();
         self.selection.retain(|id| present.contains(id));
-        self.finish_board(cx);
+        self.finish_board(selected, cx);
         lap("rest", &mut t, on);
     }
 
@@ -436,6 +437,7 @@ impl KartaroApp {
         if ids.iter().zip(&tasks).any(old_link) {
             return self.reload_board(cx);
         }
+        let selected = self.selected().map(|t| t.id);
         let mut removed = Vec::new();
         let mut dirty = vec![false; self.columns.len()];
         for (id, task) in ids.iter().zip(tasks) {
@@ -461,16 +463,19 @@ impl KartaroApp {
         }
         lap("cards", &mut t, on);
         self.selection.retain(|id| !removed.contains(id));
-        self.finish_board(cx);
+        self.finish_board(selected, cx);
         lap("rest", &mut t, on);
     }
 
     /// The end of a sync of the board: the cursor, the open dialog and the floating window.
-    pub(super) fn finish_board(&mut self, cx: &mut Context<Self>) {
+    /// The cursor stays on the card `selected` when its row changes. When the card leaves the column, the
+    /// cursor stays on the row.
+    fn finish_board(&mut self, selected: Option<i64>, cx: &mut Context<Self>) {
         self.card_costs = self.svc.card_costs().or_log("read.card_costs").unwrap_or_default();
         self.rebuild_lanes();
         let (c, r) = self.cursor;
-        self.cursor = (c, r.min(self.columns[c].len().saturating_sub(1)));
+        let row = selected.and_then(|id| self.columns[c].iter().position(|t| t.id == id));
+        self.cursor = (c, row.unwrap_or(r.min(self.columns[c].len().saturating_sub(1))));
         if let Some(d) = &self.detail {
             match self.svc.task_detail(&d.task.reference) {
                 Ok(d) => self.detail = Some(Rc::new(d)),

@@ -313,8 +313,8 @@ pub struct AskChatArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WaitChatArgs {
-    /// The number of the question from the reply of ask_in_chat.
-    pub question: i64,
+    /// The number of the question from the reply of ask_in_chat. Default: your last question.
+    pub question: Option<i64>,
     /// Seconds. 0 waits with no limit. Default 120.
     #[schemars(range(min = 0, max = MAX_WAIT_S))]
     pub timeout_s: Option<u64>,

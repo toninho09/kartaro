@@ -203,4 +203,4 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 - `[windows]` has the options that only Windows uses (A-28). `shell` is `git-bash` (default) or `powershell`.
 
 - No file: the default values.
-- A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back.
+- A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back. `kartaro run` and the processes of the agents do not move the file: they write the error to the service log, and `kartaro run` starts no agent until the file is correct.

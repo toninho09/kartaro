@@ -230,13 +230,25 @@ impl KartaroApp {
                 None => dialog,
             };
             let app = cancel_app.clone();
+            let ok_app = cancel_app.clone();
             dialog
+                // Enter in a one-line field also confirms the dialog, and by default this closes it with no
+                // question. The fields and the buttons that finish a dialog close it.
+                // In the question "Discard changes?", Enter keeps editing (G-37).
+                .on_ok(move |_, window, cx| {
+                    let _ = ok_app.update(cx, |app, cx| {
+                        if app.discard.is_some() {
+                            app.keep_editing(window, cx);
+                        }
+                    });
+                    false
+                })
                 .on_cancel(move |_, window, cx| app.update(cx, |app, cx| app.dialog_cancel(window, cx)).unwrap_or(true))
         });
     }
 
-    /// Asks before a delete. This dialog opens over the open dialog and does not change its state, so its
-    /// fields stay after "Cancel" (G-162). `run` deletes, after the question closes.
+    /// Asks before a delete, or before the stop of a terminal. This dialog opens over the open dialog
+    /// and does not change its state, so its fields stay after "Cancel" (G-162). `run` deletes, after the question closes.
     pub(super) fn ask_delete(
         &mut self,
         heading: impl Into<SharedString>,
@@ -374,6 +386,12 @@ impl KartaroApp {
             self.title_input.update(cx, |s, cx| s.focus(window, cx));
         } else if let Some((name, _)) = self.project_form.clone() {
             name.update(cx, |s, cx| s.focus(window, cx));
+        } else if let Some(input) = self.merge_form.as_ref().map(|f| f.message.clone()) {
+            input.update(cx, |s, cx| s.focus(window, cx));
+        } else if let Some(input) = self.request_form.as_ref().map(|f| f.title.clone()) {
+            input.update(cx, |s, cx| s.focus(window, cx));
+        } else if let Some(input) = self.revert_form.as_ref().map(|f| f.reason.clone()) {
+            input.update(cx, |s, cx| s.focus(window, cx));
         } else {
             self.focus_plan_goal(window, cx);
         }

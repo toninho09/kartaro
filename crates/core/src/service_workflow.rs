@@ -141,13 +141,14 @@ fn changes_return(conn: &Connection, wf: &Workflow, runs: &[Run], task_id: i64) 
 }
 
 /// The runs with no end, so their slots are not free. A queued run has no slot, unless it waits for
-/// a usage limit in the shared folder (`Run::holds_folder`). The agents of the schedules use the
+/// a usage limit in the shared folder (`Run::holds_folder`). A stopped run has its slot until its process
+/// ends (P-97). The agents of the schedules use the
 /// same slots (P-47).
 pub(super) fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
     Ok(conn.query_row(
         "SELECT (SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
          WHERE t.project_id = ?1 AND (r.state IN ('starting', 'running', 'waiting') \
-         OR (r.state = 'queued' AND r.resume_at IS NOT NULL AND r.branch IS NULL))) \
+         OR r.stopping = 1 OR (r.state = 'queued' AND r.resume_at IS NOT NULL AND r.branch IS NULL))) \
          + (SELECT count(*) FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
          WHERE s.project_id = ?1 AND r.state IN ('starting', 'running'))",
         [project_id],
@@ -262,7 +263,7 @@ fn candidates(
         } else if !has_folder {
             Some("link the repository folder first".into())
         } else if author && task.waiting && task.status == Status::Todo {
-            Some(waiting_text(&task))
+            Some(waiting_text(conn, &task))
         } else if resume.is_none() && count >= wf.max_runs {
             Some(format!("run limit ({count}/{}); move the card to start again", wf.max_runs))
         } else if kind == RuleKind::Review && queued.contains(&task.id) {
@@ -273,7 +274,7 @@ fn candidates(
             budget
         } else if let Some((agent, until)) = limit.as_ref().filter(|_| resume_at.is_some()) {
             Some(limit_text(agent, *until))
-        } else if full && !resume.is_some_and(Run::holds_folder) {
+        } else if (full && !resume.is_some_and(Run::holds_folder)) || still_stops(conn, task.id)? {
             Some("waits for a free slot".into())
         } else if author && task.status == Status::Todo && project.wip_limit > 0 && doing >= project.wip_limit {
             Some(format!("WIP limit ({doing}/{})", project.wip_limit))
@@ -560,6 +561,31 @@ fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Resu
     )?;
     let project: i64 = tx.query_row("SELECT project_id FROM tasks WHERE id = ?1", [run.task_id], |r| r.get(0))?;
     record(tx, "run.changed", project, Some(run.task_id))
+}
+
+/// Keeps the slot of a run that stops now, until its process ends (P-97). A terminal stays open, so its run
+/// does not keep the slot.
+fn keep_slot(tx: &Transaction, run: &Run) -> Result<(), Error> {
+    if run.in_background() && run.state == RunState::Running {
+        tx.execute("UPDATE runs SET stopping = 1 WHERE id = ?1", [run.id])?;
+    }
+    Ok(())
+}
+
+/// The process of a stopped run ended: its slot is free. `false` when the run did not keep it.
+fn free_slot(tx: &Transaction, run: &Run) -> Result<bool, Error> {
+    if tx.execute("UPDATE runs SET stopping = 0 WHERE id = ?1 AND stopping = 1", [run.id])? == 0 {
+        return Ok(false);
+    }
+    let project: i64 = tx.query_row("SELECT project_id FROM tasks WHERE id = ?1", [run.task_id], |r| r.get(0))?;
+    record(tx, "run.changed", project, Some(run.task_id))?;
+    Ok(true)
+}
+
+/// `true` while an old agent of the card ends. It can still write in the folder of the card.
+fn still_stops(conn: &Connection, task_id: i64) -> Result<bool, Error> {
+    Ok(conn
+        .query_row("SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND stopping = 1)", [task_id], |r| r.get(0))?)
 }
 
 /// The state of an active run from its card and its process. `None` = no change. A headless run keeps
@@ -964,12 +990,16 @@ impl Service {
         if started_at.is_some_and(|at| at != run.started_at) {
             return Ok(());
         }
+        let mut changed = free_slot(&tx, &run)?;
         // A queued run has no process: a new start waits already.
         if run.state.active()
             && run.state != RunState::Queued
             && let Some((state, reason)) = next_state(&tx, &run, false, reason)?
         {
             set_state(&tx, &run, state, &reason)?;
+            changed = true;
+        }
+        if changed {
             tx.commit()?;
         }
         Ok(())
@@ -1028,6 +1058,17 @@ impl Service {
                 && let Some((state, reason)) = next_state(&tx, &current, process, "the agent process stopped")?
             {
                 set_state(&tx, &current, state, &reason)?;
+                if process && state == RunState::Cancelled {
+                    keep_slot(&tx, &current)?;
+                }
+                tx.commit()?;
+            }
+        }
+        // The process can end with no word, for example after a kill.
+        for run in load_runs(&self.conn, "WHERE r.stopping = ?1", 1)? {
+            if !alive(run.id) {
+                let tx = self.write()?;
+                free_slot(&tx, &run)?;
                 tx.commit()?;
             }
         }
@@ -1081,6 +1122,7 @@ impl Service {
             _ => RunState::Cancelled,
         };
         set_state(&tx, &run, state, "stopped by the human")?;
+        keep_slot(&tx, &run)?;
         tx.commit()?;
         Ok(())
     }

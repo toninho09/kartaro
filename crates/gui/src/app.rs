@@ -538,8 +538,8 @@ pub struct KartaroApp {
     /// The status of the task of each "Run agent" terminal and `true` when its lease is
     /// expired, by reference (G-88), then the title.
     terminal_tasks: HashMap<String, (Status, bool, String)>,
-    /// The action that waits for the answer of the terminal confirmation dialog.
-    terminal_confirm: Option<terminals::TerminalConfirm>,
+    /// Alive while the question before the quit is open.
+    quit_asked: std::rc::Weak<()>,
     _subs: Vec<Subscription>,
 }
 

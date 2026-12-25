@@ -659,6 +659,11 @@ CREATE INDEX requests_task ON requests(task_id, id);
 CREATE INDEX requests_plan ON requests(plan_id, id);
 ALTER TABLE merges ADD COLUMN on_server INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 55: a stopped run keeps its slot until its process ends (P-97).
+    r#"
+ALTER TABLE runs ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX runs_stopping ON runs(task_id) WHERE stopping = 1;
+"#,
 ];
 
 /// The version of the schema that this program writes.

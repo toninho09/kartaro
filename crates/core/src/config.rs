@@ -250,6 +250,10 @@ fn rename_closed(query: &str) -> String {
 /// The text goes to a temporary file first. A stop during the write does not leave a partial file.
 pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
     let file = path(dir);
+    // The file can be a link into a folder of dotfiles. The link stays.
+    let file = std::fs::canonicalize(&file)
+        .or_else(|_| std::fs::read_link(&file).map(|target| dir.join(target)))
+        .unwrap_or(file);
     let text = toml::to_string(cfg).map_err(|e| Error::Invalid(e.to_string()))?;
     let tmp = file.with_extension("toml.tmp");
     std::fs::create_dir_all(dir)

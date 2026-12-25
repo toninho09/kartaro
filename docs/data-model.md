@@ -82,6 +82,7 @@ Migration 52 adds the table `plan_deps` (P-85).
 
 Migration 53 adds `agent_sessions.title` (P-89).
 Migration 54 adds `projects.forge` (`{}` = local merge), the tables `issue_links` and `requests`, and `merges.on_server` (1 = the git server did the merge) (P-90 to P-93).
+Migration 55 adds `runs.stopping`: 1 while the process of a stopped run still ends, so the run keeps its slot (P-97).
 Migration 44 adds `project_notes.discarded_at` (NULL = not discarded, P-65).
 Migration 43 adds `projects.setup_command` (empty = no setup) and `projects.setup_timeout_s` (default 600, P-64).
 Migration 23 adds `project_repos.path`, `projects.check_command`, `projects.check_timeout_s`, `code_rounds.check_secs` and `tasks.parent_id`.

@@ -1101,3 +1101,24 @@
 - **Decision**: The group "Limits" of the page Workflow has the agent fields "Reserve agent" (P-95). The empty value is "None: wait for the reset". The notification of a usage limit has the title "An agent is at its usage limit".
 - **Reason**: The option is for all the stages, so it is not in the options of one stage. The old title said that the agent waits, and now another agent can continue.
 - **Consequence**: The work log of the card tells which agent continues.
+
+## G-168 — The dialogs do not lose a text
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: `Enter` in a one-line field does not close a dialog. The fields with an action for `Enter` run it, and the action closes the dialog. The questions before the stop of a terminal and before the quit open over the open dialog, as the question before a delete (G-162). A line note with a text stays when the user selects other lines, and the code panel shows no other part until the user adds or cancels it. A text in the field of a new step is an unsaved change. The cursor of the board stays on its card when the card moves in its column.
+- **Reason**: In each case a text went away with no question, or a key changed another card.
+- **Consequence**: `Enter` in the title of an open card saves and the dialog stays open.
+
+## G-169 — A late answer tells the human
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: When the human answers the question of a card and the turn of the agent ended before, the conversation and its notification tell that the agent waits for a message. Kartaro sends no message by itself.
+- **Reason**: `ask_human` can end before the answer. The card went to `doing`, but nobody told the agent.
+- **Consequence**: The human sends the message that continues the work.
+
+## G-170 — The merge, pull request and revert dialogs ask before they drop a text
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: These dialogs show "Discard changes?" when the user changed a text. A text from Kartaro does not count.
+- **Reason**: `Esc` or a click outside dropped a long description with no question.
+- **Consequence**: A change of the target branch or of an option closes with no question.

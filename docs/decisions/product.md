@@ -625,3 +625,24 @@
 - **Decision**: A project can have one reserve agent, off by default. When the agent of a run or of a new card is at its usage limit, the reserve agent does the work, in all the stages. The same run continues, with its folder, its branch and its log. The reserve agent always starts a new conversation, and a conversation never writes code and reviews it. The changes of a card stay with the reserve agent (P-61), and the new cards go back to the first agent after the reset.
 - **Reason**: Decision of the human (2026-12-24). A limit can stop a project for hours or days.
 - **Consequence**: The conversation of the first agent is lost. The new agent reads the comments, the steps and git. The quality of the agents counts the card for the reserve agent. The same CLI can write and review a card, in two conversations. The agents of the schedules use the reserve agent too (request of the human, 2026-12-24), so a run of a schedule can start a second time.
+
+## P-96 — A delete stops the agent of the card
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: When the human deletes a card or a project, the headless agent or the conversation of its run stops, as with "Stop". The agent of a schedule stops with its project.
+- **Reason**: The run goes away with the card, so the board did not show the agent and nobody could stop it. It continued to change the repository.
+- **Consequence**: The time and the cost of that last run are not saved. The worktree of the card stays on the disk.
+
+## P-97 — A stopped agent keeps its slot until it ends
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: When the human stops a headless agent or a conversation, or moves its card, the run keeps its slot until its process ends. The same card also waits. This replaces "the slot is free at the cancel".
+- **Reason**: The agent can still write in the folder during `stop_grace_s`, and the next agent then worked in the same folder.
+- **Consequence**: The next card starts some seconds later. A terminal stays open, so its slot is free at once. The delete of a card removes its run, so that slot is free at once.
+
+## P-98 — Who can add a subtask to a card
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: An agent adds a subtask to a card of another owner only when it reviews the card. The owner of the card can always do it. A card with no owner has no limit.
+- **Reason**: A parent waits for its subtasks, so a subtask of another agent stopped a card that this agent cannot edit.
+- **Consequence**: Kartaro does not know the name of the reviewer, so each agent can add a subtask while a review run works on the card.

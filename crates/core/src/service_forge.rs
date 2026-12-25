@@ -59,7 +59,7 @@ fn change_delivery(tx: &Transaction, project_id: i64) -> Result<(), Error> {
 }
 
 /// The largest start of `text` with at most `max` bytes.
-fn start(text: &str, max: usize) -> &str {
+pub(super) fn start(text: &str, max: usize) -> &str {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;

@@ -25,10 +25,13 @@ def run(n):
     import base64
     return n,ssh('powershell -NoProfile -EncodedCommand '+base64.b64encode(ps.encode('utf-16le')).decode()).stdout
 os.makedirs(T+'/out',exist_ok=True)
+failed=False
 with cf.ThreadPoolExecutor(int(os.environ.get("JOBS","1"))) as ex:
     for n,o in ex.map(run,want):
         open(f'{T}/out/{n}.txt','w').write(o)
         res=re.findall(r'^test result:.*',o,re.M); print(f'== {n}: {o.split(chr(10))[0].strip()} {res[-1] if res else ""}')
+        failed|=o.split('\n')[0].strip()!='EXIT 0'
         started=re.findall(r'^test (\S+) \.\.\. (\w+)?',o,re.M)
         for t,s in started:
             if s!='ok' and s!='ignored': print('   FAILED',t)
+sys.exit(failed)

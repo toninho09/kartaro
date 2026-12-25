@@ -2,6 +2,7 @@
 //! sidebar items with the state of each terminal (G-88), the header and the confirmation at quit.
 
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -449,19 +450,12 @@ impl KartaroApp {
         self.terminals.drain(..).filter_map(|t| t.update(cx, |s, _| s.shutdown())).collect()
     }
 
+    /// The question opens over the open dialog, so a text in edit stays after "Cancel".
     fn open_terminal_confirm(&mut self, action: TerminalConfirm, window: &mut Window, cx: &mut Context<Self>) {
-        self.terminal_confirm = Some(action);
-        let spec = DialogSpec {
-            width: DIALOG_W,
-            title: |_, _, _| div().child("Confirm").into_any_element(),
-            body: |app, _, cx| app.render_terminal_confirm(cx),
-            footer: None,
-        };
-        self.open_dialog(spec, window, cx);
-    }
-
-    fn render_terminal_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(action) = self.terminal_confirm else { return div().into_any_element() };
+        // cmd-q again while the question is open.
+        if self.quit_asked.upgrade().is_some() && matches!(action, TerminalConfirm::Quit) {
+            return;
+        }
         let (heading, note, button) = match action {
             TerminalConfirm::Quit => {
                 let n = self.running_terminals(cx);
@@ -473,33 +467,19 @@ impl KartaroApp {
                 ("Close the terminal?", "Its process is running. The process stops.".to_string(), "Close")
             }
         };
-        v_flex()
-            .gap_4()
-            .py_2()
-            .child(div().text_base().font_weight(FontWeight::MEDIUM).child(heading))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(note))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        Button::new("terminal-cancel")
-                            .label("Cancel")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
-                    )
-                    .child(Button::new("terminal-confirm").label(button).danger().small().on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            window.close_dialog(cx);
-                            match action {
-                                TerminalConfirm::Quit => cx.quit(),
-                                TerminalConfirm::Close(id) => this.remove_terminal(id, window, cx),
-                            }
-                        },
-                    ))),
-            )
-            .into_any_element()
+        // The dialog owns the closure, so the mark ends with the dialog.
+        let open = Rc::new(());
+        if matches!(action, TerminalConfirm::Quit) {
+            self.quit_asked = Rc::downgrade(&open);
+        }
+        let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let _open = open;
+            match action {
+                TerminalConfirm::Quit => cx.quit(),
+                TerminalConfirm::Close(id) => this.remove_terminal(id, window, cx),
+            }
+        };
+        self.ask_delete(heading, note, button, run, window, cx);
     }
 
     pub(super) fn open_rename_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {

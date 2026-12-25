@@ -13,6 +13,9 @@ use crate::Error;
 /// The access level "Developer": the lowest one that can push a branch.
 const DEVELOPER: i64 = 30;
 
+/// The most pages of threads that one look reads.
+const MAX_PAGES: usize = 20;
+
 /// The URL of the project. GitLab takes the full path with its subgroups as one encoded ID.
 fn project(c: &Client) -> String {
     format!("projects/{}", encode(&c.path))
@@ -97,7 +100,7 @@ pub(super) fn request(c: &Client, number: i64) -> Result<RequestStatus, Error> {
     if status.state != RequestState::Open {
         return Ok(status);
     }
-    status.notes = open_notes(c, &c.get(&format!("{url}/discussions?per_page=100"))?);
+    status.notes = open_notes(c, &discussions(c, &url)?);
     // An old server or a lower plan does not have the approvals.
     let approved = c
         .get(&format!("{url}/approvals"))
@@ -134,11 +137,26 @@ pub(super) fn request(c: &Client, number: i64) -> Result<RequestStatus, Error> {
     Ok(status)
 }
 
+/// All the threads of a merge request. The oldest are first, so the new ones are on the last page.
+fn discussions(c: &Client, url: &str) -> Result<Vec<Value>, Error> {
+    let mut all = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let found = c.get(&format!("{url}/discussions?per_page=100&page={page}"))?;
+        let found = found.as_array().cloned().unwrap_or_default();
+        let last = found.len() < 100;
+        all.extend(found);
+        if last {
+            break;
+        }
+    }
+    Ok(all)
+}
+
 /// The notes of the threads that are not resolved.
-fn open_notes(c: &Client, discussions: &Value) -> Vec<RequestNote> {
+fn open_notes(c: &Client, discussions: &[Value]) -> Vec<RequestNote> {
     let mut members = HashMap::new();
     let mut found = Vec::new();
-    for d in discussions.as_array().into_iter().flatten() {
+    for d in discussions {
         let notes: Vec<&Value> = d["notes"].as_array().into_iter().flatten().collect();
         if !notes.iter().any(|n| n["resolvable"] == true && n["resolved"] == false) {
             continue;

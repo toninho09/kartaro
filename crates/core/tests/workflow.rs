@@ -375,6 +375,8 @@ fn a_human_move_or_stop_cancels_the_run() {
     mv(&mut s, &Actor::Human, &r, Status::Backlog);
     s.settle_runs(|_| true).unwrap();
     assert_eq!(state(&s, &run), RunState::Cancelled);
+    // The slot is free after the end of the process (P-97).
+    s.settle_runs(|_| false).unwrap();
     mv(&mut s, &Actor::Human, &r, Status::Todo);
     let run = claim(&mut s);
     assert!(s.cancel_run(&agent("claude"), run.id).is_err());
@@ -383,6 +385,7 @@ fn a_human_move_or_stop_cancels_the_run() {
     assert_eq!(state(&s, &run), RunState::Cancelled);
     assert!(first(&s).is_none());
 
+    s.settle_runs(|_| false).unwrap();
     // The card leaves review with no verdict.
     mv(&mut s, &Actor::Human, &r, Status::Review);
     let run = claim(&mut s);
@@ -634,7 +637,21 @@ const CHILD: &str =
 
 #[test]
 fn a_cancel_stops_a_headless_agent_and_its_children() {
-    let (dir, mut s, config) = with_agent("cancel", CHILD, true);
+    stops_the_agent("cancel", |s, run| {
+        s.cancel_run(&Actor::Human, run.id).unwrap();
+        assert_eq!(state(s, run), RunState::Cancelled);
+    });
+}
+
+#[test]
+fn a_delete_of_the_card_or_the_project_stops_its_agent() {
+    stops_the_agent("delete-card", |s, run| s.delete_task(&Actor::Human, &run.reference).unwrap());
+    stops_the_agent("delete-project", |s, run| s.delete_project(&Actor::Human, &run.project, true).unwrap());
+}
+
+/// Starts a headless agent, calls `stop` and waits for the end of the agent and its child.
+fn stops_the_agent(name: &str, stop: impl FnOnce(&mut Service, &Run)) {
+    let (dir, mut s, config) = with_agent(name, CHILD, true);
     let (run, _) = dispatcher(&dir, &nothing(), false).tick(&mut s, &config).started.remove(0);
     let home = dir.clone();
     let id = run.id;
@@ -649,10 +666,9 @@ fn a_cancel_stops_a_headless_agent_and_its_children() {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    s.cancel_run(&Actor::Human, id).unwrap();
+    stop(&mut s, &run);
     process.join().unwrap();
     assert!(start.elapsed().as_secs() < 30, "the agent did not stop");
-    assert_eq!(state(&s, &run), RunState::Cancelled);
     // The system can need a moment to collect it. A zombie is already stopped.
     let pid: u32 = pid.parse().unwrap();
     let gone = (0..100).any(|_| {
@@ -2046,4 +2062,61 @@ fn a_project_has_work_while_an_agent_works_or_can_start() {
     assert!(s.working_projects().unwrap().is_empty() && !s.has_agent_work("api").unwrap());
     s.retry_run(&Actor::Human, run.id, false).unwrap();
     assert!(s.has_agent_work("api").unwrap(), "the run is in the queue");
+}
+
+#[test]
+fn a_stopped_run_keeps_its_slot_until_its_process_ends() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let other = add(&mut s, "b").reference;
+    let blocked =
+        |s: &Service, r: &str| s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).unwrap().blocked;
+    let run = claim(&mut s);
+    // The human moves the card. The agent still ends.
+    mv(&mut s, &Actor::Human, &r, Status::Backlog);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    assert_eq!(blocked(&s, &other).as_deref(), Some("waits for a free slot"));
+    s.end_run_from(run.id, Some(run.started_at), "exit 0").unwrap();
+    assert_eq!((state(&s, &run), blocked(&s, &other)), (RunState::Cancelled, None));
+
+    // The human stops the run, and something kills its process.
+    let run = claim_ref(&mut s, &other);
+    mv(&mut s, &Actor::Human, &r, Status::Todo);
+    s.cancel_run(&Actor::Human, run.id).unwrap();
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(blocked(&s, &r).as_deref(), Some("waits for a free slot"));
+    // Another slot is free, but the same card waits for its old agent.
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Parallel, ..all_on() }).unwrap();
+    assert_eq!(blocked(&s, &r), None);
+    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert_eq!(blocked(&s, &other).as_deref(), Some("waits for a free slot"));
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(blocked(&s, &other), None);
+}
+
+#[test]
+fn only_the_owner_or_the_reviewer_adds_a_subtask() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let free = add(&mut s, "free").reference;
+    let sub = |s: &mut Service, by: &str| {
+        let new = NewTask { title: "sub".into(), parent: Some(r.clone()), ..Default::default() };
+        s.create_task(&agent(by), "api", new)
+    };
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    let done = sub(&mut s, "claude").unwrap().reference;
+    mv(&mut s, &Actor::Human, &done, Status::Done);
+    assert!(matches!(sub(&mut s, "codex"), Err(Error::Forbidden(_))));
+    let up = TaskUpdate { parent: Some(Some(r.clone())), ..Default::default() };
+    assert!(matches!(s.update_task(&agent("codex"), &free, up.clone()), Err(Error::Forbidden(_))));
+    mv(&mut s, &agent("claude"), &r, Status::Review);
+    assert!(sub(&mut s, "codex").is_err(), "no review run works");
+    claim_ref(&mut s, &r);
+    sub(&mut s, "codex").unwrap();
+    s.update_task(&agent("codex"), &free, up.clone()).unwrap();
+    s.review_task(&agent("codex"), &r, Verdict::Approve, "ok").unwrap();
+    assert!(sub(&mut s, "codex").is_err(), "the review ended");
+    // The same parent again is not a change.
+    s.update_task(&agent("codex"), &free, up).unwrap();
 }

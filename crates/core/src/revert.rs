@@ -76,7 +76,7 @@ fn undo(repo: &Path, commit: &str, ours: &str) -> Result<(String, Vec<String>), 
 /// `true` when the last commit of the target is the revert of all the `commits`. After a crash, a
 /// second revert of many commits can give a conflict that is not real.
 fn tip_reverts(repo: &Path, commits: &[String], target_commit: &str) -> Result<bool, Error> {
-    let text = run(repo, &["log", "-1", "--format=%B", target_commit])?;
+    let text = run(repo, &["log", "-1", "--no-show-signature", "--format=%B", target_commit])?;
     Ok(commits.iter().all(|c| text.lines().any(|l| l.trim() == revert_line(c))))
 }
 

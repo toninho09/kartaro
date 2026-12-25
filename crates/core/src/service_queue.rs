@@ -176,6 +176,16 @@ impl Service {
         Ok(())
     }
 
+    /// Deletes the approval when it is not valid anymore, so that its mark does not stop the project.
+    pub(crate) fn forget_merge(&mut self, id: i64) -> Result<(), Error> {
+        let tx = self.write()?;
+        if load_queue(&tx, "q.id = ?1", id)?.is_empty() {
+            tx.execute("DELETE FROM merge_queue WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Sends the card back to `todo`, because its code does not fit the target. `why` is for the history and
     /// `comment` for the agent. Nothing changes when the approval is not valid anymore.
     pub(crate) fn return_merge(&mut self, id: i64, why: &str, comment: &str) -> Result<(), Error> {

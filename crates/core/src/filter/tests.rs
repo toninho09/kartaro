@@ -15,7 +15,12 @@ fn splits_terms_with_quotes() {
     assert_eq!(terms(r#"a "b c"#), ["a", r#""b c"#]);
     assert_eq!(
         tokenize(r#""a b" -"c d" tag:"e f" "" g"#),
-        [("a b".into(), true), ("-c d".into(), true), ("tag:e f".into(), false), ("g".into(), false)]
+        [
+            ("a b".into(), true, false),
+            ("-c d".into(), true, true),
+            ("tag:e f".into(), false, false),
+            ("g".into(), false, false)
+        ]
     );
 }
 
@@ -181,7 +186,7 @@ fn or_joins_the_two_terms_next_to_it() {
     let tag = |n| format!("EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = ?{n})");
     let open = "t.status NOT IN ('done', 'archived')";
     assert_eq!(f.sql, format!("({} OR NOT COALESCE(({}), 0) OR {}) AND {open}", tag(1), tag(2), tag(3)));
-    for q in ["OR", "OR tag:a", "tag:a OR", "a OR OR b", "a OR sort:id", "sort:id OR a"] {
+    for q in ["OR", "OR tag:a", "tag:a OR", "a OR OR b", "a OR sort:id", "sort:id OR a", "a sort:id OR b"] {
         assert!(Filter::parse(q).is_err(), "{q}");
     }
     // Small letters and quotes are text.
@@ -221,4 +226,12 @@ fn cost_and_run_qualifiers() {
     for q in ["cost:x", "cost:-1", "cost:inf", "cost:", "run:nope"] {
         assert!(Filter::parse(q).is_err(), "{q}");
     }
+}
+
+#[test]
+fn a_minus_in_quotes_is_text() {
+    let f = Filter::parse(r#""--force""#).unwrap();
+    assert!(!f.sql.contains("NOT"), "{}", f.sql);
+    assert_eq!(f.params, vec![Value::Text("%--force%".into())]);
+    assert!(Filter::parse(r#"-"--force""#).unwrap().sql.contains("NOT"));
 }

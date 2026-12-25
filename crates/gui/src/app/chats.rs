@@ -29,6 +29,8 @@ pub(super) struct ChatsView {
     /// The conversations of the current project, also when the page is not open.
     list: Vec<AgentSession>,
     form: Option<ChatForm>,
+    /// The forms of the other projects that have a text.
+    drafts: Vec<ChatForm>,
 }
 
 /// The fields of a new conversation.
@@ -71,7 +73,14 @@ impl KartaroApp {
         // The board and its selection are not on the screen.
         self.selection.clear();
         if self.chats.form.as_ref().is_none_or(|f| f.project != key) {
-            self.chats.form = Some(self.new_chat_form(key, window, cx));
+            if let Some(old) = self.chats.form.take()
+                && !old.input.read(cx).value().trim().is_empty()
+            {
+                self.chats.drafts.push(old);
+            }
+            let draft = self.chats.drafts.iter().position(|f| f.project == key);
+            let draft = draft.map(|i| self.chats.drafts.swap_remove(i));
+            self.chats.form = Some(draft.unwrap_or_else(|| self.new_chat_form(key, window, cx)));
         }
         let view = shown.and_then(|id| self.talk_of_session(id, cx));
         self.reload_chats();

@@ -9,6 +9,7 @@ use std::process::Command;
 
 use std::sync::atomic::AtomicBool;
 
+use kartaro_core::forge::{Delivery, ForgeKind, ForgeSettings};
 use kartaro_core::merge::{self, MergeCheck, MergeKind};
 use kartaro_core::merge_check::Outcome;
 use kartaro_core::*;
@@ -127,6 +128,42 @@ fn a_target_that_is_not_open_and_a_local_change() {
     assert!(!merge::delete_branch(&repo, "main", &before));
     assert!(!merge::delete_branch(&repo, "work", &before));
     assert!(merge::delete_branch(&repo, "work", &git(&repo, &["rev-parse", "work"])));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The git config of the user does not change what a merge does with the files of the user.
+#[test]
+fn a_merge_keeps_the_files_of_the_user() {
+    let (dir, repo) = repo("user-files");
+    git(&repo, &["config", "merge.autostash", "true"]);
+    git(&repo, &["config", "status.showUntrackedFiles", "no"]);
+    let before = git(&repo, &["rev-parse", "main"]);
+    git(&repo, &["checkout", "-q", "-b", "work"]);
+    commit(&repo, "a", "two\n");
+    git(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(repo.join("a"), "mine\n").unwrap();
+    assert!(merge::merge(&repo, "work", "main", MergeKind::Merge, "m").is_err());
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "mine\n");
+    assert_eq!(git(&repo, &["stash", "list"]), "");
+    git(&repo, &["checkout", "-q", "a"]);
+
+    // The branch adds a file that the user has and that git ignores.
+    git(&repo, &["checkout", "-q", "-b", "env"]);
+    commit(&repo, ".env", "theirs\n");
+    git(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(repo.join(".git/info/exclude"), ".env\n").unwrap();
+    std::fs::write(repo.join(".env"), "secret\n").unwrap();
+    assert!(merge::merge(&repo, "env", "main", MergeKind::Merge, "m").is_err());
+    assert_eq!(std::fs::read_to_string(repo.join(".env")).unwrap(), "secret\n");
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+
+    // A new file that the agent did not add to git.
+    let tree = dir.join("tree");
+    git(&repo, &["worktree", "add", "-q", "-b", "card", &tree.to_string_lossy()]);
+    std::fs::write(tree.join("forgotten"), "x").unwrap();
+    assert!(merge::has_changes(&tree));
+    assert!(worktree::remove(&tree).is_err());
+    assert!(tree.join("forgotten").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -597,6 +634,32 @@ fn a_removal_a_second_process_and_a_crash_of_the_queue() {
     });
     assert!(start.elapsed() < std::time::Duration::from_secs(25));
     assert_eq!(status(&s, 1), Status::Review);
+
+    // The human moves the card during its check. The old approval does not hold the project.
+    std::fs::remove_file(&began).unwrap();
+    s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).unwrap();
+    std::thread::scope(|t| {
+        let work = t.spawn(|| {
+            let mut own = Service::open(&dir.join("kartaro.db")).unwrap();
+            dispatch::exec_merges(&mut own, &dir, "api").unwrap();
+        });
+        while !began.exists() && !work.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let to = |status| TaskUpdate { status: Some(status), ..Default::default() };
+        s.update_task(&Actor::Human, "api#1", to(Status::Backlog)).unwrap();
+        work.join().unwrap();
+        s.update_task(&Actor::Human, "api#1", to(Status::Review)).unwrap();
+    });
+    let host = |delivery| ForgeSettings {
+        kind: Some(ForgeKind::GitLab),
+        host: "gitlab.com".into(),
+        path: "g/api".into(),
+        delivery,
+        ..Default::default()
+    };
+    s.set_forge(&Actor::Human, "api", host(Delivery::Request)).unwrap();
+    s.set_forge(&Actor::Human, "api", host(Delivery::Local)).unwrap();
 
     // The state of a crash between the merge and its save: the code is in `main`, the card is in the queue.
     s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).unwrap();

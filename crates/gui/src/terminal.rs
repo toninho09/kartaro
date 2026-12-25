@@ -301,6 +301,14 @@ impl TerminalSession {
             Event::Title(title) => self.set_program_title(Some(title), cx),
             Event::ResetTitle => self.set_program_title(None, cx),
             Event::PtyWrite(text) => self.write(text.into_bytes()),
+            // A program asks for the background to select its light or dark colors.
+            Event::ColorRequest(index, reply) => {
+                let color = Palette::new(cx).at(index, self.term.lock().colors());
+                self.write(reply(color).into_bytes());
+            }
+            Event::TextAreaSizeRequest(reply) => {
+                self.write(reply(window_size(self.size.get(), self.layout.get())).into_bytes());
+            }
             Event::ClipboardStore(_, text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Event::ChildExit(status) => self.exited(status.code().unwrap_or(-1), cx),
             Event::Exit => self.exited(-1, cx),

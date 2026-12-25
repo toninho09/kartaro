@@ -25,7 +25,8 @@ pub fn open_terminal(app: TerminalApp, script: &Path) -> Result<(), Error> {
             c
         }
         TerminalApp::Iterm2 => {
-            let path = script.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+            // iTerm2 divides the command at the spaces, as a shell does.
+            let path = super::posix_script::quote(&script.to_string_lossy()).replace('\\', "\\\\").replace('"', "\\\"");
             let mut c = Command::new("osascript");
             c.args([
                 "-e",

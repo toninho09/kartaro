@@ -125,9 +125,9 @@ pub fn current_branch(repo: &Path) -> Option<String> {
     git(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map(|s| s.trim().to_string())
 }
 
-/// `true` when the folder has changes with no commit.
+/// `true` when the folder has changes with no commit. The git config of the user can hide the new files.
 pub fn has_changes(folder: &Path) -> bool {
-    git(folder, &["status", "--porcelain"]).is_some_and(|s| !s.trim().is_empty())
+    git(folder, &["status", "--porcelain", "--untracked-files=normal"]).is_some_and(|s| !s.trim().is_empty())
 }
 
 pub(crate) fn is_ancestor(repo: &Path, commit: &str, of: &str) -> bool {
@@ -277,7 +277,8 @@ pub(crate) fn move_branch(repo: &Path, branch: &str, old: &str, commit: &str, re
     match open_in(repo, branch) {
         // Git refuses when the folder has a change in one of the files, or when the branch moved.
         Some(folder) => {
-            run(&folder, &["merge", "--ff-only", "--quiet", commit])
+            // An autostash can leave conflict markers, and by default git replaces an ignored file.
+            run(&folder, &["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", commit])
                 .map_err(|e| Error::Invalid(format!("{branch} is open in {} ({e})", folder.display())))?;
         }
         // The old commit makes git refuse when the branch moved.

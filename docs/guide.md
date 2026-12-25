@@ -231,7 +231,7 @@ A workflow starts an agent when a card moves. You write the cards and approve th
    Select how the agents work. You select it too when you create the project:
    - **Off**: no agent starts by itself.
    - **Assisted**: agents write and review the code, and you approve each card.
-   - **Automatic**: agents write, review, approve and merge. Kartaro does not push. Set a check command and a budget first. A card that cannot continue stops and notifies you.
+   - **Automatic**: agents write, review, approve and merge. Kartaro pushes only when you open or update a pull request. Set a check command and a budget first. A card that cannot continue stops and notifies you.
 
    The next steps are for your own setup.
 2. The diagram shows each agent in the column that starts it. Click "Author", select the agent and where it runs, then turn on its switch. If cards are ready, Kartaro shows how many agents start and asks you first.

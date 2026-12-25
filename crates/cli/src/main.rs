@@ -2,7 +2,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -186,7 +186,8 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
     loop {
         let version = svc.data_version()?;
         // An error of one step (for example a busy database) does not stop the command.
-        match config::load(&home) {
+        // The user can be in the middle of an edit, so this moves no file.
+        match config::read(&home) {
             Ok(mut config) => {
                 // The default agent must be an installed one (P-74).
                 config.find_agents(kartaro_core::platform::login_shell_path());
@@ -199,6 +200,7 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
                 }
             }
             Err(e) => {
+                let e = format!("{}: {e}", config::path(&home).display());
                 journal::error("config.load", "", &e);
                 eprintln!("kartaro: {e}");
             }
@@ -342,7 +344,13 @@ fn open_task(id: &str) -> Result<()> {
     let line = format!("open {id}");
     let mut reply = request(&path, &line);
     if reply == Reply::NoGui {
-        Command::new(kartaro_core::connect::kartaro_exe()?).spawn().context("cannot start the kartaro gui")?;
+        // The GUI lives longer than this command, so it must not hold the output of a script.
+        Command::new(kartaro_core::connect::kartaro_exe()?)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("cannot start the kartaro gui")?;
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(5) && reply == Reply::NoGui {
             reply = request(&path, &line);
@@ -390,7 +398,9 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             let change = |s: &mut ForgeSettings| {
                 s.host = host.clone().unwrap_or(std::mem::take(&mut s.host));
                 s.path = path.clone().unwrap_or(std::mem::take(&mut s.path));
-                s.kind = kind.or(s.kind).or_else(|| ForgeKind::of_host(&s.host));
+                // A new host can be of another kind.
+                let known = host.as_deref().and_then(ForgeKind::of_host);
+                s.kind = kind.or(known).or(s.kind).or_else(|| ForgeKind::of_host(&s.host));
                 s.branch_template = branch.clone().unwrap_or(std::mem::take(&mut s.branch_template));
                 match delivery.as_deref() {
                     Some("request") => s.delivery = Delivery::Request,
@@ -495,7 +505,7 @@ fn export(svc: &Service, md: bool) -> Result<()> {
             for t in col {
                 let done = if s.is_finished() { "x" } else { " " };
                 let tags = if t.tags.is_empty() { String::new() } else { format!(" `{}`", t.tags.join("` `")) };
-                out!("- [{done}] **{}** {}{tags}", t.reference, t.title);
+                out!("- [{done}] **{}** {}{tags}", t.reference, t.title.replace(['\r', '\n'], " "));
             }
             out!();
         }

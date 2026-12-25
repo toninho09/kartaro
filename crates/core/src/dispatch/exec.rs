@@ -64,8 +64,9 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
     let log = run.headless().then(|| log_path(home, id));
     // A new start of the run can come before this process sees the stop. The run of a headless agent
     // ends before its process only when the human or a move of the card stops it (P-51).
-    let stopped = |svc: &Service| {
-        svc.run(id).is_ok_and(|r| !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at)
+    let stopped = |svc: &Service| match svc.run(id) {
+        Ok(r) => !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at,
+        Err(e) => deleted(&e),
     };
     let setup = set_up(svc, &run, || stopped(svc));
     let setup = save_setup(svc, &run.reference, setup);
@@ -102,6 +103,9 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
         Err(e) => format!("cannot run the agent: {e}"),
     };
     journal::info("agent.end", &run.reference, format!("run {id}: {ended}"));
+    if svc.run(id).is_err_and(|e| deleted(&e)) {
+        return Ok(());
+    }
     // Before the end of the run, so that "Continue" shows with the failure.
     if let Some(s) = svc.last_session(SessionOwner::Run(id))? {
         let end = svc.run(id)?.ended_at.filter(|end| *end >= s.started_at).unwrap_or_else(crate::now);
@@ -120,6 +124,11 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
     svc.end_run_from(id, Some(run.started_at), &reason)
 }
 
+/// `true` when the human deleted the card or the project of the run. Its agent stops. A failed read stops nothing.
+fn deleted(e: &Error) -> bool {
+    matches!(e, Error::NotFound(_))
+}
+
 /// The agent of a run in an ACP conversation (P-80). A finished run gives its slot free, as in a terminal,
 /// and the conversation closes a short time later.
 fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -> Result<(), Error> {
@@ -128,7 +137,10 @@ fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -
     let stop = |svc: &Service, waits: bool| {
         let stopped = |r: Run| !(r.state.active() || r.state == RunState::Done) || r.state == RunState::Queued;
         timer.tick(|| waits || matches!(svc.card_activity(run.task_id), Ok(None)))
-            || svc.run(id).is_ok_and(|r| r.started_at != run.started_at || stopped(r))
+            || match svc.run(id) {
+                Ok(r) => r.started_at != run.started_at || stopped(r),
+                Err(e) => deleted(&e),
+            }
     };
     let finished = |svc: &Service| svc.run_finished(id).unwrap_or(false);
     let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: true, grace: Limits::GRACE };
@@ -142,6 +154,9 @@ fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -
         End::Failed(e) => e.clone(),
     };
     journal::info("agent.end", &run.reference, format!("run {id}: {reason}"));
+    if svc.run(id).is_err_and(|e| deleted(&e)) {
+        return Ok(());
+    }
     if let Some(s) = svc.last_session(owner)? {
         let ended = svc.run(id)?.ended_at.filter(|end| *end >= s.started_at).unwrap_or_else(crate::now);
         super::acp::finish(svc, home, &s, Some(ended))?;
@@ -262,7 +277,7 @@ fn run_script(
 
 /// The time that a cancelled agent has to end. The read is at the cancel, so a new value works at once.
 pub fn stop_grace(home: &Path) -> Duration {
-    config::load(home).or_log("config.load").unwrap_or_default().stop_grace()
+    config::read(home).or_log("config.load").unwrap_or_default().stop_grace()
 }
 
 /// Asks the process group of an agent to end, and kills it after `grace` (P-50). The shell of the
@@ -287,7 +302,7 @@ pub(super) fn stop(mut child: Child, grace: Duration) -> std::io::Result<ExitSta
 
 /// The config with the installed agents, for the choice of the reserve agent (P-95).
 fn installed_config(home: &Path) -> Config {
-    let mut config = config::load(home).or_log("config.load").unwrap_or_default();
+    let mut config = config::read(home).or_log("config.load").unwrap_or_default();
     config.find_agents(platform::login_shell_path());
     config
 }
@@ -310,7 +325,7 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     if run.mode == Some(RunMode::Acp) {
         return exec_talk_schedule(svc, home, &run, &timer);
     }
-    let cancelled = || timer.tick(|| false) || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled);
+    let cancelled = || timer.tick(|| false) || schedule_stopped(svc, id);
     journal::info("agent.start", &run.project, format!("{} (schedule run {id})", run.choice.text()));
     let before = size(&log);
     let result = run_script(
@@ -332,6 +347,9 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
         }),
         Err(e) => Some(format!("cannot run the agent: {e}")),
     };
+    if svc.schedule_run(id).is_err_and(|e| deleted(&e)) {
+        return Ok(());
+    }
     if let Some(s) = svc.last_session(SessionOwner::Schedule(id))? {
         let stores = Stores::from_env();
         session::finish(svc, &stores, &s, Some(crate::now()))?;
@@ -345,13 +363,19 @@ pub fn exec_schedule(svc: &mut Service, home: &Path, id: i64) -> Result<(), Erro
     svc.end_schedule_run(id, error.as_deref())
 }
 
+/// `true` when the human stopped the run `id` of a schedule or deleted its project.
+fn schedule_stopped(svc: &Service, id: i64) -> bool {
+    match svc.schedule_run(id) {
+        Ok(r) => r.state == ScheduleState::Cancelled,
+        Err(e) => deleted(&e),
+    }
+}
+
 /// The agent of a schedule in an ACP conversation (P-80). It ends with its first turn.
 fn exec_talk_schedule(svc: &mut Service, home: &Path, run: &ScheduleRun, timer: &WorkTimer) -> Result<(), Error> {
     let id = run.id;
     journal::info("agent.start", &run.project, format!("{} (schedule run {id})", run.choice.text()));
-    let stop = |svc: &Service, waits: bool| {
-        timer.tick(|| waits) || svc.schedule_run(id).is_ok_and(|r| r.state == ScheduleState::Cancelled)
-    };
+    let stop = |svc: &Service, waits: bool| timer.tick(|| waits) || schedule_stopped(svc, id);
     let limits = Limits { stop: &stop, finished: &|_| true, one_turn: true, fail: true, grace: Duration::ZERO };
     let owner = SessionOwner::Schedule(id);
     let (end, output) = talk(svc, home, owner, limits);
@@ -362,6 +386,9 @@ fn exec_talk_schedule(svc: &mut Service, home: &Path, run: &ScheduleRun, timer: 
         End::Stopped => Some("the agent was stopped".into()),
         End::Failed(e) => Some(e),
     };
+    if svc.schedule_run(id).is_err_and(|e| deleted(&e)) {
+        return Ok(());
+    }
     if let Some(s) = svc.last_session(owner)? {
         super::acp::finish(svc, home, &s, Some(crate::now()))?;
         if error.is_some()

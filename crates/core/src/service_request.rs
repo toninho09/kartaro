@@ -357,12 +357,14 @@ impl Service {
         Ok(())
     }
 
-    /// Saves what the server told. An unchanged request makes no event.
+    /// Saves what the server told. An unchanged request makes no event. A merged request keeps its error and
+    /// its count of errors until the local target has the merge (`request_synced`).
     pub(crate) fn save_request_status(&mut self, id: i64, s: &RequestStatus) -> Result<CardRequest, Error> {
         let tx = self.write()?;
         let old = find(&tx, id)?;
         tx.execute(
-            "UPDATE requests SET state = ?1, ci = ?2, review = ?3, conflict = ?4, problems = ?5, error = '', fails = 0, \
+            "UPDATE requests SET state = ?1, ci = ?2, review = ?3, conflict = ?4, problems = ?5, \
+             error = CASE ?1 WHEN 'merged' THEN error ELSE '' END, fails = CASE ?1 WHEN 'merged' THEN fails ELSE 0 END, \
              next_check_at = ?6 WHERE id = ?7",
             params![s.state.as_str(), s.ci.as_str(), s.review.as_str(), s.conflict, problems(s), now() + INTERVAL, id],
         )?;

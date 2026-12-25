@@ -396,7 +396,11 @@ pub fn show(cx: &mut App) {
     cx.activate(true);
     // The small answer window keeps its state: only the board window gets the focus.
     let popup = cx.try_global::<MenuBar>().and_then(|bar| bar.popup);
-    for window in cx.windows() {
+    let main = cx.try_global::<MenuBar>().map(|bar| bar.main);
+    // The main window is the last one, so it is in front: the cards open there.
+    let mut windows = cx.windows();
+    windows.sort_by_key(|window| Some(*window) == main);
+    for window in windows {
         if Some(window) != popup {
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }

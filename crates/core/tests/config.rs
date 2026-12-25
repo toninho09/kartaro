@@ -263,3 +263,24 @@ fn the_user_selects_the_notifications() {
     assert!(!kinds().any(|k| gui.notifies(k)) && !gui.notifies_status(Status::Todo));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A save keeps the link of a folder of dotfiles, and `read` does not move a file with an error.
+#[cfg(unix)]
+#[test]
+fn a_save_keeps_a_link_and_a_read_changes_no_file() {
+    let d = dir("link");
+    std::fs::create_dir_all(d.join("dotfiles")).unwrap();
+    let real = d.join("dotfiles/kartaro.toml");
+    // The file of the link does not exist yet.
+    std::os::unix::fs::symlink("dotfiles/kartaro.toml", config::path(&d)).unwrap();
+    config::save(&d, &config::Config::default()).unwrap();
+    assert!(config::path(&d).is_symlink() && real.exists());
+    std::fs::write(&real, "").unwrap();
+    config::save(&d, &config::Config::default()).unwrap();
+    assert!(config::path(&d).is_symlink());
+    assert!(!std::fs::read_to_string(&real).unwrap().is_empty());
+    std::fs::write(&real, "[gui").unwrap();
+    assert!(config::read(&d).is_err());
+    assert_eq!(std::fs::read_to_string(config::path(&d)).unwrap(), "[gui");
+    std::fs::remove_dir_all(&d).unwrap();
+}

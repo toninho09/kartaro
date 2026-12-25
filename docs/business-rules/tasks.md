@@ -127,6 +127,7 @@ An update with attachments commits the task change and attachment rows in one tr
 
 - A task has an optional `parent` in the same project (P-30). There is one level: a subtask cannot have subtasks, and a task with subtasks cannot get a parent.
 - Humans and agents set `parent` with `create_task` and `update_task`. An agent follows the edit rules (owner, human-only). An empty value in `update_task` removes the parent.
+- An agent cannot add a subtask to a card of another owner, because the parent then waits. Two agents can: the owner of the card, and the reviewer while its review run works and has no verdict (P-98). Kartaro does not know the name of the reviewer, so the active review run is the permission, as for `review_task`.
 - A parent waits while a subtask is not finished (rule 6). Nothing moves by itself.
 - `delete_task` of a parent also deletes its subtasks and their files. Each subtask records `task.deleted`.
 - `task_detail` returns the subtasks. The search term `parent:<id>` gives the subtasks of a task.

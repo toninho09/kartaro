@@ -209,3 +209,10 @@
 - **Decision**: The ten source files with more than 1,000 lines have child modules, one for each subject. A child starts with `use super::*`. The parent exports again the names that other modules use, so their paths do not change. The unit tests of a file go to `<file>/tests.rs` when they have more than about 200 lines; smaller tests stay in the file. The integration tests in `crates/*/tests/` stay as they are.
 - **Reason**: The human asked for it. The agents read full files, and a small file uses fewer tokens (T-19).
 - **Consequence**: The code only moved. `git blame` shows the move; `git blame -C` finds the older commits.
+
+## A-32 — Kartaro protects the files of the user from the git config and from its own processes
+
+- **Date**: 2026-12-24 · **Status**: Accepted
+- **Decision**: The git commands that move a branch or remove a worktree do not use `merge.autostash` and `status.showUntrackedFiles` of the user, and they do not replace an ignored file. `kartaro run` and the processes of the agents read `config.toml` and never move it to `.bad`; only the GUI and the CLI commands that change it do that. A save keeps the symbolic link of `config.toml`.
+- **Reason**: Each case could lose work: conflict markers in a file of the user, an `.env` file with the content of the branch, a new file in a removed worktree, and agents that start with the default options after an error of typing.
+- **Consequence**: A merge that adds an ignored file of the user stops with the error of git. With an error in `config.toml`, `kartaro run` starts no agent.

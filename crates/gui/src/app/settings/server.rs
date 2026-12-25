@@ -65,8 +65,14 @@ impl KartaroApp {
     }
 
     /// Saves the page with one change. The text fields go too, so a choice uses the text that the user sees.
-    fn save_server(&mut self, change: impl FnOnce(&mut ForgeSettings), window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.project_edit_key.clone() else { return };
+    /// `false` when the save fails.
+    fn save_server(
+        &mut self,
+        change: impl FnOnce(&mut ForgeSettings),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(key) = self.project_edit_key.clone() else { return false };
         let form = &self.server_form;
         let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
         let mut new = form.saved.clone();
@@ -74,15 +80,19 @@ impl KartaroApp {
         (new.remote, new.branch_template) = (text(&form.remote), text(&form.branch));
         new.kind = new.kind.or_else(|| ForgeKind::of_host(&new.host));
         change(&mut new);
-        if self.write(cx, |svc| svc.set_forge(&Actor::Human, &key, new)) {
+        let saved = self.write(cx, |svc| svc.set_forge(&Actor::Human, &key, new));
+        if saved {
             self.refresh_server_inputs(window, cx);
             self.reload_requests();
         }
         cx.notify();
+        saved
     }
 
     fn test_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_server(|_| {}, window, cx);
+        if !self.save_server(|_| {}, window, cx) {
+            return;
+        }
         let form = &mut self.server_form;
         form.seq += 1;
         (form.testing, form.test) = (true, None);
@@ -114,7 +124,7 @@ impl KartaroApp {
         let pick = |id: &'static str, options: Vec<Choice>, cx: &mut Context<Self>| {
             h_flex().gap_1p5().children(options.into_iter().enumerate().map(|(i, (label, on, set))| {
                 choice((id, i), label, on)
-                    .on_click(cx.listener(move |this, _, window, cx| this.save_server(set, window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| _ = this.save_server(set, window, cx)))
             }))
         };
         let kind = pick(
@@ -142,7 +152,7 @@ impl KartaroApp {
                     .label("Save")
                     .primary()
                     .small()
-                    .on_click(cx.listener(|this, _, window, cx| this.save_server(|_| {}, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| _ = this.save_server(|_| {}, window, cx))),
             )
             .child(
                 Button::new("server-test")
@@ -203,7 +213,7 @@ impl KartaroApp {
             let switch = |id: &'static str, on: bool, set: fn(&mut ForgeSettings, bool), cx: &mut Context<Self>| {
                 Switch::new(id).checked(on).on_click(cx.listener(move |this, on: &bool, window, cx| {
                     let on = *on;
-                    this.save_server(|s| set(s, on), window, cx)
+                    this.save_server(|s| set(s, on), window, cx);
                 }))
             };
             merge.push(setting_block(

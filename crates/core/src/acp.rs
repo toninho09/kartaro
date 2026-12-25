@@ -247,8 +247,13 @@ impl<'a> Talk<'a> {
                         continue;
                     }
                     AcpRequestKind::Close => close = true,
+                    // No turn works, so no human waits for it. The agent gets its answer.
+                    AcpRequestKind::Permission => {
+                        self.cancel(&r)?;
+                        continue;
+                    }
                     // The turn ended already.
-                    AcpRequestKind::Cancel | AcpRequestKind::Permission => {}
+                    AcpRequestKind::Cancel => {}
                 }
                 self.svc.close_acp_request(r.id).map_err(failed)?;
             }

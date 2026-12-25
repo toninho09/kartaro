@@ -98,6 +98,16 @@ fn update_task_to_doing_uses_the_new_dependencies() {
         TaskUpdate { waits_on: Some(vec![open.reference.clone()]), status: Some(Status::Doing), ..Default::default() };
     let err = s.update_task(&agent("claude"), &work.reference, up).unwrap_err();
     assert!(matches!(err, Error::Forbidden(ref m) if m == "api#1 waits on api#2"), "{err:?}");
+    // The error does not name a finished dependency.
+    let done = add(&mut s, "Done", |_| {}).reference;
+    s.place_task(&done, Status::Done, None).unwrap();
+    let up = TaskUpdate {
+        waits_on: Some(vec![done, open.reference.clone()]),
+        status: Some(Status::Doing),
+        ..Default::default()
+    };
+    let err = s.update_task(&agent("claude"), &work.reference, up).unwrap_err();
+    assert!(matches!(err, Error::Forbidden(ref m) if m == "api#1 waits on api#2"), "{err:?}");
     let after = s.task(&work.reference).unwrap();
     assert_eq!((after.status, after.owner.as_deref(), after.waits_on.len()), (Status::Todo, None, 1));
 

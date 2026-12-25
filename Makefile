@@ -55,7 +55,7 @@ coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails wh
 	@rustup component list --installed | grep -q '^llvm-tools' || { echo "coverage: run 'rustup component add llvm-tools-preview'"; exit 1; }
 	@set -o pipefail; cargo llvm-cov --quiet --workspace --summary-only --ignore-filename-regex 'crates/gui/' 2>/dev/null \
 	  | awk '$$1 ~ /\.rs$$/ || $$1 == "TOTAL" { gsub("%", "", $$10); if ($$10 + 0 < 90) { print $$1 ": " $$10 "%"; bad = 1 } total = $$10 } \
-	    END { if (bad) { print "coverage: under 90%"; exit 1 } print "coverage: ok (" total "% of lines)" }'
+	    END { if (total == "") { print "coverage: the tests did not run; see make test"; exit 1 } if (bad) { print "coverage: under 90%"; exit 1 } print "coverage: ok (" total "% of lines)" }'
 
 build: ## Debug build of the binary
 	@cargo build $(CARGO_SHORT) -p kartaro && echo "build: ok (target/debug/kartaro)"
