@@ -172,9 +172,6 @@ pub fn headless_agents(runs: &Path) -> Vec<HeadlessAgent> {
     list
 }
 
-/// Writes the script and starts it. A Kartaro run only writes the script. A terminal run opens a window of `req.terminal`; when the
-/// terminal app does not open, the function gives an error. A headless run starts in its own
-/// process tree, so it continues after the GUI quits.
 /// Writes the script of an agent and, next to it, the policy of its sandbox. The cleanup of the old files
 /// removes both, because they have the same name.
 pub(crate) fn write_script(req: &RunRequest, script: &Path, log: Option<&Path>) -> std::io::Result<()> {
@@ -185,6 +182,9 @@ pub(crate) fn write_script(req: &RunRequest, script: &Path, log: Option<&Path>) 
     std::fs::write(script, script_text(req, log, policy.as_ref().map(|(file, _)| file.as_path())))
 }
 
+/// Writes the script and starts it. A Kartaro run only writes the script. A terminal run opens a window of `req.terminal`; when the
+/// terminal app does not open, the function gives an error. A headless run starts in its own
+/// process tree, so it continues after the GUI quits.
 pub fn start(req: &RunRequest) -> Result<Started, Error> {
     if req.mode == RunMode::Headless && req.prompt.is_empty() {
         return Err(Error::Invalid("a headless run needs a prompt".into()));

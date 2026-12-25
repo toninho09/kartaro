@@ -8,9 +8,9 @@ use std::process::{Command, Stdio};
 use crate::sandbox::Policy;
 
 /// The start of each sandbox: all the disk is read only, and `/dev` and `/proc` are new. The new PID
-/// namespace hides the other processes, and no process stays when `bwrap` ends.
-const BASE: &[&str] =
-    &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid", "--die-with-parent"];
+/// namespace hides the other processes. There is no `--die-with-parent`: a stop ends the script at once, and
+/// this option would then kill the agent before it can save its state.
+const BASE: &[&str] = &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid"];
 
 /// An error with the reason when this computer cannot make a sandbox. It runs a real one, because `bwrap`
 /// can exist while the system refuses the user namespaces.

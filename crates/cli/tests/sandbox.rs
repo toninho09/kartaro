@@ -10,6 +10,7 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use kartaro_core::platform::{ask_tree_to_stop, kill_tree, sandbox_ready, spawn_tree, tree_alive};
+use kartaro_core::run::wait_tree;
 use kartaro_core::sandbox::{Policy, policy_with};
 
 /// A home and a repository with a submodule and a worktree. They are not in `/tmp`: the sandbox of Linux
@@ -156,7 +157,13 @@ fn a_stop_lets_the_command_save_and_a_kill_ends_the_sandbox() {
     let start = |on_stop: &str| {
         let _ = fs::remove_file(&beat);
         let script = format!("trap '{on_stop}' TERM; while :; do echo . >> beat; sleep 0.05; done");
-        let child = spawn_tree(&mut setup.command(&script)).unwrap();
+        // As the script of an agent: a shell is the parent of the sandbox, and it has a line after it. The
+        // stop ends this shell at once.
+        let sandbox = setup.command(&script);
+        let mut shell = Command::new("sh");
+        shell.args(["-c", "\"$@\"; echo end", "sh"]).arg(sandbox.get_program()).args(sandbox.get_args());
+        shell.envs(sandbox.get_envs().filter_map(|(name, value)| Some((name, value?))));
+        let child = spawn_tree(&mut shell).unwrap();
         for _ in 0..100 {
             if size() > 0 {
                 break;
@@ -171,6 +178,7 @@ fn a_stop_lets_the_command_save_and_a_kill_ends_the_sandbox() {
     let mut child = start("sleep 0.3; echo x > saved; exit");
     ask_tree_to_stop(child.id());
     child.wait().unwrap();
+    wait_tree(child.id(), Duration::from_secs(10));
     assert!(setup.path("work/saved").exists());
 
     // The command ignores the request, so only the kill ends it.

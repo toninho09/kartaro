@@ -271,6 +271,6 @@
 
 - **Date**: 2026-12-25
 - **Status**: Accepted
-- **Decision**: `bwrap` starts from a shell that ignores HUP, INT and TERM. In the sandbox, `env --default-signal` sets them back for the command. The human decided to solve this before the agents use the sandbox.
+- **Decision**: `bwrap` starts from a shell that ignores HUP, INT and TERM. In the sandbox, `env --default-signal` sets them back for the command. `bwrap` runs without `--die-with-parent`: the script of the agent ends at once on a stop, and this option would then kill all in the sandbox. The human decided to solve this before the agents use the sandbox.
 - **Reason**: A `bwrap` that ends on TERM kills all in the sandbox at once, so the agent CLI cannot save its state. The shell and `env` need no new dependency.
 - **Consequence**: The Linux sandbox needs GNU `env` 8.31 or later. `sandbox_ready` checks it, and the agent does not start without it.
