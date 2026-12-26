@@ -38,10 +38,14 @@ impl MemberMemory {
         }
     }
 
+    /// `true` when the note in edit mode is not saved.
+    fn edit_has_changes(&self, cx: &gpui::App) -> bool {
+        self.editing.as_ref().is_some_and(|(_, start)| self.text.read(cx).value().trim() != start.trim())
+    }
+
     /// `true` when a new note or a note in edit mode is not saved.
     pub(super) fn has_changes(&self, cx: &gpui::App) -> bool {
-        let edited = self.editing.as_ref().is_some_and(|(_, start)| self.text.read(cx).value().trim() != start.trim());
-        self.member.is_some() && (edited || !self.new.read(cx).value().trim().is_empty())
+        self.member.is_some() && (self.edit_has_changes(cx) || !self.new.read(cx).value().trim().is_empty())
     }
 }
 
@@ -91,6 +95,24 @@ impl KartaroApp {
         }
     }
 
+    /// Opens the note `id` in the text field. It asks before it discards a text that is not saved.
+    fn edit_member_note(&mut self, id: i64, body: String, window: &mut Window, cx: &mut Context<Self>) {
+        let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.team_form.memory.editing = Some((id, body.clone()));
+            this.team_form.memory.text.update(cx, |s, cx| {
+                s.set_value(body.clone(), window, cx);
+                s.focus(window, cx);
+            });
+            cx.notify();
+        };
+        if self.team_form.memory.edit_has_changes(cx) {
+            let effect = "The change that you did not save is lost.";
+            self.ask_delete("Discard the text?", effect, "Discard", open, window, cx);
+        } else {
+            open(self, window, cx);
+        }
+    }
+
     /// The text field of the note in edit mode.
     fn member_note_editor(&self, member: i64, gone: bool, cx: &mut Context<Self>) -> AnyElement {
         let save = Button::new("member-note-save").label(if gone { "Add as a new note" } else { "Save" });
@@ -101,9 +123,16 @@ impl KartaroApp {
             this.team_form.memory.editing = None;
             cx.notify();
         }));
+        // The member can change the note during the edit. "Save" replaces that text.
+        let memory = &self.team_form.memory;
+        let changed = memory
+            .editing
+            .as_ref()
+            .is_some_and(|(id, start)| memory.notes.iter().any(|n| n.id == *id && n.body != *start));
         v_flex()
             .py_2()
             .gap_2()
+            .when(changed, |d| d.child(hint("The note changed during your edit. \"Save\" replaces the new text.", cx)))
             .when(gone, |d| d.child(hint("The member deleted this note during your edit.", cx)))
             .child(Textarea::new(&self.team_form.memory.text))
             .child(h_flex().gap_2().child(save).child(cancel))
@@ -126,14 +155,8 @@ impl KartaroApp {
         let buttons = writable.then(|| {
             let body = note.body.clone();
             let edit = Button::new(("member-note-edit", key)).label("Edit").ghost().small();
-            let edit = edit.on_click(cx.listener(move |this, _, window, cx| {
-                this.team_form.memory.editing = Some((id, body.clone()));
-                this.team_form.memory.text.update(cx, |s, cx| {
-                    s.set_value(body.clone(), window, cx);
-                    s.focus(window, cx);
-                });
-                cx.notify();
-            }));
+            let edit = edit
+                .on_click(cx.listener(move |this, _, window, cx| this.edit_member_note(id, body.clone(), window, cx)));
             let delete = Button::new(("member-note-delete", key)).label("Delete").ghost().small();
             let delete = delete.on_click(cx.listener(move |this, _, window, cx| {
                 let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
