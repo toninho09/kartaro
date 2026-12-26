@@ -34,7 +34,6 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 Open points of the first sandbox (A-35, A-37, A-39).
 
-- CI did not run the sandbox yet. Push the branch and confirm that CI is green on Linux and macOS, with `sandbox_escape` not skipped (A-43).
 - The rules of the data folder and the copies of the attachments (M-43) are not tested on a Mac.
 - macOS is not tested on a real Mac with the real CLIs. Test Claude Code and Codex in `sandbox-exec`: edit and commit, the login (Keychain, also the renewal of a token), an interactive terminal, and the folders that they need to write (for example in `~/Library`). The own sandbox of Codex possibly cannot start in another one.
 - The sandbox of the check and the setup (A-41) is not tested on a Mac.
