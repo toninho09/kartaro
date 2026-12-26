@@ -353,13 +353,13 @@ The reflog is not sufficient when the branch was deleted (git removes its reflog
 
 Kartaro can send an alert to your phone or to a chat: to Telegram, to Slack, to ntfy or with a command of yours. The alerts are off until you connect one of them in Settings → Integrations. Several can be on at the same time. Kartaro has no server for this: it sends from your computer.
 
-Each row connects only after a test message arrives. The tokens, the webhook address and the topic go in `secrets.toml` of the data folder (`~/.kartaro`), which only you can read. "Disconnect" deletes them.
+Slack and ntfy connect only after a test message arrives. Telegram connects when your bot gets your message, and then sends a test. "Save" connects the custom command with no test. The tokens, the webhook address and the topic go in `secrets.toml` of the data folder (`~/.kartaro`), which only you can read. "Disconnect" deletes them.
 
 **Telegram**
 
 1. In Telegram, talk to `@BotFather`, send `/newbot` and copy the token.
 2. Open the row "Telegram", paste the token and click "Connect".
-3. Click "Open in Telegram" and press Start in the chat with your bot. For a group, add the bot to the group with the code that the row shows.
+3. Click "Open Telegram" and press Start in the chat with your bot. For a group, add the bot to the group, then send there the message `/start <code>` that the row shows.
 
 **Slack**, one of two ways:
 
