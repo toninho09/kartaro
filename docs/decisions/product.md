@@ -582,6 +582,7 @@
 - **Date**: 2026-12-24 · **Status**: Accepted (changes P-53 and P-80)
 - **Decision**: The human can talk with an agent in a project with no card. The agent works through ACP in the repository folder and gets only the message of the human. A checkbox for each new conversation also sends the instructions and the memory of the project, and it is off at the start. The conversation stays until the human deletes it, and its cost stays after that. The end of an answer sends a notification, but does not count in "Waiting for me". A message to an ended conversation continues it.
 - **Reason**: Request of the human (2026-12-24), who selected these rules. A question about the code does not need a card.
+- **Changed by**: P-111 (the checkbox is on at the start).
 - **Consequence**: The row in `agent_sessions` is the conversation, with the kind `chat` and a title. There is no new table. An agent with no ACP uses "Run agent" in a terminal. Without the checkbox, the agent does not know the instructions and the memory of the project. The text goes one time, before the first message, because the conversation of the agent keeps it. The cost has the source "Conversations". The budget of the day counts it and does not stop it.
 
 ## P-90 — The git server of a project
@@ -730,3 +731,10 @@
 - **Decision**: The step of the dispatcher collects the alerts and starts `kartaro alert-exec`. It reads `[alerts]` from `config.toml`, not the config that the GUI has in memory. The process claims each alert for 90 s before the send.
 - **Reason**: A command can take 30 s. An old empty command in an open board would empty the queue. The claim lets another process send the alert of a dead one.
 - **Consequence**: An alert can go out two times when the process dies after the send and before it writes the result.
+
+## P-111 — The order of the conversations and the context by default
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes P-89)
+- **Decision**: The conversations of a project have the order of their creation, the newest first. A message, a new start or a different event does not change it. The checkbox that sends the instructions and the memory of the project is on for each new conversation. The human can clear it.
+- **Reason**: Request of the human (2026-12-25). A list that moves is difficult to use, and the human usually wants the agent to know the project.
+- **Consequence**: The age in a row is the time since the creation, not since the last start.

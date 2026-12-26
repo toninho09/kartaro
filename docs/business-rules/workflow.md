@@ -224,10 +224,11 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
 The human can talk with an agent in a project with no card. `service_chat.rs` has the rules, `start_chat` and `continue_chat` in `dispatch/acp.rs` start the process.
 
 - Only an agent with ACP can do it. An agent with a profile, or with no ACP program, gives an error, and Kartaro saves nothing.
-- The agent works in the repository folder of the project. It gets only the message of the human. Pi also gets the text about questions, which the conversation does not show (P-83).
-- For each new conversation, the human can also send the instructions and the accepted notes of the memory of the project. The option is off at the start. The agent gets this text one time, before the first message. A later change of the instructions or the memory does not go to the conversation. A project with none of them adds nothing.
+- The agent works in the repository folder of the project. With the option below off, it gets only the message of the human. Pi also gets the text about questions, which the conversation does not show (P-83).
+- For each new conversation, the human can also send the instructions and the accepted notes of the memory of the project. The option is on at the start, and you can clear it (P-111). The agent gets this text one time, before the first message. A later change of the instructions or the memory does not go to the conversation. A project with none of them adds nothing.
 - The first line of the first message is the title, with a maximum of 80 characters.
 - A project can have more than one open conversation at the same time.
+- The list has the newest conversation first, by the time of its creation. A message or a new start does not change the order (P-111).
 - The process stays open until the human ends the conversation. It does not need the board.
 - When the process of a conversation fails, the conversation shows the error (P-107). The state of the conversation can stay "Working" for 30 seconds more.
 - A message to an ended conversation starts the agent again, with the same conversation, model and effort.

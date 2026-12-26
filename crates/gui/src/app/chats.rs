@@ -118,7 +118,7 @@ impl KartaroApp {
         let picker = AgentPicker::new(AgentMenu::Agents, window, cx);
         let choice = AgentChoice::of(self.config.default_agent());
         picker.update(cx, |p, cx| p.sync(&choice, Some(RunMode::Acp), Some(&project), cx));
-        ChatForm { project, picker, input, context: false }
+        ChatForm { project, picker, input, context: true }
     }
 
     pub(super) fn leave_chats(&mut self) {
@@ -169,7 +169,7 @@ impl KartaroApp {
                 input.update(cx, |s, cx| s.set_value("", window, cx));
                 // Each conversation has its own choice.
                 if let Some(form) = &mut self.chats.form {
-                    form.context = false;
+                    form.context = true;
                 }
                 self.show_chats(Some(id), window, cx);
             }
@@ -292,7 +292,7 @@ impl KartaroApp {
         let mark = chat_icon(state, ("chat-state", key), cx);
         let theme = cx.theme();
         let (muted, hover, active) = (theme.muted_foreground, theme.accent, self.chats.shown == Some(id));
-        let note = format!("{} · {}", self.agent_label(&s.agent), age(s.started_at, now()));
+        let note = format!("{} · {}", self.agent_label(&s.agent), age(s.created_at, now()));
         let app = cx.weak_entity();
         h_flex()
             .id(("chat-row", key))

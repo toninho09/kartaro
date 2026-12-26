@@ -65,10 +65,10 @@ impl Service {
         Ok(())
     }
 
-    /// The conversations of the project `key`. The last one that started is the first.
+    /// The conversations of the project `key`. The newest one is the first. A new start does not move a conversation.
     pub fn chats(&self, key: &str) -> Result<Vec<AgentSession>, Error> {
         let project = find_project(&self.conn, key)?;
-        let tail = "WHERE s.project_id = ?1 AND s.kind = 'chat' AND s.closed = 0 ORDER BY s.started_at DESC, s.id DESC";
+        let tail = "WHERE s.project_id = ?1 AND s.kind = 'chat' AND s.closed = 0 ORDER BY s.created_at DESC, s.id DESC";
         self.sessions(tail, [project.id])
     }
 

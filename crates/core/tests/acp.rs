@@ -665,6 +665,27 @@ fn two_chats_stay_open_together() {
 }
 
 #[test]
+fn a_new_start_does_not_change_the_order_of_the_chats() {
+    let mut b = Board::new("chat-order");
+    let (old, one) = b.chat("one");
+    let (new, two) = b.chat("two");
+    for id in [old, new] {
+        b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    }
+    b.close(old, one);
+    b.close(new, two);
+    // The times have a step of 1 second.
+    let db = rusqlite::Connection::open(b.dir.join("kartaro.db")).unwrap();
+    db.execute("UPDATE agent_sessions SET created_at = created_at - 60 WHERE id = ?1", [old]).unwrap();
+    db.execute("UPDATE agent_sessions SET started_at = started_at - 30 WHERE id = ?1", [new]).unwrap();
+    b.restart_chat(old, "again");
+    let process = b.exec(old);
+    b.wait_text(old, r#""text":"again""#);
+    assert_eq!(b.chat_ids(), [new, old]);
+    b.close(old, process);
+}
+
+#[test]
 fn a_chat_that_cannot_start_leaves_no_conversation() {
     let mut b = Board::new("chat-start");
     let error = b.start_chat(&AgentChoice::of("other"), "hi").unwrap_err().to_string();
