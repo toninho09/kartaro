@@ -7,7 +7,7 @@ use super::*;
 use crate::alert::Alert;
 use crate::config::{AlertWhen, Destination, SlackMode};
 use crate::gui_client::{self, Reply};
-use crate::integrations::{slack, telegram};
+use crate::integrations::{ntfy, slack, telegram};
 use crate::secrets::Secret;
 use crate::{AlertSettings, QueuedAlert, SendResult};
 
@@ -103,9 +103,7 @@ fn send(home: &Path, settings: &AlertSettings, destination: Destination, alert: 
         },
         Destination::Telegram => send_telegram(settings, alert),
         Destination::Slack => send_slack(settings, alert),
-        Destination::Ntfy => {
-            SendResult::Failed { error: format!("this version cannot send to {} yet", destination.as_str()) }
-        }
+        Destination::Ntfy => send_ntfy(settings, alert),
     }
 }
 
@@ -125,6 +123,14 @@ fn send_slack(settings: &AlertSettings, alert: &Alert) -> SendResult {
         SlackMode::Bot => slack::Bot::new(slack::API, secret(Secret::SlackBotToken))
             .and_then(|bot| bot.send_alert(&slack.channel_id, alert)),
     };
+    result(sent, |e| (e.can_try_again(), e.wait()))
+}
+
+fn send_ntfy(settings: &AlertSettings, alert: &Alert) -> SendResult {
+    let server = &settings.config.integrations.ntfy.server;
+    let topic = settings.secrets.get(Secret::NtfyTopic).unwrap_or_default();
+    let token = settings.secrets.get(Secret::NtfyToken);
+    let sent = ntfy::Ntfy::new(server, topic, token).and_then(|ntfy| ntfy.send_alert(alert));
     result(sent, |e| (e.can_try_again(), e.wait()))
 }
 

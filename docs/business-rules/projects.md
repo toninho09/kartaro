@@ -134,7 +134,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 The core has the settings, the send of one alert (`crates/core/src/alert.rs`), the queue (`service_alert.rs`) and the process that sends (`dispatch/alerts.rs`).
 
-- The alerts are off by default: no destination is ready (P-108, P-118). A destination is `command`, `telegram`, `slack` or `ntfy`. `architecture.md` says when each one is ready. This version sends only to `command`, `telegram` and `slack`: a send to `ntfy` fails at once.
+- The alerts are off by default: no destination is ready (P-108, P-118). A destination is `command`, `telegram`, `slack` or `ntfy`. `architecture.md` says when each one is ready. 
 - The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. Each destination has its own `muted` list, which turns off an event for it; `[alerts] muted` is for the command. `[alerts] command_off` turns the command off and keeps its text (G-180). It is independent of the local notifications. `when` and `delay_minutes` apply to all destinations.
 - The command runs with the shell of the platform in the data folder. The time limit is 30 s, and then the whole process tree ends.
 - The command gets the alert only in variables: `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD` (empty with no card), `_TITLE`, `_BODY`, `_TEXT` (title, new line, body) and `_SLACK` (`{"text": ...}` with `&`, `<` and `>` escaped). Each value has no NUL and a maximum of 1000 characters. The text passes through the service that the user selects.
@@ -154,6 +154,14 @@ Slack (`integrations/slack.rs`, P-120):
 - Bot mode: `Bot::workspace` checks the token with `auth.test` and gives the name of the workspace. `Bot::channels` reads all the pages of `conversations.list` (50 pages of 200 at most) and gives the channels that are not archived, by name. The private channels come only when the token has `groups:read`. A send is `chat.postMessage`.
 - The two ways send the same message: a block for the title, one for the text, one for the card or the project, and a plain `text` for the system notification. `&`, `<` and `>` are escaped and the blocks are `verbatim`, so a card text cannot mention `@channel`. The title and the text have 1000 characters together, and a block has 3000 at most.
 - A reply with status 200 and `ok: false` is an error. The errors say: the token is not valid or was revoked, a scope is missing (and which one), the bot is not in the channel, the channel is archived or does not exist, the webhook was removed. They have no other attempt, the same as each refusal of Slack. A status 429 waits `Retry-After`. No error has the token, the webhook or a text of the service.
+
+ntfy (`integrations/ntfy.rs`, P-121):
+
+- A send is a POST of JSON (topic, title, message, priority, tags) to the root of the server, so a title can have any character. The message is the text and the card, or the project with no card.
+- The server starts with `https://` or `http://` (for a server in the local network). The access token is optional and goes in the `Authorization` header.
+- Priority high (4): `question`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. Default (3): `review` and `plan_ready`.
+- A topic has letters, digits, `-` and `_`, 64 at most. `random_topic` gives `kartaro-` and 24 random characters: on a public server the name is the only protection.
+- The errors say: the token is not valid, no access to the topic, the limit is reached (429), the server is not found, the server refuses the request. Only a 429, a status 500 or more and a failure of the connection have another attempt. No error has the topic, the token, a URL or a text of the service.
 
 The queue (`Service::collect_alerts`, P-109):
 

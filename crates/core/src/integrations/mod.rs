@@ -1,5 +1,6 @@
 //! The services that get the external alerts, and what their messages share.
 
+pub mod ntfy;
 pub mod slack;
 pub mod telegram;
 

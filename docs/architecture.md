@@ -39,7 +39,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`, and the import of issues (P-90, P-91). |
 | `crates/core/src/alert.rs`, `service_alert.rs`, `dispatch/alerts.rs` | The external alerts: the queue, the rules of the send and the process that sends (P-108, P-109, P-110). |
 | `crates/core/src/http.rs` | The HTTP client of the integrations (P-117). |
-| `crates/core/src/integrations/` | The services that get the alerts: `telegram.rs`, `slack.rs`. |
+| `crates/core/src/integrations/` | The services that get the alerts: `telegram.rs`, `slack.rs`, `ntfy.rs`. |
 | `crates/core/src/request.rs`, `service_request.rs`, `dispatch/requests.rs` | The pull requests: the push, the rules and the follow-up (P-92, P-93). |
 | `crates/core/src/service_digest.rs` | What happened while the human was away (P-68). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
@@ -304,7 +304,7 @@ delay_minutes = 5     # 1 to 1440, only for "unanswered"
 muted = []            # the events that do not go to the command, for example ["review"]
 ```
 
-The `[integrations]` section (P-116) has the services that get the alerts. Kartaro does not write it while all the values are the defaults. `[alerts] when` and `delay_minutes` apply to all the destinations. Telegram and Slack have a send (business rules, section 29).
+The `[integrations]` section (P-116) has the services that get the alerts. Kartaro does not write it while all the values are the defaults. `[alerts] when` and `delay_minutes` apply to all the destinations. Telegram, Slack and ntfy have a send (business rules, section 29).
 
 ```toml
 [integrations.telegram]

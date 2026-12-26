@@ -137,10 +137,12 @@ fn the_last_failure_goes_to_the_service_log_without_the_command() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Turns ntfy on, which this version cannot send to, and asks a second question.
+/// Turns ntfy on with a server that is not valid, so the send fails with no request, and asks a second question.
 fn add_ntfy(dir: &Path, svc: &mut Service) {
     let mut config = config::read(dir).unwrap();
     config.integrations.ntfy.enabled = true;
+    // Never the default server: a test makes no request to a real service.
+    config.integrations.ntfy.server = "nowhere".into();
     config::save(dir, &config).unwrap();
     secrets::set(dir, secrets::Secret::NtfyTopic, "topic").unwrap();
     let settings = AlertSettings::read(dir).unwrap();

@@ -138,6 +138,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-118 | 2026-12-26 | Accepted | Each destination of an alert has its own delivery, attempts and result. |
 | P-119 | 2026-12-26 | Accepted | Telegram connects a chat with a link and a random code, and sends in HTML. |
 | P-120 | 2026-12-26 | Accepted | Slack sends the same blocks through a webhook or a bot, with no automatic mention. |
+| P-121 | 2026-12-26 | Accepted | ntfy gets a JSON message; only a review and a ready plan have the default priority. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

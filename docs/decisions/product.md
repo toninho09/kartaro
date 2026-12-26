@@ -801,3 +801,10 @@
 - **Decision**: The webhook and the bot send the same blocks with `mrkdwn` and `verbatim`. A webhook must start with `https://hooks.slack.com/`, also at the send. A bot reads 50 pages of channels at most. Each error that Slack does not mark as temporary has no other attempt.
 - **Reason**: The request of the human asks for the two ways (2026-12-26). `verbatim` stops the automatic mentions, and the check of the address stops a send of a card to another host.
 - **Consequence**: A webhook of GovSlack (`slack-gov.com`) does not work.
+
+## P-121 — ntfy gets a JSON message, with high priority for what needs the human
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: An alert goes to ntfy as JSON to the root of the server. The priority is high for a question, a waiting agent, the failures, a stopped card, the daily budget and the usage limit. It is default for a card in review and a ready plan. A new topic is `kartaro-` and 24 random characters.
+- **Reason**: The human selected the events with high priority (2026-12-26). JSON accepts a title with any character.
+- **Consequence**: The GUI can offer a random topic. No error and no log line has the topic or the token.
