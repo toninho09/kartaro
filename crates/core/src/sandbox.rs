@@ -3,7 +3,7 @@
 //!
 //! The check and setup commands of a project use the same policy (A-41).
 //!
-//! It protects against accidents, not yet against an agent that attacks.
+//! It is a barrier against a hostile agent, with the limits in `docs/architecture.md`, "Ways out of the sandbox".
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -172,6 +172,11 @@ pub fn policy_with(
     let mut policy = Policy { dir: dir.clone(), ..Policy::default() };
 
     policy.writable.push(dir.clone());
+    // `pi-acp` cannot make its folder: the home folder is read only in the sandbox.
+    if agent == "pi" {
+        let folder = home.join(".pi/pi-acp");
+        fs::create_dir_all(&folder).map_err(|e| cannot(&folder, e))?;
+    }
     let state = state_folders(&var, &home, agent);
     let caches = CACHES.iter().map(|c| home.join(c)).chain(CACHE_VARIABLES.iter().filter_map(|v| var(v)));
     // A path that does not exist is not an error.
@@ -410,6 +415,13 @@ mod tests {
         assert_eq!(build(&root, &root, "other").unwrap().writable, [root.as_path()]);
         assert!(build(&root, &root.join("no"), "other").is_err());
         assert!(policy_with(|_| None, &root, "other", &[], &[], &[]).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pi_gets_the_folder_of_its_adapter_also_before_the_first_run() {
+        let root = scratch("pi");
+        assert!(build(&root, &root, "pi").unwrap().writable.contains(&root.join(".pi/pi-acp")));
         let _ = fs::remove_dir_all(&root);
     }
 
